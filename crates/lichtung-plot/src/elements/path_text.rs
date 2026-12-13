@@ -10,7 +10,8 @@ use crate::{Error, Result, Text};
 pub enum PathTextCarrier {
     /// Explicit guide. The label neither paints it nor trains axes from it.
     Path(Path2D),
-    /// A native path or primary Line on this plot. Layer shorthand binds to
+    /// A native path, primary Line, or installed scientific Line on this plot.
+    /// Query added layers on the host plot. Layer shorthand binds to
     /// the actual leaf at attachment. Select one Line or LinePath route per
     /// panel with [`ElementRef::group`] in the declared group dimension order.
     /// An unqualified line must have exactly one route in each target panel
@@ -119,7 +120,7 @@ impl PathText {
         self
     }
 
-    /// Repeat this declaration along each grouped primary Line or LinePath
+    /// Repeat this declaration along each grouped Line or LinePath
     /// route in paint order. This requires an unselected scientific carrier.
     /// Select the label's original group key to retrieve one placement.
     /// Disabled by default.

@@ -401,7 +401,10 @@ impl<'a> HiddenCapture<'a> {
                 unreachable!()
             };
             let ctx = self.scales;
-            for route in super::path_text::repeated_line(guide, ctx)?.routes() {
+            for route in super::path_text::repeated_line(guide, ctx)?
+                .payload
+                .routes()
+            {
                 crate::operation::check()?;
                 let key = route.key.expect("repeated connection group");
                 let edited = super::path_text::edited_group(

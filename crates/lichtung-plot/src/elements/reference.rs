@@ -137,9 +137,7 @@ impl ElementRef {
         mut self,
         domain: Option<std::sync::Arc<data::group_key::LineGroupDomain>>,
     ) -> Self {
-        if self.slot == LayerSlot::Primary {
-            self.line_domain = domain;
-        }
+        self.line_domain = domain;
         self
     }
 
@@ -149,10 +147,12 @@ impl ElementRef {
         label: Option<&super::Element>,
     ) -> Self {
         if let Some(label) = label {
-            self.line_domain = desc.line_group_domain().map(|mut domain| {
-                std::sync::Arc::make_mut(&mut domain).label = Some(label.id.clone());
-                domain
-            });
+            self.line_domain = super::ops::path_text::line_source(desc, label)
+                .and_then(PlotDescription::line_group_domain)
+                .map(|mut domain| {
+                    std::sync::Arc::make_mut(&mut domain).label = Some(label.id.clone());
+                    domain
+                });
         }
         self
     }

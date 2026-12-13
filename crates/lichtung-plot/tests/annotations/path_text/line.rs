@@ -1,4 +1,6 @@
 //! Scientific labels consume the panel's selected connector operands.
+mod installed;
+
 use lichtung_plot::{
     coordinates::{Affine2D, AxisInterval, AxisScale, Transform2D},
     data::{Bounds, DateValues, SourceRows},
@@ -307,7 +309,7 @@ fn projected_duplicate_is_not_a_gap_and_labels_never_reinvoke_the_callback() -> 
             count.fetch_add(1, Ordering::Relaxed);
             Ok(point)
         })?;
-    let plot = Plot::line_path(
+    let source = Plot::line_path(
         numbers("x", [1., 2., 2., 3., 1., 2.]),
         numbers("y", [0.5, 0.5, 0.5, 0.5, 0.8, 0.8]),
     )
@@ -315,20 +317,43 @@ fn projected_duplicate_is_not_a_gap_and_labels_never_reinvoke_the_callback() -> 
         "color",
         ["road", "road", "road", "road", "other", "other"],
     )?)
-    .style(LinePathStyle::Hue)
-    .coordinates(coords)
-    .size(560, 360)
-    .x_limits(1., 3.)
-    .y_limits(0., 1.);
+    .style(LinePathStyle::Hue);
+    let plot = source
+        .clone()
+        .coordinates(coords)
+        .size(560, 360)
+        .x_limits(1., 3.)
+        .y_limits(0., 1.);
     let root = plot.element_ref(LayerSlot::Primary)?;
-    plot.clone().render()?;
+    let plot = plot.overlay(source)?;
+    let installed = plot.element_ref(LayerSlot::Added(0))?;
+    let strokes = |out: &lichtung_plot::Output| -> Result<_> {
+        let svg = out.encode(Format::svg())?;
+        Ok(std::str::from_utf8(&svg)
+            .unwrap()
+            .matches("<polyline ")
+            .count())
+    };
+    let plain_strokes = strokes(&plot.render()?)?;
+    assert!(plain_strokes > 0);
     let plain = calls.swap(0, Ordering::Relaxed);
     assert!(plain > 0);
     let labelled = plot
         .pathtext(root.group("road"), "R")?
-        .add_named(Element::pathtext(&root, "R").repeat_groups(true), "each")?;
+        .add_named(Element::pathtext(&root, "R").repeat_groups(true), "each")?
+        .add_with(
+            Element::pathtext(&installed, "R").repeat_groups(true),
+            lichtung_plot::elements::Overlay::default()
+                .name("early")
+                .order(LayerOrder::Below),
+        )?
+        .pathtext(installed.group("road"), "R")?;
     let out = labelled.render()?;
-    let metrics = out.text_metrics(labelled.element_ref(LayerSlot::Added(0))?)?;
+    let metrics = out.text_metrics(labelled.element_ref(LayerSlot::Added(1))?)?;
+    assert_eq!(
+        metrics,
+        out.text_metrics(labelled.element_ref("early")?.group("road"))?
+    );
     let each = labelled.element_ref("each")?;
     assert_eq!(metrics, out.text_metrics(each.group("road"))?);
     let other = out.text_metrics(each.group("other"))?;
@@ -340,7 +365,7 @@ fn projected_duplicate_is_not_a_gap_and_labels_never_reinvoke_the_callback() -> 
         (metrics.path().unwrap().length() - area.width()).abs() < 0.003,
         "{metrics:?}, {area:?}"
     );
-    out.encode(Format::svg())?;
+    assert_eq!(strokes(&out)?, plain_strokes);
     assert_eq!(calls.load(Ordering::Relaxed), plain);
     Ok(())
 }

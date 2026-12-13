@@ -93,7 +93,11 @@ impl PlotDescription {
                 references.push(
                     ElementRef::layer(root, placement, instance, current, panel, declaring_panel)
                         .with_domain_revision(Some(rev))
-                        .with_line_domain(self.line_group_domain()),
+                        .with_line_domain(if current == LayerSlot::Primary {
+                            self.line_group_domain()
+                        } else {
+                            None
+                        }),
                 );
             }
         };

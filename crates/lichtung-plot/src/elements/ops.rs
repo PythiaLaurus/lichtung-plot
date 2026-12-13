@@ -1249,6 +1249,11 @@ pub(crate) fn root_layer_refs(
                     };
                     let r = ElementRef::layer(root, placement, id, slot, panel, declaring_panel)
                         .with_domain_revision(Some(rev))
+                        .with_line_domain(
+                            entry
+                                .as_scientific()
+                                .and_then(|sci| sci.source.line_group_domain()),
+                        )
                         .with_label_domain(desc, entry.as_authored().and_then(path_text::label));
                     out.push((r, entry.name().map(str::to_owned)));
                 }
@@ -1510,6 +1515,13 @@ pub(crate) fn resolve_ref(
                     crate::builder::AddedLayerContent::Scientific(sci) => {
                         let sid = &sci.source.identity;
                         let obs_rev = Some(primary_obs_revision(&sci.source, sid));
+                        let domain = sci.source.line_group_domain();
+                        if matches!(reference.selection(), Some(ElementSelection::Group(_)))
+                            && reference.line_group_domain() != domain.as_deref()
+                        {
+                            return Err(stale_ref_error(reference)
+                                .with_prefix("stale installed Line group domain"));
+                        }
                         if reference.parent_id().is_none() {
                             if reference.instance() == sid && reference.role() == ElementRole::Layer
                             {
@@ -1521,7 +1533,8 @@ pub(crate) fn resolve_ref(
                                     reference.panel(),
                                     declaring_panel,
                                 )
-                                .with_domain_revision(obs_rev);
+                                .with_domain_revision(obs_rev)
+                                .with_line_domain(domain);
                                 return Ok((
                                     ResolvedTarget::ScientificRoot {
                                         vec_index,
@@ -1559,7 +1572,8 @@ pub(crate) fn resolve_ref(
                                         reference.panel(),
                                         declaring_panel,
                                         obs_rev,
-                                    );
+                                    )
+                                    .with_line_domain(domain);
                                     return Ok((
                                         ResolvedTarget::ScientificChild {
                                             vec_index,
@@ -1687,7 +1701,8 @@ pub(crate) fn query_elements(
                                 child_panel,
                                 declaring_panel,
                                 srev.clone(),
-                            ),
+                            )
+                            .with_line_domain(sci.source.line_group_domain()),
                             None,
                         ))
                     })
@@ -2433,6 +2448,22 @@ fn validate_group_key(keys: &[GroupKey], key: &GroupKey) -> Result<()> {
     Ok(())
 }
 
+fn repeated_source<'a>(
+    desc: &'a PlotDescription,
+    target: &ResolvedTarget,
+) -> Option<&'a PlotDescription> {
+    let label = match target {
+        ResolvedTarget::AuthoredRoot { vec_index, .. } => {
+            path_text::label(desc.payload.added_layers[*vec_index].as_authored()?)?
+        }
+        ResolvedTarget::AuthoredElement {
+            vec_index, path, ..
+        } => element_at_path(desc.payload.added_layers[*vec_index].as_authored()?, path)?,
+        _ => return None,
+    };
+    path_text::line_source(desc, label)
+}
+
 fn validate_selection(
     desc: &PlotDescription,
     placement: &InstanceId,
@@ -2449,7 +2480,8 @@ fn validate_selection(
                     .into(),
             ));
         };
-        return validate_group_key(&primary_group_keys(desc).1, key);
+        let source = repeated_source(desc, target).ok_or_else(|| stale_ref_error(reference))?;
+        return validate_group_key(&primary_group_keys(source).1, key);
     }
     let (source_rows, row_count, expected_rev, group_keys, member_kinds) = match target {
         ResolvedTarget::PrimaryRoot => (
@@ -2626,9 +2658,13 @@ pub(crate) fn element_info(
         .is_occurrence_restricted()
         .then(|| reference.panel().clone());
     let decl_ref = canonical.declaration();
+    let label_source = decl_ref
+        .is_repeated_label()
+        .then(|| repeated_source(desc, &target))
+        .flatten();
     let authored_members = |layer: &AuthoredLayer| {
-        if decl_ref.is_repeated_label() {
-            let (dims, keys) = primary_group_keys(desc);
+        if let Some(source) = label_source {
+            let (dims, keys) = primary_group_keys(source);
             (dims, keys, Vec::new())
         } else {
             let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
@@ -2886,7 +2922,8 @@ pub(crate) fn element_info(
                 reference.panel(),
                 declaring_panel,
             )
-            .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)));
+            .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)))
+            .with_line_domain(sci.source.line_group_domain());
             let (dims, keys) = primary_group_keys(&sci.source);
             let child_vis = sci
                 .source
@@ -3913,7 +3950,8 @@ pub(crate) fn read_element(
                 declaring_panel,
                 declaring_panel,
             )
-            .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)));
+            .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)))
+            .with_line_domain(sci.source.line_group_domain());
             let data_values = scope_primary_child_data(
                 sci.source.kind,
                 role,
@@ -6249,6 +6287,11 @@ pub(crate) fn replace_element(
                 declaring_panel,
             )
             .with_domain_revision(Some(new_id))
+            .with_line_domain(
+                staged.payload.added_layers[vec_index]
+                    .as_scientific()
+                    .and_then(|sci| sci.source.line_group_domain()),
+            )
             .with_label_domain(
                 &staged,
                 staged.payload.added_layers[vec_index]

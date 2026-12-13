@@ -143,8 +143,9 @@ Trajectory/Neutral LinePath groups own connectivity while hue may vary by row;
 their hue keys explain points, not neutral connectors. Hiding Neutral LinePath
 markers suppresses that inert hue contribution.
 
-The primary declaration and its Line leaf expose the observed connection
-keys in first source occurrence order. For Line and Hue LinePath use
+Each primary or installed scientific line layer and its Line leaf expose
+the observed connection keys in first source occurrence order.
+For Line and Hue LinePath use
 `ElementInfo::group_dimensions()` order: Hue, then Group, omitting absent
 roles. An aligned common field counts once as Group. Neutral LinePath
 uses only the actual path group, if present. A required constructor group
@@ -163,6 +164,15 @@ through a retained common vertex, even if an excursion into a break
 returns to the same display point. [Path labels](05_LAYOUT_SYSTEM.md#rigid-path-labels)
 consume these same operands and connectivity, without another scientific
 preparation or projection callback.
+
+For a scientific overlay use the host panel's actual `MeasuredScientificDraw`
+and its `SelectedMarkPlan`. The overlay registration supplies that panel's
+filtered groups for font admission; the selected marks supply the retained
+connectors under the effective shared or independent axes and breaks.
+Within one measurement pass a preceding label may request that installation's
+plan early. Reuse it for later labels and at the layer's draw position.
+Only that position contributes the layer's geometry, paint and pick owners.
+Never substitute another installation or the primary plan for an absent one.
 
 Split straight source segments against the union of open break strips
 before projection. Order crossings by their exact parameters for the

@@ -5,9 +5,11 @@ mod baseline;
 pub(super) use baseline::ink::project as project_ink;
 
 use super::{AuthoredLayer, AuthoredLayerScaleContext, FrameContext, MemberOverrides, Transform2D};
+use crate::builder::PlotDescription;
 use crate::data::GroupKey;
 use crate::elements::ops::path_text::{self, Carrier};
-use crate::elements::{Path2D, PathTextCarrier, PathTextGuide};
+use crate::elements::{LayerSlot, Path2D, PathTextCarrier, PathTextGuide};
+use crate::plots::line::{LinePayload, LineRoute, PreparedLine};
 use crate::render::backend::PlacedText;
 use crate::{Error, Result};
 
@@ -41,6 +43,114 @@ pub(super) struct ResolvedGuide<'a> {
     transform: Transform2D,
 }
 
+/// Use the actual registration (including source-view and split masks) for
+/// admitting text edits. The edits themselves belong to the host label.
+pub(super) fn prepared_line<'a>(
+    host: &'a crate::orchestrator::registration::PlotRegistration<'_>,
+    el: &crate::Element,
+) -> Option<&'a PreparedLine> {
+    let registered = match path_text::dependency(el)?.layer_slot() {
+        LayerSlot::Primary => host,
+        LayerSlot::Added(_) => {
+            let (slot, sci) = path_text::installed(host.source, el)?;
+            let ov = crate::orchestrator::scientific_overlay::find_prepared_overlay(
+                &host.scientific_overlays,
+                slot,
+            )?;
+            if ov.registration.source.identity != sci.source.identity {
+                return None;
+            }
+            &ov.registration
+        }
+    };
+    match registered.family.as_ref() {
+        crate::orchestrator::registration::FamilyRef::Line { marks, .. } => Some(marks),
+        _ => None,
+    }
+}
+
+pub(super) struct SelectedLine<'a> {
+    pub(super) payload: &'a LinePayload,
+    source: &'a PlotDescription,
+    slot: LayerSlot,
+}
+
+impl SelectedLine<'_> {
+    fn carrier(
+        &self,
+        route: &LineRoute<'_>,
+        ctx: &AuthoredLayerScaleContext<'_>,
+        height: f64,
+    ) -> Result<Path2D> {
+        let path = route.carrier(height).map_err(|e| {
+            e.with_prefix(&format!(
+                "{:?} {:?} carrier group {:?} in panel {:?}",
+                self.slot,
+                self.source.kind(),
+                route.key,
+                ctx.lines.panel
+            ))
+        })?;
+        // Line edits belong to the scientific source, text edits to the host.
+        let edit = crate::elements::ops::resolve_primary_mark_override(
+            self.source,
+            Some(ctx.owner.placement),
+            crate::elements::ElementRole::Line,
+            None,
+            None,
+            None,
+            route.key,
+            None,
+            ctx.members.occurrence.as_ref(),
+        );
+        Ok(crate::elements::primary_emit::apply_path_transform(
+            path, &edit,
+        ))
+    }
+}
+
+fn selected_line<'a>(
+    context: &AuthoredLayerScaleContext<'a>,
+    slot: LayerSlot,
+    source: &'a PlotDescription,
+) -> Result<SelectedLine<'a>> {
+    let lines = context.lines;
+    let (payload, source) = match slot {
+        LayerSlot::Primary => lines.primary.map(|line| (line, source)),
+        LayerSlot::Added(index) => lines
+            .installed
+            .get(&index)
+            .and_then(Option::as_ref)
+            .and_then(|draw| {
+                if draw.primary_context.layer_slot != slot
+                    || draw.primary_context.layer_identity != source.identity
+                    || draw.owner != *lines.panel
+                {
+                    return None;
+                }
+                match &draw.marks.payload {
+                    crate::layout::interior::MarkPayload::Line(line) => Some((line, &draw.source)),
+                    _ => None,
+                }
+            }),
+    }
+    .ok_or_else(|| {
+        Error::Render(
+            format!(
+                "{slot:?} {:?} carrier has no prepared route in panel {:?}",
+                source.kind(),
+                lines.panel
+            )
+            .into(),
+        )
+    })?;
+    Ok(SelectedLine {
+        payload,
+        source,
+        slot,
+    })
+}
+
 fn resolve<'a>(
     guide: &'a PathTextGuide,
     inherited: &Transform2D,
@@ -57,20 +167,13 @@ fn resolve<'a>(
             let source = context.source;
             let (layer, leaf) = match path_text::resolve(source, context.owner, reference)? {
                 Carrier::Native(layer, leaf) => (layer, leaf),
-                Carrier::PrimaryLine { group, .. } => {
-                    let line = context.primary_line.ok_or_else(|| {
-                        Error::Render(
-                            "primary Line carrier has no selected line plan in this panel".into(),
-                        )
-                    })?;
-                    let occurrence = context.members.occurrence.as_ref();
-                    let panel = occurrence.unwrap_or(context.owner.declaring_panel);
-                    let path = line.route(group, source.kind(), panel)?.carrier(
-                        source,
-                        context.owner,
-                        occurrence,
-                        frame.figure_height,
-                    )?;
+                Carrier::Line { source, group, .. } => {
+                    let slot = reference.layer_slot();
+                    let line = selected_line(context, slot, source)?;
+                    let route =
+                        line.payload
+                            .route(group, slot, source.kind(), context.lines.panel)?;
+                    let path = line.carrier(&route, context, frame.figure_height)?;
                     return Ok(ResolvedGuide {
                         guide,
                         geometry: GuidePath::ProjectedLine(path),
@@ -191,18 +294,20 @@ pub(super) fn edited_group(
 }
 
 pub(super) fn repeated_line<'a>(
-    guide: &PathTextGuide,
+    guide: &'a PathTextGuide,
     context: &AuthoredLayerScaleContext<'a>,
-) -> Result<&'a crate::plots::line::LinePayload> {
+) -> Result<SelectedLine<'a>> {
     let PathTextCarrier::Element(reference) = &guide.carrier else {
         return Err(Error::Data(
             "pathtext repeat_groups requires a scientific line reference".into(),
         ));
     };
-    path_text::resolve_guide(context.source, context.owner, reference, true)?;
-    context.primary_line.ok_or_else(|| {
-        Error::Render("primary Line carrier has no selected line plan in this panel".into())
-    })
+    let Carrier::Line { source, .. } =
+        path_text::resolve_guide(context.source, context.owner, reference, true)?
+    else {
+        unreachable!("repeat_groups requires a scientific line")
+    };
+    selected_line(context, reference.layer_slot(), source)
 }
 
 #[expect(
@@ -243,14 +348,13 @@ pub(super) fn emit(
         ));
     };
     let line = repeated_line(guide, ctx)?;
-    let occurrence = ctx.members.occurrence.as_ref();
-    let panel = occurrence.unwrap_or(ctx.owner.declaring_panel);
+    let panel = ctx.lines.panel;
     let mut shared = None;
-    for route in line.routes() {
+    for route in line.payload.routes() {
         crate::operation::check()?;
-        let key = route.key.ok_or_else(|| {
-            Error::Render("missing original group on repeated primary line".into())
-        })?;
+        let key = route
+            .key
+            .ok_or_else(|| Error::Render("missing original group on repeated line".into()))?;
         let edited = edited_group(ctx.source, &ctx.members, el, layer, key, request.theme);
         let item = edited.as_ref().unwrap_or(el);
         let text = item.kind.declared_text().expect("pathtext");
@@ -261,7 +365,7 @@ pub(super) fn emit(
             continue;
         }
         let mut positioned = || -> Result<_> {
-            let path = route.carrier(ctx.source, ctx.owner, occurrence, frame.figure_height)?;
+            let path = line.carrier(&route, ctx, frame.figure_height)?;
             let resolved = ResolvedGuide {
                 guide,
                 geometry: GuidePath::ProjectedLine(path),

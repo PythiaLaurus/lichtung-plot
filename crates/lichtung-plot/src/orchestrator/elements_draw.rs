@@ -12,6 +12,7 @@ mod text;
 
 use std::sync::Arc;
 
+use super::scientific_overlay::{measure_scientific_layer, MeasuredScientificDraw};
 use crate::builder::PlotDescription;
 use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
 use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
@@ -78,7 +79,7 @@ pub(crate) enum DrawOp {
 #[derive(Debug, Clone)]
 pub(crate) enum MeasuredAddedOp {
     Authored(Vec<DrawOp>),
-    Scientific(Box<crate::orchestrator::scientific_overlay::MeasuredScientificDraw>),
+    Scientific(Arc<MeasuredScientificDraw>),
 }
 
 /// Frozen authored and native scientific attached-layer content ready for deterministic replay
@@ -254,6 +255,29 @@ impl AuthoredElementsSnapshot {
             placement,
             declaring_panel,
         };
+        let mut lines = PanelLines {
+            panel: active_panel,
+            primary: primary_line,
+            installed: std::collections::HashMap::new(),
+        };
+        let measure = |slot, sci: &crate::builder::ScientificLayer| -> Result<_> {
+            let ctx = host_context.ok_or_else(|| Error::Render(
+                "measuring an overlaid native scientific layer requires host PlotMeasureContext".into(),
+            ))?;
+            Ok(measure_scientific_layer(
+                source,
+                ctx,
+                slot,
+                sci,
+                projection,
+                root_size,
+                facet_cell,
+                pick_ref,
+                shared_secondary,
+                host_categories,
+            )?
+            .map(Arc::new))
+        };
         for (entry, is_before) in ordered_entries {
             let target_items = if is_before {
                 &mut before_primary
@@ -262,28 +286,20 @@ impl AuthoredElementsSnapshot {
             };
             let raw_layer = match &entry.content {
                 crate::builder::AddedLayerContent::Scientific(sci) => {
-                    let Some(ctx) = host_context else {
-                        return Err(Error::Render(
-                            "measuring an overlaid native scientific layer requires host PlotMeasureContext"
-                                .into(),
-                        ));
+                    let draw = if matches!(
+                        sci.source.kind(),
+                        crate::plots::PlotKind::Line | crate::plots::PlotKind::LinePath
+                    ) {
+                        lines
+                            .ensure(entry.slot, || measure(entry.slot, sci))?
+                            .clone()
+                    } else {
+                        measure(entry.slot, sci)?
                     };
-                    if let Some(measured) =
-                        crate::orchestrator::scientific_overlay::measure_scientific_layer(
-                            source,
-                            ctx,
-                            entry.slot,
-                            sci,
-                            projection,
-                            root_size,
-                            facet_cell,
-                            pick_ref,
-                            shared_secondary,
-                            host_categories,
-                            geometry,
-                        )?
-                    {
-                        target_items.push(MeasuredAddedOp::Scientific(Box::new(measured)));
+                    // Only the original drawing slot contributes geometry and ink.
+                    if let Some(draw) = draw {
+                        geometry.append(&draw.marks.geometry)?;
+                        target_items.push(MeasuredAddedOp::Scientific(draw));
                     }
                     continue;
                 }
@@ -310,20 +326,27 @@ impl AuthoredElementsSnapshot {
                     continue;
                 }
             }
+            // A guide may precede its carrier. Measure only referenced installations
+            // early and reuse the same plan at their normal drawing positions.
+            for el in &layer.elements {
+                if let Some((slot, sci)) = label_ops::installed(source, el) {
+                    lines.ensure(slot, || measure(slot, sci))?;
+                }
+            }
+            let layer_scales = AuthoredLayerScaleContext::for_layer(
+                source,
+                owner,
+                &lines,
+                host_context.map(|ctx| &ctx.registered.scope.scales),
+                entry.slot,
+                layer,
+                facet_cell.is_some().then_some(active_panel),
+            );
             if !layer.visible {
                 if let (Some(op), Some(context)) = (operation, pick_ref) {
-                    let scales = AuthoredLayerScaleContext::for_layer(
-                        source,
-                        owner,
-                        primary_line,
-                        None,
-                        entry.slot,
-                        layer,
-                        facet_cell.is_some().then_some(active_panel),
-                    );
                     let entries = text::hidden_layer(
                         layer,
-                        &scales,
+                        &layer_scales,
                         entry.slot,
                         context,
                         root_size.1,
@@ -416,16 +439,6 @@ impl AuthoredElementsSnapshot {
             } else {
                 layer
             };
-            let occ_for_members = facet_cell.is_some().then_some(active_panel);
-            let layer_scales = AuthoredLayerScaleContext::for_layer(
-                source,
-                owner,
-                primary_line,
-                host_context.map(|ctx| &ctx.registered.scope.scales),
-                entry.slot,
-                effective_layer,
-                occ_for_members,
-            );
             let emit_res = if capturing_drawn || capturing_picks {
                 emit_authored_layer_captured(
                     entry.slot,
@@ -1085,7 +1098,7 @@ fn axis_value_present(values: &AxisValues, index: usize) -> bool {
 }
 
 struct AuthoredTextCensus<'a, 'st> {
-    line: Option<(&'a PlotDescription, &'a crate::plots::line::PreparedLine)>,
+    registration: Option<&'a crate::orchestrator::registration::PlotRegistration<'a>>,
     members: &'a MemberOverrides,
     theme: &'a ResolvedTheme,
     facet_cell: Option<&'a crate::layout::FacetCell>,
@@ -1229,12 +1242,6 @@ pub(crate) fn collect_plot_authored_layer_text_requirements(
         vec![(None, default_panel, fallback_theme)]
     };
     for (index, (facet_cell, active_panel, theme)) in panels.into_iter().enumerate() {
-        let line = plots.and_then(|regs| match regs[index].family.as_ref() {
-            crate::orchestrator::registration::FamilyRef::Line { marks, .. } => {
-                Some((source, marks))
-            }
-            _ => None,
-        });
         let members = MemberOverrides::new(source, facet_cell.is_some().then_some(&active_panel));
         for &(entry, _) in &ordered {
             let crate::builder::AddedLayerContent::Authored(raw_layer) = &entry.content else {
@@ -1265,7 +1272,7 @@ pub(crate) fn collect_plot_authored_layer_text_requirements(
                 }
             }
             let mut census = AuthoredTextCensus {
-                line,
+                registration: plots.map(|regs| &regs[index]),
                 members: &members,
                 theme,
                 facet_cell,
@@ -1336,14 +1343,18 @@ fn collect_element_text_requirements(
 
     match &el.kind {
         ElementKind::PathText { text, guide } => {
-            if let (true, Some(layer), Some((source, line))) =
-                (guide.repeat_groups, layer, census.line)
+            if let (true, Some(layer), Some(host)) =
+                (guide.repeat_groups, layer, census.registration)
             {
+                let Some(line) = path_text::prepared_line(host, el) else {
+                    // A filtered-out carrier is diagnosed on the targeted panel.
+                    return Ok(());
+                };
                 let mut base = false;
                 for key in line.group_keys() {
                     crate::operation::check()?;
                     if let Some(edited) = path_text::edited_group(
-                        source,
+                        host.source,
                         census.members,
                         el,
                         layer,
@@ -1579,7 +1590,7 @@ fn prepare_standalone_authored_layer(
                 .child(crate::layout::AddressRole::SpecializedInterior, 0)?;
             let mut body_index = 0_u32;
             let mut collector = AuthoredTextCensus {
-                line: None,
+                registration: None,
                 members: &MemberOverrides::default(),
                 theme: resolved_theme,
                 facet_cell: None,
@@ -5856,10 +5867,32 @@ fn build_custom_context(
     }
 }
 
+/// Shared only within this panel and measurement pass. A cached `None`
+/// means this installation had no selected plan in this occurrence.
+struct PanelLines<'a> {
+    panel: &'a crate::layout::PanelPath,
+    primary: Option<&'a crate::plots::line::LinePayload>,
+    installed: std::collections::HashMap<usize, Option<Arc<MeasuredScientificDraw>>>,
+}
+
+impl PanelLines<'_> {
+    fn ensure(
+        &mut self,
+        slot: usize,
+        measure: impl FnOnce() -> Result<Option<Arc<MeasuredScientificDraw>>>,
+    ) -> Result<&Option<Arc<MeasuredScientificDraw>>> {
+        use std::collections::hash_map::Entry;
+        Ok(match self.installed.entry(slot) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(measure()?),
+        })
+    }
+}
+
 struct AuthoredLayerScaleContext<'a> {
     source: &'a PlotDescription,
     owner: label_ops::Scope<'a>,
-    primary_line: Option<&'a crate::plots::line::LinePayload>,
+    lines: &'a PanelLines<'a>,
     shared_size_domain: Option<(f64, f64)>,
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
@@ -5883,7 +5916,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
     fn for_layer(
         source: &'a PlotDescription,
         owner: label_ops::Scope<'a>,
-        primary_line: Option<&'a crate::plots::line::LinePayload>,
+        lines: &'a PanelLines<'a>,
         scope_scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
         slot: usize,
         layer: &AuthoredLayer,
@@ -5967,7 +6000,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 .or_else(|| source.categorical_color_scale_spec().cloned()),
             source,
             owner,
-            primary_line,
+            lines,
             members: MemberOverrides::new(source, occurrence),
         }
     }

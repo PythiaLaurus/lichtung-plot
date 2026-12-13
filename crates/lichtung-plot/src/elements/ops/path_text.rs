@@ -1,4 +1,4 @@
-//! Live path-label dependencies on terminal native paths and primary lines.
+//! Live path-label dependencies on terminal native paths and scientific lines.
 
 use super::{
     element_at_path, resolve_ref, AuthoredLayer, Element, ElementKind, ElementRef, ElementRole,
@@ -7,7 +7,7 @@ use super::{
 use crate::data::GroupKey;
 use crate::elements::{
     path_text::conflicting_layout, ElementEditField, ElementSelection, ElementSnapshot,
-    LayerDeclaration, PathTextCarrier,
+    LayerDeclaration, LayerSlot, PathTextCarrier,
 };
 use std::collections::HashSet;
 
@@ -26,7 +26,7 @@ pub(crate) fn label(layer: &AuthoredLayer) -> Option<&Element> {
 }
 
 fn repeat_error() -> Error {
-    Error::Data("pathtext repeat_groups requires an unselected primary Line or LinePath with original connection groups".into())
+    Error::Data("pathtext repeat_groups requires an unselected Line or LinePath with original connection groups".into())
 }
 
 pub(crate) fn resolve_guide<'a>(
@@ -37,8 +37,8 @@ pub(crate) fn resolve_guide<'a>(
 ) -> Result<Carrier<'a>> {
     let carrier = resolve(desc, scope, reference)?;
     if repeat
-        && (!matches!(carrier, Carrier::PrimaryLine { group: None, .. })
-            || desc.line_group_domain().is_none())
+        && !matches!(carrier, Carrier::Line { source, group: None, .. }
+            if source.line_group_domain().is_some())
     {
         return Err(repeat_error());
     }
@@ -77,13 +77,49 @@ pub(super) fn prune_delegated_edits(before: &PlotDescription, after: &mut PlotDe
     });
 }
 
-pub(super) fn dependency(el: &Element) -> Option<&ElementRef> {
+pub(crate) fn dependency(el: &Element) -> Option<&ElementRef> {
     if let ElementKind::PathText { guide, .. } = &el.kind {
         if let PathTextCarrier::Element(reference) = &guide.carrier {
             return Some(reference);
         }
     }
     None
+}
+
+/// The stored dependency is always a leaf, even when supplied as a layer.
+/// Check both births before following it into an installed scientific source.
+pub(crate) fn installed<'a>(
+    host: &'a PlotDescription,
+    el: &Element,
+) -> Option<(usize, &'a crate::builder::ScientificLayer)> {
+    let r = dependency(el)?;
+    let LayerSlot::Added(slot) = r.layer_slot() else {
+        return None;
+    };
+    let sci = host
+        .added_layers_spec()
+        .iter()
+        .find(|entry| entry.slot == slot)?
+        .as_scientific()?;
+    let source = &sci.source;
+    (r.role() == ElementRole::Line
+        && r.parent_id() == Some(&source.identity)
+        && source
+            .payload
+            .primary_child_ids
+            .get(ElementRole::Line, None, 0)
+            == Some(r.instance()))
+    .then_some((slot, sci))
+}
+
+pub(crate) fn line_source<'a>(
+    host: &'a PlotDescription,
+    el: &Element,
+) -> Option<&'a PlotDescription> {
+    match dependency(el)?.layer_slot() {
+        LayerSlot::Primary => Some(host),
+        LayerSlot::Added(_) => installed(host, el).map(|(_, sci)| &sci.source),
+    }
 }
 
 fn contains_dependency(el: &Element) -> bool {
@@ -129,7 +165,8 @@ impl<'a> Scope<'a> {
 
 pub(crate) enum Carrier<'a> {
     Native(&'a AuthoredLayer, &'a Element),
-    PrimaryLine {
+    Line {
+        source: &'a PlotDescription,
         id: &'a InstanceId,
         group: Option<&'a GroupKey>,
     },
@@ -155,22 +192,41 @@ pub(crate) fn resolve<'a>(
             "pathtext requires a carrier declared in the same panel; target the label layer to restrict a facet occurrence".into(),
         ));
     }
+    let line = match &target {
+        ResolvedTarget::PrimaryRoot
+        | ResolvedTarget::PrimaryChild {
+            role: ElementRole::Line,
+            ..
+        } => Some(desc),
+        ResolvedTarget::ScientificRoot { vec_index, .. }
+        | ResolvedTarget::ScientificChild {
+            vec_index,
+            role: ElementRole::Line,
+            ..
+        } => desc.added_layers_spec()[*vec_index]
+            .as_scientific()
+            .map(|sci| &sci.source),
+        _ => None,
+    };
+    if let Some(source) = line.filter(|s| matches!(s.kind(), PlotKind::Line | PlotKind::LinePath)) {
+        let id = source
+            .payload
+            .primary_child_ids
+            .get(ElementRole::Line, None, 0)
+            .ok_or_else(|| Error::Data("pathtext: missing Line declaration".into()))?;
+        let group = match reference.selection() {
+            None => None,
+            Some(ElementSelection::Group(key)) => Some(key),
+            Some(_) => return Err(Error::Data(
+                "pathtext Line accepts only an original group key, not a row or member selection"
+                    .into(),
+            )),
+        };
+        return Ok(Carrier::Line { source, id, group });
+    }
     let (index, path) = match target {
-        ResolvedTarget::PrimaryRoot | ResolvedTarget::PrimaryChild { role: ElementRole::Line, .. }
-            if matches!(desc.kind(), PlotKind::Line | PlotKind::LinePath) => {
-                // One Line declaration can produce several routes. Only the
-                // selected panel plan knows the actual connection groups.
-                let id = desc.payload.primary_child_ids.get(ElementRole::Line, None, 0)
-                    .ok_or_else(|| Error::Data("pathtext: missing primary Line declaration".into()))?;
-                let group = match reference.selection() {
-                    None => None,
-                    Some(ElementSelection::Group(key)) => Some(key),
-                    Some(_) => return Err(Error::Data("pathtext primary Line accepts only an original group key, not a row or member selection".into())),
-                };
-                return Ok(Carrier::PrimaryLine { id, group });
-            }
         _ if reference.selection().is_some() => return Err(Error::Data(
-            "pathtext group selection requires the primary Line of Line or LinePath; other member selections are unsupported".into(),
+            "pathtext group selection requires a Line or LinePath; other member selections are unsupported".into(),
         )),
         ResolvedTarget::AuthoredRoot { vec_index, .. } => (vec_index, None),
         ResolvedTarget::AuthoredElement {
@@ -182,7 +238,7 @@ pub(crate) fn resolve<'a>(
             ))
         }
         _ => return Err(Error::Data(format!(
-            "pathtext cannot use {:?} {:?} on {:?}; expected a native Element::path or the primary Line of Line or LinePath",
+            "pathtext cannot use {:?} {:?} on {:?}; expected a native Element::path or a Line or LinePath",
             reference.layer_slot(), reference.role(), desc.kind()
         ).into())),
     };
@@ -246,17 +302,35 @@ fn bind(
     if let PathTextCarrier::Element(reference) = &mut guide.carrier {
         let carrier = resolve_guide(desc, source, reference, guide.repeat_groups)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
-        let (parent, id, role, revision, group) = match carrier {
-            Carrier::Native(owner, path) => {
-                (&owner.id, &path.id, path.role(), owner.id.clone(), None)
-            }
-            Carrier::PrimaryLine { id, group } => (
-                target.placement,
-                id,
-                ElementRole::Line,
-                super::primary_obs_revision(desc, target.placement),
-                group,
+        let (parent, id, role, revision, domain, group) = match carrier {
+            Carrier::Native(owner, path) => (
+                &owner.id,
+                &path.id,
+                path.role(),
+                owner.id.clone(),
+                None,
+                None,
             ),
+            Carrier::Line { source, id, group } => {
+                let parent = match reference.layer_slot() {
+                    LayerSlot::Primary => target.placement,
+                    LayerSlot::Added(_) => &source.identity,
+                };
+                if let Some(key) = group {
+                    // Declaration membership is independent of filtering in the actual panel.
+                    super::validate_group_key(&super::primary_group_keys(source).1, key).map_err(
+                        |e| e.with_prefix(&format!("pathtext {:?} carrier", text.as_str())),
+                    )?;
+                }
+                (
+                    parent,
+                    id,
+                    ElementRole::Line,
+                    super::primary_obs_revision(source, parent),
+                    source.line_group_domain(),
+                    group,
+                )
+            }
         };
         let bound = ElementRef::child(
             target.root,
@@ -270,12 +344,8 @@ fn bind(
             target.declaring_panel,
             Some(revision),
         )
-        .with_line_domain(desc.line_group_domain());
+        .with_line_domain(domain);
         *reference = if let Some(key) = group {
-            // Declaration membership is knowable before any scientific
-            // preparation. Panel membership is checked on the actual plan.
-            super::validate_group_key(&super::primary_group_keys(desc).1, key)
-                .map_err(|e| e.with_prefix(&format!("pathtext {:?} carrier", text.as_str())))?;
             bound.group(key.clone())
         } else {
             bound
@@ -415,7 +485,12 @@ pub(super) fn validate_change(
             if dead.contains(reference.instance()) {
                 let name = match resolve(before, scope, reference)? {
                     Carrier::Native(owner, _) => owner.name.as_deref(),
-                    Carrier::PrimaryLine { .. } => Some("primary Line"),
+                    Carrier::Line { .. } => match reference.layer_slot() {
+                        LayerSlot::Primary => Some("primary Line"),
+                        LayerSlot::Added(_) => installed(before, el)
+                            .and_then(|(_, sci)| sci.name.as_deref())
+                            .or(Some("installed Line")),
+                    },
                 };
                 return Err(Error::Data(format!(
                     "cannot remove or replace pathtext carrier {:?} ({:?}); still required by pathtext {:?}",

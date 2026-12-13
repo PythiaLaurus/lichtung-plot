@@ -547,21 +547,28 @@ retains the supplied `Text` and `elements::PathTextGuide` with one `carrier`:
   specifies top-down page pixels.
 - `Element(ElementRef)` accepts an owned or borrowed declaration reference
   on the same Plot. Resolve a direct `Element::path` leaf or its unambiguous
-  layer, or the primary `ElementRole::Line` of ordinary Line or LinePath.
-  Bind layer shorthand (including `plot.element_ref(LayerSlot::Primary)?`)
-  to the actual leaf at attachment.
+  layer, or the `ElementRole::Line` of ordinary Line or LinePath on the
+  primary layer or an already installed scientific overlay. Query the
+  carrier on the host after installation. Bind layer shorthand (including
+  `LayerSlot::Primary` or `LayerSlot::Added(slot)`) to the actual leaf at
+  attachment.
   `read_element` retains that reference, even when the snapshot is detached;
   `get_path()` returns `None`. A same-named or same-slot replacement cannot
   satisfy the dependency. `with_path` supplies an explicit guide instead.
 
 By default a scientific line requires **one selected route in the actual panel**.
-Use `ElementRef::group(key)` on either the primary layer or the Line leaf.
+Use `ElementRef::group(key)` on either the carrier layer or the Line leaf.
 Validate the complete original key on attachment and retain it on the
 leaf reference through readback, replacement and Canvas installation.
 Without a key, multiple prepared routes are ambiguous even if only one
 is visible. A selected key must have a route with a usable segment in each
 panel targeted by the label. Target the label layer to restrict facets;
 do not widen a panel-restricted carrier reference to the declaration.
+For an installed carrier, apply its actual panel target and intersection
+of `source_view` and split rows. A targeted label needs a prepared route:
+diagnose the slot and panel if the installation is excluded, filtered
+empty or hidden before preparation. Suppressing only the Line's ink does
+not remove a prepared route.
 Part numbering and stationing are local to the selected route.
 Use its [projected connectors](02_RENDERING_CONTRACT.md#paths-layers-and-specialized-inputs)
 and effective line edits, excluding markers, ribbons and supplemental layers.
@@ -571,8 +578,8 @@ of source contour zero. Ordinary clipping preserves full travel;
 `visible_only(true)` selects panel-clipped runs before measurement.
 
 `PathText::repeat_groups(true)` sets `PathTextGuide.repeat_groups` (default
-false). Accept only an unselected primary Line or LinePath with an original
-connection group domain. A point-paint hue alone on Neutral LinePath is
+false). Accept only an unselected primary or installed Line or LinePath
+with an original connection group domain. A point-paint hue alone on Neutral LinePath is
 insufficient. Reject explicit or native paths and single-key selection.
 Keep one declaration and one dependency. In each targeted panel, walk
 the actual route ranges in paint order, sharing the shaped line across
@@ -586,9 +593,9 @@ layer and element transforms, axis bindings and local edits in that panel.
 Drawing order and carrier ink visibility do not determine the geometry.
 The label owns its text, station, normal offset, clip, metrics, pick target
 and frozen output. Reject a second placement or axis binding on the label.
-Reject other labels, other scientific roles or families, added scientific
-layers, member carriers, group ancestors, marker prototypes, local viewports,
-targeted or split carriers, and ambiguous layers. Whole Plot placement on a
+Reject other labels, other scientific roles or families, row and positional
+member carriers, group ancestors, marker prototypes, local viewports,
+targeted or split native paths, and ambiguous layers. Whole Plot placement on a
 Canvas binds internal references to the installed leaves. Readback, edits,
 measurement and picking use the same panel owner. Rebinding by replacement
 requires a live carrier in that placement. Plot overlay cannot yet relocate

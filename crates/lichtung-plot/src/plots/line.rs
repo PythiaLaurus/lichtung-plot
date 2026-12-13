@@ -1955,16 +1955,8 @@ pub(crate) struct LineRoute<'a> {
 impl LineRoute<'_> {
     /// Adapt the chosen connector operands to the page-space baseline.
     /// No producer, data lookup, projection or style callback runs here.
-    pub(crate) fn carrier(
-        &self,
-        source: &PlotDescription,
-        owner: crate::elements::ops::path_text::Scope<'_>,
-        occurrence: Option<&crate::layout::PanelPath>,
-        height: f64,
-    ) -> Result<crate::elements::Path2D, Error> {
-        use crate::elements::{ElementRole, Path2D, PathCommand};
-        let panel = occurrence.unwrap_or(owner.declaring_panel);
-        let group = self.key;
+    pub(crate) fn carrier(&self, height: f64) -> Result<crate::elements::Path2D, Error> {
+        use crate::elements::{Path2D, PathCommand};
         let mut path = Path2D::new();
         let mut has_length = false;
         for mark in self.marks {
@@ -1993,28 +1985,9 @@ impl LineRoute<'_> {
             }
         }
         if !has_length {
-            return Err(Error::Render(
-                format!(
-                "primary {:?} carrier group {group:?} has no retained segments in panel {panel:?}",
-                source.kind()
-            )
-                .into(),
-            ));
+            return Err(Error::Render("no retained segments".into()));
         }
-        let edit = crate::elements::ops::resolve_primary_mark_override(
-            source,
-            Some(owner.placement),
-            ElementRole::Line,
-            None,
-            None,
-            None,
-            group,
-            None,
-            occurrence,
-        );
-        Ok(crate::elements::primary_emit::apply_path_transform(
-            path, &edit,
-        ))
+        Ok(path)
     }
 }
 
@@ -2035,6 +2008,7 @@ impl LinePayload {
     pub(crate) fn route(
         &self,
         selected: Option<&GroupKey>,
+        slot: crate::elements::LayerSlot,
         kind: PlotKind,
         panel: &crate::layout::PanelPath,
     ) -> Result<LineRoute<'_>, Error> {
@@ -2042,7 +2016,7 @@ impl LinePayload {
             return self.routes().find(|r| r.key == Some(key)).ok_or_else(|| {
                 Error::Render(
                     format!(
-                        "primary {kind:?} carrier group {key:?} has no route in panel {panel:?}"
+                        "{slot:?} {kind:?} carrier group {key:?} has no route in panel {panel:?}"
                     )
                     .into(),
                 )
@@ -2050,12 +2024,12 @@ impl LinePayload {
         }
         let route = self.routes().next().ok_or_else(|| {
             Error::Render(
-                format!("primary {kind:?} carrier has no route in panel {panel:?}").into(),
+                format!("{slot:?} {kind:?} carrier has no route in panel {panel:?}").into(),
             )
         })?;
         if self.routes.len() > 1 {
             return Err(Error::Render(format!(
-                "ambiguous primary {kind:?} carrier: {} routes in panel {panel:?}; pathtext requires a single route; select an original key with ElementRef::group",
+                "ambiguous {slot:?} {kind:?} carrier: {} routes in panel {panel:?}; pathtext requires a single route; select an original key with ElementRef::group",
                 self.routes.len()
             ).into()));
         }

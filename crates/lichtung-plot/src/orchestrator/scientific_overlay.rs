@@ -40,7 +40,6 @@ use crate::plots::shared_x::prepared::{
     prepare_scatter_plot,
 };
 use crate::render::backend::Backend;
-use crate::render::geometry::GeometrySnapshot;
 use crate::spec::{PlotKind, PlotMeasureContext};
 use crate::stats::ScientificResultEntry;
 use crate::style::{BlendMode, Isolation};
@@ -1553,7 +1552,7 @@ fn host_layer_group_override(
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "bridges host measure context, secondary axes, category maps, picking context, and geometry"
+    reason = "bridges host measure context, secondary axes, category maps, and picking context"
 )]
 pub(crate) fn measure_scientific_layer(
     host_source: &PlotDescription,
@@ -1566,7 +1565,6 @@ pub(crate) fn measure_scientific_layer(
     pick_ref: Option<PickRefContext<'_>>,
     shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
     host_categories: [Option<&HostCategoryMap>; 2],
-    geometry: &mut GeometrySnapshot,
 ) -> Result<Option<MeasuredScientificDraw>> {
     if !sci.visible {
         return Ok(None);
@@ -1711,7 +1709,6 @@ pub(crate) fn measure_scientific_layer(
         _ => measure_selected_interior(&ov_ctx, &ov_layout, &ov_request).map(|m| m.marks),
     };
     let marks = marks_res.map_err(PlanError::into_error)?;
-    geometry.append(&marks.geometry)?;
 
     let (root_id, placement_id, declaring_panel, panel_path) = match pick_ref {
         Some((r, p, dp, pp)) => (r.clone(), p.clone(), dp.clone(), pp.clone()),
@@ -3103,6 +3100,15 @@ mod tests {
             .expect("attach regression")
             .overlay(hued_line)
             .expect("attach hued line");
+        let road = combined
+            .element_ref(LayerSlot::Added(1))
+            .expect("installed line");
+        let combined = combined
+            .add_with(
+                Element::pathtext(&road, "I").repeat_groups(true),
+                Overlay::default().order(LayerOrder::Below),
+            )
+            .expect("label before its carrier");
 
         // 1. render_with_results prepares each overlay occurrence strictly ONCE
         //    (covering bounds, auto legend keys, measure, and result collection).

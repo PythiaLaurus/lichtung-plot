@@ -188,15 +188,19 @@ primary scientific layer while enabling direct authored layers and editing.
   retired by a structural edit, including descendants. Removing the label
   and carrier together is legal; replacing the carrier with identical
   content while the dependency survives is not. Reordering siblings and
-  editing properties preserve identity.
-- A primary line group selection addresses the complete original key in
-  its actual connection fields. Recheck membership on the current binding.
+  editing properties preserve identity. For an installed scientific line,
+  resolve the host placement, added slot, installation identity and Line
+  child together. Installing the same source twice gives distinct carriers.
+- A group selection on a primary or installed line addresses the complete
+  original key in its connection fields. Recheck membership on the current binding.
   Changing row IDs preserves a stable key. Changing a connection field or
   its role cannot transfer that selection or its edits to a different
   domain with coincident values. A repeated path label follows the current
-  unselected line. Its own group references and local edits also depend
-  on those fields and on the label leaf's birth, even through shorthand
-  on a surviving layer. Replacing the leaf retires those selections.
+  unselected line. An installed line has its own binding; changing the
+  host's connection fields cannot prune its label edits. The label's own
+  group references and local edits depend on the carrier's fields and the
+  label leaf's birth, even through shorthand on a surviving layer.
+  Replacing the leaf retires those selections.
 - Each whole Plot installed on a Canvas has a fresh placement identity.
   Resolve internal path references in the original tree, then bind the
   same leaves under the Canvas root, placement and canonical anchor before
