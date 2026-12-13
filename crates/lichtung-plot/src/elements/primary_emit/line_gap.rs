@@ -1,6 +1,8 @@
 //! Map route cuts back to the original scientific drawing operations.
 //! Vertex identity survives changes of paint, coincident visits and
 //! quantization. Only the fractional position is interpolated at paint.
+mod dash;
+
 use super::{
     CanonicalSvgPaint, CanonicalSvgStroke, LineCap, LineJoin, LocalEditRecord, Path2D,
     PrimaryOverrideBackend,
@@ -63,11 +65,10 @@ impl PrimaryOverrideBackend<'_> {
     }
 }
 
-fn unsupported() -> Error {
-    Error::Render(
-        "scientific pathtext gap requires solid round strokes without dashes or path effects"
-            .into(),
-    )
+struct Pen<'a> {
+    path: &'a Path2D,
+    width: f64,
+    out: Path2D,
 }
 
 impl Gap {
@@ -79,64 +80,102 @@ impl Gap {
         stroke: &CanonicalSvgStroke,
         edit: &LocalEditRecord,
     ) -> Result<Path2D> {
-        if stroke.dasharray.is_some()
-            || stroke.gap_paint.is_some()
+        if stroke.gap_paint.is_some()
             || stroke.cap != LineCap::Round
             || stroke.join != LineJoin::Round
             || !matches!(stroke.paint, CanonicalSvgPaint::Solid(_))
             || edit.path_effects.as_ref().is_some_and(|v| !v.is_empty())
         {
-            return Err(unsupported());
+            return Err(Error::Render("scientific pathtext gap requires round solid-color strokes without gap paint or path effects".into()));
         }
-        let mut out = Path2D::new();
-        if stroke.width == 0. {
-            return Ok(out);
+        let last = (path.commands().len() - 1, 0.);
+        if stroke.width == 0.
+            || matches!(&self.0[..],[hole] if hole.start==(0,0.) && hole.end==last)
+        {
+            return Ok(Path2D::new());
         }
-        let point = |i| match path.commands()[i] {
+
+        // A wrapped line uses the SVG vector operand, not the fixed-point
+        // polyline. Quantize its edited vertices exactly as to_svg_d does.
+        let vector;
+        let path = if stroke.dasharray.is_some() && !edit.is_empty() {
+            use crate::elements::path::fmt_coord;
+            vector = path.map_affine(|(x, y)| (fmt_coord(x), fmt_coord(y)));
+            &vector
+        } else {
+            path
+        };
+        let mut pen = Pen {
+            path,
+            width: stroke.width,
+            out: Path2D::new(),
+        };
+        if let Some(array) = stroke.dasharray.as_deref() {
+            dash::paint(&mut pen, array, stroke.dashoffset, &self.0)?;
+        } else {
+            pen.retain((0, 0.)..last, &self.0)?;
+        }
+        Ok(pen.out)
+    }
+}
+
+impl Pen<'_> {
+    fn point(&self, i: usize) -> Point {
+        match self.path.commands()[i] {
             PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => Point::new(x, y),
             _ => unreachable!("scientific line vertex"),
-        };
-        let sample = |(i, t): Site| {
-            if t == 0. {
-                point(i)
-            } else {
-                point(i).lerp(point(i + 1), t)
-            }
-        };
-        let last = (path.commands().len() - 1, 0.);
-        let mut from = (0, 0.);
-        let mut start_cap = Cap::Round;
-        for (i, cut) in self.0.iter().chain(&[last..last]).enumerate() {
-            crate::operation::check()?;
-            if from < cut.start {
-                let to = cut.start;
-                let mut center = BezPath::new();
-                center.move_to(sample(from));
-                for i in from.0 + 1..to.0 + usize::from(to.1 > 0.) {
-                    crate::operation::checkpoint()?;
-                    center.line_to(point(i));
-                }
-                center.line_to(sample(to));
-                let end_cap = if i == self.0.len() {
-                    Cap::Round
-                } else {
-                    Cap::Butt
-                };
-                let pen = Stroke::new(stroke.width)
-                    .with_join(Join::Round)
-                    .with_start_cap(start_cap)
-                    .with_end_cap(end_cap);
-                let ink = kurbo::stroke(center, &pen, &kurbo::StrokeOpts::default(), 0.0001);
-                if ink.is_empty() || !ink.is_finite() {
-                    return Err(Error::Render(
-                        "scientific pathtext gap loses retained stroke precision".into(),
-                    ));
-                }
-                out.extend_bez(&ink);
-            }
-            from = cut.end;
-            start_cap = Cap::Butt;
         }
-        Ok(out)
+    }
+
+    fn sample(&self, (i, t): Site) -> Point {
+        if t == 0. {
+            self.point(i)
+        } else {
+            self.point(i).lerp(self.point(i + 1), t)
+        }
+    }
+
+    // A shared endpoint is a cut, too. Do not add a projecting cap when
+    // a label ends exactly at an original on transition (or vice versa).
+    fn retain(&mut self, on: Range<Site>, cuts: &[Range<Site>]) -> Result<()> {
+        let mut from = on.start;
+        let mut start_cap = Cap::Round;
+        for hole in cuts.iter().take_while(|h| h.start <= on.end) {
+            crate::operation::check()?;
+            if from < hole.start {
+                self.span(from, hole.start, start_cap, Cap::Butt)?;
+            }
+            from = hole.end;
+            start_cap = Cap::Butt;
+            if from >= on.end {
+                return Ok(());
+            }
+        }
+        if from < on.end {
+            self.span(from, on.end, start_cap, Cap::Round)?;
+        }
+        Ok(())
+    }
+
+    fn span(&mut self, from: Site, to: Site, start_cap: Cap, end_cap: Cap) -> Result<()> {
+        let mut center = BezPath::new();
+        center.move_to(self.sample(from));
+        for i in from.0 + 1..to.0 + usize::from(to.1 > 0.) {
+            crate::operation::checkpoint()?;
+            center.line_to(self.point(i));
+        }
+        center.line_to(self.sample(to));
+        let pen = Stroke::new(self.width)
+            .with_join(Join::Round)
+            .with_start_cap(start_cap)
+            .with_end_cap(end_cap);
+        let ink = kurbo::stroke(center, &pen, &kurbo::StrokeOpts::default(), 0.0001);
+        if ink.is_empty() || !ink.is_finite() {
+            return Err(Error::Render(
+                "scientific pathtext gap loses retained stroke precision".into(),
+            ));
+        }
+        self.out.extend_bez(&ink);
+        Ok(())
     }
 }

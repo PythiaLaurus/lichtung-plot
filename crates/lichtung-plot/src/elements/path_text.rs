@@ -169,8 +169,9 @@ impl PathText {
     /// by row ID and by slot. Fills and original arrows stay intact.
     ///
     /// Primary and installed scientific Line and LinePath support solid
-    /// round strokes of a single color per operation. Cuts have flat ends.
-    /// Dashes are unsupported on scientific carriers. Markers, bands
+    /// and dashed strokes with round caps and joins, one color per
+    /// operation, and no gap paint or path effects. Each operation keeps
+    /// its own dash phase. Ends touching a cut are flat. Markers, bands
     /// and observation labels keep their own ink.
     ///
     /// For scientific lines, [`Element::line_xy`] and bound [`Element::line`], select a

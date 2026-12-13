@@ -129,6 +129,36 @@ pub(crate) fn dash_demand(length: f64, cycle: &[f64]) -> f64 {
     (length * f64::from(pairs) / cycle.iter().sum::<f64>()).ceil()
 }
 
+pub(crate) fn check_dash_capacity(required: f64) -> crate::Result<()> {
+    use crate::errors::{BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+    use crate::Error;
+    if required <= f64::from(MAX_RASTER_DASHES) {
+        return Ok(());
+    }
+    if !required.is_finite() || required >= 2_f64.powi(128) {
+        return Err(Error::Render("dash count is not representable".into()));
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "finite nonnegative ceiling below 2^128"
+    )]
+    let required = required as u128;
+    let kind = DiagnosticKind::BudgetExceeded {
+        resource: BudgetResource::RasterDashes,
+        required,
+        limit: u128::from(MAX_RASTER_DASHES),
+    };
+    let diagnostic = Diagnostic::new(
+        kind,
+        format!("dash demand {required} exceeds raster capacity {MAX_RASTER_DASHES}"),
+    );
+    let phase = crate::operation::current_phase().unwrap_or(OperationPhase::Layout);
+    Err(Error::Render(
+        diagnostic.with_context(ErrorContext::new().with_operation(phase)),
+    ))
+}
+
 /// Zero-width butt dashes carry no ink. Combine their adjacent spaces
 /// before curve inversion: a zero-length subsegment reconstructed from
 /// two successive Bézier evaluations can otherwise acquire a spurious

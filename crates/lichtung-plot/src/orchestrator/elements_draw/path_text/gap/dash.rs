@@ -3,38 +3,9 @@
 //! even at an exact period, changes that measurement for the entire tail.
 
 use crate::elements::Path2D;
-use crate::render::vector::{dash_demand, MAX_RASTER_DASHES};
+use crate::render::vector::{check_dash_capacity, dash_demand};
 use crate::{Error, Result};
 use std::fmt::Write as _;
-
-fn capacity(required: f64) -> Result<()> {
-    use crate::errors::{BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
-    if required <= f64::from(MAX_RASTER_DASHES) {
-        return Ok(());
-    }
-    if !required.is_finite() || required >= 2_f64.powi(128) {
-        return Err(Error::Render("dash count is not representable".into()));
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "finite nonnegative ceiling below 2^128"
-    )]
-    let required = required as u128;
-    let kind = DiagnosticKind::BudgetExceeded {
-        resource: BudgetResource::RasterDashes,
-        required,
-        limit: u128::from(MAX_RASTER_DASHES),
-    };
-    let diagnostic = Diagnostic::new(
-        kind,
-        format!("dash demand {required} exceeds raster capacity {MAX_RASTER_DASHES}"),
-    );
-    let phase = crate::operation::current_phase().unwrap_or(OperationPhase::Layout);
-    Err(Error::Render(
-        diagnostic.with_context(ErrorContext::new().with_operation(phase)),
-    ))
-}
 
 // Use the control polygon only to keep the final cycle from wrapping.
 // Neither label metrics nor dash positions come from this upper bound.
@@ -196,7 +167,7 @@ pub(super) fn plan(
 ) -> Result<(String, f64)> {
     // Check the original demand before expanding anything. A fully
     // suppressed contour is removed by the caller without a dash plan.
-    capacity(dash_demand(length, cycle))?;
+    check_dash_capacity(dash_demand(length, cycle))?;
     let period = cycle.iter().sum::<f64>();
     let bound = control_length(path)?.max(length);
     let phase = offset.rem_euclid(period);
@@ -261,7 +232,7 @@ pub(super) fn plan(
         return Err(Error::Render("unrepresentable one-pass dash period".into()));
     }
     let demand = device(length) * device(f64::from(seq.entries / 2)) / seq.period;
-    capacity(f64::from(demand).ceil())?;
+    check_dash_capacity(f64::from(demand).ceil())?;
     Ok((seq.array, phase))
 }
 

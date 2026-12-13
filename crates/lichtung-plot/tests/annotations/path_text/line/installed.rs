@@ -128,6 +128,32 @@ fn check_broken_gap(
         );
     }
     assert!(!cut.output().drawn_element(selected)?.is_empty());
+    // The second original stroke starts on the right after the break.
+    // The label interrupts it without resetting its built-in 5/3 cycle.
+    let dashed = reserving
+        .edit_elements(
+            [selected.clone()],
+            [
+                ElementEdit::line_width(2.)?,
+                ElementEdit::line_pattern(Some(lichtung_plot::style::LinePattern::Dashed)),
+            ],
+        )?
+        .render_for_picking()?;
+    let tail = ((retained / 2. + 24.) / 8.).ceil() * 8.;
+    for (station, expected) in [
+        (tail + 2., true),
+        (tail + 6.5, false),
+        (retained / 2., false),
+    ] {
+        assert_eq!(
+            dashed
+                .hit_test((at.0 + retained / 2. - station, at.1))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(selected)),
+            expected,
+            "station {station}"
+        );
+    }
     Ok(())
 }
 

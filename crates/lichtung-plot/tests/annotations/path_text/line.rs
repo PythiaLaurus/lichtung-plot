@@ -1,4 +1,5 @@
 //! Scientific labels consume the panel's selected connector operands.
+mod dash;
 mod installed;
 mod transfer;
 
@@ -898,12 +899,13 @@ fn gap_spans_sorted_strokes_with_round_original_ends_and_flat_cuts() -> Result<(
     assert_eq!(m, reference.text_metrics(plain.element_ref("name")?)?);
     let (start, end) = m.path().unwrap().interval();
     let half = (end - start) / 2. + 10.;
-    let hit = |dx, dy| -> Result<_> {
+    let picks = |frame: &lichtung_plot::elements::PickFrame, dx, dy| -> Result<_> {
         Ok(frame
             .hit_test((x + dx, y + dy))?
             .iter()
             .any(|h| h.element().and_then(|e| e.reference()) == Some(&road)))
     };
+    let hit = |dx, dy| picks(&frame, dx, dy);
     for (sign, r) in [(-1., 2.), (1., 6.)] {
         assert!(!hit(sign * (half - 0.2), 0.)?);
         assert!(hit(sign * (half + 0.2), r - 0.2)?);
@@ -936,15 +938,22 @@ fn gap_spans_sorted_strokes_with_round_original_ends_and_flat_cuts() -> Result<(
         );
         assert!((first.x1 - x + half).abs() < 0.002 && (last.x0 - x - half).abs() < 0.002);
     }
-    let err = plot
-        .edit_elements(
-            [road],
-            [ElementEdit::line_pattern(Some(LinePattern::Dashed))],
-        )?
-        .render()
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("gap") && err.contains("dash"), "{err}");
+    // Each width starts its own cycle: the right operation has
+    // on [0,24], [72,108] even though the hole crosses the change.
+    let pattern =
+        LinePattern::dashes([3., 4.], 1.)?.dash_unit(lichtung_plot::style::DashUnit::LineWidth);
+    let dashed = plot
+        .edit_elements([road.clone()], [ElementEdit::line_pattern(Some(pattern))])?
+        .render_for_picking()?;
+    for (dx, expected) in [
+        (-half + 0.5, false),
+        (half - 0.5, false),
+        (17., true),
+        (45., false),
+        (76., true),
+    ] {
+        assert_eq!(picks(&dashed, dx, 0.)?, expected, "dx {dx}");
+    }
     Ok(())
 }
 

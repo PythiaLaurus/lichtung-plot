@@ -797,8 +797,28 @@ retained outlines together as one nonzero fill per affected operation,
 including for translucent paint. Keep its original order, group, clip,
 compositing, pick and extraction owners. Omit fully covered operations.
 Do not cut markers, bands or observation labels, or change domains or
-legends. Reject scientific dashes, non-round strokes, non-solid paints
-and carrier path effects on affected operations.
+legends. Reject non-round strokes, non-solid paints, gap paint and
+carrier path effects on affected operations.
+
+For scientific dashes use the effective theme or edited pattern. Walk
+each original operation from its own first painted coordinate, consuming
+the initial offset once. Continue through vertices, off-panel prefixes,
+spaces and reservations. Intersect each on interval with the retained
+travel. An original round end exactly touching a cut becomes flat;
+an on interval consumed up to its boundary leaves no dot. Preserve a
+genuine zero-length on entry as a round dot only outside the closed
+reservations and before the end of the operation. A cut inside a space
+creates no new ink. Compare contacts along the same traversal at vector
+precision, never by coincident image position.
+
+Before expansion check the uncut operation's dash-pair demand against
+the raster device capacity, including its single-precision estimate.
+Check cancellation even while traversing suppressed intervals. Reject
+unrepresentable phases, lost device progress, conflicting terminal
+on intervals or accumulated station disagreement beyond one CSS
+coordinate quantum (1/1024 px). The retained outline is shared by
+SVG, PNG, exact picks and frozen replay. Antialiasing at a round
+boundary need not be byte-identical to stroking the original path.
 
 Preserve joins within retained spans and reuse the original paint
 commands on uncut runs. For solid strokes retain native

@@ -2090,13 +2090,11 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     StyleOverride::Set(s) => s.get_pattern(),
                     _ => &style.pattern,
                 };
-                if let Some(pat) = r.line_pattern.as_ref().or_else(|| {
-                    matches!(
-                        inherited.dash_pattern()?.unit(),
-                        crate::style::DashUnit::LineWidth
-                    )
-                    .then_some(inherited)
-                }) {
+                if let Some(pat) = r
+                    .line_pattern
+                    .as_ref()
+                    .or_else(|| inherited.dash_pattern().map(|_| inherited))
+                {
                     match pat.svg_dasharray_for_width(st.width) {
                         Some((arr, off)) => {
                             st.dasharray = Some(arr);
@@ -2200,6 +2198,13 @@ impl Backend for PrimaryOverrideBackend<'_> {
             )?;
             let stroke = line_style_to_canonical(style, canonical.width.value());
             if gap {
+                // A theme may supply even a non-solid gap paint, which
+                // the simple line style conversion cannot represent.
+                if style.pattern.get_gap_paint().is_some() {
+                    return Err(crate::Error::Render(
+                        "scientific pathtext gap does not support gap paint".into(),
+                    ));
+                }
                 return self.emit_vector_with_wrappers(
                     path,
                     None,
