@@ -413,9 +413,41 @@ impl Trace {
         Error::Render(format!("command {} at t={}..{}: {why}", self.command, t.low, t.high).into())
     }
 
-    fn point(&self, t: f64) -> Result<Point> {
+    pub(super) fn point(&self, t: f64) -> Result<Point> {
         self.checked_point(t)
             .map_err(|e| e.with_prefix(&format!("command {} at t={t}", self.command)))
+    }
+
+    /// Linear interpolation on [a,b] has component error at most
+    /// (b-a)^2 sup |P''| / 8. The first Taylor coefficient of page
+    /// velocity encloses that acceleration even at a stationary point.
+    pub(super) fn flatten(&self, mut emit: impl FnMut(Point) -> Result<()>) -> Result<()> {
+        self.source.check_angle()?;
+        if let Source::Line(a, b) = self.source {
+            if self.map.affine() || axial(a, b, self.map.before)? {
+                return emit(self.point(1.)?);
+            }
+        }
+        self.chords(I { low: 0., high: 1. }, &mut emit)
+    }
+
+    fn chords(&self, t: I, emit: &mut impl FnMut(Point) -> Result<()>) -> Result<()> {
+        crate::operation::checkpoint()?;
+        let h = t.high - t.low;
+        if let Some([vx, vy]) = self.page_velocity(&self.inputs(t)) {
+            let acceleration = magnitude(vx.0[1]).hypot(magnitude(vy.0[1]));
+            // Reserve room within 0.15 CSS px for endpoint and SVG rounding.
+            if h * h * acceleration <= 8. * 0.14 {
+                return emit(self.point(t.high)?);
+            }
+        }
+        if h <= MIN_WIDTH {
+            return Err(self.error(t, "cannot bound native path chord error"));
+        }
+        for half in halves(t) {
+            self.chords(half, emit)?;
+        }
+        Ok(())
     }
 
     // The analytic truncation bound cannot recover digits lost to e.g.

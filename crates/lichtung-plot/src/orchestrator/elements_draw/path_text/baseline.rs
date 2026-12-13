@@ -3,6 +3,7 @@
 
 mod breaks;
 mod decoration;
+pub(super) mod ink;
 mod projected;
 
 use crate::coordinates::{space::curve::CurveMap, Affine2D};
@@ -498,24 +499,11 @@ fn project(resolved: &super::ResolvedGuide<'_>, frame: &FrameContext<'_>) -> Res
     if let Some(run) = breaks::select(resolved, frame, &map)? {
         part.source_contour = run.contour;
         part.closed = run.closed;
-        let branch = run.branch(&map)?;
-        let map = Rc::new(
-            tf.curve_map(frame, Some(branch))
-                .map_err(|e| run.pieces[0].locate(e))?,
-        );
-        let native = |p: Point| map.point(p.into()).map(Point::from);
-        for piece in run.pieces {
-            crate::operation::check()?;
-            piece
-                .visit(&map, |s, cell| {
-                    push_source(&mut part, s, &map, piece.command, cell, &native)
-                })
-                .map_err(|e| {
-                    piece
-                        .locate(e)
-                        .with_prefix(&format!("source contour {}", run.contour))
-                })?;
-        }
+        run.visit(tf, frame, &map, |branch, command, source, cell| {
+            push_source(&mut part, source, branch, command, cell, &|p| {
+                branch.point(p.into()).map(Point::from)
+            })
+        })?;
     } else {
         let all = resolved.path.commands();
         let mut ranges = contours(all);

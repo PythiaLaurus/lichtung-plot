@@ -11,6 +11,7 @@ use num_bigint::Sign;
 use std::ops::Range;
 
 pub(super) struct Panel<'a> {
+    pub ink: bool,
     pub tf: &'a Transform2D,
     pub frame: &'a FrameContext<'a>,
     pub map: &'a CurveMap,
@@ -49,13 +50,18 @@ impl Panel<'_> {
         }
         let [a, b, c, d, x, y] = map.after.coeffs();
         let f = self.frame;
+        // Unbounded native ink must reach the figure edges even for a
+        // Visible clip. The label's explicit visible_only uses the panel.
+        let [(left, width), (top, height)] = if self.ink {
+            [(0., f.figure_width), (0., f.figure_height)]
+        } else {
+            [(f.panel_left, f.panel_width), (f.panel_top, f.panel_height)]
+        };
         let mut mixed = [None; 2];
-        for (row, ([u, v, mut shift], lo, width)) in [
-            ([a, c, x], f.panel_left, f.panel_width),
-            ([b, d, y], f.panel_top, f.panel_height),
-        ]
-        .into_iter()
-        .enumerate()
+        for (row, ([u, v, mut shift], lo, width)) in
+            [([a, c, x], left, width), ([b, d, y], top, height)]
+                .into_iter()
+                .enumerate()
         {
             let hi = lo + width;
             if !lo.is_finite() || !hi.is_finite() || hi <= lo {

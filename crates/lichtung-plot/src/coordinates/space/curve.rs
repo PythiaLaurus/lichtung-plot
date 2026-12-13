@@ -129,12 +129,45 @@ struct Component {
     secondary: Option<Rc<SecondaryProjection>>,
 }
 
+// Only maps outside the certified model may use the pre-existing
+// point-callback renderer. A failed bound on a supported map is an error.
+enum MapError {
+    Unsupported(Error),
+    Failed(Error),
+}
+
+impl From<Error> for MapError {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+type MapResult<T> = std::result::Result<T, MapError>;
+
 impl Transform2D {
+    pub(crate) fn ink_map(&self, frame: &FrameContext<'_>) -> Result<Option<CurveMap>> {
+        match self.build_curve_map(frame, None) {
+            Ok(map) => Ok(Some(map)),
+            Err(MapError::Unsupported(_)) => Ok(None),
+            Err(MapError::Failed(error)) => Err(error),
+        }
+    }
+
     pub(crate) fn curve_map(
         &self,
         frame: &FrameContext<'_>,
         branch: Option<CurveBranch>,
     ) -> Result<CurveMap> {
+        self.build_curve_map(frame, branch).map_err(|e| match e {
+            MapError::Unsupported(error) | MapError::Failed(error) => error,
+        })
+    }
+
+    fn build_curve_map(
+        &self,
+        frame: &FrameContext<'_>,
+        branch: Option<CurveBranch>,
+    ) -> MapResult<CurveMap> {
         let x = self.component(frame, false, branch.as_ref().map(|p| p.values[0]), None)?;
         let y = self.component(frame, true, branch.as_ref().map(|p| p.values[1]), None)?;
         Ok(CurveMap {
@@ -154,7 +187,7 @@ impl Transform2D {
         vertical: bool,
         branch: Option<BranchInput>,
         inherited: Option<&AxisRef>,
-    ) -> Result<Component> {
+    ) -> MapResult<Component> {
         let i = usize::from(vertical);
         // Match resolve_css_x/y: a blend child can explicitly replace
         // the binding supplied by the enclosing transform.
@@ -193,7 +226,7 @@ fn binding(
     frame: &FrameContext<'_>,
     vertical: bool,
     axis: Option<&AxisRef>,
-) -> Result<Option<Rc<SecondaryProjection>>> {
+) -> MapResult<Option<Rc<SecondaryProjection>>> {
     let i = usize::from(vertical);
     let name = ["x", "y"][i];
     let error = |why: &str| Error::Render(format!("cannot bound {name} projection: {why}").into());
@@ -207,7 +240,8 @@ fn binding(
             if side.is_horizontal() == vertical {
                 return Err(error(&format!(
                     "secondary axis {side:?}[{index}] has wrong orientation"
-                )));
+                ))
+                .into());
             }
             let resolve = frame
                 .secondary
@@ -219,13 +253,13 @@ fn binding(
                 ..
             } = binding.as_ref()
             {
-                return Err(error(&format!(
+                return Err(MapError::Unsupported(error(&format!(
                     "secondary axis {side:?}[{index}] Function inverse has no derivative bounds"
-                )));
+                ))));
             }
             secondary = Some(binding);
         }
-        Some(other) => return Err(error(&format!("invalid axis binding {other:?}"))),
+        Some(other) => return Err(error(&format!("invalid axis binding {other:?}")).into()),
     }
 
     Ok(secondary)
@@ -236,7 +270,7 @@ fn data_component(
     vertical: bool,
     branch: Option<BranchInput>,
     axis: Option<&AxisRef>,
-) -> Result<Component> {
+) -> MapResult<Component> {
     let i = usize::from(vertical);
     let name = ["x", "y"][i];
     let error = |why: &str| Error::Render(format!("cannot bound {name} projection: {why}").into());
@@ -246,7 +280,7 @@ fn data_component(
         .projection
         .ok_or_else(|| error("missing scientific frame"))?;
     if p.has_custom_coordinates() {
-        return Err(error("joint coordinates"));
+        return Err(MapError::Unsupported(error("joint coordinates")));
     }
     let secondary = binding(frame, vertical, axis)?;
     let (scaled_range, reversed, pieces) = match secondary.as_deref() {
@@ -258,9 +292,9 @@ fn data_component(
             ..
         }) => {
             if matches!(own, AxisScale::Function(_)) {
-                return Err(error(&format!(
+                return Err(MapError::Unsupported(error(&format!(
                     "{axis:?} custom scale has no derivative bounds"
-                )));
+                ))));
             }
             scale = own.clone();
             range = Some(*window);
@@ -274,11 +308,13 @@ fn data_component(
         // a second scale.
         Some(SecondaryProjection::Converted { .. }) | None => {
             if p.has_slot_remap(i) {
-                return Err(error("piecewise category remap"));
+                return Err(MapError::Unsupported(error("piecewise category remap")));
             }
             let mapping = p.axis_mapping([AxisSide::Bottom, AxisSide::Left][i]);
             if matches!(mapping.scale, AxisScale::Function(_)) {
-                return Err(error("custom scale has no derivative bounds"));
+                return Err(MapError::Unsupported(error(
+                    "custom scale has no derivative bounds",
+                )));
             }
             scale = mapping.scale.clone();
             range = Some([p.x_range(), p.y_range()][i]);
@@ -314,7 +350,7 @@ fn data_component(
     ][i];
     let (a, b) = if reversed { (b, a) } else { (a, b) };
     if !(hi - lo).is_finite() || hi <= lo {
-        return Err(error("unrepresentable scale span"));
+        return Err(error("unrepresentable scale span").into());
     }
     let slope = (b - a) * (end - start) / (hi - lo);
     let start = a + start * (b - a);

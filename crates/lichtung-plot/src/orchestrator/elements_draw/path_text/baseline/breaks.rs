@@ -14,7 +14,7 @@ use crossings::{Axis, Cut};
 use kurbo::ParamCurve;
 use num_bigint::Sign;
 use projected::{Branch, Cell};
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::rc::Rc;
 
 fn push<T>(target: &mut Vec<T>, value: T) -> Result<()> {
@@ -244,7 +244,7 @@ impl Piece {
 
 #[derive(Default)]
 pub(super) struct Run {
-    pub pieces: Vec<Piece>,
+    pieces: Vec<Piece>,
     pub closed: bool,
     pub contour: usize,
 }
@@ -278,11 +278,34 @@ impl Run {
         Ok(())
     }
 
-    // Topology was established by crossings. Any interior point now
-    // identifies the unique affine branch of each broken scale.
-    pub(super) fn branch(&self, map: &CurveMap) -> Result<CurveBranch> {
-        let p = self.pieces.first().ok_or_else(super::direction_error)?;
-        Ok(p.branch(map))
+    /// Topology establishes one branch for the entire run. Both ink and
+    /// labels restrict the same commands before applying that branch.
+    pub(super) fn visit(
+        &self,
+        tf: &Transform2D,
+        frame: &FrameContext<'_>,
+        map: &CurveMap,
+        mut visit: impl FnMut(&Rc<CurveMap>, usize, Source, Cell) -> Result<()>,
+    ) -> Result<()> {
+        self.require_finite(map)?;
+        let first = self.pieces.first().ok_or_else(super::direction_error)?;
+        let branch = Rc::new(
+            tf.curve_map(frame, Some(first.branch(map)))
+                .map_err(|e| first.locate(e))?,
+        );
+        for piece in &self.pieces {
+            crate::operation::check()?;
+            piece
+                .visit(&branch, |source, cell| {
+                    visit(&branch, piece.command, source, cell)
+                })
+                .map_err(|e| {
+                    piece
+                        .locate(e)
+                        .with_prefix(&format!("source contour {}", self.contour))
+                })?;
+        }
+        Ok(())
     }
 }
 
@@ -358,7 +381,9 @@ impl Runs {
                     span,
                     negative: bounds.negative,
                 };
-                if let Some(panel) = viewport {
+                if let Some(panel) = viewport
+                    .filter(|p| !p.ink || piece.span.start.singular || piece.span.end.singular)
+                {
                     panel.clip(&piece, &mut pieces)?;
                 } else {
                     push(&mut pieces, piece)?;
@@ -418,6 +443,51 @@ pub(super) fn select(
     {
         return Ok(None);
     }
+    let clip = if guide.visible_only {
+        Clip::Panel
+    } else {
+        Clip::None
+    };
+    let mut ordinal = 0;
+    let selected = visit_runs(resolved.path, tf, frame, map, clip, |run| {
+        if ordinal == guide.part {
+            return Ok(ControlFlow::Break(run));
+        }
+        ordinal += 1;
+        Ok(ControlFlow::Continue(()))
+    })?;
+    if let Some(run) = selected {
+        return Ok(Some(run));
+    }
+    let stage = if guide.visible_only {
+        "visible_only panel clipping"
+    } else {
+        "domain and axis breaks"
+    };
+    Err(Error::Render(
+        format!("missing pathtext part; {ordinal} continuous parts after {stage}").into(),
+    ))
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Clip {
+    None,
+    Panel,
+    /// Only unbounded pieces need a finite drawing window.
+    Ink,
+}
+
+/// Walk the source once, in contour order. Ink visits every run; text
+/// stops at its selected run without validating unrelated infinite ends.
+pub(super) fn visit_runs<T>(
+    path: &crate::elements::Path2D,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    map: &CurveMap,
+    clip: Clip,
+    mut visit: impl FnMut(Run) -> Result<ControlFlow<T>>,
+) -> Result<Option<T>> {
+    let gaps = map.gaps(frame);
     let mut arms = Vec::new();
     for negative in [[false, false], [true, false], [false, true], [true, true]] {
         if (0..2).any(|i| match map.reciprocal(i) {
@@ -436,11 +506,13 @@ pub(super) fn select(
             },
         )?;
     }
-    let panel = guide
-        .visible_only
-        .then_some(viewport::Panel { tf, frame, map });
-    let commands = resolved.path.commands();
-    let mut ordinal = 0;
+    let panel = (!matches!(clip, Clip::None)).then_some(viewport::Panel {
+        tf,
+        frame,
+        map,
+        ink: matches!(clip, Clip::Ink),
+    });
+    let commands = path.commands();
     for (contour, range) in super::contours(commands).enumerate() {
         let range = range?;
         let mut runs = Runs::default();
@@ -449,20 +521,11 @@ pub(super) fn select(
         })
         .map_err(|e| e.with_prefix(&format!("source contour {contour}")))?;
         for mut run in runs.finish(closed)? {
-            if ordinal == guide.part {
-                run.contour = contour;
-                run.require_finite(map)?;
-                return Ok(Some(run));
+            run.contour = contour;
+            if let ControlFlow::Break(value) = visit(run)? {
+                return Ok(Some(value));
             }
-            ordinal += 1;
         }
     }
-    let stage = if guide.visible_only {
-        "visible_only panel clipping"
-    } else {
-        "domain and axis breaks"
-    };
-    Err(Error::Render(
-        format!("missing pathtext part; {ordinal} continuous parts after {stage}").into(),
-    ))
+    Ok(None)
 }

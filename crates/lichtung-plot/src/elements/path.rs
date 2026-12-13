@@ -424,6 +424,15 @@ impl Path2D {
         Self::default()
     }
 
+    /// Append a finite, already projected command during adaptive subdivision.
+    pub(crate) fn push_projected(&mut self, command: PathCommand) -> Result<()> {
+        self.commands
+            .try_reserve(1)
+            .map_err(|_| Error::Render("projected path allocation failed".into()))?;
+        self.commands.push(command);
+        Ok(())
+    }
+
     /// Parse a canonical SVG `d` string emitted by the renderer back into a [`Path2D`] for exact picking.
     #[must_use]
     pub(crate) fn from_svg_d(d: &str, fill_rule: FillRule) -> Option<Self> {
@@ -950,30 +959,38 @@ impl Path2D {
     /// Transform this path using an affine callback (preserving exact `QuadTo`/`CubicTo`).
     #[must_use]
     pub fn map_affine(&self, map: impl Fn((f64, f64)) -> (f64, f64)) -> Self {
+        self.try_map_affine(|p| Ok(map(p)))
+            .unwrap_or_else(|never: std::convert::Infallible| match never {})
+    }
+
+    pub(crate) fn try_map_affine<E>(
+        &self,
+        map: impl Fn((f64, f64)) -> std::result::Result<(f64, f64), E>,
+    ) -> std::result::Result<Self, E> {
         let mut out = Vec::with_capacity(self.commands.len());
         for &cmd in &self.commands {
             match cmd {
                 PathCommand::MoveTo(x, y) => {
-                    let (nx, ny) = map((x, y));
+                    let (nx, ny) = map((x, y))?;
                     out.push(PathCommand::MoveTo(nx, ny));
                 }
                 PathCommand::LineTo(x, y) => {
-                    let (nx, ny) = map((x, y));
+                    let (nx, ny) = map((x, y))?;
                     out.push(PathCommand::LineTo(nx, ny));
                 }
                 PathCommand::QuadTo(cx, cy, x, y) => {
-                    let (ncx, ncy) = map((cx, cy));
-                    let (nx, ny) = map((x, y));
+                    let (ncx, ncy) = map((cx, cy))?;
+                    let (nx, ny) = map((x, y))?;
                     out.push(PathCommand::QuadTo(ncx, ncy, nx, ny));
                 }
                 PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
-                    let (nc1x, nc1y) = map((c1x, c1y));
-                    let (nc2x, nc2y) = map((c2x, c2y));
-                    let (nx, ny) = map((x, y));
+                    let (nc1x, nc1y) = map((c1x, c1y))?;
+                    let (nc2x, nc2y) = map((c2x, c2y))?;
+                    let (nx, ny) = map((x, y))?;
                     out.push(PathCommand::CubicTo(nc1x, nc1y, nc2x, nc2y, nx, ny));
                 }
                 PathCommand::Arc(seg) => {
-                    let start = map(seg.point_at(0.0));
+                    let start = map(seg.point_at(0.0))?;
                     let has_cur = matches!(
                         out.last(),
                         Some(
@@ -990,24 +1007,24 @@ impl Path2D {
                         out.push(PathCommand::MoveTo(start.0, start.1));
                     }
                     for (_, p1, p2, p3) in seg.to_cubics() {
-                        let (q1, q2, q3) = (map(p1), map(p2), map(p3));
+                        let (q1, q2, q3) = (map(p1)?, map(p2)?, map(p3)?);
                         out.push(PathCommand::CubicTo(q1.0, q1.1, q2.0, q2.1, q3.0, q3.1));
                     }
                 }
                 PathCommand::Close => out.push(PathCommand::Close),
             }
         }
-        Self {
+        Ok(Self {
             commands: out,
             fill_rule: self.fill_rule,
             reference_area: self.reference_area,
-        }
+        })
     }
 
-    /// Project this path through a potentially nonlinear projection with
-    /// adaptive subdivision (`tol_px` chord error tolerance in CSS px), breaking
-    /// contours whenever `project` returns `None` (e.g. open axis breaks or
-    /// domain singularities).
+    /// Approximate a point callback by adaptive midpoint sampling. A sampled
+    /// `None` breaks the contour. With no interval information, `tol_px` is
+    /// a refinement target in CSS pixels, not a guaranteed error bound;
+    /// unsampled extrema or gaps may be missed.
     #[must_use]
     #[allow(
         clippy::too_many_lines,

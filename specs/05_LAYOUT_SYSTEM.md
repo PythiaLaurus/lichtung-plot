@@ -511,6 +511,29 @@ true, no lines and no page bounds. Fully clipped text keeps its selected
 lines, page baselines and pre-clip bounds but has no visible bounds. Empty
 or whitespace-only lines still have logical metrics even without ink.
 
+### Native Path Ink
+
+For `Element::path`, the source commands and effective transform determine
+the stroke whether or not a label references it. On the bounded separable
+maps below, use the same source-parameter intersections, one-sided axis
+branches and smooth intervals as for path labels. Draw every retained run
+as a separate subpath. Include closing edges in the projection and keep
+`Close` only for an uninterrupted loop. Intersect pieces with infinite
+ends with the finite figure before subdivision; ordinary finite pieces
+retain their off-panel travel. This is independent of a label's part,
+visibility selection, orientation or tangent requirements.
+
+Keep native affine lines and Béziers, restricting them before mapping
+controls on a broken axis. For nonlinear ink bound the deviation of a
+page-space curve `P` from linear interpolation on an interval of width
+`h` by `h² hypot(sup |P''x|, sup |P''y|) / 8`. Use interval bounds on
+both components and reserve rounding room within **0.15 CSS px**.
+Failure to certify a piece at parameter resolution is a render error.
+The resulting geometry supplies publication, picking and frozen replay.
+The existing point-only renderer for arbitrary callbacks, category
+remaps and joint coordinates has no such bound. Other mark primitives
+and scientific series retain their own connection rules.
+
 ### Rigid Path Labels
 
 Rust `Plot::pathtext(carrier, text)?` adds a native `ElementRole::PathText`

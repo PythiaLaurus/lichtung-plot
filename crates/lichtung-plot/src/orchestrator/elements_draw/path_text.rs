@@ -2,6 +2,7 @@
 //! positioned glyphs, rules, and image viewports.
 
 mod baseline;
+pub(super) use baseline::ink::project as project_ink;
 
 use super::{FrameContext, Transform2D};
 use crate::elements::{Path2D, PathTextCarrier, PathTextGuide};

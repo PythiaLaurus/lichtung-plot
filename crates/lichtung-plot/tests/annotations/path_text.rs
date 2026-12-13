@@ -1,4 +1,5 @@
 //! A path label consumes an already selected advance on a single CSS contour.
+mod ink;
 mod reciprocal;
 mod reference;
 mod secondary;

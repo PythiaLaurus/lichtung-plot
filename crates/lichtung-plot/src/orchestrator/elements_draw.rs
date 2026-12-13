@@ -3491,7 +3491,8 @@ fn emit_element(
             }
         }
         ElementKind::Path { path } => {
-            let mapped = project_path(path, &eff_tf, frame);
+            let mapped = project_native_path(path, &eff_tf, frame)
+                .map_err(|e| e.with_prefix("native path"))?;
             if !mapped.is_empty() {
                 let fill_rule = el.fill_rule.unwrap_or_else(|| path.get_fill_rule());
                 let closed = path.has_closed_contour();
@@ -4577,6 +4578,30 @@ fn emit_shapes_pass_major(
         }
     }
     Ok(())
+}
+
+fn project_native_path(
+    path: &Path2D,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+) -> Result<Path2D> {
+    let Some(map) = tf.ink_map(frame)? else {
+        // Joint projections and arbitrary callbacks have no interval contract.
+        return Ok(project_path(path, tf, frame));
+    };
+    if map.affine() && map.gaps(frame).iter().all(|g| g.is_empty()) {
+        // Match the guide's continuous component mapping on secondary axes:
+        // point projection can also consult an unused primary component.
+        return path.try_map_affine(|p| {
+            if map.uses_secondary() {
+                map.point(p)
+            } else {
+                tf.resolve_css(p, frame)
+                    .ok_or_else(|| Error::Render("cannot project native path coordinate".into()))
+            }
+        });
+    }
+    path_text::project_ink(path, tf, frame, &map)
 }
 
 fn project_path(path: &Path2D, tf: &Transform2D, frame: &FrameContext<'_>) -> Path2D {
