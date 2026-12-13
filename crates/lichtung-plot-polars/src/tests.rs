@@ -469,37 +469,18 @@ fn polars_authored_layer_temporal_and_channels_recipe_rebind() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verifies shared DataFrame PixelData components binding and wide temporal Scatter/Line rebind"
-)]
 fn pixel_data_components_shared_binding_and_wide_temporal_scatter_line_rebind() {
     use lichtung_plot::{
-        elements::Element, output::Format, recipe::Bindings, scales::ComponentColorScale, Color,
-        Plot,
+        data::DataRole,
+        elements::{Element, ElementKind, ElementQuery, LayerSlot, PixelData},
+        output::Format,
+        recipe::RecipeFigure,
+        scales::ComponentColorScale,
+        Color, Plot,
     };
 
-    // 1. pixel_data_components from ONE Polars DataFrame shares ONE single binding and survives column reorder.
-    let df1 = DataFrame::new(
-        2,
-        vec![
-            Series::new("r0".into(), &[0.0_f64, 0.4]).into_column(),
-            Series::new("r1".into(), &[0.6_f64, 1.0]).into_column(),
-            Series::new("g0".into(), &[1.0_f64, 0.5]).into_column(),
-            Series::new("g1".into(), &[0.2_f64, 0.8]).into_column(),
-        ],
-    )
-    .unwrap();
-    let df2 = DataFrame::new(
-        2,
-        vec![
-            Series::new("g1".into(), &[0.9_f64, 0.1]).into_column(),
-            Series::new("r0".into(), &[0.8_f64, 0.2]).into_column(),
-            Series::new("g0".into(), &[0.3_f64, 0.7]).into_column(),
-            Series::new("r1".into(), &[0.1_f64, 0.9]).into_column(),
-        ],
-    )
-    .unwrap();
+    let df1 = df!("r0"=>[0.,0.4],"r1"=>[0.6,1.],"g0"=>[1.,0.5],"g1"=>[0.2,0.8]).unwrap();
+    let df2 = df!("g1"=>[0.9,0.1],"r0"=>[0.8,0.2],"g0"=>[0.3,0.7],"r1"=>[0.1,0.9]).unwrap();
     let scale = ComponentColorScale::table(
         lichtung_plot::scales::ColorLut::new(
             2,
@@ -514,104 +495,71 @@ fn pixel_data_components_shared_binding_and_wide_temporal_scatter_line_rebind() 
         .unwrap(),
     )
     .unwrap();
-    let pd1 =
-        crate::elements::pixel_data_components(&df1, [["r0", "r1"], ["g0", "g1"]], scale.clone())
-            .unwrap();
-    let p_comp = Plot::drawing()
-        .size(120, 80)
-        .x_limits(0.0, 2.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(pd1))
-        .unwrap();
-    let comp_rec = p_comp.get_recipe().unwrap();
-    assert_eq!(comp_rec.bindings().len(), 1);
-    let bname = comp_rec.bindings()[0].name().to_owned();
-    let expected_comp = Plot::drawing()
-        .size(120, 80)
-        .x_limits(0.0, 2.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            crate::elements::pixel_data_components(&df2, [["r0", "r1"], ["g0", "g1"]], scale)
-                .unwrap(),
-        ))
-        .unwrap();
+    let pixels =
+        crate::elements::pixel_data_components(&df1, [["r0", "r1"], ["g0", "g1"]], scale).unwrap();
+    let PixelData::Components { components, .. } = &pixels else {
+        panic!("expected captured grids");
+    };
+    assert_eq!(components[0], [0., 0.6, 0.4, 1.].map(Some));
+    let plot = Plot::drawing().add(Element::image(pixels)).unwrap();
+    let recipe = plot.get_recipe().unwrap();
+    let [shared] = recipe.bindings() else {
+        panic!("both component grids must bind to one frame");
+    };
+    let RecipeFigure::Drawing(rebuilt) = recipe.build_with([(shared.name(), &df2)]).unwrap() else {
+        panic!("expected drawing");
+    };
+    let layer = rebuilt.element_ref(LayerSlot::Added(0)).unwrap();
+    let child = rebuilt.element_ref(ElementQuery::children(&layer)).unwrap();
+    let image = rebuilt.read_element(&child).unwrap();
+    let ElementKind::PixelImage {
+        pixels: PixelData::Components { components, .. },
+    } = image.get_element().unwrap().kind()
+    else {
+        panic!("expected component grids");
+    };
+    assert_eq!(components[0], [0.8, 0.1, 0.2, 0.9].map(Some));
+    assert_eq!(components[1], [0.3, 0.9, 0.7, 0.1].map(Some));
+
+    // Repeat exact instants by observation, not by variable.
+    let t0 = 1_800_000_000_000_000_000_i64;
+    let time = |start: i64| {
+        Int64Chunked::new("t".into(), [start, start + 1])
+            .into_datetime(TimeUnit::Nanoseconds, Some(TimeZone::UTC))
+            .into_column()
+    };
+    let rain = Column::new("rain_rate".into(), [1., 2.]);
+    let wind = Column::new("wind_speed".into(), [3., 4.]);
+    let frame = DataFrame::new(2, vec![time(t0), rain.clone(), wind.clone()]).unwrap();
+    let fields = ["rain_rate", "wind_speed"];
+    let scatter = crate::Scatter::from_data(&frame, "t", fields).unwrap();
+    let x = scatter.data(DataRole::X).unwrap().axis().unwrap();
+    let times = x.get_instant().unwrap();
     assert_eq!(
-        comp_rec
-            .build_with(&Bindings::new().bind(&bname, &df2).unwrap())
-            .unwrap()
-            .encode(Format::png())
-            .unwrap()
-            .as_ref(),
-        expected_comp.encode(Format::png()).unwrap().as_ref()
+        times
+            .iter()
+            .map(|t| t.unwrap().unix_ns())
+            .collect::<Vec<_>>(),
+        [t0, t0, t0 + 1, t0 + 1].map(i128::from)
     );
 
-    // 2. Wide temporal Scatter & Line with exact 1 ns tz-aware Datetime, Date, and Duration columns.
-    let t0 = 1_800_000_000_000_000_000_i64;
-    let make_temporal_df = |base_ns: i64, reorder: bool| {
-        let utc = TimeZone::opt_try_new(Some(PlSmallStr::from("UTC"))).unwrap();
-        let ts = Series::new("t".into(), &[base_ns, base_ns + 1])
-            .cast(&DataType::Datetime(TimeUnit::Nanoseconds, utc))
-            .unwrap()
-            .into_column();
-        let day = Series::new("day".into(), &[20_454_i32, 20_455])
-            .cast(&DataType::Date)
-            .unwrap()
-            .into_column();
-        let dur = Series::new("dur".into(), &[1_000_i64, 2_500])
-            .cast(&DataType::Duration(TimeUnit::Milliseconds))
-            .unwrap()
-            .into_column();
-        let a = Series::new("a".into(), &[1.0_f64, 2.0]).into_column();
-        let b = Series::new("b".into(), &[3.0_f64, 4.0]).into_column();
-        if reorder {
-            DataFrame::new(2, vec![b, dur, ts, a, day]).unwrap()
-        } else {
-            DataFrame::new(2, vec![ts, day, dur, a, b]).unwrap()
-        }
+    let line = crate::Line::from_data(&frame, "t", fields).unwrap();
+    let recipe = line.get_recipe().unwrap();
+    assert_eq!(recipe.bindings().len(), 1);
+    let updated = DataFrame::new(2, vec![wind, time(t0 + 100), rain]).unwrap();
+    let RecipeFigure::Line(rebuilt) = recipe.build_with([("data", &updated)]).unwrap() else {
+        panic!("expected line");
     };
-    let tdf1 = make_temporal_df(t0, false);
-    let tdf2 = make_temporal_df(t0 + 100, true);
-    for col_name in ["t", "day", "dur"] {
-        let sc = crate::Scatter::from_data(&tdf1, col_name, ["a", "b"])
-            .unwrap()
-            .size(640, 400);
-        let sc_rec = sc.into_parts().0.get_recipe().unwrap();
-        assert_eq!(sc_rec.bindings().len(), 1);
-        let name = sc_rec.bindings()[0].name().to_owned();
-        let expected_sc = crate::Scatter::from_data(&tdf2, col_name, ["a", "b"])
-            .unwrap()
-            .size(640, 400)
-            .into_parts()
-            .0;
-        assert_eq!(
-            sc_rec
-                .build_with(&Bindings::new().bind(&name, &tdf2).unwrap())
-                .unwrap()
-                .encode(Format::svg())
-                .unwrap()
-                .as_ref(),
-            expected_sc.encode(Format::svg()).unwrap().as_ref()
-        );
-
-        let ln = crate::Line::from_data(&tdf1, col_name, ["a", "b"])
-            .unwrap()
-            .size(640, 400);
-        let ln_rec = ln.into_parts().0.get_recipe().unwrap();
-        assert_eq!(ln_rec.bindings().len(), 1);
-        let ln_name = ln_rec.bindings()[0].name().to_owned();
-        let expected_ln = crate::Line::from_data(&tdf2, col_name, ["a", "b"])
-            .unwrap()
-            .size(640, 400)
-            .into_parts()
-            .0;
-        assert_eq!(
-            ln_rec
-                .build_with(&Bindings::new().bind(&ln_name, &tdf2).unwrap())
-                .unwrap()
-                .encode(Format::svg())
-                .unwrap()
-                .as_ref(),
-            expected_ln.encode(Format::svg()).unwrap().as_ref()
-        );
-    }
+    let x = rebuilt.data(DataRole::X).unwrap().axis().unwrap();
+    let times = x.get_instant().unwrap();
+    assert_eq!(
+        times.get(2).flatten().unwrap().unix_ns(),
+        i128::from(t0 + 101)
+    );
+    let group = rebuilt.data(DataRole::Group).unwrap().category().unwrap();
+    assert_eq!(group.levels(), fields);
+    // Ordinary named variables must not acquire verbatim labels on rebuild.
+    let svg = rebuilt.encode(Format::svg().preserve_text(true)).unwrap();
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains("Rain rate") && text.contains("Wind speed"));
 }

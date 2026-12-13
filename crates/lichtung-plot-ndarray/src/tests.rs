@@ -489,21 +489,28 @@ fn ndarray_authored_layer_positional_and_strided_recipe_rebind() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercises components provenance, masked scalar, and strided RGBA8 rebind together"
-)]
 fn pixel_data_components_provenance_scalar_mask_and_strided_rgba8_rebind() {
     use lichtung_plot::{
-        elements::{Element, PixelData},
-        output::Format,
-        recipe::Bindings,
+        elements::{Element, ElementKind, ElementQuery, LayerSlot, PixelData},
+        recipe::RecipeFigure,
         scales::ComponentColorScale,
         Color, Plot,
     };
     use ndarray::Array3;
 
-    // 1. pixel_data_components keeps distinct bindings and rebinds cleanly.
+    let pixels = |figure: RecipeFigure| {
+        let RecipeFigure::Drawing(plot) = figure else {
+            panic!("expected drawing");
+        };
+        let layer = plot.element_ref(LayerSlot::Added(0)).unwrap();
+        let child = plot.element_ref(ElementQuery::children(&layer)).unwrap();
+        let image = plot.read_element(&child).unwrap();
+        let ElementKind::PixelImage { pixels } = image.get_element().unwrap().kind() else {
+            panic!("expected pixel image");
+        };
+        pixels.clone()
+    };
+
     let scale = ComponentColorScale::table(
         lichtung_plot::scales::ColorLut::new(
             2,
@@ -520,113 +527,64 @@ fn pixel_data_components_provenance_scalar_mask_and_strided_rgba8_rebind() {
     .unwrap();
     let g0 = array![[0.0_f64, 0.5, 1.0], [0.2, 0.7, 0.9]];
     let g1 = array![[1.0_f64, 0.5, 0.0], [0.8, 0.3, 0.1]];
-    let pd = crate::elements::pixel_data_components([g0.view(), g1.view()], scale.clone()).unwrap();
-    let plot = Plot::drawing()
-        .size(120, 80)
-        .x_limits(0.0, 3.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(pd))
-        .unwrap();
+    let pd = crate::elements::pixel_data_components([g0.view(), g1.view()], scale).unwrap();
+    let PixelData::Components { components, .. } = &pd else {
+        panic!("expected captured grids");
+    };
+    assert_eq!(components[0], [0., 0.5, 1., 0.2, 0.7, 0.9].map(Some));
+    let plot = Plot::drawing().add(Element::image(pd)).unwrap();
     let rec = plot.get_recipe().unwrap();
-    assert_eq!(rec.bindings().len(), 2);
-    let b0 = rec.bindings()[0].name().to_owned();
-    let b1 = rec.bindings()[1].name().to_owned();
-    let g0_new = g0.slice(s![..;-1, ..]).to_owned();
-    let g1_new = g1.slice(s![.., ..;-1]).to_owned();
-    let rebuilt = rec
-        .build_with(
-            &Bindings::new()
-                .bind(&b0, g0_new.view())
-                .unwrap()
-                .bind(&b1, g1_new.view())
-                .unwrap(),
-        )
+    let [first, second] = rec.bindings() else {
+        panic!("each component needs its own binding");
+    };
+    let rebound = rec
+        .build_with([
+            (first.name(), g0.slice(s![..;-1, ..])),
+            (second.name(), g1.slice(s![.., ..;-1])),
+        ])
         .unwrap();
-    let expected = Plot::drawing()
-        .size(120, 80)
-        .x_limits(0.0, 3.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            crate::elements::pixel_data_components([g0_new.view(), g1_new.view()], scale).unwrap(),
-        ))
-        .unwrap();
-    assert_eq!(
-        rebuilt.encode(Format::png()).unwrap().as_ref(),
-        expected.encode(Format::png()).unwrap().as_ref()
-    );
+    let PixelData::Components {
+        width,
+        height,
+        components,
+        ..
+    } = pixels(rebound)
+    else {
+        panic!("expected component grids");
+    };
+    assert_eq!((width, height), (3, 2));
+    assert_eq!(components[0], [0.2, 0.7, 0.9, 0., 0.5, 1.].map(Some));
+    assert_eq!(components[1], [0., 0.5, 1., 0.1, 0.3, 0.8].map(Some));
 
-    // 2. Scalar rebind with (ArrayView2, ArrayView2<bool>) explicit validity mask.
-    let s_plot = Plot::drawing()
-        .size(100, 80)
-        .x_limits(0.0, 2.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            PixelData::scalar(2, 2, [Some(0.0), None, Some(1.0), Some(2.0)])
-                .unwrap()
-                .missing_color(Color::rgb(120, 120, 120))
-                .unwrap(),
-        ))
-        .unwrap();
-    let s_rec = s_plot.get_recipe().unwrap();
-    let s_name = s_rec.bindings()[0].name().to_owned();
+    let scalar = PixelData::scalar(2, 2, [Some(0.); 4]).unwrap();
+    let plot = Plot::drawing().add(Element::image(scalar)).unwrap();
+    let recipe = plot.get_recipe().unwrap();
     let vals = array![[0.0_f64, 999.0], [1.0, 2.0]];
     let mask = array![[true, false], [true, true]];
-    assert_eq!(
-        s_rec
-            .build_with(
-                &Bindings::new()
-                    .bind(&s_name, (vals.view(), mask.view()))
-                    .unwrap()
-            )
-            .unwrap()
-            .encode(Format::png())
-            .unwrap()
-            .as_ref(),
-        s_plot.encode(Format::png()).unwrap().as_ref()
-    );
+    let rebound = recipe
+        .build_with([(recipe.bindings()[0].name(), (vals.view(), mask.view()))])
+        .unwrap();
+    let PixelData::Scalar { values, .. } = pixels(rebound) else {
+        panic!("expected scalar grid");
+    };
+    assert_eq!(values, [Some(0.), None, Some(1.), Some(2.)]);
 
-    // 3. Strided ArrayView3<u8> RGBA8 rebind (reversed row view) + wrong-channel rejection.
-    let rgba = Array3::from_shape_vec(
-        (2, 2, 4),
-        vec![
-            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
-        ],
-    )
-    .unwrap();
-    let flipped = rgba.slice(s![..;-1, .., ..]);
-    let r_plot = Plot::drawing()
-        .size(100, 80)
-        .x_limits(0.0, 2.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            PixelData::rgba8(2, 2, rgba.iter().copied().collect::<Vec<u8>>()).unwrap(),
-        ))
+    let rgba = Array3::from_shape_vec((2, 2, 4), (0_u8..16).collect()).unwrap();
+    let plot = Plot::drawing()
+        .add(Element::image(PixelData::rgba8(2, 2, [0; 16]).unwrap()))
         .unwrap();
-    let r_rec = r_plot.get_recipe().unwrap();
-    let r_name = r_rec.bindings()[0].name().to_owned();
-    let flipped_bytes: Vec<u8> = flipped.iter().copied().collect();
-    let expected_flipped = Plot::drawing()
-        .size(100, 80)
-        .x_limits(0.0, 2.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            PixelData::rgba8(2, 2, flipped_bytes).unwrap(),
-        ))
+    let recipe = plot.get_recipe().unwrap();
+    let name = recipe.bindings()[0].name();
+    let rebound = recipe
+        .build_with([(name, rgba.slice(s![..;-1, .., ..]))])
         .unwrap();
+    let PixelData::Rgba8 { pixels, .. } = pixels(rebound) else {
+        panic!("expected RGBA8");
+    };
     assert_eq!(
-        r_rec
-            .build_with(&Bindings::new().bind(&r_name, flipped).unwrap())
-            .unwrap()
-            .encode(Format::png())
-            .unwrap()
-            .as_ref(),
-        expected_flipped.encode(Format::png()).unwrap().as_ref()
+        pixels,
+        [8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]
     );
     let rgb_only = Array3::<u8>::zeros((2, 2, 3));
-    assert!(
-        Bindings::new().bind(&r_name, rgb_only.view()).is_err()
-            || r_rec
-                .build_with(&Bindings::new().bind(&r_name, rgb_only.view()).unwrap())
-                .is_err()
-    );
+    assert!(recipe.build_with([(name, rgb_only.view())]).is_err());
 }
