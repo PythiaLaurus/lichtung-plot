@@ -26,7 +26,10 @@ matrices are snapshotted immediately and do not become implicit lookup sources.
 
 After `.x_label(...)`, `plot.get_x_label().unwrap()` borrows the native `nd::Text`.
 Call `measure()` or `measure_with(&role, bounds)` on it for local `nd::TextMetrics`
-while keeping the view available for later column lookup.
+while keeping the view available for later column lookup. Live route references from
+`plot.element_ref(...)` pass directly to `plot.pathtext(&reference, label)?` (or
+`plot.add(nd::Element::pathtext(...))?`) without releasing the exact family or column
+lookup context, and root `nd::TextTarget` queries frozen `Output::text_metrics`.
 
 The native Recipe API retains actual ndarray selectors and collection
 relationships. For a source-bound plot named `data`, rebind a captured

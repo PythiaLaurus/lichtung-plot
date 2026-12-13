@@ -9,6 +9,9 @@
 //! [`PlotAdapter::from_parts_with_data`] without reconstructing its configuration.
 //! [`binding::ColumnProjection`] associates borrowed one-column sources with their original
 //! logical coordinates; optional raw identities remain separate from display labels.
+//! Live references from [`PlotAdapter::element_ref`] can be passed directly to
+//! [`PlotAdapter::pathtext`] (or [`Element::pathtext`] via [`PlotAdapter::add`] /
+//! [`PlotAdapter::add_with`]) while retaining the exact family and lookup context.
 //!
 //! Strided, transposed, reversed, Fortran and broadcast views follow logical index
 //! order. Nulls and present NaNs stay distinct; numeric primitives round to f64.
@@ -59,7 +62,7 @@ pub use lichtung_plot::{
     plots, recipe, scales, stats, style, text, theme, BooleanValues, Canvas, CategoryValues, Color,
     Drawing, Element, Error, FormulaBox, Layer, MathBreaks, MathDirection, MathStyle,
     NumericFormat, NumericValues, Output, Plot, Result, Text, TextLineMetrics, TextMetrics,
-    TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
+    TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, TextTarget, Theme,
 };
 
 #[cfg(test)]
