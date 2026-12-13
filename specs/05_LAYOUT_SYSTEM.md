@@ -1409,15 +1409,16 @@ For top-down pen coordinates `(x,y)`, take `s=s0+x` or, when flipped,
 the original shaped units, visual paint order, colors and logical reading.
 This applies even to a single cluster. A straight guide keeps its exact
 affine placement, including a collinear Bézier which stops without
-reversing. On native affine quadratic and cubic Béziers and circle-preserving
-arcs use the signed curvature of the offset guide. Continue across smooth
+reversing, or a proven axial line under nonlinear projection. On curved
+guides use the signed curvature of the offset guide. Continue across smooth
 seams and extend overhanging ink along the tangent at an open end. Split
 contours at curvature discontinuities, including the closing edge.
 Use cubic Hermite interpolation with actual
 endpoint derivatives and a fourth-derivative error bound of 1e-7 CSS px.
 
-For Béziers keep the measured edge lengths and invert the same offset
-travel inside each edge by bracketed Newton iteration. For velocity
+For Béziers and parametric projections keep the measured edge lengths.
+Invert offset travel inside each edge by bracketed Newton iteration.
+For velocity
 `v=P'`, angular rate `w=cross(v,v')/|v|²` and signed source offset `d`,
 the speed on Q is `u=|v|+d*w`. Enclose `k=w/u` and its first three
 mileage derivatives by interval Taylor arithmetic, applying `(1/u)d/dt`
@@ -1428,6 +1429,16 @@ This includes true inflections. Require `1-k*y>0` throughout the ink.
 Refine uncertain bounds locally while the pen segment can still be
 bisected in binary64 in both directions and its controls make progress.
 Report any unresolved interval.
+
+For nonlinear projections and arcs that do not preserve circles, use the
+selected trace after domain, break, branch and optional `visible_only`
+cuts. Contiguous quadrature panels on that trace share one smooth map.
+Locate a station by their cumulative Q lengths and invert the partial
+Simpson length plus signed turning correction within the incident panel.
+Use the trace's final CSS velocity and acceleration for the normal and
+curvature. Bound their derivatives through the same projection chain over
+the panels covering the pen interval, tightening to the inverse endpoints
+when necessary. Quadrature boundaries alone do not split the frozen ink.
 
 Reject unsupported primitives or projections, interior corners, ink reaching
 the center of curvature, external graphics and terminal overflow cuts.

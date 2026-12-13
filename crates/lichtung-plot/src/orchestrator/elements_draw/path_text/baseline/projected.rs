@@ -71,17 +71,7 @@ impl Source {
             }
             _ => (self.jets(t).map(|(_, v)| v), Jet::constant(1.)),
         };
-        let squared = x.mul(x).add(y.mul(y));
-        let cross = x.mul(y.derivative()).add(y.mul(x.derivative()).scale(-1.));
-        let rate = cross.divide(squared)?;
-        let speed = squared.sqrt()?.mul(factor).add(rate.scale(d));
-        let mut k = rate.divide(speed)?;
-        let mut bounds = [k.0[0]; 4];
-        for value in &mut bounds[1..] {
-            k = k.derivative().divide(speed)?;
-            *value = k.0[0];
-        }
-        Some(bounds)
+        curvature_bounds([x, y], factor, d)
     }
 
     // (coordinate, derivative), through fourth order. In particular a cubic
@@ -162,6 +152,22 @@ impl Source {
             }
         }
     }
+}
+
+// The fourth velocity coefficient supplies the third derivative of
+// the turning rate, including on a nonlinear scale branch.
+fn curvature_bounds([x, y]: [Jet; 2], factor: Jet, d: f64) -> Option<[I; 4]> {
+    let squared = x.mul(x).add(y.mul(y));
+    let cross = x.mul(y.derivative()).add(y.mul(x.derivative()).scale(-1.));
+    let rate = cross.divide(squared)?;
+    let speed = squared.sqrt()?.mul(factor).add(rate.scale(d));
+    let mut k = rate.divide(speed)?;
+    let mut bounds = [k.0[0]; 4];
+    for value in &mut bounds[1..] {
+        k = k.derivative().divide(speed)?;
+        *value = k.0[0];
+    }
+    Some(bounds)
 }
 
 fn angle(s: ArcSegment, t: f64) -> f64 {
@@ -853,6 +859,66 @@ pub(super) struct Span {
 }
 
 impl Span {
+    pub(super) fn same_trace(&self, next: &Self) -> bool {
+        Rc::ptr_eq(&self.trace, &next.trace) && self.t.high.to_bits() == next.t.low.to_bits()
+    }
+
+    pub(super) fn curvature_bounds(&self, t: I, d: f64) -> Option<[I; 4]> {
+        let v = self.trace.page_velocity(&self.trace.inputs(t))?;
+        curvature_bounds(v, Jet::constant(1.), d)
+    }
+
+    // Invert only within the already measured Simpson panel. Work in
+    // trace parameters, reusing the endpoint velocity for both the
+    // turning correction and Newton step, then for the actual normal.
+    pub(super) fn bend_frame(&self, s: f64, length: f64, d: f64) -> Result<(f64, Vec2, f64)> {
+        let (mut lo, mut hi) = (self.t.low, self.t.high);
+        let mut t = self.parameter((s / length).clamp(0., 1.));
+        loop {
+            crate::operation::check()?;
+            let (v, a) = self
+                .trace
+                .derivatives(t, d)
+                .map_err(|e| self.trace.locate(e))?;
+            let rate = v.cross(a) / v.hypot2();
+            let speed = v.hypot() + d * rate;
+            if !speed.is_finite() || speed <= 0. {
+                return Err(self
+                    .trace
+                    .error(exact(t), "cannot resolve projected offset speed"));
+            }
+            let residual = if s <= 0. || s >= length {
+                0.
+            } else {
+                self.partial_length(t, v, d)? - s
+            };
+            // Near a steep log end the nearest representable parameter
+            // can miss the tighter Newton target. Keep the CSS error cap.
+            let resolution = 0.5 * speed * (t.next_up() - t);
+            if residual.abs() <= resolution.clamp(ACCURACY / 1024., ACCURACY / 2.) {
+                return Ok((t, v.normalize(), rate / speed));
+            }
+            if residual < 0. {
+                lo = t;
+            } else {
+                hi = t;
+            }
+            let next = t - residual / speed;
+            t = if lo < next && next < hi {
+                next
+            } else {
+                lo.midpoint(hi)
+            };
+            if !(lo < t && t < hi) {
+                return Err(self.inverse_error());
+            }
+        }
+    }
+
+    pub(super) fn point(&self, t: f64) -> Result<Point> {
+        self.trace.point(t)
+    }
+
     pub(super) fn forward(&self, a: f64, b: f64, axis: Vec2) -> Result<bool> {
         self.forward_interval(
             I {
@@ -930,12 +996,16 @@ impl Span {
 
     pub(super) fn length(&self, u: f64, d: f64) -> Result<f64> {
         let t = self.parameter(u);
-        let a = self.first;
         let b = if u >= 1. {
             self.last
         } else {
             self.trace.velocity(t)?
         };
+        self.partial_length(t, b, d)
+    }
+
+    fn partial_length(&self, t: f64, b: Vec2, d: f64) -> Result<f64> {
+        let a = self.first;
         let mid = self.trace.velocity(self.t.low.midpoint(t))?;
         let length = (t - self.t.low) * (a.hypot() + 4. * mid.hypot() + b.hypot()) / 6.;
         // The velocity box excludes zero, hence all velocities lie in an

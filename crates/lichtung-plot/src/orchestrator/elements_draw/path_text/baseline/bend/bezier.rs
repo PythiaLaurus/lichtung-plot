@@ -2,19 +2,17 @@
 //! The selected edge (including any prior regularity split) owns its
 //! length. Refine only the inverse inside it, never the layout stations.
 
-use super::super::{bezier_length, endpoint_velocity, left, Factor, Source, ACCURACY};
+use super::super::{bezier_length, endpoint_velocity, Factor, Source, ACCURACY};
 use super::unsupported;
 use crate::numeric::interval::Interval as I;
 use crate::Result;
-use kurbo::{CubicBez, ParamCurve, ParamCurveDeriv, PathSeg, Point, Vec2};
+use kurbo::{CubicBez, ParamCurve, ParamCurveDeriv, Point, Vec2};
 
 #[derive(Clone, Copy)]
 pub(super) struct Bezier {
     pub cubic: CubicBez,
     pub length: f64,
     pub offset: f64,
-    pub sign: f64,
-    pub pivot: Vec2,
 }
 
 impl Bezier {
@@ -36,14 +34,6 @@ impl Bezier {
         let rate = cross / v.hypot2();
         let speed = h * v.hypot() + self.offset * rate;
         (speed > 0. && speed.is_finite()).then_some((v, speed, rate / speed))
-    }
-
-    fn distance(&self, x: f64) -> f64 {
-        if self.sign > 0. {
-            x
-        } else {
-            self.length - x
-        }
     }
 
     // Safeguarded Newton uses the derivative of the same offset length
@@ -80,55 +70,21 @@ impl Bezier {
         )))
     }
 
-    pub(super) fn point(&self, x: f64, y: f64) -> Result<(Point, Vec2, f64)> {
-        let t = self.inverse(self.distance(x))?;
+    pub(super) fn frame(&self, s: f64) -> Result<(Point, Vec2, f64)> {
+        let t = self.inverse(s)?;
         let (v, _, k) = self.motion(t).ok_or_else(|| {
             unsupported(&format!(
                 "undefined Bézier normal or offset curvature at t={t}"
             ))
         })?;
-        let v = v.normalize();
-        let p = self.cubic.eval(t) - self.pivot + left(v) * (self.offset - self.sign * y);
-        Ok((p, v * self.sign, k * self.sign))
+        Ok((self.cubic.eval(t), v.normalize(), k))
     }
 
-    pub(super) fn bounds(&self, start: f64, seg: PathSeg, ink: bool) -> Result<Option<[f64; 4]>> {
-        // Invert the whole x range, including interior extrema. Enlarge
-        // in mileage, not parameter: Q speed need not be close to uniform.
-        use kurbo::Shape;
-        let rect = seg.bounding_box();
-        let a = self.distance(rect.x0 - start);
-        let b = self.distance(rect.x1 - start);
+    pub(super) fn bounds(&self, lo: f64, hi: f64) -> Result<Option<[I; 4]>> {
         let t = I {
-            low: self.inverse(a.min(b) - ACCURACY)?,
-            high: self.inverse(a.max(b) + ACCURACY)?,
+            low: self.inverse(lo)?,
+            high: self.inverse(hi)?,
         };
-        let Some(mut k) = Source::Cubic(self.cubic).curvature_bounds(t, self.offset) else {
-            return Ok(None);
-        };
-        if ink {
-            if self.sign < 0. {
-                k[0] = k[0].neg();
-            }
-            let product = k[0].mul(I {
-                low: rect.y0,
-                high: rect.y1,
-            });
-            if product.high >= 1. {
-                // An enclosure can straddle the limit even though the
-                // contour does not. Only reject a witnessed fold here.
-                for p in [seg.start(), seg.end()] {
-                    let (_, _, curvature) = self.point(p.x - start, p.y)?;
-                    if curvature * p.y >= 1. {
-                        return Err(unsupported(&format!(
-                            "Bézier curvature folds the normal map at pen ({}, {})",
-                            p.x, p.y
-                        )));
-                    }
-                }
-                return Ok(None);
-            }
-        }
-        Ok(Some(k.map(|i| i.low.abs().max(i.high.abs()))))
+        Ok(Source::Cubic(self.cubic).curvature_bounds(t, self.offset))
     }
 }

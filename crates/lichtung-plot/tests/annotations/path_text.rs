@@ -994,6 +994,7 @@ fn symlog_crossings_keep_one_length_and_one_sided_corner_directions() -> Result<
 
 #[test]
 fn visible_only_log_inverts_the_clipped_centerline_before_offset() -> Result<()> {
+    use kurbo::ParamCurve;
     use lichtung_plot::coordinates::AxisScale;
     // (500 - 100 log2(u), 360 - 10u) is visible for 2 <= u <= 32,
     // not the scientific window [1,16], and not the extent of Q.
@@ -1007,7 +1008,11 @@ fn visible_only_log_inverts_the_clipped_centerline_before_offset() -> Result<()>
         .before(Affine2D::matrix(1., 0., 1., 1., 1., 1.)?)
         .after(Affine2D::translate(100., 0.)?);
     let path = Path2D::from_points([(0., -2.), (0., 40.)], false)?;
-    let item = Element::pathtext(path, "X")
+    let text = Text::runs(vec![
+        TextRun::from("X").style(lichtung_plot::TextRunStyle::default().font_size(28.)?)
+    ]);
+    let pen = text.outline()?.to_kurbo();
+    let item = Element::pathtext(path, text)
         .transform(transform)
         .align(PathAlign::Center);
     assert!(path_metrics(&panel.clone().add(item.clone())?)
@@ -1023,11 +1028,38 @@ fn visible_only_log_inverts_the_clipped_centerline_before_offset() -> Result<()>
         .reverse(true)
         .normal_offset(6.)?
         .at(length(8.))?;
-    let p = path_metrics(&panel.add(label)?)?;
-    assert!((p.length() - length(2.)).abs() < 1e-7);
+    let plot = panel.add_named(label.bend(true), "log")?;
+    let id = plot.element_ref("log")?;
+    let out = plot.render()?;
+    let metrics = out.text_metrics(&id)?;
+    let path = metrics.path().unwrap();
+    assert!((path.length() - length(2.)).abs() < 1e-7);
     let (ty, tx) = angle(8.).sin_cos();
-    let (x, y) = p.page_samples()[1];
+    let (x, y) = path.page_samples()[1];
     assert!((x - 200. + 6. * ty).hypot(y - 280. - 6. * tx) < 2e-7);
+    // The reversed pen follows Q even inside a single glyph. The
+    // projected chord and the rigid midpoint frame both miss its edges.
+    let bent = out.text_outline(&id)?.to_kurbo();
+    let start = length(8.) - metrics.lines()[0].advance() / 2.;
+    for edge in pen.segments() {
+        let point = edge.eval(0.5);
+        let (mut lo, mut hi) = (2_f64, 32.);
+        for _ in 0..52 {
+            let u = lo.midpoint(hi);
+            if length(u) > start + point.x {
+                lo = u;
+            } else {
+                hi = u;
+            }
+        }
+        let (ty, tx) = angle(lo).sin_cos();
+        let offset = 6. - point.y;
+        let target = (
+            500. - 100. * lo.log2() - offset * ty,
+            360. - 10. * lo + offset * tx,
+        );
+        assert!(ink::distance(&bent, target) < 1e-5);
+    }
     Ok(())
 }
 
