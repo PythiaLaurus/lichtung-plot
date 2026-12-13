@@ -90,7 +90,7 @@ pub(super) fn prune_delegated_edits(before: &PlotDescription, after: &mut PlotDe
                 &l.id,
                 (
                     (label(l).map(|el| &el.id), super::polyline::shared(l)),
-                    super::segment::delegate(l).map(|el| &el.id),
+                    super::record::domain(l),
                 ),
             )
         })
@@ -104,7 +104,7 @@ pub(super) fn prune_delegated_edits(before: &PlotDescription, after: &mut PlotDe
         .filter_map(|e| e.as_authored())
     {
         if let Some((previous, rows)) = changed.get(&layer.id) {
-            if super::segment::delegate(layer).map(|el| &el.id) != *rows {
+            if super::record::domain(layer) != *rows {
                 retired_rows.insert(layer.id.clone());
             }
             if (
@@ -259,7 +259,7 @@ pub(crate) struct NativePath<'a> {
     pub layer: &'a AuthoredLayer,
     pub leaf: &'a Element,
     pub group: Option<&'a GroupKey>,
-    /// Original endpoint slot for an independent segment, resolved anew
+    /// Original slot for an independent source record, resolved anew
     /// from the stored selection in the current declaration.
     pub row: Option<usize>,
     indices: Vec<usize>,
@@ -279,7 +279,7 @@ impl<'a> NativePath<'a> {
     fn new(layer: &'a AuthoredLayer, indices: Vec<usize>) -> Result<Self> {
         let leaf = element_at_path(layer, &indices).expect("resolved leaf");
         match &leaf.kind {
-            ElementKind::Path { .. } | ElementKind::Segment { .. } => {}
+            ElementKind::Path { .. } | ElementKind::Segment { .. } | ElementKind::Arc { .. } => {}
             ElementKind::Line { x, y } => {
                 if (x.is_none() || y.is_none()) && (layer.x.is_none() || layer.y.is_none()) {
                     return Err(Error::Data(
@@ -289,7 +289,7 @@ impl<'a> NativePath<'a> {
             }
             _ => {
                 return Err(Error::Data(
-                    "pathtext carrier must be a native path, segment or polyline leaf".into(),
+                    "pathtext carrier must be a native path, segment, arc or polyline leaf".into(),
                 ))
             }
         }
@@ -420,7 +420,7 @@ pub(crate) fn resolve<'a>(
             vec_index, path, ..
         } => (vec_index, Some(path)),
         _ => return Err(Error::Data(format!(
-            "pathtext cannot use {:?} {:?} on {:?}; expected a native path, segment or polyline, or a scientific Line or LinePath",
+            "pathtext cannot use {:?} {:?} on {:?}; expected a native path, segment, arc or polyline, or a scientific Line or LinePath",
             reference.layer_slot(), reference.role(), desc.kind()
         ).into())),
     };
@@ -433,8 +433,8 @@ pub(crate) fn resolve<'a>(
         let leaf = unique_candidate(&layer.elements)?;
         NativePath::by_id(layer, &leaf.id)?
     };
-    if super::segment::leaf(native.leaf) {
-        native.row = Some(super::segment::carrier_slot(layer, native.leaf, reference)?);
+    if super::record::leaf(native.leaf) {
+        native.row = Some(super::record::carrier_slot(layer, native.leaf, reference)?);
     } else if let Some(selection) = reference.selection() {
         let ElementSelection::Group(key) = selection else {
             return Err(Error::Data(

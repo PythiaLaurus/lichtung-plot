@@ -3172,10 +3172,10 @@ impl AuthoredLayer {
                 let mut leaves = super::ops::authored_declarations(&self.elements)
                     .filter(|el| !matches!(el.kind, ElementKind::Group { .. }));
                 let el = leaves.next()?;
-                if leaves.next().is_some() || !super::ops::segment::leaf(el) {
+                if leaves.next().is_some() || !super::ops::record::leaf(el) {
                     return None;
                 }
-                super::ops::segment::endpoint_count(el, Some(self))
+                super::ops::record::count(el, Some(self))
             })
     }
 

@@ -34,7 +34,7 @@ pub struct ElementRef {
     selection: Option<Box<ElementSelection>>,
     domain_revision: Option<InstanceId>,
     // Layer row shorthand can lose its record source without losing the layer.
-    row_delegate: Option<InstanceId>,
+    row_delegate: super::ops::record::Domain,
     // Stable group values may survive row revisions, but cannot cross
     // different original fields even when their raw values coincide.
     line_domain: Option<std::sync::Arc<data::group_key::LineGroupDomain>>,
@@ -103,7 +103,7 @@ impl ElementRef {
             declaring_panel: declaring_panel.clone(),
             selection: None,
             domain_revision: None,
-            row_delegate: None,
+            row_delegate: super::ops::record::Domain::Other,
             line_domain: None,
         }
     }
@@ -136,7 +136,7 @@ impl ElementRef {
             declaring_panel: declaring_panel.clone(),
             selection: None,
             domain_revision,
-            row_delegate: None,
+            row_delegate: super::ops::record::Domain::Other,
             line_domain: None,
         }
     }
@@ -155,7 +155,7 @@ impl ElementRef {
         layer: Option<&super::scene::AuthoredLayer>,
     ) -> Self {
         let Some(layer) = layer else { return self };
-        self.row_delegate = super::ops::segment::delegate(layer).map(|el| el.id.clone());
+        self.row_delegate = super::ops::record::domain(layer);
         if super::ops::polyline::shared(layer) && super::ops::polyline::column(layer).is_some() {
             return self.with_line_domain(super::ops::polyline::domain(layer));
         }
@@ -208,6 +208,15 @@ impl ElementRef {
             self.selection(),
             Some(ElementSelection::RowId(_) | ElementSelection::RowSlot(_))
         )
+    }
+
+    pub(crate) fn check_record_domain(&self) -> Result<()> {
+        if self.is_row() && self.row_delegate == super::ops::record::Domain::Ambiguous {
+            return Err(crate::Error::Data(
+                "ambiguous layer record domains; select the actual leaf".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn matches_row_delegate(&self, current: &Self) -> bool {

@@ -202,9 +202,18 @@ Scientific Line and LinePath instead connect their prepared screen vertices.
 
 Each native segment is one independent directed endpoint pair. Use the
 inline pairs of `Element::segment` or `Element::segments`, or the four
-`Layer::endpoints` columns for `Element::segment_template()`. Project each
-in source space as a native path. Never connect records across rows.
-Keep the original zero-based slot through filtering and missing endpoints.
+`Layer::endpoints` columns for `Element::segment_template()`.
+
+Each `Element::arc()` record is one directed `ArcSegment` in a source
+`Path2D`. Read the centre, radius and angles together. In the declared
+`AngleUnit`, `Layer::arc_stop` travels by stop minus start, whereas
+`Layer::arc_sweep` travels by the supplied sweep. Preserve the sign and
+all turns without angle wrapping. Equal endpoints imply neither closure
+nor zero travel. A zero radius or sweep contributes no directed travel.
+
+Project each segment or arc in source space as a native path. Never
+connect records across rows. Keep the original zero-based slot through
+filtering and missing coordinates, radii or angles.
 Only explicit `SourceRows` give a row ID; hits prefer that exact ID and
 otherwise use the slot. Arrowheads and effect passes share the row owner.
 

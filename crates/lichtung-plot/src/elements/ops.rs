@@ -12,7 +12,7 @@
 
 pub(crate) mod path_text;
 pub(crate) mod polyline;
-pub(crate) mod segment;
+pub(crate) mod record;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -2541,9 +2541,10 @@ fn validate_selection(
     let Some(sel) = reference.selection() else {
         return Ok(());
     };
-    if let Some((layer, el)) = segment::owner(desc, target) {
+    reference.check_record_domain()?;
+    if let Some((layer, el)) = record::owner(desc, target) {
         if !matches!(sel, ElementSelection::Group(_)) {
-            return segment::selected(layer, el, reference).map(|_| ());
+            return record::selected(layer, el, reference).map(|_| ());
         }
     }
     if let Some((layer, line)) = polyline::owner(desc, target) {
@@ -2749,7 +2750,7 @@ pub(crate) fn element_info(
             (dims, keys, Vec::new())
         } else if let Some((dims, keys)) = label_groups {
             (dims, keys, Vec::new())
-        } else if segment::owner(desc, &target).is_some() {
+        } else if record::owner(desc, &target).is_some() {
             let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
             (dims, keys, Vec::new())
         } else {
@@ -3259,11 +3260,15 @@ fn element_properties_resolved(
                 }
             }
         }
-        if reference.selection().is_some() && segment::owner(desc, target).is_some() {
-            use ElementEditField as F;
-            base_meta
-                .supported
-                .retain(|f| polyline::member_field(*f) || matches!(f, F::Arrow | F::Transform));
+        if let Some((_, el)) =
+            record::owner(desc, target).filter(|_| reference.selection().is_some())
+        {
+            if reference.is_row() && matches!(target, ResolvedTarget::AuthoredRoot { .. }) {
+                // The row belongs to its unique record leaf even through visual groups.
+                base_meta.supported = authored_fields(el);
+                base_meta.ambiguous.clear();
+            }
+            base_meta.supported.retain(|f| record::member_field(el, *f));
         }
         if reference.is_repeated_label() && reference.selection().is_some() {
             // Group members own text and visibility. Clip and compositing

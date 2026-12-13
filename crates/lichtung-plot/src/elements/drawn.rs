@@ -727,15 +727,11 @@ impl DrawnRegistry {
         }
     }
 
-    /// Resolve a frozen [`DrawnElement`] strictly by birth identity (`ElementRef`),
-    /// supporting both declaration references, compact sub-member selections
-    /// (`row_id`/`row_slot`/`group`/`member`), and single-domain layer-root member selections,
-    /// never matching by sibling name across foreign outputs.
-    pub(crate) fn get(
-        &self,
-        reference: &ElementRef,
-        panel: Option<&PanelPath>,
-    ) -> Result<DrawnElement> {
+    fn member_panel<'a>(
+        reference: &'a ElementRef,
+        panel: Option<&'a PanelPath>,
+    ) -> Result<Option<&'a PanelPath>> {
+        reference.check_record_domain()?;
         if (reference.is_repeated_label() || reference.is_line_group() || reference.is_row())
             && reference.is_occurrence_restricted()
             && panel.is_some_and(|p| p != reference.panel())
@@ -748,11 +744,23 @@ impl DrawnRegistry {
                 .into(),
             ));
         }
-        let target_panel = panel.or_else(|| {
+        Ok(panel.or_else(|| {
             reference
                 .is_occurrence_restricted()
                 .then(|| reference.panel())
-        });
+        }))
+    }
+
+    /// Resolve a frozen [`DrawnElement`] strictly by birth identity (`ElementRef`),
+    /// supporting both declaration references, compact sub-member selections
+    /// (`row_id`/`row_slot`/`group`/`member`), and single-domain layer-root member selections,
+    /// never matching by sibling name across foreign outputs.
+    pub(crate) fn get(
+        &self,
+        reference: &ElementRef,
+        panel: Option<&PanelPath>,
+    ) -> Result<DrawnElement> {
+        let target_panel = Self::member_panel(reference, panel)?;
         let target_sel = reference.selection();
         let matches: Vec<&DrawnEntry> = self
             .entries

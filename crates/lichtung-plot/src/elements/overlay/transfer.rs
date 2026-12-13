@@ -87,12 +87,14 @@ impl OverlayBatch {
                             && authored_declarations(&layer.elements).any(|el| {
                                 matches!(
                                     el.kind,
-                                    ElementKind::Line { .. } | ElementKind::Segment { .. }
+                                    ElementKind::Line { .. }
+                                        | ElementKind::Segment { .. }
+                                        | ElementKind::Arc { .. }
                                 )
                             })
                         {
                             let mask = layer.row_mask(Some(cell)).ok_or_else(|| Error::Data(
-                                "overlay: native line or segment split does not match the selected source facet".into(),
+                                "overlay: native carrier split does not match the selected source facet".into(),
                             ))?;
                             layer.overlay_row_mask = Some(mask.into());
                             layer.split = None;
@@ -386,8 +388,8 @@ fn collect_axes(
                 let inherited = transform.map_or(bindings, |tf| {
                     std::array::from_fn(|i| native_axis(tf, i, bindings[i]))
                 });
-                if matches!(path.leaf.kind, ElementKind::Segment { .. }) {
-                    segment_axes(source, &path, options, panel, inherited, &mut inherit)?;
+                if crate::elements::ops::record::leaf(path.leaf) {
+                    record_axes(source, &path, options, panel, inherited, &mut inherit)?;
                 } else {
                     inherit(inherited)?;
                 }
@@ -399,7 +401,7 @@ fn collect_axes(
 
 /// A row may replace its declaration's transform, including either axis.
 /// Collect once per referenced collection, not once per label.
-fn segment_axes(
+fn record_axes(
     source: &PlotDescription,
     path: &path_text::NativePath<'_>,
     options: &Overlay,
@@ -407,7 +409,7 @@ fn segment_axes(
     inherited: [Option<&AxisRef>; 2],
     inherit: &mut impl FnMut([Option<&AxisRef>; 2]) -> Result<()>,
 ) -> Result<()> {
-    use crate::elements::ops::{authored_row_override, segment};
+    use crate::elements::ops::{authored_row_override, record};
     let edits = &source.payload.element_overrides;
     if !edits.iter().any(|(k, edit)| {
         k.selection.is_some()
@@ -418,7 +420,7 @@ fn segment_axes(
         return inherit(inherited);
     }
     let mask = path.layer.row_mask(options.source_view.as_ref());
-    for slot in 0..segment::endpoint_count(path.leaf, Some(path.layer)).unwrap_or(0) {
+    for slot in 0..record::count(path.leaf, Some(path.layer)).unwrap_or(0) {
         crate::operation::check()?;
         if mask.as_ref().is_some_and(|m| m.get(slot) != Some(&true)) {
             continue;

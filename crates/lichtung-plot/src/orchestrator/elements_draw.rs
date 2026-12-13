@@ -9,7 +9,7 @@
 
 mod path_text;
 mod polyline;
-mod segment;
+mod record;
 pub(crate) use polyline::Partitions as NativePartitions;
 mod text;
 
@@ -21,7 +21,7 @@ use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
 use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
 use crate::data::{AxisValues, RawKey};
 use crate::elements::ops::{authored_declarations, authored_row_group_key, path_text as label_ops};
-use crate::elements::path::{AngleUnit, ArcEnd, ArcSegment, Path2D};
+use crate::elements::path::{ArcEnd, Path2D};
 use crate::elements::scene::{
     resolve_asset_dimensions, AuthoredLayer, CustomElementContext, CustomElementScope, Element,
     ElementKind,
@@ -1820,6 +1820,51 @@ pub(crate) fn replay_tagged_draw_ops(
     Ok(())
 }
 
+fn apply_fill_fields(
+    fill: &mut StyleOverride<Paint>,
+    rec: &crate::elements::model::LocalEditRecord,
+) {
+    if let Some(c) = rec.fill_color.as_ref().and_then(ColorChannel::fixed_color) {
+        *fill = StyleOverride::Set(Paint::Solid(c));
+    }
+    if let Some(pat) = &rec.fill_pattern {
+        *fill = StyleOverride::Set(pat.clone());
+    }
+    if let Some(sp) = rec.hatch_spacing {
+        if let StyleOverride::Set(Paint::Hatch(ref mut h)) = *fill {
+            h.spacing = sp;
+        }
+    }
+    if let Some(a) = rec
+        .fill_alpha
+        .as_ref()
+        .and_then(crate::alpha::AlphaEncoding::get_fixed)
+    {
+        if let StyleOverride::Set(ref mut p) = *fill {
+            match p {
+                Paint::Solid(c) => *c = c.with_alpha(a),
+                Paint::Hatch(h) => {
+                    h.color = h.color.with_alpha(a);
+                    if let Some(bg) = h.background.as_mut() {
+                        *bg = bg.with_alpha(a);
+                    }
+                }
+                Paint::Linear(ref mut lp) => {
+                    for s in &mut lp.stops {
+                        s.scale_alpha(a);
+                    }
+                }
+                Paint::Radial(ref mut rp) => {
+                    for s in &mut rp.stops {
+                        s.scale_alpha(a);
+                    }
+                }
+                Paint::Tile(_) => {}
+            }
+        }
+    }
+}
+
 fn apply_stroke_fields(
     stroke: &mut StyleOverride<Stroke>,
     rec: &crate::elements::model::LocalEditRecord,
@@ -2022,45 +2067,7 @@ fn apply_authored_element_override(
                 el.fill = StyleOverride::Set(Paint::Solid(base.with_alpha(a)));
             }
         }
-        if let Some(c) = rec.fill_color.as_ref().and_then(ColorChannel::fixed_color) {
-            el.fill = StyleOverride::Set(Paint::Solid(c));
-        }
-        if let Some(pat) = &rec.fill_pattern {
-            el.fill = StyleOverride::Set(pat.clone());
-        }
-        if let Some(sp) = rec.hatch_spacing {
-            if let StyleOverride::Set(Paint::Hatch(ref mut h)) = el.fill {
-                h.spacing = sp;
-            }
-        }
-        if let Some(a) = rec
-            .fill_alpha
-            .as_ref()
-            .and_then(crate::alpha::AlphaEncoding::get_fixed)
-        {
-            if let StyleOverride::Set(ref mut p) = el.fill {
-                match p {
-                    Paint::Solid(c) => *c = c.with_alpha(a),
-                    Paint::Hatch(h) => {
-                        h.color = h.color.with_alpha(a);
-                        if let Some(bg) = h.background.as_mut() {
-                            *bg = bg.with_alpha(a);
-                        }
-                    }
-                    Paint::Linear(ref mut lp) => {
-                        for s in &mut lp.stops {
-                            s.scale_alpha(a);
-                        }
-                    }
-                    Paint::Radial(ref mut rp) => {
-                        for s in &mut rp.stops {
-                            s.scale_alpha(a);
-                        }
-                    }
-                    Paint::Tile(_) => {}
-                }
-            }
-        }
+        apply_fill_fields(&mut el.fill, &rec);
         apply_text_record_to_element(el, &rec, Some(theme));
     }
     if let ElementKind::Group { children } = &mut el.kind {
@@ -2667,6 +2674,7 @@ fn emit_element_captured(
                     &el.kind,
                     ElementKind::Point { x: None, y: None }
                         | ElementKind::Segment { .. }
+                        | ElementKind::Arc { .. }
                         | ElementKind::Markers { .. }
                         | ElementKind::Text { .. }
                         | ElementKind::Custom {
@@ -3532,8 +3540,8 @@ fn emit_element(
                 },
             )?;
         }
-        ElementKind::Segment { .. } => {
-            segment::prepare(
+        ElementKind::Segment { .. } | ElementKind::Arc { .. } => {
+            record::prepare(
                 el,
                 layer,
                 layer_scales,
@@ -3587,82 +3595,15 @@ fn emit_element(
                 }
             }
         }
-        ElementKind::Arc {
-            cx,
-            cy,
-            radius,
-            start,
-            end,
-            is_sweep,
-            unit,
-        } => {
-            let arcs = resolve_arc_rows(
-                cx.as_deref(),
-                cy.as_deref(),
-                radius.as_deref(),
-                start.as_deref(),
-                end.as_deref(),
-                *is_sweep,
-                *unit,
-                layer,
-                frame,
-            )?;
-            let default_st = Stroke::new(default_stroke_color, 1.5)?;
-            let base_stroke =
-                resolve_style_stroke(&el.stroke, Some(&default_st), &eff_tf, frame, theme)?;
-            let base_fill = match &el.fill {
-                StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
-                StyleOverride::Disabled | StyleOverride::Inherited => None,
-            };
-            for (idx, seg_opt) in arcs.into_iter().enumerate() {
-                if !row_allowed(idx) {
-                    continue;
-                }
-                let Some(seg) = seg_opt else { continue };
-                let raw = Path2D::arc(
-                    seg.center(),
-                    seg.radius(),
-                    seg.start(),
-                    seg.end(),
-                    seg.unit(),
-                )?;
-                let mapped = project_path(&raw, &eff_tf, frame);
-                if !mapped.is_empty() {
-                    let end_pts = extract_polyline_endpoints(&mapped);
-                    let row_meta = authored_row_meta(layer, idx);
-                    shapes.push(PreparedShape {
-                        path_css: mapped,
-                        base_fill: base_fill.clone(),
-                        base_stroke: base_stroke.clone(),
-                        fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
-                        member: row_meta.clone(),
-                    });
-                    if let (Some(arrow), Some((p_start, p_next, p_prev, p_end))) =
-                        (el.arrow, end_pts)
-                    {
-                        append_arrowheads(
-                            arrow,
-                            p_start,
-                            p_next,
-                            p_prev,
-                            p_end,
-                            base_stroke.as_ref(),
-                            row_meta.as_ref(),
-                            &mut shapes,
-                        )?;
-                    }
-                }
-            }
-        }
         ElementKind::Curve { shape, .. } => {
             let default_st = Stroke::new(default_stroke_color, 1.5)?;
             let base_stroke =
                 resolve_style_stroke(&el.stroke, Some(&default_st), &eff_tf, frame, theme)?;
-            for idx in 0..segment::count(el, layer).unwrap_or(0) {
+            for idx in 0..record::count(el, layer).unwrap_or(0) {
                 if !row_allowed(idx) {
                     continue;
                 }
-                let Some([(ax, ay), (bx, by)]) = segment::endpoints(el, layer, frame, idx) else {
+                let Some([(ax, ay), (bx, by)]) = record::endpoints(el, layer, frame, idx) else {
                     continue;
                 };
                 let path_opt: Option<Path2D> = match shape.get_space() {
@@ -5593,75 +5534,6 @@ fn resolve_ribbon_rows(
             Some((x, lo, hi))
         })
         .collect()
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "resolves either inline or layer-bound 27bk arc columns"
-)]
-fn resolve_arc_rows(
-    cx: Option<&[f64]>,
-    cy: Option<&[f64]>,
-    radius: Option<&[f64]>,
-    start: Option<&[f64]>,
-    end: Option<&[f64]>,
-    is_sweep: bool,
-    unit: AngleUnit,
-    layer: Option<&AuthoredLayer>,
-    frame: &FrameContext<'_>,
-) -> Result<Vec<Option<ArcSegment>>> {
-    if let (Some(cx), Some(cy), Some(r), Some(st), Some(en)) = (cx, cy, radius, start, end) {
-        let mut out = Vec::with_capacity(cx.len());
-        for i in 0..cx.len() {
-            let ae = if is_sweep {
-                ArcEnd::Sweep(en[i])
-            } else {
-                ArcEnd::Stop(en[i])
-            };
-            out.push(Some(ArcSegment::new(
-                (cx[i], cy[i]),
-                r[i],
-                st[i],
-                ae,
-                unit,
-            )?));
-        }
-        return Ok(out);
-    }
-    let Some(l) = layer else {
-        return Ok(Vec::new());
-    };
-    let (Some(cx), Some(cy), Some(r), Some(st), Some(en)) =
-        (&l.x, &l.y, &l.arc_radius, &l.arc_start, &l.arc_end)
-    else {
-        return Ok(Vec::new());
-    };
-    let n = cx
-        .len()
-        .min(cy.len())
-        .min(r.len())
-        .min(st.len())
-        .min(en.len());
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let (Some(x), Some(y), Some(rv), Some(sv), Some(ev)) = (
-            axis_coord(cx, i, frame, true),
-            axis_coord(cy, i, frame, false),
-            r.get(i).flatten(),
-            st.get(i).flatten(),
-            en.get(i).flatten(),
-        ) else {
-            out.push(None);
-            continue;
-        };
-        let ae = if l.arc_is_sweep {
-            ArcEnd::Sweep(ev)
-        } else {
-            ArcEnd::Stop(ev)
-        };
-        out.push(Some(ArcSegment::new((x, y), rv, sv, ae, l.arc_unit)?));
-    }
-    Ok(out)
 }
 
 fn row_group_key(layer: &AuthoredLayer, row: usize) -> Option<RawKey> {

@@ -15,7 +15,7 @@ use crate::{Error, Result};
 
 enum GuidePath<'a> {
     Source(&'a Path2D),
-    Segment(Path2D),
+    Record(Path2D, &'static str),
     ProjectedLine(Path2D),
 }
 
@@ -23,13 +23,13 @@ impl GuidePath<'_> {
     fn path(&self) -> &Path2D {
         match self {
             Self::Source(path) => path,
-            Self::Segment(path) | Self::ProjectedLine(path) => path,
+            Self::Record(path, _) | Self::ProjectedLine(path) => path,
         }
     }
 
     fn source_contour(&self, contour: usize) -> usize {
         match self {
-            Self::Source(_) | Self::Segment(_) => contour,
+            Self::Source(_) | Self::Record(..) => contour,
             // Breaks in the projected commands all belong to one route.
             Self::ProjectedLine(_) => 0,
         }
@@ -52,11 +52,11 @@ impl ResolvedGuide<'_> {
         if let Some(key) = self.group {
             return err.with_prefix(&format!("native polyline group {key:?} in panel {panel:?}"));
         }
-        if let (GuidePath::Segment(_), PathTextCarrier::Element(reference)) =
+        if let (GuidePath::Record(_, kind), PathTextCarrier::Element(reference)) =
             (&self.geometry, &self.guide.carrier)
         {
             return err.with_prefix(&format!(
-                "native segment {:?} {:?} in panel {panel:?}",
+                "native {kind} {:?} {:?} in panel {panel:?}",
                 reference.layer_slot(),
                 reference.selection()
             ));
@@ -283,7 +283,8 @@ fn native_transform(
             {
                 return Err(Error::Render(
                     format!(
-                        "segment row_slot({slot}) is not retained in panel {:?}",
+                        "{} row_slot({slot}) is not retained in panel {:?}",
+                        super::record::name(el),
                         context.lines.panel
                     )
                     .into(),
@@ -293,7 +294,7 @@ fn native_transform(
                 .lines
                 .members
                 .resolve_row_override(&el.id, Some(layer), slot);
-            tf = super::segment::transform(el, tf, edit.as_ref())?;
+            tf = super::record::transform(el, tf, edit.as_ref())?;
         }
     }
     Ok(tf)
@@ -334,11 +335,18 @@ fn resolve<'a>(
             if let Some(slot) = native.row {
                 let frame = super::frame_with_secondary_temporal(frame, &tf);
                 let Some(path) =
-                    super::segment::source(native.leaf, Some(native.layer), &frame, slot)?
+                    super::record::source(native.leaf, Some(native.layer), &frame, slot)?
                 else {
+                    let reason =
+                        if matches!(native.leaf.kind, crate::elements::ElementKind::Arc { .. }) {
+                            "missing arc coordinates, radius or angles"
+                        } else {
+                            "missing endpoints"
+                        };
                     return Err(Error::Render(
                         format!(
-                            "segment row_slot({slot}) has missing endpoints in panel {:?}",
+                            "{} row_slot({slot}) has {reason} in panel {:?}",
+                            super::record::name(native.leaf),
                             context.lines.panel
                         )
                         .into(),
@@ -346,7 +354,7 @@ fn resolve<'a>(
                 };
                 return Ok(ResolvedGuide {
                     guide,
-                    geometry: GuidePath::Segment(path),
+                    geometry: GuidePath::Record(path, super::record::name(native.leaf)),
                     group: None,
                     transform: tf,
                 });
