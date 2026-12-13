@@ -532,7 +532,9 @@ pub(in super::super) fn prepare<'a>(
                         let route = match panel.routes.entry(key.clone()) {
                             Entry::Occupied(entry) => entry.into_mut(),
                             Entry::Vacant(entry) => entry.insert(
-                                metrics.route(source, owner, lines, address, &key, scientific)?,
+                                metrics
+                                    .route(source, owner, lines, address, &key, scientific)
+                                    .map_err(|e| super::route_error(guide, e))?,
                             ),
                         };
                         if !key.matches(route.address, address) {
@@ -545,7 +547,7 @@ pub(in super::super) fn prepare<'a>(
                                 key,
                                 parts,
                                 &plan,
-                                label.scope,
+                                scope,
                                 |key, ordinal| route.assignment(guide, ordinal, key, &mut metrics),
                             )?;
                             let placed =

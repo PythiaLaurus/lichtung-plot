@@ -494,14 +494,36 @@ struct Label<'a, 'src> {
 }
 
 impl Label<'_, '_> {
-    fn mandatory(&self, parts: &[usize]) -> Result<crate::layout::ResolvedTextPlan> {
+    fn mandatory(self, parts: &[usize]) -> Result<crate::layout::ResolvedTextPlan> {
         path_fit::mandatory(
             self.request,
             self.text,
             self.appearance,
             self.scope,
             parts.len(),
+            self.shared,
         )
+    }
+
+    fn place_mapped(
+        self,
+        resolved: &ResolvedGuide<'_>,
+        frame: &FrameContext<'_>,
+        parts: &[usize],
+        slot: usize,
+    ) -> Result<PlacedText> {
+        let scope = self.scope;
+        let plan = self.mandatory(parts)?;
+        let measured = baseline::project_parts(resolved, frame, parts)?;
+        let guide = resolved.guide;
+        let member =
+            Continuation::mapped(slot, measured, parts, &plan, scope, |parts, ordinal| {
+                assignment(guide, &parts[&ordinal]).map(Some)
+            })?;
+        member.finish(plan, guide, |parts, line, window, command| {
+            let part = &parts[&line.ordinal];
+            line.freeze(window, guide, part, frame.figure_height, command)
+        })
     }
 }
 
@@ -599,6 +621,30 @@ enum Operand<'r, 'a> {
     Scientific(&'a SelectedLine<'a>, LineRoute<'a>),
 }
 
+impl<'r> Operand<'r, '_> {
+    fn geometry(self, ctx: &AuthoredLayerScaleContext<'_>, height: f64) -> Result<GuidePath<'r>> {
+        Ok(match self {
+            Self::Native(route) => GuidePath::Source(route.guide()?),
+            Self::Scientific(line, route) => GuidePath::ProjectedLine(line.carrier(
+                &route,
+                ctx.owner,
+                ctx.lines,
+                height,
+                |_, _| Ok(()),
+            )?),
+        })
+    }
+}
+
+// A route with no retained segments fails before the first assignment.
+fn route_error(guide: &PathTextGuide, error: Error) -> Error {
+    if let Some(part) = guide.line_parts.as_ref().and_then(|p| p.first()) {
+        error.with_prefix(&format!("preparing route for line 1, part {part}"))
+    } else {
+        error
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one shared text plan and the group spans of one panel"
@@ -664,18 +710,15 @@ pub(super) fn emit<'r>(
             let resolved = ResolvedGuide {
                 guide,
                 group: None,
-                geometry: match route {
-                    Operand::Native(route) => GuidePath::Source(route.guide()?),
-                    Operand::Scientific(line, route) => GuidePath::ProjectedLine(line.carrier(
-                        &route,
-                        ctx.owner,
-                        ctx.lines,
-                        frame.figure_height,
-                        |_, _| Ok(()),
-                    )?),
-                },
+                geometry: route
+                    .geometry(ctx, frame.figure_height)
+                    .map_err(|e| route_error(guide, e))?,
                 transform: tf.clone(),
             };
+            if let Some(parts) = &guide.line_parts {
+                batch.place(slot, label.place_mapped(&resolved, &frame, parts, slot)?);
+                return Ok(());
+            }
             if guide.continue_parts {
                 Direct::stage(&mut paragraphs, label, slot, resolved, &frame)?;
                 return Ok(());
@@ -722,19 +765,7 @@ fn place(
     frame: &FrameContext<'_>,
 ) -> Result<Option<PlacedText>> {
     if let Some(parts) = &resolved.guide.line_parts {
-        let plan = label.mandatory(parts)?;
-        let measured = baseline::project_parts(resolved, frame, parts)?;
-        let guide = resolved.guide;
-        let member =
-            Continuation::mapped(0, measured, parts, &plan, label.scope, |parts, ordinal| {
-                assignment(guide, &parts[&ordinal]).map(Some)
-            })?;
-        return member
-            .finish(plan, guide, |parts, line, window, command| {
-                let part = &parts[&line.ordinal];
-                line.freeze(window, guide, part, frame.figure_height, command)
-            })
-            .map(Some);
+        return label.place_mapped(resolved, frame, parts, 0).map(Some);
     }
     if resolved.guide.continue_parts {
         return continue_parts(label, resolved, frame);

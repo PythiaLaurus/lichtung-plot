@@ -946,3 +946,101 @@ fn mandatory_assignments_are_exact_and_never_soft_wrap() -> Result<()> {
     assert!(render(item(Text::new("A\nB").layout(clip)).line_parts([0, 0])?).is_err());
     Ok(())
 }
+
+#[test]
+fn repeated_line_parts_validate_edits_and_reserve_only_painted_visits() -> Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, Layer},
+        CategoryValues, NumericValues,
+    };
+    let mut rows = Vec::new();
+    for (key, top, start, end) in [("a", 30., 0., 200.), ("b", 120., 200., 0.)] {
+        for y in [top, top + 30., top + 60.] {
+            rows.extend([(key, start, Some(y)), (key, end, Some(y)), (key, end, None)]);
+        }
+    }
+    rows.extend([("short", 0., Some(210.)), ("short", 200., Some(210.))]);
+    let roads = Layer::new([Element::line()])
+        .x(NumericValues::new("x", rows.iter().map(|r| r.1)))?
+        .y(NumericValues::nullable("y", rows.iter().map(|r| r.2)))?
+        .group(CategoryValues::new("road", rows.iter().map(|r| r.0))?)?
+        .transform(Transform2D::figure_px())?;
+    let base = Plot::drawing().size(200, 230).add_named(roads, "roads")?;
+    let roads = base.element_ref("roads")?;
+    let stroke = base.element_ref(ElementQuery::children(&roads))?;
+    let item = Element::pathtext(roads, styled("I\n\nWW")?)
+        .repeat_groups(true)
+        .line_parts([0, 2, 0])?
+        .visible_only(true)
+        .upright(true)
+        .at(20.)?;
+    let plain = base.clone().add_named(item.clone(), "plain")?;
+    let error = plain.render().unwrap_err().to_string();
+    assert!(
+        error.contains("\"short\"") && error.contains("line 2, part 2"),
+        "{error}"
+    );
+    let ids = plain.element_ref("plain")?;
+    let plain = plain
+        .edit_elements([ids.group("short")], [ElementEdit::visible(false)])?
+        .render()?;
+    assert!(plain.text_metrics(ids.group("b"))?.lines()[0]
+        .path()
+        .unwrap()
+        .is_flipped());
+    let plot = base.add_named(item.gap(4.)?, "names")?;
+    let names = plot.element_ref("names")?;
+    let plot = plot.edit_elements([names.group("short")], [ElementEdit::visible(false)])?;
+    let error = plot
+        .clone()
+        .edit_elements([names.group("b")], [ElementEdit::text("X\nY")])?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("\"b\"") && error.contains("2 mandatory lines"),
+        "{error}"
+    );
+    let plot = plot.edit_elements([names.group("b")], [ElementEdit::text(styled("\nX\n")?)])?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    assert!(out.text_metrics(names.group("short"))?.is_hidden());
+    assert_eq!(
+        out.text_metrics(names.group("a"))?,
+        plain.text_metrics(ids.group("a"))?
+    );
+    for key in ["a", "b"] {
+        let id = names.group(key);
+        let metrics = out.text_metrics(&id)?;
+        assert_eq!(metrics.line_count(), 3);
+        assert_eq!(
+            out.drawn_element(&id)?.ink_bounds(),
+            metrics.visible_bounds()
+        );
+        for (line, part) in metrics.lines().iter().zip([0, 2, 0]) {
+            let p = line.path().unwrap();
+            assert_eq!((p.part(), p.source_contour()), (part, part));
+            assert_eq!(p.is_flipped(), key == "b");
+        }
+    }
+    // The longer return visit extends a's hole. Only b paints its last
+    // contour. Neither group visits part 1 or cuts a padded blank.
+    for (key, x, y, ink) in [
+        ("a", 20. + advance("WW")? + 2., 30., false),
+        ("a", 20., 60., true),
+        ("a", 20., 90., true),
+        ("b", 180., 120., true),
+        ("b", 180., 150., true),
+        ("b", 180., 180., false),
+    ] {
+        assert_eq!(
+            frame
+                .hit_test((x, y))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke.group(key))),
+            ink,
+            "{key} at ({x}, {y})"
+        );
+    }
+    Ok(())
+}

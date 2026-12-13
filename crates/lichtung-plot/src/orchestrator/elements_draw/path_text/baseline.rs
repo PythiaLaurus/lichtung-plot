@@ -766,7 +766,13 @@ pub(super) fn project_parts(
         crate::operation::check()?;
         let part = cursor
             .next(resolved, frame, ordinal)
-            .map_err(|e| e.with_prefix(&format!("part {ordinal}")))?
+            .map_err(|e| {
+                let index = parts
+                    .iter()
+                    .position(|&p| p == ordinal)
+                    .expect("requested part");
+                e.with_prefix(&format!("line {}, part {ordinal}", index + 1))
+            })?
             .expect("a missing requested part is an error");
         measured.insert(ordinal, part);
     }

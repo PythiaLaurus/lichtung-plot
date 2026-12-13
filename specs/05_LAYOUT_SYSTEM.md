@@ -960,8 +960,8 @@ lines. A stack of rows inside a formula remains one inline object;
 discretionary math breaks and ordinary soft breaks do not create lines.
 Keep paragraph direction, styled runs and source spans from that plan.
 
-Use the same explicit or referenced carrier throughout, within a single
-selected connection group or original record. Number parts after the usual
+Use the same explicit or referenced carrier throughout each placement.
+Stay within its original connection group or record. Number parts after the usual
 domain, axis and optional panel cuts. Indices may skip, revisit or precede
 an earlier assignment. Measure each selected part's actual `Q` and apply
 station, alignment, reversal, offset and upright independently. An empty
@@ -971,8 +971,19 @@ zero-length baseline, and has no units, ink or stroke reservation.
 Require fixed size and complete text. Reject an empty list, a line-count
 mismatch, a violated line cap, a missing or invalid assigned part, or any
 line whose rounded logical advance exceeds its assigned capacity. Never
-spill into another part. Reject a nonzero `part`, continuation, repeated
-groups, size search, fit priority, ellipsis and other terminal actions.
+spill into another part. Reject a nonzero `part`, continuation, size search,
+fit priority, ellipsis and other terminal actions.
+
+With `repeat_groups(true)`, apply the same list independently to every
+eligible original group of the referenced native polyline, Line or LinePath.
+Validate the effective text after group edits, including its mandatory line
+count and line cap. Share the unplaced plan for unchanged text. Reuse each
+prepared route and measure a selected part only once even if revisited.
+Part zero, source contours, travel direction and capacities belong to that
+group alone. Report a missing part with the panel, original group, logical
+line (one-based) and part number. This applies even to a blank line.
+Merge gaps from painted visits on the same group and part only; leave
+unvisited parts and blank-only visits intact.
 
 `PathText::continue_parts(true)` sets
 `PathTextGuide.continue_parts` (default `false`) for an explicit `Path2D`

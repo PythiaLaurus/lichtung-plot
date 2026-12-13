@@ -265,7 +265,13 @@ pub(crate) fn mandatory(
     appearance: TextAppearance<'_>,
     scope: &FitScope,
     count: usize,
+    shared: Option<&mut Shared>,
 ) -> Result<ResolvedTextPlan> {
+    // Only unchanged members of this mapping share the validated plan.
+    // Text or layout edits must pass the full checks below.
+    if let Some(plan) = shared.as_deref().and_then(|s| s.preferred.as_ref()) {
+        return Ok(plan.clone());
+    }
     let layout = appearance.layout.unwrap_or(&TextLayout::EMPTY);
     if layout.get_fit().is_some_and(|f| f != TextFit::fixed())
         || layout.get_fit_priority().is_some()
@@ -299,6 +305,9 @@ pub(crate) fn mandatory(
                 "pathtext mandatory lines exceed the line cap",
             )
             .into_error());
+    }
+    if let Some(shared) = shared {
+        shared.preferred = Some(plan.clone());
     }
     Ok(plan)
 }

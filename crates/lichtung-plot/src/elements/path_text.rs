@@ -120,9 +120,10 @@ impl PathTextGuide {
                     "pathtext line_parts requires at least one part".into(),
                 ));
             }
-            if self.part != 0 || self.continue_parts || self.repeat_groups {
+            if self.part != 0 || self.continue_parts {
                 return Err(Error::Data(
-                    "pathtext line_parts conflicts with a nonzero part, continue_parts(true) or repeat_groups(true)".into(),
+                    "pathtext line_parts conflicts with a nonzero part or continue_parts(true)"
+                        .into(),
                 ));
             }
         }
@@ -216,6 +217,9 @@ impl PathText {
     /// Repeat in paint order along the original keyed routes of an unselected
     /// native polyline, scientific Line or LinePath in each target panel.
     /// Select the label's original group key to retrieve one placement.
+    /// With [explicit lines](Self::line_parts), apply the same part numbers
+    /// within each group. Each eligible group's edited text must have exactly
+    /// as many mandatory lines as there are assignments.
     /// With [continuation](Self::continue_parts), each eligible group
     /// starts its own paragraph at [`Self::part`] on its own route.
     /// Its edited text and available travel determine its line breaks.
@@ -368,10 +372,12 @@ impl PathText {
     /// Place each line intact at the fixed size with complete overflow.
     /// Each line must fit its own offset baseline. Apply the same station,
     /// alignment, reversal and upright policy separately to each line.
-    /// Use an explicit guide or a single referenced route or record.
-    /// Leave [`Self::part`] at zero and [`Self::continue_parts`] and
-    /// [`Self::repeat_groups`] disabled. Size search, fit priority,
-    /// ellipsis, hiding on overflow and clipping on overflow are unsupported.
+    /// Use an explicit guide, a referenced route or record, or
+    /// [repeat](Self::repeat_groups) on each original connection group.
+    /// A missing part cannot be supplied by another group.
+    /// Leave [`Self::part`] at zero and [`Self::continue_parts`] disabled.
+    /// Size search, fit priority, ellipsis, hiding on overflow and clipping
+    /// on overflow are unsupported.
     pub fn line_parts(mut self, parts: impl IntoIterator<Item = usize>) -> Result<Self> {
         self.guide.line_parts = Some(crate::data::source::collect_source(
             parts.into_iter().map(Ok),
