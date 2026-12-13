@@ -587,7 +587,7 @@ alone on Neutral LinePath is insufficient. Reject explicit paths,
 `Element::path`, independent segments, arcs and curves, and single-key selection.
 Keep one declaration and one dependency. In each targeted panel, walk
 the actual route ranges in paint order, sharing the preferred shaped line
-across unchanged members. Fit each member on its own selected baseline.
+across unchanged members. Measure each member on its own selected baseline.
 Never prepare or project the science again. Apply line
 edits, part selection, travel and alignment independently within each route.
 Absent groups produce no placement. A present route without a usable segment
@@ -946,7 +946,7 @@ box widths, including kerning and whitespace, rounding the cumulative
 boundaries to CSS quanta. Ink bearings and local shifts do not advance the
 pen.
 
-Without `TextFit`, keep the preferred size. For independent `TextFit`, try
+Without `TextFit`, keep the preferred size. For local `TextFit`, try
 the preferred size clamped to the permitted interval first. On a spatial
 miss use the common measured size program down to the inclusive floor.
 Compare the complete rounded pen, including leading and trailing spaces,
@@ -955,12 +955,23 @@ the original prepared fonts and inline tree. Fixed px runs and graphic
 advances keep their sizes; never scale a finished line or truncate it.
 Size trials do not project the guide or solve stations again.
 
+For `TextFitGrouping::Uniform`, follow the [native row role](02_RENDERING_CONTRACT.md#display-text)
+within one label leaf, installation and actual panel. A single occurrence
+uses its local result. Exclude absent, pre-hidden, locally fit-hidden and
+Independent members. Intersect the original permitted intervals of the
+remaining members after edits. An empty intersection fails even with Hide.
+Try their smallest local selection clamped to the common interval. Remeasure
+changed sizes with each member's own content and available advance on `Q`.
+If necessary search for a complete common size before applying each member's
+terminal action at the common floor. Do not regroup after a terminal Hide.
+Freeze sizes before solving stations or reserving any of these members' gaps.
+
 Omitted overflow and `TextOverflow::complete()` fail on exhaustion.
 `TextOverflow::hide()` alone converts that miss to a frozen hidden occurrence
 under its original owner and group, with no path placement or stroke gap.
 Invalid stations, missing or unbounded parts, projection, font, shaping
 and placement errors remain errors. Reject forced lines, negative unit
-advances, Uniform fitting, explicit fit priority, ellipsis, Clip, Visible,
+advances, explicit fit priority, ellipsis, Clip, Visible,
 wrapping and conflicting block layout.
 
 Choose the interval `[s0,s1]` and upright direction once. For pen interval

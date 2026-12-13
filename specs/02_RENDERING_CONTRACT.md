@@ -529,6 +529,11 @@ size first.
 The terminal action remains TextOverflow's single choice. Independent is the
 factory default; Uniform selects a common permitted size in the actual eligible
 role group, keeping independent authored slots, axes and contrast roles separate.
+For native text rows and [repeated path labels](05_LAYOUT_SYSTEM.md#rigid-path-labels),
+the owner is one installed label leaf in one actual panel. Group eligible
+Uniform members by effective block font stack, weight, color and line height.
+Different content, inline styling or preferred block size does not split
+that role. A member hidden before the joint pass contributes no constraint.
 Original appearance, request, assignment and membership survive beside selected
 metrics. Actual parent rows/cells can constrain height; automatic-height preferences
 do not invent a finite height to force shrink. Font trials never rerun formatters.

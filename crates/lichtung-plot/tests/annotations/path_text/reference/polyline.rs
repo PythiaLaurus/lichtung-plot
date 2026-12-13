@@ -101,6 +101,10 @@ fn native_connection_groups_own_ink_and_edits_without_absorbing_row_marks() -> R
 
 #[test]
 fn split_hue_routes_share_reservations_only_within_their_own_panel() -> Result<()> {
+    use lichtung_plot::{
+        text::{TextFit, TextFitGrouping, TextLayout},
+        Text,
+    };
     let cells = CategoryValues::new("site", ["a", "a", "b", "b"])?;
     let both = Some("both");
     let only = Some("only");
@@ -128,7 +132,8 @@ fn split_hue_routes_share_reservations_only_within_their_own_panel() -> Result<(
         .name("roads"),
     )?;
     let r = plot.element_ref("roads")?;
-    let label = Element::pathtext(&r, "I")
+    let fit = TextFit::shrink_to(5.)?.grouping(TextFitGrouping::Uniform);
+    let label = Element::pathtext(&r, Text::new("I").layout(TextLayout::default().fit(fit)))
         .upright(false)
         .align(PathAlign::Center);
     let plot = plot
@@ -138,11 +143,16 @@ fn split_hue_routes_share_reservations_only_within_their_own_panel() -> Result<(
     let a = PanelPath::root().facet("a");
     let b = PanelPath::root().facet("b");
     let local = plot.element_ref(ElementQuery::root().panel(a.clone()).name("names"))?;
-    let plot = plot.edit_elements([local.group("both")], [ElementEdit::font_size(25.)?])?;
+    let plot = plot
+        .edit_elements([local.group("both")], [ElementEdit::font_size(25.)?])?
+        .edit_elements([names.group("only")], [ElementEdit::font_size(19.)?])?;
     let out = plot.render()?;
     let left = out.text_metrics_in(&a, names.group("both"))?;
     let right = out.text_metrics_in(&b, names.group("both"))?;
-    assert!((left.font_size() - 25.).abs() < 1e-6);
+    // Only a has a second eligible member. The singleton in b keeps
+    // its original size, even though both panels have the same leaf.
+    assert!((left.font_size() - 19.).abs() < 1e-6);
+    assert!(right.font_size() < left.font_size());
     assert!(left.path().unwrap().tangent().0 > 0. && right.path().unwrap().tangent().0 < 0.);
     assert_eq!(
         right.path(),

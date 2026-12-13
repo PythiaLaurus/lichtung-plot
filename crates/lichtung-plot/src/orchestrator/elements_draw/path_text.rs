@@ -2,14 +2,17 @@
 //! positioned glyphs, rules, and image viewports.
 
 mod baseline;
+mod batch;
 pub(super) mod gap;
 pub(super) use baseline::ink::project as project_ink;
+use batch::Batch;
 
 use super::{AuthoredLayer, AuthoredLayerScaleContext, FrameContext, MemberOverrides, Transform2D};
 use crate::builder::PlotDescription;
 use crate::data::GroupKey;
 use crate::elements::ops::path_text::{self, Carrier};
 use crate::elements::{LayerSlot, Path2D, PathTextCarrier, PathTextGuide};
+use crate::layout::text::font_fit::path as path_fit;
 use crate::plots::line::{LinePayload, LineRoute, PreparedLine};
 use crate::render::backend::PlacedText;
 use crate::{Error, Result};
@@ -486,7 +489,7 @@ struct Label<'a, 'src> {
     appearance: crate::text::TextAppearance<'a>,
     request: &'a crate::text::TextRequestContext<'a, 'src>,
     scope: &'a crate::layout::fit::FitScope,
-    shared: Option<&'a mut Option<crate::layout::ResolvedTextPlan>>,
+    shared: Option<&'a mut path_fit::Shared>,
 }
 
 fn member<'a, 'src>(
@@ -494,7 +497,7 @@ fn member<'a, 'src>(
     item: &'a crate::Element,
     request: &'a crate::text::TextRequestContext<'a, 'src>,
     scope: &'a crate::layout::fit::FitScope,
-    shared: &'a mut Option<crate::layout::ResolvedTextPlan>,
+    shared: &'a mut path_fit::Shared,
 ) -> Result<(Option<Label<'a, 'src>>, f64)> {
     let text = item.kind.declared_text().expect("pathtext");
     let appearance = text
@@ -505,11 +508,6 @@ fn member<'a, 'src>(
         return Ok((None, size));
     }
     let fit = appearance.layout.and_then(crate::text::TextLayout::get_fit);
-    if fit.is_some_and(|f| f.get_grouping() == crate::text::TextFitGrouping::Uniform) {
-        return Err(Error::Data(
-            "pathtext supports independent TextFit only; Uniform grouping is unsupported".into(),
-        ));
-    }
     if item.at.is_some()
         || item.anchor.is_some()
         || item.rotation.is_some()
@@ -605,7 +603,7 @@ pub(super) fn emit(
     if guide.gap.is_some() {
         return gap::emit(el, scales, append);
     }
-    let mut shared = None;
+    let mut shared = path_fit::Shared::default();
     if !guide.repeat_groups {
         let (label, size) = member(el, el, request, scope, &mut shared)?;
         let Some(label) = label else {
@@ -631,6 +629,8 @@ pub(super) fn emit(
         Carrier::Line { .. } => Transform2D::figure_px(),
     };
     let frame = super::frame_with_secondary_temporal(&frame, &tf);
+    let mut batch = Batch::new();
+    let place = |part, window, line| place_on(line, window, guide, &part, frame.figure_height);
     let mut emit_group = |key: &GroupKey, route: Operand<'_>| -> Result<()> {
         crate::operation::check()?;
         let edited = edited_group(
@@ -649,9 +649,8 @@ pub(super) fn emit(
                 scope,
                 &mut shared,
             )?;
-            let Some(label) = label else {
-                return Ok((None, size));
-            };
+            let slot = batch.slot(Some(key), size)?;
+            let Some(label) = label else { return Ok(()) };
             let resolved = ResolvedGuide {
                 guide,
                 group: Some(key),
@@ -667,11 +666,13 @@ pub(super) fn emit(
                 },
                 transform: tf.clone(),
             };
-            Ok((place(label, &resolved, &frame)?, size))
+            let part = baseline::project(&resolved, &frame)?;
+            if let Some(measured) = measure_on(label, guide, &part)? {
+                batch.stage(slot, measured, part, place)?;
+            }
+            Ok(())
         };
-        let (placed, size) = positioned()
-            .map_err(|e| e.with_prefix(&format!("group {key:?} in panel {panel:?}")))?;
-        append(Some(key), placed, size)
+        positioned().map_err(|e| e.with_prefix(&format!("group {key:?} in panel {panel:?}")))
     };
     match carrier {
         Carrier::Native(native) => {
@@ -690,6 +691,12 @@ pub(super) fn emit(
             }
         }
     }
+    let placements = batch
+        .finish(el, request, scope, place)
+        .map_err(|e| e.with_prefix(&format!("panel {panel:?}")))?;
+    for item in placements {
+        append(item.group.as_ref(), item.placed, item.size)?;
+    }
     Ok(())
 }
 
@@ -698,36 +705,35 @@ fn place(
     resolved: &ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
 ) -> Result<Option<PlacedText>> {
-    place_on(
-        label,
-        resolved.guide,
-        &baseline::project(resolved, frame)?,
-        frame.figure_height,
-    )
+    let part = baseline::project(resolved, frame)?;
+    measure_on(label, resolved.guide, &part)?
+        .map(|m| place_on(m.line, m.window, resolved.guide, &part, frame.figure_height))
+        .transpose()
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "selected text coordinates in canonical CSS quanta"
-)]
-fn place_on(
-    label: Label<'_, '_>,
+struct Measured<'a> {
+    window: baseline::Window,
+    line: path_fit::Line,
+    edited: Option<&'a crate::Text>,
+}
+
+fn measure_on<'a>(
+    label: Label<'a, '_>,
     guide: &PathTextGuide,
     part: &baseline::Part,
-    figure_height: f64,
-) -> Result<Option<PlacedText>> {
-    use crate::layout::{fit::FitOutcome, text::font_fit::path};
-    use crate::render::backend::{PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
+) -> Result<Option<Measured<'a>>> {
+    use crate::layout::fit::FitOutcome;
+    let edited = label.shared.is_none().then_some(label.text);
     let window = baseline::Window::new(guide, part)?;
-    let selected = path::measure(
+    let selected = path_fit::measure(
         label.request,
         label.text,
         label.appearance,
         window.available,
         label.scope,
-        label.shared.unwrap_or(&mut None),
+        label.shared,
     )?;
-    let path::Line { plan, units } = match selected {
+    let line = match selected {
         FitOutcome::Measured(line) => line,
         FitOutcome::Miss(_)
             if label
@@ -744,9 +750,28 @@ fn place_on(
                 .with_prefix(&format!("source contour {}", part.source_contour)))
         }
     };
+    Ok(Some(Measured {
+        window,
+        line,
+        edited,
+    }))
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "selected text coordinates in canonical CSS quanta"
+)]
+fn place_on(
+    path_fit::Line { plan, units, .. }: path_fit::Line,
+    window: baseline::Window,
+    guide: &PathTextGuide,
+    part: &baseline::Part,
+    figure_height: f64,
+) -> Result<PlacedText> {
+    use crate::render::backend::{PlannedTextPlacement, Point2D, TextAnchor};
     let line = &plan.lines[0];
     let advance = line.logical_advance_quanta as f64 / 1024.;
-    let station = window.locate(advance)?;
+    let station = window.locate(guide, part, advance)?;
     let reading = if station.flipped {
         -station.tangent
     } else {
@@ -811,8 +836,8 @@ fn place_on(
         rigid,
         kurbo::Vec2::new(origin.x, origin.y),
     )?;
-    Ok(Some(PlacedText {
+    Ok(PlacedText {
         placement,
         plan: plan.on_path(path),
-    }))
+    })
 }

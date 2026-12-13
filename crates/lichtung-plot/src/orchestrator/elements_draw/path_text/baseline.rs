@@ -801,16 +801,14 @@ impl Station<'_> {
 }
 
 /// The assignment and final interval belong to the same measured Q.
-pub(super) struct Window<'a> {
-    guide: &'a super::PathTextGuide,
-    part: &'a Part,
+pub(super) struct Window {
     anchor: f64,
     factor: f64,
     pub(super) available: f64,
 }
 
-impl<'a> Window<'a> {
-    pub(super) fn new(guide: &'a super::PathTextGuide, part: &'a Part) -> Result<Self> {
+impl Window {
+    pub(super) fn new(guide: &super::PathTextGuide, part: &Part) -> Result<Self> {
         if part.edges.is_empty() {
             return Err(direction_error());
         }
@@ -845,22 +843,19 @@ impl<'a> Window<'a> {
             }
         };
         Ok(Self {
-            guide,
-            part,
             anchor,
             factor,
             available,
         })
     }
 
-    pub(super) fn locate(self, advance: f64) -> Result<Station<'a>> {
-        let Self {
-            guide,
-            part,
-            anchor,
-            factor,
-            ..
-        } = self;
+    pub(super) fn locate<'a>(
+        self,
+        guide: &super::PathTextGuide,
+        part: &'a Part,
+        advance: f64,
+    ) -> Result<Station<'a>> {
+        let Self { anchor, factor, .. } = self;
         let length = part.length;
         let start = anchor - factor * advance;
         let end = anchor + (1. - factor) * advance;

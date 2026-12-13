@@ -8,7 +8,9 @@ use super::super::{
     CanonicalSvgStroke, CanonicalVectorPath, DrawOp, Element, ElementKind, PanelLines,
 };
 use super::{
-    baseline, member, native_transform, place_on, FrameContext, PathTextGuide, PlacedText,
+    baseline,
+    batch::{Batch, Placement},
+    measure_on, member, native_transform, place_on, FrameContext, PathTextGuide, PlacedText,
     PlotDescription,
 };
 use crate::coordinates::space::curve::CurveMap;
@@ -50,14 +52,6 @@ impl Key {
                 }
             }
     }
-}
-
-// Explicit and repeated labels can cut the same stroke. Only the latter
-// carry a group selection on their own text commands.
-struct Placement {
-    group: Option<GroupKey>,
-    placed: Option<PlacedText>,
-    size: f64,
 }
 
 #[derive(Default)]
@@ -434,8 +428,8 @@ pub(in super::super) fn prepare<'a>(
                 let ElementKind::PathText { guide, .. } = &el.kind else {
                     unreachable!()
                 };
-                let mut shared = None;
-                let mut placements = Vec::new();
+                let mut shared = super::path_fit::Shared::default();
+                let mut batch = Batch::new();
                 members(
                     source,
                     owner,
@@ -452,14 +446,8 @@ pub(in super::super) fn prepare<'a>(
                             scope,
                             &mut shared,
                         )?;
-                        let Some(label) = label else {
-                            placements.push(Placement {
-                                group: group.cloned(),
-                                placed: None,
-                                size,
-                            });
-                            return Ok(());
-                        };
+                        let slot = batch.slot(group, size)?;
+                        let Some(label) = label else { return Ok(()) };
                         let route = match panel.routes.entry(key.clone()) {
                             Entry::Occupied(entry) => entry.into_mut(),
                             Entry::Vacant(entry) => {
@@ -483,22 +471,27 @@ pub(in super::super) fn prepare<'a>(
                         if !key.matches(route.address, address) {
                             return Err(Error::Render("mismatched gap carrier address".into()));
                         }
-                        let placed = route.place(
-                            guide,
-                            key,
-                            label,
-                            frame.figure_height,
-                            visible,
-                            &mut parallels,
-                        )?;
-                        placements.push(Placement {
-                            group: group.cloned(),
-                            placed,
-                            size,
-                        });
+                        let travel = route.travel(guide, &key, &mut parallels)?;
+                        if let Some(measured) = measure_on(label, guide, travel.baseline())? {
+                            batch.stage(slot, measured, key, |_, window, line| {
+                                travel.place(guide, window, line, frame.figure_height, visible)
+                            })?;
+                        }
                         Ok(())
                     },
                 )?;
+                let placements = batch
+                    .finish(el, request, scope, |key, window, line| {
+                        let route = panel.routes.get_mut(&key).expect("measured gap route");
+                        route.travel(guide, &key, &mut parallels)?.place(
+                            guide,
+                            window,
+                            line,
+                            frame.figure_height,
+                            visible,
+                        )
+                    })
+                    .map_err(|e| e.with_prefix(&format!("panel {:?}", lines.panel)))?;
                 panel.labels.insert(el.id.clone(), placements);
                 Ok(())
             },
@@ -532,6 +525,34 @@ fn has_paint(plan: &crate::layout::ResolvedTextPlan) -> bool {
 
 type Parallels = HashMap<(Key, bool, usize, u64), baseline::Offset>;
 
+struct TravelWindow<'a> {
+    holes: &'a mut Holes,
+    part: &'a baseline::Part,
+    offset: Option<&'a baseline::Offset>,
+}
+
+impl TravelWindow<'_> {
+    fn baseline(&self) -> &baseline::Part {
+        self.offset.map_or(self.part, |q| &q.part)
+    }
+
+    fn place(
+        self,
+        guide: &PathTextGuide,
+        window: baseline::Window,
+        line: super::path_fit::Line,
+        height: f64,
+        visible: bool,
+    ) -> Result<PlacedText> {
+        let placed = place_on(line, window, guide, self.baseline(), height)?;
+        if visible && has_paint(&placed.plan) {
+            let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
+            reserve(self.holes, self.part, self.offset, metrics, guide)?;
+        }
+        Ok(placed)
+    }
+}
+
 impl<'a> Route<'a> {
     // A transparent placement still needs metrics. Keep its projection
     // for ordinary paint even when no placement cut this traversal.
@@ -539,35 +560,28 @@ impl<'a> Route<'a> {
         self.pens.iter().any(Travel::reserved)
     }
 
-    fn place(
-        &mut self,
+    fn travel<'b>(
+        &'b mut self,
         guide: &PathTextGuide,
-        key: Key,
-        label: super::Label<'_, '_>,
-        figure_height: f64,
-        visible: bool,
-        parallels: &mut Parallels,
-    ) -> Result<Option<PlacedText>> {
+        key: &Key,
+        parallels: &'b mut Parallels,
+    ) -> Result<TravelWindow<'b>> {
         let (holes, part) = self.select(guide)?;
         let d = guide.source_offset();
         let offset: Option<&baseline::Offset> = if d == 0. {
             None
         } else {
-            let key = (key, guide.visible_only, guide.part, d.to_bits());
+            let key = (key.clone(), guide.visible_only, guide.part, d.to_bits());
             Some(match parallels.entry(key) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(baseline::Offset::new(part, d)?),
             })
         };
-        let baseline = offset.map_or(part, |q| &q.part);
-        let Some(placed) = place_on(label, guide, baseline, figure_height)? else {
-            return Ok(None);
-        };
-        if visible && has_paint(&placed.plan) {
-            let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
-            reserve(holes, part, offset, metrics, guide)?;
-        }
-        Ok(Some(placed))
+        Ok(TravelWindow {
+            holes,
+            part,
+            offset,
+        })
     }
 
     fn select(&mut self, guide: &PathTextGuide) -> Result<(&mut Holes, &baseline::Part)> {

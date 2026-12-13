@@ -135,7 +135,7 @@ impl Element {
     /// split the guide. Selecting an unbounded part fails placement.
     /// The default is start alignment on the first continuous part.
     ///
-    /// Supply [`Text::layout`] with independent [`TextFit`](crate::text::TextFit)
+    /// Supply [`Text::layout`] with [`TextFit`](crate::text::TextFit)
     /// to fit the complete line, including whitespace, at the chosen station.
     /// Try the preferred permitted size first. A closed guide allows one
     /// turn; open ends constrain both sides of the anchor. The default
@@ -143,8 +143,9 @@ impl Element {
     /// [`TextOverflow::complete`](crate::text::TextOverflow::complete) after fitting.
     /// [`TextOverflow::hide`](crate::text::TextOverflow::hide) hides only a
     /// spatial miss, retaining hidden metrics and releasing the stroke gap.
-    /// Uniform grouping, wrapping, ellipsis, fit priority and other overflow
-    /// modes are unsupported.
+    /// [Uniform](crate::text::TextFitGrouping::Uniform) fits a single occurrence
+    /// locally or selects a common size for [repeated labels](PathText::repeat_groups).
+    /// Wrapping, ellipsis, fit priority and other overflow modes are unsupported.
     pub fn pathtext(carrier: impl Into<PathTextCarrier>, text: impl Into<Text>) -> PathText {
         PathText {
             guide: PathTextGuide {
@@ -167,6 +168,11 @@ impl PathText {
     /// Repeat in paint order along the original keyed routes of an unselected
     /// native polyline, scientific Line or LinePath in each target panel.
     /// Select the label's original group key to retrieve one placement.
+    /// Uniform fitting groups eligible members of this label in this panel
+    /// with matching block font stack, weight, color and line height. Their
+    /// text and preferred sizes may differ. Their permitted sizes must
+    /// intersect, even with hide overflow. If no common size fits, apply
+    /// each member's overflow action at the shared minimum.
     /// With [`Self::gap`], each member reserves its own fitted advance.
     /// Disabled by default.
     pub fn repeat_groups(mut self, repeat: bool) -> Self {

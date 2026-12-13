@@ -1,6 +1,8 @@
 //! Fit one unwrapped visual pen. Ink, leading and local displacements
 //! never consume travel. Only a complete advance can miss this assignment.
 
+pub(crate) mod uniform;
+
 use super::{
     metric_ceiling, pixels, search, Affine, ExactRational, Exhaustion, PhysicalTextAlignment,
 };
@@ -15,66 +17,109 @@ use crate::Result;
 pub(crate) struct Line {
     pub(crate) plan: ResolvedTextPlan,
     pub(crate) units: PathUnits,
+    pub(crate) capacity: i64,
 }
 
 impl Line {
-    fn new(plan: ResolvedTextPlan) -> Result<Self> {
+    fn new(plan: ResolvedTextPlan, capacity: i64) -> Result<Self> {
         let units = PathUnits::new(&plan)?;
-        Ok(Self { plan, units })
+        Ok(Self {
+            plan,
+            units,
+            capacity,
+        })
     }
 }
 
-/// Only a declaration's preferred permitted line is independent of the route.
+fn shape(
+    request: &TextRequestContext<'_, '_>,
+    display: &str,
+    appearance: TextAppearance<'_>,
+    scope: &FitScope,
+    size: f64,
+    trace: Option<&std::sync::Arc<super::stability::Stability>>,
+) -> Result<ResolvedTextPlan> {
+    crate::operation::checkpoint()?;
+    let style = appearance.theme.clone().font_size(size)?;
+    let mut trial = *request;
+    trial.trial.size_trace = trace;
+    let plan = trial
+        .plan_text_quanta_scoped(
+            display,
+            &style,
+            i64::MAX,
+            PhysicalTextAlignment::Start,
+            "pathtext",
+            appearance.exact_override,
+            appearance
+                .layout
+                .and_then(|r| r.instructions().direction)
+                .unwrap_or_default(),
+            scope,
+        )
+        .map_err(PlanError::into_error)?;
+    Ok(plan.without_analysis().with_request(appearance.layout))
+}
+
+/// One unchanged declaration in one panel. Uniform local selections live
+/// through the joint pass. Identical assignments can reuse those payloads;
+/// no failed size trial enters this table.
+#[derive(Default)]
+pub(crate) struct Shared {
+    preferred: Option<ResolvedTextPlan>,
+    fitted: std::collections::HashMap<u64, FitOutcome<ResolvedTextPlan>>,
+}
+
 pub(crate) fn measure(
     request: &TextRequestContext<'_, '_>,
     text: &crate::Text,
     appearance: TextAppearance<'_>,
     available: f64,
     scope: &FitScope,
-    shared: &mut Option<ResolvedTextPlan>,
+    shared: Option<&mut Shared>,
 ) -> Result<FitOutcome<Line>> {
     let preferred = appearance.theme.get_font_size();
-    let (minimum, maximum) = appearance
+    let fit = appearance
         .layout
         .and_then(crate::text::TextLayout::get_fit)
-        .unwrap_or_else(TextFit::fixed)
-        .bounds(preferred)?;
+        .unwrap_or_else(TextFit::fixed);
+    let (minimum, maximum) = fit.bounds(preferred)?;
     let target = preferred.clamp(minimum, maximum);
     let capacity = bound_capacity(available, i64::MAX)?;
+    let cache = shared.is_some() && fit.get_grouping() == crate::text::TextFitGrouping::Uniform;
+    let mut local = Shared::default();
+    let shared = shared.unwrap_or(&mut local);
+    let key = available.to_bits();
+    if let Some(natural) = &shared.preferred {
+        if natural.lines[0].logical_advance_quanta <= capacity {
+            return Ok(FitOutcome::Measured(Line::new(natural.clone(), capacity)?));
+        }
+        if let Some(previous) = shared.fitted.get(&key) {
+            return Ok(match previous {
+                FitOutcome::Measured(plan) => {
+                    FitOutcome::Measured(Line::new(plan.clone(), capacity)?)
+                }
+                FitOutcome::Miss(miss) => FitOutcome::Miss(miss.clone()),
+            });
+        }
+    }
     let authored = request.authored(text, appearance)?;
     let (bound, display) = authored.bind(request);
-    let shape = |size, trace: Option<&std::sync::Arc<super::stability::Stability>>| -> Result<_> {
-        crate::operation::checkpoint()?;
-        let style = appearance.theme.clone().font_size(size)?;
-        let mut trial = bound;
-        trial.trial.size_trace = trace;
-        let plan = trial
-            .plan_text_quanta_scoped(
-                display,
-                &style,
-                i64::MAX,
-                PhysicalTextAlignment::Start,
-                "pathtext",
-                appearance.exact_override,
-                appearance
-                    .layout
-                    .and_then(|r| r.instructions().direction)
-                    .unwrap_or_default(),
-                scope,
-            )
-            .map_err(PlanError::into_error)?;
-        Ok(plan.without_analysis().with_request(appearance.layout))
-    };
-    let natural = match shared {
+    let natural = match &mut shared.preferred {
         Some(plan) => plan,
-        slot @ None => slot.insert(shape(target, None)?),
+        slot @ None => slot.insert(shape(&bound, display, appearance, scope, target, None)?),
     };
-    let line = Line::new(natural.clone())?;
+    let line = Line::new(natural.clone(), capacity)?;
     let pen = &natural.lines[0];
     if pen.logical_advance_quanta <= capacity {
         return Ok(FitOutcome::Measured(line));
     }
     drop(line);
+    if cache {
+        shared.fitted.try_reserve(1).map_err(|_| {
+            crate::Error::Render("uniform pathtext assignment allocation failed".into())
+        })?;
+    }
     let advance = pixels(pen.logical_advance_quanta);
     if minimum < maximum {
         // A ratio is only a proposal: objects can have absolute components
@@ -91,17 +136,29 @@ pub(crate) fn measure(
         };
         if let Some((upper, exhaustion)) = bounds {
             if let Some(line) = search(minimum, upper, &[proposal], exhaustion, |trace| {
-                let candidate = Line::new(shape(trace.size, Some(trace))?)?;
+                let candidate = Line::new(
+                    shape(&bound, display, appearance, scope, trace.size, Some(trace))?,
+                    capacity,
+                )?;
                 Ok((candidate.plan.lines[0].logical_advance_quanta <= capacity)
                     .then_some(candidate))
             })? {
+                if cache {
+                    shared
+                        .fitted
+                        .insert(key, FitOutcome::Measured(line.plan.clone()));
+                }
                 return Ok(FitOutcome::Measured(line));
             }
         }
     }
-    Ok(FitOutcome::Miss(scope.failure(FitKind::Text, format!(
+    let miss = scope.failure(FitKind::Text, format!(
         "pathtext advance {advance} does not fit available length {available} CSS px at permitted sizes (minimum {minimum})"
-    ))))
+    ));
+    if cache {
+        shared.fitted.insert(key, FitOutcome::Miss(miss.clone()));
+    }
+    Ok(FitOutcome::Miss(miss))
 }
 
 // With fixed boxes and unwrapped prose, the complete pen is affine in
