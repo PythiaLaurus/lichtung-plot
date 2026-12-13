@@ -314,6 +314,22 @@ Use `space="local"` inside `text_outline` to place the first pen at the
 origin. The [target table](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md#path-commands)
 also covers facet strips, annotations, legends and channel scales.
 
+To reuse one label from an existing plot, point to the label itself.
+For example, if panel `trend` contains a layer named `all` whose first
+element is a repeated path label, use this path field:
+
+```toml
+path = {text_outline={source="sheet", panel="trend", target={kind="element", selector={name="all", role="path_text", element_path=[0], group=[7]}}}}
+```
+
+Keep `panel` on `text_outline`. `element_path` starts at the layer and
+continues through nested groups. A layer name alone works if it owns
+one text declaration. Select at most one original member: `group=[7]`
+uses the numeric key, distinct from `group=["7"]`. For a row label,
+use `row_id=42` or `row_slot=2`; for a heatmap label, use
+`member={kind="cell",row="C",column="A"}`. Hidden labels have empty
+outlines. Missing or ambiguous addresses fail.
+
 ### Reuse the appearance of a formula
 
 To color the exponent in a second title, style the formula in the first

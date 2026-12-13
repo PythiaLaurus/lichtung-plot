@@ -5408,93 +5408,61 @@ fn encode_member_key(mk: &MemberKey) -> Result<Value> {
     Ok(Value::from(t))
 }
 
+const MEMBER_KEYS: &[(&str, &[&str])] = &[
+    ("cell", &["row", "column"]),
+    ("aggregate", &["keys"]),
+    ("bin", &["lower", "upper"]),
+    ("interval", &["lower", "upper"]),
+    ("index", &["indices"]),
+    ("segment", &["start", "end"]),
+    ("path", &["key"]),
+    ("stage", &["key"]),
+    ("level", &["key"]),
+];
+
+pub(crate) fn member_key_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("MemberKey", |ctx| {
+        grammar::one_of(MEMBER_KEYS.iter().map(|&(kind, keys)| {
+            let mut fields = vec![("kind", grammar::literal(kind))];
+            for &key in keys {
+                let field = match key {
+                    "indices" => serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<usize>()}),
+                    "keys" => serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<RawKey>()}),
+                    _ => ctx.reference::<RawKey>(),
+                };
+                fields.push((key, field));
+            }
+            let required = fields.iter().map(|(key, _)| *key).collect::<Vec<_>>();
+            grammar::object(fields, &required)
+        }))
+    })
+}
+
 pub(crate) fn decode_member_key(item: &Item) -> Result<MemberKey> {
-    let t = table_checked(item, |k| {
-        matches!(
-            k,
-            "kind"
-                | "row"
-                | "column"
-                | "keys"
-                | "lower"
-                | "upper"
-                | "indices"
-                | "start"
-                | "end"
-                | "key"
-        )
-    })?;
-    match str_field(t, "kind")? {
-        "cell" => MemberKey::cell(
-            RawKey::decode(
-                t.get("row").ok_or_else(|| invalid("cell missing row"))?,
-                None,
-            )?,
-            RawKey::decode(
-                t.get("column")
-                    .ok_or_else(|| invalid("cell missing column"))?,
-                None,
-            )?,
-        ),
+    let kind = item
+        .get("kind")
+        .and_then(Item::as_str)
+        .ok_or_else(|| invalid("member key requires kind"))?;
+    let (_, keys) = MEMBER_KEYS
+        .iter()
+        .find(|(name, _)| *name == kind)
+        .ok_or_else(|| invalid(format!("unknown member key kind {kind:?}")))?;
+    let t = table_checked(item, |key| key == "kind" || keys.contains(&key))?;
+    let raw = |key| field::<RawKey>(t, key, None);
+    match kind {
+        "cell" => MemberKey::cell(raw("row")?, raw("column")?),
         "aggregate" => MemberKey::aggregate(decode_group_key(
             t.get("keys")
                 .ok_or_else(|| invalid("aggregate missing keys"))?,
         )?),
-        "bin" => MemberKey::bin(
-            RawKey::decode(
-                t.get("lower").ok_or_else(|| invalid("bin missing lower"))?,
-                None,
-            )?,
-            RawKey::decode(
-                t.get("upper").ok_or_else(|| invalid("bin missing upper"))?,
-                None,
-            )?,
-        ),
-        "interval" => MemberKey::interval(
-            RawKey::decode(
-                t.get("lower")
-                    .ok_or_else(|| invalid("interval missing lower"))?,
-                None,
-            )?,
-            RawKey::decode(
-                t.get("upper")
-                    .ok_or_else(|| invalid("interval missing upper"))?,
-                None,
-            )?,
-        ),
-        "index" => {
-            let indices = array_items(
-                t.get("indices")
-                    .ok_or_else(|| invalid("index member missing indices"))?,
-            )?
-            .map(|v| usize::decode(v, None))
-            .collect::<Result<Vec<_>>>()?;
-            MemberKey::index(indices)
-        }
-        "segment" => MemberKey::segment(
-            RawKey::decode(
-                t.get("start")
-                    .ok_or_else(|| invalid("segment missing start"))?,
-                None,
-            )?,
-            RawKey::decode(
-                t.get("end").ok_or_else(|| invalid("segment missing end"))?,
-                None,
-            )?,
-        ),
-        "path" => MemberKey::path(RawKey::decode(
-            t.get("key").ok_or_else(|| invalid("path missing key"))?,
-            None,
-        )?),
-        "stage" => MemberKey::stage(RawKey::decode(
-            t.get("key").ok_or_else(|| invalid("stage missing key"))?,
-            None,
-        )?),
-        "level" => MemberKey::level(RawKey::decode(
-            t.get("key").ok_or_else(|| invalid("level missing key"))?,
-            None,
-        )?),
-        other => Err(invalid(format!("unknown member key kind {other:?}"))),
+        "bin" => MemberKey::bin(raw("lower")?, raw("upper")?),
+        "interval" => MemberKey::interval(raw("lower")?, raw("upper")?),
+        "index" => MemberKey::index(field::<Vec<usize>>(t, "indices", None)?),
+        "segment" => MemberKey::segment(raw("start")?, raw("end")?),
+        "path" => MemberKey::path(raw("key")?),
+        "stage" => MemberKey::stage(raw("key")?),
+        "level" => MemberKey::level(raw("key")?),
+        _ => unreachable!("validated member kind"),
     }
 }
 

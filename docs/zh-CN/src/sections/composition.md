@@ -269,6 +269,19 @@ elements = [{kind="path", transform="figure_px", path={text_outline={source="she
 [目标表](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md#path-commands)
 还列出了分面条、注释、图例和通道标尺的写法。
 
+要复用图中的某个标签，请直接指定标签本身。例如，面板 `trend` 中有一层叫
+`all`，其首个元素是按组重复的路径标签。要选取其中一组，可这样写路径字段：
+
+```toml
+path = {text_outline={source="sheet", panel="trend", target={kind="element", selector={name="all", role="path_text", element_path=[0], group=[7]}}}}
+```
+
+`panel` 只写在 `text_outline` 上。`element_path` 从图层开始，逐级进入嵌套组。
+图层只有一项文字声明时，可以只用层名。原始成员最多选一种：`group=[7]`
+选择数字键，与字符串键 `group=["7"]` 不同。行标签可用 `row_id=42` 或
+`row_slot=2`；热图标签可用 `member={kind="cell",row="C",column="A"}`。
+隐藏标签返回空轮廓，地址缺失或有歧义时报错。
+
 ### 复用公式片段的外观
 
 要让第二个标题中的指数沿用第一个标题的颜色，可以只给上标公式设色。

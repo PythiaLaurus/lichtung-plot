@@ -1117,7 +1117,7 @@ path = {text_outline={source="sheet", panel="trend", target={kind="tick_label", 
 Use a string for a parameterless `target`: `"title"`, `"subtitle"`,
 `"caption"`, `"text_panel_title"`, `"text_panel_body"` or
 `"value_explanation"`. Every other target is a closed table with `kind`
-and exactly the fields below. Element references are not layout targets.
+and exactly the fields below.
 
 | `kind` | Required fields in addition to `kind` |
 | --- | --- |
@@ -1130,6 +1130,7 @@ and exactly the fields below. Element references are not layout targets.
 | `guide_explanation`, `guide_missing` | `section` |
 | `scale` | `scale`, `role`, `index` |
 | `scale_explanation`, `scale_combination` | `scale` |
+| `element` | `selector` |
 
 All indices are zero-based. Headers use their starting track, strips
 their cell's strip ordinal and annotations their declaration index.
@@ -1145,11 +1146,38 @@ added slot, default `"primary"`) and `component`. Select the emitting
 channel and component; `scale_combination` belongs to the whole scale.
 For example, `target={kind="scale",scale={panel="trend",channel="point_size"},role="number",index=1}`.
 
-Omitting the outer panel selects the root, except that a scale supplies
-its own owner. If both are given they must resolve to the same panel.
+For layout targets, omitting the outer panel selects the root, except
+that a scale supplies its own owner. If both are given they must resolve
+to the same panel.
 Resolve addresses as for [frozen text metrics](02_RENDERING_CONTRACT.md):
 reject missing slots, covered cells and wrong owners, even when the same
 text occurs elsewhere. Never search by displayed text or replay callbacks.
+
+For a text element, use a nonempty portable `drawn` selector, with
+`panel` allowed **only** on `text_outline`. For example, this selects a
+repeated path label in a named layer in the second cell:
+
+```toml
+path = {text_outline={source="sheet", panel=[0,1], target={kind="element", selector={name="all", role="path_text", element_path=[0], group=[7]}}}}
+```
+
+- `slot` is `"primary"` or the actual added slot. `name` can name the
+  declaration or, for a qualified child, its owning layer. `role`,
+  `side`, `axis` and a nonempty zero-based `element_path` through the
+  layer and nested Groups narrow the address. A layer alone requires
+  one text declaration, counting hidden siblings. A Group is not a text
+  leaf. The label owns the text, not its guide.
+- Supply at most one of `row_id` (original source ID), `row_slot`
+  (original observation slot), `group` (nonempty array of original raw
+  keys) or `member` (typed scientific key, e.g.
+  `{kind="cell",row="C",column="A"}`). `group=[7]` and `group=["7"]`
+  select different keys. Matching a declaration does not imply a member
+  exists.
+- An element address must identify one installation. Without `panel`,
+  the selected member must have one occurrence. A composition exposes
+  only its native base, not independently placed content. Hidden or
+  clipped-to-empty text yields an empty path; transparent paint can
+  still supply geometry. No drawable fragment is required.
 
 Reading, renaming bindings and writing preserve the declaration without
 preparing the source. Each rebuild queries the new output. Existing

@@ -4874,6 +4874,62 @@
     },
     "DrawnSelector": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "row_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "row_slot"
+                  ]
+                },
+                {
+                  "required": [
+                    "group"
+                  ]
+                },
+                {
+                  "required": [
+                    "member"
+                  ]
+                }
+              ]
+            },
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "row_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "row_slot"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "group"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "member"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
       "minProperties": 1,
       "properties": {
         "axis": {
@@ -4881,18 +4937,20 @@
         },
         "element_path": {
           "items": {
-            "minimum": 0,
-            "type": "integer"
+            "$ref": "#/$defs/usize"
           },
           "minItems": 1,
           "type": "array"
         },
         "group": {
+          "items": {
+            "$ref": "#/$defs/RawKey"
+          },
           "minItems": 1,
           "type": "array"
         },
         "member": {
-          "type": "object"
+          "$ref": "#/$defs/MemberKey"
         },
         "name": {
           "minLength": 1,
@@ -4906,12 +4964,10 @@
           "type": "string"
         },
         "row_id": {
-          "minimum": 0,
-          "type": "integer"
+          "$ref": "#/$defs/usize"
         },
         "row_slot": {
-          "minimum": 0,
-          "type": "integer"
+          "$ref": "#/$defs/usize"
         },
         "side": {
           "enum": [
@@ -4922,15 +4978,7 @@
           ]
         },
         "slot": {
-          "anyOf": [
-            {
-              "const": "primary"
-            },
-            {
-              "minimum": 0,
-              "type": "integer"
-            }
-          ]
+          "$ref": "#/$defs/LayerSlot"
         }
       },
       "type": "object"
@@ -10381,6 +10429,178 @@
       "enum": [
         "left_to_right",
         "right_to_left"
+      ]
+    },
+    "MemberKey": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "column": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "kind": {
+              "const": "cell"
+            },
+            "row": {
+              "$ref": "#/$defs/RawKey"
+            }
+          },
+          "required": [
+            "kind",
+            "row",
+            "column"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "keys": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "kind": {
+              "const": "aggregate"
+            }
+          },
+          "required": [
+            "kind",
+            "keys"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bin"
+            },
+            "lower": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "upper": {
+              "$ref": "#/$defs/RawKey"
+            }
+          },
+          "required": [
+            "kind",
+            "lower",
+            "upper"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "interval"
+            },
+            "lower": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "upper": {
+              "$ref": "#/$defs/RawKey"
+            }
+          },
+          "required": [
+            "kind",
+            "lower",
+            "upper"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "indices": {
+              "items": {
+                "$ref": "#/$defs/usize"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "kind": {
+              "const": "index"
+            }
+          },
+          "required": [
+            "kind",
+            "indices"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "end": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "kind": {
+              "const": "segment"
+            },
+            "start": {
+              "$ref": "#/$defs/RawKey"
+            }
+          },
+          "required": [
+            "kind",
+            "start",
+            "end"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "kind": {
+              "const": "path"
+            }
+          },
+          "required": [
+            "kind",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "kind": {
+              "const": "stage"
+            }
+          },
+          "required": [
+            "kind",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "kind": {
+              "const": "level"
+            }
+          },
+          "required": [
+            "kind",
+            "key"
+          ],
+          "type": "object"
+        }
       ]
     },
     "NegativeZero": {
@@ -47525,6 +47745,33 @@
           "required": [
             "kind",
             "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "element"
+            },
+            "selector": {
+              "$ref": "#/$defs/DrawnSelector",
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "panel"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "selector"
           ],
           "type": "object"
         }

@@ -66,8 +66,19 @@ input.blank={}
 primary_present=false
 added_layers=[{slot=1,elements=[{kind="path",path={text_outline={source="sheet",panel="notes",target="text_panel_body"}}}]}]
 '''
+    element_outline = outline.replace('title="O"', '''
+[[sources.formula.plot.added_layers]]
+slot=3
+name="route"
+elements=[{kind="path_text",text="O",transform="figure_px",guide={path={commands=[{op="M",x=30,y=60},{op="L",x=200,y=60}]},at={px=20}}}]
+''').replace('target="title"', 'target={kind="element",selector={name="route",role="path_text",element_path=[0]}}')
     return [
         ("outline-marker", outline, True, True, True),
+        ("outline-element", element_outline, True, True, True),
+        ("outline-inner-panel", element_outline.replace('selector={', 'selector={panel=[],'),
+         False, False, False),
+        ("outline-mixed-members", element_outline.replace('selector={', 'selector={group=[7],row_id=7,'),
+         False, False, False),
         ("outline-panel", panel_outline, True, True, True),
         ("outline-wrong-owner", panel_outline.replace("text_panel_body", "title"),
          True, True, False),
