@@ -1,5 +1,7 @@
 """Native declarations use the core's versioned TOML codec."""
 
+from xml.etree import ElementTree
+
 import pytest
 
 from lichtung_plot import Color, DataError
@@ -7,6 +9,39 @@ from lichtung_plot.layout import Insets, Length
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.errors import CancelledError
 from lichtung_plot.recipe import Recipe
+
+
+def _svg_texts(svg: bytes) -> set[str]:
+    root = ElementTree.fromstring(svg)
+    texts: set[str] = set()
+
+    def walk(node: ElementTree.Element) -> None:
+        pending: list[str] = []
+        for child in node:
+            tag = child.tag.rsplit("}", 1)[-1]
+            if tag == "text":
+                piece = "".join(child.itertext())
+                if not piece.strip():
+                    continue
+                pending.append(piece)
+                if not piece[-1].isspace():
+                    texts.add("".join(pending))
+                    pending.clear()
+                continue
+            if pending:
+                texts.add("".join(pending))
+                pending.clear()
+            label = child.get("aria-label")
+            if tag == "g" and label is not None:
+                if any("".join(t.itertext()).strip() for t in child.findall(".//{*}text")):
+                    texts.add(label)
+                    continue
+            walk(child)
+        if pending:
+            texts.add("".join(pending))
+
+    walk(root)
+    return texts
 
 
 def test_adopted_recipe_io_error_retains_original_errno_and_actual_path(tmp_path):
@@ -143,7 +178,6 @@ def test_recaptured_fields_keep_compatible_batches_and_actual_labels():
 
 
 def test_recipe_native_text_numeric_and_independent_point_layer(tmp_path):
-    from xml.etree import ElementTree
     import lichtung_plot as lp
     from lichtung_plot.coordinates import TickGeneration
     from lichtung_plot.data import DataRole
@@ -175,8 +209,7 @@ def test_recipe_native_text_numeric_and_independent_point_layer(tmp_path):
     recipe = plot.recipe(path)
     bindings = {"x": x, "y": y, "point_alpha": confidence, "points_x": px, "points_y": py}
     restored = Recipe.read(path).build(bindings)
-    svg = restored.render().encode("svg", preserve_text=True)
-    texts = {"".join(node.itertext()) for node in ElementTree.fromstring(svg).findall(".//{*}text")}
+    texts = _svg_texts(restored.render().encode("svg", preserve_text=True))
     assert {"Observed curve", "Selected observations"} <= texts
     assert sum("," in text and text.endswith(" s") for text in texts) == 4
     assert list(restored.read_element(restored.element_ref(0)).numeric(DataRole.Y)) == py
@@ -254,8 +287,9 @@ def test_wide_recipe_restores_pandas_raw_column_identities_and_author_labels(tmp
     assert list(built.data(DataRole.X).numeric()) == [0., 0., 5., 5., 20., 20.]
     assert list(built.data(DataRole.Y).numeric()) == [3., 2., 4., 3., 5., 4.]
     assert built.get_point_alpha().values.values == pytest.approx((.35, .35, .5, .5, .65, .65))
-    svg = built.encode("svg", preserve_text=True)
-    assert b"Site B" in svg and b"Site A" in svg
+    texts = _svg_texts(built.encode("svg", preserve_text=True))
+    assert {"Site B", "Site A", "Variable = Site B", "Variable = Site A"} <= texts
+    assert not any(str(a) in text for text in texts)
     assert "__lichtung_python_key_" not in path.read_text()
 
 
@@ -371,8 +405,9 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains(tmp_pat
     built.highlight_cells(~highlights)
     edited = built.get_recipe().build({**supplied, "highlight_cells": ~highlights})
     assert list(edited.data(DataRole.HIGHLIGHT_CELLS).boolean()) == [True, False, True, False, True, False]
-    svg = edited.encode("svg", preserve_text=True)
-    assert b"One" in svg and b"A" in svg and b"First" not in svg and b"Top" not in svg
+    texts = _svg_texts(edited.encode("svg", preserve_text=True))
+    assert {"One", "Two", "Three", "A", "B"} <= texts
+    assert {"First", "Second", "Third", "Top", "Bottom"}.isdisjoint(texts)
 
 
 def test_rebuilt_collection_supports_generated_and_row_scoped_edits():
@@ -396,8 +431,9 @@ def test_rebuilt_collection_supports_generated_and_row_scoped_edits():
     assert list(keys.columns[0].values) == [b, a]
     assert values.values == (.25, .75)
     assert built.get_point_alpha().values.values == (.1, .1, .4, .4, .7, .7)
-    svg = built.encode("svg", preserve_text=True)
-    assert b"Site B" in svg and b"Site A" in svg
+    texts = _svg_texts(built.encode("svg", preserve_text=True))
+    assert {"Site B", "Site A", "Variable = Site B", "Variable = Site A"} <= texts
+    assert not any(str(a) in text for text in texts)
 
 
 def test_generated_alpha_observation_roles_do_not_require_supplied_data():
