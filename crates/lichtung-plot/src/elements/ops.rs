@@ -1143,20 +1143,31 @@ fn element_at_path_mut<'a>(
     Some(cur)
 }
 
-fn collect_element_subtree_ids(el: &Element, out: &mut HashSet<InstanceId>) {
-    out.insert(el.id.clone());
-    if let ElementKind::Group { children } = &el.kind {
-        for c in children {
-            collect_element_subtree_ids(c, out);
+/// Real authored declarations in tree order. A marker symbol is not a
+/// child declaration: it can be stamped many times from one prototype.
+pub(crate) fn authored_declarations(mut elements: &[Element]) -> impl Iterator<Item = &Element> {
+    let mut siblings = Vec::new();
+    std::iter::from_fn(move || {
+        while elements.is_empty() {
+            elements = siblings.pop()?;
         }
-    }
+        let (el, rest) = elements.split_first()?;
+        elements = rest;
+        if let ElementKind::Group { children } = &el.kind {
+            siblings.push(rest);
+            elements = children;
+        }
+        Some(el)
+    })
 }
 
-fn collect_layer_subtree_ids(layer: &AuthoredLayer, out: &mut HashSet<InstanceId>) {
+fn collect_element_subtree_ids(el: &Element, out: &mut HashSet<InstanceId>) {
+    out.extend(authored_declarations(std::slice::from_ref(el)).map(|e| e.id.clone()));
+}
+
+pub(crate) fn collect_layer_subtree_ids(layer: &AuthoredLayer, out: &mut HashSet<InstanceId>) {
     out.insert(layer.id.clone());
-    for el in &layer.elements {
-        collect_element_subtree_ids(el, out);
-    }
+    out.extend(authored_declarations(&layer.elements).map(|el| el.id.clone()));
 }
 
 fn collect_added_content_subtree_ids(
@@ -1734,7 +1745,8 @@ pub(crate) fn query_elements(
                                     child_panel,
                                     declaring_panel,
                                     Some(layer.id.clone()),
-                                ),
+                                )
+                                .with_label_domain(desc, path_text::repeated(c).then_some(c)),
                                 c.name.clone(),
                             )
                         })
@@ -1794,16 +1806,9 @@ const fn alpha_target_for_field(field: ElementEditField) -> Option<AlphaTarget> 
 }
 
 fn count_authored_kind(elements: &[Element], is_match: fn(&ElementKind) -> bool) -> usize {
-    let mut n = 0;
-    for el in elements {
-        if is_match(&el.kind) {
-            n += 1;
-        }
-        if let ElementKind::Group { children } = &el.kind {
-            n += count_authored_kind(children, is_match);
-        }
-    }
-    n
+    authored_declarations(elements)
+        .filter(|el| is_match(&el.kind))
+        .count()
 }
 
 fn is_authored_point_kind(kind: &ElementKind) -> bool {
@@ -1907,8 +1912,8 @@ fn authored_element_record(
 
 fn authored_fields(el: &Element) -> Vec<ElementEditField> {
     let mut fields = editable_fields_for_role(el.role());
-    if path_text::dependency(el).is_some() {
-        path_text::restrict_fields(&mut fields);
+    if path_text::contains_dependency(el) {
+        fields.retain(|f| !path_text::placement_field(*f));
     }
     fields
 }
@@ -2343,24 +2348,80 @@ fn primary_root_properties(desc: &PlotDescription, placement: &InstanceId) -> El
     }
 }
 
+/// A referenced label inside a visual group is still a real text owner.
+/// Count competing texts across groups, but do not delegate arbitrary nested
+/// geometry or the group's own placement/compositing fields to the layer.
+struct AuthoredFieldPlan<'a> {
+    supported: Vec<ElementEditField>,
+    ambiguous: HashMap<ElementEditField, Vec<ElementRole>>,
+    delegates: HashMap<ElementEditField, &'a Element>,
+}
+
+fn authored_field_plan(layer: &AuthoredLayer) -> AuthoredFieldPlan<'_> {
+    let own = editable_fields_for_role(ElementRole::Layer);
+    let mut candidates: Vec<_> = layer.elements.iter().collect();
+    let live = path_text::has_reference(layer);
+    if live {
+        for el in &layer.elements {
+            if let ElementKind::Group { children } = &el.kind {
+                candidates.extend(
+                    authored_declarations(children).filter(|c| c.kind.declared_text().is_some()),
+                );
+            }
+        }
+    }
+    let fields: Vec<_> = candidates
+        .iter()
+        .map(|el| (el.role(), authored_fields(el)))
+        .collect();
+    let (mut supported, ambiguous, indices) = aggregate_container_fields(&own, &fields);
+    if live {
+        supported.retain(|f| !path_text::placement_field(*f));
+    }
+    let delegates = indices
+        .into_iter()
+        .map(|(field, i)| (field, candidates[i]))
+        .collect();
+    AuthoredFieldPlan {
+        supported,
+        ambiguous,
+        delegates,
+    }
+}
+
+/// A panel-local text edit through an authored layer belongs to the
+/// same leaf as an unscoped edit. Keep visual fields on the layer and
+/// group selections at their original layer/leaf addresses.
+fn scoped_label_fields(
+    desc: &PlotDescription,
+    target: &ResolvedTarget,
+    key: &OverrideKey,
+) -> HashMap<ElementEditField, InstanceId> {
+    if let ResolvedTarget::AuthoredRoot { vec_index, .. } = target {
+        let layer = desc.payload.added_layers[*vec_index]
+            .as_authored()
+            .expect("authored layer");
+        if key.occurrence.is_some() && key.selection.is_none() && path_text::has_reference(layer) {
+            return authored_field_plan(layer)
+                .delegates
+                .into_iter()
+                .filter(|(_, el)| path_text::dependency(el).is_some())
+                .map(|(field, el)| (field, el.id.clone()))
+                .collect();
+        }
+    }
+    HashMap::new()
+}
+
 fn authored_root_properties(
     layer: &AuthoredLayer,
     overrides: Option<&HashMap<OverrideKey, LocalEditRecord>>,
 ) -> ElementProperties {
-    let own = editable_fields_for_role(ElementRole::Layer);
-    let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = layer
-        .elements
-        .iter()
-        .map(|el| (el.role(), authored_fields(el)))
-        .collect();
-    let (mut supported, ambiguous, delegates) = aggregate_container_fields(&own, &child_fields);
-    if layer
-        .elements
-        .iter()
-        .any(|el| path_text::dependency(el).is_some())
-    {
-        path_text::restrict_fields(&mut supported);
-    }
+    let AuthoredFieldPlan {
+        supported,
+        ambiguous,
+        delegates,
+    } = authored_field_plan(layer);
     let mut rec = overrides
         .and_then(|map| {
             map.get(&OverrideKey {
@@ -2385,8 +2446,7 @@ fn authored_root_properties(
     if let Some((vals, sc)) = &layer.line_width {
         rec.line_width_mapped = Some((vals.clone(), sc.clone()));
     }
-    for (field, idx) in delegates {
-        let el = &layer.elements[idx];
+    for (field, el) in delegates {
         let child_ov = overrides.and_then(|map| {
             map.get(&OverrideKey {
                 instance: el.id.clone(),
@@ -3186,7 +3246,15 @@ fn element_properties_resolved(
             }
             _ => &desc.payload.element_overrides,
         };
-        let record = overrides_map.get(&key).cloned().unwrap_or_default();
+        let mut record = overrides_map.get(&key).cloned().unwrap_or_default();
+        for (field, instance) in scoped_label_fields(desc, target, &key) {
+            if let Some(local) = overrides_map.get(&OverrideKey {
+                instance,
+                ..key.clone()
+            }) {
+                copy_field(&mut record, local, field);
+            }
+        }
         return ElementProperties {
             label: base_meta.label,
             supported: base_meta.supported,
@@ -5389,18 +5457,15 @@ pub(crate) fn apply_authored_root_edit(
 ) -> Result<()> {
     use ElementEditField as F;
     use ElementEditValue as V;
-    let own = editable_fields_for_role(ElementRole::Layer);
-    let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = desc.payload.added_layers
-        [vec_index]
+    let layer = desc.payload.added_layers[vec_index]
         .as_authored()
-        .expect("authored layer entry")
-        .elements
-        .iter()
-        .map(|el| (el.role(), authored_fields(el)))
-        .collect();
-    let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
-    if let Some(&child_idx) = delegates.get(&edit.field) {
-        return apply_authored_element_edit(desc, vec_index, &[child_idx], edit);
+        .expect("authored layer entry");
+    if let Some(el) = authored_field_plan(layer).delegates.get(&edit.field) {
+        let mut path = Vec::new();
+        if !find_element_path_by_id(&layer.elements, &el.id, &mut path) {
+            return Err(Error::Data("missing delegated authored element".into()));
+        }
+        return apply_authored_element_edit(desc, vec_index, &path, edit);
     }
     let layer_id = desc.payload.added_layers[vec_index].id().clone();
     let p = desc.payload_mut();
@@ -5709,6 +5774,24 @@ pub(crate) fn edit_elements(
         let props = element_properties_resolved(&staged, placement, target, r);
         let is_scoped = r.selection().is_some() || r.is_occurrence_restricted();
         for edit in edits {
+            if path_text::placement_field(edit.field) {
+                let conflict = match target {
+                    ResolvedTarget::AuthoredRoot { vec_index, .. } => staged.payload.added_layers
+                        [*vec_index]
+                        .as_authored()
+                        .is_some_and(path_text::has_reference),
+                    ResolvedTarget::AuthoredElement {
+                        vec_index, path, ..
+                    } => staged.payload.added_layers[*vec_index]
+                        .as_authored()
+                        .and_then(|layer| element_at_path(layer, path))
+                        .is_some_and(path_text::contains_dependency),
+                    _ => false,
+                };
+                if conflict {
+                    return Err(path_text::placement_error());
+                }
+            }
             props.check(edit.field)?;
             if is_scoped {
                 if is_mapped_value(&edit.value) {
@@ -5745,15 +5828,8 @@ pub(crate) fn edit_elements(
                     let layer = staged.payload.added_layers[*vec_index]
                         .as_authored()
                         .expect("authored layer entry");
-                    let own = editable_fields_for_role(ElementRole::Layer);
-                    let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = layer
-                        .elements
-                        .iter()
-                        .map(|el| (el.role(), authored_fields(el)))
-                        .collect();
-                    let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
-                    if let Some(&child_idx) = delegates.get(&edit.field) {
-                        validate_authored_element_edit(layer, &layer.elements[child_idx], edit)?;
+                    if let Some(el) = authored_field_plan(layer).delegates.get(&edit.field) {
+                        validate_authored_element_edit(layer, el, edit)?;
                     }
                 }
                 ResolvedTarget::AuthoredElement {
@@ -5801,26 +5877,35 @@ pub(crate) fn edit_elements(
                 occurrence,
                 selection,
             };
-            let entry = match target {
+            let delegates = scoped_label_fields(&staged, target, &key);
+            let records = match target {
                 ResolvedTarget::ScientificRoot { vec_index, .. }
                 | ResolvedTarget::ScientificChild { vec_index, .. } => {
-                    staged.payload_mut().added_layers[*vec_index]
+                    &mut staged.payload_mut().added_layers[*vec_index]
                         .as_scientific_mut()
                         .expect("scientific layer entry")
                         .source
                         .payload_mut()
                         .element_overrides
-                        .entry(key)
-                        .or_default()
                 }
-                _ => staged
-                    .payload_mut()
-                    .element_overrides
-                    .entry(key)
-                    .or_default(),
+                _ => &mut staged.payload_mut().element_overrides,
             };
-            for edit in edits {
-                entry.apply(edit);
+            if delegates.is_empty() {
+                let entry = records.entry(key).or_default();
+                for edit in edits {
+                    entry.apply(edit);
+                }
+            } else {
+                for edit in edits {
+                    let instance = delegates.get(&edit.field).unwrap_or(&key.instance).clone();
+                    records
+                        .entry(OverrideKey {
+                            instance,
+                            ..key.clone()
+                        })
+                        .or_default()
+                        .apply(edit);
+                }
             }
             continue;
         }

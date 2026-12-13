@@ -603,12 +603,22 @@ The label owns its text, station, normal offset, clip, metrics, pick target
 and frozen output. Reject a second placement or axis binding on the label.
 Reject other labels, other scientific roles or families, row and positional
 member carriers, marker prototypes, leaf viewports, split native paths,
-and ambiguous layers. A referenced label must itself be a top-level
-element of its layer. A targeted native path and its dependent layer
-must have the same target. Whole Plot placement on a
-Canvas binds internal references to the installed leaves. Readback, edits,
-measurement and picking use the same panel owner. Rebinding by replacement
-requires a live carrier in that placement.
+and ambiguous layers. A targeted native path and its dependent layer
+must have the same target.
+
+A referenced label can be a leaf inside nested visual Groups. Reject
+positioning on its branch, including ancestor transforms, `.at`, offsets,
+anchors, rotations, viewports and conflicting edits, and reject layer
+axes or splits. Siblings may position themselves independently. Never
+stamp a referenced label as a marker symbol. Text edits through a layer
+with one text declaration follow that leaf, including in a selected panel.
+For `repeat_groups`, layer shorthand also requires no competing row group
+or hue domain. Select the leaf directly when shorthand is ambiguous.
+
+Whole Plot placement on a Canvas binds internal references to the
+installed leaves. Readback, edits, measurement and picking use the same
+panel owner. Rebinding by replacement requires a live carrier in that
+placement.
 
 Whole-Plot overlay migrates native path, primary line and installed line
 dependencies, including labels ordered before their carriers. The overlay

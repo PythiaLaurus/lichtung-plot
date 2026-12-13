@@ -1110,8 +1110,8 @@ impl PlotDescription {
         // Only labels on the primary line follow its connection domain.
         // Preserve selections on labels bound to independent installations.
         for layer in payload.added_layers.iter().filter_map(|e| e.as_authored()) {
-            use crate::elements::ops::path_text;
-            for el in layer.elements.iter().filter(|el| path_text::repeated(el)) {
+            use crate::elements::ops::{authored_declarations, path_text};
+            for el in authored_declarations(&layer.elements).filter(|el| path_text::repeated(el)) {
                 if path_text::dependency(el)
                     .is_some_and(|r| r.layer_slot() == crate::elements::LayerSlot::Primary)
                 {
@@ -1150,17 +1150,6 @@ impl PlotDescription {
     fn collect_added_instance_ids(
         payload: &SharedPayload,
     ) -> std::collections::HashSet<crate::data::InstanceId> {
-        fn visit_el(
-            el: &crate::elements::Element,
-            out: &mut std::collections::HashSet<crate::data::InstanceId>,
-        ) {
-            out.insert(el.id.clone());
-            if let crate::elements::scene::ElementKind::Group { children } = &el.kind {
-                for c in children {
-                    visit_el(c, out);
-                }
-            }
-        }
         let mut out = std::collections::HashSet::new();
         for pl in &payload.point_layers {
             out.insert(pl.identity.clone());
@@ -1171,10 +1160,7 @@ impl PlotDescription {
         for entry in &payload.added_layers {
             match &entry.content {
                 AddedLayerContent::Authored(layer) => {
-                    out.insert(layer.id.clone());
-                    for el in &layer.elements {
-                        visit_el(el, &mut out);
-                    }
+                    crate::elements::ops::collect_layer_subtree_ids(layer, &mut out);
                 }
                 AddedLayerContent::Scientific(sci) => {
                     out.insert(sci.source.identity.clone());

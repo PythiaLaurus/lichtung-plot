@@ -275,15 +275,20 @@ pub(super) fn edited_group(
         return None;
     }
     let mut merged = LocalEditRecord::default();
-    let delegated = (layer.hue.is_none() && layer.group.is_none()).then_some(&layer.id);
-    for instance in delegated.into_iter().chain([&el.id]) {
+    for instance in [&layer.id, &el.id] {
         for occurrence in std::iter::once(None).chain(members.occurrence.as_ref().map(Some)) {
             if let Some(rec) = source.payload.element_overrides.get(&OverrideKey {
                 instance: instance.clone(),
                 occurrence: occurrence.cloned(),
                 selection: Some(ElementSelection::Group(key.clone())),
             }) {
-                merged.merge_from(rec);
+                // Only scan the declaration tree for an actual layer edit,
+                // not once per route when only a leaf has edits.
+                if instance == &el.id
+                    || path_text::label(layer).is_some_and(|label| label.id == el.id)
+                {
+                    merged.merge_from(rec);
+                }
             }
         }
     }

@@ -1,13 +1,14 @@
 //! Live path-label dependencies on terminal native paths and scientific lines.
 
 use super::{
-    element_at_path, resolve_ref, AuthoredLayer, Element, ElementKind, ElementRef, ElementRole,
-    Error, InstanceId, PanelPath, PlotDescription, PlotKind, ResolvedTarget, Result,
+    authored_declarations, element_at_path, resolve_ref, AuthoredLayer, Element, ElementKind,
+    ElementRef, ElementRole, Error, InstanceId, PanelPath, PlotDescription, PlotKind,
+    ResolvedTarget, Result,
 };
 use crate::data::GroupKey;
 use crate::elements::{
     path_text::conflicting_layout, ElementEditField, ElementSelection, ElementSnapshot,
-    LayerDeclaration, LayerSlot, PathTextCarrier,
+    LayerDeclaration, LayerSlot, PathTextCarrier, PathTextGuide,
 };
 use std::collections::HashSet;
 
@@ -15,14 +16,37 @@ pub(crate) fn repeated(el: &Element) -> bool {
     matches!(&el.kind, ElementKind::PathText { guide, .. } if guide.repeat_groups)
 }
 
+/// All operations that write a carrier reference must descend the same
+/// group boundaries, including when the root is a detached group snapshot.
+pub(crate) fn visit_labels_mut(
+    elements: &mut [Element],
+    visit: &mut impl FnMut(&mut PathTextGuide, &crate::Text) -> Result<()>,
+) -> Result<()> {
+    for el in elements {
+        match &mut el.kind {
+            ElementKind::Group { children } => visit_labels_mut(children, visit)?,
+            ElementKind::Markers { symbol, .. } if contains_dependency(symbol) => {
+                return Err(Error::Data(
+                    "referenced pathtext cannot be stamped as a marker prototype".into(),
+                ));
+            }
+            ElementKind::PathText { guide, text } => visit(guide, text)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// A layer is shorthand only for a unique text leaf. Never borrow a
 /// sibling's row-backed group domain for the label (or vice versa).
 pub(crate) fn label(layer: &AuthoredLayer) -> Option<&Element> {
-    let el = layer.elements.iter().find(|e| repeated(e))?;
-    (layer.hue.is_none()
-        && layer.group.is_none()
-        && super::count_authored_kind(&layer.elements, |kind| kind.declared_text().is_some()) == 1)
-        .then_some(el)
+    if layer.hue.is_some() || layer.group.is_some() {
+        return None;
+    }
+    let mut texts =
+        authored_declarations(&layer.elements).filter(|el| el.kind.declared_text().is_some());
+    let el = texts.next()?;
+    (repeated(el) && texts.next().is_none()).then_some(el)
 }
 
 fn repeat_error() -> Error {
@@ -122,7 +146,7 @@ pub(crate) fn line_source<'a>(
     }
 }
 
-fn contains_dependency(el: &Element) -> bool {
+pub(super) fn contains_dependency(el: &Element) -> bool {
     match &el.kind {
         ElementKind::Group { children } => children.iter().any(contains_dependency),
         ElementKind::Markers { symbol, .. } => contains_dependency(symbol),
@@ -131,14 +155,14 @@ fn contains_dependency(el: &Element) -> bool {
 }
 
 pub(crate) fn has_reference(layer: &AuthoredLayer) -> bool {
-    layer.elements.iter().any(|el| dependency(el).is_some())
+    layer.elements.iter().any(contains_dependency)
 }
 
 fn has_dependencies(desc: &PlotDescription) -> bool {
     desc.added_layers_spec()
         .iter()
         .filter_map(|entry| entry.as_authored())
-        .any(|layer| layer.elements.iter().any(contains_dependency))
+        .any(has_reference)
 }
 
 pub(crate) fn reject_relocation(desc: &PlotDescription) -> Result<()> {
@@ -236,26 +260,26 @@ impl<'a> NativePath<'a> {
 
 /// Groups are transparent to layer shorthand; marker symbols are prototypes,
 /// not single declarations. Other line-like candidates still make it ambiguous.
-fn unique_candidate<'a>(elements: &'a [Element], found: &mut Option<&'a Element>) -> Result<()> {
-    for el in elements {
-        match &el.kind {
-            ElementKind::Group { children } => unique_candidate(children, found)?,
+fn unique_candidate(elements: &[Element]) -> Result<&Element> {
+    let mut candidates = authored_declarations(elements).filter(|el| {
+        matches!(
+            el.kind,
             ElementKind::Path { .. }
-            | ElementKind::Line { .. }
-            | ElementKind::Segment { .. }
-            | ElementKind::Arc { .. }
-            | ElementKind::Curve { .. } => match found {
-                None => *found = Some(el),
-                Some(_) => {
-                    return Err(Error::Data(
-                        "ambiguous pathtext carrier layer; select a single path leaf".into(),
-                    ))
-                }
-            },
-            _ => {}
-        }
+                | ElementKind::Line { .. }
+                | ElementKind::Segment { .. }
+                | ElementKind::Arc { .. }
+                | ElementKind::Curve { .. }
+        )
+    });
+    let leaf = candidates
+        .next()
+        .ok_or_else(|| Error::Data("pathtext carrier layer has no native path".into()))?;
+    if candidates.next().is_some() {
+        return Err(Error::Data(
+            "ambiguous pathtext carrier layer; select a single path leaf".into(),
+        ));
     }
-    Ok(())
+    Ok(leaf)
 }
 
 /// Resolve through the same owner/placement/parent checks as read_element.
@@ -329,10 +353,7 @@ pub(crate) fn resolve<'a>(
     let native = if let Some(path) = path {
         NativePath::new(layer, path)?
     } else {
-        let mut found = None;
-        unique_candidate(&layer.elements, &mut found)?;
-        let leaf =
-            found.ok_or_else(|| Error::Data("pathtext carrier layer has no native path".into()))?;
+        let leaf = unique_candidate(&layer.elements)?;
         NativePath::by_id(layer, &leaf.id)?
     };
     Ok(Carrier::Native(native))
@@ -344,11 +365,9 @@ fn bind(
     desc: &PlotDescription,
     source: Scope<'_>,
     target: Scope<'_>,
-    el: &mut Element,
+    guide: &mut PathTextGuide,
+    text: &crate::Text,
 ) -> Result<()> {
-    let ElementKind::PathText { text, guide } = &mut el.kind else {
-        return Ok(());
-    };
     if guide.repeat_groups && !matches!(guide.carrier, PathTextCarrier::Element(_)) {
         return Err(repeat_error());
     }
@@ -421,9 +440,9 @@ pub(crate) fn install(desc: &mut PlotDescription, target: Scope<'_>) -> Result<(
         .iter_mut()
         .filter_map(|entry| entry.as_authored_mut())
     {
-        for el in &mut layer.elements {
-            bind(&original, source, target, el)?;
-        }
+        visit_labels_mut(&mut layer.elements, &mut |guide, text| {
+            bind(&original, source, target, guide, text)
+        })?;
     }
     Ok(())
 }
@@ -431,9 +450,9 @@ pub(crate) fn install(desc: &mut PlotDescription, target: Scope<'_>) -> Result<(
 pub(crate) fn bind_layer(desc: &PlotDescription, layer: &mut AuthoredLayer) -> Result<()> {
     let panel = PanelPath::root();
     let scope = Scope::plot(desc, &panel);
-    for el in &mut layer.elements {
-        bind(desc, scope, scope, el)?;
-    }
+    visit_labels_mut(&mut layer.elements, &mut |guide, text| {
+        bind(desc, scope, scope, guide, text)
+    })?;
     validate_placement(desc, layer)
 }
 
@@ -443,43 +462,63 @@ pub(super) fn bind_snapshot(
     snapshot: &mut ElementSnapshot,
 ) -> Result<()> {
     // A snapshot can only bind inside its current owner.
-    match snapshot {
-        ElementSnapshot::Element(el) => bind(desc, scope, scope, el),
+    let elements = match snapshot {
+        ElementSnapshot::Element(el) => std::slice::from_mut(el),
         ElementSnapshot::Layer(layer) => {
-            if let LayerDeclaration::Authored(layer) = &mut layer.declaration {
-                for el in &mut layer.elements {
-                    bind(desc, scope, scope, el)?;
-                }
-            }
-            Ok(())
+            let LayerDeclaration::Authored(layer) = &mut layer.declaration else {
+                return Ok(());
+            };
+            &mut layer.elements
         }
-    }
+    };
+    visit_labels_mut(elements, &mut |guide, text| {
+        bind(desc, scope, scope, guide, text)
+    })
 }
 
-pub(super) fn restrict_fields(fields: &mut Vec<ElementEditField>) {
-    fields.retain(|f| {
-        !matches!(
-            f,
-            ElementEditField::Transform
-                | ElementEditField::PlacementOffset
-                | ElementEditField::PlacementAnchor
-        )
-    });
+pub(super) fn placement_field(field: ElementEditField) -> bool {
+    matches!(
+        field,
+        ElementEditField::Transform
+            | ElementEditField::PlacementOffset
+            | ElementEditField::PlacementAnchor
+    )
 }
 
-pub(super) fn validate_placement(desc: &PlotDescription, layer: &AuthoredLayer) -> Result<()> {
-    for el in &layer.elements {
-        if repeated(el) && dependency(el).is_none() {
-            return Err(repeat_error());
+pub(super) fn placement_error() -> Error {
+    Error::Data("referenced pathtext takes its placement, transform and axes from the carrier; remove conflicting positioning on the label, ancestor group or layer".into())
+}
+
+fn has_position_edit(desc: &PlotDescription, id: &InstanceId) -> bool {
+    desc.payload.element_overrides.iter().any(|(key, rec)| {
+        &key.instance == id
+            && (rec.transform.is_some()
+                || rec.placement_offset.is_some()
+                || rec.placement_anchor.is_some()
+                || rec.rotation.is_some()
+                || rec.text_anchor.is_some()
+                || rec.text_offset.is_some()
+                || rec.text_layout.as_ref().is_some_and(conflicting_layout)
+                || rec
+                    .text
+                    .as_ref()
+                    .and_then(crate::Text::get_layout)
+                    .is_some_and(conflicting_layout))
+    })
+}
+
+/// Check positioning only along branches containing a live guide. Siblings
+/// may use their own coordinate systems and placements.
+fn validate_branch(desc: &PlotDescription, layer: &AuthoredLayer, el: &Element) -> Result<bool> {
+    if let ElementKind::Group { children } = &el.kind {
+        let mut live = false;
+        for child in children {
+            live |= validate_branch(desc, layer, child)?;
         }
-        let Some(reference) = dependency(el) else {
-            if contains_dependency(el) {
-                return Err(Error::Data(
-                    "referenced pathtext cannot be nested in a group or marker".into(),
-                ));
-            }
-            continue;
-        };
+        if !live {
+            return Ok(false);
+        }
+    } else if let Some(reference) = dependency(el) {
         if let LayerSlot::Added(slot) = reference.layer_slot() {
             if let Some(target) = desc
                 .added_layers_spec()
@@ -496,40 +535,47 @@ pub(super) fn validate_placement(desc: &PlotDescription, layer: &AuthoredLayer) 
                 }
             }
         }
-        let text = el.kind.declared_text().expect("pathtext");
-        if layer.transform.is_some()
+        if el
+            .kind
+            .declared_text()
+            .expect("pathtext")
+            .get_layout()
+            .is_some_and(conflicting_layout)
+        {
+            return Err(placement_error());
+        }
+    } else if repeated(el) {
+        return Err(repeat_error());
+    } else {
+        return Ok(false);
+    }
+    if el.transform.is_some()
+        || el.offset.is_some()
+        || el.at.is_some()
+        || el.anchor.is_some()
+        || el.rotation.is_some()
+        || el.viewport.is_some()
+        || has_position_edit(desc, &el.id)
+    {
+        return Err(placement_error());
+    }
+    Ok(true)
+}
+
+pub(super) fn validate_placement(desc: &PlotDescription, layer: &AuthoredLayer) -> Result<()> {
+    let mut live = false;
+    for el in &layer.elements {
+        live |= validate_branch(desc, layer, el)?;
+    }
+    if live
+        && (layer.transform.is_some()
             || layer.x_axis.is_some()
             || layer.y_axis.is_some()
             || layer.split.is_some()
             || layer.split_col.is_some()
-            || el.transform.is_some()
-            || el.offset.is_some()
-            || el.at.is_some()
-            || el.anchor.is_some()
-            || el.rotation.is_some()
-            || el.viewport.is_some()
-            || text.get_layout().is_some_and(conflicting_layout)
-            || desc.payload.element_overrides.iter().any(|(key, rec)| {
-                (key.instance == layer.id || key.instance == el.id)
-                    && (rec.transform.is_some()
-                        || rec.placement_offset.is_some()
-                        || rec.placement_anchor.is_some()
-                        || rec.rotation.is_some()
-                        || rec.text_anchor.is_some()
-                        || rec.text_offset.is_some()
-                        || rec.text_layout.as_ref().is_some_and(conflicting_layout)
-                        || rec
-                            .text
-                            .as_ref()
-                            .and_then(crate::Text::get_layout)
-                            .is_some_and(conflicting_layout))
-            })
-        {
-            return Err(Error::Data(
-                "referenced pathtext takes its placement, transform and axes from the carrier"
-                    .into(),
-            ));
-        }
+            || has_position_edit(desc, &layer.id))
+    {
+        return Err(placement_error());
     }
     Ok(())
 }
@@ -547,7 +593,7 @@ pub(super) fn validate_change(
         .iter()
         .filter_map(|entry| entry.as_authored())
     {
-        for el in &layer.elements {
+        for el in authored_declarations(&layer.elements) {
             let Some(reference) = dependency(el) else {
                 continue;
             };

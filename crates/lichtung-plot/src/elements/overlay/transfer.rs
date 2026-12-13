@@ -5,7 +5,7 @@ use crate::coordinates::{AxisRef, SecondaryAxis, SecondaryAxisKind, Transform2D}
 use crate::data::InstanceId;
 use crate::elements::{
     model::{LocalEditRecord, OverrideKey},
-    ops::path_text,
+    ops::{authored_declarations, path_text},
     ElementKind, ElementRef, ElementSelection, PathTextCarrier,
 };
 use crate::{Error, Result};
@@ -43,7 +43,9 @@ impl OverlayBatch {
         for (content, _) in &mut items {
             if let AddedLayerContent::Authored(layer) = content {
                 path_text::bind_layer(source, layer)?;
-                for reference in layer.elements.iter().filter_map(path_text::dependency) {
+                for reference in
+                    authored_declarations(&layer.elements).filter_map(path_text::dependency)
+                {
                     // A nested path's direct parent is a Group. Only its
                     // owning layer receives a slot in the destination.
                     let owner = match reference.layer_slot() {
@@ -191,18 +193,16 @@ impl Transfer {
                 continue;
             };
             let mut layer = layer.clone();
-            for el in &mut layer.elements {
-                let ElementKind::PathText { guide, text } = &mut el.kind else {
-                    continue;
-                };
+            path_text::visit_labels_mut(&mut layer.elements, &mut |guide, text| {
                 if let PathTextCarrier::Element(r) = &mut guide.carrier {
                     *r = self.relocate(host, r).map_err(|e| {
                         e.with_prefix(&format!("overlay pathtext {:?}", text.as_str()))
                     })?;
                 }
-            }
+                Ok(())
+            })?;
             path_text::bind_layer(host, &mut layer)?;
-            for el in &layer.elements {
+            for el in authored_declarations(&layer.elements) {
                 if let Some((slot, sci)) = path_text::installed(host, el) {
                     validate_filtered_route(host, slot, sci, el)?;
                 }

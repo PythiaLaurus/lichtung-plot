@@ -188,8 +188,11 @@ primary scientific layer while enabling direct authored layers and editing.
   retired by a structural edit, including descendants. Removing the label
   and carrier together is legal; replacing the carrier with identical
   content while the dependency survives is not. Reordering siblings and
-  editing properties preserve identity. A native path inside groups keeps
-  its immediate parent as well as its owning layer. Resolve the ancestor
+  editing properties preserve identity. Walk real Group children for both
+  endpoints, including in detached subtree snapshots, Canvas installations,
+  whole-Plot transfers and early scientific preparation. A marker prototype
+  is not a declaration with one placement. Each nested label or native path
+  keeps its immediate parent as well as its owning layer. Resolve the ancestor
   chain anew from the live declaration, never from a saved child index.
   On whole-Plot overlay remap the group and leaf births but obtain the
   installation slot from the owning layer. For an installed scientific line,
@@ -204,7 +207,9 @@ primary scientific layer while enabling direct authored layers and editing.
   host's connection fields cannot prune its label edits. The label's own
   group references and local edits depend on the carrier's fields and the
   label leaf's birth, even through shorthand on a surviving layer.
-  Replacing the leaf retires those selections.
+  Replacing the leaf retires those selections. Adding a second text leaf
+  invalidates layer shorthand and clears delegated group edits without
+  retiring the original leaf's own selections or edits.
 - Each whole Plot installed on a Canvas has a fresh placement identity.
   Resolve internal path references in the original tree, then bind the
   same leaves under the Canvas root, placement and canonical anchor before

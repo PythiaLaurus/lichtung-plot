@@ -1,6 +1,7 @@
 //! A live guide depends on a declaration, never on painted or cached ink.
 
 mod group;
+mod nested;
 
 use lichtung_plot::{
     coordinates::{AxisRef, AxisScale, AxisSide, SecondaryAxis, Transform2D},
@@ -156,7 +157,7 @@ fn attachment_checks_owner_kind_ambiguity_and_duplicate_positioning() -> Result<
         .is_err());
     assert!(p
         .clone()
-        .add(Element::group([Element::pathtext(r, "group").into()]))
+        .add(Element::group([Element::pathtext(r, "group").into()]).offset(1., 2.)?)
         .is_err());
     let p = p.add_named(Element::pathtext(r.clone(), "one"), "label")?;
     let label = p.element_ref("label")?;
@@ -186,7 +187,10 @@ fn attachment_checks_owner_kind_ambiguity_and_duplicate_positioning() -> Result<
     let nested = p.element_ref(ElementQuery::children(&group))?;
     assert!(p
         .clone()
-        .replace_element(&nested, Element::pathtext(r, "nested"))
+        .replace_element(
+            &nested,
+            Element::pathtext(r, "nested").transform(Transform2D::data())
+        )
         .is_err());
     assert!(p.clone().pathtext(group, "not a leaf").is_err());
     p.pathtext(nested, "nested")?;

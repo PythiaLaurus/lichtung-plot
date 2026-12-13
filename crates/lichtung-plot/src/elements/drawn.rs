@@ -579,77 +579,6 @@ impl DrawnEntry {
             .is_some_and(|list| list.iter().any(|member| member.matches(sel)))
     }
 
-    /// Wrap this entry's captured operations inside an outer compositing group scope without
-    /// duplicating shared `Arc<[DrawOp]>` buffers.
-    pub(crate) fn prepend_group_scope(
-        &mut self,
-        opacity: f64,
-        blend: crate::style::BlendMode,
-        isolation: crate::style::Isolation,
-    ) {
-        match &mut self.payload {
-            DrawnPayload::Owned { ops, .. } => {
-                let mut wrapped = Vec::with_capacity(ops.len() + 2);
-                wrapped.push(DrawOp::BeginGroup {
-                    opacity,
-                    blend,
-                    isolation,
-                });
-                wrapped.extend(ops.iter().cloned());
-                wrapped.push(DrawOp::EndGroup);
-                *ops = wrapped;
-            }
-            DrawnPayload::Indexed(arc) => {
-                let mut new_scopes = Vec::with_capacity(arc.scopes.len() + 1);
-                new_scopes.push(super::drawn_store::ScopeNode {
-                    parent: None,
-                    kind: super::drawn_store::ScopeKind::Group {
-                        opacity,
-                        blend,
-                        isolation,
-                    },
-                });
-                for node in arc.scopes.iter() {
-                    new_scopes.push(super::drawn_store::ScopeNode {
-                        parent: Some(node.parent.map_or(0, |p| p + 1)),
-                        kind: node.kind.clone(),
-                    });
-                }
-                let new_ancestor = Some(arc.ancestor_scope.map_or(0, |id| id + 1));
-                let new_op_scopes: Arc<[Option<u32>]> = if arc.op_scopes.is_empty() {
-                    Arc::clone(&arc.op_scopes)
-                } else {
-                    arc.op_scopes
-                        .iter()
-                        .map(|s| Some(s.map_or(0, |id| id + 1)))
-                        .collect::<Vec<_>>()
-                        .into()
-                };
-                let new_batches: Box<[_]> = arc
-                    .scatter_batches
-                    .iter()
-                    .map(|b| {
-                        let mut nb = b.clone();
-                        nb.scope = Some(b.scope.map_or(0, |id| id + 1));
-                        nb
-                    })
-                    .collect();
-                *arc = Arc::new(super::drawn_store::IndexedDrawnOps::new(
-                    new_scopes.into(),
-                    new_ancestor,
-                    Arc::clone(&arc.ops),
-                    new_op_scopes,
-                    arc.op_ranges.clone(),
-                    new_batches,
-                    arc.member_spans.clone(),
-                    Arc::clone(&arc.group_palette),
-                    Arc::clone(&arc.member_palette),
-                    arc.root_height,
-                ));
-            }
-        }
-    }
-
     fn matches_member(&self, sel: &ElementSelection) -> bool {
         if self.reference.selection() == Some(sel) {
             return true;
@@ -932,6 +861,17 @@ impl DrawnRegistry {
         sel: &ElementSelection,
         target_panel: Option<&PanelPath>,
     ) -> Option<Result<DrawnElement>> {
+        // Another text sibling can invalidate layer shorthand while the
+        // formerly delegated leaf and its own group keys remain live.
+        if layer_ref.is_repeated_label()
+            && !self.entries.iter().any(|entry| {
+                entry.reference.same_declaration(layer_ref)
+                    && layer_ref.matches_group_domain(&entry.reference)
+                    && target_panel.is_none_or(|panel| panel == &entry.panel)
+            })
+        {
+            return None;
+        }
         let mut by_panel: Vec<(&PanelPath, Vec<&DrawnEntry>)> = Vec::new();
         for entry in &self.entries {
             if !entry.child_of_layer(layer_ref) || !layer_ref.matches_group_domain(&entry.reference)
@@ -1107,11 +1047,9 @@ impl DrawnRegistry {
                             .iter()
                             .filter(|e| {
                                 e.panel == root_entry.panel
-                                    && e.reference.root_id() == root_entry.reference.root_id()
-                                    && e.reference.placement_id()
-                                        == root_entry.reference.placement_id()
-                                    && e.reference.layer_slot() == root_entry.reference.layer_slot()
-                                    && e.reference.role() != ElementRole::Layer
+                                    && e.child_of_layer(&root_entry.reference)
+                                    && (!(e.reference.is_repeated_label() || root_entry.reference.is_repeated_label())
+                                        || e.reference.line_group_domain() == root_entry.reference.line_group_domain())
                                     && e.matches_member(sel)
                             })
                             .collect();

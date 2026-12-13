@@ -17,7 +17,7 @@ use crate::builder::PlotDescription;
 use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
 use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
 use crate::data::{AxisValues, RawKey};
-use crate::elements::ops::path_text as label_ops;
+use crate::elements::ops::{authored_declarations, path_text as label_ops};
 use crate::elements::path::{AngleUnit, ArcEnd, ArcSegment, Path2D};
 use crate::elements::scene::{
     resolve_asset_dimensions, AuthoredLayer, CustomElementContext, CustomElementScope, Element,
@@ -328,7 +328,7 @@ impl AuthoredElementsSnapshot {
             }
             // A guide may precede its carrier. Measure only referenced installations
             // early and reuse the same plan at their normal drawing positions.
-            for el in &layer.elements {
+            for el in authored_declarations(&layer.elements) {
                 if let Some((slot, sci)) = label_ops::installed(source, el) {
                     lines.ensure(slot, || measure(slot, sci))?;
                 }
@@ -2184,8 +2184,8 @@ fn emit_authored_layer_captured(
     // viewport clip. Extracted declarations and individual rows need both.
     let layer_start = ops.len();
     let clipped = push_clip(&layer.clip, &base_tf, frame, panel_clip, ops);
-    let ancestor_clip_ops = ops.clone();
-    let ancestor_clip_rects: Vec<crate::layout::Rect> = ancestor_clip_ops
+    let ancestor_scopes = ops.clone();
+    let ancestor_clip_rects: Vec<crate::layout::Rect> = ancestor_scopes
         .iter()
         .filter_map(|op| crate::elements::drawn::clip_op_rect(op, root_h))
         .collect();
@@ -2202,7 +2202,7 @@ fn emit_authored_layer_captured(
             layer_scales,
             row_mask.as_deref(),
             &base_tf,
-            &ancestor_clip_ops,
+            &ancestor_scopes,
             &ancestor_clip_rects,
             frame,
             panel_clip,
@@ -2311,7 +2311,7 @@ fn emit_element_captured(
     layer_scales: &AuthoredLayerScaleContext<'_>,
     row_mask: Option<&[bool]>,
     inherited_tf: &Transform2D,
-    ancestor_clip_ops: &[DrawOp],
+    ancestor_scopes: &[DrawOp],
     ancestor_clip_rects: &[crate::layout::Rect],
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
@@ -2352,15 +2352,16 @@ fn emit_element_captured(
         }
         let eff_tf = effective_element_transform(el, inherited_tf, in_local_symbol)?;
         let child_frame = group_child_frame(el, &frame_with_secondary_temporal(frame, &eff_tf));
-        let mut next_clip_ops = ancestor_clip_ops.to_vec();
+        let mut next_scopes = ancestor_scopes.to_vec();
         let mut next_clip_rects = ancestor_clip_rects.to_vec();
-        let clip_start = ops.len();
         let local_clipped = match &el.clip {
             Some(c) => push_clip(c, &eff_tf, &child_frame, panel_clip, ops),
             None => 0,
         };
-        for op in &ops[clip_start..] {
-            next_clip_ops.push(op.clone());
+        // Capture group and clip scopes in paint order, even when a
+        // coupled sibling precludes extracting the child on its own.
+        for op in &ops[group_start..] {
+            next_scopes.push(op.clone());
             if let Some(r) = crate::elements::drawn::clip_op_rect(op, root_h) {
                 next_clip_rects.push(r);
             }
@@ -2385,7 +2386,7 @@ fn emit_element_captured(
                 layer_scales,
                 row_mask,
                 &eff_tf,
-                &next_clip_ops,
+                &next_scopes,
                 &next_clip_rects,
                 &child_frame,
                 panel_clip,
@@ -2395,8 +2396,10 @@ fn emit_element_captured(
                 scope,
                 facet_cell,
                 operation,
-                if invisible_opacity { None } else { pick_ref },
-                capturing_picks,
+                // Transparent groups suppress picking, not the declaration
+                // and text metadata needed by the frozen output.
+                pick_ref,
+                capturing_picks && !invisible_opacity,
                 custom_ordinal,
                 in_local_symbol || el.at.is_some(),
                 &mut child_drawn,
@@ -2433,7 +2436,12 @@ fn emit_element_captured(
             let group_name: Option<std::sync::Arc<str>> =
                 el.name.as_deref().map(std::sync::Arc::from);
             let is_isolated_group = opacity < 1.0 || isolation == Isolation::Isolate;
-            if is_isolated_group && child_spans.len() >= 2 {
+            if is_isolated_group
+                && child_spans.len() >= 2
+                && !next_scopes
+                    .iter()
+                    .any(|op| matches!(op, DrawOp::BeginGroup {opacity, ..} if *opacity <= 0.))
+            {
                 for i in 0..child_spans.len() {
                     let mut jointly_coupled = false;
                     for j in 0..child_spans.len() {
@@ -2456,20 +2464,12 @@ fn emit_element_captured(
                                     Some((group_ref.clone(), group_name.clone()));
                             }
                         }
-                    } else if opacity < 1.0 {
-                        for entry in &mut child_drawn[child_spans[i].0.clone()] {
-                            entry.prepend_group_scope(opacity, BlendMode::Normal, Isolation::Auto);
-                        }
                     }
-                }
-            } else if opacity < 1.0 {
-                for entry in &mut child_drawn {
-                    entry.prepend_group_scope(opacity, BlendMode::Normal, Isolation::Auto);
                 }
             }
             let clean_group_ops = strip_pick_ops(&ops[group_start..], capturing_picks);
             let group_ops =
-                crate::elements::drawn::wrap_with_scopes(ancestor_clip_ops, &clean_group_ops);
+                crate::elements::drawn::wrap_with_scopes(ancestor_scopes, &clean_group_ops);
             let group_ink =
                 crate::elements::drawn::compute_clipped_ink_bounds(&group_ops, &[], root_h);
             drawn_entries.push(crate::elements::drawn::DrawnEntry::owned(
@@ -2531,11 +2531,11 @@ fn emit_element_captured(
         let el_name: Option<std::sync::Arc<str>> = el.name.as_deref().map(std::sync::Arc::from);
         let (inner_start, inner_end) = inner_bounds.unwrap_or((start, end));
         let mut wrapper_ops = Vec::with_capacity(
-            ancestor_clip_ops
+            ancestor_scopes
                 .len()
                 .saturating_add(inner_start.saturating_sub(start)),
         );
-        wrapper_ops.extend(ancestor_clip_ops.iter().cloned());
+        wrapper_ops.extend(ancestor_scopes.iter().cloned());
         if inner_start > start && inner_start <= end {
             wrapper_ops.extend(ops[start..inner_start].iter().cloned());
         }
@@ -2564,7 +2564,7 @@ fn emit_element_captured(
 
         if invisible_opacity && el.kind.declared_text().is_none() {
             let el_ops =
-                crate::elements::drawn::wrap_with_scopes(ancestor_clip_ops, &ops[start..end]);
+                crate::elements::drawn::wrap_with_scopes(ancestor_scopes, &ops[start..end]);
             drawn_entries.push(crate::elements::drawn::DrawnEntry::owned(
                 decl_ref.clone(),
                 el_name,

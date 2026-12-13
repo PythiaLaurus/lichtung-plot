@@ -184,6 +184,14 @@ coincident point and original painting order.
 
 ## Exact Elements And Annotations
 
+A [referenced path label](05_LAYOUT_SYSTEM.md#rigid-path-labels) owns its
+text appearance independently of the carrier. Its own layer and Group
+ancestors supply visibility, clipping, opacity, blend and isolation in
+paint order. Hidden branches retain hidden text metrics. Zero group opacity
+or full clipping preserves the placement but leaves no visible ink or pick.
+An overlapping sibling can require extraction of the jointly composited
+group; the individual label still owns its metrics.
+
 `GuideStyle` owns complete Color, finite positive CSS stroke width and closed
 LinePattern. Its consuming edits are `color(value)`, `width(value)` and
 `pattern(value)`, with paired `get_color()`, `get_width()` and `get_pattern()`

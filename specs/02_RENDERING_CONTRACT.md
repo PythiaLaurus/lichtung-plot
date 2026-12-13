@@ -191,6 +191,11 @@ as for drawing the path. Keep its source commands and project the selected
 continuous parts in that frame. Group opacity, visibility and visual clips
 affect carrier ink, not the default centreline or the label's paint scope.
 
+On the label side, descend through ordinary visual groups in sibling order.
+Prepare a referenced scientific installation once even if a nested label
+precedes it. Use the carrier's panel geometry once; the label's ancestors
+contribute visual scopes, never a second coordinate placement.
+
 Split straight source segments against the union of open break strips
 before projection. Order crossings by their exact parameters for the
 binary64 inputs. At a shared crossing use every triggering axis's
@@ -699,8 +704,11 @@ visibility and fixed text edits (content, style and compatible layout);
 the declaration owns clipping, compositing and path instructions. Repetition
 introduces no observations, positional slots or scientific member kinds.
 
-A layer is shorthand only for one text declaration; even a hidden sibling
-counts. Never infer identity
+A layer is shorthand only for one text declaration across its whole Group
+tree; even a hidden sibling counts. Only the repeated leaf and an eligible
+layer shorthand own the label's connection keys. Neither a containing Group
+nor an ordinary sibling acquires them. Recheck shorthand on the frozen layer
+before extracting a member of a surviving child. Never infer identity
 from draw order, name, spelling, position or an extracted fragment.
 Foreign, removed or reattached declarations and non-text targets fail.
 Only the native base of a composition supplies declaration identities.
