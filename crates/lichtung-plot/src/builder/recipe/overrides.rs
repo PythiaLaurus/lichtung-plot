@@ -5736,7 +5736,9 @@ fn decode_local_record(
                 fields.push(F::PointLayerColor);
             }
             "point_layer_radius" => {
-                rec.point_layer_radius = Some(u32::decode(v, None)?);
+                let radius =
+                    u32::decode(v, None).map_err(|e| e.with_prefix("point_layer_radius"))?;
+                rec.apply(&ElementEdit::point_layer_radius(radius)?);
                 fields.push(F::PointLayerRadius);
             }
             "point_layer_alpha" => {
@@ -5752,19 +5754,11 @@ fn decode_local_record(
                 fields.push(F::SignificanceMarkStyle);
             }
             "bar_width" => {
-                let bw = num(v, "bar_width")?;
-                if !(0.0..=1.0).contains(&bw) || bw == 0.0 {
-                    return Err(invalid("bar_width must be in (0, 1]"));
-                }
-                rec.bar_width = Some(bw);
+                rec.apply(&ElementEdit::bar_width(num(v, "bar_width")?)?);
                 fields.push(F::BarWidth);
             }
             "body_width" => {
-                let bw = num(v, "body_width")?;
-                if !(0.0..=1.0).contains(&bw) || bw == 0.0 {
-                    return Err(invalid("body_width must be in (0, 1]"));
-                }
-                rec.body_width = Some(bw);
+                rec.apply(&ElementEdit::body_width(num(v, "body_width")?)?);
                 fields.push(F::BodyWidth);
             }
             "arrow" => {
@@ -5772,11 +5766,7 @@ fn decode_local_record(
                 fields.push(F::Arrow);
             }
             "bracket_depth_px" => {
-                let bd = num(v, "bracket_depth_px")?;
-                if bd < 0.0 {
-                    return Err(invalid("bracket_depth_px must be >= 0"));
-                }
-                rec.bracket_depth_px = Some(bd);
+                rec.apply(&ElementEdit::bracket_depth_px(num(v, "bracket_depth_px")?)?);
                 fields.push(F::BracketDepthPx);
             }
             "bracket_offset_px" => {
@@ -8025,4 +8015,193 @@ pub(crate) fn read_plot_v04(
         apply_element_overrides(desc, overrides)?;
         Ok(())
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_local_record;
+    use crate::{
+        elements::{ElementEdit, ElementEditField, ElementQuery, ElementRole, LayerSlot},
+        recipe::{BindingValueType, Bindings, PlotRecipeScope, Recipe, RecipeFigure},
+        spec::BarInput,
+        CategoryValues, NumericValues, Plot, Result,
+    };
+
+    fn parse_properties(body: &str) -> toml_edit::Item {
+        let doc: toml_edit::DocumentMut = format!("properties = {{ {body} }}")
+            .parse()
+            .expect("valid TOML properties table");
+        doc["properties"].clone()
+    }
+
+    fn bind_cat_num<'a>(
+        recipe: &'a Recipe,
+        categories: &CategoryValues,
+        values: &NumericValues,
+    ) -> Result<Bindings<'a>> {
+        let mut bindings = Bindings::new();
+        for info in recipe.bindings() {
+            bindings = match info.requirements()[0].value_type() {
+                BindingValueType::Category => bindings.bind(info.name(), categories.clone())?,
+                BindingValueType::Numeric => bindings.bind(info.name(), values.clone())?,
+                other => panic!("unexpected binding type {other:?}"),
+            };
+        }
+        Ok(bindings)
+    }
+
+    #[test]
+    fn decode_local_record_matches_element_edit_admission() -> Result<()> {
+        let valid = parse_properties(
+            "bar_width = 1.125, body_width = 1.25, bracket_depth_px = 8.0, point_layer_radius = 4",
+        );
+        for style_only in [false, true] {
+            let (rec, fields, _) = decode_local_record(&valid, style_only)?;
+            assert_eq!(rec.bar_width, Some(1.125));
+            assert_eq!(rec.body_width, Some(1.25));
+            assert_eq!(rec.bracket_depth_px, Some(8.0));
+            assert_eq!(rec.point_layer_radius, Some(4));
+            assert_eq!(
+                fields,
+                vec![
+                    ElementEditField::BarWidth,
+                    ElementEditField::BodyWidth,
+                    ElementEditField::BracketDepthPx,
+                    ElementEditField::PointLayerRadius,
+                ]
+            );
+        }
+
+        for (field, bad) in [
+            ("bar_width", "0.0"),
+            ("bar_width", "-0.5"),
+            ("bar_width", "nan"),
+            ("bar_width", "inf"),
+            ("body_width", "0.0"),
+            ("body_width", "-0.5"),
+            ("body_width", "nan"),
+            ("body_width", "inf"),
+            ("bracket_depth_px", "0.0"),
+            ("bracket_depth_px", "-2.0"),
+            ("bracket_depth_px", "nan"),
+            ("bracket_depth_px", "inf"),
+            ("point_layer_radius", "0"),
+            ("point_layer_radius", "-1"),
+            ("point_layer_radius", "1.5"),
+        ] {
+            let item = parse_properties(&format!("{field} = {bad}"));
+            let err = decode_local_record(&item, false)
+                .err()
+                .unwrap_or_else(|| panic!("{field} = {bad} must be rejected"))
+                .to_string();
+            assert!(
+                err.contains(field),
+                "expected field diagnostic for {field} = {bad}, got: {err}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bar_and_body_width_above_one_round_trip_full_and_style_recipes() -> Result<()> {
+        let categories = CategoryValues::new("group", ["A", "B"])?;
+        let values = NumericValues::new("value", [3.0, 5.0]);
+        let bar = Plot::bar(categories.clone(), BarInput::estimates(values.clone()));
+        let bar_primary = bar.element_ref(LayerSlot::Primary)?;
+        let bar_role = bar
+            .elements(
+                ElementQuery::default()
+                    .parent(bar_primary)
+                    .role(ElementRole::Bar),
+            )?
+            .into_iter()
+            .next()
+            .expect("primary bar role");
+        let wide_bar = bar
+            .clone()
+            .edit_elements([bar_role.clone()], [ElementEdit::bar_width(1.125)?])?;
+
+        let bar_full = wide_bar.get_recipe()?;
+        let bar_bindings = bind_cat_num(&bar_full, &categories, &values)?;
+        let RecipeFigure::Bar(rebuilt_bar) = bar_full.build_with(&bar_bindings)? else {
+            panic!("expected rebuilt Bar plot");
+        };
+        let rebuilt_bar_role = rebuilt_bar
+            .elements(
+                ElementQuery::default()
+                    .parent(rebuilt_bar.element_ref(LayerSlot::Primary)?)
+                    .role(ElementRole::Bar),
+            )?
+            .into_iter()
+            .next()
+            .expect("rebuilt bar role");
+        assert_eq!(
+            rebuilt_bar
+                .element_properties(&rebuilt_bar_role)?
+                .bar_width()?,
+            Some(1.125)
+        );
+
+        for style in [
+            wide_bar.get_recipe_with_scope(PlotRecipeScope::Style)?,
+            bar_full.style()?,
+        ] {
+            let styled = bar.clone().apply_style(&style)?;
+            assert_eq!(
+                styled.element_properties(&bar_role)?.bar_width()?,
+                Some(1.125)
+            );
+        }
+
+        let box_categories = CategoryValues::new("arm", ["A", "A", "A", "B", "B", "B"])?;
+        let box_values = NumericValues::new("score", [1.0, 2.0, 4.0, 2.0, 3.0, 6.0]);
+        let boxplot = Plot::boxplot(box_categories.clone(), box_values.clone());
+        let box_primary = boxplot.element_ref(LayerSlot::Primary)?;
+        let box_role = boxplot
+            .elements(
+                ElementQuery::default()
+                    .parent(box_primary)
+                    .role(ElementRole::BoxBody),
+            )?
+            .into_iter()
+            .next()
+            .expect("primary box body role");
+        let wide_box = boxplot
+            .clone()
+            .edit_elements([box_role.clone()], [ElementEdit::body_width(1.25)?])?;
+
+        let box_full = wide_box.get_recipe()?;
+        let box_bindings = bind_cat_num(&box_full, &box_categories, &box_values)?;
+        let RecipeFigure::Boxplot(rebuilt_box) = box_full.build_with(&box_bindings)? else {
+            panic!("expected rebuilt Boxplot");
+        };
+        let rebuilt_box_role = rebuilt_box
+            .elements(
+                ElementQuery::default()
+                    .parent(rebuilt_box.element_ref(LayerSlot::Primary)?)
+                    .role(ElementRole::BoxBody),
+            )?
+            .into_iter()
+            .next()
+            .expect("rebuilt box body role");
+        assert_eq!(
+            rebuilt_box
+                .element_properties(&rebuilt_box_role)?
+                .body_width()?,
+            Some(1.25)
+        );
+
+        for style in [
+            wide_box.get_recipe_with_scope(PlotRecipeScope::Style)?,
+            box_full.style()?,
+        ] {
+            let styled = boxplot.clone().apply_style(&style)?;
+            assert_eq!(
+                styled.element_properties(&box_role)?.body_width()?,
+                Some(1.25)
+            );
+        }
+
+        Ok(())
+    }
 }
