@@ -442,6 +442,57 @@ impl Path2D {
         Some(path)
     }
 
+    pub(crate) fn from_bez_checked(bez: &BezPath, fill_rule: FillRule) -> Result<Self> {
+        let mut commands = Vec::new();
+        crate::data::source::reserve_source(&mut commands, bez.elements().len())?;
+        let norm = |p: Point| -> Result<(f64, f64)> {
+            if !p.x.is_finite() || !p.y.is_finite() {
+                return Err(Error::Render(
+                    format!(
+                        "text outline coordinate must be finite; got ({}, {})",
+                        p.x, p.y
+                    )
+                    .into(),
+                ));
+            }
+            let x = if p.x == 0.0 { 0.0 } else { p.x };
+            let y = if p.y == 0.0 { 0.0 } else { p.y };
+            Ok((x, y))
+        };
+        for (idx, el) in bez.elements().iter().enumerate() {
+            if idx.is_multiple_of(256) {
+                crate::operation::checkpoint()?;
+            }
+            match *el {
+                PathEl::MoveTo(p) => {
+                    let (x, y) = norm(p)?;
+                    commands.push(PathCommand::MoveTo(x, y));
+                }
+                PathEl::LineTo(p) => {
+                    let (x, y) = norm(p)?;
+                    commands.push(PathCommand::LineTo(x, y));
+                }
+                PathEl::QuadTo(c, p) => {
+                    let (cx, cy) = norm(c)?;
+                    let (x, y) = norm(p)?;
+                    commands.push(PathCommand::QuadTo(cx, cy, x, y));
+                }
+                PathEl::CurveTo(c1, c2, p) => {
+                    let (c1x, c1y) = norm(c1)?;
+                    let (c2x, c2y) = norm(c2)?;
+                    let (x, y) = norm(p)?;
+                    commands.push(PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y));
+                }
+                PathEl::ClosePath => commands.push(PathCommand::Close),
+            }
+        }
+        Ok(Self {
+            commands,
+            fill_rule,
+            reference_area: None,
+        })
+    }
+
     pub(crate) fn extend_bez(&mut self, bez: &BezPath) {
         let commands = &mut self.commands;
         commands.reserve(bez.elements().len());

@@ -212,11 +212,31 @@ impl TextLinePlan {
         &self,
         paint: Color,
         path: Option<&path::PathPlan>,
+        visit: impl FnMut(usize, TextInkBounds) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        self.visit_bounds(Some(paint), path, visit)
+    }
+
+    /// Visit all non-empty glyph, graphic and rule bounds regardless of paint alpha.
+    pub(crate) fn visit_geometry_bounds(
+        &self,
+        path: Option<&path::PathPlan>,
+        visit: impl FnMut(usize, TextInkBounds) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        self.visit_bounds(None, path, visit)
+    }
+
+    fn visit_bounds(
+        &self,
+        paint: Option<Color>,
+        path: Option<&path::PathPlan>,
         mut visit: impl FnMut(usize, TextInkBounds) -> crate::Result<()>,
     ) -> crate::Result<()> {
         let mut run_ink = |run: &ShapedTextRun, unit: usize, pieces: Option<&[path::Piece]>| {
-            if run.style.as_ref().map_or(paint, |s| s.paint).get_alpha() <= 0. {
-                return Ok(());
+            if let Some(paint) = paint {
+                if run.style.as_ref().map_or(paint, |s| s.paint).get_alpha() <= 0. {
+                    return Ok(());
+                }
             }
             let mut glyphs = |id, glyphs: &[PlannedGlyph]| {
                 for ink in glyphs.iter().filter_map(|g| g.ink_quanta) {
@@ -252,7 +272,7 @@ impl TextLinePlan {
                 visit(unit, bounds)?;
             }
             for rule in &object.rules {
-                if rule.paint.get_alpha() > 0. {
+                if paint.is_none() || rule.paint.get_alpha() > 0. {
                     visit(unit, rule.bounds)?;
                 }
             }

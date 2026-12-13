@@ -706,8 +706,16 @@ They do not reconstruct owners or store an adapter-specific appearance override.
 Both adapters also forward `Plot::pathtext(carrier, text)` (alongside existing
 `add`, `add_named` and `add_with` acceptance of `Element::pathtext(...)`) with
 original native `Result<Self>` error preservation, exact-family retention and
-preserved source lookup, and symmetrically re-export root `TextTarget`; see
-[the rigid path label contract](05_LAYOUT_SYSTEM.md#rigid-path-labels).
+preserved source lookup, and symmetrically re-export root `TextTarget`.
+`PlotAdapter::pathtext_from_data(track, x, y, label)` binds independent `track`
+`AxisInput` coordinates through `LayerAdapter::from_data` and
+`PathTextCarrier::LayerXY`, releasing `track`'s borrow on closed-snapshot
+attachment without borrowing the main plot source or drawing a hidden carrier;
+missing columns/indices, invalid shapes and `x`/`y` length mismatches fail at
+binding as `AdapterError`, while missing travel, undefined tangents and
+insufficient capacity remain native projection/layout diagnostics. See
+[the rigid path label contract](05_LAYOUT_SYSTEM.md#rigid-path-labels) and
+[independent `LayerXY` rules](02_RENDERING_CONTRACT.md#paths-layers-and-specialized-inputs).
 
 Binding returns standard `Result<_, AdapterError>`, without a public result alias.
 AdapterError retains structural/lookup/dtype/shape/slot context and original native

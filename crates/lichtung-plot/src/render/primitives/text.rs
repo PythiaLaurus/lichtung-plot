@@ -438,26 +438,118 @@ impl super::CanonicalTextPayload {
     ) -> crate::Result<BezPath> {
         let mut builder = KurboGlyphBuilder::default();
         fonts.outline_glyph(glyph.face, glyph.glyph_id, &mut builder)?;
-        if builder.invalid || builder.path.elements().is_empty() {
+        if builder.allocation_failed {
+            return Err(Error::Render("glyph path buffer reservation failed".into()));
+        }
+        if builder.invalid || builder.elements.is_empty() {
             return Err(Error::Render("invalid frozen glyph outline".into()));
         }
-        builder
-            .path
-            .apply_affine(self.glyph_transform(unit, origin, scale));
-        Ok(builder.path)
+        let mut path = BezPath::from_vec(builder.elements);
+        path.apply_affine(self.glyph_transform(unit, origin, scale));
+        Ok(path)
     }
+}
+
+pub(crate) struct DesignGlyph {
+    pub(crate) metrics: crate::font::canonical::DesignMetrics,
+    pub(crate) ink: Option<crate::font::canonical::GlyphInk>,
+    pub(crate) path: BezPath,
+}
+
+pub(crate) fn validate_design_glyph(
+    run: &ShapedTextRun,
+    glyph: &crate::layout::text::PlannedGlyph,
+    metrics: crate::font::canonical::DesignMetrics,
+    retained_ink: Option<crate::font::canonical::GlyphInk>,
+) -> crate::Result<()> {
+    if glyph.face != run.face {
+        return Err(Error::Render(
+            "planned glyph face does not match its immutable shaped run".into(),
+        ));
+    }
+    if metrics.units_per_em != run.units_per_em
+        || metrics.ascender != run.design_ascender
+        || metrics.descender != run.design_descender
+        || metrics.source != run.metric_source
+    {
+        return Err(Error::Render(
+            "retained outline face metrics do not match the immutable text plan".into(),
+        ));
+    }
+    if retained_ink != glyph.design_ink {
+        let reason = if retained_ink.is_none() && glyph.design_ink.is_some() {
+            "planned glyph has ink but its retained face has no outline"
+        } else {
+            "retained glyph outline ink does not match the immutable text plan"
+        };
+        return Err(Error::Render(reason.into()));
+    }
+    Ok(())
+}
+
+/// Extract and validate one immutable design-space glyph outline from retained font bytes.
+pub(crate) fn outline_design_glyph(
+    fonts: &crate::font::canonical::FrozenFontRegistry,
+    run: &ShapedTextRun,
+    glyph: &crate::layout::text::PlannedGlyph,
+) -> crate::Result<DesignGlyph> {
+    if glyph.face != run.face {
+        return Err(Error::Render(
+            "planned glyph face does not match its immutable shaped run".into(),
+        ));
+    }
+    let mut builder = KurboGlyphBuilder::default();
+    let (metrics, retained_ink) = fonts
+        .outline_glyph(glyph.face, glyph.glyph_id, &mut builder)
+        .map_err(|error| Error::from(error).with_prefix("planned glyph outlining"))?;
+    validate_design_glyph(run, glyph, metrics, retained_ink)?;
+    if builder.invalid {
+        return Err(Error::Render(
+            "retained glyph outline contains a non-finite coordinate".into(),
+        ));
+    }
+    if builder.allocation_failed {
+        return Err(Error::Render("glyph path buffer reservation failed".into()));
+    }
+    if retained_ink.is_some() && builder.elements.is_empty() {
+        return Err(Error::Render(
+            "planned glyph has ink but its retained outline path is empty".into(),
+        ));
+    }
+    Ok(DesignGlyph {
+        metrics,
+        ink: retained_ink,
+        path: BezPath::from_vec(builder.elements),
+    })
 }
 
 #[derive(Default)]
 struct KurboGlyphBuilder {
-    path: BezPath,
+    elements: Vec<kurbo::PathEl>,
     invalid: bool,
+    allocation_failed: bool,
+}
+
+impl KurboGlyphBuilder {
+    fn push(&mut self, el: kurbo::PathEl) {
+        if self.invalid || self.allocation_failed {
+            return;
+        }
+        if self.elements.try_reserve(1).is_err() {
+            self.allocation_failed = true;
+            return;
+        }
+        self.elements.push(el);
+    }
 }
 
 impl ttf_parser::OutlineBuilder for KurboGlyphBuilder {
     fn move_to(&mut self, x: f32, y: f32) {
         if x.is_finite() && y.is_finite() {
-            self.path.move_to(Point::new(f64::from(x), f64::from(y)));
+            self.push(kurbo::PathEl::MoveTo(Point::new(
+                f64::from(x),
+                f64::from(y),
+            )));
         } else {
             self.invalid = true;
         }
@@ -465,7 +557,10 @@ impl ttf_parser::OutlineBuilder for KurboGlyphBuilder {
 
     fn line_to(&mut self, x: f32, y: f32) {
         if x.is_finite() && y.is_finite() {
-            self.path.line_to(Point::new(f64::from(x), f64::from(y)));
+            self.push(kurbo::PathEl::LineTo(Point::new(
+                f64::from(x),
+                f64::from(y),
+            )));
         } else {
             self.invalid = true;
         }
@@ -473,10 +568,10 @@ impl ttf_parser::OutlineBuilder for KurboGlyphBuilder {
 
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
         if x1.is_finite() && y1.is_finite() && x.is_finite() && y.is_finite() {
-            self.path.quad_to(
+            self.push(kurbo::PathEl::QuadTo(
                 Point::new(f64::from(x1), f64::from(y1)),
                 Point::new(f64::from(x), f64::from(y)),
-            );
+            ));
         } else {
             self.invalid = true;
         }
@@ -490,17 +585,17 @@ impl ttf_parser::OutlineBuilder for KurboGlyphBuilder {
             && x.is_finite()
             && y.is_finite()
         {
-            self.path.curve_to(
+            self.push(kurbo::PathEl::CurveTo(
                 Point::new(f64::from(x1), f64::from(y1)),
                 Point::new(f64::from(x2), f64::from(y2)),
                 Point::new(f64::from(x), f64::from(y)),
-            );
+            ));
         } else {
             self.invalid = true;
         }
     }
 
     fn close(&mut self) {
-        self.path.close_path();
+        self.push(kurbo::PathEl::ClosePath);
     }
 }

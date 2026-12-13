@@ -14,3 +14,4 @@ mod operation;
 mod paths;
 mod png;
 mod regions;
+mod text_outline;
