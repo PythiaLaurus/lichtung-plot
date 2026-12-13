@@ -31,7 +31,7 @@ choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
 
 const TEXT_PANEL_FIELDS: &[grammar::Field] = &[
-    grammar::custom("title", true, crate::Text::recipe_content_schema),
+    grammar::custom("title", false, crate::Text::recipe_content_schema),
     grammar::custom("body", true, crate::Text::recipe_content_schema),
 ];
 
@@ -51,11 +51,12 @@ impl Codec for PanelProse {
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, TEXT_PANEL_FIELDS)?;
-        TextPanel::new(
-            field::<crate::Text>(fields, "title", None)?,
-            field::<crate::Text>(fields, "body", None)?,
-        )
-        .map(Into::into)
+        let body = field::<crate::Text>(fields, "body", None)?;
+        if fields.contains_key("title") {
+            TextPanel::new(field::<crate::Text>(fields, "title", None)?, body).map(Into::into)
+        } else {
+            Self::body_only(body)
+        }
     }
 }
 

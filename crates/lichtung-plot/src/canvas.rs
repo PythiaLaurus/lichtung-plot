@@ -224,6 +224,11 @@ impl From<TextPanel> for PanelProse {
 }
 
 impl PanelProse {
+    fn body_only(body: crate::Text) -> crate::Result<Self> {
+        body.validate_content("text panel body")?;
+        Ok(Self { title: None, body })
+    }
+
     pub(crate) fn validate_recipe_text(&self) -> crate::Result<()> {
         if let Some(title) = &self.title {
             title.validate_recipe_text("text panel title")?;
@@ -412,6 +417,10 @@ impl Canvas {
     }
 
     /// Place native content at a zero-based grid anchor.
+    ///
+    /// Pass a [`crate::Text`] or `&Text` for a single body with no heading or
+    /// title gap. Use [`TextPanel::new`] for a title and body. Bare strings
+    /// are local image paths.
     ///
     /// An already erased plot cannot be inserted:
     ///

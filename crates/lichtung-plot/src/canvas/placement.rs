@@ -50,6 +50,22 @@ impl From<PanelProse> for PanelContent {
     }
 }
 
+impl TryFrom<crate::Text> for PanelContent {
+    type Error = Error;
+
+    fn try_from(body: crate::Text) -> crate::Result<Self> {
+        PanelProse::body_only(body).map(Into::into)
+    }
+}
+
+impl TryFrom<&crate::Text> for PanelContent {
+    type Error = Error;
+
+    fn try_from(body: &crate::Text) -> crate::Result<Self> {
+        body.clone().try_into()
+    }
+}
+
 impl From<TextPanel> for PanelContent {
     fn from(text: TextPanel) -> Self {
         PanelProse::from(text).into()

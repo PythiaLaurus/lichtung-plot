@@ -47138,7 +47138,6 @@
         }
       },
       "required": [
-        "title",
         "body"
       ],
       "type": "object"
