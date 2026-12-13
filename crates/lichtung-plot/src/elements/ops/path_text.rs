@@ -25,9 +25,9 @@ pub(crate) fn visit_labels_mut(
     for el in elements {
         match &mut el.kind {
             ElementKind::Group { children } => visit_labels_mut(children, visit)?,
-            ElementKind::Markers { symbol, .. } if contains_dependency(symbol) => {
+            ElementKind::Markers { symbol, .. } if needs_owner(symbol, true) => {
                 return Err(Error::Data(
-                    "referenced pathtext cannot be stamped as a marker prototype".into(),
+                    "referenced or LayerXY pathtext cannot be stamped as a marker prototype".into(),
                 ));
             }
             ElementKind::PathText { guide, text } => visit(guide, text)?,
@@ -205,10 +205,19 @@ pub(crate) fn label_domain(
 }
 
 pub(super) fn contains_dependency(el: &Element) -> bool {
+    needs_owner(el, false)
+}
+
+// A marker prototype has neither a layer of its own nor a live carrier.
+fn needs_owner(el: &Element, include_layer: bool) -> bool {
     match &el.kind {
-        ElementKind::Group { children } => children.iter().any(contains_dependency),
-        ElementKind::Markers { symbol, .. } => contains_dependency(symbol),
-        _ => repeated(el) || dependency(el).is_some(),
+        ElementKind::Group { children } => children
+            .iter()
+            .any(|child| needs_owner(child, include_layer)),
+        ElementKind::Markers { symbol, .. } => needs_owner(symbol, include_layer),
+        _ => {
+            repeated(el) || dependency(el).is_some() || (include_layer && el.kind.layer_xy_guide())
+        }
     }
 }
 
@@ -657,6 +666,18 @@ fn validate_branch(desc: &PlotDescription, layer: &AuthoredLayer, el: &Element) 
     } else if repeated(el) {
         return Err(repeat_error());
     } else {
+        if el.kind.layer_xy_guide() {
+            if layer.x.is_none() || layer.y.is_none() {
+                return Err(Error::Data(
+                    "pathtext LayerXY requires both x and y on the owning layer".into(),
+                ));
+            }
+            if super::polyline::column(layer).is_some() {
+                return Err(Error::Data(
+                    "pathtext LayerXY does not support group or hue bindings".into(),
+                ));
+            }
+        }
         return Ok(false);
     }
     if el.transform.is_some()

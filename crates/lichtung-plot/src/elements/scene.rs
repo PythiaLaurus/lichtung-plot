@@ -1382,6 +1382,10 @@ impl std::fmt::Debug for ClosedElementEnv {
 }
 
 impl ElementKind {
+    pub(crate) fn layer_xy_guide(&self) -> bool {
+        matches!(self, Self::PathText { guide, .. } if matches!(guide.carrier, super::PathTextCarrier::LayerXY))
+    }
+
     pub(crate) fn declared_text(&self) -> Option<&Text> {
         match self {
             ElementKind::Text { text } | ElementKind::PathText { text, .. } => Some(text),
@@ -2220,14 +2224,15 @@ impl Element {
         }
     }
 
-    /// Inspect an explicit [`Path2D`]. A referenced label owns no vector path.
+    /// Inspect an explicit [`Path2D`]. Layer coordinates and references
+    /// do not store a vector path on the label.
     #[must_use]
     pub const fn get_path(&self) -> Option<&Path2D> {
         match &self.kind {
             ElementKind::Path { path } => Some(path),
             ElementKind::PathText { guide, .. } => match &guide.carrier {
                 super::PathTextCarrier::Path(path) => Some(path),
-                super::PathTextCarrier::Element(_) => None,
+                super::PathTextCarrier::LayerXY | super::PathTextCarrier::Element(_) => None,
             },
             _ => None,
         }
@@ -3243,7 +3248,31 @@ impl AuthoredLayer {
         (!multiple).then_some(found).flatten()
     }
 
-    /// Visit every eligible `AxisValues` source (layer-level columns plus `ElementKind::Markers`,
+    // LayerXY borrows the bindings, not their ordinary range contribution.
+    // A sibling that actually draws from the same column still trains it.
+    fn training_coordinate(&self, horizontal: bool) -> Option<&AxisValues> {
+        let column = if horizontal {
+            self.x.as_ref()
+        } else {
+            self.y.as_ref()
+        }?;
+        let mut guide = false;
+        if self.text.is_none() {
+            for el in super::ops::authored_declarations(&self.elements) {
+                match &el.kind {
+                    ElementKind::Point { x: None, .. }
+                    | ElementKind::Line { x: None, .. }
+                    | ElementKind::Arc { cx: None, .. }
+                    | ElementKind::Custom { .. } => return Some(column),
+                    ElementKind::Ribbon { x: None, .. } if horizontal => return Some(column),
+                    kind => guide |= kind.layer_xy_guide(),
+                }
+            }
+        }
+        (!guide).then_some(column)
+    }
+
+    /// Visit every eligible `AxisValues` source (layer columns, markers and LayerXY,
     /// recursively descending into `ElementKind::Group`) mapped in scientific data space onto
     /// `target_axis`.
     ///
@@ -3287,9 +3316,17 @@ impl AuthoredLayer {
             .unwrap_or(&default_axis);
         if layer_uses_data && resolved_layer_axis == target_axis {
             let cols = if horizontal {
-                [self.x.as_ref(), self.x0.as_ref(), self.x1.as_ref()]
+                [
+                    self.training_coordinate(true),
+                    self.x0.as_ref(),
+                    self.x1.as_ref(),
+                ]
             } else {
-                [self.y.as_ref(), self.y0.as_ref(), self.y1.as_ref()]
+                [
+                    self.training_coordinate(false),
+                    self.y0.as_ref(),
+                    self.y1.as_ref(),
+                ]
             };
             for col in cols.into_iter().flatten() {
                 visit(col, layer_includes)?;
@@ -3297,6 +3334,11 @@ impl AuthoredLayer {
         }
         walk_element_axis_values(
             &self.elements,
+            if horizontal {
+                self.x.as_ref()
+            } else {
+                self.y.as_ref()
+            },
             horizontal,
             target_axis,
             &default_axis,
@@ -3509,7 +3551,7 @@ impl AuthoredLayer {
         };
         if layer_uses_data && target_axis.is_none_or(|t| t == resolved_layer_axis) {
             if horizontal {
-                if let Some(x) = &self.x {
+                if let Some(x) = self.training_coordinate(true) {
                     extend_axis(acc, x);
                 }
                 if let Some(x0) = &self.x0 {
@@ -3519,7 +3561,7 @@ impl AuthoredLayer {
                     extend_axis(acc, x1);
                 }
             } else {
-                if let Some(y) = &self.y {
+                if let Some(y) = self.training_coordinate(false) {
                     extend_axis(acc, y);
                 }
                 if let Some(y0) = &self.y0 {
@@ -3574,6 +3616,7 @@ impl AuthoredLayer {
 )]
 fn walk_element_axis_values<'a>(
     elements: &'a [Element],
+    coordinate: Option<&'a AxisValues>,
     horizontal: bool,
     target_axis: &AxisRef,
     default_axis: &AxisRef,
@@ -3588,10 +3631,11 @@ fn walk_element_axis_values<'a>(
         }
         let eff_include = parent_include && el.range_effect != Some(GuideRangeEffect::Exclude);
         let eff_tf = el.transform.as_ref().or(parent_tf);
-        match &el.kind {
+        let (column, include) = match &el.kind {
             ElementKind::Group { children } => {
                 walk_element_axis_values(
                     children,
+                    coordinate,
                     horizontal,
                     target_axis,
                     default_axis,
@@ -3600,31 +3644,37 @@ fn walk_element_axis_values<'a>(
                     eff_include,
                     visit,
                 )?;
+                continue;
             }
-            ElementKind::Markers { x, y, .. } => {
-                let uses_data = if horizontal {
-                    eff_tf.is_none_or(Transform2D::uses_data_x)
+            ElementKind::Markers { x, y, .. } => (if horizontal { x } else { y }, eff_include),
+            // Check temporal bindings in the inherited frame without
+            // extending that axis's time window.
+            kind if kind.layer_xy_guide() => {
+                let Some(col) = coordinate else { continue };
+                (col, false)
+            }
+            _ => continue,
+        };
+        let uses_data = if horizontal {
+            eff_tf.is_none_or(Transform2D::uses_data_x)
+        } else {
+            eff_tf.is_none_or(Transform2D::uses_data_y)
+        };
+        if !uses_data {
+            continue;
+        }
+        let axis = eff_tf
+            .and_then(|t| {
+                if horizontal {
+                    t.get_x_axis()
                 } else {
-                    eff_tf.is_none_or(Transform2D::uses_data_y)
-                };
-                if !uses_data {
-                    continue;
+                    t.get_y_axis()
                 }
-                let axis = eff_tf
-                    .and_then(|t| {
-                        if horizontal {
-                            t.get_x_axis()
-                        } else {
-                            t.get_y_axis()
-                        }
-                    })
-                    .or(layer_axis)
-                    .unwrap_or(default_axis);
-                if axis == target_axis {
-                    visit(if horizontal { x } else { y }, eff_include)?;
-                }
-            }
-            _ => {}
+            })
+            .or(layer_axis)
+            .unwrap_or(default_axis);
+        if axis == target_axis {
+            visit(column, include)?;
         }
     }
     Ok(())

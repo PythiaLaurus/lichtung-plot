@@ -202,6 +202,23 @@ split against that source facet once, by original input slot. Intersect
 it with the line's own source view and any applicable destination split;
 never interpret an old split using the new host's keys.
 
+An independent [`LayerXY` path label](05_LAYOUT_SYSTEM.md#rigid-path-labels)
+stores only the carrier choice on the leaf. Its native layer owns the
+original X and Y roles, fields, validity and binding revisions. Read either
+the layer or the leaf with `read_element`; use `values(DataRole::X)` or
+`values(DataRole::Y)` on the snapshot and the corresponding role reference
+with `Plot::data`. An unqualified plot role still selects the primary layer.
+Reattaching the closed snapshot carries its bindings; replacing a child
+uses the destination layer's bindings. Neither stores a projected path.
+
+Intersect the source view and panel split masks on original slots before
+connecting retained rows in order, including repeated x. Missing or
+non-finite pairs interrupt the contour. Resolve coordinates in the native
+frame and project the source segments as for a layer-bound polyline.
+The guide creates no Line declaration, stroke, pick owner or legend entry.
+Coordinates used only for placement never train bounds or category levels;
+other marks sharing those columns retain their own domain contributions.
+
 An external path label uses the native path's effective layer and group
 frames in the current panel. Apply the same occurrence edits, local
 viewport fit, transform inheritance, group anchors and terminal offsets

@@ -27,12 +27,23 @@ impl Route {
         }
     }
 
-    fn single(
-        el: &Element,
-        layer: Option<&AuthoredLayer>,
+    pub(super) fn layer_xy(
+        layer: &AuthoredLayer,
+        mask: Option<&[bool]>,
         frame: &FrameContext<'_>,
-    ) -> Result<Self> {
-        Self::from_rows(coordinates(el, layer, frame).into_iter().enumerate())
+    ) -> Result<Path2D> {
+        let route = Self::single(resolve_xy_pairs(None, None, Some(layer), frame), mask)?;
+        route.guide()?;
+        Ok(route.path)
+    }
+
+    fn single(coords: Vec<Option<(f64, f64)>>, mask: Option<&[bool]>) -> Result<Self> {
+        Self::from_rows(
+            coords
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| mask.is_none_or(|keep| keep.get(*i) == Some(&true))),
+        )
     }
 
     fn from_rows(rows: impl Iterator<Item = (usize, Option<(f64, f64)>)>) -> Result<Self> {
@@ -262,14 +273,14 @@ pub(super) fn visit(
             return Ok(());
         }
     }
-    if mask.is_none() && layer.is_none_or(|l| polyline::column(l).is_none()) {
-        let route = Route::single(el, layer, frame)?;
+    let coords = coordinates(el, layer, frame);
+    if layer.is_none_or(|l| polyline::column(l).is_none()) {
+        let route = Route::single(coords, mask)?;
         if let Some(first) = route.first {
             draw(&route.path, first, None)?;
         }
     } else {
-        let coords = coordinates(el, layer, frame);
-        let layer = layer.expect("keyed or split line");
+        let layer = layer.expect("keyed line");
         for (indices, key) in super::group_indices_with_keys(coords.len(), layer, mask)? {
             let route = Route::from_rows(indices.into_iter().map(|i| (i, coords[i])))?;
             if let Some(first) = route.first {

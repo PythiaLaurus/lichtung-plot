@@ -17,9 +17,10 @@ use crate::layout::text::path::{PathPlan, PathUnits};
 use crate::plots::line::{LinePayload, LineRoute, PreparedLine};
 use crate::render::backend::{PlacedText, PlannedTextPlacement};
 use crate::{Error, Result};
+use std::borrow::Cow;
 
 enum GuidePath<'a> {
-    Source(&'a Path2D),
+    Source(Cow<'a, Path2D>),
     Record(&'a Path2D, &'static str),
     ProjectedLine(Path2D),
 }
@@ -27,7 +28,8 @@ enum GuidePath<'a> {
 impl GuidePath<'_> {
     fn path(&self) -> &Path2D {
         match self {
-            Self::Source(path) | Self::Record(path, _) => path,
+            Self::Source(path) => path,
+            Self::Record(path, _) => path,
             Self::ProjectedLine(path) => path,
         }
     }
@@ -286,7 +288,6 @@ pub(super) fn row_mask<'a>(
     scales: Option<&'a AuthoredLayerScaleContext<'_>>,
     cell: Option<&crate::layout::FacetCell>,
 ) -> Option<std::borrow::Cow<'a, [bool]>> {
-    use std::borrow::Cow;
     if let Some(view) = scales.and_then(|ctx| ctx.lines.carriers.get(layer)) {
         return view.mask.as_deref().map(Cow::Borrowed);
     }
@@ -393,13 +394,22 @@ fn record_guide<'a>(
 
 fn resolve<'a>(
     guide: &'a PathTextGuide,
+    layer: Option<&AuthoredLayer>,
+    mask: Option<&[bool]>,
     inherited: &Transform2D,
     scales: Option<&super::AuthoredLayerScaleContext<'a>>,
     frame: &mut FrameContext<'_>,
 ) -> Result<ResolvedGuide<'a>> {
     let mut selected = None;
     let (path, transform) = match &guide.carrier {
-        PathTextCarrier::Path(path) => (GuidePath::Source(path), inherited.clone()),
+        PathTextCarrier::Path(path) => (GuidePath::Source(Cow::Borrowed(path)), inherited.clone()),
+        PathTextCarrier::LayerXY => {
+            let owner = layer
+                .ok_or_else(|| Error::Data("pathtext LayerXY requires its owning layer".into()))?;
+            let path = super::polyline::Route::layer_xy(owner, mask, frame)
+                .map_err(|e| e.with_prefix("LayerXY"))?;
+            (GuidePath::Source(Cow::Owned(path)), inherited.clone())
+        }
         PathTextCarrier::Element(reference) => {
             let context = scales.ok_or_else(|| {
                 Error::Data("referenced pathtext requires its owning Plot".into())
@@ -451,7 +461,7 @@ fn resolve<'a>(
                 selected = key;
                 path
             };
-            (GuidePath::Source(path), tf)
+            (GuidePath::Source(Cow::Borrowed(path)), tf)
         }
     };
     Ok(ResolvedGuide {
@@ -590,7 +600,7 @@ enum Operand<'r, 'a> {
 impl<'r> Operand<'r, '_> {
     fn geometry(self, ctx: &AuthoredLayerScaleContext<'_>, height: f64) -> Result<GuidePath<'r>> {
         Ok(match self {
-            Self::Native(route) => GuidePath::Source(route.guide()?),
+            Self::Native(route) => GuidePath::Source(Cow::Borrowed(route.guide()?)),
             Self::Scientific(line, route) => GuidePath::ProjectedLine(line.carrier(
                 &route,
                 ctx.owner,
@@ -619,6 +629,7 @@ pub(super) fn emit<'r>(
     el: &crate::Element,
     guide: &'r PathTextGuide,
     layer: Option<&AuthoredLayer>,
+    mask: Option<&[bool]>,
     scales: Option<&'r AuthoredLayerScaleContext<'_>>,
     transform: &Transform2D,
     frame: &FrameContext<'_>,
@@ -637,7 +648,7 @@ pub(super) fn emit<'r>(
             return append(None, None, size);
         };
         let mut frame = *frame;
-        let resolved = resolve(guide, transform, scales, &mut frame)?;
+        let resolved = resolve(guide, layer, mask, transform, scales, &mut frame)?;
         let frame = super::frame_with_secondary_temporal(&frame, &resolved.transform);
         let placed =
             place(label, &resolved, &frame).map_err(|err| resolved.placement_error(scales, err))?;

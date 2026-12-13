@@ -988,6 +988,8 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Place one shaped line along a `Path2D`, a live native path or a primary or installed
     /// Line or LinePath route. Use `ElementRef::group` to select among routes.
     /// Use [`crate::Element::pathtext`] to customize the station or transform.
+    /// For an independent coordinate table, attach a [layer with x and y](crate::elements::PathTextCarrier::LayerXY)
+    /// via [`Self::add`] instead.
     pub fn pathtext(
         self,
         carrier: impl Into<crate::elements::PathTextCarrier>,
