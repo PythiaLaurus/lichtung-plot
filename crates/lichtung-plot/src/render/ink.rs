@@ -296,7 +296,7 @@ pub(crate) fn stroke_outline(
 /// A dashed curve can leave the clip entirely in a blank
 /// interval. Stream the same painted runs as picking, keeping only the
 /// outline of one run at a time.
-fn dashed_curve_ink(
+fn dashed_outline_ink(
     path: &BezPath,
     stroke: &super::vector::CanonicalSvgStroke,
     array: &str,
@@ -324,15 +324,15 @@ fn dashed_curve_ink(
     for el in kurbo::dash(path.iter(), stroke.dashoffset, &cycle) {
         crate::operation::check()?;
         if matches!(el, PathEl::MoveTo(_)) && !run.is_empty() {
-            ink = ink.union(open_curve_stroke(&run, stroke, clip)?);
+            ink = ink.union(outlined_stroke(&run, stroke, clip)?);
             run.truncate(0);
         }
         run.push(el);
     }
-    Ok(ink.union(open_curve_stroke(&run, stroke, clip)?))
+    Ok(ink.union(outlined_stroke(&run, stroke, clip)?))
 }
 
-fn open_curve_stroke(
+fn outlined_stroke(
     path: &BezPath,
     stroke: &super::vector::CanonicalSvgStroke,
     clip: Option<Rect>,
@@ -358,28 +358,61 @@ fn open_curve_stroke(
     }
 }
 
-/// Measure the *painted* subpaths in a frozen open stroke. Intersecting
-/// the bounding box of all fragments with the clip would fill in a gap.
-/// Stream dash runs with the same phase convention as picking.
-pub(crate) fn open_stroke(
+/// A compound fill keeps all contours together for winding, even when
+/// the stroke is recorded separately. A clip inside a hole has no ink.
+pub(crate) fn frozen_path(
+    path: &crate::elements::Path2D,
+    has_fill: bool,
+    stroke: Option<&super::vector::CanonicalSvgStroke>,
+    clip: Option<Rect>,
+) -> Result<InkExtent> {
+    if has_fill && (clip.is_none() || !path.has_closed_contour()) {
+        return Ok(InkExtent::Unknown);
+    }
+    let bez = path.to_kurbo();
+    let mut ink = InkExtent::Empty;
+    if has_fill {
+        let clip = clip.expect("clipped fill");
+        if geometry::path_bounds(&bez)?.is_some_and(|bounds| clip.contains(bounds)) {
+            return Ok(InkExtent::Unknown);
+        }
+        let rule = match path.get_fill_rule() {
+            crate::style::FillRule::EvenOdd => FillRule::EvenOdd,
+            crate::style::FillRule::NonZero => FillRule::NonZero,
+        };
+        ink = geometry::filled_path(
+            &geometry::close_for_fill(&bez),
+            rule,
+            clip,
+            Precision::Continuous,
+        )?;
+    }
+    if let Some(stroke) = stroke {
+        ink = ink.union(stroke_ink(&bez, stroke, clip)?);
+    }
+    Ok(ink)
+}
+
+/// Stream the same painted runs as picking. A closed contour needs its
+/// original join, including where the last dash continues into the first.
+fn stroke_ink(
     path: &BezPath,
     stroke: &super::vector::CanonicalSvgStroke,
     clip: Option<Rect>,
 ) -> Result<InkExtent> {
     use crate::style::{LineCap, LineJoin};
-    if stroke.cap != LineCap::Butt
-        || stroke.gap_paint.is_some()
-        || path.elements().contains(&PathEl::ClosePath)
-    {
+    if stroke.cap != LineCap::Butt || stroke.gap_paint.is_some() {
         return Ok(InkExtent::Unknown);
     }
-    if path
-        .iter()
-        .any(|e| matches!(e, PathEl::QuadTo(..) | PathEl::CurveTo(..)))
-    {
+    if path.iter().any(|e| {
+        matches!(
+            e,
+            PathEl::QuadTo(..) | PathEl::CurveTo(..) | PathEl::ClosePath
+        )
+    }) {
         return match stroke.dasharray.as_deref() {
-            Some(array) => dashed_curve_ink(path, stroke, array, clip),
-            None => open_curve_stroke(path, stroke, clip),
+            Some(array) => dashed_outline_ink(path, stroke, array, clip),
+            None => outlined_stroke(path, stroke, clip),
         };
     }
     let pen = Pen {

@@ -607,3 +607,37 @@ fn clipped_dashed_cubic_has_no_ink_at_zero_width_butt_runs() -> Result<()> {
         .is_empty());
     Ok(())
 }
+
+#[test]
+fn frozen_closed_ink_respects_the_fill_hole_and_dash_across_the_join() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::DataClip,
+        elements::Path2D,
+        style::{FillRule, LineJoin, LinePattern, Stroke},
+    };
+    let path = Path2D::rect(30., 30., 100., 100.)?
+        .extend_path(&Path2D::rect(60., 60., 40., 40.)?)
+        .fill_rule(FillRule::EvenOdd);
+    let ring = Element::path(path)
+        .transform(Transform2D::figure_px())
+        .fill_paint(Color::rgb(0, 120, 0))
+        .stroke(
+            Stroke::new(Color::rgb(0, 0, 0), 12.)?
+                .join(LineJoin::Miter)
+                .pattern(LinePattern::dashes([10., 10.], 3.)?),
+        );
+    // The initial and terminal on intervals meet at (30,30).
+    // Neither isolated butt cap would reach the outside miter.
+    for (x, y, painted) in [(80., 80., false), (42., 27., false), (26., 26., true)] {
+        let clip = DataClip::path(Path2D::rect(x - 1., y - 1., 2., 2.)?)?
+            .transform(Transform2D::figure_px())?;
+        let plot = Plot::drawing()
+            .size(160, 160)
+            .add_named(ring.clone().clip(clip), "ring")?;
+        let frame = plot.render_for_picking()?;
+        assert_eq!(!frame.hit_test((x, y))?.is_empty(), painted, "{x} {y}");
+        let frozen = frame.output().drawn_element(&plot.element_ref("ring")?)?;
+        assert_eq!(!frozen.is_empty(), painted, "{x} {y}");
+    }
+    Ok(())
+}

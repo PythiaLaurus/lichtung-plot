@@ -793,9 +793,11 @@ across labels, contours or panels.
 The resulting fragments belong to the carrier in
 SVG, raster output, picking and frozen extraction. No background patch or
 new pick owner represents a gap. For frozen extents intersect retained
-linear runs with the clip before taking their union. For open curves
-clip the same stroke outlines used by picking, run by run for butt
-dashes. Zero-width butt runs have no ink; combine adjacent spaces
+open linear runs with the clip before taking their union. For curves
+and closed contours clip the same stroke outlines used by picking, run
+by run for butt dashes. Include the closing edge and the join where
+the final and initial runs meet. Clip compound fills under the original
+winding rule so a rectangle inside a hole contributes no fill ink. Zero-width butt runs have no ink; combine adjacent spaces
 before curve inversion to avoid spurious tangents. A rectangular clip
 entirely within the cleared span yields empty stroke ink; a terminal
 off-dash does not extend the visible stroke.
