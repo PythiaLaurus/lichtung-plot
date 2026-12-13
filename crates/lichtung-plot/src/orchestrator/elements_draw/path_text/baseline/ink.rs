@@ -1,7 +1,7 @@
 //! Native Path ink shares the source partition with rigid labels, but
 //! requires neither a regular tangent nor a measurable advance.
 
-pub(in super::super) use super::breaks::{Demand, Index, Windows};
+pub(in super::super) use super::breaks::Index;
 mod cuts;
 use super::{breaks, projected::Trace, FrameContext, Part, PathCommand, Transform2D};
 use crate::elements::Path2D;
@@ -9,7 +9,7 @@ use crate::orchestrator::elements_draw::ArrowTips;
 use crate::style::ArrowEnds;
 use crate::{Error, Result};
 use kurbo::BezPath;
-use std::ops::{ControlFlow, Range};
+use std::ops::Range;
 
 fn push<T>(items: &mut Vec<T>, item: T) -> Result<()> {
     items
@@ -188,24 +188,11 @@ pub(in super::super) fn indexed(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     map: &super::CurveMap,
-    demand: Option<&mut Demand<'_>>,
+    visible: bool,
 ) -> Result<(Path2D, Vec<Run>, Index)> {
-    let mut index = Index::default();
+    let mut index = Index::new(visible);
     let mut runs = Vec::new();
-    let ink = project_with(
-        path,
-        tf,
-        frame,
-        map,
-        None,
-        Some((
-            breaks::Capture {
-                index: &mut index,
-                demand,
-            },
-            &mut runs,
-        )),
-    )?;
+    let ink = project_with(path, tf, frame, map, None, Some((&mut index, &mut runs)))?;
     Ok((ink, runs, index))
 }
 
@@ -221,7 +208,7 @@ fn project_with(
     frame: &FrameContext<'_>,
     map: &super::CurveMap,
     connector: Option<(ArrowEnds, &mut ArrowTips)>,
-    capture: Option<(breaks::Capture<'_, '_>, &mut Vec<Run>)>,
+    capture: Option<(&mut Index, &mut Vec<Run>)>,
 ) -> Result<Path2D> {
     let (mut start_tip, mut end_tip) = match connector {
         Some((ends, tips)) => (
@@ -232,7 +219,7 @@ fn project_with(
     };
     let mut ink = Path2D::new().fill_rule(path.get_fill_rule());
     let (parts, mut index) = capture.unzip();
-    breaks::visit_runs::<()>(path, tf, frame, map, breaks::Clip::Ink(parts), |run| {
+    breaks::visit_ink(path, tf, frame, map, parts, |run| {
         let (first, last) = run.connector_ends(path.commands().len());
         let begin = ink.commands().len();
         let mut pieces = Vec::new();
@@ -294,7 +281,7 @@ fn project_with(
                 },
             )?;
         }
-        Ok(ControlFlow::Continue(()))
+        Ok(())
     })?;
     Ok(ink)
 }
@@ -306,63 +293,53 @@ pub(in super::super) fn affine_indexed(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     map: &super::CurveMap,
-    demand: Option<&mut Demand<'_>>,
+    visible: bool,
 ) -> Result<(Path2D, Vec<Run>, Index)> {
     let mut ranges = Vec::new();
     let ink = super::super::super::project_affine(path, tf, frame, map, |range| {
         push(&mut ranges, range)
     })?;
     let contours = super::contours(ink.commands()).collect::<Result<Vec<_>>>()?;
-    let mut index = Index::default();
+    let mut index = Index::new(visible);
     let mut pens = Vec::new();
-    breaks::visit_runs::<()>(
-        path,
-        tf,
-        frame,
-        map,
-        breaks::Clip::Ink(Some(breaks::Capture {
-            index: &mut index,
-            demand,
-        })),
-        |run| {
-            let mut pieces = Vec::new();
-            let mut curved = false;
-            run.visit(tf, frame, map, |parent, trace| {
-                let mut commands = ranges[trace.command].clone();
-                if matches!(path.commands()[trace.command], PathCommand::Arc(_)) {
-                    if matches!(trace.source, super::Source::Arc(_)) {
-                        commands.start += 1;
-                    } else {
-                        commands.end = commands.start + 1;
-                    }
+    breaks::visit_ink(path, tf, frame, map, Some(&mut index), |run| {
+        let mut pieces = Vec::new();
+        let mut curved = false;
+        run.visit(tf, frame, map, |parent, trace| {
+            let mut commands = ranges[trace.command].clone();
+            if matches!(path.commands()[trace.command], PathCommand::Arc(_)) {
+                if matches!(trace.source, super::Source::Arc(_)) {
+                    commands.start += 1;
+                } else {
+                    commands.end = commands.start + 1;
                 }
-                curved |= !matches!(trace.source, super::Source::Line(..));
-                push(
-                    &mut pieces,
-                    Piece {
-                        trace,
-                        parent,
-                        reparameterized: false,
-                        commands,
-                        knots: Vec::new(),
-                        stations: 0. ..0.,
-                    },
-                )
-            })?;
+            }
+            curved |= !matches!(trace.source, super::Source::Line(..));
             push(
-                &mut pens,
-                Run {
-                    ink: contours[run.contour].clone(),
-                    contour: run.contour,
-                    closed: run.closed,
-                    curved,
-                    connector: None,
-                    pieces,
-                    cuts: Vec::new(),
+                &mut pieces,
+                Piece {
+                    trace,
+                    parent,
+                    reparameterized: false,
+                    commands,
+                    knots: Vec::new(),
+                    stations: 0. ..0.,
                 },
-            )?;
-            Ok(ControlFlow::Continue(()))
-        },
-    )?;
+            )
+        })?;
+        push(
+            &mut pens,
+            Run {
+                ink: contours[run.contour].clone(),
+                contour: run.contour,
+                closed: run.closed,
+                curved,
+                connector: None,
+                pieces,
+                cuts: Vec::new(),
+            },
+        )?;
+        Ok(())
+    })?;
     Ok((ink, pens, index))
 }

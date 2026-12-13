@@ -190,6 +190,7 @@ impl PathText {
     /// With [continuation](Self::continue_parts), each eligible group
     /// starts its own paragraph at [`Self::part`] on its own route.
     /// Its edited text and available travel determine its line breaks.
+    /// A common size does not require a common line count.
     ///
     /// Uniform fitting groups eligible members of this label in this panel
     /// with matching block font stack, weight, color and line height. Their
@@ -334,9 +335,11 @@ impl PathText {
     ///
     /// Use legal soft breaks and each part's available advance, including
     /// whitespace. No part is skipped to make a word fit. Stop as soon as
-    /// all text is placed. With independent [fitting](crate::text::TextFit),
+    /// all text is placed. With [fitting](crate::text::TextFit),
     /// choose one size for the whole paragraph, reselecting breaks at each
-    /// trial size. Repeated groups may select different sizes.
+    /// trial size. [Uniform](crate::text::TextFitGrouping::Uniform) fits a
+    /// single occurrence locally. For [repeated groups](Self::repeat_groups),
+    /// reflow each eligible paragraph on its own parts at the common size.
     ///
     /// Insufficient travel or running out of parts fails the placement
     /// unless [Hide](crate::text::TextOverflow::hide) is requested. Hide
@@ -345,8 +348,8 @@ impl PathText {
     ///
     /// Apply alignment, station, offset and upright separately per line.
     /// [`Self::reverse`] reverses travel within each part, never part order.
-    /// Requires complete text with Error or Hide. Uniform fitting,
-    /// mandatory breaks, line caps, fit priority and separate wrapping
+    /// Requires complete text with Error or Hide. Mandatory breaks,
+    /// line caps, fit priority and separate wrapping
     /// instructions are unsupported.
     pub fn continue_parts(mut self, enabled: bool) -> Self {
         self.guide.continue_parts = enabled;

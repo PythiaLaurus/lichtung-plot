@@ -16,6 +16,15 @@ pub(super) struct Placement {
     pub(super) size: f64,
 }
 
+impl Placement {
+    fn locate(&self, error: crate::Error) -> crate::Error {
+        match &self.group {
+            Some(key) => error.with_prefix(&format!("group {key:?}")),
+            None => error,
+        }
+    }
+}
+
 pub(super) struct Batch<G> {
     placements: Vec<Placement>,
     pending: Vec<uniform::Member<(usize, Window, G)>>,
@@ -42,8 +51,37 @@ impl<G> Batch<G> {
         Ok(index)
     }
 
-    pub(super) fn placed(&mut self, slot: usize, placed: Option<PlacedText>) {
-        self.placements[slot].placed = placed;
+    // Local sizing has populated only the assignment caches. Nothing is
+    // frozen or reserved until every uniform role has a terminal outcome.
+    pub(super) fn paragraphs<T, C>(
+        &mut self,
+        mut members: super::Paragraphs<T>,
+        guide: &super::PathTextGuide,
+        scope: &FitScope,
+        mut context: C,
+        mut next: impl FnMut(&mut C, &mut T, usize) -> Result<Option<super::Assignment>>,
+        mut place: impl FnMut(
+            &mut C,
+            super::Continuation<T>,
+            super::path_fit::Flow,
+        ) -> Result<Option<PlacedText>>,
+    ) -> Result<()> {
+        super::path_fit::Flow::uniform(
+            &mut members,
+            scope,
+            |member| {
+                member
+                    .more(guide, |route, ordinal| next(&mut context, route, ordinal))
+                    .map_err(|e| self.placements[member.slot].locate(e))
+            },
+            |member, e| self.placements[member.slot].locate(e),
+        )?;
+        for (flow, member) in members {
+            let slot = &mut self.placements[member.slot];
+            slot.size = flow.size();
+            slot.placed = place(&mut context, member, flow).map_err(|e| slot.locate(e))?;
+        }
+        Ok(())
     }
 
     pub(super) fn stage(
@@ -75,7 +113,7 @@ impl<G> Batch<G> {
                 line: Some(line),
             });
         } else {
-            self.placed(slot, Some(place(geometry, window, line)?));
+            self.placements[slot].placed = Some(place(geometry, window, line)?);
         }
         Ok(())
     }

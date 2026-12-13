@@ -966,13 +966,13 @@ Reapply offset, alignment, station and upright independently to each line.
 With `repeat_groups(true)`, start the complete effective paragraph at
 `part(k)` independently for each original connection key in this
 installation and panel. Share only the unchanged paragraph analysis.
-Each member chooses its size and breaks using its own successive `Q`
-capacities and stops when its text ends. Members can have different
+Each member chooses its breaks using its own successive `Q` capacities
+and stops when its text ends. Members can have different
 sizes, line counts and stroke reservations. Spare travel in another
 group cannot complete an exhausted route.
 
-Continuation requires one complete paragraph with Independent fitting
-and Error or Hide overflow. Reject mandatory breaks, Uniform fitting,
+Continuation requires one complete paragraph with Independent or Uniform
+fitting and Error or Hide overflow. Reject mandatory breaks,
 abbreviation, other terminal actions, line caps, fit priority and
 separate block wrapping instructions. Use the shared paragraph analysis
 and legal grapheme-aligned break opportunities.
@@ -1047,6 +1047,17 @@ Then allow all requested abbreviations. At each size derive each member's
 view from its original paragraph, never another route's abbreviation.
 Apply terminal actions at the common floor only after both passes fail.
 Do not regroup after a terminal Hide.
+
+For Uniform continuation the same role, eligibility, permitted intersection
+and terminal rules apply to whole paragraphs. The clamped local minimum
+is only a proposal. At each common size reflow every participating member
+from byte zero on its own successive assignments. A locally complete line
+can require further parts; conversely a trial may finish earlier. Resume
+the original route and panel index on demand. Never treat a local line
+count as a part limit. Use one joint metric certificate for the reached
+decisions, including when opposite endpoints fail on different members.
+Only if no common size succeeds, keep complete fits at the shared floor
+and apply Error or Hide to each remaining miss at that floor.
 
 As for native rows, check explicit `distinct(true)` against earlier
 surviving displays of the same repeated leaf in actual route order,
@@ -1170,9 +1181,10 @@ Use each line's occupied interval and padding on its actual `Q`, then map
 back to the corresponding occurrence on `P` before unioning reservations.
 Never use a first-line or block width, carry unused padding across a
 break, or cut an unconsumed part. A transparent line consumes its part
-without reserving stroke. For `visible_only`, extend the shared panel
-index only while a label needs another part. Retain the full traversal
-for carrier painting.
+without reserving stroke. For `visible_only`, retain the source
+partition and its ink occurrences during carrier traversal. Extend the
+shared panel index only when a local or joint trial needs another part.
+Reuse previously measured parallels without repeating carrier projection.
 
 A terminally clipped loop reserves the complete source turn directly,
 including with zero padding. Do not infer this from a floating-point

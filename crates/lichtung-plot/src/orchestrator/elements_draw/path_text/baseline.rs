@@ -742,72 +742,70 @@ pub(super) fn project(
     resolved: &super::ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
 ) -> Result<Part> {
-    let mut selected = None;
-    visit_parts(resolved, frame, |_, part| {
-        selected = Some(part);
-        Ok(true)
-    })?;
-    Ok(selected.expect("starting part required"))
+    Parts::new(resolved, frame)?
+        .next(resolved, frame)?
+        .ok_or_else(direction_error)
 }
 
-/// Require a real starting part, then stop on request or at route end.
-/// Preserve pre-reversal ordinals and original contour identity through cuts.
-pub(super) fn visit_parts(
-    resolved: &super::ResolvedGuide<'_>,
-    frame: &FrameContext<'_>,
-    mut visit: impl FnMut(usize, Part) -> Result<bool>,
-) -> Result<()> {
-    let guide = resolved.guide;
-    let tf = &resolved.transform;
-    let map = tf
-        .curve_map(frame, None)
-        .map_err(|e| e.with_prefix("command 0"))?;
-    let new_part = |contour| Part {
-        offset: guide.source_offset(),
-        source_contour: resolved.geometry.source_contour(contour),
-        ..Default::default()
-    };
-    if breaks::select(resolved, frame, &map, |ordinal, run| {
-        let mut part = new_part(run.contour);
-        part.closed = run.closed;
-        run.visit(tf, frame, &map, |_, trace| trace.measure(&mut part))?;
-        visit(ordinal, part.finish()?)
-    })? {
-        return Ok(());
+pub(super) struct Parts {
+    map: Rc<CurveMap>,
+    cursor: breaks::Cursor,
+}
+
+impl Parts {
+    pub(super) fn new(
+        resolved: &super::ResolvedGuide<'_>,
+        frame: &FrameContext<'_>,
+    ) -> Result<Self> {
+        let map = resolved
+            .transform
+            .curve_map(frame, None)
+            .map_err(|e| e.with_prefix("command 0"))?;
+        Ok(Self {
+            map: Rc::new(map),
+            cursor: breaks::Cursor::default(),
+        })
     }
-    let all = resolved.geometry.path().commands();
-    let map = Rc::new(map);
-    let mut count = 0;
-    for (ordinal, range) in contours(all).enumerate() {
-        let range = range?;
-        count += 1;
-        if ordinal < guide.part {
-            continue;
-        }
-        let mut part = new_part(ordinal);
-        let commands = &all[range.clone()];
-        // Arc joins and secondary bindings need the continuous component
-        // map: point projection can also consult an unused primary axis.
-        let continuous = map.uses_secondary() || has_arc(commands);
-        let native = |p: Point| -> Result<Point> {
-            if continuous {
-                return map.point(p.into()).map(Point::from);
-            }
-            tf.resolve_css(p.into(), frame)
-                .map(Point::from)
-                .ok_or_else(|| Error::Render("cannot project pathtext coordinate".into()))
+
+    pub(super) fn next(
+        &mut self,
+        resolved: &super::ResolvedGuide<'_>,
+        frame: &FrameContext<'_>,
+    ) -> Result<Option<Part>> {
+        let tf = &resolved.transform;
+        let map = &self.map;
+        let Some(segment) = self.cursor.next(resolved, frame, map)? else {
+            return Ok(None);
         };
-        part.whole(commands, range.start, &map, &native)?;
-        if visit(ordinal, part.finish()?)? {
-            return Ok(());
+        let mut part = Part {
+            offset: resolved.guide.source_offset(),
+            ..Part::default()
+        };
+        match segment {
+            breaks::Segment::Cut(run) => {
+                part.source_contour = resolved.geometry.source_contour(run.contour);
+                part.closed = run.closed;
+                run.visit(tf, frame, map, |_, trace| trace.measure(&mut part))?;
+            }
+            breaks::Segment::Whole(contour, range) => {
+                part.source_contour = resolved.geometry.source_contour(contour);
+                let commands = &resolved.geometry.path().commands()[range.clone()];
+                // Arc joins and secondary bindings need the continuous component
+                // map: point projection can also consult an unused primary axis.
+                let continuous = map.uses_secondary() || has_arc(commands);
+                let native = |p: Point| -> Result<Point> {
+                    if continuous {
+                        return map.point(p.into()).map(Point::from);
+                    }
+                    tf.resolve_css(p.into(), frame)
+                        .map(Point::from)
+                        .ok_or_else(|| Error::Render("cannot project pathtext coordinate".into()))
+                };
+                part.whole(commands, range.start, map, &native)?;
+            }
         }
+        Ok(Some(part.finish()?))
     }
-    if count > guide.part {
-        return Ok(());
-    }
-    Err(Error::Render(
-        format!("missing pathtext part; {count} continuous parts").into(),
-    ))
 }
 
 // Limits are unwrapped in travel order. At a closed cut the two

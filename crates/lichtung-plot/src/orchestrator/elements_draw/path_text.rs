@@ -581,8 +581,8 @@ pub(super) fn visit_keys(
     Ok(())
 }
 
-enum Operand<'a> {
-    Native(&'a super::polyline::Route),
+enum Operand<'r, 'a> {
+    Native(&'r super::polyline::Route),
     Scientific(&'a SelectedLine<'a>, LineRoute<'a>),
 }
 
@@ -590,11 +590,11 @@ enum Operand<'a> {
     clippy::too_many_arguments,
     reason = "one shared text plan and the group spans of one panel"
 )]
-pub(super) fn emit(
+pub(super) fn emit<'r>(
     el: &crate::Element,
-    guide: &PathTextGuide,
+    guide: &'r PathTextGuide,
     layer: Option<&AuthoredLayer>,
-    scales: Option<&AuthoredLayerScaleContext<'_>>,
+    scales: Option<&'r AuthoredLayerScaleContext<'_>>,
     transform: &Transform2D,
     frame: &FrameContext<'_>,
     request: &crate::text::TextRequestContext<'_, '_>,
@@ -631,8 +631,9 @@ pub(super) fn emit(
     };
     let frame = super::frame_with_secondary_temporal(&frame, &tf);
     let mut batch = Batch::new();
+    let mut paragraphs = Vec::new();
     let place = |part, window, line| place_on(line, window, guide, &part, frame.figure_height);
-    let mut emit_group = |key: &GroupKey, route: Operand<'_>| -> Result<()> {
+    let mut emit_group = |key: &GroupKey, route: Operand<'r, '_>| -> Result<()> {
         crate::operation::check()?;
         let edited = edited_group(
             ctx.source,
@@ -648,7 +649,7 @@ pub(super) fn emit(
             let Some(label) = label else { return Ok(()) };
             let resolved = ResolvedGuide {
                 guide,
-                group: Some(key),
+                group: None,
                 geometry: match route {
                     Operand::Native(route) => GuidePath::Source(route.guide()?),
                     Operand::Scientific(line, route) => GuidePath::ProjectedLine(line.carrier(
@@ -662,7 +663,7 @@ pub(super) fn emit(
                 transform: tf.clone(),
             };
             if guide.continue_parts {
-                batch.placed(slot, continue_parts(label, &resolved, &frame)?);
+                Direct::stage(&mut paragraphs, label, slot, resolved, &frame)?;
                 return Ok(());
             }
             let part = baseline::project(&resolved, &frame)?;
@@ -690,6 +691,8 @@ pub(super) fn emit(
             }
         }
     }
+    Direct::finish(paragraphs, &mut batch, guide, scope, &frame)
+        .map_err(|e| e.with_prefix(&format!("panel {panel:?}")))?;
     let placements = batch
         .finish(el, request, scope, place)
         .map_err(|e| e.with_prefix(&format!("panel {panel:?}")))?;
@@ -759,83 +762,178 @@ fn measure_on<'a>(
     }))
 }
 
+struct Direct {
+    cursor: baseline::Parts,
+    parts: Vec<baseline::Part>,
+}
+
+type Assignment = (usize, baseline::Window);
+
+fn assignment(guide: &PathTextGuide, part: &baseline::Part) -> Result<Assignment> {
+    Ok((part.source_contour, baseline::Window::new(guide, part)?))
+}
+
+type Paragraphs<G> = Vec<(path_fit::Flow, Continuation<G>)>;
+
+impl Direct {
+    fn stage<'a>(
+        paragraphs: &mut Paragraphs<(ResolvedGuide<'a>, Self)>,
+        label: Label<'_, '_>,
+        slot: usize,
+        resolved: ResolvedGuide<'a>,
+        frame: &FrameContext<'_>,
+    ) -> Result<()> {
+        let guide = resolved.guide;
+        let direct = Direct::new(&resolved, frame)?;
+        let member = Continuation::local(
+            label,
+            slot,
+            (resolved, direct),
+            guide,
+            |(resolved, direct), _| direct.next(resolved, frame),
+        )?;
+        crate::data::source::reserve_source(paragraphs, 1)?;
+        paragraphs.push(member);
+        Ok(())
+    }
+
+    fn finish(
+        paragraphs: Paragraphs<(ResolvedGuide<'_>, Self)>,
+        batch: &mut Batch<baseline::Part>,
+        guide: &PathTextGuide,
+        scope: &crate::layout::fit::FitScope,
+        frame: &FrameContext<'_>,
+    ) -> Result<()> {
+        batch.paragraphs(
+            paragraphs,
+            guide,
+            scope,
+            frame,
+            |frame, (resolved, direct), _| direct.next(resolved, frame),
+            |frame, member, flow| {
+                member.finish(flow, |(_, direct), line, window, command| {
+                    let part = &direct.parts[line.index];
+                    line.freeze(window, guide, part, frame.figure_height, command)
+                })
+            },
+        )
+    }
+
+    fn new(resolved: &ResolvedGuide<'_>, frame: &FrameContext<'_>) -> Result<Self> {
+        Ok(Self {
+            cursor: baseline::Parts::new(resolved, frame)?,
+            parts: Vec::new(),
+        })
+    }
+
+    fn next(
+        &mut self,
+        resolved: &ResolvedGuide<'_>,
+        frame: &FrameContext<'_>,
+    ) -> Result<Option<Assignment>> {
+        let Some(part) = self.cursor.next(resolved, frame)? else {
+            return Ok(None);
+        };
+        let window = assignment(resolved.guide, &part)?;
+        crate::data::source::reserve_source(&mut self.parts, 1)?;
+        self.parts.push(part);
+        Ok(Some(window))
+    }
+}
+
 fn continue_parts(
     label: Label<'_, '_>,
     resolved: &ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
 ) -> Result<Option<PlacedText>> {
     let guide = resolved.guide;
-    let mut continuation = Continuation::new(label, guide)?;
-    let mut parts = Vec::new();
-    baseline::visit_parts(resolved, frame, |ordinal, part| {
-        let done = continuation.take(ordinal, &part)?;
-        parts
-            .try_reserve(1)
-            .map_err(|_| Error::Render("pathtext part allocation failed".into()))?;
-        parts.push(part);
-        Ok(done)
+    let direct = Direct::new(resolved, frame)?;
+    let (flow, member) = Continuation::local(label, 0, direct, guide, |direct, _| {
+        direct.next(resolved, frame)
     })?;
-    continuation.finish(|line, window, command| {
-        let part = &parts[line.index];
+    member.finish(flow, |direct, line, window, command| {
+        let part = &direct.parts[line.index];
         line.freeze(window, guide, part, frame.figure_height, command)
     })
 }
 
 type CommandPivot = Option<(PlannedTextPlacement, kurbo::Vec2)>;
 
-/// Keep the selected assignments until the paragraph has its final line
-/// metrics. Ordinary labels retain their parts; gaps borrow the panel's
-/// measured parallels again by the same original ordinals.
-struct Continuation<'a> {
-    guide: &'a PathTextGuide,
-    flow: path_fit::Flow,
+/// Retain assignments across local and joint trials. Ordinary labels
+/// keep the measured parts; gaps look up the same parallels by route.
+struct Continuation<G> {
+    slot: usize,
+    geometry: G,
     windows: Vec<(usize, usize, baseline::Window)>,
-    next: Option<usize>,
 }
 
-impl<'a> Continuation<'a> {
-    fn new(label: Label<'_, '_>, guide: &'a PathTextGuide) -> Result<Self> {
-        Ok(Self {
-            guide,
-            flow: path_fit::Flow::new(
-                label.request,
-                label.text,
-                label.appearance,
-                label.scope,
-                label.shared,
-            )?,
+impl<G> Continuation<G> {
+    fn local(
+        label: Label<'_, '_>,
+        slot: usize,
+        geometry: G,
+        guide: &PathTextGuide,
+        mut next: impl FnMut(&mut G, usize) -> Result<Option<Assignment>>,
+    ) -> Result<(path_fit::Flow, Self)> {
+        let mut flow = path_fit::Flow::new(
+            label.request,
+            label.text,
+            label.appearance,
+            label.scope,
+            label.shared,
+        )?;
+        let mut member = Self {
+            slot,
+            geometry,
             windows: Vec::new(),
-            next: Some(guide.part),
-        })
+        };
+        loop {
+            let Some(available) = member.more(guide, &mut next)? else {
+                flow.end(guide.part + member.windows.len())?;
+                break;
+            };
+            let (ordinal, contour, _) = member.windows.last().expect("measured part");
+            if flow.take(available).map_err(|e| {
+                let location = format!(
+                    "pathtext part {ordinal}, source contour {contour}, {available} CSS px available"
+                );
+                e.with_prefix(&location)
+            })? {
+                break;
+            }
+        }
+        Ok((flow, member))
     }
 
-    fn take(&mut self, ordinal: usize, part: &baseline::Part) -> Result<bool> {
+    fn more(
+        &mut self,
+        guide: &PathTextGuide,
+        mut next: impl FnMut(&mut G, usize) -> Result<Option<Assignment>>,
+    ) -> Result<Option<f64>> {
         crate::operation::check()?;
-        let window = baseline::Window::new(self.guide, part)
-            .map_err(|e| e.with_prefix(&format!("part {ordinal}")))?;
-        let done = self.flow.take(window.available).map_err(|e| {
-            e.with_prefix(&format!(
-                "pathtext part {ordinal}, source contour {}, {} CSS px available",
-                part.source_contour, window.available
-            ))
-        })?;
-        self.windows
-            .try_reserve(1)
-            .map_err(|_| Error::Render("pathtext window allocation failed".into()))?;
-        self.windows.push((ordinal, part.source_contour, window));
-        self.next = (!done).then(|| ordinal + 1);
-        Ok(done)
+        let ordinal = guide.part + self.windows.len();
+        let Some((contour, window)) = next(&mut self.geometry, ordinal)
+            .map_err(|e| e.with_prefix(&format!("part {ordinal}")))?
+        else {
+            return Ok(None);
+        };
+        let available = window.available;
+        crate::data::source::reserve_source(&mut self.windows, 1)?;
+        self.windows.push((ordinal, contour, window));
+        Ok(Some(available))
     }
 
     fn finish(
-        self,
+        mut self,
+        flow: path_fit::Flow,
         mut place: impl FnMut(
+            &mut G,
             LinePlacement<'_>,
             baseline::Window,
             &mut CommandPivot,
         ) -> Result<PathPlan>,
     ) -> Result<Option<PlacedText>> {
-        let Some(plan) = self.flow.finish(self.next)? else {
+        let Some(plan) = flow.finish()? else {
             return Ok(None);
         };
         let mut paths = Vec::new();
@@ -856,7 +954,7 @@ impl<'a> Continuation<'a> {
                 units,
                 clip: false,
             };
-            paths.push(place(line, window, &mut command).map_err(context)?);
+            paths.push(place(&mut self.geometry, line, window, &mut command).map_err(context)?);
         }
         Ok(Some(PlacedText {
             placement: command.expect("one or more path lines").0,

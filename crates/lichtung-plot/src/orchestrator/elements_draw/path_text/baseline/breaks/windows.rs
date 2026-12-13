@@ -3,50 +3,25 @@
 use super::super::{ink, Part};
 use super::{push, viewport, CurveMap, Piece, Run, Runs};
 use crate::{Error, Result};
-use std::{ops::Range, rc::Rc};
+use std::{collections::VecDeque, ops::Range, rc::Rc};
 
-// Apply the two independent windows to the same source piece. If the
-// rectangles coincide, even a mixed nonlinear intersection is solved once.
-pub(super) fn split(
-    pieces: Vec<Piece>,
-    figure: &viewport::Panel<'_>,
-    visible: &mut Runs,
-) -> Result<Vec<Piece>> {
-    let panel = viewport::Panel {
-        ink: false,
-        ..*figure
-    };
-    let f = panel.frame;
-    let same = f.panel_left == 0.
-        && f.panel_top == 0.
-        && f.panel_width.to_bits() == f.figure_width.to_bits()
-        && f.panel_height.to_bits() == f.figure_height.to_bits();
-    let mut ink = Vec::new();
-    let mut local = Vec::new();
-    for piece in pieces {
-        let first = local.len();
-        panel.clip(&piece, &mut local)?;
-        if !piece.unbounded() {
-            push(&mut ink, piece)?;
-        } else if same {
-            for child in &local[first..] {
-                push(&mut ink, child.clone())?;
-            }
-        } else {
-            figure.clip(&piece, &mut ink)?;
-        }
-    }
-    visible.connect(local)?;
-    Ok(ink)
+// Source pieces and their ink occurrences survive until a label actually
+// asks for this contour. The panel may require fewer or more runs after
+// joint sizing than it did during local selection.
+type Origin = (usize, usize, Range<super::Cut>);
+
+struct Pending {
+    commands: Vec<Vec<Piece>>,
+    origins: Vec<Vec<Origin>>,
+    contour: usize,
+    closed: bool,
+    visible: std::vec::IntoIter<Run>,
 }
-
-/// After recording a panel run, ask whether any label needs another.
-/// Ink still consumes the complete source, even when this returns false.
-pub(in super::super::super) type Demand<'a> = dyn FnMut(&mut Windows, usize) -> Result<bool> + 'a;
 
 #[derive(Default)]
 pub(in super::super::super) struct Windows {
     parts: Vec<Window>,
+    pending: VecDeque<Pending>,
     pens: usize,
 }
 
@@ -71,19 +46,14 @@ fn mismatch() -> Error {
 }
 
 impl Windows {
-    pub(super) fn count(&self) -> usize {
-        self.parts.len()
-    }
-
     pub(super) fn record(
         &mut self,
         ink: &[Run],
-        visible: Vec<Run>,
+        commands: Vec<Vec<Piece>>,
         count: usize,
         contour: usize,
-        panel: &super::viewport::Panel<'_>,
-        more: &mut Demand<'_>,
-    ) -> Result<bool> {
+        closed: bool,
+    ) -> Result<()> {
         let mut origins = Vec::new();
         origins
             .try_reserve(count)
@@ -94,55 +64,128 @@ impl Windows {
                 crate::operation::check()?;
                 push(
                     &mut origins[piece.occurrence],
-                    (self.pens + pen, ordinal, &piece.span),
+                    (self.pens + pen, ordinal, piece.span.clone()),
                 )?;
             }
         }
         self.pens += ink.len();
-        for mut run in visible {
-            run.contour = contour;
-            let mut owner = None;
-            let mut links = Vec::new();
-            for piece in &run.pieces {
-                crate::operation::check()?;
-                let &(pen, parent, span) = origins[piece.occurrence]
-                    .iter()
-                    .find(|(_, _, span)| {
-                        span.start.t <= piece.span.start.t && span.end.t >= piece.span.end.t
-                    })
-                    .ok_or_else(mismatch)?;
-                if owner.replace(pen).is_some_and(|prev| prev != pen) {
-                    return Err(mismatch());
-                }
-                push(
-                    &mut links,
-                    Link {
-                        parent,
-                        original: span.clone(),
-                        stations: 0. ..0.,
-                        cells: Vec::new(),
-                    },
-                )?;
-            }
-            let branch = run.branch(panel.tf, panel.frame, panel.map)?;
-            push(
-                &mut self.parts,
-                Window {
-                    pen: owner.ok_or_else(mismatch)?,
-                    run,
-                    branch,
-                    links,
-                    measured: None,
-                    holes: Vec::new(),
-                },
-            )?;
-            if !more(self, self.parts.len() - 1)? {
+        self.pending
+            .try_reserve(1)
+            .map_err(|_| Error::Render("panel contour allocation failed".into()))?;
+        self.pending.push_back(Pending {
+            commands,
+            origins,
+            contour,
+            closed,
+            visible: std::vec::IntoIter::default(),
+        });
+        Ok(())
+    }
+
+    pub(in super::super::super) fn ensure(
+        &mut self,
+        ordinal: usize,
+        tf: &super::Transform2D,
+        frame: &super::FrameContext<'_>,
+        map: &CurveMap,
+    ) -> Result<bool> {
+        let panel = viewport::Panel {
+            tf,
+            frame,
+            map,
+            ink: false,
+        };
+        while self.parts.len() <= ordinal {
+            let Some(pending) = self.pending.front_mut() else {
                 return Ok(false);
+            };
+            if !pending.commands.is_empty() {
+                pending.clip(&panel)?;
             }
+            let Some(mut run) = pending.visible.next() else {
+                self.pending.pop_front();
+                continue;
+            };
+            run.contour = pending.contour;
+            push(&mut self.parts, pending.link(run, &panel)?)?;
         }
         Ok(true)
     }
+}
 
+impl Pending {
+    fn clip(&mut self, panel: &viewport::Panel<'_>) -> Result<()> {
+        let f = panel.frame;
+        let same = f.panel_left == 0.
+            && f.panel_top == 0.
+            && f.panel_width.to_bits() == f.figure_width.to_bits()
+            && f.panel_height.to_bits() == f.figure_height.to_bits();
+        let mut visible = Runs::default();
+        for command in std::mem::take(&mut self.commands) {
+            crate::operation::check()?;
+            let mut local = Vec::new();
+            for piece in command {
+                if same && piece.unbounded() {
+                    // The figure already clipped this pole to the same rectangle.
+                    let start = local.len();
+                    for (_, _, span) in &self.origins[piece.occurrence] {
+                        push(
+                            &mut local,
+                            Piece {
+                                span: span.clone(),
+                                ..piece
+                            },
+                        )?;
+                    }
+                    local[start..]
+                        .sort_unstable_by(|a, b| a.span.start.t.total_cmp(&b.span.start.t));
+                } else {
+                    panel.clip(&piece, &mut local)?;
+                }
+            }
+            visible.connect(local)?;
+        }
+        self.visible = visible.finish(self.closed)?.into_iter();
+        Ok(())
+    }
+
+    fn link(&self, run: Run, panel: &viewport::Panel<'_>) -> Result<Window> {
+        let mut owner = None;
+        let mut links = Vec::new();
+        for piece in &run.pieces {
+            crate::operation::check()?;
+            let &(pen, parent, ref span) = self.origins[piece.occurrence]
+                .iter()
+                .find(|(_, _, span)| {
+                    span.start.t <= piece.span.start.t && span.end.t >= piece.span.end.t
+                })
+                .ok_or_else(mismatch)?;
+            if owner.replace(pen).is_some_and(|prev| prev != pen) {
+                return Err(mismatch());
+            }
+            push(
+                &mut links,
+                Link {
+                    parent,
+                    original: span.clone(),
+                    stations: 0. ..0.,
+                    cells: Vec::new(),
+                },
+            )?;
+        }
+        let branch = run.branch(panel.tf, panel.frame, panel.map)?;
+        Ok(Window {
+            pen: owner.ok_or_else(mismatch)?,
+            run,
+            branch,
+            links,
+            measured: None,
+            holes: Vec::new(),
+        })
+    }
+}
+
+impl Windows {
     pub(in super::super::super) fn select(
         &mut self,
         ordinal: usize,

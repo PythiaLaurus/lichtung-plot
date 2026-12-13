@@ -788,8 +788,9 @@ duplicate its description. Index
 each run, object and decoration by its own line and local frame relative
 to the common pivot. End decorations at each break. Keep a single member,
 source and description in reading order. For repeated labels this unit
-of ownership is one original group in its actual panel and installation,
-regardless of how many lines that group consumes. Metrics, bounds, picking,
+of ownership is one original group in its actual panel and installation.
+Uniform selection shares a size, not the selected lines, placements or
+stroke reservations. Metrics, bounds, picking,
 extraction and publication consume those frames without reflow.
 
 A terminal travel clip belongs to the command, relative to its rounded

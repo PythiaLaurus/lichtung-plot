@@ -580,3 +580,82 @@ fn exhaustion_hides_the_whole_label_but_requires_a_real_start() -> Result<()> {
     assert!(error.contains("tangent"), "{error}");
     Ok(())
 }
+
+#[test]
+fn uniform_continuation_reopens_a_locally_finished_route() -> Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, Layer},
+        text::{TextFit, TextFitGrouping, TextLayout},
+        CategoryValues, NumericValues, Theme,
+    };
+    let style = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone();
+    let text =
+        |s: &str, size| -> Result<Text> { Ok(Text::new(s).style(style.clone().font_size(size)?)) };
+    let width = |s, size| -> Result<_> { Ok(text(s, size)?.measure()?.lines()[0].advance()) };
+    // A fits at 16 but strands WWWW on part 1 at 10. B fits in one
+    // line at 10 but needs a second part at the only common sizes.
+    let a = width("W W ", 12.345)? - 1. / 1024.;
+    let edited = "W WW WWWW";
+    let b = width(edited, 10.)?;
+    let end = width("WWWW", 12.345)?;
+    let rows = [
+        ("a", -100., Some(30.)),
+        ("a", a, Some(30.)),
+        ("a", 0., None),
+        ("a", 0., Some(60.)),
+        ("a", a, Some(60.)),
+        ("a", 0., None),
+        ("a", 0., Some(90.)),
+        ("a", 120., Some(90.)),
+        ("b", 0., Some(120.)),
+        ("b", b, Some(120.)),
+        ("b", 0., None),
+        ("b", 0., Some(150.)),
+        ("b", end, Some(150.)),
+    ];
+    let roads = Layer::new([Element::line()])
+        .x(NumericValues::new("x", rows.map(|r| r.1)))?
+        .y(NumericValues::nullable("y", rows.map(|r| r.2)))?
+        .group(CategoryValues::new("g", rows.map(|r| r.0))?)?
+        .transform(Transform2D::figure_px())?;
+    let plot = Plot::drawing().size(180, 180).add_named(roads, "roads")?;
+    let road = plot.element_ref("roads")?;
+    let stroke = plot.element_ref(ElementQuery::children(&road))?.group("b");
+    let layout =
+        TextLayout::default().fit(TextFit::range(10., 16.)?.grouping(TextFitGrouping::Uniform));
+    let label = Element::pathtext(road, text("W W WWWW", 16.)?.layout(layout.clone()))
+        .repeat_groups(true)
+        .continue_parts(true)
+        .visible_only(true)
+        .gap(2.)?;
+    let plot = plot.add_named(label, "names")?;
+    let names = plot.element_ref("names")?;
+    let plot = plot.edit_elements(
+        [names.group("b")],
+        [ElementEdit::text(text(edited, 10.)?.layout(layout))],
+    )?;
+    let frame = plot.render_for_picking()?;
+    let ma = frame.output().text_metrics(names.group("a"))?;
+    let mb = frame.output().text_metrics(names.group("b"))?;
+    let size = ma.font_size();
+    assert_eq!(size.to_bits(), mb.font_size().to_bits());
+    assert!(width("W W ", size)? > a && width("WWWW", size)? <= end);
+    assert_eq!((ma.line_count(), mb.line_count()), (3, 2));
+    assert_eq!(
+        mb.lines()[0].path().unwrap().interval(),
+        (0., width("W WW ", size)?)
+    );
+    // B's local first-line cut must disappear; its new last line cuts.
+    let ink = |p| -> Result<_> {
+        Ok(frame
+            .hit_test(p)?
+            .iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke)))
+    };
+    assert!(ink((b - 4., 120.))? && !ink((8., 150.))?);
+    Ok(())
+}

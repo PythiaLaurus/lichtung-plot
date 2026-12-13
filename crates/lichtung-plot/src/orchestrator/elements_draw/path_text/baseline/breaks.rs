@@ -5,7 +5,7 @@ mod crossings;
 mod symlog;
 mod viewport;
 mod windows;
-pub(in super::super) use windows::{Demand, Windows};
+pub(in super::super) use windows::Windows;
 
 use super::{projected, CurveMap, FrameContext, Source, Transform2D};
 use crate::coordinates::space::curve::{BranchInput, CurveBranch};
@@ -16,7 +16,7 @@ use crossings::{Axis, Cut};
 use kurbo::ParamCurve;
 use num_bigint::Sign;
 use projected::{Branch, Cell};
-use std::ops::{ControlFlow, Range};
+use std::ops::Range;
 use std::rc::Rc;
 
 fn push<T>(target: &mut Vec<T>, value: T) -> Result<()> {
@@ -486,44 +486,6 @@ fn needs_partition(map: &CurveMap, frame: &FrameContext<'_>) -> bool {
     map.gaps(frame).iter().any(|g| !g.is_empty()) || can_have_poles(map)
 }
 
-pub(super) fn select(
-    resolved: &super::super::ResolvedGuide<'_>,
-    frame: &FrameContext<'_>,
-    map: &CurveMap,
-    mut visit: impl FnMut(usize, Run) -> Result<bool>,
-) -> Result<bool> {
-    let guide = resolved.guide;
-    let tf = &resolved.transform;
-    if !guide.visible_only && !needs_partition(map, frame) {
-        return Ok(false);
-    }
-    let clip = if guide.visible_only {
-        Clip::Panel
-    } else {
-        Clip::None
-    };
-    let mut ordinal = 0;
-    visit_runs(resolved.geometry.path(), tf, frame, map, clip, |run| {
-        let part = ordinal;
-        ordinal += 1;
-        if part >= guide.part && visit(part, run)? {
-            return Ok(ControlFlow::Break(()));
-        }
-        Ok(ControlFlow::Continue(()))
-    })?;
-    if ordinal > guide.part {
-        return Ok(true);
-    }
-    let stage = if guide.visible_only {
-        "visible_only panel clipping"
-    } else {
-        "domain and axis breaks"
-    };
-    Err(Error::Render(
-        format!("missing pathtext part; {ordinal} continuous parts after {stage}").into(),
-    ))
-}
-
 /// Ordinary placement ordinals are independent of the ink window.
 /// A pole can leave zero, one or many painted fragments. No such
 /// fragment is a finite substitute for its parent label run.
@@ -541,12 +503,15 @@ enum Slot {
 }
 
 impl Index {
-    pub(in super::super) fn count(&self, visible: bool) -> usize {
-        if visible {
-            self.windows.as_ref().expect("panel index").count()
-        } else {
-            self.slots.len()
+    pub(super) fn new(visible: bool) -> Self {
+        Self {
+            windows: visible.then(Windows::default),
+            ..Self::default()
         }
+    }
+
+    pub(in super::super) fn count(&self) -> usize {
+        self.slots.len()
     }
 
     pub(in super::super) fn resolve(&self, part: usize) -> Result<usize> {
@@ -627,28 +592,7 @@ impl Full {
     }
 }
 
-pub(super) struct Capture<'a, 'b> {
-    pub index: &'a mut Index,
-    pub demand: Option<&'a mut Demand<'b>>,
-}
-
-pub(super) enum Clip<'a, 'b> {
-    None,
-    Panel,
-    /// Only unbounded pieces need a finite drawing window.
-    Ink(Option<Capture<'a, 'b>>),
-}
-
-/// Walk the source once, in contour order. Ink visits every run; text
-/// stops at its selected run without validating unrelated infinite ends.
-pub(super) fn visit_runs<T>(
-    path: &crate::elements::Path2D,
-    tf: &Transform2D,
-    frame: &FrameContext<'_>,
-    map: &CurveMap,
-    clip: Clip<'_, '_>,
-    mut visit: impl FnMut(Run) -> Result<ControlFlow<T>>,
-) -> Result<Option<T>> {
+fn boundaries<'a>(map: &'a CurveMap, frame: &FrameContext<'a>) -> Result<Vec<Boundaries<'a>>> {
     let gaps = map.gaps(frame);
     let mut arms = Vec::new();
     for negative in [[false, false], [true, false], [false, true], [true, true]] {
@@ -668,75 +612,193 @@ pub(super) fn visit_runs<T>(
             },
         )?;
     }
-    let panel = (!matches!(clip, Clip::None)).then_some(viewport::Panel {
+    Ok(arms)
+}
+
+// Partition once in source order. Ink always visits the whole contour;
+// keep the original pieces for panel clipping only on requested routes.
+fn split(
+    commands: &[crate::elements::PathCommand],
+    range: Range<usize>,
+    contour: usize,
+    arms: &[Boundaries<'_>],
+    panel: &viewport::Panel<'_>,
+    visible: bool,
+    index: Option<&mut Index>,
+) -> Result<Vec<Run>> {
+    let map = panel.map;
+    let dual = index.is_some() && can_have_poles(map);
+    let mut runs = Runs::default();
+    let mut queued = index
+        .as_ref()
+        .and_then(|i| i.windows.as_ref())
+        .map(|_| Vec::new());
+    let mut ordinal = 0;
+    let mut full = dual.then(Full::default);
+    let closed = super::walk(&commands[range.clone()], range.start, |index, source| {
+        if source.empty() {
+            return Ok(());
+        }
+        let mut pieces = partition(arms, index, source)?;
+        if full.is_some() || queued.is_some() {
+            for piece in &mut pieces {
+                piece.occurrence = ordinal;
+                ordinal += 1;
+            }
+        }
+        if let Some(full) = &mut full {
+            full.add(&pieces)?;
+        }
+        let pieces = if let Some(queued) = &mut queued {
+            let ink = window(pieces.clone(), panel)?;
+            push(queued, pieces)?;
+            ink
+        } else if visible || panel.ink {
+            window(pieces, panel)?
+        } else {
+            pieces
+        };
+        runs.connect(pieces)
+    })
+    .map_err(|e| e.with_prefix(&format!("source contour {contour}")))?;
+    let mut runs = runs.finish(closed)?;
+    if let Some(index) = index {
+        if let Some(queued) = queued {
+            index
+                .windows
+                .as_mut()
+                .expect("panel index")
+                .record(&runs, queued, ordinal, contour, closed)?;
+        }
+        index.record(
+            full,
+            &runs,
+            closed,
+            contour,
+            map,
+            !needs_partition(map, panel.frame),
+        )?;
+    }
+    for run in &mut runs {
+        run.contour = contour;
+    }
+    Ok(runs)
+}
+
+pub(super) fn visit_ink(
+    path: &crate::elements::Path2D,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    map: &CurveMap,
+    mut index: Option<&mut Index>,
+    mut visit: impl FnMut(Run) -> Result<()>,
+) -> Result<()> {
+    let arms = boundaries(map, frame)?;
+    let panel = viewport::Panel {
         tf,
         frame,
         map,
-        ink: matches!(clip, Clip::Ink(_)),
-    });
-    let (mut index, mut demand) = match clip {
-        Clip::Ink(Some(Capture { index, demand })) => {
-            if demand.is_some() {
-                index.windows = Some(Windows::default());
-            }
-            (Some(index), demand)
-        }
-        _ => (None, None),
+        ink: true,
     };
-    let dual = index.is_some() && can_have_poles(map);
-    let raw = index.is_some() && !needs_partition(map, frame);
     let commands = path.commands();
     for (contour, range) in super::contours(commands).enumerate() {
-        let range = range?;
-        let mut runs = Runs::default();
-        let mut clipped = demand.as_ref().map(|_| Runs::default());
-        let mut ordinal = 0;
-        let mut full = dual.then(Full::default);
-        let closed = super::walk(&commands[range.clone()], range.start, |index, source| {
-            if source.empty() {
-                return Ok(());
-            }
-            let mut pieces = partition(&arms, index, source)?;
-            if full.is_some() || clipped.is_some() {
-                for piece in &mut pieces {
-                    piece.occurrence = ordinal;
-                    ordinal += 1;
-                }
-            }
-            if let Some(full) = &mut full {
-                full.add(&pieces)?;
-            }
-            let pieces = match (panel.as_ref(), &mut clipped) {
-                (Some(panel), Some(visible)) => windows::split(pieces, panel, visible)?,
-                (Some(panel), None) => window(pieces, panel)?,
-                (None, _) => pieces,
-            };
-            runs.connect(pieces)
-        })
-        .map_err(|e| e.with_prefix(&format!("source contour {contour}")))?;
-        let runs = runs.finish(closed)?;
-        if let Some(index) = index.as_deref_mut() {
-            if let (Some(clipped), Some(more)) = (clipped, demand.as_deref_mut()) {
-                let viewport = clipped.finish(closed)?;
-                if !index.windows.as_mut().expect("panel index").record(
-                    &runs,
-                    viewport,
-                    ordinal,
-                    contour,
-                    panel.as_ref().expect("ink"),
-                    more,
-                )? {
-                    demand = None;
-                }
-            }
-            index.record(full, &runs, closed, contour, map, raw)?;
+        for run in split(
+            commands,
+            range?,
+            contour,
+            &arms,
+            &panel,
+            false,
+            index.as_deref_mut(),
+        )? {
+            visit(run)?;
         }
-        for mut run in runs {
-            run.contour = contour;
-            if let ControlFlow::Break(value) = visit(run)? {
-                return Ok(Some(value));
+    }
+    Ok(())
+}
+
+/// Resume after the last requested run. A later joint trial can need
+/// another part in the same contour, without revisiting the earlier cuts.
+#[derive(Default)]
+pub(super) struct Cursor {
+    command: usize,
+    contour: usize,
+    ordinal: usize,
+    pending: std::vec::IntoIter<Run>,
+}
+
+pub(super) enum Segment {
+    Whole(usize, Range<usize>),
+    Cut(Run),
+}
+
+impl Cursor {
+    pub(super) fn next(
+        &mut self,
+        resolved: &super::super::ResolvedGuide<'_>,
+        frame: &FrameContext<'_>,
+        map: &CurveMap,
+    ) -> Result<Option<Segment>> {
+        let guide = resolved.guide;
+        let commands = resolved.geometry.path().commands();
+        let cuts = guide.visible_only || needs_partition(map, frame);
+        loop {
+            if let Some(run) = self.pending.next() {
+                self.ordinal += 1;
+                if self.ordinal > guide.part {
+                    return Ok(Some(Segment::Cut(run)));
+                }
+                continue;
+            }
+            let Some(range) = super::contours(&commands[self.command..])
+                .next()
+                .transpose()?
+            else {
+                if self.ordinal > guide.part {
+                    return Ok(None);
+                }
+                let stage = if guide.visible_only {
+                    " after visible_only panel clipping"
+                } else if cuts {
+                    " after domain and axis breaks"
+                } else {
+                    ""
+                };
+                return Err(Error::Render(
+                    format!(
+                        "missing pathtext part; {} continuous parts{stage}",
+                        self.ordinal
+                    )
+                    .into(),
+                ));
+            };
+            let range = self.command..self.command + range.end;
+            self.command = range.end;
+            let contour = self.contour;
+            self.contour += 1;
+            if cuts {
+                let panel = viewport::Panel {
+                    tf: &resolved.transform,
+                    frame,
+                    map,
+                    ink: false,
+                };
+                self.pending = split(
+                    commands,
+                    range,
+                    contour,
+                    &boundaries(map, frame)?,
+                    &panel,
+                    guide.visible_only,
+                    None,
+                )?
+                .into_iter();
+            } else {
+                self.ordinal += 1;
+                if self.ordinal > guide.part {
+                    return Ok(Some(Segment::Whole(contour, range)));
+                }
             }
         }
     }
-    Ok(None)
 }

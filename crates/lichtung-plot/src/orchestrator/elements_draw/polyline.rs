@@ -157,17 +157,15 @@ pub(super) struct Routes<'a> {
     routes: &'a [Route],
 }
 
-impl Routes<'_> {
-    pub(super) fn keyed(&self) -> impl Iterator<Item = (&GroupKey, &Route)> {
+impl<'a> Routes<'a> {
+    pub(super) fn keyed(&self) -> impl Iterator<Item = (&'a GroupKey, &'a Route)> {
         self.partition
             .rows
             .iter()
             .zip(self.routes)
             .filter_map(|((_, k), r)| Some((k.as_ref()?, r)))
     }
-}
 
-impl<'a> Routes<'a> {
     pub(super) fn select(
         &self,
         key: Option<&GroupKey>,
