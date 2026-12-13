@@ -209,6 +209,12 @@ as for drawing the path. Keep its source commands and project the selected
 continuous parts in that frame. Group opacity, visibility and visual clips
 affect carrier ink, not the default centreline or the label's paint scope.
 
+Use one [signed crossing rule](05_LAYOUT_SYSTEM.md#native-path-ink) for
+`Path2D::contains_point`, picking, clip coverage and frozen ink, including
+glyphs and expanded stroke outlines. Apply NonZero or EvenOdd to the sum
+over the whole compound fill. A hole excludes covered marks from visible
+bounds, extraction and picking even when their bounding boxes overlap.
+
 Native `Element::line_xy` and layer-bound `Element::line()` connect in
 **source space**. Take paired inline vertices when present, otherwise
 resolve the owning layer's x and y columns in the effective frame. Preserve

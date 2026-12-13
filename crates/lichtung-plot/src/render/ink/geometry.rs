@@ -3,18 +3,17 @@
 //! cancelling contours, positive winding in every extreme quantum strip
 //! is required before an outward-rounded tight bound is accepted.
 
+mod crossings;
+
 use super::Precision;
+use crate::style::FillRule;
 use crate::{
     layout::{InkExtent, Rect},
     Result,
 };
+use crossings::roots;
+pub(crate) use crossings::{contains, winding};
 use kurbo::{Affine, BezPath, ParamCurve, ParamCurveExtrema, PathEl, PathSeg, Point, Shape, Vec2};
-
-#[derive(Clone, Copy)]
-pub(crate) enum FillRule {
-    NonZero,
-    EvenOdd,
-}
 
 pub(crate) struct ClipPath {
     pub(crate) path: BezPath,
@@ -22,31 +21,18 @@ pub(crate) struct ClipPath {
 }
 
 impl ClipPath {
-    pub(crate) fn new(svg_d: &str, rule: crate::style::FillRule) -> Result<Self> {
+    pub(crate) fn new(svg_d: &str, rule: FillRule) -> Result<Self> {
         let path = BezPath::from_svg(svg_d)
             .map_err(|_| crate::Error::Render("invalid native clip path".into()))?;
         Ok(Self {
             path: close_for_fill(&path),
-            rule: match rule {
-                crate::style::FillRule::NonZero => FillRule::NonZero,
-                crate::style::FillRule::EvenOdd => FillRule::EvenOdd,
-            },
+            rule,
         })
     }
 
     pub(crate) fn bounds(&self) -> Result<Rect> {
         let b = self.path.bounding_box();
         Rect::new(b.x0, b.y0, b.width(), b.height())
-    }
-}
-
-impl FillRule {
-    fn contains(self, path: &BezPath, point: Point) -> bool {
-        let winding = path.winding(point);
-        match self {
-            Self::NonZero => winding != 0,
-            Self::EvenOdd => winding % 2 != 0,
-        }
     }
 }
 
@@ -183,41 +169,6 @@ pub(super) fn path_bounds(path: &BezPath) -> Result<Option<Rect>> {
     )?))
 }
 
-// Solve intersections with an axis-parallel line in the actual polynomial
-// coordinate, avoiding flattened chords and a device-pixel tolerance.
-fn roots(seg: PathSeg, axis: usize, value: f64) -> impl Iterator<Item = f64> {
-    let coordinate = |point: Point| if axis == 0 { point.x } else { point.y };
-    let polynomial = match seg {
-        PathSeg::Line(line) => {
-            let a = coordinate(line.p0) - value;
-            let b = coordinate(line.p1) - value;
-            [a, b - a, 0., 0.]
-        }
-        PathSeg::Quad(quad) => {
-            let a = coordinate(quad.p0) - value;
-            let b = coordinate(quad.p1) - value;
-            let c = coordinate(quad.p2) - value;
-            [a, 2. * (b - a), a - 2. * b + c, 0.]
-        }
-        PathSeg::Cubic(cubic) => {
-            let a = coordinate(cubic.p0) - value;
-            let b = coordinate(cubic.p1) - value;
-            let c = coordinate(cubic.p2) - value;
-            let d = coordinate(cubic.p3) - value;
-            [
-                a,
-                3. * (b - a),
-                3. * (a - 2. * b + c),
-                -a + 3. * b - 3. * c + d,
-            ]
-        }
-    };
-    let [a, b, c, d] = polynomial;
-    kurbo::common::solve_cubic(a, b, c, d)
-        .into_iter()
-        .filter(|t| (0. ..=1.).contains(t))
-}
-
 fn segment_pieces(seg: PathSeg, clip: Rect, mut visit: impl FnMut(PathSeg, Point)) {
     let [left, top, right, bottom] = edges(clip);
     let mut split = Vec::with_capacity(14);
@@ -251,8 +202,9 @@ pub(crate) fn covers_rect(path: &BezPath, rule: FillRule, clip: Rect) -> Result<
         }
     }
     let [left, top, right, bottom] = edges(clip);
-    Ok(Some(rule.contains(
+    Ok(Some(contains(
         path,
+        rule,
         Point::new(f64::midpoint(left, right), f64::midpoint(top, bottom)),
     )))
 }
@@ -287,7 +239,7 @@ fn witness(path: &BezPath, rule: FillRule, axis: usize, value: f64, clip: Rect) 
             } else {
                 Point::new(middle, value)
             };
-            if rule.contains(path, point) {
+            if contains(path, rule, point) {
                 return Ok(true);
             }
         }
@@ -537,7 +489,7 @@ pub(crate) fn filled_path(
         });
     }
     for corner in corners(clip) {
-        if rule.contains(path, corner) {
+        if contains(path, rule, corner) {
             candidates.point(corner);
         }
     }

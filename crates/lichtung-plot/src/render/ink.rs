@@ -14,11 +14,11 @@ use svgtypes::{
 use crate::{
     composition::ImageRendering,
     layout::{InkExtent, Rect},
-    style::{LineCap, LineJoin},
+    style::{FillRule, LineCap, LineJoin},
     Error, Result,
 };
 
-use geometry::{Cap, FillRule, Join, Pen};
+use geometry::{Cap, Join, Pen};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Precision {
@@ -443,13 +443,9 @@ pub(crate) fn frozen_path(
         if geometry::path_bounds(&bez)?.is_some_and(|bounds| clip.contains(bounds)) {
             return Ok(InkExtent::Unknown);
         }
-        let rule = match path.get_fill_rule() {
-            crate::style::FillRule::EvenOdd => FillRule::EvenOdd,
-            crate::style::FillRule::NonZero => FillRule::NonZero,
-        };
         ink = geometry::filled_path(
             &geometry::close_for_fill(&bez),
-            rule,
+            path.get_fill_rule(),
             clip,
             Precision::Continuous,
         )?;

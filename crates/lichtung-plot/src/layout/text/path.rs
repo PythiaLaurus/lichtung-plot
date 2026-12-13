@@ -210,7 +210,7 @@ impl PathPlan {
             }) {
                 match geometry::filled_path(
                     &band.path,
-                    geometry::FillRule::NonZero,
+                    crate::style::FillRule::NonZero,
                     clip,
                     Precision::OutwardQuantum,
                 )? {

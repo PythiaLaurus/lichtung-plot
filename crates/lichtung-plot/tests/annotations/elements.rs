@@ -576,6 +576,32 @@ fn local_bounds_clip_the_actual_rotated_text_and_survive_frozen_translation() ->
 }
 
 #[test]
+fn decimal_cubic_fill_and_picking_agree_across_the_arch() -> Result<()> {
+    use lichtung_plot::{elements::Path2D, style::FillRule};
+
+    let arch = Path2D::new()
+        .move_to(30., 200.1)?
+        .cubic_to(130., 40., 230., 40., 330., 200.1)?
+        .close();
+    let plot = Plot::drawing().size(360, 240).add(
+        Element::path(arch.clone())
+            .transform(Transform2D::figure_px())
+            .no_stroke()
+            .fill_paint(Color::rgb(40, 110, 180)),
+    )?;
+    let frame = plot.render_for_picking()?;
+    // x = 30 + 300t; y = 200.1 - 480.3t(1-t). Both crossings
+    // matter even though the leading power coefficient nearly vanishes.
+    for x in [50., 179., 300.] {
+        let t = (x - 30.) / 300.;
+        let inside = 139. > 200.1 - 480.3 * t * (1. - t);
+        assert_eq!(arch.contains_point((x, 139.), FillRule::NonZero), inside);
+        assert_eq!(!frame.hit_test((x, 139.))?.is_empty(), inside);
+    }
+    Ok(())
+}
+
+#[test]
 fn clipped_dashed_cubic_has_no_ink_at_zero_width_butt_runs() -> Result<()> {
     use lichtung_plot::{
         coordinates::DataClip,

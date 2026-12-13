@@ -25,7 +25,7 @@ use crate::render::backend::{
     POLYGON_MITER_LIMIT,
 };
 use crate::render::coordinates::{CanonicalBox, CanonicalPoint, CanonicalRoundedBox};
-use crate::render::ink::geometry::{close_for_fill, covers_rect, FillRule as InkFillRule};
+use crate::render::ink::geometry::{self, close_for_fill, covers_rect};
 use crate::render::ink::stroke_outline;
 use crate::render::pixel_field::FrozenPixelImage;
 use crate::render::primitives::{
@@ -126,7 +126,7 @@ impl PickClipKind {
                     return false;
                 }
                 let c = closed.get_or_init(|| close_for_fill(bez));
-                winding_contains(c, *rule, pt)
+                geometry::contains(c, *rule, pt)
             }
         }
     }
@@ -411,7 +411,9 @@ impl ExpandedStroke {
         } else {
             return false;
         }
-        if !self.outline.elements().is_empty() && self.outline.winding(pt) != 0 {
+        if !self.outline.elements().is_empty()
+            && geometry::contains(&self.outline, FillRule::NonZero, pt)
+        {
             return true;
         }
         self.zero_caps.iter().any(|c| c.contains(pt))
@@ -1115,11 +1117,7 @@ impl PickLeafGeom {
                     return false;
                 };
                 let c = closed.get_or_init(|| close_for_fill(bez));
-                let ir = match rule {
-                    FillRule::NonZero => InkFillRule::NonZero,
-                    FillRule::EvenOdd => InkFillRule::EvenOdd,
-                };
-                matches!(covers_rect(c, ir, rect), Ok(Some(true)))
+                matches!(covers_rect(c, *rule, rect), Ok(Some(true)))
             }
             Self::PathStroke {
                 bez,
@@ -1136,7 +1134,7 @@ impl PickLeafGeom {
                 };
                 let exp = expanded.get_or_init(|| ExpandedStroke::build(bez, stroke));
                 matches!(
-                    covers_rect(&exp.outline, InkFillRule::NonZero, rect),
+                    covers_rect(&exp.outline, FillRule::NonZero, rect),
                     Ok(Some(true))
                 )
             }
@@ -1197,7 +1195,7 @@ impl PickLeafGeom {
                 bez, closed, rule, ..
             } => {
                 let c = closed.get_or_init(|| close_for_fill(bez));
-                if winding_contains(c, *rule, pt) {
+                if geometry::contains(c, *rule, pt) {
                     return Some((0.0, pt));
                 }
                 nearest_point_on_filled(c, *rule, pt)
@@ -1283,7 +1281,7 @@ fn nearest_point_on_filled(closed: &BezPath, rule: FillRule, pt: Point) -> Optio
         for step in [1e-4, 1e-3, 1e-2] {
             for sign in [1.0, -1.0] {
                 let cand = Point::new(on_edge.x + nx * sign * step, on_edge.y + ny * sign * step);
-                if winding_contains(closed, rule, cand) {
+                if geometry::contains(closed, rule, cand) {
                     return Some((dist, cand));
                 }
             }
@@ -1346,7 +1344,7 @@ impl PickLeaf {
                 object_bbox,
             } => {
                 let c = closed.get_or_init(|| close_for_fill(bez));
-                if winding_contains(c, *rule, pt) {
+                if geometry::contains(c, *rule, pt) {
                     paint.alpha_at(pt, *object_bbox)
                 } else {
                     0.0
@@ -2862,14 +2860,6 @@ fn krect_intersect(a: KRect, b: KRect) -> Option<KRect> {
     let x1 = a.x1.min(b.x1);
     let y1 = a.y1.min(b.y1);
     (x0 <= x1 && y0 <= y1).then_some(KRect::new(x0, y0, x1, y1))
-}
-
-fn winding_contains(closed: &BezPath, rule: FillRule, pt: Point) -> bool {
-    let w = closed.winding(pt);
-    match rule {
-        FillRule::NonZero => w != 0,
-        FillRule::EvenOdd => w % 2 != 0,
-    }
 }
 
 #[cfg(test)]

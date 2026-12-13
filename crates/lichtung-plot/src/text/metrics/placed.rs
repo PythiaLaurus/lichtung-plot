@@ -334,7 +334,7 @@ impl PageInk<'_> {
 // underline), its visible ink is exactly the clip fill in that region.
 // Never promote an overlap of two bounding boxes to visible ink.
 fn clipped_fill(path: &BezPath, clip: Rect, boundary: Option<&ClipPath>) -> Result<InkExtent> {
-    use geometry::FillRule::NonZero;
+    use crate::style::FillRule::NonZero;
     let Some(boundary) = boundary else {
         return geometry::filled_path(path, NonZero, clip, Precision::OutwardQuantum);
     };

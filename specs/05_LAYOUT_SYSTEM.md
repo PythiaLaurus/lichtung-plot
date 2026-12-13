@@ -535,6 +535,15 @@ The existing point-only renderer for arbitrary callbacks, category
 remaps and joint coordinates has no such bound. Other mark primitives
 and scientific series retain their own connection rules.
 
+For fill membership cast a horizontal ray to the left. Each traversal
+owns its smaller y and excludes its larger y. Count decreasing y as +1
+and increasing y as −1. Horizontal spans contribute nothing; a touch
+without crossing has zero net winding. Use the retained Bézier for both
+ray crossings and axial clip intersections. Bracket intersections on
+monotone intervals, keeping shared endpoints identical. A small leading
+power coefficient does not justify reducing the curve's degree, and
+the projection tolerance above is not a fill tolerance.
+
 ### Rigid Path Labels
 
 Rust `Plot::pathtext(carrier, text)?` adds a native `ElementRole::PathText`

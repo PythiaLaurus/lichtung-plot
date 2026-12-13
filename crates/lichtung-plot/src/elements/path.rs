@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 use kurbo::{BezPath, PathEl, Point};
 
 use crate::layers::LineSpace;
+use crate::render::ink::geometry;
 use crate::style::FillRule;
 use crate::{Error, Result};
 
@@ -884,7 +885,7 @@ impl Path2D {
             let sample_point = |sp: &BezPath| -> Option<Point> {
                 let bb = sp.bounding_box();
                 let center = bb.center();
-                if sp.winding(center) != 0 {
+                if geometry::winding(sp, center) != 0 {
                     return Some(center);
                 }
                 sp.elements().iter().find_map(PathEl::end_point)
@@ -902,7 +903,9 @@ impl Path2D {
                                 .iter()
                                 .enumerate()
                                 .filter(|&(j, (sp_j, area_j))| {
-                                    j != i && area_j.abs() > abs_a && sp_j.winding(pt) != 0
+                                    j != i
+                                        && area_j.abs() > abs_a
+                                        && geometry::winding(sp_j, pt) != 0
                                 })
                                 .count()
                         });
@@ -926,7 +929,7 @@ impl Path2D {
                                 .iter()
                                 .enumerate()
                                 .filter(|&(j, (_, area_j))| j != i && area_j.abs() > abs_a)
-                                .map(|(_, (sp_j, _))| sp_j.winding(pt))
+                                .map(|(_, (sp_j, _))| geometry::winding(sp_j, pt))
                                 .sum()
                         });
                         let self_sign = if *area_i >= 0.0 { 1 } else { -1 };
@@ -1277,20 +1280,16 @@ impl Path2D {
         out
     }
 
-    /// Test whether a point `(x, y)` lies strictly inside this filled path under
-    /// `self.fill_rule` (respecting holes).
+    /// Test membership in the fill under `rule`, implicitly closing open
+    /// contours. A horizontal ray counts the lower y endpoint of each
+    /// traversal and excludes the higher one.
     #[must_use]
     pub fn contains_point(&self, pt: (f64, f64), rule: FillRule) -> bool {
-        use kurbo::Shape as _;
         if self.commands.is_empty() || !pt.0.is_finite() || !pt.1.is_finite() {
             return false;
         }
-        let closed = crate::render::ink::geometry::close_for_fill(&self.to_kurbo());
-        let winding = closed.winding(Point::new(pt.0, pt.1));
-        match rule {
-            FillRule::NonZero => winding != 0,
-            FillRule::EvenOdd => winding % 2 != 0,
-        }
+        let closed = geometry::close_for_fill(&self.to_kurbo());
+        geometry::contains(&closed, rule, Point::new(pt.0, pt.1))
     }
 
     /// Minimum Euclidean distance from `pt` to any segment/curve of this path.
