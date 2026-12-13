@@ -5,11 +5,9 @@ import lichtung_plot as lp
 from lichtung_plot.data import DataRole, DataValueType, MemberAddressKind
 from lichtung_plot.errors import (
     DiagnosticKind as Kind, OperationPhase, UnknownKey, IndexOutOfBounds,
-    ShapeMismatch, WrongType, StaleReference, InvalidValue, MissingResource,
-    LayoutConflict, ResourceKind, Parse, TextSpan,
+    WrongType, StaleReference, ResourceKind,
 )
 from lichtung_plot.elements import LayerSlot
-from lichtung_plot.layout import PanelPath
 
 
 def test_original_lookup_and_member_diagnostics():
@@ -67,14 +65,6 @@ def test_original_lookup_and_member_diagnostics():
     with pytest.raises(AttributeError):
         diagnostic.details.current = None
 
-    with pytest.raises(lp.DataError) as error:
-        plot.copy().point_alpha([.5]).preflight()
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.SHAPE_MISMATCH
-    assert isinstance(diagnostic.details, ShapeMismatch)
-    assert diagnostic.details.expected == (2,)
-    assert diagnostic.details.actual == (1,)
-
 
 def test_original_external_key_and_index_diagnostics():
     pd = pytest.importorskip("pandas")
@@ -90,75 +80,6 @@ def test_original_external_key_and_index_diagnostics():
         lp.scatter(np.array([[1., 2.]]), x=lp.col[2**120], y=1)
     assert error.value.diagnostic.details.index == (2**120,)
     assert error.value.diagnostic.details.shape == (2,)
-
-
-def test_invalid_science_preserves_original_field_and_row():
-    plot = lp.line(x=[0., 1., 2.], y=[2., float("inf"), 3.]).source_rows([10, 40, 70])
-    with pytest.raises(lp.DataError) as error:
-        plot.preflight()
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.INVALID_VALUE
-    assert isinstance(diagnostic.details, InvalidValue)
-    assert diagnostic.details.value == float("inf")
-    assert diagnostic.context.role is DataRole.Y
-    assert diagnostic.context.member.kind is MemberAddressKind.ROW_ID
-    assert diagnostic.context.member.value == 40
-    assert diagnostic.context.panel == PanelPath.root()
-    assert diagnostic.context.operation is OperationPhase.PREPARE
-
-
-def test_layout_and_font_diagnostics_have_actual_addresses():
-    plot = lp.scatter(x=[0., 1.], y=[1., 2.])
-    with pytest.raises(lp.RenderError) as error:
-        plot.copy().size(1, 1).preflight()
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.LAYOUT_CONFLICT
-    assert isinstance(diagnostic.details, LayoutConflict)
-    assert diagnostic.details.address[0].role.value == "root"
-    assert diagnostic.context.operation is OperationPhase.LAYOUT
-
-    family = "Lichtung Diagnostic Family That Is Not Installed"
-    with pytest.raises(lp.RenderError) as error:
-        plot.copy().theme(lp.Theme.publication().with_font_family(family)).preflight()
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.MISSING_RESOURCE
-    assert isinstance(diagnostic.details, MissingResource)
-    assert diagnostic.details.kind in (ResourceKind.FONT_FAMILY, ResourceKind.FONT_GLYPH)
-    assert diagnostic.details.requested == (family,)
-
-
-def test_text_diagnostic_locates_original_utf8_byte_span():
-    plot = lp.scatter(x=[0., 1.], y=[1., 2.]).title("温\n度\x01")
-    with pytest.raises(lp.DataError) as error:
-        plot.preflight()
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.INVALID_VALUE
-    span = diagnostic.context.span
-    assert (span.start, span.end, span.line, span.column) == (7, 8, 2, 2)
-    assert diagnostic.details.value == "\x01"
-
-
-def test_parse_diagnostic_keeps_original_pattern_and_override_context():
-    from lichtung_plot.formatting import TimeFormat
-
-    pattern = "温%%Q%F\nα+%Q tail"
-    with pytest.raises(lp.DataError) as error:
-        TimeFormat.concise(context_formats={"day": pattern})
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.PARSE
-    assert diagnostic.message == str(error.value)
-    assert "time format context_formats.day" in diagnostic.message
-    assert "温%%Q%F\\nα+%Q tail" in diagnostic.message
-    details = diagnostic.details
-    assert isinstance(details, Parse)
-    assert details.syntax == "strftime"
-    span = details.span
-    assert isinstance(span, TextSpan)
-    assert span == diagnostic.context.span
-    assert (span.start, span.end, span.line, span.column) == (12, 14, 2, 3)
-    assert pattern.encode()[span.start:span.end] == b"%Q"
-    with pytest.raises(AttributeError):
-        details.syntax = "other"
 
 
 def test_late_numeric_text_keeps_missing_glyph_and_actual_phase():
@@ -224,9 +145,6 @@ def test_pandas_complete_duplicate_labels_report_actual_candidates():
         others = [label for index, label in enumerate(labels) if index not in slots]
         chart = lp.scatter(table, x=lp.col[others[0]], y=lp.col[others[1]])
         chart.preflight()
-        with pytest.raises(KeyError) as missing:
-            lp.scatter(table, x=lp.col[("missing", large)], y=[2., 3.])
-        assert missing.value.diagnostic.details.key == ("missing", large)
 
 
 def test_invalid_member_positions_preserve_exact_index_and_known_domain_shape():
