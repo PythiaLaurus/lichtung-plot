@@ -32,21 +32,18 @@ pub(crate) const CONTENT_FIELDS: &[&str] = &[
 ];
 pub(crate) const FIXED_FIELDS: &[&str] = &["width", "height", "fit", "position", "image_rendering"];
 
+const MEMBER_FIELDS: &[&str] = &["row_id", "row_slot", "group", "member"];
+
 /// Schema for a stable `36a` drawn-element selector.
 pub(crate) fn drawn_selector_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("DrawnSelector", |ctx| {
-        serde_json::json!({
+        let selector = serde_json::json!({
             "type": "object",
             "minProperties": 1,
             "additionalProperties": false,
             "properties": {
                 "panel": ctx.reference::<crate::layout::PanelPath>(),
-                "slot": {
-                    "anyOf": [
-                        {"const": "primary"},
-                        {"type": "integer", "minimum": 0}
-                    ]
-                },
+                "slot": ctx.reference::<crate::elements::LayerSlot>(),
                 "name": {"type": "string", "minLength": 1},
                 "role": {"type": "string", "minLength": 1},
                 "side": grammar::choices(&["lower", "upper", "left", "right"]),
@@ -54,14 +51,15 @@ pub(crate) fn drawn_selector_schema(ctx: &mut Schema) -> serde_json::Value {
                 "element_path": {
                     "type": "array",
                     "minItems": 1,
-                    "items": {"type": "integer", "minimum": 0}
+                    "items": ctx.reference::<usize>()
                 },
-                "row_id": {"type": "integer", "minimum": 0},
-                "row_slot": {"type": "integer", "minimum": 0},
-                "group": {"type": "array", "minItems": 1},
-                "member": {"type": "object"}
+                "row_id": ctx.reference::<usize>(),
+                "row_slot": ctx.reference::<usize>(),
+                "group": {"type": "array", "minItems": 1, "items": ctx.reference::<crate::data::RawKey>()},
+                "member": crate::builder::recipe::overrides::member_key_schema(ctx)
             }
-        })
+        });
+        grammar::with(selector, grammar::at_most_one(MEMBER_FIELDS))
     })
 }
 
@@ -350,150 +348,90 @@ impl SupplyContent {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "parses all DrawnSelector narrowing fields and validates mutual exclusion of sub-member keys"
-)]
 fn read_drawn_source(item: &Item, path: &str, inputs: &mut Inputs) -> Result<DrawnSourceBlueprint> {
     let fields = table(item, &["source", "selector"])?;
     let source = inputs.source(fields, path)?;
-    let sel_item = fields
+    let selector = fields
         .get("selector")
-        .ok_or_else(|| invalid(format!("{path}.selector: missing drawn selector table")))?;
-    let sel_fields = table(
-        sel_item,
-        &[
-            "panel",
-            "slot",
-            "name",
-            "role",
-            "side",
-            "axis",
-            "element_path",
-            "row_id",
-            "row_slot",
-            "group",
-            "member",
-        ],
-    )?;
-    let panel = sel_fields
-        .get("panel")
-        .map(|p| crate::layout::PanelPath::decode(p, None))
-        .transpose()?;
-    let slot = if let Some(slot_item) = sel_fields.get("slot") {
-        if let Some(s) = slot_item.as_str() {
-            if s == "primary" {
-                Some(crate::elements::LayerSlot::Primary)
-            } else {
-                return Err(invalid(format!(
-                    "{path}.selector.slot: unknown string slot {s:?}; expected \"primary\" or nonnegative integer"
-                )));
-            }
-        } else if let Some(n) = slot_item.as_integer() {
-            let idx = usize::try_from(n).map_err(|_| {
-                invalid(format!(
-                    "{path}.selector.slot: slot index must be nonnegative"
-                ))
-            })?;
-            Some(crate::elements::LayerSlot::Added(idx))
-        } else {
-            return Err(invalid(format!(
-                "{path}.selector.slot: expected \"primary\" or nonnegative integer"
-            )));
-        }
-    } else {
-        None
-    };
-    let name = sel_fields
-        .get("name")
-        .map(|n| {
-            let s = String::decode(n, None)?;
-            if s.is_empty() {
-                return Err(invalid(format!(
-                    "{path}.selector.name: selector name must not be empty"
-                )));
-            }
-            Ok(s)
-        })
-        .transpose()?;
-    let role = sel_fields
-        .get("role")
-        .map(|r| {
-            let s = String::decode(r, None)?;
-            crate::elements::ElementRole::from_name(&s)
-                .ok_or_else(|| invalid(format!("{path}.selector.role: unknown ElementRole {s:?}")))
-        })
-        .transpose()?;
-    let side = sel_fields
-        .get("side")
+        .ok_or_else(|| invalid("missing drawn selector table"))
+        .and_then(read_drawn_selector)
+        .map_err(|e| e.with_prefix(&format!("{path}.selector")))?;
+    Ok(DrawnSourceBlueprint { source, selector })
+}
+
+/// Decode the portable address without resolving a declaration or extracting paint.
+pub(crate) fn read_drawn_selector(item: &Item) -> Result<crate::elements::DrawnSelector> {
+    use crate::builder::recipe::overrides::{decode_group_key, decode_member_key};
+    use crate::elements::{DrawnSelector, ElementRole, ElementSelection, ElementSide};
+
+    fn optional<T: Codec>(fields: &dyn TableLike, key: &str) -> Result<Option<T>> {
+        fields
+            .get(key)
+            .map(|item| T::decode(item, None).map_err(|e| e.with_prefix(key)))
+            .transpose()
+    }
+
+    let fields = crate::recipe::codec::table_checked(item, |key| {
+        matches!(
+            key,
+            "panel" | "slot" | "name" | "role" | "side" | "axis" | "element_path"
+        ) || MEMBER_FIELDS.contains(&key)
+    })?;
+    let name = optional::<String>(fields, "name")?;
+    if name.as_deref() == Some("") {
+        return Err(invalid("selector name must not be empty"));
+    }
+    let role = optional::<String>(fields, "role")?
         .map(|s| {
-            let raw = String::decode(s, None)?;
-            crate::elements::ElementSide::from_name(&raw).ok_or_else(|| {
-                invalid(format!("{path}.selector.side: unknown ElementSide {raw:?}"))
-            })
+            ElementRole::from_name(&s)
+                .ok_or_else(|| invalid(format!("role: unknown ElementRole {s:?}")))
         })
         .transpose()?;
-    let axis = sel_fields
-        .get("axis")
-        .map(|a| crate::coordinates::AxisRef::decode(a, None))
+    let side = optional::<String>(fields, "side")?
+        .map(|s| {
+            ElementSide::from_name(&s)
+                .ok_or_else(|| invalid(format!("side: unknown ElementSide {s:?}")))
+        })
         .transpose()?;
-    let element_path = if let Some(ep) = sel_fields.get("element_path") {
-        let vec = Vec::<usize>::decode(ep, None)?;
-        if vec.is_empty() {
-            return Err(invalid(format!(
-                "{path}.selector.element_path: must not be empty when supplied"
-            )));
-        }
-        vec
-    } else {
-        Vec::new()
-    };
-    let mut selection: Option<crate::elements::ElementSelection> = None;
-    let mut set_sel = |next: crate::elements::ElementSelection| -> Result<()> {
-        if selection.is_some() {
-            return Err(invalid(format!(
-                "{path}.selector: row_id, row_slot, group, and member are mutually exclusive"
-            )));
-        }
-        selection = Some(next);
-        Ok(())
-    };
-    if let Some(it) = sel_fields.get("row_id") {
-        set_sel(crate::elements::ElementSelection::RowId(usize::decode(
-            it, None,
-        )?))?;
+    let element_path = optional::<Vec<usize>>(fields, "element_path")?;
+    if element_path.as_ref().is_some_and(Vec::is_empty) {
+        return Err(invalid("element_path: must not be empty when supplied"));
     }
-    if let Some(it) = sel_fields.get("row_slot") {
-        set_sel(crate::elements::ElementSelection::RowSlot(usize::decode(
-            it, None,
-        )?))?;
+    let mut keys = MEMBER_FIELDS
+        .iter()
+        .filter_map(|&key| fields.get(key).map(|item| (key, item)));
+    let member = keys.next();
+    if keys.next().is_some() {
+        return Err(invalid(
+            "row_id, row_slot, group, and member are mutually exclusive",
+        ));
     }
-    if let Some(it) = sel_fields.get("group") {
-        set_sel(crate::elements::ElementSelection::Group(
-            crate::builder::recipe::overrides::decode_group_key(it)?,
-        ))?;
-    }
-    if let Some(it) = sel_fields.get("member") {
-        set_sel(crate::elements::ElementSelection::Member(
-            crate::builder::recipe::overrides::decode_member_key(it)?,
-        ))?;
-    }
-    let selector = crate::elements::DrawnSelector {
-        panel,
-        slot,
+    let selection = member
+        .map(|(key, value)| {
+            match key {
+                "row_id" => usize::decode(value, None).map(ElementSelection::RowId),
+                "row_slot" => usize::decode(value, None).map(ElementSelection::RowSlot),
+                "group" => decode_group_key(value).map(ElementSelection::Group),
+                "member" => decode_member_key(value).map(ElementSelection::Member),
+                _ => unreachable!("selector member field"),
+            }
+            .map_err(|e| e.with_prefix(key))
+        })
+        .transpose()?;
+    let selector = DrawnSelector {
+        panel: optional(fields, "panel")?,
+        slot: optional(fields, "slot")?,
         name,
         role,
         side,
-        axis,
-        element_path,
+        axis: optional(fields, "axis")?,
+        element_path: element_path.unwrap_or_default(),
         selection,
     };
     if !selector.is_non_empty() {
-        return Err(invalid(format!(
-            "{path}.selector: requires at least one narrowing constraint"
-        )));
+        return Err(invalid("requires at least one narrowing constraint"));
     }
-    Ok(DrawnSourceBlueprint { source, selector })
+    Ok(selector)
 }
 
 pub(crate) fn read_content(

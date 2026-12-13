@@ -1,18 +1,55 @@
 //! Portable selectors for frozen text. The recipe retains the declaration;
-//! only the native layout address is needed while preparing a path.
+//! element identities come only from the selected frozen scene.
 
 use toml_edit::{Item, TableLike, Value};
 
 use crate::{
+    composition::recipe::{drawn_selector_schema, read_drawn_selector},
     coordinates::AxisRef,
+    elements::{DrawnSelector, Path2D},
     guides::GuideTextRole,
+    layout::PanelPath,
     recipe::{
         codec::{choice, field, invalid, Codec},
         schema::{self as grammar, Schema},
     },
     scales::ScaleRef,
-    Result, TextTarget,
+    text::OutlineSpace,
+    Output, Result, TextTarget,
 };
+
+pub(super) enum Target {
+    Layout(TextTarget),
+    Element(DrawnSelector),
+}
+
+impl Target {
+    pub(super) fn outline(
+        &self,
+        output: &Output,
+        panel: Option<&PanelPath>,
+        space: OutlineSpace,
+    ) -> Result<Path2D> {
+        match self {
+            Self::Layout(target) => output.read_text_outline(target, panel, space),
+            Self::Element(selector) => {
+                let canonical = panel
+                    .map(|p| output.layout_report()?.canonical_panel(p))
+                    .transpose()?;
+                let registry = output
+                    .scene()
+                    .drawn_registry()
+                    .ok_or_else(|| invalid("output has no native element declarations"))?;
+                registry
+                    .text_reference(selector, canonical.as_ref())
+                    .and_then(|reference| {
+                        output.read_text_outline(&TextTarget::Element(reference), panel, space)
+                    })
+                    .map_err(|e| e.with_prefix("target.selector"))
+            }
+        }
+    }
+}
 
 choice!(GuideTextRole { Title => "title", Entry => "entry", Number => "number" });
 
@@ -28,7 +65,7 @@ const NAMES: &[(&str, TextTarget)] = &[
 struct Kind {
     name: &'static str,
     fields: &'static [grammar::Field],
-    read: fn(&dyn TableLike) -> Result<TextTarget>,
+    read: fn(&dyn TableLike) -> Result<Target>,
 }
 
 // Keep each constructor's required keys and types identical in the reader
@@ -41,7 +78,7 @@ macro_rules! kind {
                 grammar::custom("kind", true, |_| grammar::literal(stringify!($kind))),
                 $(grammar::mandatory::<$ty>(stringify!($key)),)+
             ],
-            read: |fields| Ok(TextTarget::$variant($(field::<$ty>(fields, stringify!($key), None)?),+)),
+            read: |fields| Ok(Target::Layout(TextTarget::$variant($(field::<$ty>(fields, stringify!($key), None)?),+))),
         }
     };
 }
@@ -64,6 +101,26 @@ const KINDS: &[Kind] = &[
     kind!(scale_explanation(scale: ScaleRef) => ScaleExplanation),
     kind!(scale_combination(scale: ScaleRef) => ScaleCombination),
     kind!(panel_annotation(index: usize) => PanelAnnotation),
+    Kind {
+        name: "element",
+        fields: &[
+            grammar::custom("kind", true, |_| grammar::literal("element")),
+            grammar::custom("selector", true, |ctx| {
+                grammar::with(drawn_selector_schema(ctx), grammar::forbidden(&["panel"]))
+            }),
+        ],
+        read: |fields| {
+            let item = fields
+                .get("selector")
+                .ok_or_else(|| invalid("missing element selector"))?;
+            if item.get("panel").is_some() {
+                return Err(invalid("selector.panel: set panel only on text_outline"));
+            }
+            read_drawn_selector(item)
+                .map(Target::Element)
+                .map_err(|e| e.with_prefix("selector"))
+        },
+    },
 ];
 
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
@@ -87,12 +144,12 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
-pub(super) fn read(item: &Item) -> Result<TextTarget> {
+pub(super) fn read(item: &Item) -> Result<Target> {
     if let Some(name) = item.as_str() {
         return NAMES
             .iter()
             .find(|(key, _)| *key == name)
-            .map(|(_, target)| target.clone())
+            .map(|(_, target)| Target::Layout(target.clone()))
             .ok_or_else(|| invalid(format!("unknown text target {name:?}")));
     }
     let name = item
@@ -106,8 +163,10 @@ pub(super) fn read(item: &Item) -> Result<TextTarget> {
     let target = (kind.read)(grammar::record_fields(item, kind.fields)?)?;
     if matches!(
         target,
-        TextTarget::Guide(_, GuideTextRole::Title, _)
-            | TextTarget::Scale(_, GuideTextRole::Title, _)
+        Target::Layout(
+            TextTarget::Guide(_, GuideTextRole::Title, _)
+                | TextTarget::Scale(_, GuideTextRole::Title, _)
+        )
     ) && item.get("index").and_then(Item::as_integer) != Some(0)
     {
         return Err(invalid("a guide title requires index 0"));

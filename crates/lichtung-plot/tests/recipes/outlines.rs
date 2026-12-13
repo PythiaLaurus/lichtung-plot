@@ -32,6 +32,32 @@ elements=[{kind="path",path={text_outline={source="sheet",SELECTION}}}]
 }
 
 #[test]
+fn element_selector_keeps_hidden_installations_in_the_address_space() -> Result<()> {
+    use lichtung_plot::{coordinates::Transform2D, elements::ElementEdit, Element};
+
+    let label = Element::text("A").at((60., 40.), Transform2D::panel_px())?;
+    let plot = Plot::drawing().add_named(Element::group([label]), "notes")?;
+    let layer = plot.element_ref("notes")?;
+    let hidden = plot
+        .clone()
+        .edit_elements([layer], [ElementEdit::visible(false)])?;
+    let page = Canvas::grid(1, 2)?
+        .panel(0, 0, plot)?
+        .panel(0, 1, hidden)?
+        .name_panel(0, 1, "other")?
+        .render()?;
+    let target =
+        r#"target={kind="element",selector={name="notes",role="text",element_path=[0,0]}}"#;
+    let error = selected(&page, target).unwrap_err().to_string();
+    assert!(
+        error.contains("ambiguous") && error.contains("notes"),
+        "{error}"
+    );
+    assert!(selected(&page, &format!(r#"panel="other",{target}"#))?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn scale_owner_and_explicit_panel_must_resolve_to_the_same_cell() -> Result<()> {
     let points = Plot::scatter(
         NumericValues::new("x", [1., 2., 3.]),
