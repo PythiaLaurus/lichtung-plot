@@ -547,18 +547,30 @@ retains the supplied `Text` and `elements::PathTextGuide` with one `carrier`:
   specifies top-down page pixels.
 - `Element(ElementRef)` accepts an owned or borrowed declaration reference
   on the same Plot. Resolve a direct `Element::path` leaf or its unambiguous
-  layer. Bind the layer shorthand to the actual path leaf at attachment.
+  layer, or the primary `ElementRole::Line` of ordinary Line or LinePath.
+  Bind layer shorthand (including `plot.element_ref(LayerSlot::Primary)?`)
+  to the actual leaf at attachment.
   `read_element` retains that reference, even when the snapshot is detached;
   `get_path()` returns `None`. A same-named or same-slot replacement cannot
   satisfy the dependency. `with_path` supplies an explicit guide instead.
 
-For each panel, use the referenced declaration's source commands, effective
-layer and element transforms, axis bindings and local edits in that render.
+For a scientific line require **one prepared route in the selected panel**.
+Use its [projected connectors](02_RENDERING_CONTRACT.md#paths-layers-and-specialized-inputs)
+and effective line edits, excluding markers, ribbons and supplemental layers.
+Measure straight CSS segments in connector order, without applying the
+native source-curve projection below. Real interruptions start new parts
+of source contour zero. Ordinary clipping preserves full travel;
+`visible_only(true)` selects panel-clipped runs before measurement.
+Multiple routes are ambiguous even if only one is visible. Original-key
+selection and repetition by group are unsupported.
+
+For a native path use the referenced declaration's source commands, effective
+layer and element transforms, axis bindings and local edits in that panel.
 Drawing order and carrier ink visibility do not determine the geometry.
 The label owns its text, station, normal offset, clip, metrics, pick target
 and frozen output. Reject a second placement or axis binding on the label.
-Only terminal native path leaves qualify: reject other labels, scientific
-or member carriers, group ancestors, marker prototypes, local viewports,
+Reject other labels, other scientific roles or families, added scientific
+layers, member carriers, group ancestors, marker prototypes, local viewports,
 targeted or split carriers, and ambiguous layers. Whole Plot placement on a
 Canvas binds internal references to the installed leaves. Readback, edits,
 measurement and picking use the same panel owner. Rebinding by replacement

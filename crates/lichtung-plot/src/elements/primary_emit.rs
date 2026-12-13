@@ -1313,24 +1313,6 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
     }
 
-    fn apply_path_transform(&self, path_css: Path2D, rec: &LocalEditRecord) -> Path2D {
-        let mut out = path_css;
-        if let Some(tf) = &rec.transform {
-            for aff in tf.before_affines() {
-                out = out.map_affine(|p| aff.apply(p));
-            }
-            for aff in tf.after_affines() {
-                out = out.map_affine(|p| aff.apply(p));
-            }
-        }
-        if let Some((dx, dy)) = rec.placement_offset {
-            if dx != 0.0 || dy != 0.0 {
-                out = out.map_affine(|(x, y)| (x + dx, y + dy));
-            }
-        }
-        out
-    }
-
     fn emit_vector_with_wrappers(
         &mut self,
         path_css: Path2D,
@@ -1340,7 +1322,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         rec: &LocalEditRecord,
         geom_kind: GeometryKind,
     ) -> Result<()> {
-        let path_css = self.apply_path_transform(path_css, rec);
+        let path_css = apply_path_transform(path_css, rec);
         let clip_svg = rec.clip.as_ref().and_then(|c| self.clip_to_svg_path(c));
         if let Some((ref d, rule)) = clip_svg {
             self.inner.begin_path_clip(d, rule)?;
@@ -1759,6 +1741,24 @@ fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint 
             }
         }
     }
+}
+
+pub(crate) fn apply_path_transform(path_css: Path2D, rec: &LocalEditRecord) -> Path2D {
+    let mut out = path_css;
+    if let Some(tf) = &rec.transform {
+        for aff in tf.before_affines() {
+            out = out.map_affine(|p| aff.apply(p));
+        }
+        for aff in tf.after_affines() {
+            out = out.map_affine(|p| aff.apply(p));
+        }
+    }
+    if let Some((dx, dy)) = rec.placement_offset {
+        if dx != 0.0 || dy != 0.0 {
+            out = out.map_affine(|(x, y)| (x + dx, y + dy));
+        }
+    }
+    out
 }
 
 fn needs_vector_wrapper(rec: &LocalEditRecord) -> bool {

@@ -6,6 +6,7 @@ use crate::alpha::{
     AlphaTarget, AlphaUnitKind, ResolvedAlpha,
 };
 use crate::builder::PlotDescription;
+use crate::coordinates::scale::SegmentPiece;
 use crate::data::{category::CategoryKey, CollectivePair, PlotData};
 use crate::decorations::legend::source::{FillRole, LayerLabelContext, LineRole, PointRole};
 use crate::decorations::legend::GuideSourceKey;
@@ -60,6 +61,7 @@ struct PointLayer {
 pub(crate) struct LinePayload {
     clip: crate::layout::PixelRect,
     pub(crate) marks: Vec<LineMark>,
+    route_count: usize,
     layers: Vec<LineOverlayPayload>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
@@ -243,7 +245,13 @@ pub(crate) fn intrinsic_body_minimum(
 #[derive(Debug)]
 pub(crate) enum LineMark {
     Ribbon(Vec<Point2D>, FillStyle, Option<crate::data::GroupKey>),
-    Line(Vec<Point2D>, LineStyle, Option<crate::data::GroupKey>),
+    Line {
+        points: Vec<Point2D>,
+        style: LineStyle,
+        group_key: Option<crate::data::GroupKey>,
+        /// True only across a paint boundary on the same continuous route.
+        continues: bool,
+    },
     Points(
         Vec<Point2D>,
         PointStyle,
@@ -256,7 +264,7 @@ fn subdivide_custom_segment(
     a: (f64, f64),
     b: (f64, f64),
     project: &impl Fn(f64, f64) -> Point2D,
-) -> Vec<Vec<Point2D>> {
+) -> Vec<SegmentPiece<Vec<Point2D>>> {
     const TOL_SQ: f64 = 0.25 * 0.25;
     const MAX_DEPTH: u8 = 10;
     fn is_finite(p: Point2D) -> bool {
@@ -312,28 +320,60 @@ fn subdivide_custom_segment(
     rec(a, pa, b, pb, 0, project, &mut samples);
     let mut runs = Vec::new();
     let mut cur = Vec::new();
+    let mut from_start = true;
     for sample in samples {
-        match sample {
-            Some(pt) => {
-                if cur.last().is_none_or(|prev: &Point2D| {
-                    prev.x.to_bits() != pt.x.to_bits() || prev.y.to_bits() != pt.y.to_bits()
-                }) {
-                    cur.push(pt);
-                }
+        if let Some(pt) = sample {
+            if cur.last().is_none_or(|prev: &Point2D| {
+                prev.x.to_bits() != pt.x.to_bits() || prev.y.to_bits() != pt.y.to_bits()
+            }) {
+                cur.push(pt);
             }
-            None => {
-                if cur.len() >= 2 {
-                    runs.push(std::mem::take(&mut cur));
-                } else {
-                    cur.clear();
-                }
+        } else {
+            if cur.len() >= 2 {
+                runs.push(SegmentPiece {
+                    points: std::mem::take(&mut cur),
+                    from_start,
+                    to_end: false,
+                });
+            } else {
+                cur.clear();
             }
+            from_start = false;
         }
     }
-    if cur.len() >= 2 {
-        runs.push(cur);
+    // A wholly finite segment collapsed to one point still connects its
+    // neighbors. Retain this fact until we decide which strokes to emit.
+    if cur.len() >= 2 || (from_start && !cur.is_empty()) {
+        runs.push(SegmentPiece {
+            points: cur,
+            from_start,
+            to_end: true,
+        });
     }
     runs
+}
+
+fn push_custom_runs(
+    marks: &mut Vec<LineMark>,
+    runs: Vec<SegmentPiece<Vec<Point2D>>>,
+    style: &LineStyle,
+    group_key: Option<&crate::data::GroupKey>,
+    connected: bool,
+) -> Result<bool, Error> {
+    if matches!(runs.as_slice(), [piece] if piece.points.len() == 1) {
+        return Ok(connected);
+    }
+    crate::data::source::reserve_source(marks, runs.len())?;
+    let reaches_end = runs.last().is_some_and(|last| last.to_end);
+    for piece in runs {
+        marks.push(LineMark::Line {
+            points: piece.points,
+            style: style.clone(),
+            group_key: group_key.cloned(),
+            continues: connected && piece.from_start,
+        });
+    }
+    Ok(reaches_end)
 }
 
 impl PreparedLine {
@@ -1098,6 +1138,7 @@ fn project(
     let mut payload = LinePayload {
         clip: layout.projection.panel_box(),
         marks: Vec::new(),
+        route_count: prepared.groups.len(),
         layers: Vec::new(),
         domain_expansions: [None; 2],
     };
@@ -1130,6 +1171,18 @@ fn project(
                 .and_then(|sr| sr.get(alpha.slot))
                 .or_else(|| (alpha.source_row != alpha.slot).then_some(alpha.source_row)),
         )
+    };
+    let in_break = |point: &LinePoint| {
+        layout
+            .projection
+            .x_breaks()
+            .iter()
+            .any(|b| b.contains_open(point.x))
+            || layout
+                .projection
+                .y_breaks()
+                .iter()
+                .any(|b| b.contains_open(point.y))
     };
     let custom_coords = layout.projection.has_custom_coordinates();
     for &index in &order {
@@ -1255,6 +1308,7 @@ fn project(
                     .unwrap_or((0.0, 1.0));
                 (vals, scale, dom)
             });
+            let mut connected = false;
             for pair in group.points.windows(2) {
                 let mut seg_style = line.clone();
                 if let Some((vals, scale, dom)) = line_width_spec {
@@ -1276,31 +1330,30 @@ fn project(
                     layout.projection.x_breaks(),
                     layout.projection.y_breaks(),
                 );
-                for seg in pieces {
+                let previous = connected;
+                connected = false;
+                for piece in pieces {
+                    let [a, b] = piece.points;
+                    let continues = previous && piece.from_start;
                     if custom_coords {
-                        let runs = subdivide_custom_segment(seg[0], seg[1], &project);
-                        crate::data::source::reserve_source(&mut payload.marks, runs.len())?;
-                        for curve in runs {
-                            payload.marks.push(LineMark::Line(
-                                curve,
-                                seg_style.clone(),
-                                group_key.clone(),
-                            ));
-                        }
+                        connected = push_custom_runs(
+                            &mut payload.marks,
+                            subdivide_custom_segment(a, b, &project),
+                            &seg_style,
+                            group_key.as_ref(),
+                            continues,
+                        )? && piece.to_end;
                     } else {
-                        let p0 = project(seg[0].0, seg[0].1);
-                        let p1 = project(seg[1].0, seg[1].1);
-                        if p0.x.is_finite()
-                            && p0.y.is_finite()
-                            && p1.x.is_finite()
-                            && p1.y.is_finite()
-                        {
+                        let points = [project(a.0, a.1), project(b.0, b.1)];
+                        if points.iter().all(|p| p.x.is_finite() && p.y.is_finite()) {
                             crate::data::source::reserve_source(&mut payload.marks, 1)?;
-                            payload.marks.push(LineMark::Line(
-                                vec![p0, p1],
-                                seg_style.clone(),
-                                group_key.clone(),
-                            ));
+                            payload.marks.push(LineMark::Line {
+                                points: points.to_vec(),
+                                style: seg_style.clone(),
+                                group_key: group_key.clone(),
+                                continues,
+                            });
+                            connected = piece.to_end;
                         }
                     }
                 }
@@ -1310,17 +1363,7 @@ fn project(
                 let mut marker_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> =
                     Vec::new();
                 for source in &group.points {
-                    if layout
-                        .projection
-                        .x_breaks()
-                        .iter()
-                        .any(|b| b.contains_open(source.x))
-                        || layout
-                            .projection
-                            .y_breaks()
-                            .iter()
-                            .any(|b| b.contains_open(source.y))
-                    {
+                    if in_break(source) {
                         continue;
                     }
                     let pt = project(source.x, source.y);
@@ -1440,65 +1483,74 @@ fn project(
                 .unwrap_or((0.0, 1.0));
             (vals, scale, dom)
         });
-        let push_line_marks =
-            |marks: &mut Vec<LineMark>, pts: Vec<Point2D>, base: &LineStyle| -> Result<(), Error> {
-                if custom_coords && group.points.len() >= 2 {
-                    for src_pair in group.points.windows(2) {
-                        let mut seg_style = base.clone();
-                        if let Some((vals, scale, dom)) = line_width_spec {
-                            if let Some(Some(wv)) = vals.get(src_pair[0].alpha.source_row) {
-                                if wv.is_finite() {
-                                    #[expect(
-                                        clippy::cast_possible_truncation,
-                                        reason = "CSS pixel stroke width"
-                                    )]
-                                    {
-                                        seg_style.width = scale.map(wv, dom) as f32;
-                                    }
+        let push_line_marks = |marks: &mut Vec<LineMark>,
+                               pts: Vec<Point2D>,
+                               base: &LineStyle|
+         -> Result<(), Error> {
+            if custom_coords && group.points.len() >= 2 {
+                let mut connected = false;
+                for src_pair in group.points.windows(2) {
+                    let mut seg_style = base.clone();
+                    if let Some((vals, scale, dom)) = line_width_spec {
+                        if let Some(Some(wv)) = vals.get(src_pair[0].alpha.source_row) {
+                            if wv.is_finite() {
+                                #[expect(
+                                    clippy::cast_possible_truncation,
+                                    reason = "CSS pixel stroke width"
+                                )]
+                                {
+                                    seg_style.width = scale.map(wv, dom) as f32;
                                 }
                             }
                         }
-                        let runs = subdivide_custom_segment(
-                            (src_pair[0].x, src_pair[0].y),
-                            (src_pair[1].x, src_pair[1].y),
-                            &project,
-                        );
-                        crate::data::source::reserve_source(marks, runs.len())?;
-                        for curve in runs {
-                            marks.push(LineMark::Line(curve, seg_style.clone(), group_key.clone()));
+                    }
+                    let runs = subdivide_custom_segment(
+                        (src_pair[0].x, src_pair[0].y),
+                        (src_pair[1].x, src_pair[1].y),
+                        &project,
+                    );
+                    connected =
+                        push_custom_runs(marks, runs, &seg_style, group_key.as_ref(), connected)?;
+                }
+                return Ok(());
+            }
+            if let Some((vals, scale, dom)) = line_width_spec {
+                if pts.len() >= 2 {
+                    crate::data::source::reserve_source(marks, pts.len() - 1)?;
+                    for (index, (seg_pts, src_pair)) in
+                        pts.windows(2).zip(group.points.windows(2)).enumerate()
+                    {
+                        let mut seg_style = base.clone();
+                        if let Some(Some(wv)) = vals.get(src_pair[0].alpha.source_row) {
+                            if wv.is_finite() {
+                                #[expect(
+                                    clippy::cast_possible_truncation,
+                                    reason = "CSS pixel stroke width"
+                                )]
+                                {
+                                    seg_style.width = scale.map(wv, dom) as f32;
+                                }
+                            }
                         }
+                        marks.push(LineMark::Line {
+                            points: seg_pts.to_vec(),
+                            style: seg_style,
+                            group_key: group_key.clone(),
+                            continues: index != 0,
+                        });
                     }
                     return Ok(());
                 }
-                if let Some((vals, scale, dom)) = line_width_spec {
-                    if pts.len() >= 2 {
-                        crate::data::source::reserve_source(marks, pts.len() - 1)?;
-                        for (seg_pts, src_pair) in pts.windows(2).zip(group.points.windows(2)) {
-                            let mut seg_style = base.clone();
-                            if let Some(Some(wv)) = vals.get(src_pair[0].alpha.source_row) {
-                                if wv.is_finite() {
-                                    #[expect(
-                                        clippy::cast_possible_truncation,
-                                        reason = "CSS pixel stroke width"
-                                    )]
-                                    {
-                                        seg_style.width = scale.map(wv, dom) as f32;
-                                    }
-                                }
-                            }
-                            marks.push(LineMark::Line(
-                                vec![seg_pts[0], seg_pts[1]],
-                                seg_style,
-                                group_key.clone(),
-                            ));
-                        }
-                        return Ok(());
-                    }
-                }
-                crate::data::source::reserve_source(marks, 1)?;
-                marks.push(LineMark::Line(pts, base.clone(), group_key.clone()));
-                Ok(())
-            };
+            }
+            crate::data::source::reserve_source(marks, 1)?;
+            marks.push(LineMark::Line {
+                points: pts,
+                style: base.clone(),
+                group_key: group_key.clone(),
+                continues: false,
+            });
+            Ok(())
+        };
         if chart.kind() == PlotKind::Line && chart.markers_visible() {
             let mut markers = Vec::new();
             let mut marker_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> =
@@ -1543,6 +1595,9 @@ fn project(
                 chart.resolve_mark_group_key(id.hue.as_deref(), id.group.as_deref(), None)
             });
             for point in &group.points {
+                if chart.kind() == PlotKind::LinePath && in_break(point) {
+                    continue;
+                }
                 let color = if hue_paths {
                     let hue = group
                         .identity
@@ -1766,7 +1821,7 @@ fn project(
     for mark in &payload.marks {
         match mark {
             LineMark::Ribbon(points, style, _) => geometry.polygon(points, style, Some(clip))?,
-            LineMark::Line(points, style, _) => geometry.line(points, style, Some(clip))?,
+            LineMark::Line { points, style, .. } => geometry.line(points, style, Some(clip))?,
             LineMark::Points(points, style, _, _) => geometry.scatter(points, style, clip)?,
         }
     }
@@ -1833,7 +1888,7 @@ fn project(
     for mark in &payload.marks {
         match mark {
             LineMark::Ribbon(points, style, _) => mark_ink.polygon(points, style, None)?,
-            LineMark::Line(points, style, _) => mark_ink.line(points, style, None)?,
+            LineMark::Line { points, style, .. } => mark_ink.line(points, style, None)?,
             LineMark::Points(points, style, _, _) => {
                 mark_ink.scatter_with_clip(points, style, None)?;
             }
@@ -1872,6 +1927,70 @@ fn project(
 }
 
 impl LinePayload {
+    /// Adapt the chosen connector operands to the page-space baseline.
+    /// No producer, data lookup, projection or style callback runs here.
+    pub(crate) fn carrier(
+        &self,
+        source: &PlotDescription,
+        placement: &crate::data::InstanceId,
+        occurrence: Option<&crate::layout::PanelPath>,
+        height: f64,
+    ) -> Result<crate::elements::Path2D, Error> {
+        use crate::elements::{ElementRole, Path2D, PathCommand};
+        if self.route_count != 1 {
+            return Err(Error::Render(format!(
+                "ambiguous primary {:?} carrier: {} routes in this panel; pathtext requires a single route (group selection and repetition are unsupported)",
+                source.kind(), self.route_count
+            ).into()));
+        }
+        let mut path = Path2D::new();
+        let mut group = None;
+        for mark in &self.marks {
+            crate::operation::check()?;
+            let LineMark::Line {
+                points,
+                group_key,
+                continues,
+                ..
+            } = mark
+            else {
+                continue;
+            };
+            group = group_key.as_ref();
+            for (i, p) in points.iter().enumerate() {
+                crate::operation::checkpoint()?;
+                if i == 0 && *continues {
+                    continue;
+                }
+                let y = height - p.y;
+                path.push_projected(if i == 0 {
+                    PathCommand::MoveTo(p.x, y)
+                } else {
+                    PathCommand::LineTo(p.x, y)
+                })?;
+            }
+        }
+        if path.is_empty() {
+            return Err(Error::Render(
+                "primary Line carrier has no retained segments".into(),
+            ));
+        }
+        let edit = crate::elements::ops::resolve_primary_mark_override(
+            source,
+            Some(placement),
+            ElementRole::Line,
+            None,
+            None,
+            None,
+            group,
+            None,
+            occurrence,
+        );
+        Ok(crate::elements::primary_emit::apply_path_transform(
+            path, &edit,
+        ))
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "emits primary line ribbons, connectors, tagged markers, and attached overlay point layers under shared clip"
@@ -1905,7 +2024,12 @@ impl LinePayload {
                                     |b| b.draw_polygon(points, style),
                                 )?;
                             }
-                            LineMark::Line(points, style, group_key) => {
+                            LineMark::Line {
+                                points,
+                                style,
+                                group_key,
+                                ..
+                            } => {
                                 with_mark_tag(
                                     backend,
                                     &PrimaryMarkTag::role(ElementRole::Line)

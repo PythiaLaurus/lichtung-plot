@@ -145,11 +145,11 @@ fn adaptive_custom_segment_refines_curvature_and_splits_non_finite_gaps() {
     });
     assert_eq!(arc.len(), 1);
     assert!(
-        arc[0].len() > 25,
+        arc[0].points.len() > 25,
         "expected adaptive subdivision to exceed legacy 16 steps on r=200px semicircle, got {}",
-        arc[0].len()
+        arc[0].points.len()
     );
-    for pair in arc[0].windows(2) {
+    for pair in arc[0].points.windows(2) {
         let mid_x = 0.5 * (pair[0].x + pair[1].x);
         let mid_y = 0.5 * (pair[0].y + pair[1].y);
         let sagitta = (200.0 - mid_x.hypot(mid_y)).abs();
@@ -168,6 +168,6 @@ fn adaptive_custom_segment_refines_curvature_and_splits_non_finite_gaps() {
         }
     });
     assert_eq!(split.len(), 2, "expected gap to split into two finite runs");
-    assert!(split[0].last().unwrap().x < 40.1);
-    assert!(split[1].first().unwrap().x > 59.9);
+    assert!(split[0].points.last().unwrap().x < 40.1);
+    assert!(split[1].points.first().unwrap().x > 59.9);
 }

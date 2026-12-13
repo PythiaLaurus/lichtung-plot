@@ -1,9 +1,8 @@
-//! Live path-label dependencies. Only terminal Path declarations can be
-//! carriers, so references cannot form chains or cycles.
+//! Live path-label dependencies on terminal native paths and primary lines.
 
 use super::{
-    element_at_path, resolve_ref, AuthoredLayer, Element, ElementKind, ElementRef, Error,
-    InstanceId, PanelPath, PlotDescription, ResolvedTarget, Result,
+    element_at_path, resolve_ref, AuthoredLayer, Element, ElementKind, ElementRef, ElementRole,
+    Error, InstanceId, PanelPath, PlotDescription, PlotKind, ResolvedTarget, Result,
 };
 use crate::elements::{
     path_text::conflicting_layout, ElementEditField, ElementSnapshot, LayerDeclaration,
@@ -61,13 +60,18 @@ impl<'a> Scope<'a> {
     }
 }
 
+pub(crate) enum Carrier<'a> {
+    Native(&'a AuthoredLayer, &'a Element),
+    PrimaryLine(&'a InstanceId),
+}
+
 /// Resolve through the same owner/placement/parent checks as read_element.
 /// Never interpret a slot alone as the identity of a path.
 pub(crate) fn resolve<'a>(
     desc: &'a PlotDescription,
     scope: Scope<'_>,
     reference: &ElementRef,
-) -> Result<(&'a AuthoredLayer, &'a Element)> {
+) -> Result<Carrier<'a>> {
     let (target, _) = resolve_ref(
         desc,
         scope.root,
@@ -78,10 +82,18 @@ pub(crate) fn resolve<'a>(
     .map_err(|e| e.with_prefix("pathtext carrier"))?;
     if reference.selection().is_some() || reference.is_occurrence_restricted() {
         return Err(Error::Data(
-            "pathtext requires a declaration-level carrier in the same panel".into(),
+            "pathtext requires a declaration-level carrier in the same panel; group, member and occurrence selections are unsupported".into(),
         ));
     }
     let (index, path) = match target {
+        ResolvedTarget::PrimaryRoot | ResolvedTarget::PrimaryChild { role: ElementRole::Line, .. }
+            if matches!(desc.kind(), PlotKind::Line | PlotKind::LinePath) => {
+                // One Line declaration can produce several routes. Only the
+                // selected panel plan knows the actual connection groups.
+                let id = desc.payload.primary_child_ids.get(ElementRole::Line, None, 0)
+                    .ok_or_else(|| Error::Data("pathtext: missing primary Line declaration".into()))?;
+                return Ok(Carrier::PrimaryLine(id));
+            }
         ResolvedTarget::AuthoredRoot { vec_index, .. } => (vec_index, None),
         ResolvedTarget::AuthoredElement {
             vec_index, path, ..
@@ -91,10 +103,10 @@ pub(crate) fn resolve<'a>(
                 "pathtext carrier under a group ancestor is unsupported".into(),
             ))
         }
-        _ => return Err(Error::Data(
-            "pathtext requires a native Element::path carrier; scientific carriers are unsupported"
-                .into(),
-        )),
+        _ => return Err(Error::Data(format!(
+            "pathtext cannot use {:?} {:?} on {:?}; expected a native Element::path or the primary Line of Line or LinePath",
+            reference.layer_slot(), reference.role(), desc.kind()
+        ).into())),
     };
     let layer = desc.payload.added_layers[index]
         .as_authored()
@@ -136,7 +148,7 @@ pub(crate) fn resolve<'a>(
                 .into(),
         ));
     }
-    Ok((layer, el))
+    Ok(Carrier::Native(layer, el))
 }
 
 /// A layer is input shorthand only. Store the leaf's birth identity even
@@ -151,19 +163,28 @@ fn bind(
         return Ok(());
     };
     if let PathTextCarrier::Element(reference) = &mut guide.carrier {
-        let (owner, path) = resolve(desc, source, reference)
+        let carrier = resolve(desc, source, reference)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
+        let (parent, id, role, revision) = match carrier {
+            Carrier::Native(owner, path) => (&owner.id, &path.id, path.role(), owner.id.clone()),
+            Carrier::PrimaryLine(id) => (
+                target.placement,
+                id,
+                ElementRole::Line,
+                super::primary_obs_revision(desc, target.placement),
+            ),
+        };
         *reference = ElementRef::child(
             target.root,
             target.placement,
-            &owner.id,
-            &path.id,
+            parent,
+            id,
             reference.layer_slot(),
-            path.role(),
+            role,
             None,
             target.declaring_panel,
             target.declaring_panel,
-            Some(owner.id.clone()),
+            Some(revision),
         );
     }
     Ok(())
@@ -199,13 +220,13 @@ pub(crate) fn bind_layer(desc: &PlotDescription, layer: &mut AuthoredLayer) -> R
     validate_placement(desc, layer)
 }
 
-pub(super) fn bind_replacement(
+pub(super) fn bind_snapshot(
     desc: &PlotDescription,
     scope: Scope<'_>,
-    replacement: &mut ElementSnapshot,
+    snapshot: &mut ElementSnapshot,
 ) -> Result<()> {
-    // A replacement never imports authority from its snapshot's former owner.
-    match replacement {
+    // A snapshot can only bind inside its current owner.
+    match snapshot {
         ElementSnapshot::Element(el) => bind(desc, scope, scope, el),
         ElementSnapshot::Layer(layer) => {
             if let LayerDeclaration::Authored(layer) = &mut layer.declaration {
@@ -295,10 +316,13 @@ pub(super) fn validate_change(
                 continue;
             };
             if dead.contains(reference.instance()) {
-                let (owner, _) = resolve(before, scope, reference)?;
+                let name = match resolve(before, scope, reference)? {
+                    Carrier::Native(owner, _) => owner.name.as_deref(),
+                    Carrier::PrimaryLine(_) => Some("primary Line"),
+                };
                 return Err(Error::Data(format!(
                     "cannot remove or replace pathtext carrier {:?} ({:?}); still required by pathtext {:?}",
-                    owner.name, reference.layer_slot(), el.kind.declared_text().expect("pathtext").as_str()
+                    name, reference.layer_slot(), el.kind.declared_text().expect("pathtext").as_str()
                 ).into()));
             }
         }

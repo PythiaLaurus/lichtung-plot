@@ -5,14 +5,37 @@ mod baseline;
 pub(super) use baseline::ink::project as project_ink;
 
 use super::{FrameContext, Transform2D};
+use crate::elements::ops::path_text::{self, Carrier};
 use crate::elements::{Path2D, PathTextCarrier, PathTextGuide};
 use crate::{Error, Result};
 
-/// A borrowed source for this panel only. Reference resolution is independent
+enum GuidePath<'a> {
+    Source(&'a Path2D),
+    ProjectedLine(Path2D),
+}
+
+impl GuidePath<'_> {
+    fn path(&self) -> &Path2D {
+        match self {
+            Self::Source(path) => path,
+            Self::ProjectedLine(path) => path,
+        }
+    }
+
+    fn source_contour(&self, contour: usize) -> usize {
+        match self {
+            Self::Source(_) => contour,
+            // Breaks in the projected commands all belong to one route.
+            Self::ProjectedLine(_) => 0,
+        }
+    }
+}
+
+/// A source or selected screen polyline for this panel only. Reference resolution is independent
 /// of the order (and visibility) of the two drawing operations.
 pub(super) struct ResolvedGuide<'a> {
     guide: &'a PathTextGuide,
-    path: &'a Path2D,
+    geometry: GuidePath<'a>,
     transform: Transform2D,
 }
 
@@ -24,14 +47,33 @@ pub(super) fn resolve<'a>(
     theme: &super::ResolvedTheme,
 ) -> Result<ResolvedGuide<'a>> {
     let (path, transform) = match &guide.carrier {
-        PathTextCarrier::Path(path) => (path, inherited.clone()),
+        PathTextCarrier::Path(path) => (GuidePath::Source(path), inherited.clone()),
         PathTextCarrier::Element(reference) => {
             let context = scales.ok_or_else(|| {
                 Error::Data("referenced pathtext requires its owning Plot".into())
             })?;
             let source = context.source;
-            let (layer, leaf) =
-                crate::elements::ops::path_text::resolve(source, context.owner, reference)?;
+            let (layer, leaf) = match path_text::resolve(source, context.owner, reference)? {
+                Carrier::Native(layer, leaf) => (layer, leaf),
+                Carrier::PrimaryLine(_) => {
+                    let line = context.primary_line.ok_or_else(|| {
+                        Error::Render(
+                            "primary Line carrier has no selected line plan in this panel".into(),
+                        )
+                    })?;
+                    let path = line.carrier(
+                        source,
+                        context.owner.placement,
+                        context.members.occurrence.as_ref(),
+                        frame.figure_height,
+                    )?;
+                    return Ok(ResolvedGuide {
+                        guide,
+                        geometry: GuidePath::ProjectedLine(path),
+                        transform: Transform2D::figure_px(),
+                    });
+                }
+            };
             let path = leaf.get_path().expect("resolved native path");
             let overrides = &source.payload.element_overrides;
             let patched;
@@ -53,14 +95,14 @@ pub(super) fn resolve<'a>(
             };
             let base = super::layer_base_transform(layer, frame.projection.is_some());
             (
-                path,
+                GuidePath::Source(path),
                 super::effective_element_transform(leaf, &base, false)?,
             )
         }
     };
     Ok(ResolvedGuide {
         guide,
-        path,
+        geometry: path,
         transform,
     })
 }

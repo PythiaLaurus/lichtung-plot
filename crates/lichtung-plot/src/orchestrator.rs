@@ -397,6 +397,7 @@ fn finish_selected_interior(
                 source,
                 Some(context),
                 &sub_layout.projection,
+                None,
                 (root_w, root_h),
                 &context.registered.appearance,
                 &sub_request,
@@ -440,6 +441,10 @@ fn finish_selected_interior(
             source,
             Some(context),
             &result.layout.projection,
+            match result.marks.as_deref().map(|m| &m.payload) {
+                Some(crate::layout::interior::MarkPayload::Line(line)) => Some(line),
+                _ => None,
+            },
             (root_w, root_h),
             &context.registered.appearance,
             &panel_request,

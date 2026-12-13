@@ -107,6 +107,7 @@ impl AuthoredElementsSnapshot {
         source: &PlotDescription,
         host_context: Option<&crate::spec::PlotMeasureContext<'_, '_>>,
         projection: &Projection,
+        primary_line: Option<&crate::plots::line::LinePayload>,
         root_size: (f64, f64),
         theme: &ResolvedTheme,
         request: &TextRequestContext<'_, '_>,
@@ -408,6 +409,7 @@ impl AuthoredElementsSnapshot {
             let layer_scales = AuthoredLayerScaleContext::for_layer(
                 source,
                 owner,
+                primary_line,
                 host_context.map(|ctx| &ctx.registered.scope.scales),
                 entry.slot,
                 effective_layer,
@@ -5812,6 +5814,7 @@ fn build_custom_context(
 struct AuthoredLayerScaleContext<'a> {
     source: &'a PlotDescription,
     owner: crate::elements::ops::path_text::Scope<'a>,
+    primary_line: Option<&'a crate::plots::line::LinePayload>,
     shared_size_domain: Option<(f64, f64)>,
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
@@ -5835,6 +5838,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
     fn for_layer(
         source: &'a PlotDescription,
         owner: crate::elements::ops::path_text::Scope<'a>,
+        primary_line: Option<&'a crate::plots::line::LinePayload>,
         scope_scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
         slot: usize,
         layer: &AuthoredLayer,
@@ -5918,6 +5922,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 .or_else(|| source.categorical_color_scale_spec().cloned()),
             source,
             owner,
+            primary_line,
             members: MemberOverrides::new(source, occurrence),
         }
     }

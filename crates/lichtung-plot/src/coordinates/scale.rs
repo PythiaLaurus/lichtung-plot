@@ -1091,6 +1091,14 @@ impl PiecewiseBreakMap {
     }
 }
 
+/// A retained part of one segment. Endpoint incidence, not screen
+/// coincidence, determines whether two consecutive pieces can join.
+pub(crate) struct SegmentPiece<T> {
+    pub points: T,
+    pub from_start: bool,
+    pub to_end: bool,
+}
+
 /// Split a parametric 2D segment `p0 -> p1` (`t in [0, 1]`) by removing every open interval
 /// where `x(t) in (b.lower, b.upper)` or `y(t) in (b.lower, b.upper)`.
 pub(crate) fn split_segment_by_breaks(
@@ -1098,10 +1106,7 @@ pub(crate) fn split_segment_by_breaks(
     p1: (f64, f64),
     x_breaks: &[AxisInterval],
     y_breaks: &[AxisInterval],
-) -> Vec<[(f64, f64); 2]> {
-    if x_breaks.is_empty() && y_breaks.is_empty() {
-        return vec![[p0, p1]];
-    }
+) -> impl Iterator<Item = SegmentPiece<[(f64, f64); 2]>> {
     let mut intervals: Vec<(f64, f64)> = vec![(0.0, 1.0)];
     let subtract_axis = |intervals: Vec<(f64, f64)>, a: f64, b: f64, breaks: &[AxisInterval]| {
         let mut current = intervals;
@@ -1138,11 +1143,17 @@ pub(crate) fn split_segment_by_breaks(
     intervals
         .into_iter()
         .filter(|&(t0, t1)| t1 > t0)
-        .map(|(t0, t1)| {
+        .map(move |(t0, t1)| {
             let lerp = |t: f64| (p0.0 + t * (p1.0 - p0.0), p0.1 + t * (p1.1 - p0.1));
-            [lerp(t0), lerp(t1)]
+            SegmentPiece {
+                points: [
+                    if t0 <= 0. { p0 } else { lerp(t0) },
+                    if t1 >= 1. { p1 } else { lerp(t1) },
+                ],
+                from_start: t0 <= 0.,
+                to_end: t1 >= 1.,
+            }
         })
-        .collect()
 }
 
 /// Strategy for positioning minor ticks on a continuous axis.
@@ -1778,7 +1789,9 @@ mod tests {
     #[test]
     fn break_splitting_matches_spec_counterexample() {
         let brk = AxisInterval::open(0.5, 1.5).unwrap();
-        let parts = split_segment_by_breaks((0.0, 1.0), (2.0, 5.0), &[brk], &[]);
+        let parts: Vec<_> = split_segment_by_breaks((0.0, 1.0), (2.0, 5.0), &[brk], &[])
+            .map(|piece| piece.points)
+            .collect();
         assert_eq!(parts.len(), 2);
         assert!((parts[0][0].0 - 0.0).abs() < 1e-12 && (parts[0][0].1 - 1.0).abs() < 1e-12);
         assert!((parts[0][1].0 - 0.5).abs() < 1e-12 && (parts[0][1].1 - 2.0).abs() < 1e-12);

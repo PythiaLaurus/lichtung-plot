@@ -449,7 +449,7 @@ pub(super) fn select(
         Clip::None
     };
     let mut ordinal = 0;
-    let selected = visit_runs(resolved.path, tf, frame, map, clip, |run| {
+    let selected = visit_runs(resolved.geometry.path(), tf, frame, map, clip, |run| {
         if ordinal == guide.part {
             return Ok(ControlFlow::Break(run));
         }

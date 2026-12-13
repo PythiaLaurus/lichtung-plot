@@ -131,9 +131,10 @@ each closed family input; appearance cannot substitute another source policy.
 
 ### Paths, Layers And Specialized Inputs
 
-Ordinary Line requires numeric x and sorts numeric series. Trajectory requires
+Ordinary Line sorts each series by x (exact temporal order for dates and
+instants) and rejects repeated x within a series. Trajectory requires
 graphical group, sorts within it and always draws observation markers; its x
-conditions may be numeric or categorical. LinePath takes numeric x/y, optionally
+conditions may be numeric or categorical. LinePath takes quantitative x/y, optionally
 an explicit group, and preserves source order/repeated x. With neither a group
 nor a hue-styled partition it has one path, no synthesized group or group legend.
 It alone accepts LinePathStyle. Ordinary Line and LinePath marker visibility
@@ -141,6 +142,16 @@ uses `show_markers`, not Trajectory's.
 Trajectory/Neutral LinePath groups own connectivity while hue may vary by row;
 their hue keys explain points, not neutral connectors. Hiding Neutral LinePath
 markers suppresses that inert hue contribution.
+
+Ordinary Line and LinePath connect the actual projected vertices by
+straight screen segments, including on logarithmic axes. Retain the
+producer's break intersections and, for joint coordinates, its selected
+subdivision runs. Omit markers inside open breaks. A change of stroke
+width or paint batch is not a break. Consecutive fragments join only
+through a retained common vertex, even if an excursion into a break
+returns to the same display point. [Path labels](05_LAYOUT_SYSTEM.md#rigid-path-labels)
+consume these same operands and connectivity, without another scientific
+preparation or projection callback.
 
 Only ordinary Line admits PointLayer. Each appended layer owns a nonempty
 independent aligned numeric x/y dataset, not necessarily aligned with primary

@@ -1,7 +1,7 @@
 //! Validation and rendering for supplemental numeric geometry, infinite reference lines and shaded bands.
 
 use crate::builder::PlotDescription;
-use crate::coordinates::scale::split_segment_by_breaks;
+use crate::coordinates::scale::{split_segment_by_breaks, SegmentPiece};
 use crate::coordinates::AxisScale;
 use crate::elements::{GuideGeometry, GuideSpec, InfiniteLineSpec, LineSpace};
 use crate::layout::{FacetCell, Projection};
@@ -442,7 +442,7 @@ fn emit_data_segment(
     nonlinear: bool,
     polylines: &mut Vec<(Vec<Point2D>, LineStyle)>,
 ) {
-    for piece in
+    for SegmentPiece { points: piece, .. } in
         split_segment_by_breaks(seg[0], seg[1], projection.x_breaks(), projection.y_breaks())
     {
         if nonlinear {
@@ -568,7 +568,7 @@ fn project_guide(
             }
             let fill_style = resolved_band_style(guide, theme);
             let y_mid = 0.5 * (y_range.0 + y_range.1);
-            for piece in
+            for SegmentPiece { points: piece, .. } in
                 split_segment_by_breaks((lo, y_mid), (hi, y_mid), projection.x_breaks(), &[])
             {
                 let x_lo = piece[0].0;
@@ -609,7 +609,7 @@ fn project_guide(
             }
             let fill_style = resolved_band_style(guide, theme);
             let x_mid = 0.5 * (x_range.0 + x_range.1);
-            for piece in
+            for SegmentPiece { points: piece, .. } in
                 split_segment_by_breaks((x_mid, lo), (x_mid, hi), &[], projection.y_breaks())
             {
                 let y_lo = piece[0].1;
@@ -775,7 +775,7 @@ fn project_guide(
                             crate::coordinates::AxisInterval::open(lo, hi).ok()
                         })
                         .collect::<Vec<_>>();
-                    for piece in split_segment_by_breaks(
+                    for SegmentPiece { points: piece, .. } in split_segment_by_breaks(
                         clipped_s[0],
                         clipped_s[1],
                         &x_scaled_breaks,

@@ -3636,7 +3636,7 @@ pub(crate) fn read_element(
         ));
     }
     let (target, canonical) = resolve_ref(desc, root, placement, declaring_panel, reference)?;
-    match target {
+    let snapshot: Result<_> = match target {
         ResolvedTarget::PrimaryRoot => Ok(ElementSnapshot::Layer(Layer {
             declaration: LayerDeclaration::Primary(desc.clone()),
             reference: canonical,
@@ -3956,7 +3956,20 @@ pub(crate) fn read_element(
             }));
             Ok(ElementSnapshot::Element(el))
         }
-    }
+    };
+    let mut snapshot = snapshot?;
+    // Source-row identities can renew the observation domain without
+    // replacing the Line leaf. Return the same current ref as a fresh query.
+    path_text::bind_snapshot(
+        desc,
+        path_text::Scope {
+            root,
+            placement,
+            declaring_panel,
+        },
+        &mut snapshot,
+    )?;
+    Ok(snapshot)
 }
 
 // ── Atomic batch edit validation & execution ─────────────────────────────────
@@ -5953,7 +5966,7 @@ pub(crate) fn replace_element(
         placement,
         declaring_panel,
     };
-    path_text::bind_replacement(desc, scope, &mut replacement)?;
+    path_text::bind_snapshot(desc, scope, &mut replacement)?;
     let new_ref = match target {
         ResolvedTarget::PrimaryRoot => {
             if !staged.payload.drawing_editable {

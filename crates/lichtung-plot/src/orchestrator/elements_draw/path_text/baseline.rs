@@ -493,11 +493,11 @@ fn project(resolved: &super::ResolvedGuide<'_>, frame: &FrameContext<'_>) -> Res
         } else {
             guide.normal_offset
         },
-        source_contour: guide.part,
+        source_contour: resolved.geometry.source_contour(guide.part),
         ..Default::default()
     };
     if let Some(run) = breaks::select(resolved, frame, &map)? {
-        part.source_contour = run.contour;
+        part.source_contour = resolved.geometry.source_contour(run.contour);
         part.closed = run.closed;
         run.visit(tf, frame, &map, |branch, command, source, cell| {
             push_source(&mut part, source, branch, command, cell, &|p| {
@@ -505,7 +505,7 @@ fn project(resolved: &super::ResolvedGuide<'_>, frame: &FrameContext<'_>) -> Res
             })
         })?;
     } else {
-        let all = resolved.path.commands();
+        let all = resolved.geometry.path().commands();
         let mut ranges = contours(all);
         let mut next = || {
             ranges
