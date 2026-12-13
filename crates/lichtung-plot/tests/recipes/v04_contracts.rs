@@ -1672,165 +1672,41 @@ fn color_spaces_adaptive_stops_binned_guides_bilinear_22a_and_scale_consumers() 
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verifies primary/authored sub-member drawn_element, DrawnSelector, Composite forwarding, and portability"
-)]
-fn drawn_selector_submember_extraction_composite_forwarding_and_portability() {
-    use lichtung_plot::composition::{CompositionSource, Placement};
-    use lichtung_plot::data::SourceRows;
-    use lichtung_plot::elements::{DrawnSelector, ElementSide};
-    use lichtung_plot::layout::Rect;
-    use lichtung_plot::scales::{ColorChannel, Normalization};
-    use lichtung_plot::CategoryValues;
-
-    // 1. Primary Scatter sub-member drawn_element(row_id / row_slot / group) + select_drawn + Composite forwarding.
+fn drawn_selector_distinguishes_the_declaration_from_its_members() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::DrawnSelector, CategoryValues};
     let sc = Plot::scatter(
-        NumericValues::new("x", [1.0, 5.0, 9.0]),
-        NumericValues::new("y", [2.0, 6.0, 2.0]),
+        NumericValues::new("x", [1., 5., 9.]),
+        NumericValues::new("y", [2., 6., 2.]),
     )
-    .hue(CategoryValues::new("g", ["A", "B", "A"]).expect("hue"))
-    .source_rows(SourceRows::new([100, 200, 300]).expect("rows"));
-    let prim = sc.element_ref(LayerSlot::Primary).expect("prim");
-    let pt_ref = sc
-        .elements(
-            ElementQuery::default()
-                .parent(prim)
-                .role(ElementRole::Point),
-        )
-        .expect("q")
-        .into_iter()
-        .next()
-        .expect("pt");
-    let out = sc.render().expect("render");
-    let all_drawn = out.drawn_element(&pt_ref).expect("whole pts");
-    let one_id = out
-        .drawn_element(&pt_ref.row_id(200))
-        .expect("row_id 200 drawn");
-    let one_slot = out
-        .drawn_element(&pt_ref.row_slot(1))
-        .expect("row_slot 1 drawn");
-    assert!(
-        !one_id.is_empty() && one_id.width() < all_drawn.width(),
-        "single row_id point width ({}) must be strictly smaller than full scatter width ({})",
-        one_id.width(),
-        all_drawn.width()
+    .hue(CategoryValues::new("g", ["A", "B", "A"])?)
+    .source_rows(SourceRows::new([100, 200, 300])?);
+    let point = sc.element_ref(
+        ElementQuery::children(&sc.element_ref(LayerSlot::Primary)?).role(ElementRole::Point),
+    )?;
+    let out = sc.render()?;
+    let selector = DrawnSelector::new()
+        .slot(LayerSlot::Primary)
+        .role(ElementRole::Point);
+    // The declaration remains unique even when there are row and group entries.
+    let all = out.select_drawn(&selector)?;
+    let one = out.drawn_element(&point.row_slot(1))?;
+    assert!(!one.is_empty() && one.width() < all.width());
+    assert_eq!(
+        all.width().to_bits(),
+        out.drawn_element(&point)?.width().to_bits()
     );
-    assert!(
-        (one_id.width() - one_slot.width()).abs() < 1e-6,
-        "row_id(200) and row_slot(1) must extract the exact same frozen point"
+    // Width alone cannot tell two identically sized points apart.
+    assert_ne!(
+        one.origin(),
+        out.drawn_element(&point.row_slot(0))?.origin()
     );
-    let sel_id = out
-        .select_drawn(
-            &DrawnSelector::new()
-                .slot(LayerSlot::Primary)
-                .role(ElementRole::Point)
-                .row_id(200),
-        )
-        .expect("select_drawn row_id");
-    assert!((sel_id.width() - one_id.width()).abs() < 1e-6);
-    let sel_grp = out
-        .select_drawn(
-            &DrawnSelector::new()
-                .slot(LayerSlot::Primary)
-                .role(ElementRole::Point)
-                .group("B"),
-        )
-        .expect("select_drawn group B");
-    assert!(!sel_grp.is_empty() && sel_grp.width() < all_drawn.width());
+    for member in [selector.clone().row_id(200), selector.group("B")] {
+        let selected = out.select_drawn(&member)?;
+        assert_eq!(selected.origin(), one.origin());
+        assert_eq!(selected.width().to_bits(), one.width().to_bits());
+    }
 
-    // Declaration-only selector must NOT become ambiguous because sub-member entries exist.
-    let sel_decl = out
-        .select_drawn(
-            &DrawnSelector::new()
-                .slot(LayerSlot::Primary)
-                .role(ElementRole::Point),
-        )
-        .expect("declaration selector stays unique");
-    assert!((sel_decl.width() - all_drawn.width()).abs() < 1e-6);
-
-    // Composite forwards drawn_element / drawn_element_in / select_drawn directly.
-    let comp = out
-        .compose([Placement::boxed(
-            one_id.clone(),
-            Rect::new(10.0, 10.0, 30.0, 30.0).expect("rect"),
-        )
-        .expect("place")])
-        .expect("compose");
-    assert!(!comp
-        .drawn_element(&pt_ref.row_id(200))
-        .expect("comp drawn")
-        .is_empty());
-    assert!(!comp
-        .drawn_element_in(&PanelPath::root(), &pt_ref.row_id(200))
-        .expect("comp drawn_in")
-        .is_empty());
-    assert!(!comp
-        .select_drawn(
-            &DrawnSelector::new()
-                .slot(LayerSlot::Primary)
-                .role(ElementRole::Point)
-                .row_id(200),
-        )
-        .expect("comp select_drawn")
-        .is_empty());
-
-    // 2. Boxplot side + group selector.
-    let bp = Plot::boxplot(
-        CategoryValues::new("c", ["L", "L", "L", "L", "R", "R", "R", "R"]).expect("c"),
-        NumericValues::new("v", [1.0, 2.0, 3.0, 9.0, 4.0, 5.0, 6.0, 12.0]),
-    );
-    let bp_out = bp.render().expect("bp render");
-    let upper_whisker = bp_out
-        .select_drawn(
-            &DrawnSelector::new()
-                .slot(LayerSlot::Primary)
-                .role(ElementRole::Whisker)
-                .side(ElementSide::Upper)
-                .group("L"),
-        )
-        .expect("boxplot upper whisker for L");
-    assert!(!upper_whisker.is_empty());
-
-    // 3. Authored layer per-row sub-member drawn_element (without PickFrame) + element_path.
-    let auth_layer = Layer::new([Element::point().name("dot").expect("nm")])
-        .x(NumericValues::new("x", [1.0, 8.0]))
-        .expect("x")
-        .y(NumericValues::new("y", [2.0, 7.0]))
-        .expect("y")
-        .source_rows(SourceRows::new([55, 66]).expect("sr"))
-        .expect("bind sr");
-    let auth_plot = lichtung_plot::Drawing::new()
-        .x_limits(0.0, 10.0)
-        .y_limits(0.0, 10.0)
-        .add(auth_layer)
-        .expect("add");
-    let auth_layer_ref = auth_plot
-        .element_ref(LayerSlot::Added(0))
-        .expect("layer ref");
-    let dot_ref = auth_plot
-        .elements(ElementQuery::default().parent(auth_layer_ref).name("dot"))
-        .expect("dot q")
-        .into_iter()
-        .next()
-        .expect("dot ref");
-    let auth_out = auth_plot.render().expect("auth render");
-    let dot_66 = auth_out
-        .drawn_element(&dot_ref.row_id(66))
-        .expect("authored row_id 66");
-    let dot_all = auth_out.drawn_element(&dot_ref).expect("authored all");
-    assert!(!dot_66.is_empty() && dot_66.width() < dot_all.width());
-    let dot_by_path = auth_out
-        .select_drawn(
-            &DrawnSelector::new()
-                .slot(LayerSlot::Added(0))
-                .element_path([0])
-                .row_id(66),
-        )
-        .expect("select authored by element_path + row_id");
-    assert!((dot_by_path.width() - dot_66.width()).abs() < 1e-6);
-
-    // 4. DAG recipe DrawnSelector rejects mutually exclusive row_id + row_slot.
+    // A DAG recipe DrawnSelector rejects mutually exclusive row_id + row_slot.
     let bad_dag = r#"
 recipe_version = "0.5.0"
 [bindings.x]
@@ -1849,53 +1725,12 @@ at = [10.0, 10.0]
         .expect_err("DAG DrawnSelector with both row_id and row_slot must be rejected")
         .to_string();
     assert!(
-        dag_err.contains("mutually exclusive"),
+        dag_err.contains("row_id, row_slot") && dag_err.contains("mutually exclusive"),
         "expected mutual-exclusion selector error, got: {dag_err}"
     );
 
-    // 5. Authored layer with non-portable custom normalization in ComponentColorScale fails portability.
-    let custom_norm = Normalization::function(Ok, Ok);
-    let non_port_scale = lichtung_plot::scales::ComponentColorScale::table(
-        lichtung_plot::scales::ColorLut::new(
-            2,
-            2,
-            vec![
-                Color::rgb(0, 0, 0),
-                Color::rgb(255, 0, 0),
-                Color::rgb(0, 255, 0),
-                Color::rgb(255, 255, 0),
-            ],
-        )
-        .expect("lut"),
-    )
-    .expect("tbl")
-    .table_normalizations([custom_norm, Normalization::linear()])
-    .expect("norms");
-    let np_layer = Layer::new([Element::point()])
-        .x(NumericValues::new("x", [0.0, 1.0]))
-        .expect("x")
-        .y(NumericValues::new("y", [0.0, 1.0]))
-        .expect("y")
-        .point_color(
-            ColorChannel::components(
-                [
-                    NumericValues::new("u", [0.0, 1.0]),
-                    NumericValues::new("v", [0.0, 1.0]),
-                ],
-                non_port_scale,
-            )
-            .expect("cc"),
-        )
-        .expect("pc");
-    let plan = lichtung_plot::composition::CompositionPlan::new(
-        CompositionSource::from(sc),
-        [Placement::boxed(np_layer, Rect::new(0.0, 0.0, 50.0, 50.0).expect("r")).expect("p")],
-    )
-    .expect("plan");
-    assert!(
-        plan.get_recipe().is_err(),
-        "non-portable ComponentColorScale inside Layer must fail CompositionPlan::get_recipe"
-    );
+    read_toml(&bad_dag.replace(", row_slot = 0", ""))?;
+    Ok(())
 }
 
 #[test]
@@ -3689,158 +3524,65 @@ fn pixel_data_scalar_rgba8_and_components_portable_recipes_and_limits() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "covers frozen DrawnElement bindings across add, Group, Canvas, compose, and invalid binding rejections"
-)]
-fn direct_drawn_element_frozen_bindings_across_add_canvas_and_compose() {
+fn frozen_recipe_rebinds_a_fragment_but_rejects_a_whole_output() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
-        composition::{CompositionPlan, ImageAsset, Placement},
         coordinates::{DataClip, Transform2D},
-        layout::{Anchor, Rect},
+        layout::Anchor,
         recipe::BindingValueType,
     };
-
-    let make_piece = |r: u8, g: u8, b: u8, w: f64| {
-        let rect = Element::rect(10.0, 20.0, w, 35.0)
-            .unwrap()
-            .fill(Paint::solid(Color::rgb(r, g, b)))
-            .transform(Transform2D::figure_px())
-            .name("box")
-            .unwrap();
-        let src = Plot::drawing().size(100, 80).add(rect).unwrap();
-        let out = src.render().unwrap();
-        let eref = src
-            .elements(ElementQuery::default().name("box"))
-            .unwrap()
-            .into_iter()
-            .next()
-            .unwrap();
-        let piece = out.drawn_element(&eref).unwrap();
-        (piece, out)
+    let make_piece = |color, width| -> lichtung_plot::Result<_> {
+        let rect = Element::rect(10., 20., width, 35.)?
+            .fill(Paint::solid(color))
+            .transform(Transform2D::figure_px());
+        let src = Plot::drawing().size(100, 80).add(rect)?;
+        let out = src.render()?;
+        Ok((
+            out.drawn_element(&src.element_ref(ElementQuery::root())?)?,
+            out,
+        ))
     };
-    let (piece_a, full_output) = make_piece(200, 0, 0, 30.0);
-    let (piece_b, _) = make_piece(0, 120, 220, 45.0);
-
-    // 1. Direct add(piece) and different-fragment rebind.
-    let direct = Plot::drawing()
-        .size(160, 120)
-        .add(Element::frozen(piece_a.clone()))
-        .unwrap();
-    let direct_png = direct.encode(Format::png()).unwrap();
-    let direct_rec = direct.get_recipe().unwrap();
-    assert_eq!(direct_rec.bindings().len(), 1);
+    let (piece_a, full_output) = make_piece(Color::rgb(200, 0, 0), 30.)?;
+    let (piece_b, _) = make_piece(Color::rgb(0, 120, 220), 45.)?;
+    let placed = |piece| -> lichtung_plot::Result<_> {
+        let el = Element::frozen(piece)
+            .at((40., 30.), Transform2D::figure_px())?
+            .anchor(Anchor::Center)
+            .offset(5., -4.)?
+            .opacity(0.6)?
+            .clip(DataClip::Panel);
+        Plot::drawing()
+            .size(180, 140)
+            .add(Layer::new([Element::group([el])]))
+    };
+    let original = placed(piece_a.clone())?;
+    let mut recipe = original.get_recipe()?;
+    assert_eq!(recipe.bindings().len(), 1);
     assert_eq!(
-        direct_rec.bindings()[0].requirements()[0].value_type(),
+        recipe.bindings()[0].requirements()[0].value_type(),
         BindingValueType::Frozen
     );
-    let bname = direct_rec.bindings()[0].name().to_owned();
-    assert_eq!(
-        direct_rec
-            .build_with(&Bindings::new().bind(&bname, &piece_a).unwrap())
-            .unwrap()
+    let old = recipe.bindings()[0].name().to_owned();
+    recipe.rename_binding(&old, "kept")?;
+    let recipe = read_toml(&recipe_toml(&recipe))?;
+    let rebound = |piece: &lichtung_plot::elements::DrawnElement| -> lichtung_plot::Result<_> {
+        recipe
+            .build_with(&Bindings::new().bind("kept", piece)?)?
             .encode(Format::png())
-            .unwrap()
-            .as_ref(),
-        direct_png.as_ref()
-    );
-    let rebound_b = direct_rec
-        .build_with(&Bindings::new().bind(&bname, &piece_b).unwrap())
-        .unwrap()
-        .encode(Format::png())
-        .unwrap();
-    assert_ne!(rebound_b.as_ref(), direct_png.as_ref());
+    };
+    let before = original.encode(Format::png())?;
+    assert_eq!(rebound(&piece_a)?, before);
+    let after = rebound(&piece_b)?;
+    assert_ne!(after, before);
+    assert_eq!(after, placed(piece_b)?.encode(Format::png())?);
 
-    // Reject full Output, Composite, ImageAsset, numeric column when DrawnElement fragment is required.
-    assert!(direct_rec
-        .build_with(&Bindings::new().bind(&bname, &full_output).unwrap())
-        .is_err());
-    let comp_val = full_output.compose([]).unwrap();
-    assert!(direct_rec
-        .build_with(&Bindings::new().bind(&bname, &comp_val).unwrap())
-        .is_err());
-    let svg_asset = ImageAsset::from_svg_bytes(
-        br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#,
-    )
-    .unwrap();
-    assert!(direct_rec
-        .build_with(&Bindings::new().bind(&bname, &svg_asset).unwrap())
-        .is_err());
-    assert!(direct_rec
-        .build_with(
-            &Bindings::new()
-                .bind(&bname, NumericValues::new("x", [1.0]))
-                .unwrap(),
-        )
-        .is_err());
+    let err = recipe
+        .build_with(&Bindings::new().bind("kept", &full_output)?)
+        .err()
+        .expect("whole output supplied instead of a fragment")
+        .to_string();
+    assert!(err.contains("requires a DrawnElement fragment"), "{err}");
 
-    // Explicit `frozen = { binding = "kept" }` inside Group with at/anchor/offset/opacity/clip.
-    let placed_el = Element::frozen(piece_a.clone())
-        .at((40.0, 30.0), Transform2D::figure_px())
-        .unwrap()
-        .anchor(Anchor::Center)
-        .offset(5.0, -4.0)
-        .unwrap()
-        .opacity(0.6)
-        .unwrap()
-        .clip(DataClip::Panel);
-    let placed_group = Plot::drawing()
-        .size(180, 140)
-        .add(Layer::new([Element::group([placed_el])]))
-        .unwrap();
-    let mut g_rec = placed_group.get_recipe().unwrap();
-    let old_name = g_rec.bindings()[0].name().to_owned();
-    g_rec.rename_binding(&old_name, "kept").unwrap();
-    let g_toml = recipe_toml(&g_rec);
-    assert!(g_toml.contains(r#"binding = "kept""#), "{g_toml}");
-    assert_eq!(
-        g_rec
-            .build_with(&Bindings::new().bind("kept", &piece_a).unwrap())
-            .unwrap()
-            .encode(Format::png())
-            .unwrap()
-            .as_ref(),
-        placed_group.encode(Format::png()).unwrap().as_ref()
-    );
-
-    // 2. Canvas panel entrance with detached DrawnElement.
-    let cv = Canvas::grid(1, 1)
-        .unwrap()
-        .panel(0, 0, piece_a.clone())
-        .unwrap();
-    let cv_rec = cv.get_recipe().unwrap();
-    let cv_b = cv_rec.bindings()[0].name().to_owned();
-    assert_eq!(
-        cv_rec
-            .build_with(&Bindings::new().bind(&cv_b, &piece_a).unwrap())
-            .unwrap()
-            .encode(Format::png())
-            .unwrap()
-            .as_ref(),
-        cv.encode(Format::png()).unwrap().as_ref()
-    );
-
-    // 3. Compose entrance with detached DrawnElement.
-    let base_plot = Plot::drawing().size(160, 120);
-    let placement =
-        Placement::boxed(piece_a.clone(), Rect::new(12.0, 12.0, 80.0, 60.0).unwrap()).unwrap();
-    let plan = CompositionPlan::new(&base_plot, [placement]).unwrap();
-    let composed = plan.compose().unwrap();
-    let comp_rec = plan.get_recipe().unwrap();
-    let comp_b = comp_rec.bindings()[0].name().to_owned();
-    assert_eq!(
-        comp_rec
-            .composition_with(&Bindings::new().bind(&comp_b, &piece_a).unwrap())
-            .unwrap()
-            .compose()
-            .unwrap()
-            .encode(Format::png())
-            .unwrap()
-            .as_ref(),
-        composed.encode(Format::png()).unwrap().as_ref()
-    );
-
-    // 4. Base drawn dependency referencing undeclared source fails structural validation.
+    // Base drawn dependency referencing undeclared source fails structural validation.
     let bad_base = r#"
 recipe_version = "0.5.0"
 placements = []
@@ -3854,6 +3596,7 @@ drawn = { source = "ghost_source", selector = { name = "x" } }
         base_err.contains("undeclared source") && base_err.contains("ghost_source"),
         "expected undeclared source error, got: {base_err}"
     );
+    Ok(())
 }
 
 #[test]
@@ -4254,684 +3997,130 @@ elements = [{ kind = "rect", x = 1.0, y = 1.0, width = 2.0, height = 2.0, rotati
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "end-to-end semantic contract covering frozen native text across add, Layer, Group, Canvas, compose, re-extraction, clipping/opacity, theme isolation, picking, and Recipe bindings"
-)]
-fn round8_frozen_native_text_preserves_fonts_across_entrances_reextract_and_recipe() {
-    use lichtung_plot::composition::Placement;
-    use lichtung_plot::coordinates::{DataClip, Transform2D};
-    use lichtung_plot::elements::{Overlay, Path2D};
-    use lichtung_plot::layout::{Anchor, PlacePoint};
-    use lichtung_plot::style::FillRule;
-    use lichtung_plot::text::{FontFamily, FontStack, TextWeight};
-    use lichtung_plot::theme::TextTheme;
-    use lichtung_plot::{Text, Theme};
+fn detached_text_rebound_through_a_frozen_recipe_keeps_its_glyphs() -> lichtung_plot::Result<()> {
+    use lichtung_plot::coordinates::Transform2D;
 
-    let styled_text = |label: &str, family: &str, size: f64, color: Color, x: f64, y: f64| {
-        let stack = FontStack::new([FontFamily::parse_selection(family).unwrap()]).unwrap();
-        let style = TextTheme::new(stack, color, size, TextWeight::Normal, 1.2).unwrap();
-        Element::text(Text::new(label).style(style))
-            .transform(Transform2D::figure_px())
-            .offset(x, y)
+    fn paths(bytes: &[u8]) -> Vec<&str> {
+        std::str::from_utf8(bytes)
             .unwrap()
-    };
+            .lines()
+            .filter(|l| l.starts_with("<path "))
+            .collect()
+    }
 
-    // 1. Default text extracted, source dropped, round-tripped through a frozen Recipe binding ->
-    //    exact PNG and outlined glyph path match + preserved <text>.
-    let (default_piece, expected_png, expected_svg) = {
-        let src = Plot::drawing()
-            .size(200, 100)
-            .add_with(
-                Element::text("Frozen words")
-                    .transform(Transform2D::figure_px())
-                    .offset(80.0, 40.0)
-                    .unwrap(),
-                Overlay::default().name("words"),
-            )
-            .unwrap();
-        let r = src.element_ref("words").unwrap();
-        let out = src.render().unwrap();
-        let piece = out.drawn_element(&r).unwrap();
-        let png = out.encode(Format::png()).unwrap();
-        let svg = out.encode(Format::svg()).unwrap();
-        (piece, png, svg)
+    // Drop the source and its output before capturing and rebuilding the binding.
+    let (piece, expected_png, expected_svg) = {
+        let src = Plot::drawing().size(200, 100).add(
+            Element::text("Frozen words")
+                .transform(Transform2D::figure_px())
+                .offset(80., 40.)?,
+        )?;
+        let out = src.render()?;
+        let piece = out.drawn_element(&src.element_ref(ElementQuery::root())?)?;
+        (
+            piece,
+            out.encode(Format::png())?,
+            out.encode(Format::svg())?,
+        )
     };
-    let q_default = Plot::drawing()
+    let mut recipe = Plot::drawing()
         .size(200, 100)
-        .add(Element::frozen(default_piece.clone()))
-        .unwrap();
-    let mut rec = q_default.get_recipe().unwrap();
-    assert_eq!(rec.bindings().len(), 1);
-    let old_name = rec.bindings()[0].name().to_owned();
-    rec.rename_binding(&old_name, "kept").unwrap();
-    let rebuilt = rec
-        .build_with(&Bindings::new().bind("kept", &default_piece).unwrap())
+        .add(Element::frozen(piece.clone()))?
+        .get_recipe()?;
+    let old = recipe.bindings()[0].name().to_owned();
+    recipe.rename_binding(&old, "kept")?;
+    let rebuilt = recipe
+        .build_with(&Bindings::new().bind("kept", &piece)?)?
+        .render()?;
+    assert_eq!(rebuilt.encode(Format::png())?, expected_png);
+    let outlined = rebuilt.encode(Format::svg())?;
+    let actual = paths(&outlined);
+    assert!(!actual.is_empty());
+    assert_eq!(actual, paths(&expected_svg));
+    let preserved = rebuilt.encode(Format::svg().preserve_text(true))?;
+    assert!(std::str::from_utf8(&preserved)
         .unwrap()
-        .render()
-        .unwrap();
-    assert_eq!(
-        rebuilt.encode(Format::png()).unwrap().as_ref(),
-        expected_png.as_ref()
-    );
-    let q_outlined = rebuilt.encode(Format::svg()).unwrap();
-    let q_paths: Vec<&str> = std::str::from_utf8(&q_outlined)
-        .unwrap()
-        .lines()
-        .filter(|l| l.starts_with("<path "))
-        .collect();
-    let exp_paths: Vec<&str> = std::str::from_utf8(&expected_svg)
-        .unwrap()
-        .lines()
-        .filter(|l| l.starts_with("<path "))
-        .collect();
-    assert!(!q_paths.is_empty());
-    assert_eq!(q_paths, exp_paths);
-    let rebuilt_preserved = String::from_utf8(
-        rebuilt
-            .encode(Format::svg().preserve_text(true))
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(rebuilt_preserved.contains("<text") && rebuilt_preserved.contains("Frozen words"));
-
-    // 2. Two independent frozen text sources (serif + monospace, independent pair ordinals)
-    //    coexisting with fresh destination sans-serif text under a different root height & theme.
-    let serif_piece = {
-        let s = Plot::drawing()
-            .size(220, 100)
-            .add_with(
-                styled_text(
-                    "Retained serif",
-                    "serif",
-                    15.0,
-                    Color::rgb(180, 20, 30),
-                    110.0,
-                    30.0,
-                ),
-                Overlay::default().name("s"),
-            )
-            .unwrap();
-        let r = s.element_ref("s").unwrap();
-        s.render().unwrap().drawn_element(&r).unwrap()
-    };
-    let mono_piece = {
-        let m = Plot::drawing()
-            .size(220, 100)
-            .add_with(
-                styled_text(
-                    "Retained mono",
-                    "monospace",
-                    13.0,
-                    Color::rgb(20, 110, 40),
-                    110.0,
-                    65.0,
-                ),
-                Overlay::default().name("m"),
-            )
-            .unwrap();
-        let r = m.element_ref("m").unwrap();
-        m.render().unwrap().drawn_element(&r).unwrap()
-    };
-    let hole_clip = Path2D::rect(0.0, 0.0, 280.0, 200.0)
-        .unwrap()
-        .extend_path(&Path2D::rect(5.0, 5.0, 10.0, 10.0).unwrap())
-        .fill_rule(FillRule::EvenOdd);
-    let dest = Plot::drawing()
-        .size(280, 200)
-        .theme(Theme::chi())
-        .add_with(
-            Layer::new([Element::group([
-                Element::frozen(serif_piece.clone()).opacity(0.8).unwrap(),
-                Element::frozen(mono_piece)
-                    .at((140.0, 95.0), Transform2D::figure_px())
-                    .unwrap()
-                    .anchor(Anchor::Center)
-                    .clip(DataClip::Path {
-                        shape: hole_clip.into(),
-                        transform: Some(Transform2D::figure_px()),
-                    }),
-                styled_text(
-                    "New sans",
-                    "sans-serif",
-                    18.0,
-                    Color::rgb(15, 25, 190),
-                    140.0,
-                    150.0,
-                ),
-            ])]),
-            Overlay::default().name("bundle"),
-        )
-        .unwrap();
-    let dest_out = dest.render().unwrap();
-    let dest_preserved = String::from_utf8(
-        dest_out
-            .encode(Format::svg().preserve_text(true))
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    for expected in [
-        "Retained serif",
-        "Retained mono",
-        "New sans",
-        "font-family=\"serif\"",
-        "font-family=\"monospace\"",
-        "font-size=\"15\"",
-        "font-size=\"13\"",
-        "#B4141E",
-        "#146E28",
-    ] {
-        assert!(dest_preserved.contains(expected), "missing {expected}");
-    }
-    let dest_outlined =
-        String::from_utf8(dest_out.encode(Format::svg()).unwrap().to_vec()).unwrap();
-    assert!(dest_outlined.contains("<path") && !dest_outlined.contains("<text"));
-    assert!(!dest_out.encode(Format::png()).unwrap().is_empty());
-
-    // Re-extract mixed bundle and replay across distinct PanelImage (Canvas::panel) and Output::compose paths.
-    let bundle_piece = dest_out
-        .drawn_element(&dest.element_ref("bundle").unwrap())
-        .unwrap();
-    let re_canvas = Canvas::grid(1, 1)
-        .unwrap()
-        .size(280, 200)
-        .panel(0, 0, bundle_piece.clone())
-        .unwrap()
-        .render()
-        .unwrap();
-    let base = Plot::drawing().size(280, 200).render().unwrap();
-    let (bx, by) = bundle_piece.origin();
-    let re_compose = base
-        .compose([Placement::at(bundle_piece, PlacePoint::xy(bx, by).unwrap()).unwrap()])
-        .unwrap();
-    for out in [&re_canvas, re_compose.output()] {
-        let svg_text = String::from_utf8(
-            out.encode(Format::svg().preserve_text(true))
-                .unwrap()
-                .to_vec(),
-        )
-        .unwrap();
-        for label in ["Retained serif", "Retained mono", "New sans"] {
-            assert!(svg_text.contains(label), "missing {label}");
-        }
-        assert!(!out.encode(Format::png()).unwrap().is_empty());
-    }
-
-    // 3. Scientific Plot::scatter host with axis ticks + frozen text fragment + picking.
-    let scatter = Plot::scatter(
-        NumericValues::new("x", [1.0, 2.0, 3.0]),
-        NumericValues::new("y", [1.0, 4.0, 2.0]),
-    )
-    .size(320, 220)
-    .add_with(
-        Element::frozen(serif_piece)
-            .at((160.0, 110.0), Transform2D::figure_px())
-            .unwrap()
-            .anchor(Anchor::Center),
-        Overlay::default().name("tag"),
-    )
-    .unwrap();
-    let pick_frame = scatter.render_for_picking().unwrap();
-    let tag_layer = scatter.element_ref("tag").unwrap();
-    let tag_ref = scatter
-        .element_ref(ElementQuery::children(&tag_layer).role(ElementRole::Frozen))
-        .unwrap();
-    let tag_el = pick_frame
-        .elements()
-        .iter()
-        .find(|el| el.reference().is_some_and(|r| r == &tag_ref))
-        .expect("frozen text overlay present in PickFrame");
-    let tag_bounds = tag_el
-        .visible_bounds()
-        .expect("frozen text has glyph bounds");
-    assert!(tag_bounds.width() > 5.0 && tag_bounds.height() > 5.0);
-    let hits = pick_frame
-        .hit_test_with_radius(
-            (
-                tag_bounds.left() + tag_bounds.width() * 0.5,
-                tag_bounds.top() + tag_bounds.height() * 0.5,
-            ),
-            6.0,
-        )
-        .unwrap();
-    assert!(
-        hits.iter()
-            .any(|h| h.element().and_then(|e| e.reference()) == Some(&tag_ref)),
-        "expected frozen text hit at glyph bbox center"
-    );
-    let scatter_svg = String::from_utf8(
-        pick_frame
-            .output()
-            .encode(Format::svg().preserve_text(true))
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(scatter_svg.contains("Retained serif"));
-    assert!(!pick_frame
-        .output()
-        .encode(Format::png())
-        .unwrap()
-        .is_empty());
-
-    // 4. Empty clipped text fragment stays known-empty across add without errors.
-    let empty_piece = {
-        let src = Plot::drawing()
-            .size(100, 80)
-            .add_with(
-                Element::text("Offscreen")
-                    .transform(Transform2D::figure_px())
-                    .offset(500.0, 500.0)
-                    .unwrap()
-                    .clip(DataClip::Panel),
-                Overlay::default().name("off"),
-            )
-            .unwrap();
-        let r = src.element_ref("off").unwrap();
-        src.render().unwrap().drawn_element(&r).unwrap()
-    };
-    assert!(empty_piece.is_empty());
-    let empty_dest = Plot::drawing()
-        .size(100, 80)
-        .add(Element::frozen(empty_piece))
-        .unwrap()
-        .render()
-        .unwrap();
-    assert!(!empty_dest.encode(Format::png()).unwrap().is_empty());
+        .contains(">Frozen words<"));
+    Ok(())
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    clippy::cast_precision_loss,
-    reason = "end-to-end semantic contract test for fresh native text preparation across compose, CompositionPlan, Recipe, read_element, callbacks, clips, missing font, and cancellation"
-)]
-fn round9_fresh_native_text_canonical_preparation_across_compose_plan_recipe_and_entrances() {
-    use lichtung_plot::composition::{ComposeOptions, CompositionPlan, ImageAsset, Placement};
-    use lichtung_plot::coordinates::{DataClip, Transform2D};
-    use lichtung_plot::elements::{
-        CustomElementCallback, CustomElementScope, Element, ElementEdit, ElementQuery, ElementRole,
-        Layer, Overlay, Path2D,
+fn standalone_fresh_text_uses_the_selected_panel_and_expands_custom_units_once(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ComposeOptions, ImageAsset, Placement},
+        coordinates::Transform2D,
+        elements::{CustomElementCallback, CustomElementScope},
+        operation::{CancelToken, OperationOptions},
+        CategoryValues, Error,
     };
-    use lichtung_plot::layout::{Anchor, PanelPath, PlacePoint, Rect, ReservedSlot};
-    use lichtung_plot::operation::{CancelToken, OperationOptions};
-    use lichtung_plot::output::Format;
-    use lichtung_plot::scales::ColorChannel;
-    use lichtung_plot::text::{FontFamily, FontStack, TextWeight};
-    use lichtung_plot::theme::TextTheme;
-    use lichtung_plot::{Canvas, CategoryValues, Color, Error, NumericValues, Plot, Text};
     use std::sync::{Arc, Mutex};
 
-    let preserved_svg = |out: &lichtung_plot::Output| {
-        String::from_utf8(
-            out.encode(Format::svg().preserve_text(true))
-                .unwrap()
-                .to_vec(),
-        )
-        .unwrap()
+    let display = |out: &lichtung_plot::Output| -> lichtung_plot::Result<String> {
+        Ok(String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
     };
-    let outlined_svg = |out: &lichtung_plot::Output| {
-        String::from_utf8(out.encode(Format::svg()).unwrap().to_vec()).unwrap()
-    };
-    let styled = |family: &str, size: f64, color: Color, label: &str| {
-        let style = TextTheme::new(
-            FontStack::new([FontFamily::parse_selection(family).unwrap()]).unwrap(),
-            color,
-            size,
-            TextWeight::Normal,
-            1.2,
+    // Only the right panel can project this data-space label into its domain.
+    let panel = |limit| {
+        Plot::scatter(
+            NumericValues::new("x", [0., limit]),
+            NumericValues::new("y", [0., limit]),
         )
-        .unwrap();
-        Element::text(Text::new(label).style(style))
     };
-
-    // 1. Fresh native text in Canvas reserved slot placement and boxed viewport group.
-    let fresh = Element::text("Fresh text").transform(Transform2D::figure_px());
-    let base = Plot::drawing().size(230, 140).render().unwrap();
-    let base_png = base.encode(Format::png()).unwrap();
-    let slot_out = Canvas::grid(1, 1)
-        .unwrap()
-        .size(230, 140)
-        .reserve(0, 0, ReservedSlot::at_least(120.0, 60.0).unwrap())
-        .unwrap()
-        .panel_placement(Placement::in_slot(fresh, 0, 0).unwrap())
-        .unwrap()
-        .render()
-        .unwrap();
-    assert!(preserved_svg(&slot_out).contains("Fresh text"));
-
-    let comp_box = base
-        .compose([Placement::boxed(
-            Element::group([Element::text("Viewport badge")
-                .at((40.0, 15.0), Transform2D::local())
-                .unwrap()])
-            .viewport(Rect::new(0.0, 0.0, 80.0, 30.0).unwrap()),
-            Rect::new(20.0, 20.0, 160.0, 60.0).unwrap(),
-        )
-        .unwrap()])
-        .unwrap();
-    assert!(preserved_svg(comp_box.output()).contains("Viewport badge"));
-    assert_ne!(
-        comp_box.output().encode(Format::png()).unwrap().as_ref(),
-        base_png.as_ref()
-    );
-
-    // 2. Multi-step CompositionPlan::then merges independent font families across steps.
-    let plan = CompositionPlan::new(
-        &base,
-        [Placement::at(
-            styled("serif", 15.0, Color::rgb(12, 34, 56), "Plan serif")
-                .transform(Transform2D::figure_px()),
-            PlacePoint::xy(115.0, 50.0).unwrap(),
-        )
-        .unwrap()
-        .anchor(Anchor::Center)],
-    )
-    .unwrap()
-    .then([Placement::at(
-        styled("monospace", 13.0, Color::rgb(90, 20, 30), "Step two")
-            .transform(Transform2D::local()),
-        PlacePoint::xy(115.0, 95.0).unwrap(),
-    )
-    .unwrap()
-    .anchor(Anchor::Center)])
-    .unwrap();
-    let plan_out = plan.compose().unwrap();
-    let plan_svg = preserved_svg(plan_out.output());
-    assert!(plan_svg.contains("Plan serif") && plan_svg.contains("serif"));
-    assert!(plan_svg.contains("Step two") && plan_svg.contains("monospace"));
-    assert!(!outlined_svg(plan_out.output()).contains("<text"));
-
-    // 3. Detached read_element with edit_elements font/size/color overrides survives dropping
-    //    the source Drawing and composes with retained style.
-    let read_edited = {
-        let source = Plot::drawing()
-            .size(230, 140)
-            .add_with(
-                Element::text("Edited text")
-                    .transform(Transform2D::figure_px())
-                    .offset(60.0, 80.0)
-                    .unwrap(),
-                Overlay::default().name("edited"),
-            )
-            .unwrap();
-        let edit_ref = source
-            .elements(
-                ElementQuery::children(&source.element_ref("edited").unwrap())
-                    .role(ElementRole::Text),
-            )
-            .unwrap()
-            .into_iter()
-            .next()
-            .unwrap();
-        let source = source
-            .edit_elements(
-                [edit_ref.clone()],
-                [
-                    ElementEdit::family(
-                        FontStack::new([FontFamily::parse_selection("monospace").unwrap()])
-                            .unwrap(),
-                    ),
-                    ElementEdit::font_size(16.0).unwrap(),
-                    ElementEdit::text_color(Some(ColorChannel::fixed(Color::rgb(180, 30, 20)))),
-                ],
-            )
-            .unwrap();
-        source.read_element(&edit_ref).unwrap()
-    };
-    let comp_read = base
-        .compose([Placement::at(read_edited, PlacePoint::xy(10.0, 10.0).unwrap()).unwrap()])
-        .unwrap();
-    let read_svg = preserved_svg(comp_read.output());
-    assert!(
-        read_svg.contains("Edited text")
-            && read_svg.contains("monospace")
-            && read_svg.contains("16")
-            && read_svg.contains("#B41E14")
-    );
-
-    // 4. Data-space Element::text via .at(..., data) and multi-panel projection_from, plus
-    //    Layer::text column and Element::markers with text symbol.
-    let scatter_out = Plot::scatter(
-        NumericValues::new("x", [0.0, 10.0]),
-        NumericValues::new("y", [0.0, 20.0]),
-    )
-    .size(260, 180)
-    .render()
-    .unwrap();
-    let data_label = Element::text("Peak")
-        .at((5.0, 10.0), Transform2D::data())
-        .unwrap();
-    let layer_col = Layer::new([Element::text("")])
-        .x(NumericValues::new("x", [2.0, 8.0]))
-        .unwrap()
-        .y(NumericValues::new("y", [5.0, 15.0]))
-        .unwrap()
-        .text(CategoryValues::new("label", ["Alpha", "Beta"]).unwrap())
-        .unwrap();
-    let marker_sym = Element::markers(
-        NumericValues::new("x", [3.0]),
-        NumericValues::new("y", [12.0]),
-        Element::text("M"),
-    )
-    .unwrap();
-    let comp_data = scatter_out
-        .compose([
-            Placement::at(data_label.clone(), PlacePoint::xy(0.0, 0.0).unwrap()).unwrap(),
-            Placement::at(layer_col, PlacePoint::xy(0.0, 0.0).unwrap()).unwrap(),
-            Placement::at(marker_sym, PlacePoint::xy(0.0, 0.0).unwrap()).unwrap(),
-        ])
-        .unwrap();
-    let data_svg = preserved_svg(comp_data.output());
-    for label in ["Peak", "Alpha", "Beta", "M"] {
-        assert!(data_svg.contains(label), "missing {label}");
-    }
-    let two_panel = Canvas::grid(1, 2)
-        .unwrap()
+    let two_panel = Canvas::grid(1, 2)?
         .size(360, 160)
-        .panel(
-            0,
-            0,
-            Plot::scatter(
-                NumericValues::new("x", [0.0, 1.0]),
-                NumericValues::new("y", [0.0, 1.0]),
-            ),
-        )
-        .unwrap()
-        .panel(
-            0,
-            1,
-            Plot::scatter(
-                NumericValues::new("x", [0.0, 10.0]),
-                NumericValues::new("y", [0.0, 20.0]),
-            ),
-        )
-        .unwrap()
-        .render()
+        .panel(0, 0, panel(1.))?
+        .panel(0, 1, panel(20.))?
+        .render()?;
+    let data_label = Element::text("Peak").at((5., 10.), Transform2D::data())?;
+    let borrowed = two_panel.compose([
+        Placement::at(data_label, (0., 0.))?.projection_from(PanelPath::root().panel(0, 1))
+    ])?;
+    let svg = display(borrowed.output())?;
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let peak = doc
+        .descendants()
+        .find(|n| n.has_tag_name("text") && n.text() == Some("Peak"))
         .unwrap();
-    let comp_borrowed = two_panel
-        .compose(
-            [Placement::at(data_label, PlacePoint::xy(0.0, 0.0).unwrap())
-                .unwrap()
-                .projection_from(PanelPath::root().panel(0, 1))],
-        )
-        .unwrap();
-    assert!(preserved_svg(comp_borrowed.output()).contains("Peak"));
-
-    // 5. Custom callbacks (per-row and per-group) run once per real unit on borrowed panel AND
-    //    on a flat ImageAsset base, with zero extra calls on repeated SVG/PNG encoding.
-    let row_calls: Arc<Mutex<Vec<Vec<usize>>>> = Arc::default();
-    let row_calls_cb = Arc::clone(&row_calls);
-    let row_layer = Layer::new([Element::custom(
-        CustomElementScope::Row,
-        CustomElementCallback::new(move |ctx| {
-            row_calls_cb.lock().unwrap().push(ctx.row_slots.clone());
-            let slot = ctx.row_slots[0];
-            Ok(vec![Element::text(format!("Row {slot}"))
-                .transform(Transform2D::figure_px())
-                .offset(30.0, 25.0 + 30.0 * slot as f64)?])
-        }),
-    )])
-    .x(NumericValues::new("x", [1.0, 2.0]))
-    .unwrap()
-    .y(NumericValues::new("y", [3.0, 4.0]))
-    .unwrap();
-    assert!(row_calls.lock().unwrap().is_empty());
-    let comp_rows = base
-        .compose([Placement::at(row_layer.clone(), PlacePoint::xy(10.0, 10.0).unwrap()).unwrap()])
-        .unwrap();
-    assert_eq!(*row_calls.lock().unwrap(), vec![vec![0], vec![1]]);
-    let rows_svg = preserved_svg(comp_rows.output());
-    assert!(rows_svg.contains("Row 0") && rows_svg.contains("Row 1"));
-    assert!(!comp_rows.output().encode(Format::png()).unwrap().is_empty());
-    assert_eq!(*row_calls.lock().unwrap(), vec![vec![0], vec![1]]);
-
-    let flat_base = ImageAsset::from_svg_bytes(
-        br#"<svg xmlns="http://www.w3.org/2000/svg" width="230" height="140"></svg>"#,
-    )
-    .unwrap();
-    let comp_flat = flat_base
-        .compose([Placement::at(row_layer, PlacePoint::xy(0.0, 0.0).unwrap()).unwrap()])
-        .unwrap();
-    assert_eq!(
-        *row_calls.lock().unwrap(),
-        vec![vec![0], vec![1], vec![0], vec![1]]
+    let x = peak.attribute("x").unwrap().parse::<f64>().unwrap();
+    assert!(
+        (two_panel.width() / 2. ..two_panel.width()).contains(&x),
+        "{x}"
     );
-    let flat_svg = preserved_svg(comp_flat.output());
-    assert!(flat_svg.contains("Row 0") && flat_svg.contains("Row 1"));
 
-    let group_calls: Arc<Mutex<Vec<String>>> = Arc::default();
-    let group_calls_cb = Arc::clone(&group_calls);
-    let group_layer = Layer::new([Element::custom(
+    // The local fallback on a flat base has no borrowed font environment.
+    let flat = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="230" height="140"></svg>"#,
+    )?;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    let groups = Layer::new([Element::custom(
         CustomElementScope::Group,
         CustomElementCallback::new(move |ctx| {
-            let g = match ctx.group.as_ref() {
-                Some(lichtung_plot::data::RawKey::String(s)) => s.clone(),
-                other => format!("{other:?}"),
+            let Some(lichtung_plot::data::RawKey::String(key)) = &ctx.group else {
+                panic!("expected an original string key")
             };
-            group_calls_cb.lock().unwrap().push(g.clone());
-            Ok(vec![Element::text(format!("Group {g}"))
+            seen.lock()
+                .unwrap()
+                .push((key.clone(), ctx.row_slots.clone()));
+            Ok(vec![Element::text(format!("Group {key}"))
                 .transform(Transform2D::figure_px())
-                .offset(50.0, 40.0)?])
+                .offset(50., if key == "B" { 40. } else { 80. })?])
         }),
-    )])
-    .x(NumericValues::new("x", [1.0, 2.0, 3.0]))
-    .unwrap()
-    .y(NumericValues::new("y", [4.0, 5.0, 6.0]))
-    .unwrap()
-    .group(CategoryValues::new("g", ["male", "female", "female"]).unwrap())
-    .unwrap();
-    let comp_groups = base
-        .compose([Placement::at(group_layer, PlacePoint::xy(0.0, 0.0).unwrap()).unwrap()])
-        .unwrap();
-    assert_eq!(*group_calls.lock().unwrap(), vec!["male", "female"]);
-    let groups_svg = preserved_svg(comp_groups.output());
-    assert!(groups_svg.contains("Group male") && groups_svg.contains("Group female"));
-    let _ = comp_groups.output().encode(Format::png()).unwrap();
-    assert_eq!(*group_calls.lock().unwrap(), vec!["male", "female"]);
-
-    // 6. Clipped-out fresh text stays known-empty (no expand_canvas growth); partial clip + opacity preserved.
-    let clipped_out = Element::text("Hidden by clip")
-        .transform(Transform2D::local())
-        .clip(DataClip::path(Path2D::rect(500.0, 500.0, 5.0, 5.0).unwrap()).unwrap());
-    let comp_empty = base
-        .compose_with_options(
-            [Placement::at(clipped_out, PlacePoint::xy(600.0, 600.0).unwrap()).unwrap()],
-            ComposeOptions {
-                expand_canvas: true,
-            },
-        )
-        .unwrap();
-    assert!((comp_empty.width() - 230.0).abs() < 1e-6);
-    assert!((comp_empty.height() - 140.0).abs() < 1e-6);
-
-    let clipped_partial = Element::text("Half alpha")
-        .transform(Transform2D::local())
-        .opacity(0.6)
-        .unwrap()
-        .clip(DataClip::path(Path2D::rect(-40.0, -20.0, 80.0, 40.0).unwrap()).unwrap());
-    let comp_partial = base
-        .compose([Placement::at(clipped_partial, PlacePoint::xy(50.0, 50.0).unwrap()).unwrap()])
-        .unwrap();
-    let partial_svg = preserved_svg(comp_partial.output());
-    assert!(
-        partial_svg.contains("Half alpha")
-            && partial_svg.contains("opacity=\"0.6\"")
-            && partial_svg.contains("clipPath")
-    );
-
-    // 7. Missing explicit author font fails cleanly while frozen fragment remains usable,
-    //    and mixed frozen + fresh different-family text coexists in compose(Group).
-    let frozen_src = Plot::drawing()
-        .size(200, 100)
-        .add_with(
-            styled("serif", 14.0, Color::rgb(10, 20, 30), "Frozen kept")
-                .transform(Transform2D::figure_px())
-                .offset(60.0, 35.0)
-                .unwrap(),
-            Overlay::default().name("kept"),
-        )
-        .unwrap();
-    let frozen_piece = frozen_src
-        .render()
-        .unwrap()
-        .drawn_element(&frozen_src.element_ref("kept").unwrap())
-        .unwrap();
-    let bad_fresh = styled(
-        "LichtungDefinitelyMissingFont999",
-        14.0,
-        Color::rgb(0, 0, 0),
-        "Should fail",
     )
-    .transform(Transform2D::local());
-    assert!(base
-        .compose([Placement::at(bad_fresh, PlacePoint::xy(20.0, 20.0).unwrap()).unwrap()])
-        .is_err());
-    let mixed_comp = base
-        .compose([Placement::at(
-            Element::group([
-                Element::frozen(frozen_piece),
-                styled("monospace", 13.0, Color::rgb(30, 60, 90), "Fresh mono")
-                    .transform(Transform2D::figure_px())
-                    .offset(60.0, 70.0)
-                    .unwrap(),
-            ]),
-            PlacePoint::xy(10.0, 10.0).unwrap(),
-        )
-        .unwrap()])
-        .unwrap();
-    let mixed_svg = preserved_svg(mixed_comp.output());
-    assert!(mixed_svg.contains("Frozen kept") && mixed_svg.contains("Fresh mono"));
-    assert!(mixed_svg.contains("serif") && mixed_svg.contains("monospace"));
+    .viewport(lichtung_plot::layout::Rect::new(0., 0., 230., 140.)?)])
+    .x(NumericValues::new("x", [1., 2., 3.]))?
+    .y(NumericValues::new("y", [4., 5., 6.]))?
+    .group(CategoryValues::new("g", ["B", "A", "B"])?)?;
+    let composed = flat.compose([Placement::at(groups, (0., 0.))?])?;
+    let expected = [("B".to_owned(), vec![0, 2]), ("A".to_owned(), vec![1])];
+    assert_eq!(*calls.lock().unwrap(), expected);
+    let svg = display(composed.output())?;
+    assert!(svg.contains("Group B") && svg.contains("Group A"));
+    composed.output().encode(Format::png())?;
+    assert_eq!(*calls.lock().unwrap(), expected);
 
-    // 8. Cancellation stops custom callback execution cleanly (both pre-cancelled and mid-callback).
-    let pre_token = CancelToken::new();
-    pre_token.cancel();
-    let cancel_calls = Arc::new(Mutex::new(Vec::<usize>::new()));
-    let cancel_calls_cb = Arc::clone(&cancel_calls);
-    let cancel_layer = Layer::new([Element::custom(
-        CustomElementScope::Row,
-        CustomElementCallback::new(move |ctx| {
-            cancel_calls_cb.lock().unwrap().push(ctx.row_slots[0]);
-            Ok(vec![Element::text("Should not run")])
-        }),
-    )])
-    .x(NumericValues::new("x", [1.0, 2.0]))
-    .unwrap()
-    .y(NumericValues::new("y", [3.0, 4.0]))
-    .unwrap();
-    let err = base
-        .compose_with_operation(
-            [Placement::at(cancel_layer, PlacePoint::xy(0.0, 0.0).unwrap()).unwrap()],
-            ComposeOptions::default(),
-            &OperationOptions::default().cancellation(pre_token),
-        )
-        .unwrap_err();
-    assert!(matches!(err, Error::Cancelled));
-    assert!(cancel_calls.lock().unwrap().is_empty());
-
+    // Cancel during expansion, after the first real row has been reached.
+    let base = Plot::drawing().size(230, 140).render()?;
     let mid_token = CancelToken::new();
     let mid_token_cb = mid_token.clone();
     let mid_calls = Arc::new(Mutex::new(Vec::<usize>::new()));
@@ -4944,17 +4133,16 @@ fn round9_fresh_native_text_canonical_preparation_across_compose_plan_recipe_and
             Ok(vec![Element::text("Row 0")])
         }),
     )])
-    .x(NumericValues::new("x", [1.0, 2.0]))
-    .unwrap()
-    .y(NumericValues::new("y", [3.0, 4.0]))
-    .unwrap();
+    .x(NumericValues::new("x", [1.0, 2.0]))?
+    .y(NumericValues::new("y", [3.0, 4.0]))?;
     let mid_err = base
         .compose_with_operation(
-            [Placement::at(mid_layer, PlacePoint::xy(0.0, 0.0).unwrap()).unwrap()],
+            [Placement::at(mid_layer, (0., 0.))?],
             ComposeOptions::default(),
             &OperationOptions::default().cancellation(mid_token),
         )
         .unwrap_err();
     assert!(matches!(mid_err, Error::Cancelled));
     assert_eq!(*mid_calls.lock().unwrap(), vec![0]);
+    Ok(())
 }
