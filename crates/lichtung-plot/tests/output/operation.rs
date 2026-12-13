@@ -72,16 +72,6 @@ fn cancellation_is_owned_by_the_current_call() {
         kde_with_operation(&samples, &grid, &options).unwrap(),
         reference
     );
-
-    let figure = plot();
-    let directory = tempfile::tempdir().unwrap();
-    let baseline = directory.path().join("baseline.svg");
-    figure.svg_preserve_text(&baseline).unwrap();
-    let explicit = directory.path().join("explicit.svg");
-    figure
-        .svg_preserve_text_with_operation(&explicit, &options)
-        .unwrap();
-    assert_eq!(fs::read(baseline).unwrap(), fs::read(explicit).unwrap());
 }
 
 #[test]

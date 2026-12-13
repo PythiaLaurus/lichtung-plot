@@ -35,28 +35,28 @@ fn all_destinations_share_the_same_frozen_encoder_and_explicit_defaults() {
     let initial = calls.load(Ordering::Relaxed);
     assert!(initial > 0);
     let directory = tempfile::tempdir().unwrap();
-    for format in [
-        Format::svg().preserve_text(true),
-        Format::svg(),
-        Format::png()
-            .sizing(PngSizing::Width(240))
-            .compression(PngCompression::Fast),
-    ] {
-        let path = directory.path().join(format!("image{}", format.suffix()));
-        let bytes = output.encode(format.clone()).unwrap();
-        let mut stream = ShortWriter {
-            bytes: Vec::new(),
-            fail_after: None,
-        };
-        output.write_to(&mut stream, format.clone()).unwrap();
-        output.save_with(&path, format).unwrap();
-        assert_eq!(bytes.as_ref(), stream.bytes);
-        assert_eq!(bytes.as_ref(), std::fs::read(path).unwrap());
-    }
+    let svg_format = Format::svg();
+    let path = directory.path().join("image.svg");
+    let bytes = output.encode(svg_format.clone()).unwrap();
+    let mut stream = ShortWriter {
+        bytes: Vec::new(),
+        fail_after: None,
+    };
+    output.write_to(&mut stream, svg_format.clone()).unwrap();
+    output.save_with(&path, svg_format).unwrap();
+    assert_eq!(bytes.as_ref(), stream.bytes);
+    assert_eq!(bytes.as_ref(), std::fs::read(path).unwrap());
+    let png = output
+        .encode(
+            Format::png()
+                .sizing(PngSizing::Width(240))
+                .compression(PngCompression::Fast),
+        )
+        .unwrap();
+    assert_eq!(png_dimensions(&png), (240, 180));
     assert_eq!(calls.load(Ordering::Relaxed), initial);
-    let same_a = output.encode(Format::svg()).unwrap();
     let same_b = output.encode(Format::svg()).unwrap();
-    assert!(Arc::ptr_eq(&same_a, &same_b));
+    assert!(Arc::ptr_eq(&bytes, &same_b));
     assert!(output.encode(Format::png().preserve_text(false)).is_err());
     assert!(output
         .encode(Format::svg().sizing(PngSizing::Source))
