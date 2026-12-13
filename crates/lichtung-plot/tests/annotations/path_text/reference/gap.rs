@@ -1,4 +1,5 @@
 //! Gap ownership is by traversal, not by page coordinates or paint.
+mod closed;
 mod curves;
 mod dash;
 
@@ -270,7 +271,7 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
         assert!(p.add(label).is_err_and(|e| e.to_string().contains("gap")));
     }
     for bad in [
-        Element::path(path.close()),
+        Element::path(path.close()).no_stroke(),
         line(90.)?.path_effects([PathEffect::Normal]),
         line(90.)?
             .stroke(Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?.pattern(LinePattern::Dashed)),

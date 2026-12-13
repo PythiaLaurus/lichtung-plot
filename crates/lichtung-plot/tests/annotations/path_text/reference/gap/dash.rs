@@ -10,7 +10,7 @@ use lichtung_plot::{
     Color, Element, Output, Plot, Result,
 };
 
-fn png(out: &Output, width: u32) -> Result<resvg::tiny_skia::Pixmap> {
+pub(super) fn png(out: &Output, width: u32) -> Result<resvg::tiny_skia::Pixmap> {
     Ok(resvg::tiny_skia::Pixmap::decode_png(
         &out.encode(Format::png().sizing(PngSizing::Width(width)))?,
     )

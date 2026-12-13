@@ -427,7 +427,7 @@ impl Part {
 
     /// Native affine controls are already in CSS except on an arc
     /// contour: its unwrapped source, not the paint cubics, owns travel.
-    pub(super) fn open(
+    pub(super) fn affine_contour(
         source_contour: usize,
         projected: &[PathCommand],
         arc_source: Option<(usize, &[PathCommand])>,
@@ -460,6 +460,10 @@ impl Part {
         self.length
     }
 
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed
+    }
+
     /// Restrict in original traversal order. Both decoration sides and
     /// carrier cuts use the same parameters as the measured baseline.
     fn visit_interval(
@@ -482,13 +486,21 @@ impl Part {
 
     pub(super) fn append_stroke(&self, path: &mut kurbo::BezPath, a: f64, b: f64) -> Result<()> {
         let mut first = true;
-        self.visit_interval(a, b, |curve, t0, t1| {
+        let mut append = |curve: &Curve, t0, t1| {
             if first {
                 path.move_to(curve.sample(t0)?.0);
                 first = false;
             }
             curve.append_offset(t0, t1, 0., path)
-        })
+        };
+        if self.closed && a > b {
+            // One retained run across the seam: follow the actual closing
+            // edge, then continue without a MoveTo or an extra chord.
+            self.visit_interval(a, self.length, &mut append)?;
+            self.visit_interval(0., b, append)
+        } else {
+            self.visit_interval(a, b, append)
+        }
     }
 }
 

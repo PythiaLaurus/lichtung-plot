@@ -14,7 +14,7 @@ use crate::data::InstanceId;
 use crate::elements::{ElementRef, Path2D, PathCommand};
 use crate::layout::fit::FitScope;
 use crate::style::{FillRule, LineCap};
-use crate::text::TextRequestContext;
+use crate::text::{PathTextMetrics, TextRequestContext};
 use crate::{Error, Result};
 use std::{
     collections::{hash_map::Entry, HashMap},
@@ -53,6 +53,42 @@ struct Travel<'a> {
     arc_source: Option<(usize, &'a [PathCommand])>,
     baseline: Option<baseline::Part>,
     holes: Vec<(f64, f64)>,
+}
+
+impl Travel<'_> {
+    fn reserve(&mut self, metrics: &PathTextMetrics, reverse: bool, pad: f64) {
+        let (a, b) = metrics.interval;
+        let length = metrics.length;
+        // An admitted label spans at most one lap. Test the uncovered
+        // distance before doubling or adding possibly enormous padding.
+        if pad >= length || (metrics.closed && pad >= (length - (b - a)) * 0.5) {
+            self.holes.push((0., length));
+            return;
+        }
+        // Split in the label's unwrapped direction, then reflect each
+        // bounded interval. Upright changes reading order only.
+        let mut add = |start: f64, end: f64| {
+            if start < end {
+                self.holes.push(if reverse {
+                    (length - end, length - start)
+                } else {
+                    (start, end)
+                });
+            }
+        };
+        let margin = length - b;
+        add(
+            (a - pad).max(0.),
+            if pad >= margin { length } else { b + pad },
+        );
+        if metrics.closed {
+            if pad > a {
+                add(length - (pad - a), length);
+            } else if pad > margin {
+                add(0., pad - margin);
+            }
+        }
+    }
 }
 
 pub(super) fn placement(
@@ -146,7 +182,7 @@ pub(in super::super) fn prepare<'a>(
                     .ok_or_else(|| Error::Render("missing pathtext part".into()))?;
                 let part = match &mut travel.baseline {
                     Some(part) => part,
-                    slot @ None => slot.insert(baseline::Part::open(
+                    slot @ None => slot.insert(baseline::Part::affine_contour(
                         guide.part,
                         &route.path.commands()[travel.ink.clone()],
                         travel.arc_source,
@@ -156,19 +192,7 @@ pub(in super::super) fn prepare<'a>(
                 let placed = place_on(&plan, guide, part, frame.figure_height)?;
                 if visible {
                     let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
-                    let (a, b) = metrics.interval;
-                    // Upright changes reading order only. Reverse changes the
-                    // station origin, including for whitespace-only advances.
-                    let (a, b) = if guide.reverse {
-                        (metrics.length - b, metrics.length - a)
-                    } else {
-                        (a, b)
-                    };
-                    let pad = guide.gap.expect("gap label");
-                    let range = ((a - pad).max(0.), (b + pad).min(metrics.length));
-                    if range.0 < range.1 {
-                        travel.holes.push(range);
-                    }
+                    travel.reserve(metrics, guide.reverse, guide.gap.expect("gap label"));
                 }
                 panel.labels.insert(el.id.clone(), Some(placed));
                 Ok(())
@@ -207,11 +231,6 @@ impl<'a> Route<'a> {
         let ElementKind::Path { path } = &native.leaf.kind else {
             return Err(Error::Render("gap requires Element::path".into()));
         };
-        if path.has_closed_contour() {
-            return Err(Error::Render(
-                "gap requires open contours without Close".into(),
-            ));
-        }
         let mut frame = *frame;
         let tf = native_transform(&native, source, lines, &mut frame)?;
         let frame = frame_with_secondary_temporal(&frame, &tf);
@@ -287,17 +306,20 @@ impl<'a> Route<'a> {
                     continue;
                 }
             }
-            let curved_dash = cycle.as_deref().filter(|_| {
-                commands
-                    .iter()
-                    .any(|c| matches!(c, PathCommand::QuadTo(..) | PathCommand::CubicTo(..)))
+            let contour_dash = cycle.as_deref().filter(|_| {
+                commands.iter().any(|c| {
+                    matches!(
+                        c,
+                        PathCommand::QuadTo(..) | PathCommand::CubicTo(..) | PathCommand::Close
+                    )
+                })
             });
-            if reservation.is_none() || curved_dash.is_some() {
+            if reservation.is_none() || contour_dash.is_some() {
                 for &command in commands {
                     crate::operation::check()?;
                     path.push_projected(command)?;
                 }
-                if let (Some(part), Some(cycle)) = (reservation, curved_dash) {
+                if let (Some(part), Some(cycle)) = (reservation, contour_dash) {
                     let (array, phase) = dash::plan(
                         &path,
                         part.length(),
@@ -314,13 +336,18 @@ impl<'a> Route<'a> {
             }
             let part = reservation.expect("reserved contour");
 
-            // Each original MoveTo starts its own dash cycle. Only a
-            // newly exposed fragment consumes the preceding hidden travel.
-            let mut cursor = 0_f64;
+            // A closed solid starts after the last hole, so its first
+            // run can pass through the original seam with one join.
             let end = part.length();
-            for &(a, b) in travel.holes.iter().chain(std::iter::once(&(end, end))) {
+            let mut cursor = if part.is_closed() {
+                travel.holes.last().expect("reserved").1
+            } else {
+                0.
+            };
+            let tail = (!part.is_closed()).then_some((end, end));
+            for &(a, b) in travel.holes.iter().chain(&tail) {
                 crate::operation::check()?;
-                if cursor < a {
+                if part.is_closed() || cursor < a {
                     runs.truncate(0);
                     part.append_stroke(&mut runs, cursor, a)?;
                     path.extend_bez(&runs);
@@ -329,7 +356,7 @@ impl<'a> Route<'a> {
                         push(std::mem::take(&mut path), phase, None);
                     }
                 }
-                cursor = cursor.max(b);
+                cursor = b;
             }
         }
         if !path.is_empty() {

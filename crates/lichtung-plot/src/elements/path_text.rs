@@ -150,10 +150,14 @@ impl PathText {
     /// whitespace), with `padding` extra CSS pixels at both ends. Zero
     /// clears exactly the advance. The default leaves the stroke intact.
     ///
-    /// Requires an open, affinely projected [`Element::path`] with a
-    /// butt-capped solid-color stroke. Supports lines, quadratic and cubic
-    /// Béziers, and directed arcs. Opaque dashes on curves use the original
-    /// contour and CSS dash stations. Devices may locate those stations
+    /// Requires an affinely projected [`Element::path`] with a butt-capped
+    /// solid-color stroke. Supports lines, Béziers and directed arcs. On
+    /// contours closed by `Close`, the advance and padding wrap across the
+    /// seam. Coincident open endpoints do not wrap. Covering a full lap
+    /// suppresses only that contour's stroke.
+    ///
+    /// Opaque dashes on curves or closed contours use the original path
+    /// and CSS dash stations. Devices may locate those stations
     /// differently along a curve. Rendering fails if the dash plan exceeds
     /// native capacity or cannot preserve the original phase.
     /// Normal offsets, visible-only selection and path effects are unsupported.

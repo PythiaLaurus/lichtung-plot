@@ -992,31 +992,38 @@ at each end. Use the measured station interval `[a,b]`, never glyph
 bounds. For reverse travel on length `L` use `[L-b,L-a]` in original
 traversal order. Upright reading does not change this interval.
 
-Clamp padded intervals to the selected part and take their union per
-carrier leaf, actual panel and contour. Hidden placements and zero-opacity
+Clamp padded intervals on open parts. On a `Close` contour, the original
+lap includes the line from the last point to the first, if nonzero.
+Wrap both the occupied interval and its padding across the seam. If
+padding at each end is at least half the remaining lap, reserve the
+whole contour without adding the padding or iterating over turns.
+Otherwise split at the seam into at most two intervals, reflecting each
+bounded interval for reverse travel. Keep metrics unwrapped.
+
+Take the union per carrier leaf, actual panel and contour. Open and
+closed contours may coexist in one path. Hidden placements and zero-opacity
 branches contribute nothing. A cut may span a vertex but must leave other
 visits to the same point, other contours and other declarations intact.
 It never changes the centreline, scale training, part numbering or text
 metrics. See the [rendering contract](02_RENDERING_CONTRACT.md) for stroke
 phase, clipping and extraction.
 
-Require a live reference to `Element::path` with open contours and affine
-projection without breaks. A reservation can cross lines, quadratic and
-cubic Béziers, directed arcs and their implicit connectors. For solid
-strokes invert both cuts on the measured continuous part, including its
-internal subdivisions.
-Restrict the polynomial at those parameters. A collinear traversal may
-use its exact monotone lines. For an arc use the unwrapped circle or
-parametric ellipse under the effective affine, with the 4096 radian
+Require a live reference to `Element::path` with affine projection
+without breaks. A reservation can cross lines, quadratic and cubic
+Béziers, directed arcs and their implicit connectors. For solid strokes
+invert both cuts on the measured continuous part, including its internal
+subdivisions. Restrict the polynomial at those parameters. A collinear
+traversal may use its exact monotone lines. For an arc use the unwrapped
+circle or parametric ellipse under the effective affine, with the 4096 radian
 angle bound above. Never measure the cubic paint approximation or search
 for a spatially nearest cut. Coincident endpoints do not imply `Close`.
 
-Support butt-capped solid-color strokes, including opaque dashes. On a
-dashed curve use the same measured CSS stations as off intervals in the
-original traversal's dash sequence. Native dash measurement can place
-a station differently on the curve; it cannot change the placement,
-metrics or reservation. Reject explicit guides,
-other carrier kinds, `Close`, nonlinear maps,
+Support butt-capped solid-color strokes, including opaque dashes. For
+dashed curves and closed contours use the same measured CSS stations
+as off intervals in the original traversal's dash sequence. Native dash
+measurement can place a station differently on the curve; it cannot
+change the placement, metrics or reservation. Reject explicit guides,
+other carrier kinds, nonlinear maps,
 `visible_only`, nonzero normal offsets, group repetition, custom path clips
 on the label branch, carrier path effects, missing strokes, unsupported
 caps or paints, translucent dash paint and separately painted dash gaps.

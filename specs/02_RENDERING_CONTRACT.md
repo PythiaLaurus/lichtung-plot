@@ -759,14 +759,19 @@ original path and arrows at the original tips, under the original clips
 and compositing scopes. Preserve joins within retained spans and reuse
 the original paint commands on uncut contours. For solid strokes retain
 Bézier subcurves and emit restricted directed arcs as tolerance-controlled
-cubics.
+cubics. When a closed solid's seam survives, emit the retained suffix
+and prefix as one open run. Traverse the actual closing edge and turn
+through the original join; neither insert a cap at the seam nor close
+the run with a chord. Preserve `Close` on untouched contours.
 
-For a dashed polyline span starting at original contour station `s`, use
-the original CSS dash offset plus `s` modulo the resolved cycle. Each
-original contour starts at the original phase.
+For an open dashed polyline span starting at original contour station
+`s`, use the original CSS dash offset plus `s` modulo the resolved cycle.
+Each original contour starts at the original phase.
 
-For a cut dashed contour containing curves, keep the original paint
-path, including its `MoveTo`, Béziers, arc expansion and connectors. Use
+For a cut dashed contour that is closed or contains curves, keep the
+original paint path, including its `MoveTo`, Béziers, arc expansion,
+connectors and any `Close`. This retains the join when the original
+terminal and initial dashes meet across an unreserved seam. Use
 one dash sequence on that contour alone. Intersect the original on
 windows (including the initial offset) with the complement of the union
 of measured CSS gaps. Extend the sequence past the control polygon and
@@ -783,7 +788,7 @@ without changing its CSS length. Require the original raster station
 exactly after a split; fail explicitly if the native arithmetic cannot
 preserve phase or make progress. Never remeasure a label per device.
 
-Before expanding a curved dash plan, check the native dash capacity
+Before expanding a one-pass dash plan, check the native dash capacity
 (`BudgetResource::RasterDashes`, currently 1,000,000 estimated pairs per
 stroke). Use `ceil(length × pairs / period)` with the measured CSS length
 and resolved cycle, and check the emitted cycle in raster precision.
@@ -797,7 +802,8 @@ open linear runs with the clip before taking their union. For curves
 and closed contours clip the same stroke outlines used by picking, run
 by run for butt dashes. Include the closing edge and the join where
 the final and initial runs meet. Clip compound fills under the original
-winding rule so a rectangle inside a hole contributes no fill ink. Zero-width butt runs have no ink; combine adjacent spaces
+winding rule so a rectangle inside a hole contributes no fill ink.
+Zero-width butt runs have no ink; combine adjacent spaces
 before curve inversion to avoid spurious tangents. A rectangular clip
 entirely within the cleared span yields empty stroke ink; a terminal
 off-dash does not extend the visible stroke.
