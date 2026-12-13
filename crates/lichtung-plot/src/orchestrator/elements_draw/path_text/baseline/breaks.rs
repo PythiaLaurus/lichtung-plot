@@ -32,12 +32,12 @@ impl Boundaries<'_> {
     fn hidden(&self, source: Source) -> Result<Vec<Range<Cut>>> {
         let mut hidden = Vec::new();
         let mut cuts = Vec::new();
-        for (axis, gaps) in self.axes.iter().zip(self.gaps) {
+        for (i, (axis, gaps)) in self.axes.iter().zip(self.gaps).enumerate() {
             for gap in gaps {
                 crate::operation::checkpoint()?;
                 cuts.clear();
-                let lower = axis.crossings(source, gap.lower(), &mut cuts)?;
-                let upper = axis.crossings(source, gap.upper(), &mut cuts)?;
+                let lower = axis.crossings(i, source, gap.lower(), &mut cuts)?;
+                let upper = axis.crossings(i, source, gap.upper(), &mut cuts)?;
                 let mut inside = lower == Sign::Plus && upper == Sign::Minus;
                 cuts.sort_unstable_by(|a, b| a.t.total_cmp(&b.t));
                 let mut start = Cut::at(0.);
@@ -146,7 +146,17 @@ impl Run {
             }
             .into(),
         );
-        Ok([x, y])
+        let mut branch = [x, y];
+        // Adjacent representable cuts have no representable interior
+        // parameter. An incident open-strip edge belongs to this branch
+        // and identifies it exactly, even if evaluating the midpoint
+        // rounds into the gap.
+        for cut in [p.span.start, p.span.end] {
+            if let Some((axis, level)) = cut.edge {
+                branch[axis] = level;
+            }
+        }
+        Ok(branch)
     }
 }
 
@@ -177,7 +187,7 @@ impl Runs {
         let mut start = Cut::at(0.);
         for gap in bounds.hidden(source)? {
             crate::operation::check()?;
-            if gap.start.t > start.t {
+            if start.precedes(gap.start, source, &bounds.axes)? {
                 self.append(Piece {
                     command,
                     source,

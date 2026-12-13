@@ -2,6 +2,8 @@
 //! roots change membership. The sign immediately after t=0 plus the ordered
 //! crossings determines every open cell, including tangencies from inside.
 
+mod common;
+
 use super::{push, Source};
 use crate::numeric::binary::{signed_ratio, units};
 use crate::{Error, Result};
@@ -13,6 +15,8 @@ use std::f64::consts::TAU;
 pub(super) struct Cut {
     pub t: f64,
     pub radius: f64,
+    pub(super) edge: Option<(usize, f64)>,
+    positive_ray: bool,
     // A rounded parameter can lose most of the significant digits of a
     // descending line's small endpoint. Round its coordinates just once.
     point: Option<Point>,
@@ -23,8 +27,17 @@ impl Cut {
         Self {
             t,
             radius: 0.,
+            edge: None,
+            positive_ray: false,
             point: None,
         }
+    }
+
+    fn interior(t: f64) -> Result<Self> {
+        if t <= 0. || t >= 1. {
+            return Err(unresolved());
+        }
+        Ok(Self::at(t))
     }
 
     pub(super) fn point(self, source: Source) -> Point {
@@ -36,9 +49,6 @@ impl Cut {
         // are |last| and |first| in the exact common affine units.
         let sum = first.magnitude() + last.magnitude();
         let t = signed_ratio(first.magnitude().clone().into(), sum.clone())?;
-        if t <= 0. || t >= 1. {
-            return Err(unresolved());
-        }
         let interpolate = |x, y| {
             signed_ratio(
                 units(x)? * BigInt::from(last.magnitude().clone())
@@ -47,9 +57,8 @@ impl Cut {
             )
         };
         Ok(Self {
-            t,
-            radius: 0.,
             point: Some(Point::new(interpolate(a.x, b.x)?, interpolate(a.y, b.y)?)),
+            ..Self::interior(t)?
         })
     }
 }
@@ -73,62 +82,91 @@ impl Axis {
         })
     }
 
-    pub(super) fn crossings(
-        &self,
-        source: Source,
-        level: f64,
-        cuts: &mut Vec<Cut>,
-    ) -> Result<Sign> {
+    fn equation(&self, source: Source, level: f64) -> Result<Equation> {
         // One integer unit below is 2^-2148. This retains exact signs even
         // if the transformed controls nearly cancel against a break edge.
         let offset = (&self.shift - units(level)?) << 1074_usize;
         let value = |p: Point| -> Result<BigInt> {
             Ok(&self.x * units(p.x)? + &self.y * units(p.y)? + &offset)
         };
-        let controls = match source {
-            Source::Line(a, b) => {
-                let (first, last) = (value(a)?, value(b)?);
+        Ok(match source {
+            Source::Line(a, b) => Equation::Line(value(a)?, value(b)?),
+            Source::Quad(q) => {
+                let (a, b, c) = (value(q.p0)?, value(q.p1)?, value(q.p2)?);
+                Equation::Bezier([&a * 3, &a + &b * 2, &c + &b * 2, &c * 3])
+            }
+            Source::Cubic(c) => {
+                Equation::Bezier([value(c.p0)?, value(c.p1)?, value(c.p2)?, value(c.p3)?])
+            }
+            Source::Arc(s) => {
+                let radius = units(s.radius())?;
+                Equation::Arc([
+                    &self.x * &radius,
+                    &self.y * &radius,
+                    value(s.center().into())?,
+                ])
+            }
+        })
+    }
+
+    pub(super) fn crossings(
+        &self,
+        index: usize,
+        source: Source,
+        level: f64,
+        cuts: &mut Vec<Cut>,
+    ) -> Result<Sign> {
+        let begin = cuts.len();
+        let sign = match self.equation(source, level)? {
+            Equation::Line(first, last) => {
                 if first.sign() == Sign::NoSign {
                     return Ok(last.sign());
                 }
                 if last.sign() != Sign::NoSign && first.sign() != last.sign() {
+                    let Source::Line(a, b) = source else {
+                        unreachable!()
+                    };
                     push(cuts, Cut::line(a, b, &first, &last)?)?;
                 }
-                return Ok(first.sign());
+                first.sign()
             }
-            Source::Quad(q) => {
-                let (a, b, c) = (value(q.p0)?, value(q.p1)?, value(q.p2)?);
-                [&a * 3, &a + &b * 2, &c + &b * 2, &c * 3]
+            Equation::Bezier(controls) => {
+                let first = side(controls.iter());
+                let count = variations(&controls);
+                if count == 0 {
+                    return Ok(first);
+                }
+                let reduction = if count > 1 { repeated(&controls) } else { None };
+                match reduction {
+                    Some((n, d)) => ratio(&n, &d, cuts)?,
+                    None => isolate(controls, cuts)?,
+                }
+                first
             }
-            Source::Cubic(c) => [value(c.p0)?, value(c.p1)?, value(c.p2)?, value(c.p3)?],
-            Source::Arc(s) => {
-                let radius = units(s.radius())?;
-                return arc(
-                    &(&self.x * &radius),
-                    &(&self.y * &radius),
-                    &value(s.center().into())?,
-                    s.start_radians(),
-                    s.sweep_radians(),
-                    cuts,
-                );
+            Equation::Arc([a, b, c]) => {
+                let Source::Arc(s) = source else {
+                    unreachable!()
+                };
+                arc(&a, &b, &c, s.start_radians(), s.sweep_radians(), cuts)?
             }
         };
-        let first = side(controls.iter());
-        if variations(&controls) > 1 && repeated(&controls, cuts)? {
-            return Ok(first);
+        for cut in &mut cuts[begin..] {
+            cut.edge = Some((index, level));
         }
-        isolate(&controls, 0., 1., cuts)?;
-        Ok(first)
+        Ok(sign)
     }
+}
+
+enum Equation {
+    Line(BigInt, BigInt),
+    Bezier([BigInt; 4]),
+    Arc([BigInt; 3]),
 }
 
 fn ratio(n: &BigInt, d: &BigInt, cuts: &mut Vec<Cut>) -> Result<()> {
     if n.sign() == d.sign() && n.magnitude() < d.magnitude() {
         let t = signed_ratio(n.magnitude().clone().into(), d.magnitude().clone())?;
-        if t <= 0. || t >= 1. {
-            return Err(unresolved());
-        }
-        push(cuts, Cut::at(t))?;
+        push(cuts, Cut::interior(t)?)?;
     }
     Ok(())
 }
@@ -155,68 +193,76 @@ fn variations(values: &[BigInt; 4]) -> usize {
     count
 }
 
-// Remove even roots exactly, including non-dyadic contacts. For a cubic
-// a t³+b t²+c t+d with a double root r, the only crossing is -b/a-2r;
-// a triple root is itself a crossing.
-fn repeated([p, q, r, s]: &[BigInt; 4], cuts: &mut Vec<Cut>) -> Result<bool> {
+fn power([p, q, r, s]: &[BigInt; 4]) -> [BigInt; 4] {
     let a: BigInt = s - p + (q - r) * 3;
     let b: BigInt = (p - q * 2 + r) * 3;
     let c: BigInt = (q - p) * 3;
-    let d = p;
+    [p.clone(), c, b, a]
+}
+
+// Remove even roots exactly, including non-dyadic contacts. For a cubic
+// a t³+b t²+c t+d with a double root r, the only crossing is -b/a-2r;
+// a triple root is itself a crossing. A quadratic contact has no
+// interior crossing (use the excluded parameter 0).
+fn repeated(controls: &[BigInt; 4]) -> Option<(BigInt, BigInt)> {
+    let [constant, c, b, a] = power(controls);
+    let d = &constant;
     if a.sign() == Sign::NoSign {
-        return Ok(&c * &c == &b * d * 4);
+        return (&c * &c == &b * d * 4).then(|| (BigInt::default(), BigInt::from(1)));
     }
     let delta = &b * &b - &a * &c * 3;
     let disc: BigInt =
         &b * &b * &c * &c - &a * &c * &c * &c * 4 - &b * &b * &b * d * 4 - &a * &a * d * d * 27
             + &a * &b * &c * d * 18;
     if disc.sign() != Sign::NoSign {
-        return Ok(false);
+        return None;
     }
     if delta == BigInt::default() {
-        ratio(&(-b), &(a * 3), cuts)?;
+        Some((-b, a * 3))
     } else {
         let numerator = -&b * &delta - &a * (&a * d * 9 - &b * &c);
-        ratio(&numerator, &(&a * delta), cuts)?;
+        Some((numerator, a * delta))
     }
-    Ok(true)
 }
 
-// Bernstein sign variations bound the number of interior roots. Bisect
-// with exact de Casteljau sums (common denominator 8), never by sampling.
-fn isolate(values: &[BigInt; 4], lo: f64, hi: f64, cuts: &mut Vec<Cut>) -> Result<()> {
-    let count = variations(values);
-    if count == 0 {
-        return Ok(());
-    }
-    crate::operation::check()?;
-    let mid = lo.midpoint(hi);
-    if hi - lo <= f64::EPSILON {
-        if count != 1 || mid <= lo || mid >= hi {
-            return Err(unresolved());
+// Bernstein sign variations bound the interior roots. Bisect with exact
+// de Casteljau sums (common denominator 8), including the final split
+// between adjacent floats. A root in either open half rounds to that
+// endpoint; an exact midpoint rounds to even, just like signed_ratio.
+// The work list avoids recursion through all the binades near zero.
+fn isolate(values: [BigInt; 4], cuts: &mut Vec<Cut>) -> Result<()> {
+    let mut work = Vec::new();
+    push(&mut work, (values, 0_f64, 1_f64))?;
+    while let Some((values, lo, hi)) = work.pop() {
+        crate::operation::check()?;
+        let mid = lo.midpoint(hi);
+        let [a, b, c, d] = &values;
+        let u = a + b;
+        let v = b + c;
+        let w = c + d;
+        let l = &u + &v;
+        let r = &v + &w;
+        let m = &l + &r;
+        let left = [a << 3_usize, u << 2_usize, l << 1_usize, m.clone()];
+        let right = [m.clone(), r << 1_usize, w << 2_usize, d << 3_usize];
+        if m.sign() == Sign::NoSign && side(left.iter().rev()) != side(right.iter()) {
+            push(cuts, Cut::interior(mid)?)?;
         }
-        return push(
-            cuts,
-            Cut {
-                radius: 0.5 * (hi - lo),
-                ..Cut::at(mid)
-            },
-        );
+        for (half, start, end, nearest) in [(left, lo, mid, lo), (right, mid, hi, hi)] {
+            let count = variations(&half);
+            if count == 0 {
+                continue;
+            }
+            if mid > lo && mid < hi {
+                push(&mut work, (half, start, end))?;
+            } else if count == 1 {
+                push(cuts, Cut::interior(nearest)?)?;
+            } else {
+                return Err(unresolved());
+            }
+        }
     }
-    let [a, b, c, d] = values;
-    let u = a + b;
-    let v = b + c;
-    let w = c + d;
-    let l = &u + &v;
-    let r = &v + &w;
-    let m = &l + &r;
-    let left = [a << 3_usize, u << 2_usize, l << 1_usize, m.clone()];
-    let right = [m.clone(), r << 1_usize, w << 2_usize, d << 3_usize];
-    isolate(&left, lo, mid, cuts)?;
-    if m.sign() == Sign::NoSign && side(left.iter().rev()) != side(right.iter()) {
-        push(cuts, Cut::at(mid))?;
-    }
-    isolate(&right, mid, hi, cuts)
+    Ok(())
 }
 
 // a cos θ + b sin θ + c. The exact squared-amplitude comparison decides
@@ -280,14 +326,12 @@ fn arc(
         while travel < sweep.abs() {
             crate::operation::check()?;
             let t = travel / sweep.abs();
-            if t <= 0. || t >= 1. {
-                return Err(unresolved());
-            }
             push(
                 cuts,
                 Cut {
                     radius: error / sweep.abs(),
-                    ..Cut::at(t)
+                    positive_ray: dir > 0.,
+                    ..Cut::interior(t)?
                 },
             )?;
             turn += 1;

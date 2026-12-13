@@ -1178,3 +1178,113 @@ fn coincident_arc_crossings_do_not_create_a_corner_part() -> Result<()> {
     assert!((p.length() - 128.).abs() < 1e-7);
     Ok(())
 }
+
+#[test]
+fn shared_polynomial_break_root_leaves_only_the_following_contour() -> Result<()> {
+    use lichtung_plot::coordinates::AxisInterval;
+    let panel = Plot::drawing()
+        .size(500, 300)
+        .x_limits(0., 12.)
+        .y_limits(0., 12.)
+        .x_breaks([AxisInterval::open(2., 4.)?])?
+        .y_breaks([AxisInterval::open(4., 7.)?])?;
+    // x-4=(3t-1)^3 and y-4=3t-1 cross at the same non-dyadic
+    // parameter. Neither direction has a retained interval at (4,4).
+    for first in [
+        Path2D::new()
+            .move_to(3., 3.)?
+            .cubic_to(6., 4., 0., 5., 12., 6.)?,
+        Path2D::new()
+            .move_to(12., 6.)?
+            .cubic_to(0., 5., 6., 4., 3., 3.)?,
+        Path2D::new().move_to(3., 3.)?.line_to(6., 6.)?,
+        // Two distinct polynomials with the common irrational crossing
+        // 2t²=1: x-4=1.5(2t²-1), y-4=1.5(1+t)(2t²-1).
+        Path2D::new()
+            .move_to(2.5, 2.5)?
+            .cubic_to(2.5, 2., 3.5, 2.5, 5.5, 7.)?,
+    ] {
+        let guide = first.move_to(8., 8.)?.line_to(10., 8.)?;
+        let m = path_metrics(
+            &panel
+                .clone()
+                .add(Element::pathtext(guide, "X").align(PathAlign::Center))?,
+        )?;
+        assert_eq!((m.part(), m.source_contour()), (0, 1));
+        assert!((m.length() - 96.).abs() < 1e-7);
+        let (x, y) = m.page_samples()[1];
+        assert!((x - 356.).hypot(y - 128.) < 1e-7);
+    }
+    // Moving the y crossing later leaves 1/1024 data units of
+    // travel at 32 CSS px/unit. Moving it earlier overlaps the gaps.
+    for dy in [-1. / 1024., 1. / 1024.] {
+        let guide = Path2D::new()
+            .move_to(3., 3. + dy)?
+            .cubic_to(6., 4. + dy, 0., 5. + dy, 12., 6. + dy)?
+            .move_to(8., 8.)?
+            .line_to(10., 8.)?;
+        let item = Element::pathtext(guide, "X");
+        let part = usize::from(dy < 0.);
+        let m = path_metrics(&panel.clone().add(item.clone().part(part))?)?;
+        assert_eq!((m.part(), m.source_contour()), (part, 1));
+        if part == 1 {
+            let err = path_metrics(&panel.clone().add(item)?)
+                .unwrap_err()
+                .to_string();
+            let length = err
+                .split_once("available length ")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<f64>()
+                .unwrap();
+            assert!((length - 0.03125).abs() < 1e-7, "{err}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn neighboring_break_roots_keep_short_runs_or_report_loss_of_resolution() -> Result<()> {
+    use lichtung_plot::coordinates::AxisInterval;
+    let panel = Plot::drawing()
+        .size(500, 300)
+        .x_limits(0., 12.)
+        .y_limits(0., 12.)
+        .x_breaks([AxisInterval::open(2., 4.)?])?
+        .y_breaks([AxisInterval::open(4., 11.)?])?;
+    let measure = |steps: u64, part| -> Result<_> {
+        let y = f64::from_bits(1_f64.to_bits() - steps);
+        let guide = Path2D::new()
+            .move_to(3., y)?
+            .cubic_to(6., 4., 0., 7., 12., 10.)?
+            .move_to(8., 11.5)?
+            .line_to(10., 11.5)?;
+        path_metrics(
+            &panel
+                .clone()
+                .add(Element::pathtext(guide, "X").part(part))?,
+        )
+    };
+    // The y crossing of 1+9t-steps*2^-53*(1-t)^3 is just after
+    // the x crossing of (3t-1)^3. Eight steps round to the next
+    // parameter, one step to the same one despite being distinct.
+    let m = measure(8, 1)?;
+    assert_eq!((m.part(), m.source_contour()), (1, 1));
+    let short = measure(8, 0).unwrap_err().to_string();
+    assert!(
+        short.contains("source contour 0") && short.contains("available length"),
+        "{short}"
+    );
+    let err = measure(1, 0).unwrap_err().to_string();
+    assert!(
+        err.contains("source contour 0")
+            && err.contains("command 1")
+            && err.contains("cannot separate")
+            && err.contains("t="),
+        "{err}"
+    );
+    Ok(())
+}

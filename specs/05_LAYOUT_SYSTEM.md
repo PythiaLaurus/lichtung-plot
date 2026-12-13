@@ -559,10 +559,23 @@ split a part; isolated boundary points do not create one. A boundary
 segment itself is retained. Apply this also to connectors and `Close`.
 
 Round line crossing coordinates from the exact barycentric ratio, not
-from the rounded ordering parameter. Isolate simple polynomial roots
-to `2⁻⁵²` parameter width or an exact dyadic cut. Bound arc phase error
-using the chord to an interval sine/cosine enclosure; allow the same
-4096-radian argument range as for parametrically projected arcs. Check
+from the rounded ordering parameter. For polynomial crossings use the
+same nearest-even binary64 ordering parameter for exact ratios and
+Bernstein isolation. Bisect to an exact root or adjacent parameters and
+resolve the last half-cell by exact signs. Distinct adjacent parameters
+still bound a real run; use incident boundary values to identify its
+scale branches even when no interior parameter is representable.
+
+When unioning open strips, equal rounded parameters alone do not prove
+contact. Compare line ratios exactly. For Béziers require a common
+factor of the two odd-crossing polynomials with a root in this rounding
+cell. For overlapping arc enclosures require the same directed solution
+on the unit circle. Diagnose distinct crossings that cannot be separated
+at this resolution rather than bridging or deleting a short run.
+
+Bound arc phase error using the chord to an interval sine/cosine
+enclosure; allow the same 4096-radian argument range as for
+parametrically projected arcs. Check
 the selected cut's position enclosure through the actual scale branch
 against the 1e-7 CSS px target. Fail on unresolved crossings or precision
 loss; there is no cumulative crossing or subdivision quota.
