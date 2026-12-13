@@ -575,6 +575,23 @@ the projection tolerance above is not a fill tolerance.
 
 ### Rigid Path Labels
 
+Python `plot.pathtext(path, text, *, name=..., ...)` returns the same plot.
+Supply an `elements.Path2D` or live `elements.ElementRef` (including a selected
+group or record), or use an [independent track](09_DATA_ADAPTERS.md#forwarding-errors-and-verification-ownership).
+`Element.pathtext(path, text, ...)` builds the corresponding native element;
+the explicit carrier `"layer_xy"` selects the enclosing layer's X and Y.
+Supply a string or a complete `Text`, including its `TextLayout` for fitting
+and overflow. Use `align="start" | "center" | "end"` and `at` in CSS pixels
+or as `text.PathFraction(value)`. Other guide keywords use the native field
+names below; `transform` sets the element frame.
+
+`name` on the plot method names the added layer. Read its
+`ElementRole.PATH_TEXT` child with `read_element`. The returned `Element`
+retains the native declaration; `get_path_text()` gives a read-only
+`elements.PathText` with the actual carrier, original text, transform and
+guide settings, including the station type and optional tuple of line parts.
+Other elements return `None`.
+
 Rust `Plot::pathtext(carrier, text)?` adds a native `ElementRole::PathText`
 leaf. `Element::pathtext(carrier, text)` builds an `elements::PathText`
 accepted by `add` and `add_with`, convertible into `Element`. Both take
@@ -1326,6 +1343,12 @@ actual rigid `page_baseline()` segment. `TextLineMetrics::page_baseline()`
 is absent when the line needs multiple transforms. Local line metrics stay
 in the selected line frame. Page logical bounds enclose the transformed
 unit boxes; pre-clip ink and visible bounds use the actual placed marks.
+
+Python `Output.text_metrics(reference)` exposes the same frozen values as
+read-only properties. `TextMetrics.path` and `TextLineMetrics.path` return
+`text.PathTextMetrics` or `None` under the same single-line and placement
+rules. Its `units` is a tuple of `text.PathTextUnit`; samples, intervals,
+tangents and pen endpoints are tuples too.
 
 ### Path Label Stroke Gaps
 

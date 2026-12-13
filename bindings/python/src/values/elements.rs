@@ -1,5 +1,7 @@
 //! Native vector geometry, paint, compositing, path effects, transforms, and elements (`01`/`03`/`03a`/`04`/`27bk`/`27cb`).
 
+mod path_text;
+
 use lichtung_plot as core;
 use lichtung_plot::{
     coordinates::{Affine2D, DataClip, Transform2D},
@@ -2661,6 +2663,67 @@ impl PyElement {
         Ok(Self::plain(Element::text(extract_text(text)?)))
     }
 
+    /// Place a Text on a Path2D, a live ElementRef or the owning Layer's "layer_xy".
+    #[staticmethod]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
+        reason = "independent native path label keyword options"
+    )]
+    #[pyo3(signature = (path, text, *, align="start", at=None, part=0, continue_parts=false,
+        line_parts=None, visible_only=false, reverse=false, normal_offset=0.0,
+        upright=false, repeat_groups=false, gap=None, transform=None))]
+    fn pathtext(
+        path: &Bound<'_, PyAny>,
+        text: &Bound<'_, PyAny>,
+        align: &str,
+        at: Option<&Bound<'_, PyAny>>,
+        #[pyo3(from_py_with = numeric_argument)] part: usize,
+        continue_parts: bool,
+        line_parts: Option<&Bound<'_, PyAny>>,
+        visible_only: bool,
+        reverse: bool,
+        #[pyo3(from_py_with = numeric_argument)] normal_offset: f64,
+        upright: bool,
+        repeat_groups: bool,
+        gap: Option<&Bound<'_, PyAny>>,
+        transform: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mut label = Element::pathtext(path_text::carrier(path)?, extract_text(text)?)
+            .align(path_text::align(align)?)
+            .part(part)
+            .continue_parts(continue_parts)
+            .visible_only(visible_only)
+            .reverse(reverse)
+            .upright(upright)
+            .repeat_groups(repeat_groups)
+            .normal_offset(normal_offset)
+            .map_err(native_error)?;
+        if let Some(parts) = line_parts {
+            let parts = parts
+                .try_iter()?
+                .map(|item| numeric_argument::<usize>(&item?))
+                .collect::<PyResult<Vec<_>>>()?;
+            label = label.line_parts(parts).map_err(native_error)?;
+        }
+        if let Some(value) = at {
+            label = label.at(path_text::station(value)?).map_err(native_error)?;
+        }
+        if let Some(value) = gap {
+            label = label.gap(numeric_argument(value)?).map_err(native_error)?;
+        }
+        if let Some(value) = transform {
+            label = label.transform(extract_transform(value)?);
+        }
+        Ok(Self::plain(label.into()))
+    }
+
+    fn get_path_text(&self, py: Python<'_>) -> PyResult<Option<path_text::PyPathText>> {
+        let native = self.native.as_ref().ok_or_else(cleared_element)?;
+        callbacks::ensure_live(py, &self.roots)?;
+        Ok(path_text::PyPathText::from_element(native))
+    }
+
     #[staticmethod]
     #[pyo3(signature = (source, *, width=None, height=None, rendering="auto"))]
     fn image(
@@ -3170,6 +3233,8 @@ impl PyElement {
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let _ = (ELEMENTS, STYLE, COORDS);
     module.add_class::<PyPath2D>()?;
+    module.add_class::<path_text::PyPathFraction>()?;
+    module.add_class::<path_text::PyPathText>()?;
     module.add_class::<PyPolygon>()?;
     module.add_class::<PyMultiPolygon>()?;
     module.add_class::<PyGeometry2D>()?;

@@ -965,6 +965,8 @@ pub(super) fn register_components(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<metrics::PyTextTarget>()?;
     m.add_class::<metrics::PyTextMetrics>()?;
     m.add_class::<metrics::PyTextLineMetrics>()?;
+    m.add_class::<metrics::PyPathTextMetrics>()?;
+    m.add_class::<metrics::PyPathTextUnit>()?;
     m.add_class::<PyTextOffset>()?;
     m.add_class::<PyTextBounds>()?;
     m.add_class::<PyTextFit>()?;

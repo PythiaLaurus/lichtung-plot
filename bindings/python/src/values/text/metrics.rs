@@ -5,7 +5,10 @@ use crate::values::{
     layout_report::PyRect,
     numeric::coords::{PyAxisRef, PyScaleRef},
 };
-use lichtung_plot::{TextLineMetrics, TextMetrics, TextTarget};
+use lichtung_plot::{
+    text::{PathTextMetrics, PathTextUnit},
+    TextLineMetrics, TextMetrics, TextTarget,
+};
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
 /// A layout text slot or an element reference in a frozen Output.
@@ -258,7 +261,90 @@ impl PyTextTarget {
     }
 }
 
-type PageBaseline = ((f64, f64), (f64, f64));
+type Point = (f64, f64);
+type PageBaseline = (Point, Point);
+
+/// A rigid unit in visual pen order, including whitespace.
+#[pyclass(
+    name = "PathTextUnit",
+    module = "lichtung_plot.text",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(PartialEq)]
+pub(super) struct PyPathTextUnit(PathTextUnit);
+
+#[pymethods]
+impl PyPathTextUnit {
+    #[getter]
+    fn advance(&self) -> f64 {
+        self.0.advance()
+    }
+    #[getter]
+    fn interval(&self) -> (f64, f64) {
+        self.0.interval()
+    }
+    #[getter]
+    fn tangent(&self) -> Point {
+        self.0.tangent()
+    }
+    #[getter]
+    fn page_baseline(&self) -> PageBaseline {
+        self.0.page_baseline().into()
+    }
+}
+
+/// One line's frozen placement on the directed offset baseline, in CSS pixels.
+#[pyclass(
+    name = "PathTextMetrics",
+    module = "lichtung_plot.text",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(PartialEq)]
+pub(super) struct PyPathTextMetrics(PathTextMetrics);
+
+#[pymethods]
+impl PyPathTextMetrics {
+    #[getter]
+    fn part(&self) -> usize {
+        self.0.part()
+    }
+    #[getter]
+    fn source_contour(&self) -> usize {
+        self.0.source_contour()
+    }
+    #[getter]
+    fn length(&self) -> f64 {
+        self.0.length()
+    }
+    #[getter]
+    fn is_closed(&self) -> bool {
+        self.0.is_closed()
+    }
+    #[getter]
+    fn interval(&self) -> (f64, f64) {
+        self.0.interval()
+    }
+    #[getter]
+    fn page_samples(&self) -> (Point, Point, Point) {
+        self.0.page_samples().into()
+    }
+    #[getter]
+    fn tangent(&self) -> Point {
+        self.0.tangent()
+    }
+    #[getter]
+    fn is_flipped(&self) -> bool {
+        self.0.is_flipped()
+    }
+    #[getter]
+    fn units<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.0.units().iter().copied().map(PyPathTextUnit))
+    }
+}
 
 /// One line in the aligned block's local CSS coordinates.
 #[pyclass(
@@ -275,6 +361,10 @@ pub(super) struct PyTextLineMetrics {
 
 #[pymethods]
 impl PyTextLineMetrics {
+    #[getter]
+    fn path(&self) -> Option<PyPathTextMetrics> {
+        self.native.path().cloned().map(PyPathTextMetrics)
+    }
     #[getter]
     fn advance(&self) -> f64 {
         self.native.advance()
@@ -315,6 +405,10 @@ pub(crate) struct PyTextMetrics {
 
 #[pymethods]
 impl PyTextMetrics {
+    #[getter]
+    fn path(&self) -> Option<PyPathTextMetrics> {
+        self.native.path().cloned().map(PyPathTextMetrics)
+    }
     #[getter]
     fn lines<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
