@@ -274,14 +274,18 @@ impl PreparedGuide {
                     continuous = Some(Arc::clone(color));
                     continue;
                 }
+                let title = section
+                    .display_title
+                    .as_ref()
+                    .ok_or_else(|| incompatible(context))?;
                 if guide.composition == LegendComposition::Combined {
-                    merge_combined(&mut sections, &mut primary, section, context)?;
+                    merge_combined(&mut sections, &mut primary, section, title, context)?;
                 } else {
                     for entry in section.entries() {
                         insert(
                             &mut sections,
                             section.identity.clone(),
-                            Arc::clone(&section.display_title),
+                            Arc::clone(title),
                             entry.clone(),
                             context,
                         )?;
@@ -323,6 +327,7 @@ fn merge_combined(
     sections: &mut Vec<Section>,
     primary: &mut Option<(PrimaryTitleIdentity, Arc<crate::Text>)>,
     section: &PreparedGuideSection,
+    display_title: &Arc<crate::Text>,
     context: &str,
 ) -> Result<()> {
     let GuideSectionIdentity::Combined(identity) = &section.identity else {
@@ -334,18 +339,18 @@ fn merge_combined(
         .any(|entry| entry.identity.primary_title().is_some())
     {
         if let Some((expected, title)) = primary {
-            if expected != identity || *title != section.display_title {
+            if expected != identity || title != display_title {
                 return Err(incompatible(context));
             }
         } else {
-            *primary = Some((identity.clone(), Arc::clone(&section.display_title)));
+            *primary = Some((identity.clone(), Arc::clone(display_title)));
         }
     }
     if sections.is_empty() {
         crate::data::source::reserve_source(sections, 1)?;
         sections.push(Section {
             identity: section.identity.clone(),
-            title: Arc::clone(&section.display_title),
+            title: Arc::clone(display_title),
             entries: Vec::new(),
         });
     }
@@ -490,15 +495,14 @@ fn finish(
         }
         retained.push(PreparedGuideSection {
             identity: section.identity,
-            display_title: section.title,
+            display_title: Some(section.title),
             body: GuideSectionBody::Symbols(shared_slice(section.entries)?),
         });
     }
     if let Some(color) = continuous {
-        let display_title = Arc::clone(&color.title);
         retained.push(PreparedGuideSection {
             identity: GuideSectionIdentity::ContinuousColor(color.field.clone()),
-            display_title,
+            display_title: Some(Arc::clone(&color.title)),
             body: GuideSectionBody::ContinuousColor(color),
         });
     }

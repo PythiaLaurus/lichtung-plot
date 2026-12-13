@@ -48,7 +48,7 @@ pub(crate) struct PreparedGuideEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreparedGuideSection {
     pub(crate) identity: GuideSectionIdentity,
-    pub(crate) display_title: Arc<crate::Text>,
+    pub(crate) display_title: Option<Arc<crate::Text>>,
     pub(crate) body: GuideSectionBody,
 }
 
@@ -199,7 +199,7 @@ impl PreparedGuide {
                 requirements,
                 section_owner.child(AddressRole::LegendTitle, 0)?,
                 PreparedTextRole::LegendTitle,
-                Some(&section.display_title),
+                section.display_title.as_deref(),
                 theme.guide_text_appearance(crate::guides::GuideTextRole::Title),
                 false,
                 stage.as_deref_mut(),
