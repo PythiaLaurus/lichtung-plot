@@ -80,19 +80,19 @@ pub(super) fn selected(
     }
     let slot = match selection {
         ElementSelection::RowSlot(slot) => *slot,
-        ElementSelection::RowId(id) => layer
-            .source_rows
-            .as_ref()
-            .and_then(|rows| rows.slot(*id))
-            .ok_or_else(|| {
-            unknown_key_error(format!(
-                "segment row_id({id}) requires a matching bound source_rows identity"
+        ElementSelection::RowId(id) => {
+            let Some(slot) = layer.source_rows.as_ref().and_then(|rows| rows.slot(*id)) else {
+                return Err(unknown_key_error(format!(
+                    "segment row_id({id}) requires a matching bound source_rows identity"
+                )));
+            };
+            slot
+        }
+        _ => {
+            return Err(Error::Data(
+                "segment carrier requires row_id or row_slot".into(),
             ))
-        })?,
-        _ => return Err(Error::Data(
-            "segment carrier requires row_id or row_slot, not a group or positional path member"
-                .into(),
-        )),
+        }
     };
     if slot >= n
         || layer
@@ -100,7 +100,36 @@ pub(super) fn selected(
             .as_ref()
             .is_some_and(|m| m.get(slot) != Some(&true))
     {
-        return Err(unknown_key_error(format!("segment {selection:?} has no original row_slot({slot}) in this source view ({n} records)")));
+        return Err(unknown_key_error(format!(
+            "segment {selection:?} has no original row_slot({slot}) in this source view ({n} records)"
+        )));
     }
     Ok(Some(slot))
+}
+
+pub(super) fn carrier_slot(
+    layer: &AuthoredLayer,
+    el: &Element,
+    reference: &ElementRef,
+) -> Result<usize> {
+    if let Some(slot) = selected(layer, el, reference)? {
+        return Ok(slot);
+    }
+    let n = endpoint_count(el, Some(layer)).expect("validated segment");
+    if n > 1 {
+        return Err(Error::Data(format!(
+            "ambiguous native segment carrier: {n} independent records; select row_id or row_slot before choosing part"
+        ).into()));
+    }
+    if n == 0
+        || layer
+            .overlay_row_mask
+            .as_ref()
+            .is_some_and(|mask| mask.first() != Some(&true))
+    {
+        return Err(Error::Data(
+            "native segment carrier has no record in this source view".into(),
+        ));
+    }
+    Ok(0)
 }

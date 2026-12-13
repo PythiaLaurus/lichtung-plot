@@ -6137,6 +6137,62 @@ fn selection_row_slot(
     }
 }
 
+pub(crate) fn authored_row_group_key(
+    layer: &AuthoredLayer,
+    row_slot: usize,
+) -> Option<crate::data::GroupKey> {
+    let mut keys = Vec::new();
+    if let Some(h) = &layer.hue {
+        keys.push(h.key_at(row_slot)?);
+    }
+    if let Some(g) = &layer.group {
+        keys.push(g.key_at(row_slot)?);
+    }
+    match keys.len() {
+        0 => None,
+        1 => Some(crate::data::GroupKey::single(keys.pop().expect("one key"))),
+        _ => Some(crate::data::GroupKey::tuple(keys)),
+    }
+}
+
+/// Apply fixed record edits in the same order for axis migration, ink and labels.
+pub(crate) fn authored_row_override(
+    overrides: &HashMap<OverrideKey, LocalEditRecord>,
+    panel: Option<&PanelPath>,
+    el_id: &InstanceId,
+    layer: Option<&AuthoredLayer>,
+    row_idx: usize,
+) -> Option<LocalEditRecord> {
+    if overrides.is_empty() {
+        return None;
+    }
+    let layer_id = layer.map(|l| &l.id);
+    let row_id = layer
+        .and_then(|l| l.source_rows.as_ref())
+        .and_then(|sr| sr.get(row_idx));
+    let group_key = layer.and_then(|l| authored_row_group_key(l, row_idx));
+    let mut merged = LocalEditRecord::default();
+    let selections = [
+        group_key.map(ElementSelection::Group),
+        Some(ElementSelection::RowSlot(row_idx)),
+        row_id.map(ElementSelection::RowId),
+    ];
+    for instance in layer_id.into_iter().chain(std::iter::once(el_id)) {
+        for occurrence in std::iter::once(None).chain(panel.map(Some)) {
+            for selection in selections.iter().flatten() {
+                if let Some(rec) = overrides.get(&OverrideKey {
+                    instance: instance.clone(),
+                    occurrence: occurrence.cloned(),
+                    selection: Some(selection.clone()),
+                }) {
+                    merged.merge_from(rec);
+                }
+            }
+        }
+    }
+    (!merged.is_empty()).then_some(merged)
+}
+
 fn selection_row_group(
     desc: &PlotDescription,
     target: &ResolvedTarget,
@@ -6149,18 +6205,7 @@ fn selection_row_group(
         ResolvedTarget::AuthoredRoot { vec_index, .. }
         | ResolvedTarget::AuthoredElement { vec_index, .. } => {
             let l = desc.payload.added_layers[*vec_index].as_authored()?;
-            let mut keys = Vec::new();
-            if let Some(h) = &l.hue {
-                keys.push(h.key_at(row_slot)?);
-            }
-            if let Some(g) = &l.group {
-                keys.push(g.key_at(row_slot)?);
-            }
-            match keys.len() {
-                0 => None,
-                1 => Some(GroupKey::single(keys.pop().expect("one key"))),
-                _ => Some(GroupKey::tuple(keys)),
-            }
+            authored_row_group_key(l, row_slot)
         }
         ResolvedTarget::ScientificRoot { vec_index, .. }
         | ResolvedTarget::ScientificChild { vec_index, .. } => {

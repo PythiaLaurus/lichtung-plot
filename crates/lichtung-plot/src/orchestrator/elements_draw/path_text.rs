@@ -15,6 +15,7 @@ use crate::{Error, Result};
 
 enum GuidePath<'a> {
     Source(&'a Path2D),
+    Segment(Path2D),
     ProjectedLine(Path2D),
 }
 
@@ -22,13 +23,13 @@ impl GuidePath<'_> {
     fn path(&self) -> &Path2D {
         match self {
             Self::Source(path) => path,
-            Self::ProjectedLine(path) => path,
+            Self::Segment(path) | Self::ProjectedLine(path) => path,
         }
     }
 
     fn source_contour(&self, contour: usize) -> usize {
         match self {
-            Self::Source(_) => contour,
+            Self::Source(_) | Self::Segment(_) => contour,
             // Breaks in the projected commands all belong to one route.
             Self::ProjectedLine(_) => 0,
         }
@@ -42,6 +43,26 @@ pub(super) struct ResolvedGuide<'a> {
     geometry: GuidePath<'a>,
     group: Option<&'a GroupKey>,
     transform: Transform2D,
+}
+
+impl ResolvedGuide<'_> {
+    fn placement_error(&self, scales: Option<&AuthoredLayerScaleContext<'_>>, err: Error) -> Error {
+        let Some(ctx) = scales else { return err };
+        let panel = ctx.lines.panel;
+        if let Some(key) = self.group {
+            return err.with_prefix(&format!("native polyline group {key:?} in panel {panel:?}"));
+        }
+        if let (GuidePath::Segment(_), PathTextCarrier::Element(reference)) =
+            (&self.geometry, &self.guide.carrier)
+        {
+            return err.with_prefix(&format!(
+                "native segment {:?} {:?} in panel {panel:?}",
+                reference.layer_slot(),
+                reference.selection()
+            ));
+        }
+        err
+    }
 }
 
 /// Use the actual registration (including source-view and split masks) for
@@ -102,7 +123,7 @@ impl SelectedLine<'_> {
             None,
             route.key,
             None,
-            ctx.members.occurrence.as_ref(),
+            ctx.lines.members.occurrence.as_ref(),
         );
         Ok(crate::elements::primary_emit::apply_path_transform(
             path, &edit,
@@ -152,29 +173,101 @@ fn selected_line<'a>(
     })
 }
 
+// Carrier ink and labels may occur in either order. Keep a single effective
+// layer and slot mask for each referenced native layer in this measurement:
+// copying an edited inline collection per label would be quadratic.
+pub(super) struct NativeLayers<'a>(
+    std::collections::HashMap<crate::data::InstanceId, NativeView<'a>>,
+);
+
+pub(super) struct NativeView<'a> {
+    pub(super) layer: std::borrow::Cow<'a, AuthoredLayer>,
+    pub(super) group: Option<(f64, super::BlendMode, super::Isolation)>,
+    mask: Option<Vec<bool>>,
+}
+
+impl<'a> NativeLayers<'a> {
+    pub(super) fn new(
+        source: &'a PlotDescription,
+        cell: Option<&crate::layout::FacetCell>,
+        panel: &crate::layout::PanelPath,
+        theme: &super::ResolvedTheme,
+    ) -> Result<Self> {
+        use std::borrow::Cow;
+        let entries = source.added_layers_spec();
+        let slots: std::collections::HashSet<_> = entries
+            .iter()
+            .filter_map(|e| e.as_authored())
+            .flat_map(|l| super::authored_declarations(&l.elements))
+            .filter_map(path_text::dependency)
+            .map(crate::elements::ElementRef::layer_slot)
+            .collect();
+        let mut layers = std::collections::HashMap::new();
+        for entry in entries {
+            crate::operation::check()?;
+            if !slots.contains(&LayerSlot::Added(entry.slot)) {
+                continue;
+            }
+            let Some(raw) = entry.as_authored() else {
+                continue;
+            };
+            let overrides = &source.payload.element_overrides;
+            let (layer, group) = if overrides.is_empty() {
+                (Cow::Borrowed(raw), None)
+            } else {
+                let (patched, group) = super::apply_authored_layer_overrides(
+                    raw,
+                    overrides,
+                    cell.map(|_| panel),
+                    theme,
+                );
+                (Cow::Owned(patched), group)
+            };
+            layers.insert(
+                raw.id.clone(),
+                NativeView {
+                    layer,
+                    group,
+                    mask: raw.row_mask(cell),
+                },
+            );
+        }
+        Ok(Self(layers))
+    }
+
+    pub(super) fn get(&self, layer: &AuthoredLayer) -> Option<&NativeView<'a>> {
+        self.0.get(&layer.id)
+    }
+}
+
+pub(super) fn row_mask<'a>(
+    layer: &AuthoredLayer,
+    scales: Option<&'a AuthoredLayerScaleContext<'_>>,
+    cell: Option<&crate::layout::FacetCell>,
+) -> Option<std::borrow::Cow<'a, [bool]>> {
+    use std::borrow::Cow;
+    if let Some(view) = scales.and_then(|ctx| ctx.lines.carriers.get(layer)) {
+        return view.mask.as_deref().map(Cow::Borrowed);
+    }
+    layer.row_mask(cell).map(Cow::Owned)
+}
+
 fn native_transform(
     native: &path_text::NativePath<'_>,
     context: &AuthoredLayerScaleContext<'_>,
     frame: &mut FrameContext<'_>,
-    theme: &super::ResolvedTheme,
 ) -> Result<Transform2D> {
     let source = context.source;
-    let overrides = &source.payload.element_overrides;
-    let patched;
-    let layer = if overrides.is_empty() {
-        native.layer
-    } else {
-        (patched, _) = super::apply_authored_layer_overrides(
-            native.layer,
-            overrides,
-            context.members.occurrence.as_ref(),
-            theme,
-        );
-        &patched
+    let view = context
+        .lines
+        .carriers
+        .get(native.layer)
+        .ok_or_else(|| Error::Render("unregistered native pathtext layer".into()))?;
+    let layer = view.layer.as_ref();
+    let mut tf = match super::fit_layer_viewport(source, layer, frame)? {
+        Some((tf, _)) => super::bind_layer_axes(layer, tf),
+        None => super::layer_base_transform(layer, frame.projection.is_some()),
     };
-    let fitted = super::fit_layer_viewport(source, layer, frame)?;
-    let layer = fitted.as_ref().map_or(layer, |(fitted, _)| fitted);
-    let mut tf = super::layer_base_transform(layer, frame.projection.is_some());
     let mut local = false;
     for el in native.chain(layer) {
         tf = super::effective_element_transform(el, &tf, local)?;
@@ -182,6 +275,25 @@ fn native_transform(
             *frame =
                 super::group_child_frame(el, &super::frame_with_secondary_temporal(frame, &tf));
             local |= el.at.is_some();
+        } else if let Some(slot) = native.row {
+            if view
+                .mask
+                .as_deref()
+                .is_some_and(|m| m.get(slot) != Some(&true))
+            {
+                return Err(Error::Render(
+                    format!(
+                        "segment row_slot({slot}) is not retained in panel {:?}",
+                        context.lines.panel
+                    )
+                    .into(),
+                ));
+            }
+            let edit = context
+                .lines
+                .members
+                .resolve_row_override(&el.id, Some(layer), slot);
+            tf = super::segment::transform(el, tf, edit.as_ref())?;
         }
     }
     Ok(tf)
@@ -192,7 +304,6 @@ fn resolve<'a>(
     inherited: &Transform2D,
     scales: Option<&super::AuthoredLayerScaleContext<'a>>,
     frame: &mut FrameContext<'_>,
-    theme: &super::ResolvedTheme,
 ) -> Result<ResolvedGuide<'a>> {
     let mut selected = None;
     let (path, transform) = match &guide.carrier {
@@ -219,7 +330,27 @@ fn resolve<'a>(
                     });
                 }
             };
-            let tf = native_transform(&native, context, frame, theme)?;
+            let tf = native_transform(&native, context, frame)?;
+            if let Some(slot) = native.row {
+                let frame = super::frame_with_secondary_temporal(frame, &tf);
+                let Some(path) =
+                    super::segment::source(native.leaf, Some(native.layer), &frame, slot)?
+                else {
+                    return Err(Error::Render(
+                        format!(
+                            "segment row_slot({slot}) has missing endpoints in panel {:?}",
+                            context.lines.panel
+                        )
+                        .into(),
+                    ));
+                };
+                return Ok(ResolvedGuide {
+                    guide,
+                    geometry: GuidePath::Segment(path),
+                    group: None,
+                    transform: tf,
+                });
+            }
             let path = if let Some(path) = native.leaf.get_path() {
                 path
             } else {
@@ -373,19 +504,13 @@ pub(super) fn emit(
     let original = el.kind.declared_text().expect("pathtext");
     if !guide.repeat_groups {
         let mut frame = *frame;
-        let resolved = resolve(guide, transform, scales, &mut frame, request.theme)?;
+        let resolved = resolve(guide, transform, scales, &mut frame)?;
         let frame = super::frame_with_secondary_temporal(&frame, &resolved.transform);
         let placed = shape(el, original, request, scope)?
             .as_ref()
             .map(|plan| place(plan, &resolved, &frame))
             .transpose()
-            .map_err(|err| match (resolved.group, scales) {
-                (Some(key), Some(ctx)) => err.with_prefix(&format!(
-                    "native polyline group {key:?} in panel {:?}",
-                    ctx.lines.panel
-                )),
-                _ => err,
-            })?;
+            .map_err(|err| resolved.placement_error(scales, err))?;
         return append(
             None,
             placed,
@@ -404,14 +529,21 @@ pub(super) fn emit(
     let panel = ctx.lines.panel;
     let mut frame = *frame;
     let tf = match &carrier {
-        Carrier::Native(native) => native_transform(native, ctx, &mut frame, request.theme)?,
+        Carrier::Native(native) => native_transform(native, ctx, &mut frame)?,
         Carrier::Line { .. } => Transform2D::figure_px(),
     };
     let frame = super::frame_with_secondary_temporal(&frame, &tf);
     let mut shared = None;
     let mut emit_group = |key: &GroupKey, route: Operand<'_>| -> Result<()> {
         crate::operation::check()?;
-        let edited = edited_group(ctx.source, &ctx.members, el, layer, key, request.theme);
+        let edited = edited_group(
+            ctx.source,
+            &ctx.lines.members,
+            el,
+            layer,
+            key,
+            request.theme,
+        );
         let item = edited.as_ref().unwrap_or(el);
         let text = item.kind.declared_text().expect("pathtext");
         let appearance = text.appearance(&request.typography.axes.tick_label);

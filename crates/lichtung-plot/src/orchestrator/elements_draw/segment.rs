@@ -42,22 +42,25 @@ pub(super) fn endpoints(
     ])
 }
 
+pub(super) fn transform(
+    el: &Element,
+    tf: Transform2D,
+    edit: Option<&LocalEditRecord>,
+) -> Result<Transform2D> {
+    match edit.and_then(|e| e.transform.as_ref()) {
+        Some(override_tf) => super::terminal_offset(el, override_tf.clone()),
+        None => Ok(tf),
+    }
+}
+
 pub(super) fn source(
     el: &Element,
     layer: Option<&AuthoredLayer>,
     frame: &FrameContext<'_>,
-    tf: &Transform2D,
-    edit: Option<&LocalEditRecord>,
     slot: usize,
-) -> Result<Option<(Path2D, Transform2D)>> {
-    let tf = if let Some(override_tf) = edit.and_then(|e| e.transform.as_ref()) {
-        super::terminal_offset(el, override_tf.clone())?
-    } else {
-        tf.clone()
-    };
-    let frame = frame_with_secondary_temporal(frame, &tf);
-    endpoints(el, layer, &frame, slot)
-        .map(|points| Ok((Path2D::from_points(points, false)?, tf)))
+) -> Result<Option<Path2D>> {
+    endpoints(el, layer, frame, slot)
+        .map(|points| Path2D::from_points(points, false))
         .transpose()
 }
 
@@ -83,7 +86,8 @@ pub(super) fn prepare(
         if mask.is_some_and(|m| m.get(slot) != Some(&true)) {
             continue;
         }
-        let edit = scales.and_then(|ctx| ctx.members.resolve_row_override(&el.id, layer, slot));
+        let edit =
+            scales.and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, slot));
         let member = authored_row_meta(layer, slot);
         if edit.as_ref().and_then(|e| e.visible) == Some(false) {
             if let Some(rec) = recorder.as_deref_mut() {
@@ -91,10 +95,11 @@ pub(super) fn prepare(
             }
             continue;
         }
-        let Some((raw, tf)) = source(el, layer, frame, tf, edit.as_ref(), slot)? else {
+        let tf = transform(el, tf.clone(), edit.as_ref())?;
+        let frame = frame_with_secondary_temporal(frame, &tf);
+        let Some(raw) = source(el, layer, &frame, slot)? else {
             continue;
         };
-        let frame = frame_with_secondary_temporal(frame, &tf);
         let path_css = project_native_path(&raw, &tf, &frame)
             .map_err(|e| e.with_prefix(&format!("native segment row_slot({slot})")))?;
         if path_css.is_empty() {

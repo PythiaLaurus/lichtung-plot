@@ -191,8 +191,8 @@ primary scientific layer while enabling direct authored layers and editing.
   editing properties preserve identity. Walk real Group children for both
   endpoints, including in detached subtree snapshots, Canvas installations,
   whole-Plot transfers and early scientific preparation. A marker prototype
-  is not a declaration with one placement. Each nested label, native path
-  or polyline keeps its immediate parent as well as its owning layer.
+  is not a declaration with one placement. Each nested label, native path,
+  segment or polyline keeps its immediate parent as well as its owning layer.
   Resolve the ancestor chain anew from the live declaration, never from
   a saved child index.
   On whole-Plot overlay remap the group and leaf births but obtain the
@@ -206,6 +206,12 @@ primary scientific layer while enabling direct authored layers and editing.
   Within a measurement, resolve the vertices once in the effective frame
   and share the source commands across ink and all labels, whichever
   comes first. Index keyed routes without scanning the rows per label.
+- Independent segment records keep the original row selector on the live
+  leaf. Resolve IDs with the immutable `SourceRows` uniqueness index and
+  access only that slot's endpoints. Share the carrier layer's effective
+  edits and panel mask across ink and references during measurement.
+  A whole-Plot installation first checks the old address, then reissues it
+  in the new owner with its original ID or slot, never a filtered ordinal.
 - A group selection on a primary or installed line addresses the complete
   original key in its connection fields. Recheck membership on the current binding.
   Changing row IDs preserves a stable key. Changing a connection field or

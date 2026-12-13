@@ -513,7 +513,7 @@ or whitespace-only lines still have logical metrics even without ink.
 
 ### Native Path Ink
 
-For `Element::path` and native polylines (`Element::line_xy`, `Element::line`),
+For `Element::path`, native segments and polylines (`Element::line_xy`, `Element::line`),
 the source commands and effective transform determine the stroke whether
 or not a label references it. On the bounded separable
 maps below, use the same source-parameter intersections, one-sided axis
@@ -547,7 +547,7 @@ retains the supplied `Text` and `elements::PathTextGuide` with one `carrier`:
   axes. The default frame is inherited; `transform(Transform2D::figure_px())`
   specifies top-down page pixels.
 - `Element(ElementRef)` accepts an owned or borrowed declaration reference
-  on the same Plot. Resolve a native path or polyline leaf, directly or
+  on the same Plot. Resolve a native path, segment or polyline leaf, directly or
   through native Group ancestors, or its unambiguous layer. A group reference
   itself is not a leaf. For scientific paths use the `ElementRole::Line`
   of ordinary Line or LinePath on the primary layer or an already
@@ -584,7 +584,7 @@ of source contour zero. Ordinary clipping preserves full travel;
 false). Accept an unselected native polyline or primary or installed Line
 or LinePath with an original connection group domain. A point-paint hue
 alone on Neutral LinePath is insufficient. Reject explicit paths,
-`Element::path` and single-key selection.
+`Element::path`, independent segments and single-key selection.
 Keep one declaration and one dependency. In each targeted panel, walk
 the actual route ranges in paint order, sharing the shaped line across
 unchanged members. Never prepare or project the science again. Apply line
@@ -609,7 +609,18 @@ Domain and break cuts can produce several parts of one contour. Measure
 on the projected source segments, never on the flattened ink or chords
 between projected vertices.
 
-For either native carrier use the referenced declaration's source commands,
+For `Element::segment`, `Element::segments` and `Layer::endpoints` with
+`Element::segment_template()`, an unqualified leaf must supply exactly
+one record. Select a record on the leaf or its unambiguous layer using
+`row_slot` or a bound `row_id`. Missing coordinates, visibility and splits
+never renumber the records or turn a collection into a single segment.
+Require both endpoints on the selected original slot in every targeted
+panel after source-view, split and grid-split filtering. Report a missing
+or unusable record rather than substituting a neighbour. Only real cuts
+of that directed centreline create parts, all in source contour zero.
+Exclude arrows and effects from travel.
+
+For every native carrier use the referenced declaration's source commands,
 effective layer and element transforms, axis bindings and local edits in
 that panel.
 Layer shorthand searches through groups, never into marker prototypes.
@@ -621,8 +632,8 @@ group's viewport on a local, axisless Drawing as for its actual ink.
 Drawing order and carrier ink visibility do not determine the geometry.
 The label owns its text, station, normal offset, clip, metrics, pick target
 and frozen output. Reject a second placement or axis binding on the label.
-Reject other labels, other scientific roles or families, row and positional
-member carriers, marker prototypes, leaf viewports, split `Element::path` layers,
+Reject other labels, other scientific roles or families, rows on collective
+paths, positional path members, marker prototypes, leaf viewports, split `Element::path` layers,
 and ambiguous layers. A targeted native path and its dependent layer
 must have the same target.
 
@@ -640,13 +651,13 @@ installed leaves. Readback, edits, measurement and picking use the same
 panel owner. Rebinding by replacement requires a live carrier in that
 placement.
 
-Whole-Plot overlay migrates native path, polyline, primary line and installed line
+Whole-Plot overlay migrates native path, segment, polyline, primary line and installed line
 dependencies, including labels ordered before their carriers. The overlay
 assigns axes to the carrier; the label follows it without a second axis
 assignment. For a retained carrier's own independent secondary axis, reuse
 the host's compatible side and index or inherit the source axis options
 at the next free index. Do not substitute a primary or converted axis.
-Preserve the original group selection or `repeat_groups`.
+Preserve the original row or group selection or `repeat_groups`.
 If source selection removes the label, it creates no dependency. If it
 leaves a label without its carrier, or filters away its required rows
 in a destination panel, reject the installation. Actual projected segments

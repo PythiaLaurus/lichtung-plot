@@ -259,6 +259,9 @@ pub(crate) struct NativePath<'a> {
     pub layer: &'a AuthoredLayer,
     pub leaf: &'a Element,
     pub group: Option<&'a GroupKey>,
+    /// Original endpoint slot for an independent segment, resolved anew
+    /// from the stored selection in the current declaration.
+    pub row: Option<usize>,
     indices: Vec<usize>,
 }
 
@@ -276,7 +279,7 @@ impl<'a> NativePath<'a> {
     fn new(layer: &'a AuthoredLayer, indices: Vec<usize>) -> Result<Self> {
         let leaf = element_at_path(layer, &indices).expect("resolved leaf");
         match &leaf.kind {
-            ElementKind::Path { .. } => {}
+            ElementKind::Path { .. } | ElementKind::Segment { .. } => {}
             ElementKind::Line { x, y } => {
                 if (x.is_none() || y.is_none()) && (layer.x.is_none() || layer.y.is_none()) {
                     return Err(Error::Data(
@@ -284,11 +287,14 @@ impl<'a> NativePath<'a> {
                     ));
                 }
             }
-            _ => return Err(Error::Data(
-                "pathtext carrier must be a native Element::path, Element::line_xy or Element::line leaf".into(),
-            )),
+            _ => {
+                return Err(Error::Data(
+                    "pathtext carrier must be a native path, segment or polyline leaf".into(),
+                ))
+            }
         }
-        if (!super::polyline::leaf(leaf) && (layer.split.is_some() || layer.split_col.is_some()))
+        if (matches!(leaf.kind, ElementKind::Path { .. })
+            && (layer.split.is_some() || layer.split_col.is_some()))
             || leaf.viewport.is_some()
         {
             return Err(Error::Data(
@@ -299,6 +305,7 @@ impl<'a> NativePath<'a> {
             layer,
             leaf,
             group: None,
+            row: None,
             indices,
         })
     }
@@ -413,7 +420,7 @@ pub(crate) fn resolve<'a>(
             vec_index, path, ..
         } => (vec_index, Some(path)),
         _ => return Err(Error::Data(format!(
-            "pathtext cannot use {:?} {:?} on {:?}; expected a native path or polyline, or a scientific Line or LinePath",
+            "pathtext cannot use {:?} {:?} on {:?}; expected a native path, segment or polyline, or a scientific Line or LinePath",
             reference.layer_slot(), reference.role(), desc.kind()
         ).into())),
     };
@@ -426,7 +433,9 @@ pub(crate) fn resolve<'a>(
         let leaf = unique_candidate(&layer.elements)?;
         NativePath::by_id(layer, &leaf.id)?
     };
-    if let Some(selection) = reference.selection() {
+    if super::segment::leaf(native.leaf) {
+        native.row = Some(super::segment::carrier_slot(layer, native.leaf, reference)?);
+    } else if let Some(selection) = reference.selection() {
         let ElementSelection::Group(key) = selection else {
             return Err(Error::Data(
                 "native pathtext carriers accept only original connection groups".into(),
@@ -457,7 +466,7 @@ fn bind(
     if let PathTextCarrier::Element(reference) = &mut guide.carrier {
         let carrier = resolve_guide(desc, source, reference, guide.repeat_groups)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
-        let (parent, id, role, revision, domain, group) = match carrier {
+        let (parent, id, role, revision, domain) = match carrier {
             Carrier::Native(path) => {
                 if let Some(key) = path.group {
                     super::validate_group_key(
@@ -485,7 +494,6 @@ fn bind(
                     path.leaf.role(),
                     path.layer.id.clone(),
                     path.domain(),
-                    path.group,
                 )
             }
             Carrier::Line { source, id, group } => {
@@ -505,7 +513,6 @@ fn bind(
                     ElementRole::Line,
                     super::primary_obs_revision(source, parent),
                     source.line_group_domain(),
-                    group,
                 )
             }
         };
@@ -522,11 +529,7 @@ fn bind(
             Some(revision),
         )
         .with_line_domain(domain);
-        *reference = if let Some(key) = group {
-            bound.group(key.clone())
-        } else {
-            bound
-        };
+        *reference = bound.with_carrier_selection(reference);
     }
     Ok(())
 }

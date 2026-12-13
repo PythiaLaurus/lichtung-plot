@@ -20,7 +20,7 @@ use crate::builder::PlotDescription;
 use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
 use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
 use crate::data::{AxisValues, RawKey};
-use crate::elements::ops::{authored_declarations, path_text as label_ops};
+use crate::elements::ops::{authored_declarations, authored_row_group_key, path_text as label_ops};
 use crate::elements::path::{AngleUnit, ArcEnd, ArcSegment, Path2D};
 use crate::elements::scene::{
     resolve_asset_dimensions, AuthoredLayer, CustomElementContext, CustomElementScope, Element,
@@ -265,8 +265,11 @@ impl AuthoredElementsSnapshot {
             fallback = NativePartitions::prepare(source, facet_cell)?;
             &fallback
         };
+        let carriers = path_text::NativeLayers::new(source, facet_cell, active_panel, theme)?;
         let mut lines = PanelLines {
             panel: active_panel,
+            carriers: &carriers,
+            members: MemberOverrides::new(source, facet_cell.is_some().then_some(active_panel)),
             primary: primary_line,
             native: polyline::Sources::new(partitions),
             installed: std::collections::HashMap::new(),
@@ -318,7 +321,10 @@ impl AuthoredElementsSnapshot {
             };
             let owned_layer;
             let mut layer_group: Option<(f64, BlendMode, Isolation)> = None;
-            let layer = if source.payload.element_overrides.is_empty() {
+            let layer = if let Some(view) = lines.carriers.get(raw_layer) {
+                layer_group = view.group;
+                view.layer.as_ref()
+            } else if source.payload.element_overrides.is_empty() {
                 raw_layer
             } else {
                 let occ = facet_cell.is_some().then_some(active_panel);
@@ -351,7 +357,6 @@ impl AuthoredElementsSnapshot {
                 host_context.map(|ctx| &ctx.registered.scope.scales),
                 entry.slot,
                 layer,
-                facet_cell.is_some().then_some(active_panel),
             );
             if !layer.visible {
                 if let (Some(op), Some(context)) = (operation, pick_ref) {
@@ -382,13 +387,13 @@ impl AuthoredElementsSnapshot {
                 });
             }
             let mut layer_frame = frame;
-            let fitted = fit_layer_viewport(source, layer, &mut layer_frame)?;
-            let effective_layer = if let Some((fitted, clip)) = &fitted {
-                target_ops.push(DrawOp::BeginRectClip(*clip));
+            let fitted = fit_layer_viewport(source, layer, &mut layer_frame)?.map(|(tf, clip)| {
+                target_ops.push(DrawOp::BeginRectClip(clip));
+                let mut fitted = layer.clone();
+                fitted.transform = Some(tf);
                 fitted
-            } else {
-                layer
-            };
+            });
+            let effective_layer = fitted.as_ref().unwrap_or(layer);
             let emit_res = if capturing_drawn || capturing_picks {
                 emit_authored_layer_captured(
                     entry.slot,
@@ -815,7 +820,7 @@ fn fit_layer_viewport(
     source: &PlotDescription,
     layer: &AuthoredLayer,
     frame: &mut FrameContext<'_>,
-) -> Result<Option<(AuthoredLayer, PixelRect)>> {
+) -> Result<Option<(Transform2D, PixelRect)>> {
     if let Some(axes) = frame.secondary_temporal {
         for (i, axis) in [layer.x_axis.as_ref(), layer.y_axis.as_ref()]
             .into_iter()
@@ -859,8 +864,7 @@ fn fit_layer_viewport(
         ox - vp.left() * scale,
         oy - vp.top() * scale,
     )?;
-    let mut fitted = layer.clone();
-    fitted.transform = Some(Transform2D::local().after(fit));
+    let fitted = Transform2D::local().after(fit);
     let clip = PixelRect::new(
         ox,
         ox + width,
@@ -881,13 +885,17 @@ fn group_child_frame<'a>(group: &Element, frame: &FrameContext<'a>) -> FrameCont
 }
 
 fn layer_base_transform(layer: &AuthoredLayer, has_projection: bool) -> Transform2D {
-    let mut base_tf = layer.transform.clone().unwrap_or_else(|| {
+    let base_tf = layer.transform.clone().unwrap_or_else(|| {
         if has_projection {
             Transform2D::data()
         } else {
             Transform2D::local()
         }
     });
+    bind_layer_axes(layer, base_tf)
+}
+
+fn bind_layer_axes(layer: &AuthoredLayer, mut base_tf: Transform2D) -> Transform2D {
     if let Some(ax) = &layer.x_axis {
         base_tf = base_tf.x_axis(ax.clone());
     }
@@ -2219,7 +2227,7 @@ fn emit_authored_layer_captured(
         .iter()
         .filter_map(|op| crate::elements::drawn::clip_op_rect(op, root_h))
         .collect();
-    let row_mask = layer.row_mask(facet_cell);
+    let row_mask = path_text::row_mask(layer, Some(layer_scales), facet_cell);
     let mut custom_ordinal = 0_usize;
     let mut drawn_entries = Vec::new();
     for (el_idx, element) in layer.elements.iter().enumerate() {
@@ -2310,21 +2318,6 @@ fn emit_authored_layer_captured(
         }
     }
     Ok(())
-}
-
-fn authored_row_group_key(layer: &AuthoredLayer, row_slot: usize) -> Option<crate::data::GroupKey> {
-    let mut keys = Vec::new();
-    if let Some(h) = &layer.hue {
-        keys.push(h.key_at(row_slot)?);
-    }
-    if let Some(g) = &layer.group {
-        keys.push(g.key_at(row_slot)?);
-    }
-    match keys.len() {
-        0 => None,
-        1 => Some(crate::data::GroupKey::single(keys.pop().expect("one key"))),
-        _ => Some(crate::data::GroupKey::tuple(keys)),
-    }
 }
 
 #[expect(
@@ -3147,7 +3140,7 @@ fn emit_authored_layer(
 ) -> Result<()> {
     let base_tf = layer_base_transform(layer, frame.projection.is_some());
     let clipped = push_clip(&layer.clip, &base_tf, frame, panel_clip, ops);
-    let row_mask = layer.row_mask(facet_cell);
+    let row_mask = path_text::row_mask(layer, layer_scales, facet_cell);
     let mut custom_ordinal = 0_usize;
     for element in &layer.elements {
         emit_element(
@@ -3245,6 +3238,7 @@ fn emit_element(
     }
 
     let eff_tf = effective_element_transform(el, inherited_tf, in_local_symbol)?;
+    let incoming_frame = frame;
     let el_frame = frame_with_secondary_temporal(frame, &eff_tf);
     let frame = &el_frame;
 
@@ -3294,7 +3288,7 @@ fn emit_element(
                     continue;
                 }
                 let member_ov = layer_scales
-                    .and_then(|ctx| ctx.members.resolve_row_override(&el.id, layer, idx));
+                    .and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, idx));
                 if member_ov.as_ref().and_then(|m| m.visible) == Some(false) {
                     if let Some(rec) = member_recorder.as_deref_mut() {
                         let rid = layer
@@ -3467,7 +3461,8 @@ fn emit_element(
                 |raw, rep_idx, key| {
                     let edit = key.as_ref().and_then(|key| {
                         let ctx = layer_scales?;
-                        ctx.members
+                        ctx.lines
+                            .members
                             .group_edit(ctx.source, &el.id, &layer?.id, key, || layer_groups)
                     });
                     if edit.as_ref().and_then(|r| r.visible) == Some(false) {
@@ -3544,7 +3539,7 @@ fn emit_element(
                 layer_scales,
                 row_mask,
                 &eff_tf,
-                frame,
+                incoming_frame,
                 theme,
                 member_recorder.as_deref_mut(),
                 &mut shapes,
@@ -5799,6 +5794,8 @@ fn build_custom_context(
 /// Shared only within this panel and measurement pass. A cached `None`
 /// means this installation had no selected plan in this occurrence.
 struct PanelLines<'a> {
+    members: MemberOverrides,
+    carriers: &'a path_text::NativeLayers<'a>,
     panel: &'a crate::layout::PanelPath,
     primary: Option<&'a crate::plots::line::LinePayload>,
     native: polyline::Sources<'a>,
@@ -5830,7 +5827,6 @@ struct AuthoredLayerScaleContext<'a> {
     shared_categorical_order: Option<Vec<RawKey>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
-    members: MemberOverrides,
 }
 
 #[derive(Default)]
@@ -5850,7 +5846,6 @@ impl<'a> AuthoredLayerScaleContext<'a> {
         scope_scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
         slot: usize,
         layer: &AuthoredLayer,
-        occurrence: Option<&crate::layout::PanelPath>,
     ) -> Self {
         let layer_slot = crate::elements::LayerSlot::Added(slot);
         let shared_size_domain = scope_scales
@@ -5931,7 +5926,6 @@ impl<'a> AuthoredLayerScaleContext<'a> {
             source,
             owner,
             lines,
-            members: MemberOverrides::new(source, occurrence),
         }
     }
 }
@@ -5989,35 +5983,13 @@ impl MemberOverrides {
         layer: Option<&AuthoredLayer>,
         row_idx: usize,
     ) -> Option<crate::elements::model::LocalEditRecord> {
-        use crate::elements::model::{ElementSelection, OverrideKey};
-        if self.member_overrides.is_empty() {
-            return None;
-        }
-        let layer_id = layer.map(|l| &l.id);
-        let row_id = layer
-            .and_then(|l| l.source_rows.as_ref())
-            .and_then(|sr| sr.get(row_idx));
-        let group_key = layer.and_then(|l| authored_row_group_key(l, row_idx));
-        let mut merged = crate::elements::model::LocalEditRecord::default();
-        let selections = [
-            group_key.map(ElementSelection::Group),
-            Some(ElementSelection::RowSlot(row_idx)),
-            row_id.map(ElementSelection::RowId),
-        ];
-        for instance in layer_id.into_iter().chain(std::iter::once(el_id)) {
-            for occurrence in std::iter::once(None).chain(self.occurrence.as_ref().map(Some)) {
-                for selection in selections.iter().flatten() {
-                    if let Some(rec) = self.member_overrides.get(&OverrideKey {
-                        instance: instance.clone(),
-                        occurrence: occurrence.cloned(),
-                        selection: Some(selection.clone()),
-                    }) {
-                        merged.merge_from(rec);
-                    }
-                }
-            }
-        }
-        (!merged.is_empty()).then_some(merged)
+        crate::elements::ops::authored_row_override(
+            &self.member_overrides,
+            self.occurrence.as_ref(),
+            el_id,
+            layer,
+            row_idx,
+        )
     }
 }
 

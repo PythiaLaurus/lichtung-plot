@@ -214,6 +214,13 @@ impl ElementRef {
         !self.is_row() || self.row_delegate == current.row_delegate
     }
 
+    /// Only after resolving the original address. Keep its selection,
+    /// never its placement or domain tokens.
+    pub(crate) fn with_carrier_selection(mut self, original: &Self) -> Self {
+        self.selection.clone_from(&original.selection);
+        self
+    }
+
     pub(crate) fn matches_group_domain(&self, current: &Self) -> bool {
         !matches!(self.selection(), Some(ElementSelection::Group(_)))
             || self.line_domain == current.line_domain

@@ -222,7 +222,7 @@ pub(super) fn emit(
         )
         .map_err(|e| e.with_prefix(&format!("pathtext {:?} part {}", text.as_str(), guide.part)));
     }
-    let members = scales.map(|s| &s.members);
+    let members = scales.map(|s| &s.lines.members);
     if !is_text_template(text) {
         let point = if let Some((point, at)) = &el.at {
             let (dx, dy) = el.offset.unwrap_or_default();
@@ -402,7 +402,7 @@ impl<'a> HiddenCapture<'a> {
                 crate::operation::check()?;
                 let edited = super::path_text::edited_group(
                     ctx.source,
-                    &ctx.members,
+                    &ctx.lines.members,
                     element,
                     self.layer,
                     key,

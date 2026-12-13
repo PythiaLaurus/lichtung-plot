@@ -84,11 +84,15 @@ impl OverlayBatch {
                     }
                     if let Some(cell) = &options.source_view {
                         if layer.split.is_some()
-                            && authored_declarations(&layer.elements)
-                                .any(crate::elements::ops::polyline::leaf)
+                            && authored_declarations(&layer.elements).any(|el| {
+                                matches!(
+                                    el.kind,
+                                    ElementKind::Line { .. } | ElementKind::Segment { .. }
+                                )
+                            })
                         {
                             let mask = layer.row_mask(Some(cell)).ok_or_else(|| Error::Data(
-                                "overlay: native polyline split does not match the selected source facet".into(),
+                                "overlay: native line or segment split does not match the selected source facet".into(),
                             ))?;
                             layer.overlay_row_mask = Some(mask.into());
                             layer.split = None;
@@ -267,13 +271,10 @@ impl Transfer {
             old.side(),
             &root,
             &root,
-            None,
+            Some(owner.clone()),
         )
         .with_line_domain(old.line_group_domain().cloned().map(Into::into));
-        Ok(match old.selection() {
-            Some(ElementSelection::Group(key)) => reference.group(key.clone()),
-            _ => reference,
-        })
+        Ok(reference.with_carrier_selection(old))
     }
 }
 
@@ -382,10 +383,51 @@ fn collect_axes(
                         }
                     }
                 }
-                inherit(transform.map_or(bindings, |tf| {
+                let inherited = transform.map_or(bindings, |tf| {
                     std::array::from_fn(|i| native_axis(tf, i, bindings[i]))
-                }))?;
+                });
+                if matches!(path.leaf.kind, ElementKind::Segment { .. }) {
+                    segment_axes(source, &path, options, panel, inherited, &mut inherit)?;
+                } else {
+                    inherit(inherited)?;
+                }
             }
+        }
+    }
+    Ok(())
+}
+
+/// A row may replace its declaration's transform, including either axis.
+/// Collect once per referenced collection, not once per label.
+fn segment_axes(
+    source: &PlotDescription,
+    path: &path_text::NativePath<'_>,
+    options: &Overlay,
+    panel: Option<&PanelPath>,
+    inherited: [Option<&AxisRef>; 2],
+    inherit: &mut impl FnMut([Option<&AxisRef>; 2]) -> Result<()>,
+) -> Result<()> {
+    use crate::elements::ops::{authored_row_override, segment};
+    let edits = &source.payload.element_overrides;
+    if !edits.iter().any(|(k, edit)| {
+        k.selection.is_some()
+            && edit.transform.is_some()
+            && (k.instance == path.layer.id || k.instance == path.leaf.id)
+            && (k.occurrence.is_none() || k.occurrence.as_ref() == panel)
+    }) {
+        return inherit(inherited);
+    }
+    let mask = path.layer.row_mask(options.source_view.as_ref());
+    for slot in 0..segment::endpoint_count(path.leaf, Some(path.layer)).unwrap_or(0) {
+        crate::operation::check()?;
+        if mask.as_ref().is_some_and(|m| m.get(slot) != Some(&true)) {
+            continue;
+        }
+        let edit = authored_row_override(edits, panel, &path.leaf.id, Some(path.layer), slot);
+        if let Some(tf) = edit.and_then(|e| e.transform) {
+            inherit(std::array::from_fn(|i| native_axis(&tf, i, None)))?;
+        } else {
+            inherit(inherited)?;
         }
     }
     Ok(())

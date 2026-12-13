@@ -10,7 +10,7 @@ use crate::{Error, Result, Text};
 pub enum PathTextCarrier {
     /// Explicit guide. The label neither paints it nor trains axes from it.
     Path(Path2D),
-    /// A native path or polyline, or a primary or installed
+    /// A native path, segment or polyline, or a primary or installed
     /// scientific line on this plot. Native [inline](Element::line_xy) and
     /// [layer-bound](Element::line) polylines connect in source coordinates.
     /// Query added layers on the host plot. Layer shorthand binds to the
@@ -19,6 +19,12 @@ pub enum PathTextCarrier {
     /// polylines connect by group if bound, otherwise hue.
     /// An unqualified line must have exactly one route in each target panel
     /// unless [`PathText::repeat_groups`] is enabled.
+    ///
+    /// For [independent segments](Element::segments) or
+    /// [bound endpoints](Element::segment_template), select a record with
+    /// [`ElementRef::row_slot`] (original zero-based position) or
+    /// [`ElementRef::row_id`] (bound source identity). A single record
+    /// needs no selection. Parts are internal to that segment.
     Element(ElementRef),
 }
 
