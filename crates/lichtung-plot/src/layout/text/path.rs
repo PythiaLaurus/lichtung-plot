@@ -26,6 +26,7 @@ pub(crate) struct PathPlan {
     pub(crate) runs: Vec<Vec<Piece>>,
     pub(crate) objects: Vec<usize>,
     pub(crate) rigid: bool,
+    pub(crate) straight: bool,
     pub(crate) split_join: bool,
 }
 
@@ -238,6 +239,7 @@ impl PathUnits {
             runs: self.runs,
             objects: self.objects,
             rigid: true,
+            straight: false,
             split_join: self.split_join,
         })
     }

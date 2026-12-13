@@ -191,6 +191,50 @@ impl Part {
         self.frame(p, dir, reverse)
     }
 
+    /// Whether the occupied travel interval lies solely along collinear `Curve::Line`
+    /// edge(s) with no curve primitive and zero turn.
+    pub(in super::super) fn straight_span(
+        &self,
+        interval: (f64, f64),
+        reverse: bool,
+    ) -> Result<bool> {
+        let (start, end) = interval;
+        if start >= end {
+            return Ok(false);
+        }
+        let (lo, hi) = if reverse {
+            (self.length - end, self.length - start)
+        } else {
+            (start, end)
+        };
+        let mut expected: Option<(Point, Vec2)> = None;
+        let mut straight = true;
+        for (a, b) in self.travel_ranges(lo, hi) {
+            if !straight || a >= b {
+                continue;
+            }
+            self.visit_interval(a, b, |curve, _, _| {
+                if !straight {
+                    return Ok(());
+                }
+                let Curve::Line(p, q) = *curve else {
+                    straight = false;
+                    return Ok(());
+                };
+                let dir = (q - p).normalize();
+                if let Some((origin, first)) = expected {
+                    if dir != first || (q - origin).cross(first) != 0. {
+                        straight = false;
+                    }
+                } else {
+                    expected = Some((p, dir));
+                }
+                Ok(())
+            })?;
+        }
+        Ok(straight && expected.is_some())
+    }
+
     pub(super) fn covers_turn(&self, width: f64) -> bool {
         (width - self.length).abs() <= self.station_roundoff()
     }

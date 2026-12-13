@@ -1181,11 +1181,13 @@ impl LinePlacement<'_> {
                 direction: (tangent.x, tangent.y),
             })
         })?;
+        let straight = rigid
+            && !path.metrics.units.is_empty()
+            && part.straight_span(station.interval, guide.reverse)?;
         path.rigid = rigid;
+        path.straight = straight;
         if rigid {
-            let straight_start = station.start_origin.distance(pivot + reading * bearing) <= 1e-7
-                && (station.start_tangent - reading).hypot() <= 1e-10;
-            if straight_start && !path.metrics.units.is_empty() {
+            if straight {
                 let start = line_origin - origin + reading * bearing;
                 path.metrics.start_origin = (start.x, start.y);
                 path.metrics.start_tangent = (reading.x, reading.y);

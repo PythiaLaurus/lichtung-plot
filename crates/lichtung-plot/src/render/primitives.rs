@@ -18,7 +18,10 @@ use crate::{
 use std::sync::Arc;
 
 mod text;
-pub(crate) use text::{CanonicalImage, CanonicalRule, CanonicalTextLine, RuleGeometry, Unit};
+pub(crate) use text::{
+    outline_design_glyph, validate_design_glyph, CanonicalImage, CanonicalRule, CanonicalTextLine,
+    DesignGlyph, RuleGeometry, Unit,
+};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalTextPayload {
