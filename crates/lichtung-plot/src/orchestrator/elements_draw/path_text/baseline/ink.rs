@@ -206,7 +206,7 @@ fn project_with(
         let mut curved = false;
         let mut terminal = None;
         let mut start = true;
-        run.visit(tf, frame, map, |trace| {
+        run.visit(tf, frame, map, |_, trace| {
             if start {
                 let p = trace.point(0.)?;
                 ink.push_projected(PathCommand::MoveTo(p.x, p.y))?;

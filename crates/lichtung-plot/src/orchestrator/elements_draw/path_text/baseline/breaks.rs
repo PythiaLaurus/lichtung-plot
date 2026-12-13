@@ -298,36 +298,49 @@ impl Run {
 
     /// Topology establishes one branch for the entire run. Both ink and
     /// labels restrict the same commands before applying that branch.
+    fn branch(
+        &self,
+        tf: &Transform2D,
+        frame: &FrameContext<'_>,
+        map: &CurveMap,
+    ) -> Result<Rc<CurveMap>> {
+        self.require_finite(map)?;
+        let first = self.pieces.first().ok_or_else(super::direction_error)?;
+        tf.curve_map(frame, Some(first.branch(map)))
+            .map(Rc::new)
+            .map_err(|e| first.locate(e))
+    }
+
     pub(super) fn visit(
         &self,
         tf: &Transform2D,
         frame: &FrameContext<'_>,
         map: &CurveMap,
-        mut visit: impl FnMut(projected::Trace) -> Result<()>,
+        mut visit: impl FnMut(usize, projected::Trace) -> Result<()>,
     ) -> Result<()> {
-        self.require_finite(map)?;
-        let first = self.pieces.first().ok_or_else(super::direction_error)?;
-        let branch = Rc::new(
-            tf.curve_map(frame, Some(first.branch(map)))
-                .map_err(|e| first.locate(e))?,
-        );
-        for piece in &self.pieces {
+        let branch = self.branch(tf, frame, map)?;
+        for (ordinal, piece) in self.pieces.iter().enumerate() {
             crate::operation::check()?;
             piece
-                .visit(&branch, |source, cell| {
-                    visit(projected::Trace::new(source, &branch, piece.command, cell))
-                })
-                .map_err(|e| {
-                    piece
-                        .locate(e)
-                        .with_prefix(&format!("source contour {}", self.contour))
-                })?;
+                .traces(&branch, |trace| visit(ordinal, trace))
+                .map_err(|e| e.with_prefix(&format!("source contour {}", self.contour)))?;
         }
         Ok(())
     }
 }
 
 impl Piece {
+    fn traces(
+        &self,
+        branch: &Rc<CurveMap>,
+        mut visit: impl FnMut(projected::Trace) -> Result<()>,
+    ) -> Result<()> {
+        self.visit(branch, |source, cell| {
+            visit(projected::Trace::new(source, branch, self.command, cell))
+        })
+        .map_err(|e| self.locate(e))
+    }
+
     fn unbounded(&self) -> bool {
         self.span.start.singular || self.span.end.singular
     }

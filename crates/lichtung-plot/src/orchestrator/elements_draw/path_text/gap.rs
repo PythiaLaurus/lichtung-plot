@@ -56,7 +56,7 @@ struct Travel<'a> {
     source: Source<'a>,
     // Keep the logical part number for diagnostics at paint time.
     baseline: Option<(usize, baseline::Part)>,
-    holes: Vec<(f64, f64)>,
+    holes: Holes,
 }
 
 enum Source<'a> {
@@ -66,7 +66,7 @@ enum Source<'a> {
 }
 
 fn reserve(
-    holes: &mut Vec<(f64, f64)>,
+    holes: &mut Holes,
     source: &baseline::Part,
     offset: Option<&baseline::Offset>,
     metrics: &PathTextMetrics,
@@ -206,29 +206,7 @@ pub(in super::super) fn prepare<'a>(
                 if route.address != address {
                     return Err(Error::Render("mismatched gap carrier address".into()));
                 }
-                let pen = match &route.index {
-                    Some(index) => index.resolve(guide.part)?,
-                    None => guide.part,
-                };
-                let count = route.pens.len();
-                let travel = route.pens.get_mut(pen).ok_or_else(|| {
-                    Error::Render(format!("missing pathtext part; {count} continuous parts").into())
-                })?;
-                let (_, part): &(usize, baseline::Part) = match &mut travel.baseline {
-                    Some(part) => part,
-                    slot @ None => slot.insert((
-                        guide.part,
-                        match &mut travel.source {
-                            Source::Whole(arc) => baseline::Part::affine_contour(
-                                guide.part,
-                                &route.path.commands()[travel.ink.clone()],
-                                *arc,
-                                &route.map,
-                            )?,
-                            Source::Run(run) => run.measure()?,
-                        },
-                    )),
-                };
+                let (holes, part) = route.select(guide.part)?;
                 let d = guide.source_offset();
                 let offset: Option<&baseline::Offset> = if d == 0. {
                     None
@@ -243,7 +221,7 @@ pub(in super::super) fn prepare<'a>(
                 let placed = place_on(&plan, guide, baseline, frame.figure_height)?;
                 if visible {
                     let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
-                    reserve(&mut travel.holes, part, offset, metrics, guide)?;
+                    reserve(holes, part, offset, metrics, guide)?;
                 }
                 panel.labels.insert(el.id.clone(), Some(placed));
                 Ok(())
@@ -268,7 +246,37 @@ pub(in super::super) fn prepare<'a>(
     Ok(panel)
 }
 
+type Holes = Vec<(f64, f64)>;
+
 impl<'a> Route<'a> {
+    fn select(&mut self, ordinal: usize) -> Result<(&mut Holes, &baseline::Part)> {
+        let pen = match &self.index {
+            Some(index) => index.resolve(ordinal)?,
+            None => ordinal,
+        };
+        let count = self.pens.len();
+        let travel = self.pens.get_mut(pen).ok_or_else(|| {
+            Error::Render(format!("missing pathtext part; {count} continuous parts").into())
+        })?;
+        let (_, part): &(usize, baseline::Part) = match &mut travel.baseline {
+            Some(part) => part,
+            slot @ None => slot.insert((
+                ordinal,
+                match &mut travel.source {
+                    Source::Whole(arc) => baseline::Part::affine_contour(
+                        ordinal,
+                        &self.path.commands()[travel.ink.clone()],
+                        *arc,
+                        &self.map,
+                    )?,
+                    Source::Run(run) => run.measure()?,
+                },
+            )),
+        };
+
+        Ok((&mut travel.holes, part))
+    }
+
     fn new(
         source: &'a PlotDescription,
         owner: label_ops::Scope<'_>,
