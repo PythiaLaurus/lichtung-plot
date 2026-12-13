@@ -44,7 +44,7 @@ use crate::layout::{Anchor, FacetCell, PanelPath};
 use crate::numeric::format::NumericFormat;
 use crate::recipe::capture::{portable_key, Capture};
 use crate::recipe::codec::{array_items, field, invalid, table, table_checked, Codec};
-use crate::recipe::declaration::{BindingRequirement, BindingValueType, Group};
+use crate::recipe::declaration::{BindingRequirement, BindingValueType, Group, Inputs};
 use crate::recipe::resolve::Resolver;
 use crate::recipe::schema::{self as grammar, Schema};
 use crate::recipe::style::{prose, ProseStyle};
@@ -433,7 +433,7 @@ pub(crate) fn encode_clip(clip: &DataClip) -> Value {
 fn read_clip(
     item: &Item,
     owner: &str,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
 ) -> Result<paths::Input<DataClip>> {
     if let Some(s) = item.as_str() {
         return match s {
@@ -2497,7 +2497,7 @@ fn optional_str_field<'a>(t: &'a dyn TableLike, key: &str) -> Result<Option<&'a 
 }
 
 fn decode_static_element(item: &Item) -> Result<Element> {
-    let mut unused = Vec::new();
+    let mut unused = Inputs::default();
     unwrap_static_element(read_element(
         item,
         "tile.element",
@@ -2569,7 +2569,7 @@ fn read_element(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
     owner: ElementOwner,
 ) -> Result<PendingElement> {
     let mut paths = paths::ElementPaths::default();
@@ -2585,7 +2585,7 @@ fn read_element_template(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
     owner: ElementOwner,
     pending: &mut paths::ElementPaths,
 ) -> Result<PendingElement> {
@@ -2844,7 +2844,7 @@ fn read_element_template(
                     BindingValueType::Asset,
                     fallback,
                 )?;
-                requirements.push(req.clone());
+                requirements.bindings.push(req.clone());
                 PendingAssetSource::Bound(Box::new(req))
             };
             let width = t.get("width").map(|v| num(v, "width")).transpose()?;
@@ -2936,7 +2936,7 @@ fn read_element_template(
                 path,
                 &domain,
                 fallback,
-                requirements,
+                &mut requirements.bindings,
             )?;
             let marker_fallback = group.binding().map(str::to_owned);
             let x = PendingAxis::read_required(&mut group, "x", "x_type", "x_duration_unit")?;
@@ -2988,7 +2988,7 @@ fn read_element_template(
                         path,
                         &domain,
                         fallback,
-                        requirements,
+                        &mut requirements.bindings,
                     )?
                     .rectangular(path);
                     let values = group.required("values", BindingValueType::NumericVariables)?;
@@ -3009,7 +3009,7 @@ fn read_element_template(
                         path,
                         fallback,
                     )?;
-                    requirements.push(req.clone());
+                    requirements.bindings.push(req.clone());
                     PendingPixelSource::Rgba8 { pixels: req }
                 }
                 "components" => {
@@ -3032,7 +3032,7 @@ fn read_element_template(
                         &format!("{path}.components"),
                         &domain,
                         elem_binding,
-                        requirements,
+                        &mut requirements.bindings,
                     )?
                     .rectangular(path);
                     let mut reqs = Vec::with_capacity(arity);
@@ -3059,7 +3059,7 @@ fn read_element_template(
                 BindingValueType::Frozen,
                 fallback,
             )?;
-            requirements.push(req.clone());
+            requirements.bindings.push(req.clone());
             pending_frozen = Some(req);
             Element::point()
         }
@@ -4716,7 +4716,7 @@ fn decode_added_layer(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
 ) -> Result<PendingAddedLayer> {
     let raw = item
         .as_table_like()
@@ -4760,7 +4760,7 @@ fn decode_added_layer(
                 path,
                 &sci_domain,
                 split_fallback,
-                requirements,
+                &mut requirements.bindings,
             )?;
             let mut group = if sci_rect {
                 group.rectangular(&plot_path)
@@ -4839,7 +4839,7 @@ fn decode_added_layer(
         path,
         &domain,
         fallback,
-        requirements,
+        &mut requirements.bindings,
     )?;
     let layer_fallback = layer_group.binding().map(str::to_owned);
     let t = layer_group.fields;
@@ -4925,7 +4925,7 @@ fn decode_added_layer(
                 &domain,
                 false,
                 layer_fallback.as_deref(),
-                requirements,
+                &mut requirements.bindings,
             )
         })
         .transpose()?;
@@ -4946,7 +4946,7 @@ fn decode_added_layer(
                 &format!("{path}.point_size"),
                 &domain,
                 layer_fallback.as_deref(),
-                requirements,
+                &mut requirements.bindings,
             )?;
             let req = g.required("values", BindingValueType::Numeric)?;
             let sc = g
@@ -4967,7 +4967,7 @@ fn decode_added_layer(
                 &format!("{path}.line_width"),
                 &domain,
                 layer_fallback.as_deref(),
-                requirements,
+                &mut requirements.bindings,
             )?;
             let req = g.required("values", BindingValueType::Numeric)?;
             let sc = g
@@ -5684,7 +5684,7 @@ fn decode_local_record(
     item: &Item,
     style_only: bool,
     owner: &str,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
     pending: &mut paths::Fields,
 ) -> Result<(LocalEditRecord, Vec<ElementEditField>, Option<ProseStyle>)> {
     use ElementEditField as F;
@@ -6126,7 +6126,7 @@ pub(crate) fn decode_element_overrides(
     style_only: bool,
 ) -> Result<Vec<PortableOverrideEntry>> {
     // Style projection discards clip geometry but must not drop a dependent marker.
-    let entries = read_overrides(item, style_only, "plot", &mut Vec::new())?;
+    let entries = read_overrides(item, style_only, "plot", &mut Inputs::default())?;
     for entry in &entries {
         if let Some(shape) = &entry.paths.shape {
             return Err(shape.style_error());
@@ -6139,7 +6139,7 @@ fn read_overrides(
     item: &Item,
     style_only: bool,
     path: &str,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
 ) -> Result<Vec<PortableOverrideEntry>> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -6162,7 +6162,7 @@ fn decode_override(
     it: &Item,
     style_only: bool,
     owner: &str,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
 ) -> Result<PortableOverrideEntry> {
     let entry = table(it, &["selector", "properties"])?;
     let sel_item = entry
@@ -7884,7 +7884,7 @@ pub(crate) fn read_plot_v04(
     rectangular: bool,
     fallback: Option<&str>,
     root_fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
 ) -> Result<ApplyV04> {
     let primary_present = field(fields, "primary_present", Some(true))?;
     let primary_visible: Option<bool> = fields
@@ -7902,7 +7902,7 @@ pub(crate) fn read_plot_v04(
                 domain,
                 rectangular,
                 fallback,
-                requirements,
+                &mut requirements.bindings,
             )
         })
         .transpose()?;
@@ -7927,7 +7927,7 @@ pub(crate) fn read_plot_v04(
                 &format!("{path}.point_size"),
                 domain,
                 fallback,
-                requirements,
+                &mut requirements.bindings,
             )?;
             let mut g = if rectangular { g.rectangular(path) } else { g };
             let req = g.required("values", BindingValueType::Numeric)?;
@@ -7967,7 +7967,7 @@ pub(crate) fn read_plot_v04(
                 &format!("{path}.line_width"),
                 domain,
                 fallback,
-                requirements,
+                &mut requirements.bindings,
             )?;
             let mut g = if rectangular { g.rectangular(path) } else { g };
             let req = g.required("values", BindingValueType::Numeric)?;
@@ -8243,7 +8243,7 @@ mod tests {
             &doc["properties"],
             false,
             "properties",
-            &mut Vec::new(),
+            &mut super::Inputs::default(),
             &mut super::paths::Fields::default(),
         )
         .map(|(rec, _, _)| rec)

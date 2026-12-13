@@ -44,7 +44,27 @@ def cases():
         '[bindings.symbol]\n[bindings.xy]\n[plot]\nkind="scatter"\n'
         'input.xy={x={binding="xy"},y={binding="xy"}}\n'
     )
+    outline = NAMED + '''
+[sources.formula.plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+title="O"
+[plot]
+kind="scatter"
+input.xy={binding="data",x="day",y="rain_mm"}
+point_shape_override={path={text_outline={source="formula",target="title",space="local"}}}
+'''
     return [
+        ("outline-marker", outline, True, True, True),
+        ("outline-mixed", outline.replace("text_outline=", 'binding="data",text_outline='),
+         False, False, False),
+        ("outline-target", outline.replace('target="title"', 'target="tick"'),
+         False, False, False),
+        ("outline-space", outline.replace('space="local"', 'space="data"'),
+         False, False, False),
+        ("outline-asset", outline.replace('source="formula"', 'source="flat"')
+         + '[sources.flat]\nasset="missing.svg"\n', True, False, False),
         ("path-binding", symbol + 'point_shape_override={path={binding="symbol",key="Q"}}\n',
          True, True, False),
         ("mixed-path", symbol + 'point_shape_override={path={binding="symbol",commands=[]}}\n',

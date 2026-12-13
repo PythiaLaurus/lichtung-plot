@@ -1,21 +1,23 @@
 //! Full path leaves own the operation that installs their native geometry.
-//! Inventory validates inline values immediately; only a named leaf waits
+//! Inventory validates inline values immediately; a dependent leaf waits
 //! for the resolver. No path or source identity is synthesized for it.
 
-use toml_edit::Item;
+use toml_edit::{Item, Value};
 
 use crate::{
     coordinates::DataClip,
     elements::{Element, Path2D},
     recipe::{
-        codec::{invalid, table, Codec},
+        codec::{choice, field, invalid, table, Codec},
+        declaration::{Inputs, SourceLink},
         keys::object_reference_schema,
         resolve::Resolver,
         schema::{self as grammar, Schema},
         BindingRequirement, BindingValueType,
     },
     style::PointShape,
-    Result,
+    text::OutlineSpace,
+    Result, TextTarget,
 };
 
 use super::overrides::{decode_path2d, path2d_schema};
@@ -23,13 +25,21 @@ use super::overrides::{decode_path2d, path2d_schema};
 const STATIC_MARKER: &str = "Style requires a fixed point shape; build the Full recipe first";
 
 pub(super) fn check_marker(item: Option<&Item>, field: &str) -> Result<()> {
-    if let Some(binding) = item
-        .and_then(|i| i.get("path"))
-        .and_then(|p| p.get("binding"))
-        .and_then(Item::as_str)
-    {
+    let Some(path) = item.and_then(|i| i.get("path")) else {
+        return Ok(());
+    };
+    if let Some(binding) = path.get("binding").and_then(Item::as_str) {
         return Err(invalid(format!(
             "{field}.path (binding {binding:?}): {STATIC_MARKER}"
+        )));
+    }
+    if let Some(outline) = path.get("text_outline") {
+        let source = outline
+            .get("source")
+            .and_then(Item::as_str)
+            .unwrap_or_default();
+        return Err(invalid(format!(
+            "{field}.path.text_outline.source (source {source:?}): {STATIC_MARKER}"
         )));
     }
     Ok(())
@@ -56,9 +66,26 @@ pub(super) fn check_plot_markers(plot: &Item) -> Result<()> {
     Ok(())
 }
 
+choice!(OutlineSpace { Page => "page", Local => "local" });
+
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("PathInput", |ctx| {
-        grammar::one_of([path2d_schema(ctx), object_reference_schema(ctx)])
+        let outline = grammar::object(
+            [
+                ("source", serde_json::json!({"type":"string","minLength":1})),
+                (
+                    "target",
+                    grammar::choices(&["title", "subtitle", "caption"]),
+                ),
+                ("space", ctx.reference::<OutlineSpace>()),
+            ],
+            &["source", "target"],
+        );
+        grammar::one_of([
+            path2d_schema(ctx),
+            object_reference_schema(ctx),
+            grammar::object([("text_outline", outline)], &["text_outline"]),
+        ])
     })
 }
 
@@ -70,24 +97,73 @@ pub(super) fn shape_schema(ctx: &mut Schema) -> serde_json::Value {
 
 pub(super) enum Input<T> {
     Fixed(T),
-    Bound(Box<Pending<T>>),
+    Deferred(Box<Pending<T>>),
+}
+
+enum PathSource {
+    Binding(BindingRequirement),
+    Outline {
+        source: SourceLink,
+        target: TextTarget,
+        space: OutlineSpace,
+    },
+}
+
+impl PathSource {
+    fn outline(item: &Item, role: &str, inputs: &mut Inputs) -> Result<Self> {
+        let fields =
+            table(item, &["source", "target", "space"]).map_err(|e| e.with_prefix(role))?;
+        let source = inputs.source(fields, role)?;
+        let target = match fields.get("target").and_then(Item::as_str) {
+            Some("title") => TextTarget::title(),
+            Some("subtitle") => TextTarget::subtitle(),
+            Some("caption") => TextTarget::caption(),
+            _ => {
+                return Err(invalid(format!(
+                    "{role}.target: expected title, subtitle or caption"
+                )))
+            }
+        };
+        let space =
+            field(fields, "space", Some(OutlineSpace::Page)).map_err(|e| e.with_prefix(role))?;
+        Ok(Self::Outline {
+            source,
+            target,
+            space,
+        })
+    }
+
+    fn context(&self, error: crate::Error) -> crate::Error {
+        match self {
+            Self::Binding(requirement) => requirement.context(error),
+            Self::Outline { source, .. } => source.context(error),
+        }
+    }
 }
 
 pub(super) struct Pending<T> {
-    requirement: BindingRequirement,
+    source: PathSource,
     install: Box<dyn FnOnce(Path2D) -> Result<T>>,
 }
 
 impl<T> Pending<T> {
     pub(super) fn style_error(&self) -> crate::Error {
-        self.requirement.context(invalid(STATIC_MARKER))
+        self.source.context(invalid(STATIC_MARKER))
     }
 
     pub(super) fn build(self, resolver: &mut Resolver<'_>) -> Result<T> {
-        resolver
-            .path2d(&self.requirement.reference)
-            .and_then(self.install)
-            .map_err(|e| self.requirement.context(e))
+        let path = match &self.source {
+            PathSource::Binding(requirement) => resolver.path2d(&requirement.reference),
+            PathSource::Outline {
+                source,
+                target,
+                space,
+            } => resolver
+                .output(source)?
+                .text_outline_with(target.clone(), *space),
+        };
+        path.and_then(self.install)
+            .map_err(|e| self.source.context(e))
     }
 }
 
@@ -95,21 +171,26 @@ impl<T> Input<T> {
     pub(super) fn read(
         item: &Item,
         role: String,
-        requirements: &mut Vec<BindingRequirement>,
+        requirements: &mut Inputs,
         install: impl FnOnce(Path2D) -> Result<T> + 'static,
     ) -> Result<Self> {
-        if item.get("binding").is_none() {
+        let source = if let Some(outline) = item.get("text_outline") {
+            table(item, &["text_outline"]).map_err(|e| e.with_prefix(&role))?;
+            PathSource::outline(outline, &format!("{role}.text_outline"), requirements)?
+        } else if item.get("binding").is_some() {
+            table(item, &["binding", "key", "index"]).map_err(|e| e.with_prefix(&role))?;
+            let requirement =
+                BindingRequirement::content_role(item, role, BindingValueType::Path2D, None)?;
+            requirements.bindings.push(requirement.clone());
+            PathSource::Binding(requirement)
+        } else {
             return decode_path2d(item)
                 .and_then(install)
                 .map(Self::Fixed)
                 .map_err(|e| e.with_prefix(&role));
-        }
-        table(item, &["binding", "key", "index"]).map_err(|e| e.with_prefix(&role))?;
-        let requirement =
-            BindingRequirement::content_role(item, role, BindingValueType::Path2D, None)?;
-        requirements.push(requirement.clone());
-        Ok(Self::Bound(Box::new(Pending {
-            requirement,
+        };
+        Ok(Self::Deferred(Box::new(Pending {
+            source,
             install: Box::new(install),
         })))
     }
@@ -117,14 +198,14 @@ impl<T> Input<T> {
     pub(super) fn build(self, resolver: &mut Resolver<'_>) -> Result<T> {
         match self {
             Self::Fixed(value) => Ok(value),
-            Self::Bound(pending) => pending.build(resolver),
+            Self::Deferred(pending) => pending.build(resolver),
         }
     }
 
     pub(super) fn stage(self, slot: &mut Option<Box<Pending<T>>>) -> Option<T> {
         match self {
             Self::Fixed(value) => Some(value),
-            Self::Bound(pending) => {
+            Self::Deferred(pending) => {
                 *slot = Some(pending);
                 None
             }
@@ -135,7 +216,7 @@ impl<T> Input<T> {
 pub(super) fn shape(
     item: &Item,
     owner: &str,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
 ) -> Result<Input<PointShape>> {
     if let Some(path) = item.get("path") {
         table(item, &["path"]).map_err(|e| e.with_prefix(owner))?;

@@ -157,7 +157,8 @@ impl Recipe {
         self.check_with_operation(bindings, &OperationOptions::default())
     }
 
-    /// Validate actual adopted inputs and font-independent scientific preparation.
+    /// Validate adopted inputs and scientific preparation, freezing any scenes
+    /// required by drawn selectors and text outlines.
     pub fn check_with_operation<M>(
         &self,
         bindings: impl BindingArguments<M>,
@@ -513,14 +514,9 @@ impl FigureBlueprint {
             .get("plot")
             .filter(|item| !super::style::is_style(item))
         {
-            return crate::builder::recipe::Blueprint::read(
-                plot,
-                "plot",
-                fallback,
-                &mut requirements.bindings,
-            )
-            .map(Self::Plot)
-            .map(Some);
+            return crate::builder::recipe::Blueprint::read(plot, "plot", fallback, requirements)
+                .map(Self::Plot)
+                .map(Some);
         }
         if let Some(canvas) = fields
             .get("canvas")

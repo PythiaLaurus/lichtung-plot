@@ -147,10 +147,18 @@ impl SourceGraphBlueprint {
     }
 
     fn target(&self, link: &SourceLink) -> Result<usize> {
-        self.names
+        let index = self
+            .names
             .get(&link.name)
             .copied()
-            .ok_or_else(|| link.missing())
+            .ok_or_else(|| link.missing())?;
+        if let Producer::Source(SourceNodeBlueprint::Content(content)) = &self.nodes[index].producer
+        {
+            if content.is_flat_asset() {
+                return Err(link.context(invalid("a flat image cannot supply a frozen scene")));
+            }
+        }
+        Ok(index)
     }
 
     // Keep the actual incoming field at each hop, including hops through
@@ -291,11 +299,12 @@ impl SourceGraphBlueprint {
             let node = nodes[i].take().expect("one build per node");
             let context = |error: crate::Error| match &consumers[i] {
                 Some(link) => link.context(error),
+                None if node.name.is_empty() => error,
                 None => error.with_prefix(&node.name),
             };
             let source = match node.producer {
                 Producer::Root(figure) => {
-                    let figure = figure.build(resolver)?;
+                    let figure = figure.build(resolver).map_err(context)?;
                     if Some(i) != self.base || request == Request::Native {
                         built.figure = Some(figure);
                         continue;
@@ -324,5 +333,106 @@ impl SourceGraphBlueprint {
             }
         }
         Ok(built)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn text_outlines_and_drawn_share_the_current_native_output() -> crate::Result<()> {
+        use crate::{
+            coordinates::DataClip,
+            elements::ElementQuery,
+            recipe::{Recipe, RecipeDocument, RecipeFigure},
+            scene::SCENE_CONSTRUCTION_CALLS,
+            text::OutlineSpace,
+            NumericValues, Plot, Text, TextTarget,
+        };
+        let directory = tempfile::tempdir()?;
+        let file = directory.path().join("outline.toml");
+        std::fs::write(
+            &file,
+            r#"recipe_version="0.5.0"
+[bindings.model]
+[sources.formula]
+native={binding="model"}
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+name="ink"
+elements=[{kind="path",transform="figure_px",path={text_outline={source="formula",target="title",space="local"}},clip={kind="path",path={text_outline={source="formula",target="caption"}}}}]
+[base]
+native=true
+[[composition.steps]]
+placements=[{drawn={source="formula",selector={slot="primary",role="point"}},at=[0,0]}]
+[[composition.steps]]
+[[composition.steps.placements]]
+at=[20,20]
+[composition.steps.placements.plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[composition.steps.placements.plot.added_layers]]
+slot=0
+elements=[{kind="path",transform="figure_px",path={text_outline={source="formula",target="title"}}}]
+"#,
+        )?;
+        SCENE_CONSTRUCTION_CALLS.set(0);
+        let mut recipe = Recipe::read(&file)?;
+        recipe.rename_binding("model", "formula")?;
+        recipe.write(&file)?;
+        let recipe = Recipe::read(&file)?;
+        assert_eq!(recipe.bindings().len(), 1);
+        assert_eq!(recipe.bindings()[0].requirements().len(), 1);
+        assert_eq!(SCENE_CONSTRUCTION_CALLS.get(), 0);
+        let source = Plot::scatter(
+            NumericValues::new("x", [1., 2.]),
+            NumericValues::new("y", [3., 4.]),
+        )
+        .title(Text::math("a"))
+        .caption("O");
+        let page = source.render()?;
+        let inputs = [("formula", &source)];
+        SCENE_CONSTRUCTION_CALLS.set(0);
+        recipe.check_with(inputs)?;
+        assert_eq!(SCENE_CONSTRUCTION_CALLS.replace(0), 1);
+        let RecipeDocument::Composition(plan) = recipe.build_document_with(inputs)?;
+        assert_eq!(SCENE_CONSTRUCTION_CALLS.get(), 1);
+        plan.compose()?;
+
+        let RecipeFigure::Drawing(first) = recipe.build_with(inputs)? else {
+            panic!()
+        };
+        let changed = source.title(Text::math(r"\frac{a}{b}"));
+        let RecipeFigure::Drawing(second) = recipe.build_with([("formula", &changed)])? else {
+            panic!()
+        };
+        let fixed = first.get_recipe()?;
+        assert!(fixed.bindings().is_empty());
+        let RecipeFigure::Drawing(restored) = fixed.build()? else {
+            panic!()
+        };
+        let next = changed.render()?;
+        let title = |output: &crate::Output| {
+            output.text_outline_with(TextTarget::title(), OutlineSpace::Local)
+        };
+        assert_ne!(title(&page)?, title(&next)?);
+        for (drawing, output) in [(first, &page), (restored, &page), (second, &next)] {
+            let leaf = drawing.element_ref(ElementQuery::children(&drawing.element_ref("ink")?))?;
+            let snapshot = drawing.read_element(&leaf)?;
+            let element = snapshot.get_element().unwrap();
+            assert_eq!(element.get_path(), Some(&title(output)?));
+            assert_eq!(
+                element.get_clip(),
+                Some(&DataClip::path(
+                    output.text_outline(TextTarget::caption())?
+                )?)
+            );
+        }
+        Ok(())
     }
 }

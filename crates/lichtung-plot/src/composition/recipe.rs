@@ -305,6 +305,11 @@ pub(crate) enum SupplyContent {
 }
 
 impl SupplyContent {
+    pub(crate) fn is_flat_asset(&self) -> bool {
+        matches!(self, Self::Asset(_))
+            || matches!(self, Self::Bound(binding) if binding.value_type() == BindingValueType::Asset)
+    }
+
     pub(crate) fn permits_native_layout(&self) -> bool {
         match self {
             Self::Plot(_) | Self::Canvas(_) | Self::Text(..) => true,
@@ -512,7 +517,7 @@ pub(crate) fn read_content(
     let field = format!("{path}.{key}");
     match key {
         "plot" => {
-            let plot = Blueprint::read(item, &field, fallback, &mut requirements.bindings)?;
+            let plot = Blueprint::read(item, &field, fallback, requirements)?;
             Ok(SupplyContent::Plot(Box::new(plot)))
         }
         "canvas" if allow_canvas => {

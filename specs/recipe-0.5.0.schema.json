@@ -11640,6 +11640,12 @@
         }
       ]
     },
+    "OutlineSpace": {
+      "enum": [
+        "page",
+        "local"
+      ]
+    },
     "Padding": {
       "anyOf": [
         {
@@ -12714,6 +12720,39 @@
           },
           "required": [
             "binding"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "text_outline": {
+              "additionalProperties": false,
+              "properties": {
+                "source": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "space": {
+                  "$ref": "#/$defs/OutlineSpace"
+                },
+                "target": {
+                  "enum": [
+                    "title",
+                    "subtitle",
+                    "caption"
+                  ]
+                }
+              },
+              "required": [
+                "source",
+                "target"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "text_outline"
           ],
           "type": "object"
         }

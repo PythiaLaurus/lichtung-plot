@@ -7,8 +7,8 @@ use crate::{
     elements::{Element, ElementRole, PathTextCarrier, PathTextGuide},
     recipe::{
         codec::{choice, field, invalid, table, Codec},
+        declaration::Inputs,
         schema::{self as grammar, Schema},
-        BindingRequirement,
     },
     text::{PathAlign, PathStation},
     Result, Text,
@@ -157,7 +157,7 @@ pub(super) fn read(
     element: &dyn TableLike,
     text: Text,
     owner: &str,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
 ) -> Result<paths::Input<Element>> {
     if text
         .get_layout()

@@ -406,3 +406,75 @@ elements=[{kind="rect",x=20,y=30,width=50,height=40,transform="figure_px",fill="
     );
     Ok(())
 }
+
+#[test]
+fn nested_outline_links_are_checked_before_opening_inputs() -> lichtung_plot::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("nested.toml");
+    let declaration = r#"recipe_version="0.5.0"
+[bindings.xy]
+path="missing.csv"
+[canvas]
+rows=1
+columns=1
+[[canvas.panels]]
+row=0
+column=0
+[canvas.panels.plot]
+kind="scatter"
+input.xy={binding="xy",x="x",y="y"}
+point_shape_override={path={text_outline={source="symbol",target="subtitle"}}}
+[base]
+native=true
+[sources.symbol.plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+subtitle="S"
+[[sources.symbol.plot.added_layers]]
+slot=0
+elements=[{kind="path",transform="figure_px",path={text_outline={source="guide",target="title"}}}]
+[sources.guide.plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+title="G"
+"#;
+    std::fs::write(&file, declaration)?;
+    let mut recipe = Recipe::read(&file)?;
+    recipe.rename_binding("xy", "values")?;
+    recipe.write(&file)?;
+    let recipe = Recipe::read(&file)?;
+    let error = recipe.style().unwrap_err().to_string();
+    assert!(
+        error.contains("point_shape_override.path") && error.contains("symbol"),
+        "{error}"
+    );
+    let data = Bindings::new()
+        .bind("x", NumericValues::new("x", [1., 2.]))?
+        .bind("y", NumericValues::new("y", [1., 2.]))?;
+    let RecipeFigure::Canvas(canvas) = recipe.build_with([("values", &data)])? else {
+        panic!()
+    };
+    canvas.render()?;
+
+    let path = "sources.symbol.plot.added_layers[0].elements[0].path.text_outline.source";
+    let (prefix, _) = declaration.split_once("[sources.guide.plot]").unwrap();
+    std::fs::write(&file, prefix)?;
+    let error = Recipe::read(&file).unwrap_err().to_string();
+    assert!(error.contains("guide") && error.contains(path), "{error}");
+    std::fs::write(
+        &file,
+        format!("{prefix}[sources.guide.drawn]\nsource='base'\nselector.name='ink'\n"),
+    )?;
+    let error = Recipe::read(&file).unwrap_err().to_string();
+    for site in [
+        "cycle",
+        path,
+        "sources.guide.drawn.source",
+        "canvas.panels[0].plot.point_shape_override.path.text_outline.source",
+    ] {
+        assert!(error.contains(site), "{error}");
+    }
+    Ok(())
+}
