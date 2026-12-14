@@ -2031,7 +2031,7 @@ impl PreparedTemporalAxis {
         policy: Option<&TimeTicks>,
         fits: impl FnMut(&GeneratedTemporalTicks) -> Result<bool>,
     ) -> Result<GeneratedTemporalTicks> {
-        self.generate_ticks_inner(
+        self.generate_ticks_with_values(
             axis_ref,
             binding,
             span_pixels,
@@ -2046,34 +2046,9 @@ impl PreparedTemporalAxis {
     /// Generate ticks and retain their exact temporal values in source order when requested.
     #[expect(
         clippy::too_many_arguments,
-        reason = "shared temporal locator with optional exact value capture for picking"
-    )]
-    pub(crate) fn generate_ticks_with_values(
-        &self,
-        axis_ref: AxisRef,
-        binding: crate::numeric::source::NumericBinding<'_>,
-        span_pixels: f64,
-        assigned_extent: (f64, f64),
-        policy: Option<&TimeTicks>,
-        capture_values: bool,
-        fits: impl FnMut(&GeneratedTemporalTicks) -> Result<bool>,
-    ) -> Result<(GeneratedTemporalTicks, Vec<AxisValue>)> {
-        self.generate_ticks_inner(
-            axis_ref,
-            binding,
-            span_pixels,
-            assigned_extent,
-            policy,
-            capture_values,
-            fits,
-        )
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
         reason = "carries actual temporal locator policy, fit predicate, and optional value retention"
     )]
-    fn generate_ticks_inner(
+    pub(crate) fn generate_ticks_with_values(
         &self,
         axis_ref: AxisRef,
         binding: crate::numeric::source::NumericBinding<'_>,
