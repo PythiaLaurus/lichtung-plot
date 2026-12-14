@@ -166,22 +166,8 @@ impl FillStyle {
     }
 }
 
-/// One color in a linear gradient at a normalized offset.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GradientStop {
-    /// Position along the gradient vector, in the inclusive range `[0, 1]`.
-    pub offset: f64,
-    /// Color at this position (R, G, B).
-    pub color: (u8, u8, u8),
-}
-
-impl GradientStop {
-    /// Construct a gradient stop.
-    #[must_use]
-    pub const fn new(offset: f64, color: (u8, u8, u8)) -> Self {
-        Self { offset, color }
-    }
-}
+// Native gradients and vector paints retain the same validated RGBA stops.
+pub(crate) use crate::style::ColorStop as GradientStop;
 
 /// Text anchor alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -108,9 +108,17 @@ Rust `LegendGroup::colorbar(scale)?` takes a `ContinuousColorScale` with its
 own exact domain. For an automatic scale, supply limits first using
 `scale.domain(Some(ColorDomain::exact(low, high)?))?`. There is no data source
 to train. Binned domains must span the declared boundaries. Resolve an omitted
-gradient against the Canvas theme. The native gradient has RGB stops; a
-non-opaque alpha ramp is rejected. Explicit under/over colors use the native
+gradient against the Canvas theme. Explicit under/over colors use the native
 end caps. There is no missing-observation row.
+
+Authored and scientific bars retain the scale's RGBA paint. Evaluate
+`alpha_range` at the original normalized sample, including when only part
+of the gradient is displayed. A constant repeats its mapped color. One bin
+samples 0.5; with `n > 1` bins the zero-based bin `i` samples `i / (n - 1)`.
+Boundary positions determine block widths independently of those samples.
+Freeze either the gradient stops or the exact discrete blocks before layout.
+SVG and PNG composite that paint over the actual surface. The bar contributes
+its local opacity to picking occlusion without creating an observation hit.
 
 The authored section uses ContinuousColor, with no producer field, fallback
 title or shared contribution. Its vertical direction increases upwards;

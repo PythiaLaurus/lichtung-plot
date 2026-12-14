@@ -36,7 +36,6 @@ pub use mark::{
     NeutralPaintRoles, PointRadii, PointRoles, ReferenceStrokeRoles, SizedPointTheme, StrokeRoles,
     SummaryStrokeRoles, SupplementalPointTheme,
 };
-pub(crate) use scale::BinnedGuideBlock;
 pub use typography::{
     AnnotationTextRoles, AxisTextRoles, CompositionTextRoles, ContrastTextRoles, GuideTextRoles,
     RootTextRoles, TypographyTheme,
@@ -46,7 +45,9 @@ pub use color_spaces::{
     ColorSpace, CubehelixOptions, DivergingHueOptions, GamutPolicy, HueDirection, PaletteHueOptions,
 };
 pub use normalization::{ColorExtremes, CustomNormalization, Normalization};
-pub(crate) use scale::{AccentColors, CategoryColors, ContinuousColors, PaletteCache};
+pub(crate) use scale::{
+    AccentColors, CategoryColors, ColorbarPaint, ContinuousColors, PaletteCache,
+};
 pub use scale_values::ColorScales;
 pub(crate) use scale_values::{
     AccentPalette, CategoricalColorScale, ColorDomain, ColorStop, ContinuousColorScale,

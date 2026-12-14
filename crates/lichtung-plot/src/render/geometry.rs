@@ -20,7 +20,7 @@ use crate::render::backend::{
 };
 #[cfg(test)]
 use crate::render::coordinates::CanonicalBracket;
-use crate::render::coordinates::CanonicalPoint;
+use crate::render::coordinates::{gradient_has_ink, CanonicalPoint};
 use crate::style::PointShape;
 #[cfg(test)]
 use crate::theme::Color;
@@ -406,6 +406,9 @@ impl GeometrySnapshot {
         clip: Option<PixelRect>,
     ) -> Result<(), Error> {
         let gradient = backend::validate_linear_gradient(bounds, start, end, stops)?;
+        if !gradient_has_ink(&gradient.stops) {
+            return Ok(());
+        }
         let bounds = gradient.bounds;
         self.record(
             Some(GeometryBox {
@@ -1519,6 +1522,9 @@ impl Backend for GeometryBackend {
     ) -> Result<(), Error> {
         self.ensure_open("draw_linear_gradient")?;
         let gradient = backend::validate_linear_gradient(bounds, start, end, stops)?;
+        if !gradient_has_ink(&gradient.stops) {
+            return Ok(());
+        }
         let bounds = gradient.bounds;
         self.record(Some(GeometryBox {
             left: bounds.left.value(),

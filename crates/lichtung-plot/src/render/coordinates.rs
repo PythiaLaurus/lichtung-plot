@@ -693,7 +693,11 @@ fn canonical_rect(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CanonicalGradientStop {
     pub(crate) offset: CanonicalCoordinate,
-    pub(crate) color: (u8, u8, u8),
+    pub(crate) color: crate::Color,
+}
+
+pub(crate) fn gradient_has_ink(stops: &[CanonicalGradientStop]) -> bool {
+    stops.iter().any(|stop| stop.color.get_alpha() > 0.0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -768,36 +772,25 @@ pub(crate) fn visit_canonical_gradient(
             .into(),
         ));
     }
-    for (index, stop) in stops.iter().enumerate() {
-        if !stop.offset.is_finite() || !(0.0..=1.0).contains(&stop.offset) {
-            return Err(Error::Render(
-                format!(
-                    "linear gradient stop {index} offset must be finite and in [0, 1]; got {}",
-                    stop.offset
-                )
-                .into(),
-            ));
-        }
-    }
-    if stops[0].offset.to_bits() != 0.0_f64.to_bits()
-        || stops[stops.len() - 1].offset.to_bits() != 1.0_f64.to_bits()
+    if stops[0].offset().to_bits() != 0.0_f64.to_bits()
+        || stops[stops.len() - 1].offset().to_bits() != 1.0_f64.to_bits()
     {
         return Err(Error::Render(
             format!(
                 "linear gradient stops must begin at 0 and end at 1; got {}..{}",
-                stops[0].offset,
-                stops[stops.len() - 1].offset
+                stops[0].offset(),
+                stops[stops.len() - 1].offset()
             )
             .into(),
         ));
     }
     for (index, pair) in stops.windows(2).enumerate() {
-        if pair[0].offset >= pair[1].offset {
+        if pair[0].offset() >= pair[1].offset() {
             return Err(Error::Render(format!(
                 "linear gradient stop offsets must be strictly increasing; stops {index} and {} are {} and {}",
                 index + 1,
-                pair[0].offset,
-                pair[1].offset
+                pair[0].offset(),
+                pair[1].offset()
             ).into()));
         }
     }
@@ -806,11 +799,11 @@ pub(crate) fn visit_canonical_gradient(
     for (index, stop) in stops.iter().enumerate() {
         let converted = CanonicalGradientStop {
             offset: CanonicalCoordinate::from_f64(
-                stop.offset,
+                stop.offset(),
                 CoordinatePrecision::Millionths,
                 format_args!("linear gradient stop {index} offset"),
             )?,
-            color: stop.color,
+            color: stop.color(),
         };
         if previous.is_some_and(|offset| offset >= converted.offset.units()) {
             return Err(Error::Render(

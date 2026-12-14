@@ -643,3 +643,45 @@ fn control_point_colorbars_project_only_the_reached_gradient_interval() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn colorbar_alpha_follows_scale_samples_not_display_offsets() -> Result<()> {
+    use lichtung_plot::scales::{ColorDomain, ContinuousColorScale as Scale, Normalization};
+    let render = |scale: Scale| -> Result<String> {
+        let bar = LegendGroup::colorbar(scale.alpha_range(Some((0.125, 0.875)))?)?;
+        svg(&Canvas::grid(1, 1)?.panel(0, 0, bar)?.render()?)
+    };
+    let sequential = |hi| Scale::sequential(None, Some(ColorDomain::exact(0., hi)?));
+    let cropped =
+        sequential(4.)?.normalization(Normalization::control_points([(0., 0.25), (4., 0.75)])?)?;
+    for (scale, first, last) in [
+        (cropped, "0.3125", "0.6875"),
+        (sequential(0.)?, "0.5", "0.5"),
+    ] {
+        let display = render(scale)?;
+        let doc = roxmltree::Document::parse(&display).unwrap();
+        let stops: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("stop"))
+            .collect();
+        assert_eq!(stops[0].attribute("stop-opacity"), Some(first));
+        assert_eq!(stops.last().unwrap().attribute("stop-opacity"), Some(last));
+    }
+    for (scale, expected) in [
+        (Scale::binned([0., 1.], true, None)?, vec!["0.5"]),
+        (
+            Scale::binned([0., 1., 3., 10.], false, None)?,
+            vec!["0.125", "0.5", "0.875"],
+        ),
+    ] {
+        let display = render(scale)?;
+        let doc = roxmltree::Document::parse(&display).unwrap();
+        let paints: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("polygon"))
+            .filter_map(|n| n.attribute("fill-opacity"))
+            .collect();
+        assert_eq!(paints, expected);
+    }
+    Ok(())
+}

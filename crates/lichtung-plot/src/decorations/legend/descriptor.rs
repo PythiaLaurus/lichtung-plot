@@ -3,8 +3,7 @@
 
 use crate::data::category::RawField;
 use crate::numeric::{format::NumericFormat, set::FormattedSet};
-use crate::render::backend::GradientStop;
-use crate::theme::{Color, ColorStop, ContinuousColorScale};
+use crate::theme::{Color, ColorStop, ColorbarPaint, ContinuousColorScale};
 use crate::Error;
 use std::sync::Arc;
 
@@ -73,8 +72,8 @@ pub(crate) struct ContinuousTicks {
 pub(crate) struct ContinuousDescriptor {
     /// Only scientific contributors have a raw field and producer-owned title.
     pub mapping: Option<(RawField, Arc<crate::Text>)>,
-    /// Complete final-domain gradient, retained before guide measurement.
-    pub stops: Vec<GradientStop>,
+    /// Complete final-domain paint, retained before guide measurement.
+    pub paint: ColorbarPaint,
     pub selection: ContinuousColorScale,
     pub center: Option<f64>,
     pub missing: Option<MissingKey>,
@@ -107,8 +106,8 @@ impl ContinuousDescriptor {
             .prepared_domain(&[], "standalone colorbar")?
             .as_pair();
         let center = selection.get_center();
-        let stops =
-            crate::theme::ContinuousColors::selected(domain, &selection)?.guide_stops(&[])?;
+        let paint =
+            crate::theme::ContinuousColors::selected(domain, &selection)?.guide_paint(&[])?;
         let owner = crate::numeric::context::OwnerInfo {
             kind: None,
             layer_slot: crate::elements::LayerSlot::Primary,
@@ -139,7 +138,7 @@ impl ContinuousDescriptor {
         )?;
         Ok(Self {
             mapping: None,
-            stops,
+            paint,
             selection,
             center,
             missing: None,
@@ -307,7 +306,7 @@ pub(crate) fn merge_continuous<'v>(
                 )),
                 center: contributor.selection.get_center(),
                 selection: contributor.selection,
-                stops: Vec::new(),
+                paint: ColorbarPaint::Gradient(Arc::default()),
                 missing: contributor.missing,
                 domain: contributor.domain,
                 exact: contributor.exact,
@@ -347,9 +346,9 @@ fn finish_shared(
             .then(|| crate::theme::ColorDomain::exact(existing.domain.0, existing.domain.1))
             .transpose()?,
     )?;
-    existing.stops =
+    existing.paint =
         crate::theme::ContinuousColors::selected(existing.domain, &existing.selection)?
-            .guide_stops(samples)?;
+            .guide_paint(samples)?;
     owner.shared = true;
     owner.canvas = None;
     owner.facet = None;

@@ -2652,13 +2652,6 @@ impl Backend for PrimaryOverrideBackend<'_> {
             let Ok(rect) = Path2D::rect(bounds.x0, top, w, h) else {
                 return;
             };
-            let canonical_stops: Vec<crate::style::ColorStop> = stops
-                .iter()
-                .filter_map(|s| {
-                    let (r, g, b) = s.color;
-                    crate::style::ColorStop::new(s.offset, Color::rgb(r, g, b)).ok()
-                })
-                .collect();
             this.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
                 svg_d: rect.to_svg_d(),
                 fill: Some(CanonicalSvgPaint::Linear {
@@ -2668,7 +2661,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     y2: this.y_css(end.y),
                     user_space: true,
                     spread: crate::style::SpreadMode::Pad,
-                    stops: canonical_stops,
+                    stops: stops.to_vec(),
                     transform: None,
                 }),
                 fill_rule: FillRule::NonZero,

@@ -13,7 +13,7 @@ use crate::Error;
 use crate::builder::PlotDescription;
 use crate::layout::{DisplayTick, Layout, PhysicalTextAlignment, PixelRect, TextBlock};
 use crate::render::backend::{
-    with_clip, Backend, FillStyle, GradientStop, LineStyle, PlacedText, Point2D, TextAnchor,
+    with_clip, Backend, FillStyle, LineStyle, PlacedText, Point2D, TextAnchor,
 };
 use crate::spec::{CategoryOrder, HeatmapLayout, PlotMeasureContext, PlotRenderResult};
 use crate::theme::{ContinuousColorScale, OpaqueColor};
@@ -36,7 +36,7 @@ pub(crate) struct HeatmapData {
     null_row_annotations: Vec<Option<crate::Text>>,
     has_missing: bool,
     color: PreparedHeatmapColor,
-    colorbar_stops: Vec<GradientStop>,
+    colorbar: crate::theme::ColorbarPaint,
     layout: HeatmapLayout,
     value_labels: Vec<Option<String>>,
     value_owners: Vec<Option<String>>,
@@ -143,51 +143,34 @@ impl HeatmapData {
     }
 
     pub(crate) fn guide_samples(&self) -> Result<Vec<f64>, Error> {
-        let mut samples = Vec::new();
-        crate::data::source::reserve_source(&mut samples, self.cells.len())?;
-        for &value in &self.cells {
-            if let Some(value) = value {
-                samples.push(value);
-            }
-        }
-        Ok(samples)
+        Self::present_samples(&self.cells)
+    }
+
+    fn present_samples(cells: &[Option<f64>]) -> Result<Vec<f64>, Error> {
+        crate::data::source::collect_source(cells.iter().flatten().copied().map(Ok))
     }
 
     pub(crate) fn install_shared_domain(
         &mut self,
         descriptor: &crate::decorations::legend::descriptor::ContinuousDescriptor,
     ) -> Result<(), Error> {
-        self.replace_domain(
+        let color = PreparedHeatmapColor::resolve(
             ResolvedColorDomain {
                 minimum: descriptor.domain.0,
                 maximum: descriptor.domain.1,
                 center: descriptor.center,
             },
             descriptor.selection.clone(),
-            descriptor.ticks.clone(),
         )?;
-        self.colorbar_stops =
-            crate::data::source::collect_source(descriptor.stops.iter().copied().map(Ok))?;
-        Ok(())
-    }
-
-    fn replace_domain(
-        &mut self,
-        domain: ResolvedColorDomain,
-        selection: ContinuousColorScale,
-        ticks: std::sync::Arc<crate::decorations::legend::descriptor::ContinuousTicks>,
-    ) -> Result<(), Error> {
-        let color = PreparedHeatmapColor::resolve(domain, selection)?;
         let fills = crate::data::source::collect_source(
             self.cells
                 .iter()
                 .map(|value| value.map(|v| color.scale.color_rgba(Some(v))).transpose()),
         )?;
-        let colorbar_stops = color.guide_stops(&self.guide_samples()?)?;
         self.color = color;
         self.fills = fills;
-        self.colorbar_stops = colorbar_stops;
-        self.colorbar_values = Some(ticks);
+        self.colorbar = descriptor.paint.clone();
+        self.colorbar_values = Some(descriptor.ticks.clone());
         Ok(())
     }
 
@@ -206,9 +189,7 @@ impl HeatmapData {
                     field,
                     crate::data::source::source_arc(self.color_label.try_copy()?)?,
                 )),
-                stops: crate::data::source::collect_source(
-                    self.colorbar_stops.iter().copied().map(Ok),
-                )?,
+                paint: self.colorbar.clone(),
                 center: semantics.selection.get_center(),
                 selection: semantics.selection,
                 missing: semantics.missing,
@@ -551,10 +532,6 @@ impl PreparedHeatmapColor {
             maximum,
             center: self.selection.get_center(),
         }
-    }
-
-    fn guide_stops(&self, observed: &[f64]) -> Result<Vec<GradientStop>, Error> {
-        self.scale.guide_stops(observed)
     }
 }
 
@@ -1836,7 +1813,10 @@ pub(crate) fn prepare(
         } else {
             None
         };
-    let mut prepared = HeatmapData {
+    let colorbar = color
+        .scale
+        .guide_paint(&HeatmapData::present_samples(&cells)?)?;
+    let prepared = HeatmapData {
         x_len: x_levels.len(),
         y_len: y_levels.len(),
         color_label: chart.prepare_color_label(None)?,
@@ -1854,9 +1834,8 @@ pub(crate) fn prepare(
         null_row_annotations,
         has_missing,
         color,
-        colorbar_stops: Vec::new(),
+        colorbar,
     };
-    prepared.colorbar_stops = prepared.color.guide_stops(&prepared.guide_samples()?)?;
     Ok((prepared, [x_levels, y_levels]))
 }
 

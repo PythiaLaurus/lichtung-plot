@@ -2577,9 +2577,9 @@ impl Backend for PickSceneBuilder {
         let stops: Vec<(f64, f64)> = gradient
             .stops
             .iter()
-            .map(|s| (s.offset.value().clamp(0.0, 1.0), 1.0))
+            .map(|s| (s.offset.value(), s.color.get_alpha()))
             .collect();
-        if stops.is_empty() {
+        if stops.iter().all(|&(_, alpha)| alpha <= ALPHA_EPS) {
             return Ok(());
         }
         let owner = self.current_owner();
@@ -2944,6 +2944,39 @@ mod tests {
         let off = (y * buf.width() as usize + x) * 4;
         let b = buf.as_bytes();
         (b[off], b[off + 1], b[off + 2], b[off + 3])
+    }
+
+    #[test]
+    fn unowned_native_gradient_only_occludes_where_opaque() -> crate::Result<()> {
+        use super::{Backend, PickSceneBuilder, PixelRect, Point2D};
+        let mut scene = PickSceneBuilder::new(None);
+        scene.begin(100., 20.)?;
+        let bounds = PixelRect::new(0., 100., 0., 20.);
+        let start = Point2D::new(0., 10.);
+        let end = Point2D::new(100., 10.);
+        let paint = Color::rgb(23, 65, 109);
+        scene.begin_pick_owner(7);
+        scene.draw_linear_gradient(
+            bounds,
+            start,
+            end,
+            &[ColorStop::new(0., paint)?, ColorStop::new(1., paint)?],
+        )?;
+        scene.end_pick_owner();
+        scene.draw_linear_gradient(
+            bounds,
+            start,
+            end,
+            &[
+                ColorStop::new(0., paint.alpha(0.)?)?,
+                ColorStop::new(0.75, paint)?,
+                ColorStop::new(1., paint)?,
+            ],
+        )?;
+        let picked = scene.finish();
+        assert_eq!(picked.hit_owners((40., 10.), 0.), [7]);
+        assert!(picked.hit_owners((90., 10.), 0.).is_empty());
+        Ok(())
     }
 
     #[test]

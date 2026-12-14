@@ -2458,10 +2458,18 @@ impl<S: SvgSink> SvgSerializer<S> {
         for stop in &gradient.stops {
             let offset = stop.offset;
             let color = SvgPaint::from(stop.color);
-            let _ = writeln!(
+            let _ = write!(
                 self.gradient_defs,
-                "<stop offset=\"{offset}\" stop-color=\"{color}\"/>"
+                "<stop offset=\"{offset}\" stop-color=\"{color}\""
             );
+            if stop.color.get_alpha() < 1.0 {
+                let _ = write!(
+                    self.gradient_defs,
+                    " stop-opacity=\"{}\"",
+                    stop.color.get_alpha()
+                );
+            }
+            let _ = writeln!(self.gradient_defs, "/>");
         }
         let _ = writeln!(self.gradient_defs, "</linearGradient>");
         let _ = writeln!(

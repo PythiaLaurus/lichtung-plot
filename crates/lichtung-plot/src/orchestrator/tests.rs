@@ -215,7 +215,7 @@ impl Backend for RecordingBackend {
                 .stops
                 .iter()
                 .map(|stop| GradientStop::new(stop.offset.value(), stop.color))
-                .collect(),
+                .collect::<Result<_, _>>()?,
         );
         Ok(())
     }

@@ -44,7 +44,7 @@ pub(crate) enum LegendCall {
         crate::layout::PixelRect,
         Point2D,
         Point2D,
-        Vec<crate::render::backend::GradientStop>,
+        std::sync::Arc<Vec<crate::render::backend::GradientStop>>,
     ),
     Fill([Point2D; 4], FillStyle),
     Line([Point2D; 2], LineStyle),

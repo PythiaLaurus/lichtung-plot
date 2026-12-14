@@ -817,7 +817,7 @@ pub(crate) struct CoordinateExtrasSnapshot {
     unclipped_lines: Vec<StyledPolyline>,
     unclipped_polygons: Vec<(Vec<Point2D>, FillStyle)>,
     clipped_guide_polygons: Vec<ClippedGuideBatch>,
-    unclipped_gradients: Vec<(PixelRect, Point2D, Point2D, Vec<GradientStop>)>,
+    unclipped_gradients: Vec<(PixelRect, Point2D, Point2D, Arc<Vec<GradientStop>>)>,
     unclipped_points: Vec<(Point2D, PointStyle)>,
     texts: Vec<PlacedText>,
     numeric: Vec<Arc<FormattedSet>>,
@@ -3739,54 +3739,39 @@ fn emit_numeric_colorbar_block(
     let bar_h = 84.0_f64;
     let bar_w = 12.0_f64;
     let bar_bot = *cursor_y - bar_h;
-    if let Some(blocks) = resolved_color.binned_blocks()? {
-        for (f0, f1, rgb) in blocks {
-            let col = Color::rgb(rgb.0, rgb.1, rgb.2);
-            let sy0 = bar_bot + f0 * bar_h;
-            let sy1 = bar_bot + f1 * bar_h;
-            snap.unclipped_polygons.push((
-                vec![
-                    Point2D::new(base_x, sy0),
-                    Point2D::new(base_x + bar_w, sy0),
-                    Point2D::new(base_x + bar_w, sy1),
-                    Point2D::new(base_x, sy1),
-                ],
-                FillStyle::new(col, col, 0.0),
-            ));
+    let mut block = |f0: f64, f1: f64, paint| {
+        let sy0 = bar_bot + f0 * bar_h;
+        let sy1 = bar_bot + f1 * bar_h;
+        snap.unclipped_polygons.push((
+            vec![
+                Point2D::new(base_x, sy0),
+                Point2D::new(base_x + bar_w, sy0),
+                Point2D::new(base_x + bar_w, sy1),
+                Point2D::new(base_x, sy1),
+            ],
+            FillStyle::new(paint, paint, 0.0),
+        ));
+    };
+    match resolved_color.guide_paint(&[])? {
+        crate::theme::ColorbarPaint::Bins(blocks) => {
+            for &(f0, f1, paint) in blocks.iter() {
+                block(f0, f1, paint);
+            }
         }
-    } else if !selection.has_transparency() && (domain.1 - domain.0).abs() > 0.0 {
-        let stops = resolved_color.guide_stops(&[])?;
-        let rect = PixelRect::new(base_x, base_x + bar_w, bar_bot, *cursor_y);
-        let start = Point2D::new(base_x + 0.5 * bar_w, bar_bot);
-        let end = Point2D::new(base_x + 0.5 * bar_w, *cursor_y);
-        snap.unclipped_gradients.push((rect, start, end, stops));
-    } else {
-        let slices = 24_usize;
-        for i in 0..slices {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "small fixed colorbar slice count"
-            )]
-            let t0 = i as f64 / slices as f64;
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "small fixed colorbar slice count"
-            )]
-            let t1 = (i + 1) as f64 / slices as f64;
-            let tm = f64::midpoint(t0, t1);
-            let data_v = resolved_color.invert_or_linear(tm)?;
-            let rgb = resolved_color.color_rgba(Some(data_v))?;
-            let sy0 = bar_bot + t0 * bar_h;
-            let sy1 = bar_bot + t1 * bar_h;
-            snap.unclipped_polygons.push((
-                vec![
-                    Point2D::new(base_x, sy0),
-                    Point2D::new(base_x + bar_w, sy0),
-                    Point2D::new(base_x + bar_w, sy1),
-                    Point2D::new(base_x, sy1),
-                ],
-                FillStyle::new(rgb, rgb, 0.0),
-            ));
+        crate::theme::ColorbarPaint::Gradient(stops)
+            if domain.0.total_cmp(&domain.1).is_eq() && !selection.has_transparency() =>
+        {
+            // Keep the established opaque constant swatch geometry. A
+            // translucent swatch needs a single fill to avoid seams.
+            for i in 0..24 {
+                block(f64::from(i) / 24., f64::from(i + 1) / 24., stops[0].color());
+            }
+        }
+        crate::theme::ColorbarPaint::Gradient(stops) => {
+            let rect = PixelRect::new(base_x, base_x + bar_w, bar_bot, *cursor_y);
+            let start = Point2D::new(base_x + 0.5 * bar_w, bar_bot);
+            let end = Point2D::new(base_x + 0.5 * bar_w, *cursor_y);
+            snap.unclipped_gradients.push((rect, start, end, stops));
         }
     }
     let extremes = selection.get_extremes();

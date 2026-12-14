@@ -5,8 +5,9 @@ use super::{GuideText, GuideTextRole, LegendCall, LegendMetrics};
 use crate::layout::fit::{self, FitKind, FitScope, PlanError};
 use crate::layout::kernel::{SpatialRounding, TrackSpec};
 use crate::layout::{AddressRole, PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
-use crate::render::backend::{self, FillStyle, GradientStop, PlacedText, Point2D, TextAnchor};
+use crate::render::backend::{self, FillStyle, PlacedText, Point2D, TextAnchor};
 use crate::theme::spacing::ExactLength;
+use crate::theme::ColorbarPaint;
 use crate::Error;
 
 fn hard(value: &ExactLength) -> Result<i64, Error> {
@@ -445,20 +446,8 @@ impl ColorContent {
                 Point2D::new(thickness / 2.0, -last),
             )
         };
-        let binned_blocks =
-            if matches!(
-                descriptor.selection.get_normalization(),
-                crate::theme::Normalization::Binned { .. }
-            ) && !super::descriptor::same_value(descriptor.domain.0, descriptor.domain.1)
-            {
-                crate::theme::ContinuousColors::selected(descriptor.domain, &descriptor.selection)?
-                    .binned_blocks()?
-            } else {
-                None
-            };
-        let stops = crate::data::source::collect_source(descriptor.stops.iter().copied().map(Ok))?;
-        if binned_blocks.is_none() {
-            backend::validate_linear_gradient(gradient, start, end, &stops)?;
+        if let ColorbarPaint::Gradient(stops) = &descriptor.paint {
+            backend::validate_linear_gradient(gradient, start, end, stops)?;
         }
         let extremes = descriptor.selection.get_extremes();
         let label_x = metrics
@@ -540,8 +529,7 @@ impl ColorContent {
             gradient,
             start,
             end,
-            stops,
-            binned_blocks,
+            paint: descriptor.paint.clone(),
             under_cap: extremes.under,
             over_cap: extremes.over,
             horizontal: self.horizontal,
@@ -579,8 +567,7 @@ pub(super) struct MeasuredColorBody {
     pub(super) gradient: PixelRect,
     start: Point2D,
     end: Point2D,
-    stops: Vec<GradientStop>,
-    binned_blocks: Option<Vec<crate::theme::BinnedGuideBlock>>,
+    paint: ColorbarPaint,
     under_cap: Option<crate::Color>,
     over_cap: Option<crate::Color>,
     horizontal: bool,
@@ -635,44 +622,43 @@ impl MeasuredColorBody {
         };
         let bounds = self.gradient;
         let gradient = PixelRect::new(bounds.x0 + x, bounds.x1 + x, bounds.y0 + y, bounds.y1 + y);
-        if let Some(blocks) = &self.binned_blocks {
-            let span = if self.horizontal {
-                gradient.x1 - gradient.x0
-            } else {
-                gradient.y1 - gradient.y0
-            };
-            for &(f0, f1, rgb) in blocks {
-                let col = crate::Color::rgb(rgb.0, rgb.1, rgb.2);
-                let fill = FillStyle::new(col, col, 0.0);
-                let quad = if self.horizontal {
-                    let bx0 = gradient.x0 + span * f0;
-                    let bx1 = gradient.x0 + span * f1;
-                    [
-                        Point2D::new(bx0, gradient.y0),
-                        Point2D::new(bx1, gradient.y0),
-                        Point2D::new(bx1, gradient.y1),
-                        Point2D::new(bx0, gradient.y1),
-                    ]
+        match &self.paint {
+            ColorbarPaint::Bins(blocks) => {
+                let span = if self.horizontal {
+                    gradient.x1 - gradient.x0
                 } else {
-                    let by0 = gradient.y0 + span * f0;
-                    let by1 = gradient.y0 + span * f1;
-                    [
-                        Point2D::new(gradient.x0, by0),
-                        Point2D::new(gradient.x1, by0),
-                        Point2D::new(gradient.x1, by1),
-                        Point2D::new(gradient.x0, by1),
-                    ]
+                    gradient.y1 - gradient.y0
                 };
-                emit(LegendCall::Fill(quad, fill))?;
+                for &(f0, f1, col) in blocks.iter() {
+                    let fill = FillStyle::new(col, col, 0.0);
+                    let quad = if self.horizontal {
+                        let bx0 = gradient.x0 + span * f0;
+                        let bx1 = gradient.x0 + span * f1;
+                        [
+                            Point2D::new(bx0, gradient.y0),
+                            Point2D::new(bx1, gradient.y0),
+                            Point2D::new(bx1, gradient.y1),
+                            Point2D::new(bx0, gradient.y1),
+                        ]
+                    } else {
+                        let by0 = gradient.y0 + span * f0;
+                        let by1 = gradient.y0 + span * f1;
+                        [
+                            Point2D::new(gradient.x0, by0),
+                            Point2D::new(gradient.x1, by0),
+                            Point2D::new(gradient.x1, by1),
+                            Point2D::new(gradient.x0, by1),
+                        ]
+                    };
+                    emit(LegendCall::Fill(quad, fill))?;
+                }
             }
-        } else {
-            let stops = crate::data::source::collect_source(self.stops.iter().copied().map(Ok))?;
-            emit(LegendCall::Gradient(
+            ColorbarPaint::Gradient(stops) => emit(LegendCall::Gradient(
                 gradient,
                 translate(self.start),
                 translate(self.end),
-                stops,
-            ))?;
+                stops.clone(),
+            ))?,
         }
         let cap_len = 5.0_f64;
         if let Some(under) = self.under_cap {
@@ -763,11 +749,29 @@ impl MeasuredColorBody {
             round.observe_text(&explanation.plan)?;
             round.observe_placement(explanation.placement)?;
         }
-        round.observe_count(self.stops.len())?;
-        for stop in &self.stops {
-            round.observe_number(stop.offset)?;
-            for channel in [stop.color.0, stop.color.1, stop.color.2] {
-                round.observe_count(usize::from(channel))?;
+        match &self.paint {
+            ColorbarPaint::Gradient(stops) => {
+                round.observe_count(stops.len())?;
+                for stop in stops.iter() {
+                    round.observe_number(stop.offset())?;
+                    let paint = stop.color();
+                    round.observe_number(paint.get_alpha())?;
+                    for channel in [paint.red(), paint.green(), paint.blue()] {
+                        round.observe_count(usize::from(channel))?;
+                    }
+                }
+            }
+            ColorbarPaint::Bins(blocks) => {
+                round.observe_count(blocks.len())?;
+                for &(start, end, paint) in blocks.iter() {
+                    round.observe_number(start)?;
+                    round.observe_number(end)?;
+                    round.observe_legend_glyph(
+                        None,
+                        None,
+                        Some(&FillStyle::new(paint, paint, 0.)),
+                    )?;
+                }
             }
         }
         round.observe_count(usize::from(self.missing.is_some()))?;

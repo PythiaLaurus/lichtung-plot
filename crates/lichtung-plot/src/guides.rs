@@ -83,8 +83,7 @@ impl LegendGroup {
     /// Explain a continuous scale in its own panel, vertically by default.
     /// An automatic scale has no observations here: supply its limits first
     /// with `scale.domain(Some(ColorDomain::exact(low, high)?))?`.
-    /// The native gradient requires opaque stops; non-opaque alpha ramps
-    /// are rejected rather than rendered as opaque colors.
+    /// The bar retains the scale's own alpha ramp at its normalized samples.
     pub fn colorbar(scale: ContinuousColorScale) -> Result<Self> {
         let domain = scale.get_domain().ok_or_else(|| Error::Data(
             "a standalone colorbar requires an explicit color domain; set scale.domain(Some(domain))".into(),
@@ -98,14 +97,6 @@ impl LegendGroup {
                     "a binned colorbar domain must span its declared boundaries".into(),
                 ));
             }
-        }
-        if scale
-            .get_alpha_range()
-            .is_some_and(|(lo, hi)| lo < 1.0 || hi < 1.0)
-        {
-            return Err(Error::Data(
-                "standalone colorbars do not support alpha ramps".into(),
-            ));
         }
         Ok(Self::new(LegendBody::Colorbar(Arc::new(scale))))
     }
