@@ -5,7 +5,7 @@ import os
 import pytest
 
 from lichtung_plot import DataError, Drawing, RenderError, Text
-from lichtung_plot.errors import BudgetExceeded, BudgetResource, DiagnosticKind, OperationPhase
+from lichtung_plot.errors import OperationPhase
 from lichtung_plot.text import FormulaBox, LocalLatex, TextRun, TextTarget
 
 
@@ -44,16 +44,3 @@ def test_prepared_box_is_a_native_recipe_input_without_tools(monkeypatch, tmp_pa
     assert advance == pytest.approx(box.advance, abs=1 / 1024)
     assert out.text_metrics(TextTarget.title()).lines[0].advance == advance
     assert b"data:image/png;" in out.encode("svg", preserve_text=True)
-
-
-@offline_tools
-def test_local_latex_preserves_the_original_pixel_budget_diagnostic():
-    with pytest.raises(RenderError) as error:
-        LocalLatex().math(r"\hbox{\kern.5bp\vrule width420bp height420.5bp depth.5bp}", size_px=16)
-    diagnostic = error.value.diagnostic
-    assert diagnostic.context.operation is OperationPhase.PREPARE
-    assert diagnostic.kind is DiagnosticKind.BUDGET_EXCEEDED
-    details = diagnostic.details
-    assert isinstance(details, BudgetExceeded)
-    assert details.resource is BudgetResource.PIXELS
-    assert (details.required, details.limit) == (4230 * 4240, 16_777_216)

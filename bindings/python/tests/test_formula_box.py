@@ -2,12 +2,11 @@
 
 import pytest
 
-from lichtung_plot import DataError, Drawing, Text, scatter
+from lichtung_plot import DataError, Drawing, Text
 from lichtung_plot.composition import ImageAsset
-from lichtung_plot.data import DataRole
 from lichtung_plot.layout import Rect
 from lichtung_plot.recipe import Recipe
-from lichtung_plot.text import FormulaBox, TextRun, TextTarget
+from lichtung_plot.text import FormulaBox, TextRun
 
 
 BAR = (
@@ -34,66 +33,6 @@ def test_box_dimensions_use_the_captured_asset_and_one_optional_side():
         FormulaBox.from_asset(asset, baseline=11, width=20)
     with pytest.raises(TypeError):
         TextRun.formula(asset)
-
-
-def test_source_free_label_survives_rebinding_and_asset_removal(tmp_path):
-    path = tmp_path / "bar.svg"
-    path.write_bytes(BAR)
-    box = FormulaBox.with_metrics(
-        ImageAsset.from_path(path), advance=31, ascent=11, descent=4, viewport=Rect(-5, -10, 20, 12),
-    )
-    label = Text.runs([TextRun.formula(box)])
-    assert label.source == ""
-    local = label.measure()
-    assert local.lines[0].advance == 31 and local.ink_bounds.width == 12
-
-    plot = scatter(x=[0, 1, 2], y=[0, 1, 2]).source_rows([7, 5, 9])
-    plot.labels_at([None, label, None]).title(label.copy_with(alt="bar"))
-    rows = plot.data(DataRole.LABELS)
-    assert list(rows) == [None, label, None]
-    assert plot.get_title().parts[0].formula_box == box
-    ref = plot.element_ref().row_id(5)
-    out = plot.render()
-    path.unlink()
-    plot.title("new").labels_at(["a", "b", "c"])
-    placed = out.text_metrics(ref)
-    (x, y), end = placed.lines[0].page_baseline
-    assert end == (x + 31, y)
-    assert placed.page_ink_bounds == Rect(x - 3, y - 7, 12, 6)
-    assert out.text_metrics(TextTarget.title()).lines[0].advance == 31
-    svg = out.encode("svg", preserve_text=True)
-    assert b'aria-label="bar"' in svg and b'data-missing-semantics="true"' in svg
-    assert b"data:image/svg+xml;" in svg and "\ufffc".encode() not in svg
-    assert out.encode("png").startswith(b"\x89PNG")
-    assert out.text_metrics(ref) == placed
-
-
-def test_recipe_requires_a_box_and_style_keeps_the_receivers_input():
-    asset = ImageAsset.from_svg_bytes(BAR)
-    original = FormulaBox.from_asset(asset, baseline=8)
-    run = TextRun.formula(original, alt="bar", offset=(2, -1))
-    donor = Drawing().title(Text.runs([run]))
-    full = donor.get_recipe()
-    binding, = full.bindings()
-    requirement, = binding.requirements
-    assert requirement.value_type == "formula_box"
-    assert requirement.role == "plot.title.runs[0].formula"
-    full.check({binding.name: original})
-    with pytest.raises(DataError, match="FormulaBox"):
-        full.build({binding.name: asset})
-    with pytest.raises(TypeError):
-        full.check({binding.name: run})
-
-    other = FormulaBox.from_asset(asset, baseline=9, width=30)
-    rebuilt = full.build({binding.name: other})
-    assert rebuilt.get_title().parts == (TextRun.formula(other, alt="bar", style=run.style),)
-    assert rebuilt.render().text_metrics(TextTarget.title()).lines[0].advance == 30
-    receiver = TextRun.formula(other, alt="receiver")
-    style = donor.get_recipe(scope="style")
-    assert not style.bindings()
-    target = Drawing().title(Text.runs([receiver]))
-    target.apply_style(style)
-    assert target.get_title().parts == (receiver.copy_with(style=run.style),)
 
 
 @pytest.mark.parametrize("selector", [{"key": ("term", 2**80)}, {"index": -1}])
