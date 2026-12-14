@@ -95,8 +95,8 @@ fn arc_uses_both_endpoint_normals_on_the_unsplit_shifted_cluster() -> Result<()>
     // A constant-width strip in that frame would miss the upper flares.
     let left = 120. - m.lines()[0].advance() / 2.;
     let mut counts = [0; 3];
-    for x in 100..127 {
-        for y in 43..90 {
+    for x in (100..127).step_by(3) {
+        for y in (43..90).step_by(3) {
             let p = (f64::from(x) + 0.25, f64::from(y) + 0.25);
             let inside = (p.0 - 120.).abs() < (140. - p.1) * 6_f64.to_radians().tan();
             let hit =

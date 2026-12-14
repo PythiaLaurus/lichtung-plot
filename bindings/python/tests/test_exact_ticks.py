@@ -4,6 +4,7 @@ import gc
 import weakref
 from xml.etree import ElementTree
 
+import numpy as np
 import pytest
 
 from lichtung_plot import DataError, NumericFormat, Text, scatter
@@ -50,7 +51,10 @@ def test_capture_errors_preserve_ticks_and_formatter_readback():
     plot = scatter(x=[0., 1.], y=[1., 2.]).x_tick_format(NumericFormat.value_function(formatter))
     plot.x_ticks([(0., Text.math("x", alt="original"))])
     del formatter
-    for invalid in ([1., "list"], (1.,), (True, "bool"), (1., TextRun.plain("run"))):
+    for invalid in (
+        [1., "list"], (1.,), (True, "bool"), (1., TextRun.plain("run")),
+        (np.timedelta64(1, "ns"), "not a number"),
+    ):
         with pytest.raises(TypeError):
             plot.x_ticks([(0., "partial"), invalid])
     with pytest.raises(TypeError, match="list or tuple"):

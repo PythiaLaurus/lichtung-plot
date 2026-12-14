@@ -69,6 +69,12 @@ pub struct QualitativePalette {
     capacity: PaletteCapacity,
 }
 
+impl AsRef<[OpaqueColor]> for QualitativePalette {
+    fn as_ref(&self) -> &[OpaqueColor] {
+        self.colors()
+    }
+}
+
 impl QualitativePalette {
     /// Construct a fixed nonempty color supply, preserving its exact order.
     pub fn fixed(colors: impl IntoIterator<Item = OpaqueColor>) -> Result<Self> {

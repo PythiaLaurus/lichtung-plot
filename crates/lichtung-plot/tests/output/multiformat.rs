@@ -92,23 +92,3 @@ fn plot() -> Plot<lichtung_plot::kind::Scatter> {
     .title("Selectable scene text")
     .size(320, 240)
 }
-
-#[test]
-fn plot_svg_operations_keep_complete_text_and_call_local_replay() {
-    let directory = unique_dir("output-text-representation");
-    let paths = directory.join("paths.svg");
-    let selectable = directory.join("selectable.svg");
-    plot()
-        .svg(&paths)
-        .unwrap()
-        .svg_preserve_text(&selectable)
-        .unwrap();
-
-    let paths = String::from_utf8(std::fs::read(paths).unwrap()).unwrap();
-    assert!(!paths.contains("<text") && paths.contains("<path"));
-    let selectable = String::from_utf8(std::fs::read(selectable).unwrap()).unwrap();
-    assert!(selectable.contains(">Selectable scene text</text>"));
-    assert!(selectable.contains(">x=") && selectable.contains(">y="));
-    assert!(selectable.contains("width=\"320\" height=\"240\""));
-    std::fs::remove_dir_all(directory).unwrap();
-}

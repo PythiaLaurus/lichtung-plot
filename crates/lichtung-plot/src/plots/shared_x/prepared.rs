@@ -2255,21 +2255,8 @@ fn prepare(
                         | PlotKind::Dumbbell
                         | PlotKind::Heatmap
                 );
-            let count = levels.len() as f64;
-            let mut retained = Vec::new();
-            crate::data::source::reserve_source(&mut retained, levels.len())?;
-            for (index, label) in display.into_iter().enumerate() {
-                retained.push(AxisTick::new(
-                    if is_drawing {
-                        index as f64
-                    } else if reverse {
-                        count - index as f64 - 0.5
-                    } else {
-                        index as f64 + 0.5
-                    },
-                    label,
-                ));
-            }
+            let retained =
+                crate::layout::panel::category_ticks(display, is_drawing, reverse, AxisTick::new)?;
             let mut raw = Vec::with_capacity(levels.len());
             let mut keys = Vec::with_capacity(levels.len());
             let mut source_displays = Vec::with_capacity(levels.len());

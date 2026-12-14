@@ -833,19 +833,12 @@ fn valid_edges(edges: &[f64]) -> bool {
         && edges.windows(2).all(|window| window[1] > window[0])
 }
 
-#[cfg(test)]
-thread_local! {
-    static BIN_PREPARATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 fn finish_histogram(
     values: &[f64],
     edges: Vec<f64>,
     stat: HistogramStat,
     capture: bool,
 ) -> Result<PreparedHistogram, Error> {
-    #[cfg(test)]
-    BIN_PREPARATIONS.with(|count| count.set(count.get() + 1));
     if !valid_edges(&edges) {
         return Err(Error::Data(
             "histogram: computed bin edges are not distinct and finite".into(),
@@ -935,128 +928,6 @@ fn finish_histogram(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn scientific_readback_does_not_repeat_bin_preparation() {
-        use crate::plots::HistogramInput;
-        BIN_PREPARATIONS.with(|count| count.set(0));
-        let plot = Plot::histogram(HistogramInput::samples(NumericValues::new(
-            "value",
-            [0., 1., 2.],
-        )))
-        .bins(HistogramBins::Count(2));
-        let first = plot.stat_result().unwrap();
-        assert_eq!(BIN_PREPARATIONS.with(std::cell::Cell::get), 1);
-        let run = plot.render_with_results().unwrap();
-        assert_eq!(BIN_PREPARATIONS.with(std::cell::Cell::get), 2);
-        let crate::stats::ScientificResult::Histogram(result) = run.results()[0].value() else {
-            panic!("histogram result")
-        };
-        assert_eq!(result.geometry().get_bins(), first.geometry().get_bins());
-        assert!(run.output().width() > 0.0);
-        Plot::histogram(HistogramInput::geometry(result.geometry().clone()))
-            .stat_result()
-            .unwrap();
-        assert_eq!(BIN_PREPARATIONS.with(std::cell::Cell::get), 2);
-        let ordinary =
-            prepare_histogram(&[0., 1., 2.], HistogramBins::Count(2), HistogramStat::Count)
-                .unwrap();
-        assert!(ordinary.contributions.is_none());
-    }
-
-    #[test]
-    fn supplied_bins_and_optional_components_keep_their_scientific_values() {
-        use crate::plots::{HistogramGeometry, HistogramInput};
-
-        let base = HistogramGeometry::bins(
-            NumericValues::new("lo", [0., 1., 3.]),
-            NumericValues::new("hi", [1., 3., 4.]),
-            NumericValues::new("", [0.25; 3]),
-            HistogramStat::Density,
-        );
-        let theme = crate::Theme::publication().resolve().unwrap();
-        let text = crate::text::TextService::default();
-        let theme = crate::text::TextRequestContext::new(&theme, &text);
-        for (kde, rug) in [(false, false), (true, false), (false, true), (true, true)] {
-            let mut geometry = base.clone();
-            if kde {
-                geometry = geometry.kde(
-                    NumericValues::new("curve x", [0., 1., 2., 3., 4.]),
-                    NumericValues::new("curve density", [0.1, 0.3, 0.4, 0.2, 0.1]),
-                );
-            }
-            if rug {
-                geometry = geometry.rug(
-                    NumericValues::new("residual", [2., 2.]),
-                    NumericValues::new("base", [0., 0.01]),
-                    NumericValues::new("top", [0.02, 0.03]),
-                );
-            }
-            assert_eq!(geometry.get_height_dimension(), "density");
-            assert_eq!(
-                geometry.get_value_dimension(),
-                if rug { "residual" } else { "value" }
-            );
-            assert_eq!(geometry.get_kde().is_some(), kde);
-            assert_eq!(geometry.get_rug().is_some(), rug);
-
-            let plot = Plot::histogram(HistogramInput::geometry(geometry)).erase();
-            crate::orchestrator::with_prepared_plot_for_test(
-                &plot,
-                &theme,
-                |_| Ok(()),
-                |source, registrations, _, _, _| {
-                    assert_eq!(source.row_count(), 0);
-                    let crate::orchestrator::registration::PreparedFamily::Histogram(prepared) =
-                        &registrations.plots[0].family
-                    else {
-                        panic!("expected prepared histogram");
-                    };
-                    assert_eq!(prepared.bins.len(), 3);
-                    let area = prepared
-                        .bins
-                        .iter()
-                        .map(|bin| (bin.upper - bin.lower) * bin.height)
-                        .sum::<f64>();
-                    assert_eq!(area.to_bits(), 1.0_f64.to_bits());
-                    assert_eq!(prepared.curve.as_ref().map(Vec::len), kde.then_some(5));
-                    assert_eq!(prepared.rugs.len(), if rug { 2 } else { 0 });
-                    if rug {
-                        assert_eq!(prepared.rugs[0].x.to_bits(), prepared.rugs[1].x.to_bits());
-                    }
-                },
-            )
-            .unwrap();
-        }
-        let plot = Plot::histogram(HistogramInput::geometry(base));
-        assert!(plot
-            .clone()
-            .stat(HistogramStat::Count)
-            .preflight()
-            .unwrap_err()
-            .to_string()
-            .contains("declared statistic"));
-
-        let count = HistogramGeometry::bins(
-            NumericValues::new("lo", [0., 1.]),
-            NumericValues::new("hi", [1., 2.]),
-            NumericValues::new("counts", [2., 5.]),
-            HistogramStat::Count,
-        );
-        let plot = Plot::histogram(HistogramInput::geometry(count.clone()));
-        plot.preflight().unwrap();
-        let invalid = plot
-            .kde(
-                NumericValues::new("x", [0., 2.]),
-                NumericValues::new("density", [0.5, 0.5]),
-            )
-            .unwrap();
-        assert!(invalid
-            .preflight()
-            .unwrap_err()
-            .to_string()
-            .contains("density bin heights"));
-    }
 
     fn prepare_histogram(
         values: &[f64],

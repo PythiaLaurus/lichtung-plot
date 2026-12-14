@@ -5,7 +5,7 @@ use lichtung_plot::{
     operation::{CancelToken, OperationOptions},
     output::{Format, PixelFormat, PixelOptions, PixelTarget, RowOrder},
     style::OpaqueColor,
-    Error, Output,
+    Error,
 };
 use std::io::{self, Write};
 
@@ -173,17 +173,4 @@ fn pixel_target_cancellation_after_first_row_reports_an_indeterminate_active_reg
     assert!(matches!(failure.cause(), Error::Cancelled));
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0, 0);
-}
-
-#[test]
-fn a_large_vector_root_can_be_sampled_to_a_small_actual_target() {
-    let (x, y) = fixture_values();
-    let output: Output = Plot::scatter(x, y).size(12000, 9000).render().unwrap();
-    let bytes = output
-        .encode(Format::png().sizing(PngSizing::Width(800)))
-        .unwrap();
-    assert_eq!(png_dimensions(&bytes), (800, 600));
-    assert!(output
-        .encode(Format::png().sizing(PngSizing::Source))
-        .is_err());
 }

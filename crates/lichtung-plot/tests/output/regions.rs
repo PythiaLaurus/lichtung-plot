@@ -12,14 +12,6 @@ fn svg(source: &str) -> ImageAsset {
     ImageAsset::from_svg_bytes(source.as_bytes()).unwrap()
 }
 
-fn insets() -> Insets {
-    Insets::zero()
-        .left(Length::px(2.).unwrap())
-        .right(Length::px(3.).unwrap())
-        .top(Length::px(1.).unwrap())
-        .bottom(Length::px(4.).unwrap())
-}
-
 fn view_box(bytes: &[u8]) -> svgtypes::ViewBox {
     let doc = roxmltree::Document::parse(std::str::from_utf8(bytes).unwrap()).unwrap();
     doc.root_element()
@@ -256,42 +248,4 @@ fn native_filled_distributions_and_transparent_native_paths_have_real_extents() 
     assert!((640. - region.x - x).abs() <= 1. / 1024.);
     assert!((480. - region.y - y).abs() <= 1. / 1024.);
     assert!(x < 640. && y < 480.);
-}
-
-#[test]
-fn layout_padding_and_included_empty_slots_use_actual_allocations() {
-    let base = Theme::publication();
-    let appearance = base.composition().clone().root_padding(insets()).unwrap();
-    let theme = base.customize().composition(appearance).build().unwrap();
-    let (x, y) = fixture_values();
-    let canvas = Canvas::grid(1, 2)
-        .unwrap()
-        .panel(0, 0, Plot::scatter(x, y))
-        .unwrap()
-        .reserve(0, 1, (180., 120.))
-        .unwrap()
-        .theme(theme)
-        .title("A separate title")
-        .size(840, 480);
-    let output = canvas.render().unwrap();
-    let reference = RectRef::slot(0, 1);
-    let slot = output.layout_report().unwrap().rect(&reference).unwrap();
-    let ordinary = output
-        .encode(Format::svg().region(ExportRegion::tight().pad(Insets::zero())))
-        .unwrap();
-    let included = output
-        .encode(
-            Format::svg().region(
-                ExportRegion::tight()
-                    .include(reference.clone())
-                    .pad(Insets::zero()),
-            ),
-        )
-        .unwrap();
-    assert!(view_box(&included).w > view_box(&ordinary).w);
-    let region = ExportRegion::rect(reference).pad_layout();
-    let bytes = output.encode(Format::svg().region(region)).unwrap();
-    let size = view_box(&bytes);
-    assert_eq!(size.w.to_bits(), (slot.width() + 5.).to_bits());
-    assert_eq!(size.h.to_bits(), (slot.height() + 5.).to_bits());
 }

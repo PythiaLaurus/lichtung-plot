@@ -587,8 +587,15 @@ pub(super) fn unsupported_group(path: &str) -> crate::Error {
     invalid(format!("{path}: LegendGroup recipes are unsupported"))
 }
 
-pub(super) fn unsupported_shared_legend(path: &str) -> crate::Error {
-    invalid(format!("{path}: Legend::shared() recipes are unsupported"))
+pub(super) fn unsupported_legend(path: &str, legend: &crate::guides::Legend) -> crate::Error {
+    let method = if legend.source.is_some() {
+        "from_panel"
+    } else {
+        "shared"
+    };
+    invalid(format!(
+        "{path}: Legend::{method}() recipes are unsupported"
+    ))
 }
 
 impl Canvas {
@@ -642,7 +649,7 @@ impl Canvas {
                     payload,
                     placement::Payload::Axis(_)
                         | placement::Payload::Guide(_)
-                        | placement::Payload::SharedLegend
+                        | placement::Payload::Legend(_)
                 )
             {
                 context.owner(&prefix, |context| {
@@ -677,8 +684,8 @@ impl Canvas {
                             );
                         }
                         placement::Payload::Guide(_) => return Err(unsupported_group(&panel_path)),
-                        placement::Payload::SharedLegend => {
-                            return Err(unsupported_shared_legend(&panel_path))
+                        placement::Payload::Legend(legend) => {
+                            return Err(unsupported_legend(&panel_path, legend))
                         }
                         placement::Payload::Fixed(fixed) => {
                             capture_fixed_panel(fixed, &mut panel, context, origin, &panel_path)?;

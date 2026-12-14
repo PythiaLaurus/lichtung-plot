@@ -477,6 +477,17 @@ pub(crate) fn mapping_source_ref(data: &Bound<'_, PyAny>) -> PyResult<Option<Dat
     }
 }
 
+/// Capture one direct quantitative column before any numeric conversion.
+pub(crate) fn direct_quantitative_axis(
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+) -> PyResult<lichtung_plot::data::AxisValues> {
+    if let Some(axis) = try_direct_temporal_axis(value, role)? {
+        return Ok(axis);
+    }
+    direct_numeric(value, role, role).map(Into::into)
+}
+
 pub(crate) fn try_direct_temporal_axis(
     value: &Bound<'_, PyAny>,
     role: &'static str,

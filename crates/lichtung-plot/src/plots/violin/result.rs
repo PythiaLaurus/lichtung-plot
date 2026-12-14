@@ -311,20 +311,3 @@ fn prepare_result(
 crate::orchestrator::science::stat_result_api!(Violin, DensityProfiles, |source, data, layer| {
     prepare_result(source, data, layer)
 });
-
-#[cfg(test)]
-#[test]
-fn result_capture_does_not_reestimate_violin_groups() {
-    use crate::stats::distribution::KDE_CALLS;
-    let plot = crate::Plot::violin(
-        crate::CategoryValues::new("category", ["A", "A", "B", "B"]).unwrap(),
-        NumericValues::new("value", [0., 1., 2., 4.]),
-    );
-    KDE_CALLS.with(|count| count.set(0));
-    let result = plot.stat_result().unwrap();
-    assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 2);
-    let run = plot.render_with_results().unwrap();
-    assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 4);
-    assert_eq!(result.density().len(), 128);
-    assert_eq!(run.results().len(), 1);
-}

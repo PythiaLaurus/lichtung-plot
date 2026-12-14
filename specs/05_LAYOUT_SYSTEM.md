@@ -480,8 +480,10 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   root even when routed through a child. For an explicit Canvas
   `Legend::shared()` destination, `text_metrics_in` at that anchor or its
   name selects the same frozen occurrence as the root query, including
-  hidden labels. Contributing Plots do not gain local aliases. A local
-  legend or independent legend group uses its own panel.
+  hidden labels. Contributing Plots do not gain local aliases. For a routed
+  PerPlot legend the Plot anchor, its actual Marginal regions if present,
+  and the destination select one frozen occurrence. Only guide targets
+  follow the route. An independent legend group uses its own panel.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
   and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
@@ -2396,11 +2398,18 @@ without a PlotArea. A symbol group requires at least its tallest key plus
 chrome vertically. A colorbar projects measured labels, gaps and end caps along
 its declared axis. Include this span in horizontal minimum/preferred widths
 or in vertical height, with the label row/column on the perpendicular axis.
+A [swatch strip](08_GUIDE_SYSTEM.md#swatch-strips) reserves one contiguous
+run with a common cell step and an optional perpendicular label band.
 Measure the preferred height at assigned width. Flow the group from the upper
 left of the finite allocation, retaining exterior insets but no gap to a
 scientific body.
 A fit miss cannot discard entries. Full, Style and Layout recipe capture reject
 a grid containing a `LegendGroup` until its declaration can be represented.
+
+Python `canvas.panel` accepts `guides.Legend.shared()` and
+`guides.Legend.from_panel(path)` as native content, including spans,
+named fills and replacements. Reject image options even at their defaults.
+Use `out.text_metrics(target, panel=path)` for a frozen panel query.
 
 Rust also accepts an owned or borrowed
 [`guides::Legend::shared()`](08_GUIDE_SYSTEM.md#placing-the-shared-legend)
@@ -2412,6 +2421,20 @@ the measured frame with the child's `rect_ref()` for export. There is no
 second frame at the root. An inactive route keeps the declared footprint
 and name, with no guide child or batch. Full, Style and Layout recipe
 capture reject this declaration even when inactive.
+
+An owned or borrowed Rust
+[`guides::Legend::from_panel(path)`](08_GUIDE_SYSTEM.md#placing-a-perplot-legend)
+uses the same grid placements and recipe restrictions. The destination
+owns the `Panel`, its `Legend` child and `Legend` paint batch, including
+their ink and export references. No PlotArea moves with the legend.
+Only the destination measures the guide against its assigned span, using
+the source Plot's appearance and original guide address for feedback.
+An explicit top or bottom outside track keeps horizontal flow; other
+placements, including native right tracks, use vertical flow. The source
+retains its scientific contribution but consumes no local guide for
+preferred width, height feedback, inside clearance or final paint. Release
+the entire old track and its gap. An empty or dormant route retains the
+declared panel without guide demand, text, child or batch.
 
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.
@@ -2503,13 +2526,56 @@ Extra space expands chrome, not text. No topology repacking.
 Specialized records retain semantic category/source/declaration order; guide
 sections are stable descendants of their original guide slot.
 
-#### Independent numeric and temporal axes (Canvas)
+#### Independent numeric, temporal and categorical axes (Canvas)
 
-`coordinates::Axis::{bottom,top,left,right}(window)?` takes an `AxisWindow`
-or a strictly ascending pair of like endpoints: finite numbers, Gregorian
-`Date`, `Timestamp` or signed `Duration`. This declaration is a complete native
-panel, including when it is the only content. Pass it by value or reference
-to the ordinary panel, span, name and replacement operations. Admission
+`coordinates::Axis::{bottom,top,left,right}(input)?` takes one of:
+
+- Explicit limits: an `AxisWindow` or a strictly ascending pair of like
+  endpoints (finite numbers, Gregorian `Date`, `Timestamp` or signed `Duration`).
+- Automatic limits: `NumericValues`, `DateValues`, `TimeValues`, `DurationValues`
+  or the corresponding `data::AxisValues`. Skip null slots for training.
+  Reject any present nonfinite number and sources with no present values.
+  Even a two-value vector uses the native automatic margin and scale rules.
+  Constant sources use the native singleton expansion, including the source
+  unit for elapsed time. Breaks and reversal do not change training.
+- Ordered categories: `CategoryValues`, `RawKeyValues`, or the corresponding
+  `AxisValues::Category` / `AxisValues::Keys`. Skip nulls. Reject empty or
+  all-null sources, unavailable keys and nonfinite floats, including inside
+  tuple or interval keys. Each distinct original `RawKey` owns one band, in
+  first-observed order. `category_order(keys)?` instead requires a permutation
+  of the whole key domain, with no repetitions, omissions or extra keys.
+
+`get_values()` borrows the original vector with its name, order, validity
+and source metadata; window-only axes return `None`. Automatic bounds are
+never written into `AxisOptions`. A matching explicit limit override retains
+the vector; `window_auto()` resumes training from it. Without a vector,
+clearing the only window is invalid.
+
+For categories, distinguish source slots from tick indices. `get_values()`
+retains repeated observations, nulls and any original keys behind a projected
+string column. `get_category_keys()` borrows the final key sequence; index
+`i` identifies both the original key for the supplied tick and its
+`TextTarget::tick_label` slot. Band `i` spans edges `i` and `i+1` in
+`[0,n]`, with center `i+1/2`. Apply the categorical rounding rules above
+after orienting the bands. The first band starts at the left or bottom by
+default. Reversal changes physical positions only. Neither category bands
+nor labels create continuous `AxisValue` endpoints or exact `get_major()` ticks.
+
+Resolve displays with the ordinary `Labels` policy (humanized by default).
+`Axis::labels(policy)?` sets the local policy; a Canvas policy supersedes it.
+`category_label(key, text)?` assigns a verbatim rich label to an existing
+original key, taking precedence over both policies. `get_category_label(&key)`
+borrows that authored override, not an automatic display. Validate distinct
+keys for colliding label content across the full domain before placement or
+replacement, and again with the current Canvas policy at preparation. A style
+or alternative description alone cannot distinguish identical text.
+`category_labels(selection)?` limits label eligibility for font admission,
+measurement and painting without changing tick membership or indices.
+The selected labels use their actual category cells and complete text requests.
+
+An axis is a complete native panel, even as the only content. Pass it by
+value or reference to the ordinary panel, span, name and replacement
+operations. Admission
 precedes replacement, including rejecting breaks that remove the whole
 window or contain an explicit tick. It has no observation rows or hidden paired axis and
 does not supply Plot range groups or guides.
@@ -2523,13 +2589,14 @@ takes `AxisTick<P>` or `(P, Text)` items. `get_major()` retains the typed
 positions and rich labels. Exact ticks take precedence, keeping input
 order on a reversed scale. Use the native locator for the window kind.
 Use the actual scale, breaks and assigned span for projection and generation.
-Locators receive the actual Canvas anchor, explicit domain and allocated
+Locators receive the actual Canvas anchor, resolved domain and allocated
 span, without a Plot identity.
 
 Prepare temporal windows in integer days or nanoseconds. Subtract the
 exact origin before projection. Use `AxisOptions::time_generation` and
 the [time presentation rules](06_NUMERIC_PRESENTATION.md): an instant
-window inherits a common explicit endpoint zone, otherwise UTC, subject
+axis inherits a common explicit zone across all valid source instants
+(the endpoints alone for a window-only axis), otherwise UTC, subject
 to the locator's zone override. Numeric scales, breaks and numeric major
 policies do not apply to time. Admission rejects numeric minor ticks, minor
 labels, a retained minor formatter and conversion metadata (`result_unit`)
@@ -2539,10 +2606,20 @@ context note is measured and frozen outside the title, including on top and righ
 
 Python exposes `Axis` and the read-only `AxisOptions` view in
 `lichtung_plot.coordinates`. Use `Axis.bottom(window=(0, 10), major=...)`
-or `top`, `left`, `right` with numeric `axis_in` keywords. Exact major
-inputs are lists or tuples of `(number, str | Text)` pairs. Read them
-as `axis.get_options().exact_ticks` with native Text labels, independently
-of `generation`. A returned policy retains its own Python callbacks.
+or `top`, `left`, `right`. Each factory requires `values=`, `window=`
+or both. `values` takes one direct quantitative column as on Plot;
+`window` overrides its automatic limits. `get_values()` returns the
+captured `NumericValues`, `DateValues`, `TimeValues` or `DurationValues`,
+or `None` for a window alone. `get_options().window` is `None` for
+automatic limits. Window endpoints and exact positions use the same
+coordinate inputs as Plot: numbers, `datetime.date`, aware `datetime`
+or `Timestamp`, and `timedelta` or `Duration`. Exact major inputs are lists
+or tuples of `(position, str | Text)` pairs. `axis.get_options().window`
+and `.exact_ticks` return coordinates as `float`, `date`, `Timestamp`
+or `Duration`, with native `Text` labels for ticks. `major=TimeTicks(...)`
+sets time generation and formatting. As on Plot, `.generation` reads the
+declared `TimeTicks` or otherwise `TickGeneration` (automatic by default).
+A returned policy retains its own Python callbacks.
 `Canvas.panel` captures the declaration and roots at the actual anchor;
 an adjacent placement cannot retire them. The Python layout roles are
 `LayoutRole.AXIS_PANEL` and `LayoutRole.AXIS_SPINE`.
@@ -2553,12 +2630,12 @@ frame supplies a single spine stroke on the declared side. For top/right,
 reverse the outward direction of tick geometry and move the fitted text
 footprints with their clips, keeping the glyphs upright. A hidden axis
 keeps its slot without drawing. Independent panels prefer a 66ch spine
-subject to measured title and exact-label minima. Measure the zero in the
+subject to measured title, exact-label and category-band minima. Measure the zero in the
 visible labels' selected typography, using the title when only it supplies
 text. Hidden and empty sources do not require a default tick face.
 
 Before width selection a vertical axis contributes its perpendicular
-preference from exact text, window-fixed calendar or elapsed sets, or the
+preference from exact or selected category text, window-fixed calendar or elapsed sets, or the
 shared low/mid/high probes, plus title, note and stroke geometry. A position
 function has no intrinsic span. Without a formatter or authored text its
 preference is geometric. For view-dependent temporal sets, estimate unresolved

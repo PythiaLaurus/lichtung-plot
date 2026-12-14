@@ -1,6 +1,6 @@
-//! Independent numeric axes use the same native policies as Plot.axis_in.
+//! Independent axes use the same native policies as Plot.axis_in.
 
-use lichtung_plot::coordinates::{Axis, AxisOptions, AxisValue, MajorTicks};
+use lichtung_plot::coordinates::{Axis, AxisOptions, MajorTicks};
 use lichtung_plot::layout::PanelContent;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -9,14 +9,15 @@ use pyo3::{PyTraverseError, PyVisit};
 
 use super::scale::PyAxisScale;
 use super::{
-    is_omitted, omitted, PyAxisInterval, PyMinorTicks, PyNumericFormat, PyText, PyTickGeneration,
+    is_omitted, omitted, tick_policy_object, PyAxisInterval, PyMinorTicks, PyNumericFormat, PyText,
+    PyTickGeneration, PyTimeTicks,
 };
 use crate::callbacks::{self, CallbackRoots};
-use crate::native_error;
 use crate::values::{
-    data::{axis_value_object, capture_axis_value},
+    data::{access::axis_object, axis_value_object, capture_axis_window},
     object_model::extract_axis_options,
 };
+use crate::{input, native_error};
 
 /// Keep policies separate: reading back a locator must not pin a formatter.
 #[derive(Default)]
@@ -45,39 +46,7 @@ fn policy_roots(py: Python<'_>, roots: &CallbackRoots) -> PyResult<CallbackRoots
     callbacks::clone_roots(py, roots)
 }
 
-fn numeric(value: &AxisValue) -> PyResult<f64> {
-    value
-        .as_numeric()
-        .ok_or_else(|| PyTypeError::new_err("Axis requires numeric coordinates"))
-}
-
-fn window_pair(window: &Bound<'_, PyTuple>) -> PyResult<(f64, f64)> {
-    if window.len() != 2 {
-        return Err(PyValueError::new_err("window must be a (min, max) tuple"));
-    }
-    Ok((
-        numeric(&capture_axis_value(&window.get_item(0)?)?)?,
-        numeric(&capture_axis_value(&window.get_item(1)?)?)?,
-    ))
-}
-
-// The native Axis owns rich exact labels. The shared axis_in decoder
-// handles "auto" and numeric generation policies, but also accepts time
-// policies and literal-only ticks for plots, which must not reach this axis.
-fn exact_major(value: &Bound<'_, PyAny>) -> PyResult<MajorTicks> {
-    if value.is_instance_of::<super::PyTimeTicks>() {
-        return Err(PyTypeError::new_err(
-            "Axis requires numeric ticks, not TimeTicks",
-        ));
-    }
-    let exact = crate::input::display_ticks(value)?
-        .into_iter()
-        .map(|(position, text)| Ok((numeric(&position)?, text)))
-        .collect::<PyResult<Vec<_>>>()?;
-    Ok(MajorTicks::exact(exact))
-}
-
-/// A numeric ruler with its own window, for placement in a Canvas grid.
+/// A numeric or temporal ruler with its own domain, for placement in a Canvas grid.
 #[pyclass(name = "Axis", module = "lichtung_plot.coordinates", frozen, weakref)]
 pub(crate) struct PyAxis {
     native: Axis,
@@ -102,14 +71,16 @@ macro_rules! axis_factories {
         #[pymethods]
         impl PyAxis {
             $(
-                /// Capture the numeric window, tick declarations and presentation policies.
+                /// Capture values for automatic limits, an explicit window, or both.
                 #[staticmethod]
-                #[pyo3(signature = (*, window, scale=None, reversed=None, major=None, ticks=None,
+                #[pyo3(signature = (*, window=None, values=None, scale=None, reversed=None, major=None, ticks=None,
                     minor=None, minor_ticks=None, breaks=None, format=None, minor_format=omitted(),
                     title=None, visible=None, result_unit=None))]
                 #[allow(clippy::too_many_arguments, reason = "shared axis_in keywords")]
                 fn $side(
-                    window: &Bound<'_, PyTuple>,
+                    py: Python<'_>,
+                    window: Option<&Bound<'_, PyTuple>>,
+                    values: Option<&Bound<'_, PyAny>>,
                     scale: Option<&Bound<'_, PyAny>>,
                     reversed: Option<bool>,
                     major: Option<&Bound<'_, PyAny>>,
@@ -123,22 +94,35 @@ macro_rules! axis_factories {
                     visible: Option<bool>,
                     result_unit: Option<String>,
                 ) -> PyResult<Self> {
-                    let mut axis = Axis::$side(window_pair(window)?).map_err(native_error)?;
+                    // Values train the native axis; only an additional window is an options edit.
+                    let (axis, limits) = match (values, window) {
+                        (Some(values), window) => (
+                            Axis::$side(input::direct_quantitative_axis(values, "values")?),
+                            window.map(Bound::as_any),
+                        ),
+                        (None, Some(window)) => (Axis::$side(capture_axis_window(window)?), None),
+                        (None, None) => return Err(PyTypeError::new_err(
+                            "Axis requires values or a window",
+                        )),
+                    };
+                    let mut axis = axis.map_err(native_error)?;
                     if major.is_some() && ticks.is_some() {
                         return Err(PyValueError::new_err("pass at most one of `major` or `ticks`"));
                     }
                     let policy = match major.or(ticks) {
                         Some(value) if value.is_instance_of::<PyString>() => Some(value),
-                        Some(value) if major.is_some() && value.is_instance_of::<PyTickGeneration>() => Some(value),
+                        Some(value) if major.is_some() && (value.is_instance_of::<PyTickGeneration>()
+                            || value.is_instance_of::<PyTimeTicks>()) => Some(value),
                         Some(value) => {
-                            axis = axis.major(exact_major(value)?);
+                            // Unlike axis_in, independent axes retain rich labels.
+                            axis = axis.major(MajorTicks::exact(input::display_ticks(value)?));
                             None
                         }
                         None => None,
                     };
-                    let minor_format = &minor_format.into_bound(window.py());
+                    let minor_format = &minor_format.into_bound(py);
                     let (options, roots) = extract_axis_options(
-                        None, scale, reversed, policy, None, minor, minor_ticks, breaks,
+                        limits, scale, reversed, policy, None, minor, minor_ticks, breaks,
                         format, false, (!is_omitted(minor_format)).then_some(minor_format),
                         minor_format.is_none(), title, visible, result_unit, false,
                     )?;
@@ -149,6 +133,11 @@ macro_rules! axis_factories {
             #[getter]
             fn side(&self) -> &'static str {
                 self.native.side().as_str()
+            }
+
+            /// Original values, including nulls and source metadata, or None for a window alone.
+            fn get_values(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+                self.native.get_values().map(|v| axis_object(py, v)).transpose()
             }
 
             /// Read the immutable declaration, before tick selection and layout.
@@ -184,8 +173,11 @@ impl PyAxisOptions {
 #[pymethods]
 impl PyAxisOptions {
     #[getter]
-    fn window(&self) -> (f64, f64) {
-        self.native().window.expect("independent numeric window")
+    fn window(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Py<PyAny>)>> {
+        self.native()
+            .get_axis_limits()
+            .map(|(lo, hi)| Ok((axis_value_object(py, &lo)?, axis_value_object(py, &hi)?)))
+            .transpose()
     }
 
     #[getter]
@@ -231,11 +223,12 @@ impl PyAxisOptions {
     }
 
     #[getter]
-    fn generation(&self, py: Python<'_>) -> PyResult<PyTickGeneration> {
-        Ok(PyTickGeneration::from_parts(
-            self.native().generation.clone(),
+    fn generation(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        tick_policy_object(
+            py,
+            self.native().get_tick_generation(),
             policy_roots(py, &self.axis.get().roots.generation)?,
-        ))
+        )
     }
 
     #[getter]

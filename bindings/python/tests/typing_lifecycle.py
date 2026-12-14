@@ -1,18 +1,20 @@
 """Static contracts for the installed lifecycle package; these functions do not run."""
 
 from typing_extensions import assert_type
+from datetime import datetime, timedelta
 from io import BytesIO
 
-from lichtung_plot import Canvas, Color, Element, NumericFormat, Output, Text, Theme, compose, scatter
+from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
-from lichtung_plot.coordinates import Axis, AxisRef, TimeTicks
+from lichtung_plot.coordinates import Axis, AxisRef, MinorTicks, TimeTicks
+from lichtung_plot.data import Duration, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
 from lichtung_plot.guides import LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
-from lichtung_plot.scales import ContinuousColorScale, ScaleChannel, ScaleRef
+from lichtung_plot.scales import ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
     FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
@@ -183,21 +185,30 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     line.get_color_label()  # type: ignore[attr-defined]
 
 
-def axis_panel_contract(times: TimeTicks, labels: list[tuple[float, str]]) -> None:
+def axis_panel_contract(
+    times: TimeTicks, labels: list[tuple[float, str]], start: datetime, end: Timestamp,
+) -> None:
     axis = Axis.bottom(window=(0, 1), major=[(0, "0"), (1, Text.math("x"))])
     assert_type(axis.get_options().exact_ticks, tuple[tuple[float, Text], ...] | None)
-    Canvas.grid(1, 1).panel(0, 0, axis)
-    Axis.top(window=(0, 1), ticks=labels)
-    Axis.right(window=(0, 1), major=times)  # type: ignore[call-overload]
+    Axis.top(window=axis.get_options().window, ticks=labels)
+    clock = Axis.right(window=(start, end), major=times)
+    options = clock.get_options()
+    assert_type(options.generation, TimeTicks)
+    Axis.left(window=options.window, major=options.generation)
+    Canvas.grid(1, 2).panel(0, 0, axis).panel(0, 1, clock)
+    Axis.left(window=(timedelta(), Duration(1)), ticks=[(Duration(1), Text("ns"))])
+    auto = Axis.bottom(values=[start, None], major=times)
+    assert_type(auto.get_options().window, None)
+    captured = auto.get_values()
+    if isinstance(captured, TimeValues):
+        Axis.top(values=captured, window=options.window, major=auto.get_options().generation)
+    Axis.left(values=[0, None, 1], window=axis.get_options().window, ticks=labels)
+    Axis.top()  # type: ignore[call-overload]
+    Axis.left(values="column")  # type: ignore[call-overload]
+    Axis.right(window=(0, 1), major=times)  # type: ignore[arg-type]
     Axis.bottom(window=(0, 1), major=[("category", "label")])  # type: ignore[list-item]
-
-
-def colorbar_contract(scale: ContinuousColorScale, fmt: NumericFormat) -> None:
-    bar = LegendGroup.colorbar(scale, title=Text("Value"), orientation="horizontal", format=fmt)
-    assert_type(bar, LegendGroup)
-    LegendGroup.colorbar(Color(0, 0, 0))  # type: ignore[arg-type]
-    LegendGroup.colorbar(scale, orientation="right")  # type: ignore[arg-type]
-    LegendGroup.colorbar(scale, format=".2f")  # type: ignore[arg-type]
+    Axis.top(window=(start, end), minor=MinorTicks.automatic())  # type: ignore[arg-type]
+    Axis.left(window=(start, end), ticks=labels)  # type: ignore[arg-type]
 
 
 def guide_panel_contract() -> None:

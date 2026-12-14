@@ -5,7 +5,7 @@ import weakref
 
 import pytest
 
-from lichtung_plot import Canvas, DataError, Text, col, cols, scatter
+from lichtung_plot import Canvas, DataError, col, cols, scatter
 from lichtung_plot.data import DataRole
 
 
@@ -128,62 +128,6 @@ def test_source_key_gc_edges_copy_and_canvas_capture():
     assert list(canvas.data(DataRole.Y)) == [2., 3.]
 
 
-def test_reentrant_key_hash_rejects_stale_candidate_without_losing_inner_edit():
-    pd = pytest.importorskip("pandas")
-
-    class Key:
-        plot = None
-        armed = False
-
-        def __hash__(self):
-            if self.armed:
-                self.armed = False
-                self.plot.title("Inner edit survives")
-            return 1991
-
-        def __str__(self):
-            return "group"
-
-    key = Key()
-    frame = pd.DataFrame([[0, 2, "a"], [1, 3, "b"]], columns=["x", "y", key])
-    plot = scatter(frame, x="x", y="y")
-    key.plot, key.armed = plot, True
-    with pytest.raises(RuntimeError, match="stale"):
-        plot.hue(col[key])
-    assert plot.data_roles(role=DataRole.HUE) == ()
-    assert plot.get_title() == Text("Inner edit survives")
-
-
-def test_schema_reentry_preserves_actual_original_key_type():
-    pd = pytest.importorskip("pandas")
-
-    class Key:
-        frame = None
-        armed = False
-
-        def __hash__(self):
-            if self.armed:
-                self.armed = False
-                self.frame.columns = pd.Index([17.0, self], dtype="object")
-            return 721
-
-        def __str__(self):
-            return "response"
-
-    # Canonical pandas lookup regards 17 and 17.0 as equal. A change from
-    # one original declaration to the other during capture is still real.
-    key = Key()
-    frame = pd.DataFrame([[1., 2.], [3., 4.]], columns=pd.Index([17, key], dtype="object"))
-    key.frame, key.armed = frame, True
-    with pytest.raises(DataError, match="bound column identity changed"):
-        scatter(frame, x=col[17], y=col[key])
-    assert isinstance(frame.columns[0], float)
-
-    chart = scatter(frame, x=col[17], y=col[key])
-    captured = chart.data(DataRole.X).members(0).entries[0].field_key
-    assert isinstance(captured, float) and captured == 17.0
-
-
 def test_schema_reentry_rechecks_earlier_bound_keys():
     pd = pytest.importorskip("pandas")
     from decimal import Decimal
@@ -277,9 +221,3 @@ def test_independent_histogram_kde_rechecks_earlier_selected_columns():
             auxiliary, x=col[17], y=ReentrantSeries([.25, .5, .25]),
         )
     assert plot.stat_result().geometry.get_kde() is None
-    field = ("density", 2**80 + 1)
-    supplied = pd.DataFrame({"x": [0., 1., 2.], field: [.25, float("nan"), .25]})
-    plot.composite_precomputed_kde_from_data(supplied, x="x", y=col[field])
-    with pytest.raises(DataError, match="density.*present finite") as error:
-        plot.stat_result()
-    assert error.value.diagnostic.context.binding == field

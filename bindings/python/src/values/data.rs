@@ -1,6 +1,7 @@
 //! Read-only, owned scientific values and complete external keys.
 
 use lichtung_plot::{
+    coordinates::AxisValue,
     data::{
         ArrayElementType, ArrayValueType, ArrayValues, Bounds, Date, DateValues, Duration,
         DurationUnit, DurationValues, ExactInteger, IntegerValues, IntervalClosed, IntervalKey,
@@ -509,6 +510,15 @@ impl PyLocalTimestamp {
     }
 }
 
+pub(super) fn interval_closed_name(closed: IntervalClosed) -> &'static str {
+    match closed {
+        IntervalClosed::Left => "left",
+        IntervalClosed::Right => "right",
+        IntervalClosed::Both => "both",
+        IntervalClosed::Neither => "neither",
+    }
+}
+
 #[pyclass(
     name = "IntervalKey",
     module = "lichtung_plot.data",
@@ -534,12 +544,7 @@ impl PyIntervalKey {
     }
     #[getter]
     fn closed(&self) -> &'static str {
-        match self.native.closed() {
-            IntervalClosed::Left => "left",
-            IntervalClosed::Right => "right",
-            IntervalClosed::Both => "both",
-            IntervalClosed::Neither => "neither",
-        }
+        interval_closed_name(self.native.closed())
     }
 }
 
@@ -992,9 +997,19 @@ fn temporal_local(value: &Bound<'_, PyAny>) -> PyResult<LocalTimestamp> {
     }
 }
 
-pub(crate) fn capture_axis_value(
-    value: &Bound<'_, PyAny>,
-) -> PyResult<lichtung_plot::coordinates::AxisValue> {
+pub(crate) fn capture_axis_window(window: &Bound<'_, PyTuple>) -> PyResult<(AxisValue, AxisValue)> {
+    if window.len() != 2 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "window must be a (min, max) tuple",
+        ));
+    }
+    Ok((
+        capture_axis_value(&window.get_item(0)?)?,
+        capture_axis_value(&window.get_item(1)?)?,
+    ))
+}
+
+pub(crate) fn capture_axis_value(value: &Bound<'_, PyAny>) -> PyResult<AxisValue> {
     if value.is_instance_of::<PyBool>() {
         return Err(PyTypeError::new_err(
             "boolean values are not valid axis coordinates",
@@ -1002,17 +1017,23 @@ pub(crate) fn capture_axis_value(
     }
     if value.is_instance_of::<PyInt>()
         || value.is_instance_of::<PyFloat>()
-        || crate::input::instance(value, "numpy", "integer")?
         || crate::input::instance(value, "numpy", "floating")?
     {
-        return Ok(lichtung_plot::coordinates::AxisValue::Numeric(
-            value.extract::<f64>()?,
-        ));
+        return Ok(AxisValue::Numeric(value.extract::<f64>()?));
+    }
+    if crate::input::instance(value, "numpy", "integer")? {
+        // A timedelta64[ns] scalar is an integer subclass and can convert to float.
+        if crate::input::instance(value, "numpy", "timedelta64")? {
+            return Err(PyTypeError::new_err(
+                "use timedelta or Duration for an elapsed axis coordinate",
+            ));
+        }
+        return Ok(AxisValue::Numeric(value.extract::<f64>()?));
     }
     match capture_key(value)? {
-        RawKey::Date(date) => Ok(lichtung_plot::coordinates::AxisValue::Date(date)),
-        RawKey::Instant(ts) => Ok(lichtung_plot::coordinates::AxisValue::Instant(ts)),
-        RawKey::Duration(dur) => Ok(lichtung_plot::coordinates::AxisValue::Duration(dur)),
+        RawKey::Date(date) => Ok(AxisValue::Date(date)),
+        RawKey::Instant(ts) => Ok(AxisValue::Instant(ts)),
+        RawKey::Duration(dur) => Ok(AxisValue::Duration(dur)),
         RawKey::LocalTimestamp(_) => Err(PyTypeError::new_err(
             "naive datetime without timezone is not a valid instant coordinate; attach a timezone or use Timestamp",
         )),
@@ -1022,21 +1043,12 @@ pub(crate) fn capture_axis_value(
     }
 }
 
-pub(crate) fn axis_value_object(
-    py: Python<'_>,
-    value: &lichtung_plot::coordinates::AxisValue,
-) -> PyResult<Py<PyAny>> {
+pub(crate) fn axis_value_object(py: Python<'_>, value: &AxisValue) -> PyResult<Py<PyAny>> {
     match value {
-        lichtung_plot::coordinates::AxisValue::Numeric(n) => {
-            Ok(PyFloat::new(py, *n).into_any().unbind())
-        }
-        lichtung_plot::coordinates::AxisValue::Date(d) => date_object(py, *d),
-        lichtung_plot::coordinates::AxisValue::Instant(ts) => {
-            Ok(Py::new(py, PyTimestamp { native: ts.clone() })?.into_any())
-        }
-        lichtung_plot::coordinates::AxisValue::Duration(dur) => {
-            Ok(Py::new(py, PyDuration { native: *dur })?.into_any())
-        }
+        AxisValue::Numeric(n) => Ok(PyFloat::new(py, *n).into_any().unbind()),
+        AxisValue::Date(d) => date_object(py, *d),
+        AxisValue::Instant(ts) => Ok(Py::new(py, PyTimestamp { native: ts.clone() })?.into_any()),
+        AxisValue::Duration(dur) => Ok(Py::new(py, PyDuration { native: *dur })?.into_any()),
         _ => Err(PyTypeError::new_err("unsupported native axis value")),
     }
 }

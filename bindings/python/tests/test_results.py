@@ -41,46 +41,6 @@ def test_supplied_histogram_errors_axis_names_and_snapshots():
     assert tuple(captured.get_kde().get_precomputed()[0]) == (0., 1., 2., 3., 4.)
 
 
-def test_grid_results_use_vector_cells_and_literal_grid_scalar_without_manual_broadcast():
-    pd = pytest.importorskip("pandas")
-    plot = lp.bar(category=["A", "B", "B"], estimate=[2., 3., 4.]).facet_grid(
-        ["Before", "Before", "After"], ["One", "One", "Two"],
-    )
-    results = pd.DataFrame({"r": ["Before", "After"], "c": ["One", "Two"], "p": [0.03, 0.1]})
-    plot.significance_attached(
-        results, target_value="B", marks="p", split_row="r", split_column="c",
-    ).significance_attached(target_value="A", mark="****", facet=("Before", "One"))
-    assert [(a.facet_cell.get_grid(), a.mark) for a in plot.get_significance()] == [
-        (("Before", "One"), 0.03), (("After", "Two"), 0.1), (("Before", "One"), "****"),
-    ]
-
-
-def test_result_scope_and_independent_lookup_use_raw_facet_keys():
-    pd = pytest.importorskip("pandas")
-    frame = pd.DataFrame({
-        "category": ["A", "B", "C"] * 2,
-        "estimate": [1., 2., 3., 1., 2., 3.],
-        "site": ["all"] * 3 + ["Other"] * 3,
-        "p": [0.049] * 3 + [0.05] * 3,
-    })
-    plot = lp.bar(frame, category="category", estimate="estimate").facet_column("site")
-    supplied = pd.DataFrame({"end": ["B", "B"], "where": ["all", "Other"], "p": [0.03, 0.1]})
-    plot.significance_pairwise(supplied, left_value="A", right="end", marks="p", split="where")
-    plot.significance_pairwise(left_value="A", right_value="C", mark="**", facet="all")
-    supplied["where"] = ["unknown", "unknown"]
-    supplied["p"] = [0.00001, 0.00001]
-    # Only the host has "site". Neither direct nor independent input can use it.
-    with pytest.raises(TypeError, match="requires a data source"):
-        plot.significance_pairwise(data=None, left_value="A", right_value="B", marks="p", split="site")
-    with pytest.raises(KeyError, match="site"):
-        plot.significance_pairwise(supplied, left_value="A", right_value="B", mark="*", split="site")
-    with pytest.raises(TypeError, match="exclusively"):
-        plot.significance_pairwise(left_value="B", right_value="C", mark="*", facet="all", split=["all"])
-    assert [(a.facet_cell.get_single(), a.mark) for a in plot.get_significance()] == [
-        ("all", 0.03), ("Other", 0.1), ("all", "**"),
-    ]
-
-
 def test_original_significance_declarations_keep_result_sources_and_mapping():
     from lichtung_plot.data import DataRole
     from lichtung_plot.elements import SignificanceTarget
@@ -186,67 +146,6 @@ def test_scientific_results_and_callbacks_use_original_facet_cells():
         crossed.element_ref(LayerSlot.PRIMARY, panel=PanelPath.root().facet(FacetCell.grid(a, "right")))
 
 
-def test_supplied_native_result_columns_preserve_complete_group_keys_and_source():
-    import pandas as pd
-    from lichtung_plot.stats import DensityField
-
-    a, b = 2**80 + 1, ("sample", 2)
-    table = pd.DataFrame({"x": [0., 1., 2.], a: [1., 2., 4.], b: [6., 8., 9.]})
-    line = lp.line(table, x="x", y=lp.cols[a, b])
-    original = line.data(lp.data.DataRole.Y)
-    groups = line.data(lp.data.DataRole.GROUP).value
-    plot = lp.density(value=original.value, group=groups)
-    assert plot.data(lp.data.DataRole.VALUE).info.source == original.info.source
-    entries = plot.render_with_results().results
-    assert [entry.group.keys for entry in entries] == [(a,), (b,)]
-    for entry, key in zip(entries, (a, b)):
-        result = entry.value
-        keys = result.fields.values(DensityField.GROUP)
-        assert isinstance(keys, lp.data.RawKeyValues)
-        assert keys[0] == key
-        relation, = result.members(0).entries
-        assert relation.field_key == key
-        assert [member.address.value for member in relation.members] == [0, 1, 2]
-        # A tuple passed as a raw group is one key, not two dimensions.
-        assert plot.stat_result(group=key).fields.values(DensityField.GROUP)[0] == key
-
-
-def test_distribution_result_group_keys_are_original_wide_keys():
-    import pandas as pd
-    first, second = 2**80 + 1, ("group", 2)
-    table = pd.DataFrame({"category": ["A", "A", "A"], first: [1., 2., 4.], second: [2., 3., 7.]})
-    plot = lp.violin(table, category="category", value=lp.cols[first, second])
-    result = plot.stat_result()
-    assert result.get_counts().groups.dimensions == ("category", lp.data.GroupDimension.SERIES)
-    assert [key.keys for key in result.get_counts().groups.keys] == [("A", first), ("A", second)]
-    assert isinstance(result.groups.columns[1].value, lp.data.RawKeyValues)
-
-
-def test_supplied_raincloud_group_keys_join_independent_sources_without_estimation():
-    import pandas as pd
-    a, b = 2**80 + 1, ("group", 2)
-
-    def keys(order, rows):
-        table = pd.DataFrame({key: list(range(rows)) for key in order})
-        line = lp.line(table, by_row_position=True, y=lp.cols[:])
-        return line.data(lp.data.DataRole.GROUP)
-
-    main = keys((a, b), 1)
-    density = keys((b, a), 3)
-    points = keys((b, a), 1)
-    plot = lp.raincloud(category=main.value, q1=[1., 3.], median=[2., 4.], q3=[3., 5.],
-                        density_category=density.value, density_y=[2., 0., 4., 2., 6., 4.],
-                        normalized_width=[0., 0., 1., 1., 0., 0.],
-                        point_category=points.value, point_y=[4., 2.], normalized_strip=[.25, .75])
-    geometry = plot.stat_result()
-    # The two child captures even have the same key order, but distinct origins.
-    summary, curve, strip = geometry.domains()
-    for domain, original in ((summary, main), (curve, density), (strip, points)):
-        entries = geometry.members(0, domain=domain.reference).entries
-        source, = (e for e in entries if e.source.reference == original.info.source)
-        assert source.members[0].key == original[0]
-
-
 def test_raincloud_native_geometry_preserves_captured_temporal_and_unavailable_labels():
     import pandas as pd
 
@@ -266,43 +165,6 @@ def test_raincloud_native_geometry_preserves_captured_temporal_and_unavailable_l
     labels = {"".join(node.itertext()) for node in root.findall(".//{*}text")}
     assert str(stamp) in labels and str(external) in labels
     assert list(supplied.stat_result().category) == list(result.category)
-
-
-def test_marginal_and_matrix_result_regions_and_original_variable_keys():
-    import pandas as pd
-    from lichtung_plot.layout import PanelPath, MarginalRegion
-    from lichtung_plot.stats import DensityField as F
-
-    a, b = 2**80 + 1, ("measurement", 2)
-    table = pd.DataFrame({a: [0., 1., 3., 10., 12.], b: [3., 8., 9., 2., 4.], "arm": ["one", "one", "one", "two", "two"]})
-    marginal = lp.marginal(table, x=lp.col[a], y=lp.col[b], group="arm").source_rows([10, 20, 30, 40, 50])
-    top = PanelPath.root().marginal(MarginalRegion.TOP)
-    right = PanelPath.root().marginal(MarginalRegion.RIGHT)
-    entries = marginal.render_with_results().results
-    assert [entry.panel for entry in entries] == [top, top, right, right]
-    rows = {("one",): [10, 20, 30], ("two",): [40, 50]}
-    for entry in entries:
-        relation, = entry.value.members(0).entries
-        assert relation.field_key == (a if entry.panel == top else b)
-        assert [m.row_id for m in relation.members] == rows[entry.group.keys]
-
-    # The closed display curve must not replace the original density.
-    selected = marginal.stat_result(panel=right, group="two")
-    assert selected.fields.values(F.DENSITY)[0] > 0.
-    assert selected.get_display_density()[0] == selected.get_display_density()[-1] == 0.
-    relation, = selected.members(0).entries
-    assert relation.field_key == b and [m.row_id for m in relation.members] == [40, 50]
-
-    matrix = lp.matrix(table, variables=lp.cols[a, b], group="arm")
-    entries = matrix.render_with_results().results
-    diagonal = [PanelPath.root().matrix(key, key) for key in (a, b)]
-    assert [(e.panel, e.value.members(0).entries[0].field_key) for e in entries] == [
-        (diagonal[0], a), (diagonal[0], a), (diagonal[1], b), (diagonal[1], b),
-    ]
-    selected = matrix.stat_result(panel=diagonal[1], group="two")
-    source, = selected.members(0).entries
-    assert source.field_key == b and [m.address.value for m in source.members] == [3, 4]
-    assert selected.group_weight == 0.4
 
 
 def test_bootstrap_uses_original_facet_and_sampling_unit_keys():

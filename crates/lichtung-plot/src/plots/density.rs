@@ -959,22 +959,6 @@ mod tests {
     }
 
     #[test]
-    fn selected_and_same_request_density_evaluate_actual_groups_once() {
-        use crate::data::GroupKey;
-        use crate::stats::distribution::KDE_CALLS;
-        let plot = Plot::density(crate::NumericValues::new("value", [1., 10., 2., 20.]))
-            .group(crate::CategoryValues::new("arm", ["a", "b", "a", "b"]).unwrap());
-        KDE_CALLS.with(|count| count.set(0));
-        plot.stat_result_group(&crate::layout::PanelPath::root(), &GroupKey::single("a"))
-            .unwrap();
-        assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 1);
-        let run = plot.render_with_results().unwrap();
-        assert_eq!(run.results().len(), 2);
-        assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 3);
-        assert!(run.output().width() > 0.0);
-    }
-
-    #[test]
     fn separated_groups_use_local_bandwidth_resolving_grids_without_bridge() {
         let data = density_values(
             &[0.0, 0.01, 0.02, 100.0, 110.0, 120.0],

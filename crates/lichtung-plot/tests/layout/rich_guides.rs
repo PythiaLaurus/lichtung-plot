@@ -1,7 +1,9 @@
 use lichtung_plot::{
     coordinates::Orientation,
     elements::{LayerKey, LayerSlot, PointLayer},
-    guides::{CanvasLegendPolicy, LegendComposition, LegendEntry, LegendGroup, LegendSymbol},
+    guides::{
+        CanvasLegendPolicy, GuideHit, LegendComposition, LegendEntry, LegendGroup, LegendSymbol,
+    },
     kind,
     layout::PanelPath,
     output::Format,
@@ -359,10 +361,20 @@ fn shared_guide_freezes_the_font_selected_at_parent_width() -> Result<()> {
     Ok(())
 }
 
+fn polygon_corner(polygon: roxmltree::Node<'_, '_>) -> (f64, f64) {
+    let vertices = polygon.attribute("points").unwrap();
+    let (x, y) = vertices
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .split_once(',')
+        .unwrap();
+    (x.parse().unwrap(), y.parse().unwrap())
+}
+
 #[test]
 fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()> {
     use lichtung_plot::{
-        guides::GuideHit,
         layout::{InkExtent, PaintRole, RectRef},
         recipe::CanvasRecipeScope,
     };
@@ -433,10 +445,8 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
 
     // Probe the old frame at the published keys, not at the label boxes.
     for (index, color) in [blue, other, clear, blue].into_iter().enumerate() {
-        let vertices = swatches[index].attribute("points").unwrap();
-        let corner = vertices.split_whitespace().next().unwrap();
-        let (x, y) = corner.split_once(',').unwrap();
-        let (x, y) = (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap() - 0.5);
+        let (x, y) = polygon_corner(swatches[index]);
+        let y = y - 0.5;
         assert!(frame.hit_test((x - 0.5, y))?.is_empty());
         let hits = frame.hit_test((x + 0.5, y))?;
         if color == clear {
@@ -456,6 +466,47 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
         assert!(hit.element().is_none() && hit.layer_slot().is_none());
         assert!(hit.source_rows().is_none() && hit.data_position().is_none());
     }
+    Ok(())
+}
+
+#[test]
+fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
+    use lichtung_plot::style::{LinePattern, PointShape, StyleOverride};
+
+    let ink = Color::rgb(24, 36, 48);
+    let wash = ink.alpha(0.375)?;
+    let stroke = LegendSymbol::line(wash)
+        .width(2.)?
+        .pattern(LinePattern::Solid)?;
+    let marker = LegendSymbol::point(ink)
+        .shape(PointShape::Circle)?
+        .radius(3)?
+        .point_outline(StyleOverride::Disabled)?;
+    let key = LegendSymbol::combine([stroke.clone(), marker, LegendSymbol::fill(wash), stroke])?;
+    let group = LegendGroup::entries([LegendEntry::new("overlay", key)])?;
+    let frame = Canvas::grid(1, 1)?
+        .panel(0, 0, group)?
+        .render_for_picking()?;
+    let display = svg(frame.output())?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let circle = doc
+        .descendants()
+        .find(|n| n.has_tag_name("circle"))
+        .unwrap();
+    let coord = |name| circle.attribute(name).unwrap().parse::<f64>().unwrap();
+    let parts = |dx| -> Result<Vec<_>> {
+        let hits = frame.hit_test((coord("cx") + dx, coord("cy")))?;
+        Ok(hits
+            .iter()
+            .map(|hit| match hit.guide() {
+                Some(&GuideHit::Symbol { part, color, .. }) => (part, color),
+                _ => panic!("unexpected key hit: {hit:?}"),
+            })
+            .collect())
+    };
+    // Only the opaque marker hides the first stroke. Both strokes survive beside it.
+    assert_eq!(parts(0.)?, [(3, wash), (2, wash), (1, ink)]);
+    assert_eq!(parts(4.)?, [(3, wash), (2, wash), (0, wash)]);
     Ok(())
 }
 
@@ -488,8 +539,43 @@ fn authored_group_does_not_join_a_shared_continuous_guide() -> Result<()> {
 }
 
 #[test]
+fn unlabelled_strip_keeps_duplicate_identity_across_a_transparent_cell() -> Result<()> {
+    use lichtung_plot::layout::{InkExtent, PaintRole};
+
+    let blue = Color::rgba(0, 24, 96, 0.5)?;
+    let strip = LegendGroup::swatches([blue, Color::rgba(1, 2, 3, 0.)?, blue])?.cell_size(19.25)?;
+    let frame = Canvas::grid(1, 2)?
+        .panel(0, 1, strip)?
+        .render_for_picking()?;
+    assert!(!svg(frame.output())?.contains("<text "));
+    let report = frame.output().layout_report()?;
+    let batch = report
+        .paint_order()
+        .iter()
+        .find(|b| b.role() == PaintRole::Legend)
+        .unwrap();
+    let InkExtent::Bounds(b) = batch.ink() else {
+        panic!("missing strip ink")
+    };
+    let center = (b.left() + b.width() / 2., b.top() + b.height() / 2.);
+    assert!(frame.hit_test(center)?.is_empty());
+    let hits = frame.hit_test((center.0 + 19.25, center.1))?;
+    assert_eq!(hits[0].panel(), &PanelPath::from((0, 1)));
+    assert_eq!(
+        hits[0].guide(),
+        Some(&GuideHit::Swatch {
+            section: 0,
+            index: 2,
+            color: blue
+        })
+    );
+    Ok(())
+}
+
+#[test]
 fn reused_colorbar_formats_at_each_canvas_anchor() -> Result<()> {
-    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(7., 7.)?))?;
+    let value = 7_f64.next_up();
+    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(value, value)?))?;
     let bar = LegendGroup::colorbar(scale)?.format(
         lichtung_plot::NumericFormat::default().set_function(|ctx| {
             let (_, column) = ctx.owner().canvas_cell().unwrap();
@@ -498,12 +584,72 @@ fn reused_colorbar_formats_at_each_canvas_anchor() -> Result<()> {
             ]))
         }),
     );
-    let out = Canvas::grid(1, 2)?
+    let frame = Canvas::grid(1, 2)?
         .panel(0, 0, &bar)?
         .panel(0, 1, bar)?
-        .render()?;
-    let display = svg(&out)?;
+        .render_for_picking()?;
+    let out = frame.output();
+    let display = svg(out)?;
     assert!(display.contains(">column 0</text>") && display.contains(">column 1</text>"));
+    let panel = PanelPath::from((0, 1));
+    let ink = out
+        .text_metrics_in(&panel, TextTarget::guide_number(0, 0))?
+        .page_ink_bounds()
+        .unwrap();
+    let center = (ink.left() + ink.width() / 2., ink.top() + ink.height() / 2.);
+    let hits = frame.hit_test_with_radius(center, ink.height())?;
+    let expected = GuideHit::ColorbarTick {
+        section: 0,
+        index: 0,
+        value,
+    };
+    assert_eq!(hits[0].panel(), &panel);
+    assert_eq!(hits[0].guide(), Some(&expected));
+    Ok(())
+}
+
+#[test]
+fn routed_colorbar_picks_the_source_interval_beside_a_transparent_bin() -> Result<()> {
+    use lichtung_plot::{data::IntervalClosed, guides::Legend};
+
+    let ramp = lichtung_plot::Theme::publication()
+        .color_scales()
+        .get_sequential()
+        .reversed();
+    let scale = ContinuousColorScale::binned([0., 2., 9.], true, Some(ramp))?
+        .alpha_range(Some((0., 0.375)))?;
+    let color = scale.map_value(Some(9.))?;
+    let plot = Plot::heatmap(
+        CategoryValues::new("x", ["A", "B"])?,
+        CategoryValues::new("y", ["run", "run"])?,
+        NumericValues::new("mass", [1., 8.]),
+    )
+    .continuous_color_scale(scale);
+    let frame = Canvas::grid(1, 2)?
+        .panel(0, 0, plot)?
+        .panel(0, 1, Legend::from_panel((0, 0)))?
+        .render_for_picking()?;
+    // Probe both sides of the published join in the destination, not the heatmap.
+    let display = svg(frame.output())?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let tile = doc
+        .descendants()
+        .rfind(|n| n.has_tag_name("polygon"))
+        .unwrap();
+    let (x, y) = polygon_corner(tile);
+    assert!(frame.hit_test((x + 1., y + 0.25))?.is_empty());
+    let hits = frame.hit_test((x + 1., y - 0.25))?;
+    let expected = GuideHit::ColorbarBin {
+        section: 0,
+        index: 1,
+        lower: 2.,
+        upper: 9.,
+        closed: IntervalClosed::Right,
+        color,
+    };
+    assert_eq!(hits[0].guide(), Some(&expected));
+    assert_eq!(hits[0].panel(), &PanelPath::from((0, 1)));
+    assert!(hits[0].element().is_none() && hits[0].source_rows().is_none());
     Ok(())
 }
 

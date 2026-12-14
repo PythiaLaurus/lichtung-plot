@@ -1,8 +1,17 @@
-//! A single ruler has its own domain and no observation source.
+//! A single ruler owns its domain without a paired coordinate or Plot.
 use super::time::{PreparedTemporalAxis, TemporalExactTick};
 use super::{AxisOptions, AxisSide, AxisValue, AxisWindow};
-use crate::layout::{AuthoredAxisSpec, DisplayTick};
+use crate::data::AxisValues;
+use crate::layout::{AuthoredAxisSpec, DisplayTick, RangeProvenance};
 use crate::{Error, Result, Text};
+use std::sync::Arc;
+
+mod categories;
+mod input;
+pub use input::AxisInput;
+use input::{AxisData, Observed};
+
+const NAME: &str = "independent Canvas axis";
 
 /// Explicit major positions in increasing data order, with verbatim labels.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,8 +54,29 @@ impl MajorTicks {
     }
 }
 
-/// A numeric or temporal axis for an independent Canvas slot.
-/// Supply a validated [`AxisWindow`] or a pair of endpoints of the same type.
+/// A numeric, temporal or categorical axis for an independent Canvas slot.
+/// Supply typed values for automatic limits or category bands, or an explicit
+/// [`AxisWindow`] or pair of endpoints of the same type.
+///
+/// ```
+/// use lichtung_plot::{coordinates::Axis, data::TimeValues, NumericValues};
+/// let pressure = Axis::bottom(NumericValues::nullable("kPa", [Some(98.), None, Some(101.)]))?;
+/// let clock = Axis::top(TimeValues::unix_ns("time", [Some(0), Some(13)])?)?;
+/// assert!(pressure.get_options().get_axis_limits().is_none());
+/// assert_eq!(clock.get_values().unwrap().len(), 2);
+/// # Ok::<(), lichtung_plot::Error>(())
+/// ```
+///
+/// ```
+/// use lichtung_plot::{coordinates::Axis, data::{RawKey, RawKeyValues}, Text};
+/// let groups = RawKeyValues::new("group", [1.into(), "1".into(), 1.into()])?;
+/// let axis = Axis::left(groups)?
+///     .category_order([RawKey::from("1"), 1.into()])?
+///     .category_label(1, Text::math("x_1"))?;
+/// assert_eq!(axis.get_category_keys().unwrap()[0], RawKey::from("1"));
+/// assert_eq!(axis.get_values().unwrap().len(), 3);
+/// # Ok::<(), lichtung_plot::Error>(())
+/// ```
 ///
 /// ```
 /// use lichtung_plot::{Canvas, coordinates::{Axis, AxisOptions, AxisTick, MajorTicks}};
@@ -61,32 +91,25 @@ impl MajorTicks {
 pub struct Axis {
     side: AxisSide,
     options: AxisOptions,
+    data: Option<Arc<AxisData>>,
 }
 
 impl Axis {
-    fn new(side: AxisSide, window: impl TryInto<AxisWindow, Error: Into<Error>>) -> Result<Self> {
-        let window = window.try_into().map_err(Into::into)?;
-        Ok(Self {
-            side,
-            options: AxisOptions::new().axis_limits(window.lower, window.upper)?,
-        })
-    }
-
     /// Horizontal axis with labels below the spine.
-    pub fn bottom(window: impl TryInto<AxisWindow, Error: Into<Error>>) -> Result<Self> {
-        Self::new(AxisSide::Bottom, window)
+    pub fn bottom<K>(input: impl AxisInput<K>) -> Result<Self> {
+        input.into_axis(AxisSide::Bottom)
     }
     /// Horizontal axis with labels above the spine.
-    pub fn top(window: impl TryInto<AxisWindow, Error: Into<Error>>) -> Result<Self> {
-        Self::new(AxisSide::Top, window)
+    pub fn top<K>(input: impl AxisInput<K>) -> Result<Self> {
+        input.into_axis(AxisSide::Top)
     }
     /// Vertical axis with labels to the left.
-    pub fn left(window: impl TryInto<AxisWindow, Error: Into<Error>>) -> Result<Self> {
-        Self::new(AxisSide::Left, window)
+    pub fn left<K>(input: impl AxisInput<K>) -> Result<Self> {
+        input.into_axis(AxisSide::Left)
     }
     /// Vertical axis with labels to the right.
-    pub fn right(window: impl TryInto<AxisWindow, Error: Into<Error>>) -> Result<Self> {
-        Self::new(AxisSide::Right, window)
+    pub fn right<K>(input: impl AxisInput<K>) -> Result<Self> {
+        input.into_axis(AxisSide::Right)
     }
 
     /// Set the major labels. Direction changes only the projection, not their indices.
@@ -140,6 +163,12 @@ impl Axis {
         self.side
     }
 
+    /// The original training vector, including null slots and source metadata.
+    /// Explicit limits on a data-backed axis do not replace this vector.
+    pub fn get_values(&self) -> Option<&AxisValues> {
+        self.data.as_deref().map(|data| &data.values)
+    }
+
     /// Read the declaration, before tick generation or text fitting.
     pub const fn get_options(&self) -> &AxisOptions {
         &self.options
@@ -173,97 +202,108 @@ impl Axis {
     }
 
     pub(crate) fn admit(self) -> Result<AxisSource> {
-        const NAME: &str = "independent Canvas axis";
         let mut spec = AuthoredAxisSpec::default();
         let mut title = None;
         let mut visible = true;
         self.options
             .apply_to_authored(&mut spec, &mut title, &mut visible);
         spec.validate(NAME)?;
-        let temporal = if let Some(window) = &spec.temporal_window {
-            let unsupported = |field: &str| {
-                Error::Data(
-                    format!(
-                        "{NAME}: {field} is not supported for {} windows",
-                        window.kind().label()
-                    )
-                    .into(),
-                )
-            };
-            // Disabling minor positions preserves a separately configured formatter.
-            let minor = &self.options.minor_ticks;
-            if minor.is_enabled() || minor.labels_visible() {
-                return Err(unsupported("minor_ticks"));
-            }
-            if minor.get_format().is_some() {
-                return Err(unsupported("minor_format"));
-            }
-            if self.options.result_unit.is_some() {
-                return Err(unsupported("result_unit"));
-            }
-            if self.options.has_numeric_only_fields() {
-                return Err(Error::Data(format!(
-                    "{NAME}: numeric ticks, formats, scales or breaks cannot be applied to {} windows",
-                    window.kind().label()
-                ).into()));
-            }
-            if let Some(policy) = &spec.time_generation {
-                policy.validate_for(window.kind(), NAME)?;
-            }
-            Some(window.prepare()?)
-        } else {
-            if spec.window.is_none() {
-                return Err(Error::Data(
-                    format!("{NAME} requires an explicit window").into(),
-                ));
-            }
+        let temporal = self.prepare_time(&spec)?;
+        if let Some(categories) = self.categories() {
+            self.reject_numeric_options("categorical")?;
             if self.options.has_temporal_fields() {
                 return Err(Error::Data(
-                    format!("{NAME}: temporal ticks require a temporal window").into(),
+                    format!("{NAME}: temporal options cannot be applied to categories").into(),
                 ));
             }
-            Self::validate_numeric(&mut spec)?;
-            None
-        };
+            spec.category_labels = categories.selection.clone();
+        } else if temporal.is_none() {
+            if self.options.has_temporal_fields() {
+                return Err(Error::Data(
+                    format!("{NAME}: temporal options require a temporal axis").into(),
+                ));
+            }
+            spec.breaks = super::scale::normalize_breaks(&spec.breaks, NAME)?;
+        }
         if let Some(label) = &title {
             label.validate_content("independent axis title")?;
         }
-        Ok(AxisSource {
+        let source = AxisSource {
             side: self.side,
             spec,
+            data: self.data,
             temporal,
             title,
             visible,
-        })
+        };
+        if source.category_keys().is_none() && source.temporal.is_none() {
+            source.validate_numeric()?;
+        }
+        Ok(source)
     }
 
-    fn validate_numeric(spec: &mut AuthoredAxisSpec) -> Result<()> {
-        spec.breaks = super::scale::normalize_breaks(&spec.breaks, "independent Canvas axis")?;
-        let window = spec.window.expect("numeric window").pair();
-        // Validate break coverage before replacement, without executing a
-        // user transform outside the root operation.
-        let scale = if spec.scale.is_function() {
-            &super::AxisScale::Linear
-        } else {
-            spec.scale
-                .validate_range(window, "independent Canvas axis")?;
-            &spec.scale
-        };
-        super::scale::PiecewiseBreakMap::build(window, scale, &spec.breaks)?;
-        if let Some(ticks) = &spec.exact_ticks {
-            for (index, tick) in ticks.iter().enumerate() {
-                let next = spec.breaks.partition_point(|b| b.upper() <= tick.position);
-                if spec
-                    .breaks
-                    .get(next)
-                    .is_some_and(|b| b.contains_open(tick.position))
-                {
-                    return Err(Error::Data(
-                        format!("independent Canvas axis: exact tick {index} lies inside a break")
+    fn prepare_time(&self, spec: &AuthoredAxisSpec) -> Result<Option<PreparedTemporalAxis>> {
+        let window = spec.temporal_window.as_ref();
+        let temporal = match self.data.as_deref().map(|data| &data.observed) {
+            Some(Observed::Numeric(_) | Observed::Categories(_)) => return Ok(None),
+            Some(Observed::Temporal(collector)) => {
+                if let Some(window) = window {
+                    if Some(window.kind()) != collector.kind {
+                        return Err(Error::Data(
+                            format!(
+                                "{NAME}: {} limits do not match the data kind",
+                                window.kind().label()
+                            )
                             .into(),
-                    ));
+                        ));
+                    }
                 }
+                collector.build(window.map(super::time::TemporalWindow::exact_pair))?
             }
+            None => window
+                .map(super::time::TemporalWindow::prepare)
+                .transpose()?,
+        };
+        let Some(temporal) = temporal else {
+            return Ok(None);
+        };
+        let kind = temporal.kind();
+        self.reject_numeric_options(kind.label())?;
+        if let Some(policy) = &spec.time_generation {
+            policy.validate_for(kind, NAME)?;
+        }
+        if window.is_none() {
+            if let Some(ticks) = &spec.temporal_exact_ticks {
+                temporal.validate_exact_ticks(ticks, temporal.exact_bounds(), NAME)?;
+            }
+        }
+        Ok(Some(temporal))
+    }
+
+    fn reject_numeric_options(&self, kind: &str) -> Result<()> {
+        let unsupported = |field: &str| {
+            Error::Data(format!("{NAME}: {field} is not supported for {kind} axes").into())
+        };
+        // Disabling minor positions preserves a separately configured formatter.
+        let minor = &self.options.minor_ticks;
+        if minor.is_enabled() || minor.labels_visible() {
+            return Err(unsupported("minor_ticks"));
+        }
+        if minor.get_format().is_some() {
+            return Err(unsupported("minor_format"));
+        }
+        if self.options.result_unit.is_some() {
+            return Err(unsupported("result_unit"));
+        }
+        let numeric = if self.categories().is_some() {
+            self.options.has_category_conflict()
+        } else {
+            self.options.has_numeric_only_fields()
+        };
+        if numeric {
+            return Err(Error::Data(format!(
+                "{NAME}: numeric limits, ticks, formats, scales or breaks cannot be applied to {kind} axes"
+            ).into()));
         }
         Ok(())
     }
@@ -273,7 +313,82 @@ impl Axis {
 pub(crate) struct AxisSource {
     pub(crate) side: AxisSide,
     pub(crate) spec: AuthoredAxisSpec,
+    data: Option<Arc<AxisData>>,
     pub(crate) temporal: Option<PreparedTemporalAxis>,
     pub(crate) title: Option<Text>,
     pub(crate) visible: bool,
+}
+
+impl AxisSource {
+    pub(crate) fn provenance(&self) -> RangeProvenance {
+        if self.spec.window.is_some() || self.spec.temporal_window.is_some() {
+            RangeProvenance::Configured
+        } else {
+            RangeProvenance::Automatic
+        }
+    }
+
+    /// Physical numeric limits, origin-relative time coordinates or category edges.
+    pub(crate) fn range(&self) -> Result<(f64, f64)> {
+        if let Some(keys) = self.category_keys() {
+            let count = u32::try_from(keys.len())
+                .map_err(|_| Error::Data(format!("{NAME}: too many category bands").into()))?;
+            return Ok((0., f64::from(count)));
+        }
+        if let Some(temporal) = &self.temporal {
+            return temporal.display_extent();
+        }
+        if let Some(window) = self.spec.window {
+            return Ok(window.pair());
+        }
+        let Some(Observed::Numeric(bounds)) = self.data.as_deref().map(|data| &data.observed)
+        else {
+            return Err(Error::Data(
+                format!("{NAME} requires values or an explicit window").into(),
+            ));
+        };
+        let range = self.spec.scale.auto_range(*bounds, NAME)?;
+        if let Some(ticks) = &self.spec.exact_ticks {
+            crate::layout::Axis::validate_exact_ticks(
+                &crate::orchestrator::registration::ExactTicksRef {
+                    raw: ticks,
+                    log10: false,
+                },
+                range,
+                NAME,
+            )?;
+        }
+        Ok(range)
+    }
+
+    fn validate_numeric(&self) -> Result<()> {
+        let spec = &self.spec;
+        // A custom transform can only run in the root operation. Its automatic
+        // limits (and thus break coverage) are not yet available at admission.
+        if !spec.scale.is_function() || spec.window.is_some() || self.data.is_none() {
+            let range = self.range()?;
+            let scale = if spec.scale.is_function() {
+                &super::AxisScale::Linear
+            } else {
+                spec.scale.validate_range(range, NAME)?;
+                &spec.scale
+            };
+            super::scale::PiecewiseBreakMap::build(range, scale, &spec.breaks)?;
+        }
+        if let Some(ticks) = &spec.exact_ticks {
+            for (index, tick) in ticks.iter().enumerate() {
+                let next = spec.breaks.partition_point(|b| b.upper() <= tick.position);
+                if spec
+                    .breaks
+                    .get(next)
+                    .is_some_and(|b| b.contains_open(tick.position))
+                {
+                    return Err(Error::Data(
+                        format!("{NAME}: exact tick {index} lies inside a break").into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }

@@ -5,7 +5,7 @@ pub(super) use picking::TickOwnerEmitter;
 use super::{Axis, AxisRef, AxisSide, FrozenAxisPlan, LineStyle, Point2D};
 use crate::coordinates::{Aspect, AxisScale, AxisSide as Edge, AxisSource};
 use crate::layout::fit::{FitScope, PlanError};
-use crate::layout::{CoordinateLayoutInputs, PanelPath, PixelRect, Projection, RangeProvenance};
+use crate::layout::{CoordinateLayoutInputs, PanelPath, PixelRect, Projection};
 use crate::numeric::source::{AxisNumericPhase, AxisRequest, NumericBinding};
 use crate::render::backend::{Backend, PlacedText};
 use crate::render::geometry::{GeometryBox, GeometrySnapshot};
@@ -19,6 +19,7 @@ pub(crate) struct AxisPanelPlan {
     spine_ink: Option<GeometryBox>,
     style: Option<LineStyle>,
     axis: FrozenAxisPlan,
+    categorical: bool,
     tick_picking: Option<picking::AxisTickPickData>,
 }
 
@@ -34,6 +35,7 @@ impl AxisSource {
     pub(crate) fn numeric_request<'a>(
         &'a self,
         binding: NumericBinding<'a>,
+        raw: (f64, f64),
         limits: (f64, f64),
         phase: AxisNumericPhase,
     ) -> AxisRequest<'a> {
@@ -50,18 +52,14 @@ impl AxisSource {
             crate::numeric::context::DomainInfo::axis(
                 limits,
                 spec.scale.clone(),
-                RangeProvenance::Configured,
-                spec.window.map(crate::layout::RawWindow::pair),
+                self.provenance(),
+                Some(raw),
             ),
             phase,
         )
     }
 
-    fn projection(&self, panel: PixelRect) -> Result<Projection> {
-        let range = match &self.temporal {
-            Some(temporal) => temporal.display_extent()?,
-            None => self.spec.window.expect("validated numeric window").pair(),
-        };
+    fn projection(&self, panel: PixelRect, range: (f64, f64)) -> Result<Projection> {
         let scale = self.spec.scale.clone();
         let reverse = self.spec.reversed;
         let breaks = self.spec.breaks.clone();
@@ -104,69 +102,101 @@ impl AxisSource {
         Ok(standard)
     }
 
-    pub(crate) fn measure(
+    fn select_major_ticks(
         &self,
-        panel: PixelRect,
+        projection: &Projection,
+        range: (f64, f64),
+        categories: &[crate::layout::DisplayTick],
         theme: &TextRequestContext<'_, '_>,
         binding: NumericBinding<'_>,
         scope: &FitScope,
-    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
-        let projection = self.projection(panel)?;
-        if !self.visible {
-            return Ok(None);
-        }
-        let horizontal = self.side.is_horizontal();
+    ) -> std::result::Result<
+        (
+            crate::layout::NumericTickPlan,
+            Option<Vec<crate::coordinates::AxisValue>>,
+        ),
+        PlanError,
+    > {
         let side = self.orientation();
-        let (reference, span) = if horizontal {
-            (AxisRef::X, panel.width())
-        } else {
-            (AxisRef::Y, panel.height())
-        };
         let spec = &self.spec;
-        let capture_picking = binding.operation.pick_collector.is_some();
-        let (ticks, temporal_major) = if let Some(temporal) = &self.temporal {
+        let capture_picking = binding.operation.pick_collector.is_some() && categories.is_empty();
+        if let Some(temporal) = &self.temporal {
             let (plan, values) = temporal.layout_ticks_with_values(
                 spec,
-                &projection,
+                projection,
                 side,
                 theme,
                 binding,
                 true,
                 capture_picking,
             )?;
-            (plan, capture_picking.then_some(values))
+            return Ok((plan, capture_picking.then_some(values)));
+        }
+        let span = if self.side.is_horizontal() {
+            projection.panel_box().width()
         } else {
-            let plan = crate::layout::layout_axis_ticks(
-                spec.exact_ticks.as_deref().map(|raw| {
-                    crate::orchestrator::registration::ExactTicksRef { raw, log10: false }
-                }),
-                &spec.generation,
-                Vec::new(),
-                &projection,
-                side,
-                theme,
-                scope,
-                None,
-                || {
-                    let mapping = projection.axis_mapping(side);
-                    Ok(Some(self.numeric_request(
-                        binding,
-                        mapping.scaled_range,
-                        AxisNumericPhase::Actual {
-                            parallel_span: span,
-                        },
-                    )))
-                },
-            )?;
-            (plan, None)
+            projection.panel_box().height()
         };
+        let plan = crate::layout::layout_axis_ticks(
+            spec.exact_ticks
+                .as_deref()
+                .map(|raw| crate::orchestrator::registration::ExactTicksRef { raw, log10: false }),
+            &spec.generation,
+            crate::data::source::collect_source(
+                categories.iter().map(crate::layout::DisplayTick::try_copy),
+            )?,
+            projection,
+            side,
+            theme,
+            scope,
+            None,
+            || {
+                let mapping = projection.axis_mapping(side);
+                Ok(Some(self.numeric_request(
+                    binding,
+                    range,
+                    mapping.scaled_range,
+                    AxisNumericPhase::Actual {
+                        parallel_span: span,
+                    },
+                )))
+            },
+        )?;
+        Ok((plan, None))
+    }
+
+    pub(crate) fn measure(
+        &self,
+        panel: PixelRect,
+        range: (f64, f64),
+        categories: &[crate::layout::DisplayTick],
+        theme: &TextRequestContext<'_, '_>,
+        binding: NumericBinding<'_>,
+        scope: &FitScope,
+    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
+        let horizontal = self.side.is_horizontal();
+        let mut counts = [None; 2];
+        if !categories.is_empty() {
+            counts[usize::from(!horizontal)] = Some(categories.len());
+        }
+        let projection = self.projection(panel, range)?.with_categories(counts);
+        if !self.visible {
+            return Ok(None);
+        }
+        let side = self.orientation();
+        let reference = if horizontal { AxisRef::X } else { AxisRef::Y };
+        let spec = &self.spec;
+        let categorical = !categories.is_empty();
+        let capture_picking = binding.operation.pick_collector.is_some() && !categorical;
+        let (ticks, temporal_major) =
+            self.select_major_ticks(&projection, range, categories, theme, binding, scope)?;
         let minor = Axis::minor_records(
             spec,
             &ticks.ticks,
             &projection,
             usize::from(!horizontal),
-            RangeProvenance::Configured,
-            self.temporal.is_none(),
+            self.provenance(),
+            self.temporal.is_none() && categories.is_empty(),
             true,
             theme,
             || Ok(binding),
@@ -186,7 +216,9 @@ impl AxisSource {
             tick_labels_visible: true,
             category_labels: spec.category_labels.clone(),
             explicit_ticks: spec.has_exact(),
-            assigned_tick_width: None,
+            // Independent labels own their full perpendicular gutter. A
+            // string-only wrapping probe would lose local styles and math.
+            assigned_tick_width: categorical.then_some(f64::from(u32::MAX)),
             assigned_cells: None,
             source: ticks.source,
             numeric: ticks.numeric,
@@ -207,9 +239,17 @@ impl AxisSource {
             let owner = crate::layout::PanelPath::root().panel(row, column);
             axis.register_context_owner(binding.operation, &owner, reference.clone())?;
         }
-        AxisPanelPlan::new(self.side, reference, panel, style, axis, tick_picking)
-            .map(Some)
-            .map_err(Into::into)
+        AxisPanelPlan::new(
+            self.side,
+            reference,
+            panel,
+            style,
+            axis,
+            categorical,
+            tick_picking,
+        )
+        .map(Some)
+        .map_err(Into::into)
     }
 }
 
@@ -220,6 +260,7 @@ impl AxisPanelPlan {
         panel: PixelRect,
         style: Option<LineStyle>,
         axis: FrozenAxisPlan,
+        categorical: bool,
         tick_picking: Option<picking::AxisTickPickData>,
     ) -> Result<Self> {
         let x = if edge == Edge::Right {
@@ -251,6 +292,7 @@ impl AxisPanelPlan {
             spine_ink: geometry.bounds().iter().copied().reduce(GeometryBox::union),
             style,
             axis,
+            categorical,
             tick_picking,
         })
     }
@@ -333,6 +375,9 @@ impl AxisPanelPlan {
         let Some(picking) = picking else {
             return self.draw(backend);
         };
+        if self.categorical {
+            return self.draw(backend);
+        }
         let data = self.tick_picking.as_ref().ok_or_else(|| {
             Error::Render("independent axis picking metadata missing during capture".into())
         })?;

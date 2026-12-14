@@ -92,6 +92,22 @@ impl RawWindow {
     }
 }
 
+/// Produce ticks in key order. Drawing uses integer centers; some plot
+/// families place their first row at the top even before axis reversal.
+pub(crate) fn category_ticks<L, T>(
+    labels: Vec<L>,
+    integer_centers: bool,
+    top_first: bool,
+    tick: impl Fn(f64, L) -> T,
+) -> crate::Result<Vec<T>> {
+    let count = labels.len();
+    crate::data::source::collect_source(labels.into_iter().enumerate().map(|(index, label)| {
+        let slot = if top_first { count - index - 1 } else { index };
+        let center = slot as f64 + if integer_centers { 0. } else { 0.5 };
+        Ok(tick(center, label))
+    }))
+}
+
 /// A single tick on an axis: a data-space position and the
 /// string label to render next to it.
 ///

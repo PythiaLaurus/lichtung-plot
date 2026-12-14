@@ -617,12 +617,50 @@ impl Labels {
         domain: &str,
         entries: &[(&str, &crate::data::RawKey, Option<&str>, bool)],
     ) -> Result<Vec<String>, Error> {
-        let mut seen: Vec<(&str, &crate::data::RawKey, bool, bool)> = Vec::new();
+        self.resolve_key_labels(domain, entries, &HashMap::new())
+    }
+
+    pub(crate) fn axis_category_labels(
+        &self,
+        keys: &[crate::data::RawKey],
+        overrides: &HashMap<crate::data::RawKey, crate::Text>,
+    ) -> Result<Vec<crate::Text>, Error> {
+        // Like an authored categorical layer, keep each display fallback
+        // separate from the key used for aliases and collision detection.
+        let names = crate::data::source::collect_source(
+            keys.iter().map(|key| Ok(format_raw_key_display(key))),
+        )?;
+        let entries = crate::data::source::collect_source(
+            names
+                .iter()
+                .zip(keys)
+                .map(|(name, key)| Ok((name.as_str(), key, None, false))),
+        )?;
+        let labels = self.resolve_key_labels("independent axis categories", &entries, overrides)?;
+        crate::data::source::collect_source(keys.iter().zip(labels).map(|(key, label)| {
+            Ok(overrides
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| crate::Text::new(label)))
+        }))
+    }
+
+    fn resolve_key_labels(
+        &self,
+        domain: &str,
+        entries: &[(&str, &crate::data::RawKey, Option<&str>, bool)],
+        overrides: &HashMap<crate::data::RawKey, crate::Text>,
+    ) -> Result<Vec<String>, Error> {
+        let mut seen: HashMap<String, (&str, &crate::data::RawKey, bool, bool)> = HashMap::new();
         let mut resolved = Vec::new();
-        crate::data::source::reserve_source(&mut seen, entries.len())?;
+        seen.try_reserve(entries.len()).map_err(|error| {
+            Error::Render(format!("category label index allocation: {error}").into())
+        })?;
         crate::data::source::reserve_source(&mut resolved, entries.len())?;
         for &(raw, key, source_display, from_host) in entries {
-            let (display, used_humanize_only) = if from_host {
+            let (display, used_humanize_only) = if let Some(label) = overrides.get(key) {
+                (label.label_content()?, false)
+            } else if from_host {
                 if let Some(alias) = self.alias_display(raw) {
                     (copy_label(alias)?, false)
                 } else if self.mode == LabelMode::Humanized {
@@ -675,15 +713,10 @@ impl Labels {
                 (format_raw_key_display(key), false)
             };
             crate::text::validate_for(&display, "label")?;
-            let mut collision = None;
-            for (&(prev_raw, prev_key, prev_host, prev_humanized), prior) in
-                seen.iter().zip(&resolved)
-            {
-                if prior == &display && prev_key != key {
-                    collision = Some((prev_raw, prev_key, prev_host, prev_humanized));
-                    break;
-                }
-            }
+            let collision = seen
+                .get(&display)
+                .copied()
+                .filter(|&(_, previous, _, _)| previous != key);
             if let Some((prev_raw, prev_key, prev_host, prev_humanized)) = collision {
                 let both_string = matches!(
                     (prev_key, key),
@@ -692,7 +725,9 @@ impl Labels {
                         crate::data::RawKey::String(_)
                     )
                 );
-                let explicit = self.is_explicit_alias(prev_raw, Some(prev_key), prev_host)
+                let explicit = overrides.contains_key(prev_key)
+                    || overrides.contains_key(key)
+                    || self.is_explicit_alias(prev_raw, Some(prev_key), prev_host)
                     || self.is_explicit_alias(raw, Some(key), from_host);
                 let alias_guidance = if explicit {
                     "change or remove the colliding aliases; Labels::raw() does not override explicit aliases"
@@ -710,7 +745,8 @@ impl Labels {
                     .into(),
                 ));
             }
-            seen.push((raw, key, from_host, used_humanize_only));
+            seen.entry(copy_label(&display)?)
+                .or_insert((raw, key, from_host, used_humanize_only));
             resolved.push(display);
         }
         Ok(resolved)

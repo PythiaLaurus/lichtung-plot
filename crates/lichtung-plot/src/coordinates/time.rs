@@ -1715,7 +1715,7 @@ impl PreparedTemporalAxis {
 /// Mirrors `TimeValues::default_display_zone`: a single unique explicit `TimeZone` across all
 /// observed valid instants is inherited (winter/summer offsets of one IANA zone share the same
 /// `TimeZone`); any unzoned Unix instant or mixed distinct zones fall back to UTC.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) enum ZoneMergeState {
     #[default]
     Empty,
@@ -1751,7 +1751,7 @@ impl ZoneMergeState {
 
 /// Accumulates exact `i128` temporal bounds, kind compatibility, display zone, and duration unit
 /// across all participating sources sharing one axis before any `f64` conversion.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TemporalDomainCollector {
     pub(crate) kind: Option<TemporalKind>,
     pub(crate) bounds: Option<(i128, i128)>,

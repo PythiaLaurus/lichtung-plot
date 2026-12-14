@@ -2,9 +2,14 @@
 
 import gc
 import weakref
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import numpy as np
 
 from lichtung_plot import Canvas, NumericFormat, Text
-from lichtung_plot.coordinates import Axis, AxisRef, TickGeneration
+from lichtung_plot.coordinates import Axis, AxisRef, TickGeneration, TimeTicks
+from lichtung_plot.data import Duration, DurationUnit, DurationValues
 from lichtung_plot.layout import LayoutRole, PanelPath
 from lichtung_plot.text import TextTarget
 
@@ -21,6 +26,23 @@ def test_axis_captures_rich_tick_pairs_and_exposes_native_report_roles():
     panel, = grid.children
     assert panel.role is LayoutRole.AXIS_PANEL
     assert panel.children[0].role is LayoutRole.AXIS_SPINE
+
+
+def test_axis_values_keep_exact_masked_durations_across_window_override():
+    start = 2**57 + 701
+    raw = np.ma.array(
+        [start + 11, None, start + 1, 0, start], dtype=">m8[ns]",
+        mask=[False, False, False, True, False],
+    )[::-1]
+    auto = Axis.bottom(values=raw)
+    raw[:] = 0
+    assert auto.get_options().window is None
+    values = auto.get_values()
+    assert isinstance(values, DurationValues) and values.unit is DurationUnit.NANOSECOND
+    window = (Duration(start), Duration(start + 1))
+    detail = Axis.top(values=values, window=window)
+    assert detail.get_options().window == window
+    assert tuple(detail.get_values()) == (window[0], None, window[1], None, Duration(start + 11))
 
 
 def test_axis_locator_survives_neighbor_and_reentrant_span_replacement():
@@ -55,3 +77,28 @@ def test_axis_locator_survives_neighbor_and_reentrant_span_replacement():
     assert locator() is None
     tick = TextTarget.tick_label(AxisRef.x(), 1)
     assert out.text_metrics(tick, panel=PanelPath.root().panel(0, 0)).visible_bounds is not None
+
+
+def test_time_axis_reuses_captured_folds_and_locator_after_readback():
+    first = datetime(2024, 11, 3, 1, 30, tzinfo=ZoneInfo("America/New_York"))
+    window = (first, first.replace(fold=1))
+    calls = []
+
+    def locate(ctx):
+        calls.append((ctx.lower.unix_ns, ctx.upper.unix_ns, ctx.display_zone.get_iana()))
+        return ctx.domain
+
+    options = Axis.right(window=window, major=TimeTicks.function(locate)).get_options()
+    bounds, policy = options.window, options.generation
+    del options, locate
+    assert (bounds[0].fold, bounds[1].fold) == (0, 1)
+    assert bounds[1].unix_ns - bounds[0].unix_ns == 3_600_000_000_000
+    assert isinstance(policy, TimeTicks) and policy.is_function
+
+    label = Text.math("t_1", alt="second occurrence")
+    manual = Axis.left(window=bounds, ticks=[(window[1], label)])
+    assert manual.get_options().exact_ticks == ((bounds[1], label),)
+    replay = Axis.right(window=bounds, major=policy)
+    del policy
+    Canvas.grid(1, 2).panel(0, 0, manual).panel(0, 1, replay).render()
+    assert set(calls) == {(bounds[0].unix_ns, bounds[1].unix_ns, "America/New_York")}

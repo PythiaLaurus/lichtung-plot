@@ -507,7 +507,13 @@ impl<'src> PlotRegistration<'src> {
                 crate::decorations::legend::discrete::GuideSlot::new(
                     std::sync::Arc::clone(descriptor),
                     &self.scope.address,
-                    self.source.legend_position_spec(),
+                    // Match the native track used by the source font census.
+                    match self.kind() {
+                        crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm => {
+                            crate::guides::LegendPosition::OutsideRight
+                        }
+                        _ => self.source.legend_position_spec(),
+                    },
                 )
             })
             .transpose()

@@ -98,6 +98,7 @@ pub(crate) struct PreparedCanvasTopology {
     /// After the census, only the automatic outside track remains here.
     /// A routed guide moves into `slots` before sizing.
     pub(crate) shared_guide: Option<GuideSlot>,
+    pub(crate) legend_routes: crate::canvas::guide_panel::LegendRoutes,
 }
 
 pub(crate) enum DeclaredFacetSelector {
@@ -252,7 +253,7 @@ impl<'src> Root<'src> {
 pub(crate) struct GridSlot(pub(crate) usize);
 
 pub(crate) enum CanvasAnchor {
-    Axis,
+    Axis(Vec<crate::layout::DisplayTick>),
     Plot(crate::orchestrator::registration::PlotOccurrenceId),
     Text,
     Guide(Box<crate::canvas::guide_panel::GuidePanel>),

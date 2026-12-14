@@ -585,6 +585,14 @@ gain no attachment. Actual categorical axes reject non-Automatic choices before
 fonts; interval scale-kind mismatch rejects. Counts do not change scientific
 limits, transforms, format or automatic display-range policy.
 
+An independent categorical Canvas axis uses supplied category ticks even
+with explicit `TickGeneration::automatic()`. Before replacing a slot, reject
+continuous limits, explicit numeric or temporal ticks, scale and break
+instructions, non-Automatic numeric generation, temporal policies, numeric
+format instructions, enabled minor ticks or labels, retained minor formats
+and `result_unit`, including on hidden axes. Category displays follow the
+original-key and label-selection rules in `05_LAYOUT_SYSTEM.md`.
+
 `get_x_tick_generation` and `get_y_tick_generation` have the same family
 bounds as their setters. They return the authored primary `AxisTickPolicy`:
 `Time` for an explicit `TimeTicks`, otherwise `Numeric` (automatic by default).
@@ -636,6 +644,13 @@ allocation and no lossy float conversion of a lattice index.
 Additive first tries requested step, then step times1,2,3,5 by decades, omitting
 exact duplicates. Stop after first finite decade base beyond max absolute domain
 or before next nonfinite base; original midpoint last. No interval subsequences.
+
+An independent numeric axis trains on the original present values. Its
+locator and both major and minor formatters share the resolved raw and scaled
+limits. Report `Automatic` for a trained range, `Explicit` for supplied
+limits, including an override on a retained vector. Only the assigned
+spine span can reach a position function.
+
 Ordinary unanchored automatic linear display windows extend the actual finite
 geometry extent by 5% of its span at each end, before independent tick
 generation. They do not round the data extent to a nice lattice first.

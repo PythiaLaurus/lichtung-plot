@@ -11,8 +11,11 @@ from ._owners import (
     _DataSource,
     _DirectNumericColumn,
     _NativeNumericRectangle,
+    _NativeTemporalColumn,
     _NativePanelInput,
     _NumericColumnInput,
+    _Series,
+    _TemporalValues,
     _Tick,
     Canvas as _Canvas,
     ExactTicks as _ExactTicks,
@@ -110,6 +113,7 @@ __all__: list[str] = [
     "ElementSelection",
     "FrameId",
     "Hit",
+    "GuideHit",
     "MemberKey",
     "PickFrame",
     "PickedElement",
@@ -336,6 +340,7 @@ __all__: list[str] = [
     "PathTextMetrics",
     "PathTextUnit",
     "TextPanel",
+    "Legend",
     "LegendSymbol",
     "LegendEntry",
     "LegendGroup",
@@ -832,6 +837,8 @@ class LocalTimestamp:
     @property
     def nanos(self) -> int: ...
 
+_IntervalClosed: TypeAlias = Literal["left", "right", "both", "neither"]
+
 @final
 class IntervalKey:
     def __new__(cls, _unavailable: NoReturn, /) -> IntervalKey: ...
@@ -840,7 +847,7 @@ class IntervalKey:
     @property
     def right(self) -> _RawKey: ...
     @property
-    def closed(self) -> Literal["left", "right", "both", "neither"]: ...
+    def closed(self) -> _IntervalClosed: ...
 
 @final
 class UnavailableKey:
@@ -4575,13 +4582,29 @@ class TextLineMetrics:
 class GuideHit:
     def __new__(cls, _unavailable: NoReturn, /) -> GuideHit: ...
     @property
-    def kind(self) -> Literal["swatch"]: ...
+    def kind(self) -> Literal["swatch", "colorbar_tick", "colorbar_bin"]: ...
     @property
     def section(self) -> int: ...
     @property
     def index(self) -> int: ...
     @property
-    def color(self) -> Color: ...
+    def value(self) -> float | None: ...
+    @property
+    def lower(self) -> float | None: ...
+    @property
+    def upper(self) -> float | None: ...
+    @property
+    def closed(self) -> _IntervalClosed | None: ...
+    @property
+    def color(self) -> Color | None: ...
+
+@final
+class Legend:
+    def __new__(cls, _unavailable: NoReturn, /) -> Legend: ...
+    @staticmethod
+    def shared() -> Legend: ...
+    @staticmethod
+    def from_panel(path: PanelPath | str | tuple[int, int]) -> Legend: ...
 
 @final
 class LegendSymbol:
@@ -4598,6 +4621,13 @@ class LegendGroup:
     def __new__(cls, _unavailable: NoReturn, /) -> LegendGroup: ...
     @staticmethod
     def entries(entries: Sequence[LegendEntry], *, title: _Text | None = None) -> LegendGroup: ...
+    @staticmethod
+    def swatches(
+        palette: QualitativePalette | Sequence[Color | OpaqueColor | str], *,
+        labels: Sequence[_Text] | None = None,
+        orientation: Literal["horizontal", "vertical"] = "horizontal",
+        cell_size: float | None = None,
+    ) -> LegendGroup: ...
     @staticmethod
     def colorbar(
         scale: ContinuousColorScale, *, title: _Text | None = None,
@@ -5404,8 +5434,10 @@ class NumericFormat:
     ) -> NumericFormat: ...
 
 _TimePatterns: TypeAlias = Mapping[TimeGranularity, str]
-_AxisValueInput: TypeAlias = float | date | datetime | Timestamp | timedelta | Duration
-_TimeTickFunction: TypeAlias = Callable[[TimeTickContext], Sequence[date | datetime | Timestamp | timedelta | Duration]]
+_TimeInput: TypeAlias = date | datetime | Timestamp | timedelta | Duration
+_AxisValueInput: TypeAlias = float | _TimeInput
+_TimeDomain: TypeAlias = tuple[date, date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration]
+_TimeTickFunction: TypeAlias = Callable[[TimeTickContext], Sequence[_TimeInput]]
 
 @final
 class TimeFormat:
@@ -5449,7 +5481,7 @@ class TimeTickContext:
     @property
     def upper(self) -> date | Timestamp | Duration: ...
     @property
-    def domain(self) -> tuple[date, date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration]: ...
+    def domain(self) -> _TimeDomain: ...
     @property
     def is_shared(self) -> bool: ...
     @property
@@ -7796,11 +7828,27 @@ _AxisTickPair: TypeAlias = tuple[float, str | Text]
 _AxisTick = TypeVar("_AxisTick", bound=_AxisTickPair)
 _AxisTicks: TypeAlias = list[_AxisTickPair] | tuple[_AxisTickPair, ...] | Literal["auto"]
 
+_TimeWindow: TypeAlias = (
+    tuple[date, date] | tuple[datetime | Timestamp, datetime | Timestamp]
+    | tuple[timedelta | Duration, timedelta | Duration]
+)
+_TimeColumn: TypeAlias = _NativeTemporalColumn | _TemporalValues | _Array | _Series | AxisValues
+_TimePosition: TypeAlias = date | Timestamp | Duration
+_TimeTickPair: TypeAlias = tuple[_TimeInput, str | Text]
+_TimeTick = TypeVar("_TimeTick", bound=_TimeTickPair)
+_TimeTicksInput: TypeAlias = list[_TimeTickPair] | tuple[_TimeTickPair, ...] | Literal["auto"]
+
+# A bare Axis accepts either family; factories preserve the types needed
+# to reuse a captured window and ticks without widening numeric calls.
+_AxisDomain = TypeVar("_AxisDomain", covariant=True, default=tuple[float, float] | _TimeDomain | None)
+_AxisPosition = TypeVar("_AxisPosition", covariant=True, default=float | _TimePosition)
+_AxisPolicy = TypeVar("_AxisPolicy", covariant=True, default=TickGeneration | TimeTicks)
+
 @final
-class AxisOptions:
+class AxisOptions(Generic[_AxisDomain, _AxisPosition, _AxisPolicy]):
     def __new__(cls, _unavailable: NoReturn, /) -> AxisOptions: ...
     @property
-    def window(self) -> tuple[float, float]: ...
+    def window(self) -> _AxisDomain: ...
     @property
     def scale(self) -> AxisScale: ...
     @property
@@ -7808,9 +7856,9 @@ class AxisOptions:
     @property
     def breaks(self) -> tuple[AxisInterval, ...]: ...
     @property
-    def exact_ticks(self) -> tuple[tuple[float, Text], ...] | None: ...
+    def exact_ticks(self) -> tuple[tuple[_AxisPosition, Text], ...] | None: ...
     @property
-    def generation(self) -> TickGeneration: ...
+    def generation(self) -> _AxisPolicy: ...
     @property
     def format(self) -> NumericFormat | None: ...
     @property
@@ -7827,7 +7875,7 @@ class AxisOptions:
 class _AxisFactory(Protocol):
     @overload
     def __call__(
-        self, *, window: tuple[float, float],
+        self, *, window: tuple[float, float], values: _DirectNumericColumn | None = None,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
         major: TickGeneration | _AxisTicks | None = None,
@@ -7836,10 +7884,10 @@ class _AxisFactory(Protocol):
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
         format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
         title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
-    ) -> Axis: ...
+    ) -> Axis[tuple[float, float], float, TickGeneration]: ...
     @overload
     def __call__(
-        self, *, window: tuple[float, float],
+        self, *, window: tuple[float, float], values: _DirectNumericColumn | None = None,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
         major: TickGeneration | list[_AxisTick] | None = None,
@@ -7848,14 +7896,76 @@ class _AxisFactory(Protocol):
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
         format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
         title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
-    ) -> Axis: ...
+    ) -> Axis[tuple[float, float], float, TickGeneration]: ...
+    @overload
+    def __call__(
+        self, *, window: _TimeWindow, values: _TimeColumn | None = None,
+        major: TimeTicks, ticks: None = None,
+        reversed: bool | None = None, title: str | Text | None = None, visible: bool | None = None,
+    ) -> Axis[_TimeDomain, _TimePosition, TimeTicks]: ...
+    @overload
+    def __call__(
+        self, *, window: _TimeWindow, values: _TimeColumn | None = None,
+        reversed: bool | None = None,
+        major: _TimeTicksInput | None = None, ticks: _TimeTicksInput | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+    ) -> Axis[_TimeDomain, _TimePosition, TickGeneration]: ...
+    @overload
+    def __call__(
+        self, *, window: _TimeWindow, values: _TimeColumn | None = None,
+        reversed: bool | None = None,
+        major: list[_TimeTick] | None = None, ticks: list[_TimeTick] | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+    ) -> Axis[_TimeDomain, _TimePosition, TickGeneration]: ...
+    @overload
+    def __call__(
+        self, *, values: _DirectNumericColumn, window: None = None,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | _AxisTicks | None = None,
+        ticks: _AxisTicks | None = None,
+        minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
+        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+    ) -> Axis[None, float, TickGeneration]: ...
+    @overload
+    def __call__(
+        self, *, values: _DirectNumericColumn, window: None = None,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | list[_AxisTick] | None = None,
+        ticks: list[_AxisTick] | None = None,
+        minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
+        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+    ) -> Axis[None, float, TickGeneration]: ...
+    @overload
+    def __call__(
+        self, *, values: _TimeColumn, window: None = None, major: TimeTicks, ticks: None = None,
+        reversed: bool | None = None, title: str | Text | None = None, visible: bool | None = None,
+    ) -> Axis[None, _TimePosition, TimeTicks]: ...
+    @overload
+    def __call__(
+        self, *, values: _TimeColumn, window: None = None, reversed: bool | None = None,
+        major: _TimeTicksInput | None = None, ticks: _TimeTicksInput | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+    ) -> Axis[None, float | _TimePosition, TickGeneration]: ...
+    @overload
+    def __call__(
+        self, *, values: _TimeColumn, window: None = None, reversed: bool | None = None,
+        major: list[_TimeTick] | None = None, ticks: list[_TimeTick] | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+    ) -> Axis[None, float | _TimePosition, TickGeneration]: ...
 
 @final
-class Axis:
+class Axis(Generic[_AxisDomain, _AxisPosition, _AxisPolicy]):
     def __new__(cls, _unavailable: NoReturn, /) -> Axis: ...
     @property
     def side(self) -> AxisSide: ...
-    def get_options(self) -> AxisOptions: ...
+    def get_values(self) -> NumericValues | _TemporalValues | None: ...
+    def get_options(self) -> AxisOptions[_AxisDomain, _AxisPosition, _AxisPolicy]: ...
     bottom: ClassVar[_AxisFactory]
     top: ClassVar[_AxisFactory]
     left: ClassVar[_AxisFactory]

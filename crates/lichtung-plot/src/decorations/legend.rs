@@ -16,7 +16,7 @@
     clippy::cast_precision_loss
 )]
 
-use crate::guides::GuideTextRole;
+use crate::guides::{GuideHit, GuideTextRole};
 use crate::layout::{PixelRect, ResolvedInsets, TextBlock};
 use crate::render::backend::{
     Backend, FillStyle, LineStyle, PlannedTextPlacement, Point2D, PointStyle, TextAnchor,
@@ -28,6 +28,8 @@ use crate::Error;
 pub(crate) mod alpha;
 mod continuous;
 pub(crate) mod discrete;
+mod glyph;
+use glyph::{Glyph, KeyAddress};
 mod identity;
 mod measurement;
 pub(crate) mod source;
@@ -46,15 +48,15 @@ pub(crate) enum LegendCall {
         Point2D,
         std::sync::Arc<Vec<crate::render::backend::GradientStop>>,
     ),
-    Fill([Point2D; 4], FillStyle),
-    Swatch {
+    Fill([Point2D; 4], FillStyle, Option<KeyAddress>),
+    Sample {
         section: usize,
         index: usize,
         points: [Point2D; 4],
         style: FillStyle,
     },
-    Line([Point2D; 2], LineStyle),
-    Point([Point2D; 1], PointStyle),
+    Line([Point2D; 2], LineStyle, Option<KeyAddress>),
+    Point([Point2D; 1], PointStyle, Option<KeyAddress>),
     Text(usize, GuideText, crate::render::backend::PlacedText),
     Hidden(usize, GuideText, f64),
 }
@@ -68,6 +70,62 @@ impl LegendCall {
         }
     }
 
+    /// Bind only commands which actually survived measurement. The source set
+    /// belongs to this same assignment, never to a re-resolved Plot or formatter.
+    fn guide_hit(&self, guide: &PreparedGuide) -> Result<Option<GuideHit>, Error> {
+        use discrete::GuideSectionBody;
+        match *self {
+            Self::Text(section, GuideText::Label(GuideTextRole::Number, index), _) => {
+                let GuideSectionBody::ContinuousColor(source) = &guide.sections[section].body
+                else {
+                    return Ok(None);
+                };
+                let value = source.ticks.numeric.members[index].binary64()?;
+                Ok(Some(GuideHit::ColorbarTick {
+                    section,
+                    index,
+                    value,
+                }))
+            }
+            Self::Point(_, ref style, Some(key)) => Ok(Some(key.hit(
+                style.color,
+                style.outline.as_ref().map(|stroke| stroke.color),
+            ))),
+            Self::Line(_, ref style, Some(key)) => Ok(Some(key.hit(style.color, None))),
+            Self::Fill(_, ref style, Some(key)) => Ok(Some(key.hit(
+                style.color,
+                (style.stroke_width > 0.).then_some(style.stroke),
+            ))),
+            Self::Sample {
+                section,
+                index,
+                ref style,
+                ..
+            } => {
+                let color = style.color;
+                let GuideSectionBody::ContinuousColor(source) = &guide.sections[section].body
+                else {
+                    return Ok(Some(GuideHit::Swatch {
+                        section,
+                        index,
+                        color,
+                    }));
+                };
+                let (lower, upper, closed) =
+                    source.selection.get_normalization().bin_interval(index)?;
+                Ok(Some(GuideHit::ColorbarBin {
+                    section,
+                    index,
+                    lower,
+                    upper,
+                    closed,
+                    color,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn geometry(
         &self,
         geometry: &mut crate::render::geometry::GeometrySnapshot,
@@ -77,11 +135,11 @@ impl LegendCall {
             Self::Gradient(bounds, start, end, stops) => {
                 geometry.linear_gradient(*bounds, *start, *end, stops, None)
             }
-            Self::Fill(points, style) | Self::Swatch { points, style, .. } => {
+            Self::Fill(points, style, _) | Self::Sample { points, style, .. } => {
                 geometry.polygon(points, style, None)
             }
-            Self::Line(points, style) => geometry.line(points, style, None),
-            Self::Point(points, style) => geometry.scatter_with_clip(points, style, None),
+            Self::Line(points, style, _) => geometry.line(points, style, None),
+            Self::Point(points, style, _) => geometry.scatter_with_clip(points, style, None),
             Self::Hidden(..) => Ok(()),
             Self::Text(_, _, text) => geometry.text(text.placement, &text.plan, None),
         }
@@ -95,11 +153,11 @@ impl LegendCall {
             Self::Gradient(bounds, start, end, stops) => {
                 backend.draw_linear_gradient(*bounds, *start, *end, stops)
             }
-            Self::Fill(points, style) | Self::Swatch { points, style, .. } => {
+            Self::Fill(points, style, _) | Self::Sample { points, style, .. } => {
                 backend.draw_polygon(points, style)
             }
-            Self::Line(points, style) => backend.draw_line(points, style),
-            Self::Point(points, style) => backend.draw_scatter(points, style),
+            Self::Line(points, style, _) => backend.draw_line(points, style),
+            Self::Point(points, style, _) => backend.draw_scatter(points, style),
             Self::Text(section, role, text) => backend.draw_layout_text(
                 LayoutTextSlot::Guide(*section, *role),
                 text.placement,
@@ -149,6 +207,7 @@ impl LegendDrawPlan {
     }
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         for call in &self.calls {
+            crate::operation::check()?;
             call.draw(backend)?;
         }
         Ok(())
@@ -159,24 +218,15 @@ impl LegendDrawPlan {
         &self,
         backend: &mut dyn Backend,
         panel: &crate::layout::PanelPath,
+        guide: &PreparedGuide,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
         let Some(picking) = picking else {
             return self.draw(backend);
         };
         for call in &self.calls {
-            if let LegendCall::Swatch {
-                section,
-                index,
-                style,
-                ..
-            } = call
-            {
-                let hit = crate::guides::GuideHit::Swatch {
-                    section: *section,
-                    index: *index,
-                    color: style.color,
-                };
+            crate::operation::check()?;
+            if let Some(hit) = call.guide_hit(guide)? {
                 let id = picking
                     .lock()
                     .map_err(|_| {
@@ -199,6 +249,7 @@ impl LegendDrawPlan {
         geometry: &mut crate::render::geometry::GeometrySnapshot,
     ) -> Result<(), Error> {
         for call in &self.calls {
+            crate::operation::check()?;
             call.geometry(geometry)?;
         }
         Ok(())
@@ -225,6 +276,8 @@ pub(crate) fn address_role(position: crate::guides::LegendPosition) -> crate::la
 /// Exact visible components of one legend glyph.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ResolvedGuideKey {
+    /// Literal overlays have no mapped slots or explanation mask.
+    ordered: std::sync::Arc<[Glyph]>,
     point: Option<PointStyle>,
     line: Option<LineStyle>,
     fill: Option<FillStyle>,
@@ -233,7 +286,8 @@ pub(crate) struct ResolvedGuideKey {
 
 impl PartialEq for ResolvedGuideKey {
     fn eq(&self, other: &Self) -> bool {
-        optional_point_style_eq(self.point.as_ref(), other.point.as_ref())
+        self.ordered == other.ordered
+            && optional_point_style_eq(self.point.as_ref(), other.point.as_ref())
             && optional_line_style_eq(self.line.as_ref(), other.line.as_ref())
             && optional_fill_style_eq(self.fill.as_ref(), other.fill.as_ref())
             && self.explanation == other.explanation
@@ -252,86 +306,6 @@ impl ResolvedGuideKey {
         } else {
             "explanation mask"
         }
-    }
-
-    fn glyph_ink(
-        &self,
-        metrics: &LegendMetrics,
-    ) -> Result<crate::render::geometry::GeometryBox, Error> {
-        let half_width = metrics.handle_w / 2.0;
-        let half_height = metrics.font_size * 0.32;
-        let mut ink = crate::render::geometry::GeometrySnapshot::new();
-        // Alpha never removes a component's structural key occupancy. Geometry
-        // and selected drawing share the same grammar and canonical materializer.
-        let mut occupied = self.clone();
-        if let Some(fill) = &mut occupied.fill {
-            fill.color = fill.color.with_alpha(1.0);
-            fill.stroke = fill.stroke.with_alpha(1.0);
-        }
-        if let Some(line) = &mut occupied.line {
-            line.color = line.color.with_alpha(1.0);
-        }
-        if let Some(point) = &mut occupied.point {
-            point.color = point.color.with_alpha(1.0);
-            if let Some(outline) = &mut point.outline {
-                outline.color = outline.color.with_alpha(1.0);
-            }
-        }
-        occupied.visit_calls(metrics, Point2D::new(0.0, 0.0), None, |call| {
-            call.geometry(&mut ink)
-        })?;
-
-        Ok(ink.bounds().iter().copied().fold(
-            crate::render::geometry::GeometryBox {
-                left: -half_width,
-                right: half_width,
-                bottom: -half_height,
-                top: half_height,
-                weight: 1.0,
-            },
-            crate::render::geometry::GeometryBox::union,
-        ))
-    }
-
-    fn visit_calls(
-        &self,
-        metrics: &LegendMetrics,
-        center: Point2D,
-        authored: Option<(usize, usize)>,
-        mut emit: impl FnMut(LegendCall) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        let half_width = metrics.handle_w / 2.0;
-        if let Some(fill) = &self.fill {
-            let half_height = metrics.font_size * 0.32;
-            let points = [
-                Point2D::new(center.x - half_width, center.y - half_height),
-                Point2D::new(center.x + half_width, center.y - half_height),
-                Point2D::new(center.x + half_width, center.y + half_height),
-                Point2D::new(center.x - half_width, center.y + half_height),
-            ];
-            emit(match authored {
-                Some((section, index)) => LegendCall::Swatch {
-                    section,
-                    index,
-                    points,
-                    style: fill.clone(),
-                },
-                None => LegendCall::Fill(points, fill.clone()),
-            })?;
-        }
-        if let Some(line) = &self.line {
-            emit(LegendCall::Line(
-                [
-                    Point2D::new(center.x - half_width, center.y),
-                    Point2D::new(center.x + half_width, center.y),
-                ],
-                line.clone(),
-            ))?;
-        }
-        if let Some(point) = &self.point {
-            emit(LegendCall::Point([center], point.clone()))?;
-        }
-        Ok(())
     }
 }
 
@@ -649,6 +623,7 @@ struct SectionLayout {
     entries: Vec<LegendSlot>,
     body_top: i64,
     color: Option<continuous::MeasuredColorBody>,
+    swatches: Option<measurement::swatches::MeasuredSwatches>,
     symbol_explanation: Option<crate::render::backend::PlacedText>,
 }
 
@@ -738,10 +713,9 @@ impl Legend {
         };
         for section in descriptor.sections.iter() {
             let eligible =
-                crate::data::source::collect_source((0..section.entries().len()).map(Ok))?;
+                crate::data::source::collect_source((0..section.labels().count()).map(Ok))?;
             let mut fitted = Vec::new();
-            for (index, entry) in section.entries().iter().enumerate() {
-                let text = &entry.display_label;
+            for (index, text) in section.labels().enumerate() {
                 let appearance = text.appearance(theme.guide_text_appearance(GuideTextRole::Entry));
                 if !appearance.includes(index, &eligible) {
                     continue;
@@ -945,11 +919,7 @@ impl Legend {
                 round.observe_text_block(title)?;
             }
             for (entry, slot) in section.entries().iter().zip(&layout.entries) {
-                round.observe_legend_glyph(
-                    entry.key.point.as_ref(),
-                    entry.key.line.as_ref(),
-                    entry.key.fill.as_ref(),
-                )?;
+                entry.key.observe(round)?;
                 round.observe_text_block(&slot.block)?;
                 for value in slot
                     .key
@@ -959,6 +929,10 @@ impl Legend {
                 {
                     round.observe_number(measurement::pixels(value))?;
                 }
+            }
+            if let Some(strip) = &layout.swatches {
+                round.observe_number(measurement::pixels(layout.body_top))?;
+                strip.observe_feedback(round)?;
             }
             if let Some(color) = &layout.color {
                 round.observe_number(measurement::pixels(layout.body_top))?;
@@ -1054,44 +1028,34 @@ impl Legend {
     }
 
     pub(crate) fn select(&self, bounds: LegendBox) -> Result<LegendDrawPlan, Error> {
-        let color_calls = self.descriptor.continuous().map_or(Ok(0), |color| {
-            color
-                .ticks
-                .numeric
-                .labels
-                .len()
-                .checked_add(1)
-                .and_then(|count| count.checked_add(usize::from(color.missing.is_some()) * 2))
-                .and_then(|count| {
-                    count.checked_add(usize::from(color.ticks.numeric.explanation.is_some()))
-                })
-                .ok_or_else(|| Error::Render("legend call count overflow".into()))
-        })?;
-        let count = [
-            u64::from(self.metrics.frame.is_some()),
-            u64::from(self.descriptor.counts.sections),
-            u64::from(self.descriptor.counts.entries),
-            u64::from(self.descriptor.counts.points),
-            u64::from(self.descriptor.counts.lines),
-            u64::from(self.descriptor.counts.fills),
-        ]
-        .into_iter()
-        .try_fold(0_u64, u64::checked_add)
-        .and_then(|count| usize::try_from(count).ok())
-        .and_then(|count| count.checked_add(color_calls))
-        .and_then(|count| {
-            count.checked_add(
-                self.descriptor
-                    .sections
-                    .iter()
-                    .filter(|section| section.symbol_explanation().is_some())
-                    .count(),
-            )
-        })
-        .ok_or_else(|| Error::Render("legend call count overflow".into()))?;
+        // Each prepared key primitive, swatch and entry label emits once.
+        // The remaining operands belong to the selected section layouts.
+        let keys = self.descriptor.counts;
+        let fixed = [keys.entries, keys.points, keys.lines, keys.fills]
+            .into_iter()
+            .map(u64::from)
+            .sum::<u64>()
+            + u64::from(self.metrics.frame.is_some());
+        let overflow = || Error::Render("legend call count overflow".into());
+        let mut count = usize::try_from(fixed).map_err(|_| overflow())?;
+        for (section, layout) in self.descriptor.sections.iter().zip(&self.layout.sections) {
+            crate::operation::check()?;
+            let explanation =
+                layout.symbol_explanation.is_some() || layout.hidden_explanation(section).is_some();
+            let color = layout
+                .color
+                .as_ref()
+                .map_or(Some(0), continuous::MeasuredColorBody::call_count);
+            count = count
+                .checked_add(usize::from(layout.title.is_some()) + usize::from(explanation))
+                .and_then(|n| n.checked_add(color?))
+                .ok_or_else(overflow)?;
+        }
         let mut calls = Vec::new();
         crate::data::source::reserve_source(&mut calls, count)?;
         self.visit_calls(bounds, |call| {
+            crate::operation::check()?;
+            debug_assert!(calls.len() < count);
             calls.push(call);
             Ok(())
         })?;
@@ -1178,13 +1142,12 @@ impl Legend {
                     },
                 ))?;
             }
+            let body_y = y - measurement::pixels(layout.body_top);
+            if let Some(strip) = &layout.swatches {
+                strip.visit_calls(ordinal, x, body_y, &mut emit)?;
+            }
             if let Some(color) = &layout.color {
-                color.visit_calls(
-                    ordinal,
-                    x,
-                    y - measurement::pixels(layout.body_top),
-                    &mut emit,
-                )?;
+                color.visit_calls(ordinal, x, body_y, &mut emit)?;
             }
             if let Some(explanation) = &layout.symbol_explanation {
                 let mut text = explanation.clone();

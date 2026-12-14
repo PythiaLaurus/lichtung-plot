@@ -577,6 +577,19 @@ pub(super) struct MeasuredColorBody {
 }
 
 impl MeasuredColorBody {
+    /// Calls emitted by this body. A hidden explanation is emitted by its section.
+    pub(super) fn call_count(&self) -> Option<usize> {
+        let paint = match &self.paint {
+            ColorbarPaint::Bins(blocks) => blocks.len(),
+            ColorbarPaint::Gradient(_) => 1,
+        };
+        let extras = usize::from(self.under_cap.is_some())
+            + usize::from(self.over_cap.is_some())
+            + usize::from(self.explanation.is_some())
+            + 2 * usize::from(self.missing.is_some());
+        paint.checked_add(self.labels.len())?.checked_add(extras)
+    }
+
     fn labels_have_clearance(&self, horizontal: bool, gap: f64) -> Result<bool, Error> {
         let mut previous = None;
         for text in &self.labels {
@@ -629,7 +642,7 @@ impl MeasuredColorBody {
                 } else {
                     gradient.y1 - gradient.y0
                 };
-                for &(f0, f1, col) in blocks.iter() {
+                for (index, &(f0, f1, col)) in blocks.iter().enumerate() {
                     let fill = FillStyle::tile(col);
                     let quad = if self.horizontal {
                         let bx0 = gradient.x0 + span * f0;
@@ -650,7 +663,12 @@ impl MeasuredColorBody {
                             Point2D::new(gradient.x0, by1),
                         ]
                     };
-                    emit(LegendCall::Fill(quad, fill))?;
+                    emit(LegendCall::Sample {
+                        section,
+                        index,
+                        points: quad,
+                        style: fill,
+                    })?;
                 }
             }
             ColorbarPaint::Gradient(stops) => emit(LegendCall::Gradient(
@@ -680,7 +698,7 @@ impl MeasuredColorBody {
                     Point2D::new(mid_x, gradient.y0 - 1.0 - cap_len),
                 ]
             };
-            emit(LegendCall::Fill(quad, fill))?;
+            emit(LegendCall::Fill(quad, fill, None))?;
         }
         if let Some(over) = self.over_cap {
             let fill = FillStyle::new(over, over, 0.0);
@@ -701,7 +719,7 @@ impl MeasuredColorBody {
                     Point2D::new(mid_x, gradient.y1 + 1.0 + cap_len),
                 ]
             };
-            emit(LegendCall::Fill(quad, fill))?;
+            emit(LegendCall::Fill(quad, fill, None))?;
         }
         for (index, label) in self.labels.iter().enumerate() {
             emit(text(GuideText::Label(GuideTextRole::Number, index), label))?;
@@ -718,6 +736,7 @@ impl MeasuredColorBody {
                     translate(Point2D::new(bounds.x0, bounds.y1)),
                 ],
                 fill.clone(),
+                None,
             ))?;
             emit(text(GuideText::Missing, label))?;
         }
@@ -741,6 +760,7 @@ impl MeasuredColorBody {
             round.observe_number(value)?;
         }
         for label in &self.labels {
+            crate::operation::check()?;
             round.observe_text(&label.plan)?;
             round.observe_placement(label.placement)?;
         }
@@ -753,6 +773,7 @@ impl MeasuredColorBody {
             ColorbarPaint::Gradient(stops) => {
                 round.observe_count(stops.len())?;
                 for stop in stops.iter() {
+                    crate::operation::check()?;
                     round.observe_number(stop.offset())?;
                     let paint = stop.color();
                     round.observe_number(paint.get_alpha())?;
@@ -764,6 +785,7 @@ impl MeasuredColorBody {
             ColorbarPaint::Bins(blocks) => {
                 round.observe_count(blocks.len())?;
                 for &(start, end, paint) in blocks.iter() {
+                    crate::operation::check()?;
                     round.observe_number(start)?;
                     round.observe_number(end)?;
                     round.observe_legend_glyph(None, None, Some(&FillStyle::tile(paint)))?;

@@ -90,7 +90,7 @@ impl TextRun {
     /// An external graphic needs an author description on it or its enclosing subtree.
     pub fn semantic_text(&self) -> crate::Result<String> {
         validate_run(self, &mut Vec::new(), "text run semantics")?;
-        read_semantics(std::slice::from_ref(self))?.complete()
+        read_semantics(std::slice::from_ref(self), true)?.complete()
     }
 }
 
@@ -113,7 +113,7 @@ impl Reading {
     }
 }
 
-fn read_semantics(runs: &[TextRun]) -> crate::Result<Reading> {
+fn read_semantics(runs: &[TextRun], descriptions: bool) -> crate::Result<Reading> {
     enum Step<'a> {
         Runs(&'a [TextRun]),
         Script(&'static str, &'a TextRun),
@@ -152,7 +152,7 @@ fn read_semantics(runs: &[TextRun]) -> crate::Result<Reading> {
                 first
             }
         };
-        if let Some(alt) = run.get_alt_text() {
+        if let Some(alt) = run.get_alt_text().filter(|_| descriptions) {
             append(&mut text, alt)?;
             continue;
         }
@@ -430,7 +430,18 @@ impl Text {
                 missing: false,
             });
         }
-        read_semantics(self.parts())
+        read_semantics(self.parts(), true)
+    }
+
+    /// Compare label content independently of styling and accessibility text.
+    /// Only external graphics require a description to supply readable content.
+    pub(crate) fn label_content(&self) -> crate::Result<String> {
+        let reading = read_semantics(self.parts(), false)?;
+        if reading.missing {
+            self.semantic_text()
+        } else {
+            Ok(reading.text)
+        }
     }
 
     /// Supply an independent description for this complete block.

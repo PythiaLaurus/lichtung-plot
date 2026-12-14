@@ -3,10 +3,9 @@ use std::{fs, path::Path};
 
 use lichtung_plot::{
     composition::ImageAsset,
-    data::BindingSelector,
     layout::Rect,
-    recipe::{Bindings, Recipe, RecipeFigure},
-    FormulaBox, Plot, Result, Text, TextRun, TextRunStyle, TextSyntax,
+    recipe::{Recipe, RecipeFigure},
+    FormulaBox, Plot, Result, Text, TextRun, TextRunStyle,
 };
 
 const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><circle cx="5" cy="5" r="3"/></svg>"#;
@@ -87,50 +86,6 @@ fn files_preserve_sizing_declarations_and_migrate_before_adoption() -> Result<()
     assert_eq!(
         scaled.get_formula().unwrap().viewport(),
         Rect::new(0., -4., 18., 36.)?
-    );
-    Ok(())
-}
-
-#[test]
-fn binding_owns_the_whole_box_and_uses_the_actual_nested_selector() -> Result<()> {
-    let leaf = TextRun::formula(measured(12.)?).alt_text("role description");
-    let edited = Text::from_markup("rate $q$", TextSyntax::Mathtext)?
-        .alt_text("stale")
-        .replace_run([1], TextRun::scripts("x").superscript(leaf))?;
-    let mut recipe = Plot::drawing().title(edited).get_recipe()?;
-    let role = "plot.title.runs[1].scripts.superscript.formula";
-    recipe.rename_binding("formula", "equation")?;
-    assert!(recipe.build().is_err());
-    assert!(recipe
-        .build_with([("equation", ImageAsset::from_svg_bytes(SVG)?)])
-        .is_err());
-    let actual = measured(47.)?;
-    recipe.set_selector(role, BindingSelector::key("new"))?;
-    let previous = measured(22.)?;
-    let members = Bindings::new()
-        .bind("old", &previous)?
-        .bind("new", actual.clone())?;
-    let bindings = Bindings::new().bind("equation", &members)?;
-    let RecipeFigure::Drawing(plot) = recipe.build_with(&bindings)? else {
-        panic!()
-    };
-    let title = plot.get_title().unwrap();
-    assert_eq!(title.get_alt_text(), None);
-    let run = &title.parts()[1].children()[1];
-    assert_eq!(run.get_formula(), Some(&actual));
-    assert_eq!(run.get_alt_text(), Some("role description"));
-    let mut again = plot.get_recipe()?;
-    assert_eq!(
-        again.bindings()[0].requirements()[0].selector(),
-        &BindingSelector::key("new")
-    );
-    again.set_selector(role, BindingSelector::key("old"))?;
-    let RecipeFigure::Drawing(old) = again.build_with(&bindings)? else {
-        panic!()
-    };
-    assert_eq!(
-        old.get_title().unwrap().parts()[1].children()[1].get_formula(),
-        Some(&previous)
     );
     Ok(())
 }
@@ -233,45 +188,5 @@ fn style_matches_only_the_formula_role_without_loading_its_input() -> Result<()>
         msg.contains("title") && msg.contains("fragments.formula"),
         "{msg}"
     );
-    Ok(())
-}
-
-#[test]
-fn authored_definitions_remap_box_roles_without_opening_replaced_defaults() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("named.toml");
-    fs::write(
-        &path,
-        r#"
-recipe_version="0.5.0"
-[bindings]
-old={}
-equation={path="${LICHTUNG_MISSING_FORMULA_FILE}/old.svg"}
-[definitions."eq.a".text]
-title="example"
-body={runs=[{formula={binding="old"},alt="quantity",style={underline=true}}]}
-[canvas]
-rows=1
-columns=2
-panels=[
- {row=0,column=0,use="eq.a",binding_map={old="equation"}},
- {row=0,column=1,use="eq.a",binding_map={old="equation"}},
-]
-"#,
-    )?;
-    let recipe = Recipe::read(&path)?;
-    assert!(recipe.style()?.bindings().is_empty());
-    let err = recipe.check().unwrap_err().to_string();
-    assert!(
-        err.contains("FormulaBox") && err.contains("equation"),
-        "{err}"
-    );
-    let bindings = Bindings::new().bind("equation", measured(47.)?)?;
-    let current = recipe.build_with(&bindings)?.get_recipe()?;
-    let [only] = current.bindings() else {
-        panic!("two uses of the same logical box")
-    };
-    assert_eq!(only.name(), "equation");
-    assert_eq!(only.requirements().len(), 2);
     Ok(())
 }

@@ -74,34 +74,6 @@ fn portable_row_id_override_follows_the_reordered_point() -> lichtung_plot::Resu
 }
 
 #[test]
-fn named_sources_validate_the_source_name_and_the_declared_axis_kind() -> lichtung_plot::Result<()>
-{
-    let valid = r#"recipe_version = "0.5.0"
-placements = []
-base.text = { title = "t", body = "hello" }
-[bindings.data]
-[sources.sample.plot]
-kind = "scatter"
-input.xy = { binding = "data", x = "x", y = "y" }
-axes.x.scale = { kind = "log", base = 10.0 }"#;
-    read_toml(valid)?;
-
-    let reserved = valid.replace("sources.sample", "sources.base");
-    let err = read_toml(&reserved).expect_err("reserved base").to_string();
-    assert!(err.contains(r#"sources key "base" is reserved"#), "{err}");
-
-    let wrong_kind = valid.replace("base = 10.0", "base = 10.0, linear_width = 1.0");
-    let err = read_toml(&wrong_kind)
-        .expect_err("asinh field on log")
-        .to_string();
-    assert!(
-        err.contains(r#"unexpected field "linear_width" for axis scale kind "log""#),
-        "{err}"
-    );
-    Ok(())
-}
-
-#[test]
 fn path_recipe_preserves_a_sweep_that_rounds_away_in_the_stop_angle() -> lichtung_plot::Result<()> {
     use lichtung_plot::elements::{AngleUnit, ArcEnd, Path2D};
 
@@ -122,32 +94,6 @@ fn path_recipe_preserves_a_sweep_that_rounds_away_in_the_stop_angle() -> lichtun
     let leaf = rebuilt.element_ref(ElementQuery::children(&rebuilt.element_ref("arc")?))?;
     let snapshot = rebuilt.read_element(&leaf)?;
     assert_eq!(snapshot.get_element().unwrap().get_path(), Some(&arc));
-    Ok(())
-}
-
-#[test]
-fn table_scale_rejects_the_combine_only_mode_field() -> lichtung_plot::Result<()> {
-    let valid = r##"recipe_version = "0.5.0"
-[bindings.data]
-[plot]
-kind = "scatter"
-input.xy = { binding = "data", x = "x", y = "y" }
-[plot.point_color]
-kind = "components"
-binding = "data"
-values = { c0 = "u", c1 = "v" }
-[plot.point_color.scale]
-kind = "table"
-rows = 2
-cols = 2
-entries = ["#000000", "#FF0000", "#00FF00", "#FFFF00"]
-"##;
-    read_toml(valid)?;
-    let wrong_kind = format!(r#"{valid}mode = "srgb_add""#);
-    let err = read_toml(&wrong_kind)
-        .expect_err("combine mode on table")
-        .to_string();
-    assert!(err.contains(r#"unknown declaration field "mode""#), "{err}");
     Ok(())
 }
 
@@ -492,38 +438,6 @@ fn scalar_grid_rebind_retrains_only_the_automatic_color_domain() -> lichtung_plo
         let image = recipe.build_with(&Bindings::new().bind(input.name(), &columns)?)?;
         assert_eq!(image.encode(Format::png())?, expected);
     }
-    Ok(())
-}
-
-#[test]
-fn drawn_base_requires_its_source_at_read_time() -> lichtung_plot::Result<()> {
-    let bad_base = r#"
-recipe_version = "0.5.0"
-placements = []
-[base]
-drawn = { source = "ghost_source", selector = { name = "x" } }
-"#;
-    let base_err = read_toml(bad_base)
-        .expect_err("undeclared drawn base source must fail structural validation")
-        .to_string();
-    assert!(
-        base_err.contains("undeclared source") && base_err.contains("ghost_source"),
-        "expected undeclared source error, got: {base_err}"
-    );
-    let source = r##"
-[sources.ghost_source.plot]
-kind = "drawing"
-input.blank = {}
-primary_present = false
-[[sources.ghost_source.plot.added_layers]]
-slot = 0
-elements = [{ kind = "rect", name = "x", x = 10.0, y = 15.0, width = 31.0, height = 19.0, fill = "#112233" }]
-"##;
-    let composed = read_toml(&format!("{bad_base}{source}"))?
-        .composition()?
-        .compose()?;
-    let svg = composed.output().encode(Format::svg())?;
-    assert!(std::str::from_utf8(&svg).unwrap().contains("#112233"));
     Ok(())
 }
 

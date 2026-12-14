@@ -809,6 +809,11 @@ impl AxisOptions {
     /// Whether any explicit numeric-only option is configured on this edit.
     #[must_use]
     pub(crate) fn has_numeric_only_fields(&self) -> bool {
+        self.patch.generation || self.has_category_conflict()
+    }
+
+    // Unlike a temporal edit, a category axis permits explicit Automatic.
+    pub(super) fn has_category_conflict(&self) -> bool {
         self.window.is_some()
             || self.exact_ticks.is_some()
             || self.inherited_ticks.is_some()
@@ -817,7 +822,6 @@ impl AxisOptions {
             || self.scale.is_nonlinear()
             || self.patch.scale
             || !self.generation.is_automatic()
-            || self.patch.generation
             || !self.breaks.is_empty()
             || self.patch.breaks
     }

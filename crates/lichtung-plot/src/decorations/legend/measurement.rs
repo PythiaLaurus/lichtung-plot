@@ -2,6 +2,7 @@
 
 mod cache;
 mod flow;
+pub(super) mod swatches;
 pub(crate) use cache::GuideMeasurements;
 
 use std::cmp::Ordering;
@@ -81,7 +82,7 @@ struct SectionIntrinsics {
     title_preferred: i64,
     entries: Vec<EntryIntrinsics>,
     preferred_column: i64,
-    color_widths: Option<(ExactLength, ExactLength)>,
+    strip_widths: Option<(ExactLength, ExactLength)>,
     explanation: Option<(ExactLength, ExactLength)>,
 }
 
@@ -106,6 +107,7 @@ fn explanation_widths(
 
 fn guide_intrinsics(
     descriptor: &PreparedGuide,
+    horizontal: bool,
     theme: &crate::text::TextRequestContext<'_, '_>,
     metrics: &LegendMetrics,
 ) -> Result<Vec<SectionIntrinsics>, Error> {
@@ -157,7 +159,10 @@ fn guide_intrinsics(
                 key,
             });
         }
-        let color_widths = match &section.body {
+        let strip_widths = match &section.body {
+            GuideSectionBody::Swatches(strip) => {
+                Some(swatches::widths(strip, horizontal, theme, metrics)?)
+            }
             GuideSectionBody::ContinuousColor(color) => {
                 let width = super::continuous::intrinsic_width(color, theme, metrics)?;
                 Some((width.times(1), width))
@@ -171,7 +176,7 @@ fn guide_intrinsics(
                 .quanta(),
             entries,
             preferred_column,
-            color_widths,
+            strip_widths,
             explanation,
         });
     }
@@ -221,6 +226,7 @@ struct MeasuredSection {
     title_occupancy: ExactLength,
     entries: Vec<MeasuredEntry>,
     color: Option<ColorSection>,
+    swatches: Option<swatches::MeasuredSwatches>,
     explanation: Option<crate::numeric::slot::ExplanationPlan>,
     explanation_height: ExactLength,
 }
@@ -285,6 +291,15 @@ impl MeasuredSection {
     }
 
     fn track(&self, metrics: &LegendMetrics) -> Result<TrackSpec, Error> {
+        if let Some(strip) = &self.swatches {
+            let height = hard(&self.title_occupancy.add_length(&strip.height))?;
+            return Ok(TrackSpec {
+                min: height,
+                preferred: height,
+                max: Some(height),
+                flexible: false,
+            });
+        }
         if let Some(color) = &self.color {
             return color.content.track(&self.title_occupancy, metrics);
         }
@@ -481,7 +496,10 @@ fn measure_section(
     inner_width: i64,
     compact: bool,
 ) -> Result<MeasuredSection, PlanError> {
-    if !matches!(section.body, GuideSectionBody::ContinuousColor(_)) {
+    if matches!(
+        section.body,
+        GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_)
+    ) {
         count_gaps(section.entries().len())?;
     }
     if intrinsic.title_minimum > inner_width {
@@ -616,8 +634,23 @@ fn measure_section(
         entries,
         explanation,
         explanation_height,
+        swatches: if let GuideSectionBody::Swatches(strip) = &section.body {
+            let (_, preferred) = intrinsic.strip_widths.as_ref().expect("swatch widths");
+            Some(swatches::measure(
+                strip,
+                horizontal,
+                inner_width.min(hard(preferred)?),
+                theme,
+                metrics,
+                scope,
+            )?)
+        } else {
+            None
+        },
         color: match &section.body {
-            GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_) => None,
+            GuideSectionBody::Symbols(_)
+            | GuideSectionBody::Alpha(_)
+            | GuideSectionBody::Swatches(_) => None,
             GuideSectionBody::ContinuousColor(descriptor) => Some(ColorSection {
                 descriptor: Arc::clone(descriptor),
                 content: ColorContent::prepare(
@@ -708,33 +741,27 @@ fn stack_sections(
         }
         let section_scope = scope.child(AddressRole::LegendSection, ordinal)?;
         let capacity = capacities.as_ref().map(|values| values[ordinal]);
-        let (mut flow, color) = if let Some(body) = section.assigned_color(
+        let color = section.assigned_color(
             assignment,
             capacity,
             metrics,
             &mut compact_changes,
             &section_scope,
-        )? {
-            let flow = flow::SectionFlow {
-                width: body.width.times(1),
-                height: body.height.times(1),
-                columns: 0,
-                slots: Vec::new(),
-            };
-            (flow, Some(body))
+        )?;
+        let mut flow = if let Some(body) = &color {
+            flow::SectionFlow::strip(&body.width, &body.height)
+        } else if let Some(body) = &section.swatches {
+            flow::SectionFlow::strip(&body.width, &body.height)
         } else {
-            (
-                flow::assigned_entries(
-                    &section,
-                    assignment.inner_width,
-                    capacity,
-                    &top,
-                    metrics,
-                    horizontal,
-                    &section_scope,
-                )?,
-                None,
-            )
+            flow::assigned_entries(
+                &section,
+                assignment.inner_width,
+                capacity,
+                &top,
+                metrics,
+                horizontal,
+                &section_scope,
+            )?
         };
         let explanation = section.place_explanation(&top, &flow.height, metrics)?;
         let occupied = section
@@ -775,6 +802,7 @@ fn stack_sections(
                 .round(SpatialRounding::NearestEven)?
                 .quanta(),
             color,
+            swatches: section.swatches,
             symbol_explanation: explanation,
         });
         top = top.add_length(&occupied);
@@ -942,7 +970,7 @@ pub(super) fn natural_preference(
         theme,
         GuidePlacement::Outside { horizontal: false },
     )?;
-    let intrinsic = guide_intrinsics(descriptor, theme, &metrics)?;
+    let intrinsic = guide_intrinsics(descriptor, false, theme, &metrics)?;
     // The text planner's conservative advance guard is a quantum, not a new
     // layout alternative. Include it once in the complete natural requirement.
     let width = metrics
@@ -976,7 +1004,7 @@ pub(super) fn width_requirements(
         theme,
         GuidePlacement::Outside { horizontal: false },
     )?;
-    let intrinsics = guide_intrinsics(descriptor, theme, &metrics)?;
+    let intrinsics = guide_intrinsics(descriptor, false, theme, &metrics)?;
     section_widths(intrinsics, &metrics, frame_minimum.0)
 }
 
@@ -989,12 +1017,19 @@ pub(super) fn panel_intrinsics(
 ) -> Result<((f64, f64), f64), Error> {
     let descriptor = &slot.descriptor;
     let (metrics, frame_minimum) = Legend::allocation_metrics(descriptor, theme, placement)?;
-    let mut intrinsics = guide_intrinsics(descriptor, theme, &metrics)?;
+    let mut intrinsics = guide_intrinsics(descriptor, placement.horizontal(), theme, &metrics)?;
     let mut height = 0;
     for entry in intrinsics.iter().flat_map(|section| &section.entries) {
         height = height.max(add(entry.key.ascent, entry.key.descent)?);
     }
     for (ordinal, section) in descriptor.sections.iter().enumerate() {
+        if let GuideSectionBody::Swatches(strip) = &section.body {
+            height = height.max(swatches::minimum_height(
+                strip,
+                placement.horizontal(),
+                &metrics,
+            )?);
+        }
         let GuideSectionBody::ContinuousColor(color) = &section.body else {
             continue;
         };
@@ -1012,7 +1047,7 @@ pub(super) fn panel_intrinsics(
         height = height.max(body.track(&length(0)?, &metrics)?.min);
         if placement.horizontal() {
             let section = &mut intrinsics[ordinal];
-            section.color_widths = Some(body.horizontal_widths(&metrics)?);
+            section.strip_widths = Some(body.horizontal_widths(&metrics)?);
             section.explanation =
                 explanation_widths(color.ticks.numeric.explanation.as_ref(), theme)?;
         }
@@ -1033,7 +1068,7 @@ fn section_widths(
     for section in intrinsics {
         title = title.max(section.title_minimum);
         for candidate in std::iter::once(length(section.title_minimum)?)
-            .chain(section.color_widths.map(|(minimum, _)| minimum))
+            .chain(section.strip_widths.map(|(minimum, _)| minimum))
             .chain(section.explanation.map(|(minimum, _)| minimum))
             .chain(section.entries.into_iter().map(|entry| entry.minimum))
         {
@@ -1065,7 +1100,7 @@ fn preferred_content_width(intrinsics: &[SectionIntrinsics]) -> Result<ExactLeng
             .chain(symbols.as_ref())
             .chain(
                 section
-                    .color_widths
+                    .strip_widths
                     .as_ref()
                     .map(|(_, preferred)| preferred),
             )
@@ -1129,7 +1164,7 @@ fn measure_uncached(
         Err(PlanError::Fit(failure)) => return Ok(FitOutcome::Miss(failure)),
         Err(PlanError::Fatal(error)) => return Err(error),
     };
-    let intrinsic = guide_intrinsics(&descriptor, theme, &metrics)?;
+    let intrinsic = guide_intrinsics(&descriptor, placement.horizontal(), theme, &metrics)?;
     let layout = match measure_layout(
         &descriptor,
         &intrinsic,

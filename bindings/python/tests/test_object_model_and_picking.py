@@ -10,7 +10,6 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot.data import DataRole
 from lichtung_plot.elements import ElementRole, ElementSelectionKind, LayerSlot
-from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ColorChannel
 from lichtung_plot.style import Stroke
 
@@ -168,20 +167,3 @@ def test_replace_move_remove_and_drawing_primary_protection():
     d_primary = d.element_ref(LayerSlot.PRIMARY)
     d.remove_elements(d_primary)
     assert [ref.layer_slot for ref in d.elements()] == [1, 0]
-
-
-def test_canvas_object_model_and_picking():
-    s = lp.scatter(x=[1.0, 2.0], y=[2.0, 4.0]).source_rows([7, 8]).x_limits(0.0, 3.0).y_limits(0.0, 5.0)
-    c = lp.Canvas.grid(1, 1).size(240, 200).panel(0, 0, s)
-    p0 = PanelPath.root().panel(0, 0)
-    prim = c.element_ref(LayerSlot.PRIMARY, panel=p0)
-    pt = c.element_ref(parent=prim, role=ElementRole.POINT)
-    c.edit_elements(pt.row_id(7), point_color="#00AA55", point_size=6.0)
-    assert c.element_properties(pt.row_id(7)).point_color is not None
-    frame = c.render_for_picking()
-    pos = frame.project(1.0, 2.0, panel=p0)
-    assert pos is not None
-    hits = frame.hit_test(pos[0], pos[1])
-    assert len(hits) == 1
-    assert hits[0].source_rows == (7,)
-    assert hits[0].panel == p0

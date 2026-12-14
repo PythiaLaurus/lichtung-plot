@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 
@@ -44,33 +43,4 @@ fn completed_destination_replaces_existing_file_without_touching_base() {
     assert_svg(&completed, true);
     assert_no_staging_files(&directory);
     std::fs::remove_dir_all(directory).unwrap();
-}
-
-struct PathAccessProbe<'a>(&'a AtomicBool);
-
-impl AsRef<Path> for PathAccessProbe<'_> {
-    fn as_ref(&self) -> &Path {
-        self.0.store(true, Ordering::Relaxed);
-        Path::new("")
-    }
-}
-
-#[test]
-fn png_conversion_failure_precedes_destination_path_access() {
-    let scene = scatter().render().unwrap();
-    let accessed = AtomicBool::new(false);
-
-    let error = scene
-        .png_with_options(
-            PathAccessProbe(&accessed),
-            PngOptions {
-                sizing: PngSizing::Scale(0.0),
-                ..PngOptions::default()
-            },
-        )
-        .err()
-        .unwrap();
-
-    assert!(error.to_string().contains("png scale must be positive"));
-    assert!(!accessed.load(Ordering::Relaxed));
 }

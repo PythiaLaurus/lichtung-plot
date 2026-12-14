@@ -417,10 +417,36 @@ single-cell text panels, panel-title alignment and native range groups.
 explicitly unavailable Forest estimates and annotated/highlighted Heatmap cells.
 Its synthetic values and supplied bounds are illustrative, not inferential results.
 
-## Independent numeric axes
+## Independent numeric and temporal axes
 
 Place a ruler in a Canvas without a data plot. Choose `Axis.bottom`, `top`,
-`left` or `right` and supply an increasing numeric window.
+`left` or `right`. Pass `values=` for automatic limits, `window=` for an
+increasing pair of endpoints, or both to override the limits while keeping
+the observations.
+
+```python
+from lichtung_plot.coordinates import Axis
+from lichtung_plot.data import Timestamp, TimeValues
+
+start = 1_800_000_000_000_000_000
+times = TimeValues.unix_ns("arrival", [start, None, start + 1, start + 11])
+clock = Axis.top(values=times)
+assert clock.get_options().window is None
+
+first_ns = (Timestamp.from_unix_ns(start), Timestamp.from_unix_ns(start + 1))
+detail = Axis.bottom(values=times, window=first_ns)
+original = detail.get_values()
+assert isinstance(original, TimeValues) and tuple(original) == tuple(times)
+```
+
+`values` accepts one quantitative column: a native vector, a list or tuple,
+a one-dimensional NumPy array or a pandas or Polars Series. Nulls stay in the
+snapshot but do not set limits. `get_values()` returns the original
+`NumericValues`, `DateValues`, `TimeValues` or `DurationValues`, or `None`
+for a window alone. Even two observations use automatic limits when passed
+as `values`.
+
+For a numeric window with exact labels:
 
 ```python
 from lichtung_plot import Canvas, Text
@@ -441,14 +467,64 @@ second = out.text_metrics(TextTarget.tick_label(AxisRef.x(), 1), panel=anchor)
 
 `get_options()` reads the immutable declaration. `exact_ticks` retains the
 original positions and `Text` labels; it is `None` when using `generation`.
-Omit `major` for automatic ticks or pass a `TickGeneration`. Use the numeric
+Omit `major` for automatic ticks. For numbers, pass a `TickGeneration` and use the
 `axis_in` keywords for `scale`, `reversed`, `breaks`, `format`, `minor`,
 `minor_format`, `title`, `visible` and `result_unit`. The effective minor
 formatter is available through `options.minor_ticks.get_format()`.
 
+Use `datetime.date` for dates, an aware `datetime` or `Timestamp` for
+instants, and `timedelta` or `Duration` for elapsed time. The `window` and
+`exact_ticks` properties return `date`, `Timestamp` or `Duration`, respectively.
+Use `major=TimeTicks(...)` for time ticks, or pair typed positions with
+`str` or `Text` labels. Numeric scales, breaks, formatters, minor ticks
+and result units do not apply.
+
+```python
+from datetime import date
+from lichtung_plot import Canvas
+from lichtung_plot.coordinates import Axis, TimeTicks
+from lichtung_plot.formatting import TimeFormat
+
+days = (date(2024, 2, 28), date(2024, 3, 2))
+daily = TimeTicks.calendar("day", format=TimeFormat.concise())
+ruler = Axis.top(window=days, major=daily, title="Sampling dates")
+out = Canvas.grid(1, 1).panel(0, 0, ruler).render()
+```
+
+`options.generation` returns the declared `TimeTicks` or `TickGeneration`
+(automatic by default). A `TimeTicks.function` locator receives the exact
+domain and the placement's `canvas_cell` and `span_pixels`. Instants use
+the common zone of the observations (or the endpoints for a window alone),
+falling back to UTC unless you override it with `zone=`.
+
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets
 and `AxisRef.y()` for vertical ones. See `specs/05_LAYOUT_SYSTEM.md`.
+
+## Move a legend into the grid
+
+Use `Legend.from_panel` to move a Plot's whole legend to another panel.
+The Plot keeps its theme, data and number formatting.
+
+```python
+from lichtung_plot import Canvas, heatmap
+from lichtung_plot.guides import Legend
+
+page = Canvas.grid(1, 2).size(800, 400).panel(0, 0, heatmap(grid=[[10, 17]]))
+page.name_panel(0, 0, "profile").panel(0, 1, Legend.from_panel("profile"))
+page.name_panel(0, 1, "key")
+local = page.render()
+
+page.legend_policy("shared").panel("key", Legend.shared(), overwrite=True)
+shared = page.render()
+```
+
+A zero-based `(row, column)` or `PanelPath` also selects the source.
+The default `"per_plot"` policy uses `from_panel`; `"shared"` uses only
+`shared()`. Other requests stay dormant, including both under `"hidden"`.
+Place each legend once. Replacing a source updates the next render;
+replacing a route restores the usual placement. Previously rendered
+outputs keep their original legends.
 
 ## Independent legend panels
 
@@ -481,6 +557,28 @@ identifying its anchor. Query an optional explanation with
 `TextTarget.guide_explanation(0)`. Frozen output queries do not call the
 formatter again.
 
+For a strip of adjacent colors, pass a `QualitativePalette` or an ordered
+sequence of colors. Omit `labels` for a plain strip, or supply one string
+or `Text` per color. `cell_size` fixes the square side in CSS pixels.
+
+```python
+from lichtung_plot import Canvas, Color, Text
+from lichtung_plot.guides import LegendGroup
+from lichtung_plot.scales import QualitativePalette
+
+preview = LegendGroup.swatches(QualitativePalette.hls(5))
+strip = LegendGroup.swatches(
+    ["#3B6FB6", Color(208, 128, 66, alpha=0.8)],
+    labels=["A", Text.math("B_2")], orientation="vertical", cell_size=32,
+)
+frame = Canvas.grid(1, 2).panel(0, 0, preview).panel(0, 1, strip).render_for_picking()
+```
+
+The default order runs left to right; vertical strips run top to bottom.
+For a visible tile, `hit.guide.index` is its original zero-based position
+and `hit.guide.color` is the supplied RGBA. Transparent tiles keep their
+positions but yield no hit.
+
 For literal keys, supply the entries in display order:
 
 ```python
@@ -505,6 +603,23 @@ for no title. Place the group itself, without image options. Replacing it with
 `page.panel("key", other_group, overwrite=True)` preserves the span; `out`
 still describes the original group. See `specs/08_GUIDE_SYSTEM.md` for the
 native guide contract.
+
+### Read guide hits
+
+For each hit from `frame.hit_test(x, y)`, read `guide = hit.guide`. It is
+`None` for an element hit. Otherwise `hit.panel` identifies the destination
+panel, including for a moved legend. The read-only `guide.section` and
+`guide.index` are zero-based positions in the complete guide and its section.
+Use `guide.kind` to select the applicable fields:
+
+| `guide.kind` | Fields |
+| --- | --- |
+| `"swatch"` | `color` is the original RGBA `Color`. |
+| `"colorbar_tick"` | `value` is the original float, before scaling or label formatting. |
+| `"colorbar_bin"` | `lower` and `upper` are the original boundaries, `closed` identifies the included endpoints, and `color` is the bin's RGBA `Color` before compositing. |
+
+Other fields return `None`. As with `IntervalKey.closed`, `"left"` includes
+the lower endpoint, `"right"` the upper, `"both"` both and `"neither"` neither.
 
 ## Alpha
 

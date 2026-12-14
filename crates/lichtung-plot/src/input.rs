@@ -107,7 +107,7 @@ impl RaincloudInput {
 }
 
 /// Native values accepted by continuous, categorical or temporal plot axes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum AxisValues {
     /// Continuous numeric axis values.

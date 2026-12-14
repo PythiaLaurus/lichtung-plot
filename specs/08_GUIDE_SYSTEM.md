@@ -79,6 +79,55 @@ must not create another outer panel guide. Hidden suppresses native placement.
 Matrix remains standalone native, Marginal nongeneric-facetable; no parent
 capability is inferred from the common guide representation.
 
+## Python legend placement
+
+Python `lichtung_plot.guides.Legend.from_panel(path)` and `Legend.shared()`
+use the native PerPlot and Shared rules below. Pass a `PanelPath`, a name
+or a zero-based `(row, column)` tuple for `path`. The immutable request
+captures only the selector. The source retains its callbacks through the
+ordinary Canvas placement and operation snapshot, including during
+reentrant edits. Replacing a destination does not retire the source.
+
+## Placing a PerPlot legend
+
+Rust `guides::Legend::from_panel(path)` moves one Plot's **whole effective
+legend** under `CanvasLegendPolicy::PerPlot` (the default). A destination
+may precede its source:
+
+```rust
+let page = Canvas::grid(1, 2)?
+    .panel(0, 0, Legend::from_panel("profile"))?
+    .name_panel(0, 0, "key")?
+    .panel(0, 1, profile)?
+    .name_panel(0, 1, "profile")?;
+```
+
+Resolve the current grid on each operation. `"profile"`, `(0, 1)` and
+`PanelPath::root().panel(0, 1)` select the same Plot occurrence here.
+An actual Marginal Joint, Top or Right path selects its owning Plot's one
+legend. Reject missing or covered anchors, non-Plots (including other
+routes), the Canvas root and invalid descendants. Canvas cannot nest
+faceted Plots or Matrix; a path cannot make those children admissible.
+Claiming one Plot by two paths fails before scientific preparation and
+identifies the source and both destinations by coordinates and any names.
+Two placements of identical Plot data are distinct sources.
+
+The Plot keeps its resolved Theme, text layouts, composition, visibility,
+edited glyphs, domains and complete numeric presentations. Formatters run
+at the original scientific owner. Census the prepared sections there, then
+route the same slot before sizing. Include native Heatmap/Beeswarm color,
+missing keys and alpha sections. Separate `ScaleRef` channel blocks stay
+with their axes and consume no legend ordinals.
+
+A valid Plot with no effective legend (including a Hidden Plot) leaves the
+destination empty. Under Canvas Hidden or Shared, `from_panel` is dormant:
+do not resolve its path or claim a contribution. Shared still enforces its
+own compatibility and placement rules; only `Legend::shared()` can move it.
+Switching back to PerPlot resolves current paths again. Replacing a source
+rebinds its route if the path still resolves. Replacing the destination
+releases the source to its own placement. Failed operations can be retried
+after repairing the grid; previously frozen outputs retain their own routes.
+
 ## Placing the Shared legend
 
 Rust `guides::Legend::shared()` moves the **whole effective Shared guide**
@@ -115,9 +164,41 @@ the physical owners and frozen queries.
 ## Independent legend groups
 
 Rust `guides::LegendGroup::entries` accepts a nonempty ordered sequence of
-`LegendEntry::new(label, LegendSymbol::fill(color))`. Each label and the
-optional `.title(text)` accept `Text`, including rich runs and math. The fill
-retains the supplied RGBA without an outline, palette lookup or alpha mapping.
+`LegendEntry::new(label, symbol)`. Each label and the optional `.title(text)`
+accept `Text`, including rich runs and math.
+
+Rust `LegendSymbol` resolves missing components against the owning Canvas
+theme during preparation. `point`, `line` and `fill` take a literal `Color`
+(including its exact alpha) or `None` for the first mark accent with the
+role's fill or stroke alpha.
+
+- `point(color)` uses the primary point appearance and scatter radius.
+  `.shape(PointShape)`, `.radius(u32)` and `.point_outline(PointOutlineTheme)`
+  set a native circle or upward triangle, positive CSS-pixel radius and
+  independent radius-relative outline.
+- `line(color)` uses the series stroke. `.width(f32)` takes positive finite
+  CSS pixels; `.pattern(LinePattern)` uses native dashes, units and phase.
+- `fill(color)` remains a literal swatch with no outline. `fill(None)` uses
+  the bar body, including its outline. `.fill_outline(OutlineTheme)` sets
+  an independent solid stroke. Both outline setters accept `StyleOverride`
+  for explicit disabling or inheritance.
+
+Reject edits on the wrong kind of part, unsupported path markers and separate
+dash gap paints. `LegendSymbol::combine(parts)` overlays a nonempty sequence
+at one center. Flatten nested parts back to front without sorting or merging.
+Count each primitive once, including repeated and transparent paints. Their
+full structural extents reserve space; actual ink and picking follow the
+selected native commands, including stroke overhang, holes and clipping.
+Scientific keys retain their own role order.
+
+In a Rust `PickFrame`, a point, line, outlined fill or part of an overlay
+returns `GuideHit::Symbol { section, index, part, color, outline }`. These
+are the source section, key ordinal and flattened part ordinal (zero-based),
+and the original body or line RGBA and optional outline RGBA. Body and
+outline are one pick owner. Only visible parts contribute hits, front to
+back. The panel is the actual Canvas anchor. A lone outline-free fill
+retains the swatch contract below.
+
 In Python, import `LegendGroup`, `LegendEntry` and `LegendSymbol` from
 `lichtung_plot.guides`. Pass an ordered sequence of
 `LegendEntry(label, LegendSymbol.fill(color))` to
@@ -136,7 +217,7 @@ The group uses the Canvas guide typography, text layout defaults and frame.
 An omitted title has no font requirement, row, gap or frozen text slot.
 An explicit title follows ordinary guide-title rules, including visibility.
 Query section zero at the panel path with `TextTarget::guide_title(0)` and
-`TextTarget::guide_entry(0, i)`. In a Rust `PickFrame`, visible fill ink
+`TextTarget::guide_entry(0, i)`. In a Rust `PickFrame`, visible swatch ink
 returns the canonical Canvas anchor from `Hit::panel()` and
 `guides::GuideHit::Swatch { section: 0, index: i, color }` from `Hit::guide()`.
 In Python, `hit.panel` gives the same anchor and the read-only `hit.guide`
@@ -147,6 +228,35 @@ retains its ordinal but contributes no visible ink. Ordinary clipping and
 occlusion apply to the painted polygon, not to the label or allocation.
 This explanation has no element, layer slot, source rows or data position
 and does not appear in `PickFrame::elements()`.
+
+### Swatch strips
+
+Python `LegendGroup.swatches(palette, *, labels=None,
+orientation="horizontal", cell_size=None)` captures a `QualitativePalette`
+or an ordered sequence of `Color`, `OpaqueColor` or explicit color literals
+(`#RRGGBB`, `#RRGGBBAA` or namespaced names). A single string is not a
+sequence of colors or labels. `labels` accepts one `str` or `Text` per
+cell. Use `"vertical"` for top-to-bottom order. The native strip owns the
+captured values; `hit.guide` exposes the original index and RGBA as for
+literal keys.
+
+Rust `LegendGroup::swatches(&palette)?` displays the supplied colors of a
+`QualitativePalette` (including extendable seeds), or a nonempty slice of
+`OpaqueColor` or `Color`. Use `gradient.sample(n)?` for a discrete preview.
+This independent Canvas section has no scale, tick format or inferred text.
+It uses the same `GuideHit::Swatch` and panel ownership as literal keys.
+Keep declaration order, including duplicates and fully transparent cells;
+paint adjacent hard-edged tiles at the original RGBA without strokes or a
+checkerboard. A transparent cell occupies space but gives no hit.
+
+Read left to right, or top to bottom with `.orientation(Orientation::Vertical)`.
+`.labels(labels)?` takes one string or rich `Text` per cell in that order.
+Only supplied labels have `TextTarget::guide_entry(0, i)` slots. Place them
+below a row or to the right of a column. The guide key width supplies the
+default thickness. Lengthen all cells equally to accommodate measured labels.
+`.cell_size(side)?` fixes square cells in CSS pixels (positive and finite
+after rounding to layout quanta). Honor text fit and visibility in that
+space; never wrap the strip or drop colors to fit.
 
 ### Independent colorbars
 
@@ -186,6 +296,42 @@ to the complete set before font census. The panel path owns
 `TextTarget::guide_number(0, i)` and `TextTarget::guide_explanation(0)`.
 The group remains visible under Hidden and independent of Shared. Literal
 entries reject numeric formatting and horizontal colorbar layout at placement.
+
+### Colorbar picking in Canvas panels
+
+Rust `Canvas::render_for_picking()` binds guide owners to the selected paint
+commands of an independent colorbar, `Legend::from_panel` or `Legend::shared()`.
+`Hit::panel()` identifies the destination's canonical grid anchor, even when
+text queries also accept a source path. `Hit::guide()` reports:
+
+- `GuideHit::ColorbarTick { section, index, value }` for visible numeric
+  glyph ink. Read the original binary64 member of the complete source set,
+  before display scaling, rounding or a formatter callback. A constant has
+  one member. Hiding labels never renumbers the rest.
+- `GuideHit::ColorbarBin { section, index, lower, upper, closed, color }`
+  for a binned tile. Endpoints are consecutive original boundaries, and
+  `data::IntervalClosed` includes both outer limits in their adjacent bins.
+  Right-closed bins include the first lower limit; left-closed bins include
+  the last upper limit. Reversing a gradient or alpha ramp changes paint,
+  not the interval sequence. Report the actual pre-composite RGBA.
+
+Both indices are zero-based within the prepared guide and section respectively.
+A routed source supplies its own prepared scale and ticks; a Shared route
+uses the merged set. Picking never re-runs a formatter or inverts a pixel.
+Interval closure describes the scientific scale. At a shared screen edge
+use the same polygon coverage as other ink. Clipping, transparent holes,
+occlusion and radius queries follow frozen paint order. No guide owner is
+assigned to a gradient interior, end cap, missing key, title or explanation.
+These hits have no element, layer, data position or observation rows.
+Ordinary rendering builds no pick index. Unrouted Plot and automatic Shared
+colorbars participate only in occlusion.
+
+Python `hit.guide` returns the same read-only `GuideHit` as for swatches.
+`kind`, `section` and `index` identify every guide hit. A `"colorbar_tick"`
+exposes the unformatted `value` as a Python `float`. A `"colorbar_bin"`
+exposes `lower`, `upper`, `closed` (using `IntervalKey.closed` spellings)
+and `color`. Both bins and `"swatch"` hits retain the original RGBA `Color`.
+Fields that do not apply to the current kind return `None`.
 
 ## Typed Identities And Provenance
 

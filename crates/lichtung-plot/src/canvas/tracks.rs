@@ -2,7 +2,7 @@
 //! owners while keeping each Plot's theme and declared sparse coordinates.
 
 use super::{CanvasHeader, CanvasHeaderPlan};
-use crate::decorations::legend::discrete::scoped::GuideAllocation;
+use crate::decorations::legend::discrete::scoped::{GuideAllocation, GuideUse};
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
@@ -131,8 +131,8 @@ pub(super) fn minimum(
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text),
                 super::sizing::axis_inputs(root, registered, round, false).0,
             )?
-        } else if let Some(guide) = root.guide_panel(index) {
-            guide.intrinsics(request)?.0
+        } else if let Some((guide, theme)) = root.guide_panel(index) {
+            guide.intrinsics(&theme)?.0
         } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] {
             let cell = address.under_grid(AddressRole::CanvasGrid)?;
             placements
@@ -575,9 +575,7 @@ fn measure(
                     )?,
                 )?;
                 let mut width = body.0;
-                if content.is_some_and(|content| {
-                    content.source.legend_policy == crate::guides::CanvasLegendPolicy::PerPlot
-                }) {
+                if root.canvas_guide_use(index, registered) == GuideUse::Local {
                     if let Some(guide) = crate::layout::interior::sizing::guided_preference(
                         registered.source,
                         Some(registered),
@@ -626,9 +624,9 @@ fn measure(
             ))
         } else if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
             Some((text.minimum, text.preferred_width))
-        } else if let Some(guide) = root.guide_panel(index) {
+        } else if let Some((guide, theme)) = root.guide_panel(index) {
             has_guide_panels = true;
-            Some(guide.intrinsics(request)?)
+            Some(guide.intrinsics(&theme)?)
         } else if let Some(image) = placements.fixed(index) {
             Some((
                 image.minimum(),
@@ -1011,8 +1009,8 @@ fn measure(
                 i128::from(x_positions[end_column]) + i128::from(columns[end_column])
                     - i128::from(x_positions[footprint.column]),
             )?);
-            let height = if let Some(guide) = guide {
-                match guide.measure(width, None, request)? {
+            let height = if let Some((guide, theme)) = guide {
+                match guide.measure(width, None, &theme)? {
                     FitOutcome::Measured(legend) => legend.allocation_height(),
                     FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
                 }
@@ -1037,7 +1035,7 @@ fn measure(
                         content.round,
                         content.initial_sizing,
                     ),
-                    content.source.legend_policy == crate::guides::CanvasLegendPolicy::PerPlot,
+                    root.canvas_guide_use(index, registered),
                     content.round,
                     child.address,
                     [

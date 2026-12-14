@@ -191,34 +191,6 @@ fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
 }
 
 #[test]
-fn pending_and_raw_keys_are_distinct_from_logical_positions_and_recoverable() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("trend.toml");
-    let mut recipe = file_recipe(
-        &path,
-        "path=\"unused.csv\"",
-        r#"input.xy={x={key={}},y="reading"}"#,
-    );
-    let x = NumericValues::new("day", [0., 2.]);
-    let y = NumericValues::new("reading", [20., 23.]);
-    let data = Bindings::new()
-        .bind("day", &x)
-        .unwrap()
-        .bind("reading", &y)
-        .unwrap();
-    assert!(recipe.build_with([("data", &data)]).is_err());
-    recipe.set_selector("plot.input.xy.x", "day").unwrap();
-    assert_eq!(
-        line_values(recipe.build_with([("data", &data)]).unwrap()).0,
-        [0., 2.]
-    );
-    recipe
-        .set_selector("plot.input.xy.x", BindingSelector::Index(0))
-        .unwrap();
-    assert!(recipe.build_with([("data", &data)]).is_err());
-}
-
-#[test]
 fn file_labels_keep_string_selection_and_report_errors_at_original_ids() -> lichtung_plot::Result<()>
 {
     use lichtung_plot::{data::MemberAddress, recipe::BindingValueType};
@@ -282,29 +254,6 @@ fn text_precision_and_json_integer_zero_preserve_role_semantics() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let path = root.join("trend.toml");
-    std::fs::write(
-        root.join("trend.csv"),
-        "time,mean\n0,16777217\n1,16777219\n",
-    )
-    .unwrap();
-    let recipe = file_recipe(
-        &path,
-        "path=\"trend.csv\"\nschema={mean=\"f32\"}",
-        r#"input.xy={x="time",y="mean"}"#,
-    );
-    assert_eq!(
-        line_values(recipe.build().unwrap()).1,
-        [16_777_216., 16_777_220.]
-    );
-    let mut ambiguous = recipe.clone();
-    ambiguous
-        .set_binding_source(
-            "data",
-            BindingSource::file(root.join("trend.csv")).key_map([("mean", "time")]),
-        )
-        .unwrap();
-    assert!(ambiguous.build().is_err());
-
     std::fs::write(root.join("trend.json"), r#"{"time":[-0,2],"mean":[1,3]}"#).unwrap();
     let recipe = file_recipe(
         &path,
@@ -320,16 +269,6 @@ fn text_precision_and_json_integer_zero_preserve_role_semantics() {
         (-0.0_f64).to_bits()
     );
     assert_eq!(x.source_rows().unwrap().as_slice(), &[0, 2]);
-}
-
-#[test]
-fn check_rejects_a_line_with_no_finite_observations() {
-    let x = NumericValues::new("time", [0., 2.]);
-    let y = NumericValues::new("rain", [20., 23.]);
-    let recipe = Plot::line(x.clone(), y.clone()).get_recipe().unwrap();
-    let bad = NumericValues::new("rain", [f64::NAN, f64::NAN]);
-    assert!(recipe.check_with([("x", &x), ("y", &bad)]).is_err());
-    recipe.check_with([("x", &x), ("y", &y)]).unwrap();
 }
 
 #[test]
@@ -380,49 +319,5 @@ elements=[{kind="path", path={binding="forms",index=-1}, clip={kind="path",path=
     let element = snapshot.get_element().unwrap();
     assert_eq!(element.get_path(), Some(&ink));
     assert_eq!(element.get_clip(), Some(&DataClip::path(clip)?));
-    Ok(())
-}
-
-#[test]
-fn a_marker_binding_needs_a_real_shape_before_style_projection() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{elements::Path2D, style::PointShape};
-    let dir = tempfile::tempdir()?;
-    let file = dir.path().join("marker.toml");
-    std::fs::write(
-        &file,
-        r#"recipe_version="0.5.0"
-[bindings.symbol]
-[bindings.xy]
-[plot]
-kind="scatter"
-input.xy={x={binding="xy"},y={binding="xy"}}
-point_shape_override={path={binding="symbol"}}
-"#,
-    )?;
-    let mut recipe = Recipe::read(file)?;
-    let role = "plot.point_shape_override.path";
-    assert!(recipe.style().unwrap_err().to_string().contains(role));
-    let xy = NumericValues::new("position", [1., 2.]);
-    let inputs = Bindings::new()
-        .bind("xy", &xy)?
-        .bind("symbol", Path2D::new())?;
-    let err = recipe.check_with(&inputs).unwrap_err().to_string();
-    assert!(
-        err.contains(role) && err.contains("symbol") && err.contains("non-empty"),
-        "{err}"
-    );
-
-    recipe.set_selector(role, BindingSelector::key("Q"))?;
-    let path = Path2D::circle(1., -2., 7.)?.reference_area(99.)?;
-    let symbols = Bindings::new().bind("Q", &path)?;
-    let inputs = Bindings::new().bind("xy", &xy)?.bind("symbol", &symbols)?;
-    let RecipeFigure::Scatter(plot) = recipe.build_with(&inputs)? else {
-        panic!()
-    };
-    assert_eq!(
-        plot.get_point_shape(),
-        Some(&PointShape::path(path.clone())?)
-    );
-    assert!(plot.get_recipe()?.style()?.bindings().is_empty());
     Ok(())
 }

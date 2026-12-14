@@ -1908,7 +1908,6 @@ pub(crate) fn extract_breaks_seq(
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "shared Axis and Plot.axis_in keywords with typed temporal values and explicit clear flags"
 )]
 pub(crate) fn extract_axis_options(
@@ -1940,14 +1939,7 @@ pub(crate) fn extract_axis_options(
             }
             opts = opts.window_auto();
         } else {
-            let tup = w.cast::<PyTuple>()?;
-            if tup.len() != 2 {
-                return Err(PyValueError::new_err(
-                    "window must be a (min, max) 2-tuple or 'auto'",
-                ));
-            }
-            let lo = super::data::capture_axis_value(&tup.get_item(0)?)?;
-            let hi = super::data::capture_axis_value(&tup.get_item(1)?)?;
+            let (lo, hi) = super::data::capture_axis_window(w.cast::<PyTuple>()?)?;
             opts = opts.axis_limits(lo, hi).map_err(native_error)?;
         }
     }
@@ -2897,8 +2889,8 @@ impl PyHit {
 
     /// Guide ink from this frame, or None for an element hit.
     #[getter]
-    fn guide(&self) -> PyResult<Option<PyGuideHit>> {
-        self.native.guide().map(PyGuideHit::from_native).transpose()
+    fn guide(&self) -> Option<PyGuideHit> {
+        self.native.guide().cloned().map(PyGuideHit)
     }
 
     #[getter]

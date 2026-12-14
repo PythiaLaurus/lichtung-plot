@@ -119,40 +119,30 @@ impl Axis {
         request: &crate::text::TextRequestContext<'_, '_>,
         binding: impl FnOnce() -> crate::Result<crate::numeric::source::NumericBinding<'a>>,
     ) -> crate::Result<MinorRecords> {
-        let minor_origin = match provenance {
-            crate::layout::RangeProvenance::Automatic => {
-                crate::formatting::NumericRangeOrigin::Automatic
-            }
-            crate::layout::RangeProvenance::Configured => {
-                crate::formatting::NumericRangeOrigin::Explicit
-            }
-            crate::layout::RangeProvenance::Shared => {
-                crate::formatting::NumericRangeOrigin::ParentResolved
-            }
-        };
         let mut minor_numeric = None;
         let mut source_indices = None;
         let minor_ticks = if enabled && authored.minor_ticks.is_enabled() {
-            let axis_range = if side == 0 {
-                projection.x_range()
+            let (axis_range, edge, reference) = if side == 0 {
+                (
+                    projection.x_range(),
+                    AxisSide::Bottom,
+                    crate::coordinates::AxisRef::X,
+                )
             } else {
-                projection.y_range()
+                (
+                    projection.y_range(),
+                    AxisSide::Left,
+                    crate::coordinates::AxisRef::Y,
+                )
             };
-            let axis_scale = if side == 0 {
-                projection.x_scale()
-            } else {
-                projection.y_scale()
-            };
-            let axis_breaks = if side == 0 {
-                projection.x_breaks()
-            } else {
-                projection.y_breaks()
-            };
+            let mapping = projection.axis_mapping(edge);
             let major_pos: Vec<f64> = major.iter().map(|t| t.position).collect();
-            let generated =
-                authored
-                    .minor_ticks
-                    .generate(&major_pos, axis_range, &axis_scale, axis_breaks)?;
+            let generated = authored.minor_ticks.generate(
+                &major_pos,
+                axis_range,
+                mapping.scale,
+                mapping.breaks,
+            )?;
             let positions = generated.positions;
             source_indices = generated.source_indices;
             let labels: Vec<String> = if authored.minor_ticks.labels_visible() {
@@ -160,14 +150,13 @@ impl Axis {
                     let binding = binding()?;
                     let set = crate::numeric::source::format_minor_axis_ticks(
                         binding,
-                        if side == 0 {
-                            &crate::coordinates::AxisRef::X
-                        } else {
-                            &crate::coordinates::AxisRef::Y
-                        },
-                        axis_range,
-                        &axis_scale,
-                        minor_origin,
+                        &reference,
+                        crate::numeric::context::DomainInfo::axis(
+                            mapping.scaled_range,
+                            mapping.scale.clone(),
+                            provenance,
+                            Some(axis_range),
+                        ),
                         fmt,
                         &positions,
                         source_indices.as_deref(),
