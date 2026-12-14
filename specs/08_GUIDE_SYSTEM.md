@@ -157,6 +157,14 @@ to train. Binned domains must span the declared boundaries. Resolve an omitted
 gradient against the Canvas theme. Explicit under/over colors use the native
 end caps. There is no missing-observation row.
 
+Python `lichtung_plot.guides.LegendGroup.colorbar(scale, *, title=None,
+orientation="vertical", format=None)` captures a `ContinuousColorScale`.
+Supply its domain at scale construction or with `scale.copy_with(domain=...)`.
+The optional title accepts `str` or `Text`; orientation is `"vertical"` or
+`"horizontal"`. Pass a `NumericFormat` or leave the native default. Each
+Canvas anchor retains both normalization and formatting callbacks for its
+own placement.
+
 Authored and scientific bars retain the scale's RGBA paint. Evaluate
 `alpha_range` at the original normalized sample, including when only part
 of the gradient is displayed. A constant repeats its mapped color. One bin
