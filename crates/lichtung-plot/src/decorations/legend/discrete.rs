@@ -175,7 +175,9 @@ impl PreparedGuide {
                     add(&mut counts.fills, count(strip.colors.len())?)?;
                     GuideSectionBody::Swatches(strip.clone())
                 }
-                LegendBody::Entries(entries) => Self::authored_symbols(entries, theme, &mut counts)?,
+                LegendBody::Entries(entries) => {
+                    Self::authored_symbols(entries, theme, &mut counts)?
+                }
                 LegendBody::Colorbar(scale) => {
                     GuideSectionBody::ContinuousColor(crate::data::source::source_arc(
                         super::descriptor::ContinuousDescriptor::authored(
