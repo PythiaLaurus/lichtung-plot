@@ -488,6 +488,70 @@ fn authored_group_does_not_join_a_shared_continuous_guide() -> Result<()> {
 }
 
 #[test]
+fn swatch_strip_keeps_fractional_joins_and_transparent_ordinals() -> Result<()> {
+    use lichtung_plot::{guides::GuideHit, output::PngSizing};
+
+    let blue = Color::rgba(0, 24, 96, 0.5)?;
+    let colors = [
+        blue,
+        Color::rgb(229, 91, 12),
+        Color::rgba(1, 2, 3, 0.)?,
+        blue,
+    ];
+    let strip = LegendGroup::swatches(colors)?.cell_size(19.25)?;
+    let frame = Canvas::grid(1, 2)?
+        .panel(0, 1, strip)?
+        .render_for_picking()?;
+    let out = frame.output();
+    let panel = PanelPath::from((0, 1));
+    assert!(out
+        .text_metrics_in(&panel, TextTarget::guide_entry(0, 0))
+        .is_err());
+    assert!(out
+        .text_metrics_in(&panel, TextTarget::guide_number(0, 0))
+        .is_err());
+
+    // Locate the row in the published image. No partial coverage or
+    // overpainting at a fractional join, even beside the transparent cell.
+    let png = resvg::tiny_skia::Pixmap::decode_png(
+        &out.encode(Format::png().sizing(PngSizing::Source).transparent(true))?,
+    )
+    .unwrap();
+    let (y, row) = png
+        .pixels()
+        .chunks_exact(png.width() as usize)
+        .enumerate()
+        .find(|(_, row)| row.iter().any(|p| p.alpha() == 128))
+        .unwrap();
+    let left = row.iter().position(|p| p.alpha() == 128).unwrap();
+    let right = row.iter().rposition(|p| p.alpha() == 128).unwrap() + 1;
+    assert_eq!(right - left, 77);
+    let mut runs = row[left..right].chunk_by(|a, b| a.alpha() == b.alpha());
+    let mut x = left;
+    let px = |n| f64::from(u32::try_from(n).unwrap());
+    for (index, color) in colors.into_iter().enumerate() {
+        let run = runs.next().unwrap();
+        assert!((19..=20).contains(&run.len()));
+        assert_eq!(run[0].alpha(), [128, 255, 0, 128][index]);
+        let hits = frame.hit_test((px(x + run.len() / 2), px(y) + 1.))?;
+        x += run.len();
+        if index == 2 {
+            assert!(hits.is_empty());
+        } else {
+            let expected = GuideHit::Swatch {
+                section: 0,
+                index,
+                color,
+            };
+            assert_eq!(hits[0].panel(), &panel);
+            assert_eq!(hits[0].guide(), Some(&expected));
+        }
+    }
+    assert!(runs.next().is_none());
+    Ok(())
+}
+
+#[test]
 fn reused_colorbar_formats_at_each_canvas_anchor() -> Result<()> {
     let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(7., 7.)?))?;
     let bar = LegendGroup::colorbar(scale)?.format(

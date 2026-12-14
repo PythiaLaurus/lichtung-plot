@@ -13,6 +13,17 @@ pub(super) struct SectionFlow {
     pub(super) columns: usize,
 }
 
+impl SectionFlow {
+    pub(super) fn strip(width: &ExactLength, height: &ExactLength) -> Self {
+        Self {
+            width: width.clone(),
+            height: height.clone(),
+            columns: 0,
+            slots: Vec::new(),
+        }
+    }
+}
+
 fn baseline(
     top: &ExactLength,
     title: &ExactLength,

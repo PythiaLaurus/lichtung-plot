@@ -55,6 +55,7 @@ pub(crate) struct PreparedGuideSection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GuideSectionBody {
+    Swatches(crate::guides::Swatches),
     Symbols(Arc<[PreparedGuideEntry]>),
     ContinuousColor(Arc<super::descriptor::ContinuousDescriptor>),
     Alpha(Arc<super::alpha::PreparedAlphaSection>),
@@ -65,8 +66,19 @@ impl PreparedGuideSection {
         match &self.body {
             GuideSectionBody::Symbols(entries) => entries,
             GuideSectionBody::Alpha(alpha) => &alpha.entries,
-            GuideSectionBody::ContinuousColor(_) => &[],
+            GuideSectionBody::ContinuousColor(_) | GuideSectionBody::Swatches(_) => &[],
         }
+    }
+
+    pub(super) fn labels(&self) -> impl Iterator<Item = &crate::Text> {
+        let labels: &[crate::Text] = match &self.body {
+            GuideSectionBody::Swatches(strip) => &strip.labels,
+            _ => &[],
+        };
+        self.entries()
+            .iter()
+            .map(|entry| entry.display_label.as_ref())
+            .chain(labels)
     }
 
     pub(super) fn symbol_explanation(&self) -> Option<&crate::Text> {
@@ -140,6 +152,7 @@ impl PreparedGuide {
     ) -> Result<Arc<Self>> {
         use crate::guides::LegendBody;
         let body = match &group.body {
+            LegendBody::Swatches(strip) => GuideSectionBody::Swatches(strip.clone()),
             LegendBody::Entries(entries) => Self::authored_symbols(entries)?,
             LegendBody::Colorbar(scale) => {
                 GuideSectionBody::ContinuousColor(crate::data::source::source_arc(
@@ -158,13 +171,18 @@ impl PreparedGuide {
             display_title: group.title.clone(),
             body,
         };
-        let len = count(section.entries().len())?;
+        let entries = count(section.labels().count())?;
+        let fills = if let GuideSectionBody::Swatches(strip) = &section.body {
+            count(strip.colors.len())?
+        } else {
+            entries
+        };
         crate::data::source::source_arc(Self {
             composition: LegendComposition::Separate,
             counts: GuideCounts {
                 sections: 1,
-                entries: len,
-                fills: len,
+                entries,
+                fills,
                 ..GuideCounts::default()
             },
             sections: Arc::from([section]),
@@ -267,10 +285,9 @@ impl PreparedGuide {
                 stage.as_deref_mut(),
             )?;
             let eligible =
-                crate::data::source::collect_source((0..section.entries().len()).map(Ok))?;
-            for (index, entry) in section.entries().iter().enumerate() {
-                if !entry
-                    .display_label
+                crate::data::source::collect_source((0..section.labels().count()).map(Ok))?;
+            for (index, label) in section.labels().enumerate() {
+                if !label
                     .appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Entry))
                     .includes(index, &eligible)
                 {
@@ -282,7 +299,7 @@ impl PreparedGuide {
                         .child(AddressRole::LegendEntry, count(index)?)?
                         .child(AddressRole::LegendLabel, 0)?,
                     PreparedTextRole::LegendLabel,
-                    Some(&entry.display_label),
+                    Some(label),
                     theme.guide_text_appearance(crate::guides::GuideTextRole::Entry),
                     false,
                     stage.as_deref_mut(),
@@ -464,7 +481,9 @@ impl PreparedGuide {
             .iter()
             .find_map(|section| match &section.body {
                 GuideSectionBody::ContinuousColor(color) => Some(color),
-                GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_) => None,
+                GuideSectionBody::Symbols(_)
+                | GuideSectionBody::Alpha(_)
+                | GuideSectionBody::Swatches(_) => None,
             })
     }
 
