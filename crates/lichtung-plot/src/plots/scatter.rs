@@ -32,11 +32,6 @@ mod labels_tests;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static STAGES: std::cell::Cell<[usize; 4]> = const { std::cell::Cell::new([0; 4]) };
-}
-
 #[derive(Debug)]
 pub(crate) struct PreparedScatter {
     groups: Vec<ScatterGroup>,
@@ -196,12 +191,6 @@ impl PreparedScatter {
     ) -> Result<(Self, [(f64, f64); 2]), Error> {
         data.validate_row_source()?;
         let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
-        #[cfg(test)]
-        STAGES.with(|stages| {
-            let mut counts = stages.get();
-            counts[0] += 1;
-            stages.set(counts);
-        });
         let x_col = chart
             .x_col()
             .ok_or_else(|| Error::Data("scatter: x column not set".into()))?;
@@ -390,12 +379,6 @@ impl PreparedScatter {
         ),
         Error,
     > {
-        #[cfg(test)]
-        STAGES.with(|stages| {
-            let mut counts = stages.get();
-            counts[2] += 1;
-            stages.set(counts);
-        });
         let mut groups = Vec::new();
         let mut point_meta: Vec<Vec<ScatterPointMeta>> = Vec::new();
         crate::data::source::reserve_source(&mut groups, self.groups.len())?;
@@ -913,12 +896,6 @@ impl PreparedScatter {
 
 impl ScatterPayload {
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
-        #[cfg(test)]
-        STAGES.with(|stages| {
-            let mut counts = stages.get();
-            counts[3] += 1;
-            stages.set(counts);
-        });
         with_clip(backend, self.clip, |backend| {
             crate::elements::primary_emit::with_mark_tag(
                 backend,
@@ -962,12 +939,6 @@ pub(crate) fn measure_marks(
     request: &crate::text::TextRequestContext<'_, '_>,
     layout: &crate::layout::Layout,
 ) -> Result<MeasuredCoordinateMarks, crate::layout::fit::PlanError> {
-    #[cfg(test)]
-    STAGES.with(|stages| {
-        let mut counts = stages.get();
-        counts[1] += 1;
-        stages.set(counts);
-    });
     let theme = request;
     let prepared = (match context.family()? {
         crate::orchestrator::registration::FamilyRef::Scatter(marks) => Some(marks),
