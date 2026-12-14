@@ -16,7 +16,7 @@
     clippy::cast_precision_loss
 )]
 
-use crate::guides::GuideTextRole;
+use crate::guides::{GuideHit, GuideTextRole};
 use crate::layout::{PixelRect, ResolvedInsets, TextBlock};
 use crate::render::backend::{
     Backend, FillStyle, LineStyle, PlannedTextPlacement, Point2D, PointStyle, TextAnchor,
@@ -47,7 +47,7 @@ pub(crate) enum LegendCall {
         std::sync::Arc<Vec<crate::render::backend::GradientStop>>,
     ),
     Fill([Point2D; 4], FillStyle),
-    Swatch {
+    Sample {
         section: usize,
         index: usize,
         points: [Point2D; 4],
@@ -68,6 +68,53 @@ impl LegendCall {
         }
     }
 
+    /// Bind only commands which actually survived measurement. The source set
+    /// belongs to this same assignment, never to a re-resolved Plot or formatter.
+    fn guide_hit(&self, guide: &PreparedGuide) -> Result<Option<GuideHit>, Error> {
+        use discrete::GuideSectionBody;
+        match *self {
+            Self::Text(section, GuideText::Label(GuideTextRole::Number, index), _) => {
+                let GuideSectionBody::ContinuousColor(source) = &guide.sections[section].body
+                else {
+                    return Ok(None);
+                };
+                let value = source.ticks.numeric.members[index].binary64()?;
+                Ok(Some(GuideHit::ColorbarTick {
+                    section,
+                    index,
+                    value,
+                }))
+            }
+            Self::Sample {
+                section,
+                index,
+                ref style,
+                ..
+            } => {
+                let color = style.color;
+                let GuideSectionBody::ContinuousColor(source) = &guide.sections[section].body
+                else {
+                    return Ok(Some(GuideHit::Swatch {
+                        section,
+                        index,
+                        color,
+                    }));
+                };
+                let (lower, upper, closed) =
+                    source.selection.get_normalization().bin_interval(index)?;
+                Ok(Some(GuideHit::ColorbarBin {
+                    section,
+                    index,
+                    lower,
+                    upper,
+                    closed,
+                    color,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn geometry(
         &self,
         geometry: &mut crate::render::geometry::GeometrySnapshot,
@@ -77,7 +124,7 @@ impl LegendCall {
             Self::Gradient(bounds, start, end, stops) => {
                 geometry.linear_gradient(*bounds, *start, *end, stops, None)
             }
-            Self::Fill(points, style) | Self::Swatch { points, style, .. } => {
+            Self::Fill(points, style) | Self::Sample { points, style, .. } => {
                 geometry.polygon(points, style, None)
             }
             Self::Line(points, style) => geometry.line(points, style, None),
@@ -95,7 +142,7 @@ impl LegendCall {
             Self::Gradient(bounds, start, end, stops) => {
                 backend.draw_linear_gradient(*bounds, *start, *end, stops)
             }
-            Self::Fill(points, style) | Self::Swatch { points, style, .. } => {
+            Self::Fill(points, style) | Self::Sample { points, style, .. } => {
                 backend.draw_polygon(points, style)
             }
             Self::Line(points, style) => backend.draw_line(points, style),
@@ -160,6 +207,7 @@ impl LegendDrawPlan {
         &self,
         backend: &mut dyn Backend,
         panel: &crate::layout::PanelPath,
+        guide: &PreparedGuide,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
         let Some(picking) = picking else {
@@ -167,18 +215,7 @@ impl LegendDrawPlan {
         };
         for call in &self.calls {
             crate::operation::check()?;
-            if let LegendCall::Swatch {
-                section,
-                index,
-                style,
-                ..
-            } = call
-            {
-                let hit = crate::guides::GuideHit::Swatch {
-                    section: *section,
-                    index: *index,
-                    color: style.color,
-                };
+            if let Some(hit) = call.guide_hit(guide)? {
                 let id = picking
                     .lock()
                     .map_err(|_| {
@@ -313,7 +350,7 @@ impl ResolvedGuideKey {
                 Point2D::new(center.x - half_width, center.y + half_height),
             ];
             emit(match authored {
-                Some((section, index)) => LegendCall::Swatch {
+                Some((section, index)) => LegendCall::Sample {
                     section,
                     index,
                     points,

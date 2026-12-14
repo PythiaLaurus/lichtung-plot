@@ -265,6 +265,35 @@ to the complete set before font census. The panel path owns
 The group remains visible under Hidden and independent of Shared. Literal
 entries reject numeric formatting and horizontal colorbar layout at placement.
 
+### Colorbar picking in Canvas panels
+
+Rust `Canvas::render_for_picking()` binds guide owners to the selected paint
+commands of an independent colorbar, `Legend::from_panel` or `Legend::shared()`.
+`Hit::panel()` identifies the destination's canonical grid anchor, even when
+text queries also accept a source path. `Hit::guide()` reports:
+
+- `GuideHit::ColorbarTick { section, index, value }` for visible numeric
+  glyph ink. Read the original binary64 member of the complete source set,
+  before display scaling, rounding or a formatter callback. A constant has
+  one member. Hiding labels never renumbers the rest.
+- `GuideHit::ColorbarBin { section, index, lower, upper, closed, color }`
+  for a binned tile. Endpoints are consecutive original boundaries, and
+  `data::IntervalClosed` includes both outer limits in their adjacent bins.
+  Right-closed bins include the first lower limit; left-closed bins include
+  the last upper limit. Reversing a gradient or alpha ramp changes paint,
+  not the interval sequence. Report the actual pre-composite RGBA.
+
+Both indices are zero-based within the prepared guide and section respectively.
+A routed source supplies its own prepared scale and ticks; a Shared route
+uses the merged set. Picking never re-runs a formatter or inverts a pixel.
+Interval closure describes the scientific scale. At a shared screen edge
+use the same polygon coverage as other ink. Clipping, transparent holes,
+occlusion and radius queries follow frozen paint order. No guide owner is
+assigned to a gradient interior, end cap, missing key, title or explanation.
+These hits have no element, layer, data position or observation rows.
+Ordinary rendering builds no pick index. Unrouted Plot and automatic Shared
+colorbars participate only in occlusion.
+
 ## Typed Identities And Provenance
 
 Raw field/category identities retain the complete original RawKey independently

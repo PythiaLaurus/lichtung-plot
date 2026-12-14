@@ -42,9 +42,38 @@ impl Legend {
 }
 
 /// Explanatory ink returned by [`Hit::guide`](crate::elements::Hit::guide).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// [`Hit::panel`](crate::elements::Hit::panel) identifies the Canvas destination.
+/// Section and member indices refer to the complete prepared guide, before text
+/// visibility or clipping, including when routed by [`Legend::from_panel`] or
+/// [`Legend::shared`]. No observation or layer is implied.
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum GuideHit {
+    /// Visible ink of a numeric colorbar label, independent of its formatting.
+    ColorbarTick {
+        /// Zero-based section in the guide panel.
+        section: usize,
+        /// Zero-based position in the source tick set.
+        index: usize,
+        /// Original value before normalization, scaling and formatting.
+        value: f64,
+    },
+    /// A painted interval of a boundary-binned colorbar.
+    ColorbarBin {
+        /// Zero-based section in the guide panel.
+        section: usize,
+        /// Zero-based interval in the source boundaries.
+        index: usize,
+        /// Original lower boundary.
+        lower: f64,
+        /// Original upper boundary.
+        upper: f64,
+        /// Included endpoints, including the two outer limits.
+        closed: crate::data::IntervalClosed,
+        /// The bin's actual RGBA paint before compositing.
+        color: Color,
+    },
     /// A literal fill in [`LegendGroup::entries`] or [`LegendGroup::swatches`].
     Swatch {
         /// Zero-based section in the guide panel.
