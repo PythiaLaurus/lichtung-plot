@@ -20,6 +20,8 @@ pub(super) struct AxisTickPickData {
     temporal_major: Option<Vec<AxisValue>>,
     /// Exact numeric minor tick positions when `FrozenAxisPlan::numeric[1]` is absent.
     minor_positions: Vec<f64>,
+    /// Original declared minor slots for `MinorTicks::positions` when `numeric[1]` is absent.
+    minor_source_indices: Option<Vec<usize>>,
 }
 
 impl AxisTickPickData {
@@ -28,18 +30,23 @@ impl AxisTickPickData {
         temporal_major: Option<Vec<AxisValue>>,
         minor_ticks: &[crate::layout::AxisTick],
         minor_numeric: Option<&FormattedSet>,
+        minor_source_indices: Option<Vec<usize>>,
     ) -> Result<Option<Self>> {
         if !capture {
             return Ok(None);
         }
-        let minor_positions = if minor_numeric.is_none() {
-            crate::data::source::collect_source(minor_ticks.iter().map(|t| Ok(t.position)))?
+        let (minor_positions, minor_source_indices) = if minor_numeric.is_none() {
+            (
+                crate::data::source::collect_source(minor_ticks.iter().map(|t| Ok(t.position)))?,
+                minor_source_indices,
+            )
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
         Ok(Some(Self {
             temporal_major,
             minor_positions,
+            minor_source_indices,
         }))
     }
 }
@@ -116,10 +123,16 @@ impl<'a> TickOwnerEmitter<'a> {
             let position = *self.data.minor_positions.get(index).ok_or_else(|| {
                 Error::Render("independent minor tick position metadata mismatch".into())
             })?;
+            let source_index = match self.data.minor_source_indices.as_deref() {
+                Some(indices) => *indices.get(index).ok_or_else(|| {
+                    Error::Render("independent minor tick source index metadata mismatch".into())
+                })?,
+                None => index,
+            };
             AxisTickHit::from_axis_value(
                 self.axis.clone(),
                 true,
-                index,
+                source_index,
                 AxisValue::Numeric(position),
             )?
         };

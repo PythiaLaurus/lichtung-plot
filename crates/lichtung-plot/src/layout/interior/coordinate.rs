@@ -520,7 +520,7 @@ impl InteriorRoute {
                 };
                 let authored = authored_override
                     .unwrap_or_else(|| base.authored().expect("coordinate authored intent"));
-                let (minor_ticks, minor_numeric) = Axis::minor_records(
+                let minor = Axis::minor_records(
                     authored,
                     &ticks.ticks,
                     &projection,
@@ -541,8 +541,8 @@ impl InteriorRoute {
                 Ok(Axis {
                     label: inputs.copy_label(side)?,
                     ticks: axis_ticks,
-                    minor_ticks,
-                    minor_numeric,
+                    minor_ticks: minor.ticks,
+                    minor_numeric: minor.numeric,
                     tick_labels_visible,
                     category_labels: authored.category_labels.clone(),
                     explicit_ticks: has_exact_ticks,

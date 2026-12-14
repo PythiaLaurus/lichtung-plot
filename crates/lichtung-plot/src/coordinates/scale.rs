@@ -1227,6 +1227,16 @@ pub struct MinorTicks {
     pub(crate) format: Option<Arc<NumericFormat>>,
 }
 
+/// Validated minor tick coordinates with optional original declared slot indices.
+#[derive(Debug)]
+pub(crate) struct GeneratedMinorTicks {
+    pub(crate) positions: Vec<f64>,
+    /// Original declared slots for [`MinorTicks::positions`], retained across
+    /// window, open-break, major-tick, sort, and deduplication filtering.
+    /// `None` for generated subdivisions whose slots are `0..positions.len()`.
+    pub(crate) source_indices: Option<Vec<usize>>,
+}
+
 impl MinorTicks {
     /// Disable minor ticks.
     #[must_use]
@@ -1332,33 +1342,36 @@ impl MinorTicks {
         range: (f64, f64),
         scale: &AxisScale,
         breaks: &[AxisInterval],
-    ) -> Result<Vec<f64>> {
+    ) -> Result<GeneratedMinorTicks> {
         let (lo, hi) = range;
         if lo >= hi || matches!(self.kind, MinorTickKind::None) {
-            return Ok(Vec::new());
+            return Ok(GeneratedMinorTicks {
+                positions: Vec::new(),
+                source_indices: matches!(self.kind, MinorTickKind::Positions(_)).then(Vec::new),
+            });
         }
-        let mut raw = Vec::new();
-        let mode = match &self.kind {
-            MinorTickKind::None => return Ok(Vec::new()),
-            MinorTickKind::Automatic => {
-                if scale.log_base().is_some() {
-                    MinorTickKind::LogSubdivisions
-                } else {
-                    MinorTickKind::Subdivisions(2)
-                }
-            }
-            other => other.clone(),
-        };
-        match mode {
-            MinorTickKind::None | MinorTickKind::Automatic => {}
+        let mut raw: Vec<(f64, usize)> = Vec::new();
+        let effective_subdivisions = match &self.kind {
+            MinorTickKind::None => unreachable!("handled above"),
             MinorTickKind::Positions(values) => {
-                for v in values {
+                for (source_index, &v) in values.iter().enumerate() {
                     if v >= lo && v <= hi && !breaks.iter().any(|b| b.contains_open(v)) {
-                        raw.push(v);
+                        raw.push((v, source_index));
                     }
                 }
+                None
             }
-            MinorTickKind::LogSubdivisions => {
+            MinorTickKind::Automatic => Some(if scale.log_base().is_some() {
+                None
+            } else {
+                Some(2)
+            }),
+            MinorTickKind::LogSubdivisions => Some(None),
+            MinorTickKind::Subdivisions(count) => Some(Some(*count)),
+        };
+        match effective_subdivisions {
+            None => {}
+            Some(None) => {
                 const MINOR_TICK_LIMIT: usize = 4_096;
                 let raw_limit = MINOR_TICK_LIMIT * 2;
                 let base = scale.log_base().ok_or_else(|| {
@@ -1408,7 +1421,7 @@ impl MinorTicks {
                                         .into(),
                                     ));
                                 }
-                                raw.push(v);
+                                raw.push((v, 0));
                             }
                             if v >= hi {
                                 break;
@@ -1421,7 +1434,7 @@ impl MinorTicks {
                     }
                 }
             }
-            MinorTickKind::Subdivisions(count) => {
+            Some(Some(count)) => {
                 const MINOR_TICK_LIMIT: usize = 4_096;
                 let raw_limit = MINOR_TICK_LIMIT * 2;
                 let flo = scale.forward(lo)?;
@@ -1486,7 +1499,7 @@ impl MinorTicks {
                                             .into(),
                                         ));
                                     }
-                                    raw.push(v);
+                                    raw.push((v, 0));
                                 }
                             }
                         }
@@ -1508,9 +1521,9 @@ impl MinorTicks {
             }
             (a - b).abs() <= raw_tol.max(1e-12 * b.abs())
         };
-        raw.retain(|v| !majors.iter().any(|m| close(*v, *m)));
-        raw.sort_by(f64::total_cmp);
-        raw.dedup_by(|a, b| close(*a, *b));
+        raw.retain(|&(v, _)| !majors.iter().any(|m| close(v, *m)));
+        raw.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        raw.dedup_by(|later, kept| close(later.0, kept.0));
         if raw.len() > 4_096 {
             return Err(Error::Data(
                 format!(
@@ -1520,7 +1533,13 @@ impl MinorTicks {
                 .into(),
             ));
         }
-        Ok(raw)
+        let positions = raw.iter().map(|&(v, _)| v).collect();
+        let source_indices = matches!(self.kind, MinorTickKind::Positions(_))
+            .then(|| raw.into_iter().map(|(_, index)| index).collect());
+        Ok(GeneratedMinorTicks {
+            positions,
+            source_indices,
+        })
     }
 
     pub(crate) fn observe_feedback(
@@ -1923,14 +1942,16 @@ mod tests {
         let base20 = AxisScale::log(20.0).unwrap();
         let minor = MinorTicks::log_subdivisions()
             .generate(&[1.0, 20.0], (1.0, 20.0), &base20, &[])
-            .unwrap();
+            .unwrap()
+            .positions;
         assert_eq!(minor.len(), 18, "base-20 decade should yield 2..=19");
         assert!((minor.last().copied().unwrap() - 19.0).abs() < 1e-12);
 
         let base10 = AxisScale::log(10.0).unwrap();
         let ok_wide = MinorTicks::log_subdivisions()
             .generate(&[1.0, 1e40], (1.0, 1e40), &base10, &[])
-            .unwrap();
+            .unwrap()
+            .positions;
         assert!(
             ok_wide.len() > 256,
             "40 decades of base-10 log minor ticks should not fail legacy 256 cap"

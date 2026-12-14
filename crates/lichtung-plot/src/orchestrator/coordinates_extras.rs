@@ -1760,6 +1760,7 @@ fn generate_major_ticks_for_axis(
             origin,
             fmt,
             &pos,
+            None,
             true,
         )?;
         set.admit_explanation(request, &titles::role(request, false)?)?;
@@ -2054,7 +2055,8 @@ fn emit_floating_axis(
     // Optional minor ticks & formatted minor labels on floating axis.
     let mut minor_numeric = None;
     if eff_minor.is_enabled() {
-        let mpos = eff_minor.generate(&positions, extent, &eff_scale, &eff_breaks)?;
+        let generated = eff_minor.generate(&positions, extent, &eff_scale, &eff_breaks)?;
+        let mpos = generated.positions;
         let origin = match provenance {
             RangeProvenance::Automatic => NumericRangeOrigin::Automatic,
             RangeProvenance::Configured => NumericRangeOrigin::Explicit,
@@ -2063,7 +2065,14 @@ fn emit_floating_axis(
         let mlabs = if eff_minor.labels_visible() {
             if let Some(mfmt) = eff_minor.get_format() {
                 let set = format_minor_axis_ticks(
-                    binding, &axis_ref, extent, &eff_scale, origin, mfmt, &mpos,
+                    binding,
+                    &axis_ref,
+                    extent,
+                    &eff_scale,
+                    origin,
+                    mfmt,
+                    &mpos,
+                    generated.source_indices.as_deref(),
                 )?;
                 set.admit_explanation(request, &titles::role(theme, false)?)?;
                 let labels = set.copy_labels()?;
@@ -2661,9 +2670,10 @@ fn emit_secondary_axis(
     // Optional minor ticks & formatted labels on secondary axis (exact owner = `sec_axis_ref`!).
     let mut minor_numeric = None;
     if opts.minor_ticks.is_enabled() {
-        let mpos = opts
-            .minor_ticks
-            .generate(&positions, sec_range, &scale_used, &opts.breaks)?;
+        let generated =
+            opts.minor_ticks
+                .generate(&positions, sec_range, &scale_used, &opts.breaks)?;
+        let mpos = generated.positions;
         if let SecondaryAxisKind::Converted(transform) = sec.kind() {
             transform.validate_inverse_points(&mpos)?;
         }
@@ -2682,6 +2692,7 @@ fn emit_secondary_axis(
                     origin,
                     mfmt,
                     &mpos,
+                    generated.source_indices.as_deref(),
                 )?;
                 set.admit_explanation(request, &titles::role(theme, generated_time)?)?;
                 let labels = set.copy_labels()?;
@@ -4380,6 +4391,7 @@ fn format_guide_values(
             NumericRangeOrigin::Automatic,
             fmt,
             values,
+            None,
             false,
         )
     } else {

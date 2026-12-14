@@ -2579,9 +2579,13 @@ anchor from `Hit::panel()` and `guides::GuideHit::AxisTick(AxisTickHit)` from
 `Hit::guide()` through that same frozen paint batch, without indexing during
 ordinary publication or width/height sizing and without re-running locators.
 `AxisTickHit` exposes `axis()`, `is_minor()`, `source_index()` (preserving
-source order across reversal and original callback indices across open-break
-or window filtering), `value()` for finite numeric and exact temporal (`Date`,
-`Timestamp` with original nanoseconds and timezone metadata, `Duration`) ticks,
+source order across reversal, original callback indices for
+`TickGeneration::function`, and original declared slots for
+`MinorTicks::positions` across window, open-break, major-tick, sort and
+deduplication filtering, matching `NumericIdentity::Tick` while generated
+subdivisions keep `0..n`), `value()` for finite numeric and exact temporal
+(`Date`, `Timestamp` with original nanoseconds and timezone metadata,
+`Duration`) ticks,
 and `numeric_operand()` for lossless `Binary64`, `PowerOfTen` and
 `Multiplicative` exposure (returning `None` from `value()` for mathematical
 operands rather than rounding via `powf`). A tick's mark and label share one

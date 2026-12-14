@@ -160,7 +160,7 @@ impl AxisSource {
             )?;
             (plan, None)
         };
-        let (minor_ticks, minor_numeric) = Axis::minor_records(
+        let minor = Axis::minor_records(
             spec,
             &ticks.ticks,
             &projection,
@@ -174,14 +174,15 @@ impl AxisSource {
         let tick_picking = picking::AxisTickPickData::capture(
             capture_picking,
             temporal_major,
-            &minor_ticks,
-            minor_numeric.as_deref(),
+            &minor.ticks,
+            minor.numeric.as_deref(),
+            minor.source_indices,
         )?;
         let axis = Axis {
             label: self.title.clone(),
             ticks: ticks.ticks,
-            minor_ticks,
-            minor_numeric,
+            minor_ticks: minor.ticks,
+            minor_numeric: minor.numeric,
             tick_labels_visible: true,
             category_labels: spec.category_labels.clone(),
             explicit_ticks: spec.has_exact(),

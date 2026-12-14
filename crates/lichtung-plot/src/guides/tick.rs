@@ -79,8 +79,9 @@ impl AxisTickHit {
 
     /// Zero-based occurrence index in the tick's original source order.
     ///
-    /// Reversing the axis does not reorder indices; open-break or window
-    /// filtering retains original callback indices.
+    /// Reversing the axis does not reorder indices; `TickGeneration::function`
+    /// and explicit `MinorTicks::positions` retain their original declared slots
+    /// across window, open-break, major-tick, sort, and deduplication filtering.
     #[must_use]
     pub const fn source_index(&self) -> usize {
         self.source_index

@@ -399,19 +399,7 @@ impl<'v> AxisRequest<'v> {
             Some(self.domain.clone()),
         )?;
         info.owner.matrix_variable = self.matrix_variable.cloned();
-        if let Some(indices) = source_indices {
-            if indices.len() != info.values.len() {
-                return Err(Error::Render(
-                    "numeric source occurrence count mismatch".into(),
-                ));
-            }
-            for (value, &index) in info.values.iter_mut().zip(indices) {
-                let Identity::Tick(ref axis, _) = value.identity else {
-                    return Err(Error::Render("indexed axis identity missing".into()));
-                };
-                value.identity = Identity::Tick(axis.clone(), index);
-            }
-        }
+        apply_source_indices(&mut info, source_indices)?;
         info.generation = Some(self.generation.clone());
         Ok(info)
     }
@@ -519,6 +507,24 @@ pub(crate) fn operands_for_axis_scale(
     }))
 }
 
+fn apply_source_indices(info: &mut ContextInfo, source_indices: Option<&[usize]>) -> Result<()> {
+    let Some(indices) = source_indices else {
+        return Ok(());
+    };
+    if indices.len() != info.values.len() {
+        return Err(Error::Render(
+            "numeric source occurrence count mismatch".into(),
+        ));
+    }
+    for (value, &index) in info.values.iter_mut().zip(indices) {
+        let Identity::Tick(ref axis, _) = value.identity else {
+            return Err(Error::Render("indexed axis identity missing".into()));
+        };
+        value.identity = Identity::Tick(axis.clone(), index);
+    }
+    Ok(())
+}
+
 /// Format an axis or channel guide value set through the full `NumericFormat` engine,
 /// retaining its exact [`NumericRole`], [`AxisRef`], [`NumericRangeOrigin`], exact operands,
 /// distinctness policy, and optional shared unit/factor explanation.
@@ -535,6 +541,7 @@ pub(crate) fn format_axis_tick_set(
     origin: NumericRangeOrigin,
     format: &super::format::NumericFormat,
     values: &[f64],
+    source_indices: Option<&[usize]>,
     require_distinct: bool,
 ) -> Result<super::set::FormattedSet> {
     if values.is_empty() {
@@ -547,13 +554,14 @@ pub(crate) fn format_axis_tick_set(
         scale: scale.clone(),
         origin,
     };
-    let info = binding.indexed_for_axis(
+    let mut info = binding.indexed_for_axis(
         &operands,
         role,
         axis,
         crate::formatting::NumericPurpose::ActualSet,
         Some(domain),
     )?;
+    apply_source_indices(&mut info, source_indices)?;
     format
         .materialize(binding.operation, info, require_distinct)?
         .ok_or_else(|| Error::Data("axis tick labels could not be formatted".into()))
@@ -561,6 +569,10 @@ pub(crate) fn format_axis_tick_set(
 
 /// Format minor axis tick values through the full `NumericFormat` engine with exact minor role
 /// and exact axis owner identity.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "explicit minor axis owner, scale, provenance, format, values, and optional declared slots"
+)]
 pub(crate) fn format_minor_axis_ticks(
     binding: NumericBinding<'_>,
     axis: &AxisRef,
@@ -569,6 +581,7 @@ pub(crate) fn format_minor_axis_ticks(
     origin: NumericRangeOrigin,
     format: &super::format::NumericFormat,
     values: &[f64],
+    source_indices: Option<&[usize]>,
 ) -> Result<super::set::FormattedSet> {
     let role = match axis {
         AxisRef::X => NumericRole::XMinorAxis,
@@ -585,6 +598,7 @@ pub(crate) fn format_minor_axis_ticks(
         origin,
         format,
         values,
+        source_indices,
         false,
     )
 }

@@ -97,6 +97,12 @@ pub(crate) fn layout_axis_ticks<'a>(
     }
 }
 
+pub(crate) struct MinorRecords {
+    pub(crate) ticks: Vec<super::AxisTick>,
+    pub(crate) numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    pub(crate) source_indices: Option<Vec<usize>>,
+}
+
 impl Axis {
     #[expect(
         clippy::too_many_arguments,
@@ -112,10 +118,7 @@ impl Axis {
         tick_labels_visible: bool,
         request: &crate::text::TextRequestContext<'_, '_>,
         binding: impl FnOnce() -> crate::Result<crate::numeric::source::NumericBinding<'a>>,
-    ) -> crate::Result<(
-        Vec<super::AxisTick>,
-        Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
-    )> {
+    ) -> crate::Result<MinorRecords> {
         let minor_origin = match provenance {
             crate::layout::RangeProvenance::Automatic => {
                 crate::formatting::NumericRangeOrigin::Automatic
@@ -128,6 +131,7 @@ impl Axis {
             }
         };
         let mut minor_numeric = None;
+        let mut source_indices = None;
         let minor_ticks = if enabled && authored.minor_ticks.is_enabled() {
             let axis_range = if side == 0 {
                 projection.x_range()
@@ -145,10 +149,12 @@ impl Axis {
                 projection.y_breaks()
             };
             let major_pos: Vec<f64> = major.iter().map(|t| t.position).collect();
-            let positions =
+            let generated =
                 authored
                     .minor_ticks
                     .generate(&major_pos, axis_range, &axis_scale, axis_breaks)?;
+            let positions = generated.positions;
+            source_indices = generated.source_indices;
             let labels: Vec<String> = if authored.minor_ticks.labels_visible() {
                 if let Some(fmt) = authored.minor_ticks.get_format() {
                     let binding = binding()?;
@@ -164,6 +170,7 @@ impl Axis {
                         minor_origin,
                         fmt,
                         &positions,
+                        source_indices.as_deref(),
                     )?;
                     if tick_labels_visible {
                         set.admit_explanation(request, &request.typography.axes.tick_label)?;
@@ -189,7 +196,11 @@ impl Axis {
             Vec::new()
         };
 
-        Ok((minor_ticks, minor_numeric))
+        Ok(MinorRecords {
+            ticks: minor_ticks,
+            numeric: minor_numeric,
+            source_indices,
+        })
     }
 }
 
