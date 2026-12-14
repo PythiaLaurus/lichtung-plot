@@ -577,6 +577,19 @@ pub(super) struct MeasuredColorBody {
 }
 
 impl MeasuredColorBody {
+    /// Calls emitted by this body. A hidden explanation is emitted by its section.
+    pub(super) fn call_count(&self) -> Option<usize> {
+        let paint = match &self.paint {
+            ColorbarPaint::Bins(blocks) => blocks.len(),
+            ColorbarPaint::Gradient(_) => 1,
+        };
+        let extras = usize::from(self.under_cap.is_some())
+            + usize::from(self.over_cap.is_some())
+            + usize::from(self.explanation.is_some())
+            + 2 * usize::from(self.missing.is_some());
+        paint.checked_add(self.labels.len())?.checked_add(extras)
+    }
+
     fn labels_have_clearance(&self, horizontal: bool, gap: f64) -> Result<bool, Error> {
         let mut previous = None;
         for text in &self.labels {
@@ -741,6 +754,7 @@ impl MeasuredColorBody {
             round.observe_number(value)?;
         }
         for label in &self.labels {
+            crate::operation::check()?;
             round.observe_text(&label.plan)?;
             round.observe_placement(label.placement)?;
         }
@@ -753,6 +767,7 @@ impl MeasuredColorBody {
             ColorbarPaint::Gradient(stops) => {
                 round.observe_count(stops.len())?;
                 for stop in stops.iter() {
+                    crate::operation::check()?;
                     round.observe_number(stop.offset())?;
                     let paint = stop.color();
                     round.observe_number(paint.get_alpha())?;
@@ -764,6 +779,7 @@ impl MeasuredColorBody {
             ColorbarPaint::Bins(blocks) => {
                 round.observe_count(blocks.len())?;
                 for &(start, end, paint) in blocks.iter() {
+                    crate::operation::check()?;
                     round.observe_number(start)?;
                     round.observe_number(end)?;
                     round.observe_legend_glyph(None, None, Some(&FillStyle::tile(paint)))?;

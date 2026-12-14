@@ -149,6 +149,7 @@ impl LegendDrawPlan {
     }
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         for call in &self.calls {
+            crate::operation::check()?;
             call.draw(backend)?;
         }
         Ok(())
@@ -165,6 +166,7 @@ impl LegendDrawPlan {
             return self.draw(backend);
         };
         for call in &self.calls {
+            crate::operation::check()?;
             if let LegendCall::Swatch {
                 section,
                 index,
@@ -199,6 +201,7 @@ impl LegendDrawPlan {
         geometry: &mut crate::render::geometry::GeometrySnapshot,
     ) -> Result<(), Error> {
         for call in &self.calls {
+            crate::operation::check()?;
             call.geometry(geometry)?;
         }
         Ok(())
@@ -1058,44 +1061,34 @@ impl Legend {
     }
 
     pub(crate) fn select(&self, bounds: LegendBox) -> Result<LegendDrawPlan, Error> {
-        let color_calls = self.descriptor.continuous().map_or(Ok(0), |color| {
-            color
-                .ticks
-                .numeric
-                .labels
-                .len()
-                .checked_add(1)
-                .and_then(|count| count.checked_add(usize::from(color.missing.is_some()) * 2))
-                .and_then(|count| {
-                    count.checked_add(usize::from(color.ticks.numeric.explanation.is_some()))
-                })
-                .ok_or_else(|| Error::Render("legend call count overflow".into()))
-        })?;
-        let count = [
-            u64::from(self.metrics.frame.is_some()),
-            u64::from(self.descriptor.counts.sections),
-            u64::from(self.descriptor.counts.entries),
-            u64::from(self.descriptor.counts.points),
-            u64::from(self.descriptor.counts.lines),
-            u64::from(self.descriptor.counts.fills),
-        ]
-        .into_iter()
-        .try_fold(0_u64, u64::checked_add)
-        .and_then(|count| usize::try_from(count).ok())
-        .and_then(|count| count.checked_add(color_calls))
-        .and_then(|count| {
-            count.checked_add(
-                self.descriptor
-                    .sections
-                    .iter()
-                    .filter(|section| section.symbol_explanation().is_some())
-                    .count(),
-            )
-        })
-        .ok_or_else(|| Error::Render("legend call count overflow".into()))?;
+        // Each prepared key primitive, swatch and entry label emits once.
+        // The remaining operands belong to the selected section layouts.
+        let keys = self.descriptor.counts;
+        let fixed = [keys.entries, keys.points, keys.lines, keys.fills]
+            .into_iter()
+            .map(u64::from)
+            .sum::<u64>()
+            + u64::from(self.metrics.frame.is_some());
+        let overflow = || Error::Render("legend call count overflow".into());
+        let mut count = usize::try_from(fixed).map_err(|_| overflow())?;
+        for (section, layout) in self.descriptor.sections.iter().zip(&self.layout.sections) {
+            crate::operation::check()?;
+            let explanation =
+                layout.symbol_explanation.is_some() || layout.hidden_explanation(section).is_some();
+            let color = layout
+                .color
+                .as_ref()
+                .map_or(Some(0), continuous::MeasuredColorBody::call_count);
+            count = count
+                .checked_add(usize::from(layout.title.is_some()) + usize::from(explanation))
+                .and_then(|n| n.checked_add(color?))
+                .ok_or_else(overflow)?;
+        }
         let mut calls = Vec::new();
         crate::data::source::reserve_source(&mut calls, count)?;
         self.visit_calls(bounds, |call| {
+            crate::operation::check()?;
+            debug_assert!(calls.len() < count);
             calls.push(call);
             Ok(())
         })?;

@@ -42,6 +42,7 @@ pub(super) fn widths(
     let mut preferred = 0;
     let indices = crate::data::source::collect_source((0..strip.labels.len()).map(Ok))?;
     for (i, text) in strip.labels.iter().enumerate() {
+        crate::operation::check()?;
         let appearance = text.appearance(theme.guide_text_appearance(GuideTextRole::Entry));
         if appearance.includes(i, &indices) {
             let (min, pref) = fit::authored_widths(theme, text, appearance, "swatch label")?;
@@ -94,6 +95,7 @@ fn measure_labels(
     let mut plans = fit::collect(
         "swatch labels",
         strip.labels.iter().enumerate().map(|(i, text)| {
+            crate::operation::check()?;
             let label = scope
                 .child(AddressRole::LegendEntry, i)?
                 .child(AddressRole::LegendLabel, 0)?;
@@ -153,6 +155,7 @@ pub(super) fn measure(
     let mut plans = measure_labels(strip, horizontal, limit, &indices, theme, scope)?;
     let mut cross = 0;
     for plan in &mut plans {
+        crate::operation::check()?;
         *plan = placement::reserve_rotation(plan.clone())?;
         if !plan.lines.is_empty() {
             let h = plan.occupied_height_quanta();
@@ -181,6 +184,7 @@ pub(super) fn measure(
     let mut labels = fit::collect(
         "placed swatch labels",
         plans.into_iter().enumerate().map(|(index, plan)| {
+            crate::operation::check()?;
             let start = pixels(edge);
             edge += step;
             let end = pixels(edge);
@@ -222,6 +226,7 @@ impl MeasuredSwatches {
         round.observe_number(pixels(self.step))?;
         round.observe_number(pixels(self.side))?;
         for label in &self.labels {
+            crate::operation::check()?;
             round.observe_text(&label.plan)?;
             round.observe_placement(label.placement)?;
         }
