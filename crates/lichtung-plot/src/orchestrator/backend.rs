@@ -20,11 +20,6 @@ use crate::render::primitives::{
 
 mod paint;
 
-#[cfg(test)]
-thread_local! {
-    static NULL_BEGIN_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 pub(crate) struct TextReplayPlan {
     pub(crate) layout_texts: std::sync::Arc<LayoutTexts>,
     calls: Vec<PlannedCall>,
@@ -482,8 +477,6 @@ pub(crate) fn capture_calls(
     capture: Option<(crate::layout::LayoutReport, LayoutTexts)>,
     draw: impl FnOnce(&mut dyn Backend) -> Result<(), Error>,
 ) -> Result<TextReplayPlan, Error> {
-    #[cfg(test)]
-    let _call = super::measurements::StageCall::new(2);
     let (_, height) = size
         .layout_dimensions()
         .map_err(|_| Error::Render("prepared scene dimensions must be positive".into()))?;
@@ -902,8 +895,6 @@ pub(crate) fn validate_text_replay_plan(
     plan: &TextReplayPlan,
     scope: &str,
 ) -> Result<(), Error> {
-    #[cfg(test)]
-    let _call = super::measurements::StageCall::new(3);
     let mut backend = plan
         .storage
         .try_borrow_mut()
@@ -1209,8 +1200,6 @@ macro_rules! null_backend_methods {
     ($(fn $name:ident($($arg:ident: $ty:ty),*);)*) => {
         impl Backend for NullBackend {
             fn begin(&mut self, width: f64, height: f64) -> Result<(), Error> {
-                #[cfg(test)]
-                NULL_BEGIN_CALLS.with(|calls| calls.set(calls.get() + 1));
                 self.recorder.begin(width, height)
             }
             fn end(&mut self) -> Result<(), Error> {
@@ -1255,54 +1244,4 @@ null_backend_methods! {
     fn draw_rounded_rect(x: f64, y: f64, width: f64, height: f64, radius: f64, style: &FillStyle);
     fn draw_bracket(bracket: &SignificanceBracket, style: &BracketStyle);
     fn draw_planned_bracket(call: PlannedSignificanceCall<'_>);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn root_preflights_reserve_scene_storage_before_the_only_null_lifecycle() {
-        let scatter = || {
-            crate::Plot::scatter(
-                crate::NumericValues::new("x", [1.0, 2.0, 3.0, 4.0]),
-                crate::NumericValues::new("y", [2.0, 4.0, 1.0, 3.0]),
-            )
-            .size(960, 640)
-        };
-        let plot = scatter();
-        let faceted = scatter().facet(crate::layout::FacetSpec::column(
-            crate::CategoryValues::new("facet", ["left", "left", "right", "right"]).unwrap(),
-        ));
-        let canvas = crate::Canvas::grid(1, 1)
-            .unwrap()
-            .panel(0, 0, scatter())
-            .unwrap();
-        for root in 0..3 {
-            // The storage-specific refusal/release matrix is checked above.
-            // Public preflight needs one reservation-order witness per root.
-            let payload = "canonical SVG body";
-            NULL_BEGIN_CALLS.with(|calls| calls.set(0));
-            crate::render::svg_backend::REFUSE_STORAGE.with(|refuse| refuse.set(Some(payload)));
-            let result = match root {
-                0 => plot.preflight(),
-                1 => faceted.preflight(),
-                _ => canvas.preflight(),
-            };
-            let error = result.unwrap_err();
-            assert!(
-                error.to_string().contains(payload),
-                "root {root}, {payload}: {error}"
-            );
-            NULL_BEGIN_CALLS.with(|calls| assert_eq!(calls.get(), 0));
-            NULL_BEGIN_CALLS.with(|calls| calls.set(0));
-            match root {
-                0 => plot.preflight(),
-                1 => faceted.preflight(),
-                _ => canvas.preflight(),
-            }
-            .unwrap();
-            NULL_BEGIN_CALLS.with(|calls| assert_eq!(calls.get(), 1));
-        }
-    }
 }

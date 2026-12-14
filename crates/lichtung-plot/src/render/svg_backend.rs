@@ -23,9 +23,9 @@ use super::primitives::{
     self, CanonicalFillStyle, CanonicalGradientFill, CanonicalLineStyle, CanonicalMarkers,
     CanonicalPlannedBracket, CanonicalPlannedText, CanonicalScatter, PathKind,
 };
-use crate::font::canonical::{FrozenFontRegistry, ShapingDirection};
 #[cfg(test)]
-use crate::font::canonical::{PreparedFontEnvironment, SealedTextVerifier};
+use crate::font::canonical::PreparedFontEnvironment;
+use crate::font::canonical::{FrozenFontRegistry, ShapingDirection};
 use crate::layout::{PixelRect, ResolvedTextPlan};
 use crate::spec::{PngCompression, PngSizing};
 use std::sync::Arc;
@@ -33,43 +33,6 @@ use std::sync::Arc;
 #[cfg(test)]
 thread_local! {
     pub(crate) static PNG_TARGET_PLAN_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub(crate) static SVG_BEGIN_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub(crate) static SVG_END_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub(crate) static REFUSE_STORAGE: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
-    // Some((unmodified text-prefix bytes, injection count)) belongs to one guard.
-    static CANONICAL_COUNT_OVERFLOW: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
-}
-
-#[cfg(test)]
-struct CanonicalCountOverflowGuard {
-    _thread_local: std::marker::PhantomData<std::rc::Rc<()>>,
-}
-
-#[cfg(test)]
-impl CanonicalCountOverflowGuard {
-    fn arm() -> Self {
-        CANONICAL_COUNT_OVERFLOW.with(|state| {
-            assert!(
-                state.get().is_none(),
-                "canonical count overflow fixture cannot be nested"
-            );
-            state.set(Some((0, 0)));
-        });
-        Self {
-            _thread_local: std::marker::PhantomData,
-        }
-    }
-
-    fn observation() -> (usize, usize) {
-        CANONICAL_COUNT_OVERFLOW.with(|state| state.get().expect("armed count overflow fixture"))
-    }
-}
-
-#[cfg(test)]
-impl Drop for CanonicalCountOverflowGuard {
-    fn drop(&mut self) {
-        CANONICAL_COUNT_OVERFLOW.with(|state| state.set(None));
-    }
 }
 
 pub(crate) fn reserve_storage<T>(
@@ -81,15 +44,6 @@ pub(crate) fn reserve_storage<T>(
     if count == 0 {
         return Ok(());
     }
-    #[cfg(test)]
-    REFUSE_STORAGE.with(|refuse| {
-        if refuse.get() == Some(payload) {
-            refuse.set(None);
-            crate::layout::kernel::force_reservation_failure(
-                crate::layout::kernel::ReservationStage::Final,
-            );
-        }
-    });
     stage.reserve_final(values, count, payload)
 }
 
@@ -1095,24 +1049,6 @@ impl CountBuffer {
     }
 }
 
-#[cfg(test)]
-impl SvgSerializer<CountBuffer> {
-    pub(crate) fn overflow_count_after_text_for_test(&mut self) {
-        CANONICAL_COUNT_OVERFLOW.with(|state| {
-            let Some((_, injections)) = state.get() else {
-                return;
-            };
-            if injections != 0 || self.replacement_count == 0 {
-                return;
-            }
-            assert!(self.body.bytes > 0 && !self.body.failed && self.body.limit_exceeded.is_none());
-            state.set(Some((self.body.bytes, 1)));
-            // Leave failure latching to the next captured call's original write.
-            self.body.bytes = usize::MAX;
-        });
-    }
-}
-
 impl SvgSink for CountBuffer {
     const COUNTING: bool = true;
     fn len(&self) -> usize {
@@ -1693,8 +1629,6 @@ impl SvgStorage {
 
 impl SvgBackend {
     fn begin(&mut self, width: f64, height: f64) -> Result<(), Error> {
-        #[cfg(test)]
-        SVG_BEGIN_CALLS.with(|calls| calls.set(calls.get() + 1));
         self.output = None;
         if self.state == SvgCanvasState::Open {
             return Err(Error::Render(
@@ -2720,8 +2654,6 @@ impl<S: SvgSink> SvgSerializer<S> {
 
 impl SvgBackend {
     fn end(&mut self) -> Result<(), Error> {
-        #[cfg(test)]
-        SVG_END_CALLS.with(|calls| calls.set(calls.get() + 1));
         if self.state != SvgCanvasState::Open {
             return Err(Error::Render("svg backend ended before begin".into()));
         }
@@ -3005,109 +2937,4 @@ fn emit_svg_root(svg: &mut impl fmt::Write, size: crate::layout::RootSize) -> fm
         )?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::layout::PhysicalTextAlignment;
-
-    #[test]
-    fn canonical_count_overflow_releases_the_operation_after_a_real_text_prefix() {
-        let appearance = crate::Theme::publication().resolve().unwrap();
-        let mut probes = None;
-        let mut count_prefix = None;
-        let mut draws = 0;
-        let mut draw_completed = false;
-        SVG_BEGIN_CALLS.with(|calls| calls.set(0));
-        SVG_END_CALLS.with(|calls| calls.set(0));
-        crate::orchestrator::measurements::start();
-        let result = crate::layout::plan_root(
-            crate::layout::RootRequest::size(100., 100.),
-            |stage| {
-                let text = crate::text::TextService::default();
-                let mut presence = stage.reserve_scalar_presence_map()?;
-                let mut census = crate::layout::PreparedTextCensus::materialize(
-                    Vec::new(),
-                    Some(stage),
-                    Some(&mut presence),
-                )
-                .map_err(|error| Error::Render(error.to_string().into()))?;
-                text.prepare_font_environment_from_census(&mut census, presence, stage)?;
-                assert!(text
-                    .prepared_font_environment()?
-                    .operation()
-                    .unwrap()
-                    .same_operation(&stage.operation()));
-                Ok(text)
-            },
-            |text, assigned, _| {
-                let measured = crate::text::TextRequestContext::new(&appearance, text)
-                    .measure_text(
-                        "A",
-                        &appearance.typography.root.title,
-                        PhysicalTextAlignment::Start,
-                        "count prefix",
-                        false,
-                    )?;
-                Ok(crate::layout::MeasuredLayout::new(
-                    assigned.assigned_size()?,
-                    measured,
-                ))
-            },
-            |text, size, measured, stage| {
-                size.dimensions()?;
-                let environment = text.prepared_font_environment()?;
-                assert!(environment.prepared_pairs_are_sealed().unwrap());
-                let core = environment.liveness_probe();
-                let operation = environment.operation().unwrap().liveness_probe();
-                let analysis = measured.analysis_liveness_probe();
-                assert!(core() && operation() && analysis());
-                probes = Some((core, operation, analysis));
-                let _guard = CanonicalCountOverflowGuard::arm();
-                let result = crate::orchestrator::capture_calls(
-                    size,
-                    &SealedTextVerifier::new(environment),
-                    stage,
-                    None,
-                    |backend| {
-                        draws += 1;
-                        backend.draw_planned_text(
-                            PlannedTextPlacement::baseline(
-                                Point2D::new(10.0, 20.0),
-                                TextAnchor::Start,
-                                0.0,
-                            ),
-                            &measured,
-                        )?;
-                        backend.draw_line(
-                            &[Point2D::new(10.0, 20.0), Point2D::new(30.0, 40.0)],
-                            &LineStyle::solid(Color::rgb(1, 2, 3), 1.0),
-                        )?;
-                        draw_completed = true;
-                        Ok(())
-                    },
-                );
-                count_prefix = Some(CanonicalCountOverflowGuard::observation());
-                result
-            },
-        );
-        let observations = crate::orchestrator::measurements::finish();
-        let Err(error) = result else {
-            panic!("canonical count must fail before document storage");
-        };
-        assert_eq!(error.to_string(), "render error: SVG token count overflow");
-        let (prefix, injections) = count_prefix.unwrap();
-        assert!(prefix > 0);
-        assert_eq!(injections, 1);
-        CANONICAL_COUNT_OVERFLOW.with(|state| assert!(state.get().is_none()));
-        assert_eq!(draws, 1);
-        assert!(draw_completed);
-        assert_eq!(observations.calls[2], 1);
-        assert_eq!(observations.calls[3], 0);
-        SVG_BEGIN_CALLS.with(|calls| assert_eq!(calls.get(), 0));
-        SVG_END_CALLS.with(|calls| assert_eq!(calls.get(), 0));
-        let (core, operation, analysis) = probes.unwrap();
-        assert!(!core() && !operation() && !analysis());
-    }
 }

@@ -447,13 +447,6 @@ impl RenderedScene {
             .map(crate::layout::LayoutReport::root_paper)
     }
 
-    /// Borrow the exact canonical SVG bytes.
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn svg_bytes(&self) -> &[u8] {
-        &self.svg
-    }
-
     pub(crate) fn svg_variant(
         &self,
         policy: crate::render::svg_backend::ReplayPolicy<'_>,

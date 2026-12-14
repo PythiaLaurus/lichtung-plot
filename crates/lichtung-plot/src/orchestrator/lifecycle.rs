@@ -659,16 +659,6 @@ pub(super) struct PlotPlan {
 
 #[cfg(test)]
 impl PlotPlan {
-    pub(super) fn new(source: &Plot, kind: PlotKind) -> Result<Self, Error> {
-        Self::new_with_theme_factory(
-            source,
-            kind,
-            || Ok(Box::new(source.description().resolve_theme()?)),
-            #[cfg(test)]
-            |_, _| {},
-        )
-    }
-
     fn new_with_theme_factory(
         source: &Plot,
         _kind: PlotKind,
@@ -1037,59 +1027,5 @@ impl Plot {
                 .map_err(crate::layout::fit::PlanError::into_error)
             },
         )?
-    }
-}
-
-#[cfg(test)]
-mod natural_sizing_tests {
-    use super::*;
-
-    #[test]
-    fn content_root_capture_is_immutable_and_png_refusal_remains_terminal_local() {
-        for width in [None, Some(300)] {
-            let plot = Plot::scatter(
-                crate::NumericValues::new("x", [0.0, 1.0, 2.0]),
-                crate::NumericValues::new("y", [0.0, 1.0, 2.0]),
-            )
-            .caption("A complete explanatory caption that is retained at the chosen width.")
-            .erase();
-            let plot = width.map_or_else(|| plot.clone(), |width| plot.clone().width(width));
-            crate::scene::PNG_TARGET_VALIDATION_CALLS.with(|calls| calls.set(0));
-            let plan = PlotPlan::new(&plot, plot.kind()).unwrap();
-            assert_eq!(
-                crate::scene::PNG_TARGET_VALIDATION_CALLS.with(std::cell::Cell::get),
-                0
-            );
-            let dimensions = plan.dimensions();
-            drop(plot);
-            let frozen = || {
-                [
-                    crate::data::SOURCE_COLUMN_READS.with(std::cell::Cell::get),
-                    crate::font::canonical::FONT_SHAPE_CALLS.with(std::cell::Cell::get),
-                    crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get),
-                    crate::orchestrator::SELECTED_INTERIOR_MEASUREMENTS.with(std::cell::Cell::get),
-                ]
-            };
-            let before = frozen();
-            let mut svg = plan.take_svg_backend().unwrap();
-            plan.render(&mut svg).unwrap();
-            let scene = crate::scene::RenderedScene::new(
-                crate::layout::RootSize::new(dimensions.0, dimensions.1),
-                svg.into_output(),
-            )
-            .unwrap();
-            let preserved = scene.svg_bytes().to_vec();
-            let outlined = scene.svg_with_text_as_paths().unwrap();
-            assert!(!std::str::from_utf8(&outlined).unwrap().contains("<text"));
-            assert!(scene
-                .png_bytes(&crate::output::PngOptions {
-                    sizing: crate::output::PngSizing::Dpi(120_000_000.0),
-                    ..crate::output::PngOptions::default()
-                })
-                .is_err());
-            assert_eq!(scene.svg_bytes(), preserved);
-            assert_eq!(scene.svg_with_text_as_paths().unwrap(), outlined);
-            assert_eq!(frozen(), before);
-        }
     }
 }

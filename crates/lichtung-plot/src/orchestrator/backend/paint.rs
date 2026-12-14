@@ -319,8 +319,6 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
 fn emit_calls(calls: &[PlannedCall], serializer: &mut SvgSerializer<CountBuffer>) -> Result<()> {
     for call in calls {
         call.emit_svg(serializer)?;
-        #[cfg(test)]
-        serializer.overflow_count_after_text_for_test();
     }
     Ok(())
 }
