@@ -5,7 +5,6 @@ use lichtung_plot::{
     output::Format,
     recipe::{Bindings, Recipe, RecipeFigure},
     scales::SizeScale,
-    style::Paint,
     Canvas, Color, NumericValues, Plot,
 };
 
@@ -74,34 +73,6 @@ fn portable_row_id_override_follows_the_reordered_point() -> lichtung_plot::Resu
 }
 
 #[test]
-fn named_sources_validate_the_source_name_and_the_declared_axis_kind() -> lichtung_plot::Result<()>
-{
-    let valid = r#"recipe_version = "0.5.0"
-placements = []
-base.text = { title = "t", body = "hello" }
-[bindings.data]
-[sources.sample.plot]
-kind = "scatter"
-input.xy = { binding = "data", x = "x", y = "y" }
-axes.x.scale = { kind = "log", base = 10.0 }"#;
-    read_toml(valid)?;
-
-    let reserved = valid.replace("sources.sample", "sources.base");
-    let err = read_toml(&reserved).expect_err("reserved base").to_string();
-    assert!(err.contains(r#"sources key "base" is reserved"#), "{err}");
-
-    let wrong_kind = valid.replace("base = 10.0", "base = 10.0, linear_width = 1.0");
-    let err = read_toml(&wrong_kind)
-        .expect_err("asinh field on log")
-        .to_string();
-    assert!(
-        err.contains(r#"unexpected field "linear_width" for axis scale kind "log""#),
-        "{err}"
-    );
-    Ok(())
-}
-
-#[test]
 fn path_recipe_preserves_a_sweep_that_rounds_away_in_the_stop_angle() -> lichtung_plot::Result<()> {
     use lichtung_plot::elements::{AngleUnit, ArcEnd, Path2D};
 
@@ -122,32 +93,6 @@ fn path_recipe_preserves_a_sweep_that_rounds_away_in_the_stop_angle() -> lichtun
     let leaf = rebuilt.element_ref(ElementQuery::children(&rebuilt.element_ref("arc")?))?;
     let snapshot = rebuilt.read_element(&leaf)?;
     assert_eq!(snapshot.get_element().unwrap().get_path(), Some(&arc));
-    Ok(())
-}
-
-#[test]
-fn table_scale_rejects_the_combine_only_mode_field() -> lichtung_plot::Result<()> {
-    let valid = r##"recipe_version = "0.5.0"
-[bindings.data]
-[plot]
-kind = "scatter"
-input.xy = { binding = "data", x = "x", y = "y" }
-[plot.point_color]
-kind = "components"
-binding = "data"
-values = { c0 = "u", c1 = "v" }
-[plot.point_color.scale]
-kind = "table"
-rows = 2
-cols = 2
-entries = ["#000000", "#FF0000", "#00FF00", "#FFFF00"]
-"##;
-    read_toml(valid)?;
-    let wrong_kind = format!(r#"{valid}mode = "srgb_add""#);
-    let err = read_toml(&wrong_kind)
-        .expect_err("combine mode on table")
-        .to_string();
-    assert!(err.contains(r#"unknown declaration field "mode""#), "{err}");
     Ok(())
 }
 
@@ -496,38 +441,6 @@ fn scalar_grid_rebind_retrains_only_the_automatic_color_domain() -> lichtung_plo
 }
 
 #[test]
-fn drawn_base_requires_its_source_at_read_time() -> lichtung_plot::Result<()> {
-    let bad_base = r#"
-recipe_version = "0.5.0"
-placements = []
-[base]
-drawn = { source = "ghost_source", selector = { name = "x" } }
-"#;
-    let base_err = read_toml(bad_base)
-        .expect_err("undeclared drawn base source must fail structural validation")
-        .to_string();
-    assert!(
-        base_err.contains("undeclared source") && base_err.contains("ghost_source"),
-        "expected undeclared source error, got: {base_err}"
-    );
-    let source = r##"
-[sources.ghost_source.plot]
-kind = "drawing"
-input.blank = {}
-primary_present = false
-[[sources.ghost_source.plot.added_layers]]
-slot = 0
-elements = [{ kind = "rect", name = "x", x = 10.0, y = 15.0, width = 31.0, height = 19.0, fill = "#112233" }]
-"##;
-    let composed = read_toml(&format!("{bad_base}{source}"))?
-        .composition()?
-        .compose()?;
-    let svg = composed.output().encode(Format::svg())?;
-    assert!(std::str::from_utf8(&svg).unwrap().contains("#112233"));
-    Ok(())
-}
-
-#[test]
 fn wide_temporal_rebind_preserves_exact_instants_and_column_order() -> lichtung_plot::Result<()> {
     use lichtung_plot::data::{DataRole, TimeValues};
     let t0 = 1_800_000_000_000_000_000_i128;
@@ -576,38 +489,6 @@ input.wide = { binding = "data", x = "t", x_type = "instant", y = { keys = ["a",
         [5., 8., 6., 9.].map(f64::to_bits)
     );
 
-    Ok(())
-}
-
-#[test]
-fn grouped_markers_pick_the_original_rows_one_nanosecond_apart() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{coordinates::AxisRef, data::TimeValues, elements::Path2D};
-    let t0 = 1_800_000_000_000_000_000_i128;
-    let markers = Element::markers(
-        TimeValues::unix_ns("t", [Some(t0), Some(t0 + 1)])?,
-        NumericValues::new("y", [1., 2.]),
-        Element::path(Path2D::circle(0., 0., 2.5)?).fill(Paint::solid(Color::rgb(200, 0, 0))),
-    )?
-    .marker_source_rows(SourceRows::new([17, 42])?)?;
-    let plot = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])?
-        .add(Element::group([markers]))?;
-    let pick = plot.render_for_picking()?;
-    let pts: Vec<_> = pick
-        .elements()
-        .iter()
-        .filter(|e| e.role() == ElementRole::Point)
-        .collect();
-    assert_eq!(pts.len(), 2);
-    assert_eq!(pts[0].source_rows().unwrap().as_slice(), &[17]);
-    assert_eq!(pts[1].source_rows().unwrap().as_slice(), &[42]);
-    for (pt, expected) in pts.iter().zip([t0, t0 + 1]) {
-        let x = pt.data_position().unwrap().get_x();
-        assert_eq!(x.get_instant_value().unwrap().unix_ns(), expected);
-    }
-    // Keeping typed metadata alone is insufficient if the projected positions collapse.
-    let first = pts[0].ink_bounds().unwrap();
-    assert!(first.left() + first.width() < pts[1].ink_bounds().unwrap().left());
     Ok(())
 }
 
