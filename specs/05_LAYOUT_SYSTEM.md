@@ -2514,8 +2514,11 @@ exact origin before projection. Use `AxisOptions::time_generation` and
 the [time presentation rules](06_NUMERIC_PRESENTATION.md): an instant
 window inherits a common explicit endpoint zone, otherwise UTC, subject
 to the locator's zone override. Numeric scales, breaks and numeric major
-policies do not apply to time. A generated context note is measured and
-frozen outside the title, including on top and right.
+policies do not apply to time. Admission rejects numeric minor ticks, minor
+labels, a retained minor formatter and conversion metadata (`result_unit`)
+even on hidden independent time axes. `MinorTicks::none()` disables ticks;
+clear a retained formatter separately with `minor_format(None)`. A generated
+context note is measured and frozen outside the title, including on top and right.
 
 Admit the title and label sources to the root font census. Use the primary
 axis cell, fit, title and minor-tick plans and Canvas theme. A present

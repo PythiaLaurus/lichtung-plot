@@ -181,6 +181,26 @@ impl Axis {
             .apply_to_authored(&mut spec, &mut title, &mut visible);
         spec.validate(NAME)?;
         let temporal = if let Some(window) = &spec.temporal_window {
+            let unsupported = |field: &str| {
+                Error::Data(
+                    format!(
+                        "{NAME}: {field} is not supported on a {} window",
+                        window.kind().label()
+                    )
+                    .into(),
+                )
+            };
+            // Disabling minor positions preserves a separately configured formatter.
+            let minor = &self.options.minor_ticks;
+            if minor.is_enabled() || minor.labels_visible() {
+                return Err(unsupported("minor_ticks"));
+            }
+            if minor.get_format().is_some() {
+                return Err(unsupported("minor_format"));
+            }
+            if self.options.result_unit.is_some() {
+                return Err(unsupported("result_unit"));
+            }
             if self.options.has_numeric_only_fields() {
                 return Err(Error::Data(format!(
                     "{NAME}: numeric ticks, formats, scales or breaks cannot be applied to a {} window",
