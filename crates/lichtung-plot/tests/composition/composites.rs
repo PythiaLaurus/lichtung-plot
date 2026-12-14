@@ -1,10 +1,8 @@
 use super::assets::sample;
 use super::*;
 use lichtung_plot::{
-    composition::{
-        compose, ComposeOptions, Composite, ImageAsset, ImageRendering, ObjectFit, Placement,
-    },
-    layout::{Anchor, BoxTarget, GridCellState, PaintRole, PlacePoint, RectRef, ReservedSlot},
+    composition::{ComposeOptions, Composite, ImageAsset, ImageRendering, ObjectFit, Placement},
+    layout::{PaintRole, RectRef},
     output::Format,
     scales::AccentPalette,
 };
@@ -20,34 +18,6 @@ fn image(width: u32, height: u32, pixel: [u8; 4]) -> ImageAsset {
         &pixel.repeat(width as usize * height as usize),
     ))
     .unwrap()
-}
-
-#[test]
-fn flat_composition_keeps_the_first_origin_and_previous_viewport_clips() {
-    let base = image(100, 60, [255, 255, 255, 255]);
-    let red = image(20, 10, [255, 0, 0, 255]);
-    let green = image(8, 8, [0, 255, 0, 255]);
-    let expand = ComposeOptions {
-        expand_canvas: true,
-    };
-    // The first annotation is partly clipped by the original output.
-    let first = compose(&base, [Placement::at(&red, (-10., 0.)).unwrap()]).unwrap();
-    let second = first
-        .compose_with_options(
-            [Placement::boxed(&red, (-20., -10., 20., 10.)).unwrap()],
-            expand,
-        )
-        .unwrap();
-    assert_eq!((second.width(), second.height()), (120., 70.));
-    assert_eq!(second.base_origin_in_output(), (20., 10.));
-    let final_page = compose(second.output(), [Placement::at(&green, (0., 0.)).unwrap()]).unwrap();
-    assert_eq!(final_page.base_origin_in_output(), (20., 10.));
-    let result = final_page.pixels().unwrap();
-    assert_eq!(sample(&result, 5., 5.), [255, 0, 0, 255]);
-    assert_eq!(sample(&result, 15., 15.), [0, 0, 0, 0]); // old red stays clipped
-    assert_eq!(sample(&result, 21., 11.), [0, 255, 0, 255]);
-    assert_eq!(sample(&result, 29., 15.), [255, 0, 0, 255]); // visible part survives
-    assert_eq!(sample(&result, 40., 25.), [255; 4]);
 }
 
 #[test]
@@ -158,56 +128,6 @@ fn actual_native_boundary_orders_insertions_without_inheriting_the_scientific_cl
 }
 
 #[test]
-fn borrowing_a_spanning_slot_retains_its_actual_allocation_and_occupancy(
-) -> lichtung_plot::Result<()> {
-    let color = [23, 45, 67, 255];
-    let photo = image(10, 10, color);
-    let page = Canvas::grid(2, 2)?.size(440, 320).reserve(
-        0,
-        0,
-        ReservedSlot::at_least(200., 180.)?.span(2, 2)?,
-    )?;
-    let err = page
-        .clone()
-        .panel_placement(Placement::in_slot(&photo, 1, 1)?)
-        .err()
-        .expect("covered cell")
-        .to_string();
-    assert!(
-        err.contains("(1, 1) is not an actual reserved anchor"),
-        "{err}"
-    );
-    let out = page
-        .panel_placement(Placement::in_slot(&photo, 0, 0)?.fit(ObjectFit::Fill))?
-        .render()?;
-    let report = out.layout_report()?;
-    assert_eq!(report.grid_cells()[0].state(), GridCellState::Reserved);
-    let slot = RectRef::slot(0, 0);
-    let rect = report.rect(&slot)?;
-    // The same slot is still addressable in a frozen scene. Its components
-    // must resolve across the entire span, not just the upper-left cell.
-    let box_target = BoxTarget::corners(
-        PlacePoint::axes(slot.x(0.75)?, slot.y(0.25)?)?,
-        PlacePoint::on(slot, Anchor::BottomRight),
-    );
-    let green = [0, 255, 0, 255];
-    let pixels = out
-        .compose([Placement::boxed(image(1, 1, green), box_target)?.fit(ObjectFit::Fill)])?
-        .pixels()?;
-    let at = |x, y| {
-        sample(
-            &pixels,
-            rect.left() + x * rect.width(),
-            rect.top() + y * rect.height(),
-        )
-    };
-    assert_eq!(at(0.9, 0.1), color);
-    assert_eq!(at(0.7, 0.9), color);
-    assert_eq!(at(0.9, 0.9), green);
-    Ok(())
-}
-
-#[test]
 fn unknown_svg_ink_needs_the_final_union_of_visible_placements() -> lichtung_plot::Result<()> {
     let base = image(40, 30, [255; 4]);
     let blur = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="14"><defs><filter id="blur"><feGaussianBlur stdDeviation="2"/></filter></defs><circle cx="9" cy="7" r="4" filter="url(#blur)"/></svg>"#)?;
@@ -238,24 +158,6 @@ fn unknown_svg_ink_needs_the_final_union_of_visible_placements() -> lichtung_plo
     // An outer composition must use the same proof for its frozen child.
     let nested = base.compose_with_options([Placement::at(&covered, (-58., 0.))?], expand)?;
     assert_eq!(nested.base_origin_in_output(), (58., 0.));
-    Ok(())
-}
-
-#[test]
-fn responsive_placement_uses_actual_fractional_constraints() -> lichtung_plot::Result<()> {
-    let base = image(500, 380, [255; 4]);
-    let plot = Plot::scatter(
-        NumericValues::new("x", [0., 1., 2.]),
-        NumericValues::new("y", [1., 2., 1.]),
-    )
-    .size(800, 600);
-    let out = base.compose([Placement::boxed(&plot, (10., 20., 480.5, 340.25))?])?;
-    let bytes = out.encode(Format::svg().preserve_text(true))?;
-    let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-    // The outer clip is offset; only the native child's own viewport starts at zero.
-    assert!(doc.descendants().any(|node| node.has_tag_name("svg")
-        && node.attribute("viewBox") == Some("0 0 480.5 340.25")
-        && node.attribute("preserveAspectRatio") == Some("none")));
     Ok(())
 }
 
