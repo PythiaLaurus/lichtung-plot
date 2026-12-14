@@ -2573,6 +2573,23 @@ visible axis, its `AxisSpine` centerline with zero perpendicular extent.
 This slot has no Plot area. A single `Axes` paint batch at the actual anchor
 captures native lines and addressed text. Frozen metrics, outlines and
 publication use this selection without another locator or formatter call.
+In a Rust `PickFrame`, visible drawn major and minor numeric tick marks and
+labels, and temporal major tick marks and labels, return the canonical Canvas
+anchor from `Hit::panel()` and `guides::GuideHit::AxisTick(AxisTickHit)` from
+`Hit::guide()` through that same frozen paint batch, without indexing during
+ordinary publication or width/height sizing and without re-running locators.
+`AxisTickHit` exposes `axis()`, `is_minor()`, `source_index()` (preserving
+source order across reversal and original callback indices across open-break
+or window filtering), `value()` for finite numeric and exact temporal (`Date`,
+`Timestamp` with original nanoseconds and timezone metadata, `Duration`) ticks,
+and `numeric_operand()` for lossless `Binary64`, `PowerOfTen` and
+`Multiplicative` exposure (returning `None` from `value()` for mathematical
+operands rather than rounding via `powf`). A tick's mark and label share one
+pick owner and obey ordinary clipping, hit radius and occlusion; tick hits keep
+element, layer slot, source rows and data position `None` and do not enter
+`PickFrame::elements()`. Spines, break marks, titles and numeric explanations
+remain non-pickable chrome, while any temporal context note retains its text
+element hit. Plot's ordinary axes are unaffected.
 Panel-derived domains, data-trained and categorical sources, Plot attachment
 and separate tick/grid components are outside this declaration. Canvas
 recipe capture with an independent axis returns an explicit unsupported

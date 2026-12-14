@@ -212,19 +212,7 @@ pub(crate) struct ContextValue {
 }
 impl ContextValue {
     fn operand(&self) -> NumericOperand<'_> {
-        match &self.operand {
-            super::operand::Operand::Binary64(bits) => {
-                NumericOperand::Binary64(f64::from_bits(*bits))
-            }
-            super::operand::Operand::PowerOfTen(bits) => NumericOperand::PowerOfTen {
-                exponent: f64::from_bits(*bits),
-            },
-            super::operand::Operand::Multiplicative(value) => NumericOperand::Multiplicative {
-                anchor: f64::from_bits(value.anchor_bits),
-                ratio: f64::from_bits(value.ratio_bits),
-                index: &value.index_text,
-            },
-        }
+        self.operand.view()
     }
 }
 

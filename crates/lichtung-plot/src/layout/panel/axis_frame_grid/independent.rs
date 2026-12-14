@@ -1,13 +1,16 @@
 //! Measure a single owner on the same projected cells as a primary axis.
+mod picking;
+pub(super) use picking::TickOwnerEmitter;
+
 use super::{Axis, AxisRef, AxisSide, FrozenAxisPlan, LineStyle, Point2D};
 use crate::coordinates::{Aspect, AxisScale, AxisSide as Edge, AxisSource};
 use crate::layout::fit::{FitScope, PlanError};
-use crate::layout::{CoordinateLayoutInputs, PixelRect, Projection, RangeProvenance};
+use crate::layout::{CoordinateLayoutInputs, PanelPath, PixelRect, Projection, RangeProvenance};
 use crate::numeric::source::{AxisNumericPhase, AxisRequest, NumericBinding};
 use crate::render::backend::{Backend, PlacedText};
 use crate::render::geometry::{GeometryBox, GeometrySnapshot};
 use crate::text::TextRequestContext;
-use crate::Result;
+use crate::{Error, Result};
 
 pub(crate) struct AxisPanelPlan {
     edge: Edge,
@@ -16,6 +19,7 @@ pub(crate) struct AxisPanelPlan {
     spine_ink: Option<GeometryBox>,
     style: Option<LineStyle>,
     axis: FrozenAxisPlan,
+    tick_picking: Option<picking::AxisTickPickData>,
 }
 
 impl AxisSource {
@@ -119,10 +123,20 @@ impl AxisSource {
             (AxisRef::Y, panel.height())
         };
         let spec = &self.spec;
-        let ticks = if let Some(temporal) = &self.temporal {
-            temporal.layout_ticks(spec, &projection, side, theme, binding, true)?
+        let capture_picking = binding.operation.pick_collector.is_some();
+        let (ticks, temporal_major) = if let Some(temporal) = &self.temporal {
+            let (plan, values) = temporal.layout_ticks_with_values(
+                spec,
+                &projection,
+                side,
+                theme,
+                binding,
+                true,
+                capture_picking,
+            )?;
+            (plan, capture_picking.then_some(values))
         } else {
-            crate::layout::layout_axis_ticks(
+            let plan = crate::layout::layout_axis_ticks(
                 spec.exact_ticks.as_deref().map(|raw| {
                     crate::orchestrator::registration::ExactTicksRef { raw, log10: false }
                 }),
@@ -143,7 +157,8 @@ impl AxisSource {
                         },
                     )))
                 },
-            )?
+            )?;
+            (plan, None)
         };
         let (minor_ticks, minor_numeric) = Axis::minor_records(
             spec,
@@ -155,6 +170,12 @@ impl AxisSource {
             true,
             theme,
             || Ok(binding),
+        )?;
+        let tick_picking = picking::AxisTickPickData::capture(
+            capture_picking,
+            temporal_major,
+            &minor_ticks,
+            minor_numeric.as_deref(),
         )?;
         let axis = Axis {
             label: self.title.clone(),
@@ -185,7 +206,7 @@ impl AxisSource {
             let owner = crate::layout::PanelPath::root().panel(row, column);
             axis.register_context_owner(binding.operation, &owner, reference.clone())?;
         }
-        AxisPanelPlan::new(self.side, reference, panel, style, axis)
+        AxisPanelPlan::new(self.side, reference, panel, style, axis, tick_picking)
             .map(Some)
             .map_err(Into::into)
     }
@@ -198,6 +219,7 @@ impl AxisPanelPlan {
         panel: PixelRect,
         style: Option<LineStyle>,
         axis: FrozenAxisPlan,
+        tick_picking: Option<picking::AxisTickPickData>,
     ) -> Result<Self> {
         let x = if edge == Edge::Right {
             panel.x1
@@ -228,6 +250,7 @@ impl AxisPanelPlan {
             spine_ink: geometry.bounds().iter().copied().reduce(GeometryBox::union),
             style,
             axis,
+            tick_picking,
         })
     }
 }
@@ -297,6 +320,27 @@ impl AxisPanelPlan {
             backend.draw_line(&self.spine, style)?;
         }
         self.axis.draw(&self.reference, backend)
+    }
+
+    /// Only the final Canvas assignment has a canonical anchor and emits tick pick owners.
+    pub(crate) fn draw_panel(
+        &self,
+        backend: &mut dyn Backend,
+        panel: &PanelPath,
+        picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
+    ) -> Result<()> {
+        let Some(picking) = picking else {
+            return self.draw(backend);
+        };
+        let data = self.tick_picking.as_ref().ok_or_else(|| {
+            Error::Render("independent axis picking metadata missing during capture".into())
+        })?;
+        if let Some(style) = &self.style {
+            backend.draw_line(&self.spine, style)?;
+        }
+        let mut emitter = TickOwnerEmitter::new(panel, &self.reference, data, picking);
+        self.axis
+            .draw_with_ticks(&self.reference, backend, Some(&mut emitter))
     }
 
     pub(crate) fn requirements(

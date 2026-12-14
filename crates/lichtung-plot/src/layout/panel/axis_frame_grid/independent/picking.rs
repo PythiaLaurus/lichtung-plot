@@ -1,0 +1,146 @@
+//! Isolated tick picking support for independent Canvas axes.
+
+use std::sync::Mutex;
+
+use crate::coordinates::{AxisRef, AxisValue};
+use crate::elements::picking::PickCollector;
+use crate::guides::{AxisTickHit, GuideHit};
+use crate::layout::PanelPath;
+use crate::numeric::context::Identity;
+use crate::numeric::set::FormattedSet;
+use crate::{Error, Result};
+
+use super::super::FrozenAxisPlan;
+
+/// Scientific tick values retained alongside an independent [`AxisPanelPlan`](super::AxisPanelPlan)
+/// only during `render_for_picking()`. Ordinary publication stores `None`.
+#[derive(Debug, Clone)]
+pub(super) struct AxisTickPickData {
+    /// Exact temporal major tick values in source order, matching `FrozenAxisPlan::ticks`.
+    temporal_major: Option<Vec<AxisValue>>,
+    /// Exact numeric minor tick positions when `FrozenAxisPlan::numeric[1]` is absent.
+    minor_positions: Vec<f64>,
+}
+
+impl AxisTickPickData {
+    pub(super) fn capture(
+        capture: bool,
+        temporal_major: Option<Vec<AxisValue>>,
+        minor_ticks: &[crate::layout::AxisTick],
+        minor_numeric: Option<&FormattedSet>,
+    ) -> Result<Option<Self>> {
+        if !capture {
+            return Ok(None);
+        }
+        let minor_positions = if minor_numeric.is_none() {
+            crate::data::source::collect_source(minor_ticks.iter().map(|t| Ok(t.position)))?
+        } else {
+            Vec::new()
+        };
+        Ok(Some(Self {
+            temporal_major,
+            minor_positions,
+        }))
+    }
+}
+
+/// Registers guide pick owners for drawn independent axis ticks during final scene capture.
+pub(in crate::layout::panel::axis_frame_grid) struct TickOwnerEmitter<'a> {
+    panel: &'a PanelPath,
+    axis: &'a AxisRef,
+    data: &'a AxisTickPickData,
+    picking: &'a Mutex<PickCollector>,
+}
+
+impl<'a> TickOwnerEmitter<'a> {
+    pub(super) const fn new(
+        panel: &'a PanelPath,
+        axis: &'a AxisRef,
+        data: &'a AxisTickPickData,
+        picking: &'a Mutex<PickCollector>,
+    ) -> Self {
+        Self {
+            panel,
+            axis,
+            data,
+            picking,
+        }
+    }
+
+    pub(in crate::layout::panel::axis_frame_grid) fn register_major(
+        &mut self,
+        plan: &FrozenAxisPlan,
+        index: usize,
+    ) -> Result<u32> {
+        let hit = if let Some(temporal) = &self.data.temporal_major {
+            let value = temporal.get(index).cloned().ok_or_else(|| {
+                Error::Render("independent temporal tick pick metadata mismatch".into())
+            })?;
+            AxisTickHit::from_axis_value(self.axis.clone(), false, index, value)?
+        } else if let Some(set) = plan.numeric[0].as_deref() {
+            let operand = set.members.get(index).cloned().ok_or_else(|| {
+                Error::Render("independent numeric tick operand metadata mismatch".into())
+            })?;
+            let source_index = source_index_from_set(set, index);
+            AxisTickHit::from_operand(self.axis.clone(), false, source_index, operand)?
+        } else {
+            let position = plan
+                .ticks
+                .get(index)
+                .ok_or_else(|| {
+                    Error::Render("independent exact tick pick metadata mismatch".into())
+                })?
+                .position;
+            AxisTickHit::from_axis_value(
+                self.axis.clone(),
+                false,
+                index,
+                AxisValue::Numeric(position),
+            )?
+        };
+        self.register(hit)
+    }
+
+    pub(in crate::layout::panel::axis_frame_grid) fn register_minor(
+        &mut self,
+        plan: &FrozenAxisPlan,
+        index: usize,
+    ) -> Result<u32> {
+        let hit = if let Some(set) = plan.numeric[1].as_deref() {
+            let operand = set.members.get(index).cloned().ok_or_else(|| {
+                Error::Render("independent minor tick operand metadata mismatch".into())
+            })?;
+            let source_index = source_index_from_set(set, index);
+            AxisTickHit::from_operand(self.axis.clone(), true, source_index, operand)?
+        } else {
+            let position = *self.data.minor_positions.get(index).ok_or_else(|| {
+                Error::Render("independent minor tick position metadata mismatch".into())
+            })?;
+            AxisTickHit::from_axis_value(
+                self.axis.clone(),
+                true,
+                index,
+                AxisValue::Numeric(position),
+            )?
+        };
+        self.register(hit)
+    }
+
+    fn register(&mut self, hit: AxisTickHit) -> Result<u32> {
+        self.picking
+            .lock()
+            .map_err(|_| Error::Render("axis tick pick collector synchronization failed".into()))?
+            .register_guide_owner(self.panel, GuideHit::AxisTick(hit))
+    }
+}
+
+fn source_index_from_set(set: &FormattedSet, fallback: usize) -> usize {
+    set.context
+        .as_deref()
+        .and_then(|ctx| ctx.values.get(fallback))
+        .and_then(|value| match value.identity {
+            Identity::Tick(_, index) => Some(index),
+            _ => None,
+        })
+        .unwrap_or(fallback)
+}

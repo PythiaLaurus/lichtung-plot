@@ -853,6 +853,20 @@ impl TimeTickPositions {
             Self::Durations(values) => values.iter().map(|d| d.nanoseconds()).collect(),
         }
     }
+
+    pub(crate) fn axis_values(&self) -> Result<Vec<AxisValue>> {
+        match self {
+            Self::Dates(values) => crate::data::source::collect_source(
+                values.iter().copied().map(|d| Ok(AxisValue::Date(d))),
+            ),
+            Self::Instants(values) => crate::data::source::collect_source(
+                values.iter().map(|t| Ok(AxisValue::Instant(t.clone()))),
+            ),
+            Self::Durations(values) => crate::data::source::collect_source(
+                values.iter().copied().map(|d| Ok(AxisValue::Duration(d))),
+            ),
+        }
+    }
 }
 
 /// Borrowed immutable view passed to a custom [`TimeTicks::function`] locator.
@@ -1931,6 +1945,15 @@ impl PreparedTemporalAxis {
         &self,
         policy: Option<&TimeTicks>,
     ) -> Result<Option<GeneratedTemporalTicks>> {
+        self.fixed_ticks_inner(policy, false)
+            .map(|opt| opt.map(|(set, _)| set))
+    }
+
+    fn fixed_ticks_inner(
+        &self,
+        policy: Option<&TimeTicks>,
+        capture_values: bool,
+    ) -> Result<Option<(GeneratedTemporalTicks, Vec<AxisValue>)>> {
         let positions = match policy.map(|p| &p.kind) {
             Some(TimeTickKind::Calendar { unit, step }) => calendar_positions(
                 self.kind,
@@ -1945,7 +1968,29 @@ impl PreparedTemporalAxis {
             }
             _ => return Ok(None),
         };
-        self.format_positions(&positions, policy).map(Some)
+        let set = self.format_positions(&positions, policy)?;
+        let values = self.maybe_axis_values(&positions, policy, capture_values)?;
+        Ok(Some((set, values)))
+    }
+
+    fn maybe_axis_values(
+        &self,
+        positions: &[i128],
+        policy: Option<&TimeTicks>,
+        capture_values: bool,
+    ) -> Result<Vec<AxisValue>> {
+        if !capture_values {
+            return Ok(Vec::new());
+        }
+        let zone = self.effective_zone(policy);
+        crate::data::source::collect_source(positions.iter().map(|&raw| match self.kind {
+            TemporalKind::Date | TemporalKind::Duration => {
+                AxisValue::from_exact_temporal(self.kind, raw)
+            }
+            TemporalKind::Instant => Ok(AxisValue::Instant(
+                Timestamp::from_unix_ns(raw)?.with_zone(zone.clone())?,
+            )),
+        }))
     }
 
     fn format_positions(
@@ -1984,8 +2029,60 @@ impl PreparedTemporalAxis {
         span_pixels: f64,
         assigned_extent: (f64, f64),
         policy: Option<&TimeTicks>,
-        mut fits: impl FnMut(&GeneratedTemporalTicks) -> Result<bool>,
+        fits: impl FnMut(&GeneratedTemporalTicks) -> Result<bool>,
     ) -> Result<GeneratedTemporalTicks> {
+        self.generate_ticks_inner(
+            axis_ref,
+            binding,
+            span_pixels,
+            assigned_extent,
+            policy,
+            false,
+            fits,
+        )
+        .map(|(set, _)| set)
+    }
+
+    /// Generate ticks and retain their exact temporal values in source order when requested.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared temporal locator with optional exact value capture for picking"
+    )]
+    pub(crate) fn generate_ticks_with_values(
+        &self,
+        axis_ref: AxisRef,
+        binding: crate::numeric::source::NumericBinding<'_>,
+        span_pixels: f64,
+        assigned_extent: (f64, f64),
+        policy: Option<&TimeTicks>,
+        capture_values: bool,
+        fits: impl FnMut(&GeneratedTemporalTicks) -> Result<bool>,
+    ) -> Result<(GeneratedTemporalTicks, Vec<AxisValue>)> {
+        self.generate_ticks_inner(
+            axis_ref,
+            binding,
+            span_pixels,
+            assigned_extent,
+            policy,
+            capture_values,
+            fits,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "carries actual temporal locator policy, fit predicate, and optional value retention"
+    )]
+    fn generate_ticks_inner(
+        &self,
+        axis_ref: AxisRef,
+        binding: crate::numeric::source::NumericBinding<'_>,
+        span_pixels: f64,
+        assigned_extent: (f64, f64),
+        policy: Option<&TimeTicks>,
+        capture_values: bool,
+        mut fits: impl FnMut(&GeneratedTemporalTicks) -> Result<bool>,
+    ) -> Result<(GeneratedTemporalTicks, Vec<AxisValue>)> {
         let axis_name = match &axis_ref {
             AxisRef::X => "x-axis",
             AxisRef::Y => "y-axis",
@@ -1999,7 +2096,7 @@ impl PreparedTemporalAxis {
             view.format_positions(positions, policy)
                 .map_err(|err| err.with_prefix(axis_name))
         };
-        let positions: Vec<i128> = match policy.map(|p| &p.kind) {
+        match policy.map(|p| &p.kind) {
             Some(TimeTickKind::Function(locator)) => {
                 let lower_val = AxisValue::from_exact_temporal(self.kind, lo)?;
                 let upper_val = AxisValue::from_exact_temporal(self.kind, hi)?;
@@ -2043,14 +2140,18 @@ impl PreparedTemporalAxis {
                         ));
                     }
                 }
-                vals
+                let set = format_set(&vals)?;
+                let values = if capture_values {
+                    result.axis_values()?
+                } else {
+                    Vec::new()
+                };
+                Ok((set, values))
             }
-            Some(TimeTickKind::Calendar { .. } | TimeTickKind::Elapsed(_)) => {
-                return Ok(view
-                    .fixed_ticks(policy)
-                    .map_err(|err| err.with_prefix(axis_name))?
-                    .expect("fixed locator"));
-            }
+            Some(TimeTickKind::Calendar { .. } | TimeTickKind::Elapsed(_)) => Ok(view
+                .fixed_ticks_inner(policy, capture_values)
+                .map_err(|err| err.with_prefix(axis_name))?
+                .expect("fixed locator")),
             Some(TimeTickKind::Automatic) | None => {
                 // The span supplies the initial density only. A real calendar lattice
                 // can put the first tick close to the edge or have unequal gaps.
@@ -2069,15 +2170,18 @@ impl PreparedTemporalAxis {
                     }
                     let set = format_set(&candidate)?;
                     if fits(&set)? {
-                        return Ok(set);
+                        let values = view.maybe_axis_values(&candidate, policy, capture_values)?;
+                        return Ok((set, values));
                     }
                     previous = candidate;
                 }
                 // The widest possible pair still goes through normal final fit.
-                vec![lo, hi]
+                let fallback = vec![lo, hi];
+                let set = format_set(&fallback)?;
+                let values = view.maybe_axis_values(&fallback, policy, capture_values)?;
+                Ok((set, values))
             }
-        };
-        format_set(&positions)
+        }
     }
 
     /// The low/mid/high preference applies only to per-value formatting.

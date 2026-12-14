@@ -174,3 +174,205 @@ fn independent_time_axis_keeps_nanoseconds_and_places_context_above_the_title() 
     assert!(title.top() + title.height() < ink(TextTarget::tick_label(AxisRef::X, 1)).top());
     Ok(())
 }
+
+fn row_segments(
+    doc: &roxmltree::Document<'_>,
+    report: &LayoutReport,
+    row: usize,
+) -> Vec<(f64, f64)> {
+    let bounds = rulers(report)[row].allocated();
+    let (top, bottom) = (bounds.top(), bounds.top() + bounds.height());
+    doc.descendants()
+        .filter(|n| n.has_tag_name("polyline"))
+        .filter_map(|n| {
+            let mut pts = n.attribute("points")?.split_whitespace().map(|p| {
+                let (x, y) = p.split_once(',')?;
+                Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))
+            });
+            let (x0, y0) = pts.next()??;
+            let (x1, y1) = pts.next()??;
+            let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+            (my >= top && my <= bottom).then_some((mx, my))
+        })
+        .collect()
+}
+
+fn single_tick_hit(
+    frame: &lichtung_plot::elements::PickFrame,
+    pt: (f64, f64),
+    radius: f64,
+    row: usize,
+) -> Result<lichtung_plot::guides::AxisTickHit> {
+    let hits = frame.hit_test_with_radius(pt, radius)?;
+    let [hit] = hits.as_slice() else {
+        panic!("expected single tick hit at {pt:?}, got {hits:?}");
+    };
+    assert_eq!(hit.panel(), &PanelPath::root().panel(row, 0));
+    assert!(hit.element().is_none() && hit.layer_slot().is_none());
+    assert!(hit.source_rows().is_none() && hit.data_position().is_none());
+    let Some(lichtung_plot::guides::GuideHit::AxisTick(tick)) = hit.guide() else {
+        panic!("expected AxisTick, got {:?}", hit.guide());
+    };
+    Ok(tick.clone())
+}
+
+fn text_center(out: &lichtung_plot::Output, row: usize, target: TextTarget) -> Result<(f64, f64)> {
+    let rect = out
+        .text_metrics_in(&(row, 0).into(), target)?
+        .page_ink_bounds()
+        .unwrap();
+    Ok((
+        rect.left() + rect.width() * 0.5,
+        rect.top() + rect.height() * 0.5,
+    ))
+}
+
+fn picking_canvas(
+    calls: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    t_lo: lichtung_plot::data::Timestamp,
+    t_mid: lichtung_plot::data::Timestamp,
+    t_hi: lichtung_plot::data::Timestamp,
+) -> Result<Canvas> {
+    use lichtung_plot::coordinates::{
+        AxisScale, AxisWindow, MinorTicks, TickPositions, TickRequirement, TimeFormat,
+        TimeTickPositions, TimeTicks,
+    };
+    let recorded = calls.clone();
+    let instants = vec![t_lo.clone(), t_mid, t_hi.clone()];
+    Canvas::grid(3, 1)?
+        .size(900, 420)
+        .panel(
+            0,
+            0,
+            Axis::bottom((1., 10_000.))?.options(
+                AxisOptions::new()
+                    .scale(AxisScale::Log10)
+                    .reversed(true)
+                    .breaks([AxisInterval::open(11., 800.)?])?
+                    .generation(TickGeneration::function(move |_| {
+                        recorded.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Ok(TickPositions::Log10Exponents(vec![-1., 0., 1., 2., 3., 4.]))
+                    }))
+                    .minor_ticks(MinorTicks::positions([2., 50.])?.show_labels(true)),
+            ),
+        )?
+        .panel(
+            1,
+            0,
+            Axis::bottom((1. / 9., 9.))?.options(
+                AxisOptions::new()
+                    .scale(AxisScale::Log10)
+                    .reversed(true)
+                    .generation(TickGeneration::multiplicative(
+                        1.,
+                        3.,
+                        TickRequirement::Fixed,
+                    )?),
+            ),
+        )?
+        .panel(
+            2,
+            0,
+            Axis::top(AxisWindow::time(t_lo, t_hi)?)?.options(
+                AxisOptions::new().time_generation(
+                    TimeTicks::function(move |_| Ok(TimeTickPositions::Instants(instants.clone())))
+                        .format(TimeFormat::concise()),
+                ),
+            ),
+        )
+}
+
+#[test]
+fn independent_axis_picking_returns_exact_values_and_source_indices() -> Result<()> {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    use lichtung_plot::{
+        coordinates::AxisValue,
+        data::{TimeZone, Timestamp},
+        formatting::NumericOperand,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tz = TimeZone::iana("America/New_York")?;
+    let t_lo = Timestamp::from_unix(0, 123_456_789)?.with_zone(Some(tz.clone()))?;
+    let t_mid =
+        Timestamp::from_unix(100 * 365 * 86_400, 555_555_555)?.with_zone(Some(tz.clone()))?;
+    let t_hi = Timestamp::from_unix(200 * 365 * 86_400, 987_654_321)?.with_zone(Some(tz))?;
+    let page = picking_canvas(&calls, t_lo, t_mid.clone(), t_hi)?;
+    let ordinary_svg = page.render()?.encode(Format::svg())?;
+    let calls_ordinary = calls.swap(0, Ordering::SeqCst);
+    let frame = page.render_for_picking()?;
+    let calls_picking = calls.load(Ordering::SeqCst);
+    assert_eq!(calls_ordinary, calls_picking);
+    assert_eq!(
+        ordinary_svg.as_ref(),
+        frame.output().encode(Format::svg())?.as_ref()
+    );
+    assert_eq!(frame.elements().len(), 1);
+
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let svg_bytes = out.encode(Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg_bytes).unwrap()).unwrap();
+
+    // Row 0: spine + 4 major PowerOfTen + 1 minor (50 inside break) + 2 break marks.
+    let segs0 = row_segments(&doc, report, 0);
+    assert_eq!(segs0.len(), 8);
+    let mut powers = Vec::new();
+    for &pt in &segs0[1..5] {
+        let tick = single_tick_hit(&frame, pt, 0., 0)?;
+        assert_eq!(tick.axis(), &AxisRef::X);
+        assert!(!tick.is_minor() && tick.value().is_none());
+        let Some(NumericOperand::PowerOfTen { exponent }) = tick.numeric_operand() else {
+            panic!("expected PowerOfTen, got {:?}", tick.numeric_operand());
+        };
+        powers.push((tick.source_index(), exponent));
+    }
+    assert_eq!(powers, [(1, 0.), (2, 1.), (4, 3.), (5, 4.)]);
+    let minor_tick = single_tick_hit(&frame, segs0[5], 0., 0)?;
+    assert!(minor_tick.is_minor() && minor_tick.source_index() == 0);
+    assert_eq!(minor_tick.value(), Some(&AxisValue::Numeric(2.)));
+    let minor_pt = text_center(out, 0, TextTarget::minor_tick_label(AxisRef::X, 0))?;
+    assert_eq!(single_tick_hit(&frame, minor_pt, 2., 0)?, minor_tick);
+    assert!(segs0[6..8]
+        .iter()
+        .all(|&pt| frame.hit_test(pt).unwrap().is_empty()));
+
+    // Row 1: spine + 5 lossless Multiplicative ticks.
+    let mut indices = Vec::new();
+    for &pt in &row_segments(&doc, report, 1)[1..6] {
+        let tick = single_tick_hit(&frame, pt, 0., 1)?;
+        assert_eq!(tick.value(), None);
+        let Some(NumericOperand::Multiplicative {
+            anchor,
+            ratio,
+            index,
+        }) = tick.numeric_operand()
+        else {
+            panic!();
+        };
+        assert_eq!((anchor, ratio), (1., 3.));
+        indices.push((tick.source_index(), index.to_owned()));
+    }
+    assert_eq!(
+        indices,
+        [(0, "-2"), (1, "-1"), (2, "0"), (3, "1"), (4, "2")].map(|(i, s)| (i, s.to_owned()))
+    );
+
+    // Row 2: spine + 3 temporal ticks spanning > 2^53 ns + preserved context element.
+    let time_tick = single_tick_hit(&frame, row_segments(&doc, report, 2)[2], 0., 2)?;
+    assert!(!time_tick.is_minor() && time_tick.source_index() == 1);
+    assert!(time_tick.numeric_operand().is_none());
+    assert_eq!(time_tick.value(), Some(&AxisValue::Instant(t_mid)));
+    let ctx_hits = frame.hit_test_with_radius(
+        text_center(out, 2, TextTarget::time_context(AxisRef::X))?,
+        2.,
+    )?;
+    assert_eq!(ctx_hits.len(), 1);
+    assert!(ctx_hits[0].element().is_some() && ctx_hits[0].guide().is_none());
+    assert_eq!(calls.load(Ordering::SeqCst), calls_picking);
+    Ok(())
+}

@@ -25,8 +25,11 @@ impl Legend {
     }
 }
 
+mod tick;
+pub use tick::AxisTickHit;
+
 /// Explanatory ink returned by [`Hit::guide`](crate::elements::Hit::guide).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GuideHit {
     /// A literal fill in [`LegendGroup::entries`], independent of observations.
@@ -38,6 +41,8 @@ pub enum GuideHit {
         /// Original RGBA paint, before compositing.
         color: Color,
     },
+    /// A visible major or minor tick mark or label on an independent axis.
+    AxisTick(AxisTickHit),
 }
 
 /// A literal key in an authored legend, independent of scientific mappings.

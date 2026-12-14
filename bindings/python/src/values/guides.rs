@@ -29,8 +29,8 @@ pub(super) struct PyGuideHit {
 
 impl PyGuideHit {
     pub(super) fn from_native(hit: &GuideHit) -> PyResult<Self> {
-        match *hit {
-            GuideHit::Swatch {
+        match hit {
+            &GuideHit::Swatch {
                 section,
                 index,
                 color,

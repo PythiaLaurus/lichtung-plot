@@ -204,6 +204,33 @@ impl crate::coordinates::time::PreparedTemporalAxis {
         binding: crate::numeric::source::NumericBinding<'_>,
         tick_labels_visible: bool,
     ) -> crate::Result<NumericTickPlan> {
+        self.layout_ticks_with_values(
+            authored,
+            projection,
+            side,
+            theme,
+            binding,
+            tick_labels_visible,
+            false,
+        )
+        .map(|(plan, _)| plan)
+    }
+
+    /// Select temporal ticks and optionally retain exact original `AxisValue`s for picking.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shares temporal layout selection with optional lossless value capture"
+    )]
+    pub(crate) fn layout_ticks_with_values(
+        &self,
+        authored: &super::AuthoredAxisSpec,
+        projection: &Projection,
+        side: AxisSide,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        binding: crate::numeric::source::NumericBinding<'_>,
+        tick_labels_visible: bool,
+        capture_values: bool,
+    ) -> crate::Result<(NumericTickPlan, Vec<crate::coordinates::AxisValue>)> {
         let (range, axis_ref, axis_name, span_pixels) = match side {
             AxisSide::Bottom => (
                 projection.x_range(),
@@ -221,12 +248,22 @@ impl crate::coordinates::time::PreparedTemporalAxis {
         let bounds = self.effective_bounds(range);
         if let Some(exact) = authored.temporal_exact_ticks.as_deref() {
             let ticks = self.validate_exact_ticks(exact, bounds, axis_name)?;
-            return Ok(NumericTickPlan {
-                ticks,
-                source: TickSource::EXACT,
-                numeric: None,
-                temporal_context: None,
-            });
+            let values = if capture_values {
+                crate::data::source::collect_source(
+                    exact.iter().map(|tick| Ok(tick.position.clone())),
+                )?
+            } else {
+                Vec::new()
+            };
+            return Ok((
+                NumericTickPlan {
+                    ticks,
+                    source: TickSource::EXACT,
+                    numeric: None,
+                    temporal_context: None,
+                },
+                values,
+            ));
         }
         if let Some(policy) = &authored.time_generation {
             policy.validate_for(self.kind, axis_name)?;
@@ -237,12 +274,13 @@ impl crate::coordinates::time::PreparedTemporalAxis {
                 .as_ref()
                 .is_none_or(crate::coordinates::TimeTicks::automatic_locator),
         );
-        let generated = self.generate_ticks(
+        let (generated, values) = self.generate_ticks_with_values(
             axis_ref,
             binding,
             span_pixels,
             range,
             authored.time_generation.as_ref(),
+            capture_values,
             |candidate| {
                 if !tick_labels_visible {
                     return Ok(true);
@@ -259,11 +297,14 @@ impl crate::coordinates::time::PreparedTemporalAxis {
         if tick_labels_visible {
             generated.admit(theme, theme.tick_text_appearance(side), axis_name)?;
         }
-        Ok(NumericTickPlan {
-            ticks: generated.ticks,
-            source,
-            numeric: None,
-            temporal_context: generated.context_note,
-        })
+        Ok((
+            NumericTickPlan {
+                ticks: generated.ticks,
+                source,
+                numeric: None,
+                temporal_context: generated.context_note,
+            },
+            values,
+        ))
     }
 }
