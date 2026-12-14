@@ -151,9 +151,16 @@ impl PreparedGuide {
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<Self>> {
         use crate::guides::LegendBody;
+        let mut counts = GuideCounts {
+            sections: 1,
+            ..GuideCounts::default()
+        };
         let body = match &group.body {
-            LegendBody::Swatches(strip) => GuideSectionBody::Swatches(strip.clone()),
-            LegendBody::Entries(entries) => Self::authored_symbols(entries)?,
+            LegendBody::Swatches(strip) => {
+                counts.fills = count(strip.colors.len())?;
+                GuideSectionBody::Swatches(strip.clone())
+            }
+            LegendBody::Entries(entries) => Self::authored_symbols(entries, theme, &mut counts)?,
             LegendBody::Colorbar(scale) => {
                 GuideSectionBody::ContinuousColor(crate::data::source::source_arc(
                     super::descriptor::ContinuousDescriptor::authored(
@@ -171,37 +178,39 @@ impl PreparedGuide {
             display_title: group.title.clone(),
             body,
         };
-        let entries = count(section.labels().count())?;
-        let fills = if let GuideSectionBody::Swatches(strip) = &section.body {
-            count(strip.colors.len())?
-        } else {
-            entries
-        };
+        counts.entries = count(section.labels().count())?;
         crate::data::source::source_arc(Self {
             composition: LegendComposition::Separate,
-            counts: GuideCounts {
-                sections: 1,
-                entries,
-                fills,
-                ..GuideCounts::default()
-            },
+            counts,
             sections: Arc::from([section]),
         })
     }
 
     /// Literal keys have declaration ordinals, never producer occurrences.
-    fn authored_symbols(entries: &[crate::guides::LegendEntry]) -> Result<GuideSectionBody> {
+    fn authored_symbols(
+        entries: &[crate::guides::LegendEntry],
+        theme: &crate::theme::ResolvedTheme,
+        counts: &mut GuideCounts,
+    ) -> Result<GuideSectionBody> {
+        use super::Glyph;
         let entries = crate::data::source::collect_source(entries.iter().enumerate().map(
             |(ordinal, entry)| {
+                let parts =
+                    crate::data::source::collect_source(entry.symbol.0.iter().map(|part| {
+                        let glyph = Glyph::resolve(part, theme)?;
+                        let counter = match &glyph {
+                            Glyph::Point(_) => &mut counts.points,
+                            Glyph::Line(_) => &mut counts.lines,
+                            Glyph::Fill(_) => &mut counts.fills,
+                        };
+                        add(counter, 1)?;
+                        Ok(glyph)
+                    }))?;
                 Ok(PreparedGuideEntry {
                     identity: GuideEntryIdentity::Authored(count(ordinal)?),
                     display_label: Arc::clone(&entry.label),
                     key: ResolvedGuideKey {
-                        fill: Some(super::FillStyle::new(
-                            entry.symbol.fill,
-                            crate::Color::TRANSPARENT,
-                            0.0,
-                        )),
+                        ordered: shared_slice(parts)?,
                         ..ResolvedGuideKey::default()
                     },
                     sources: Arc::default(),

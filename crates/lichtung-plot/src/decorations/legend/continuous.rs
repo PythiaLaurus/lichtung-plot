@@ -698,7 +698,7 @@ impl MeasuredColorBody {
                     Point2D::new(mid_x, gradient.y0 - 1.0 - cap_len),
                 ]
             };
-            emit(LegendCall::Fill(quad, fill))?;
+            emit(LegendCall::Fill(quad, fill, None))?;
         }
         if let Some(over) = self.over_cap {
             let fill = FillStyle::new(over, over, 0.0);
@@ -719,7 +719,7 @@ impl MeasuredColorBody {
                     Point2D::new(mid_x, gradient.y1 + 1.0 + cap_len),
                 ]
             };
-            emit(LegendCall::Fill(quad, fill))?;
+            emit(LegendCall::Fill(quad, fill, None))?;
         }
         for (index, label) in self.labels.iter().enumerate() {
             emit(text(GuideText::Label(GuideTextRole::Number, index), label))?;
@@ -736,6 +736,7 @@ impl MeasuredColorBody {
                     translate(Point2D::new(bounds.x0, bounds.y1)),
                 ],
                 fill.clone(),
+                None,
             ))?;
             emit(text(GuideText::Missing, label))?;
         }

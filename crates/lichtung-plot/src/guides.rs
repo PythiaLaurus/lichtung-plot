@@ -1,5 +1,8 @@
 //! Legend and guide configuration.
 
+pub(crate) mod symbol;
+pub use symbol::LegendSymbol;
+
 pub use crate::spec::{CanvasLegendPolicy, LegendComposition, LegendPolicy, LegendPosition};
 pub use crate::text::roles::GuideTextRole;
 
@@ -74,7 +77,20 @@ pub enum GuideHit {
         /// The bin's actual RGBA paint before compositing.
         color: Color,
     },
-    /// A literal fill in [`LegendGroup::entries`] or [`LegendGroup::swatches`].
+    /// One native part of an authored key. Body and outline share one owner.
+    Symbol {
+        /// Zero-based section in the guide panel.
+        section: usize,
+        /// Zero-based key ordinal in the section.
+        index: usize,
+        /// Zero-based paint order within the flattened key, including transparent parts.
+        part: usize,
+        /// Original point fill, line stroke or polygon fill RGBA.
+        color: Color,
+        /// Independent outline RGBA, including a structurally present transparent outline.
+        outline: Option<Color>,
+    },
+    /// A standalone outline-free fill in [`LegendGroup::entries`] or [`LegendGroup::swatches`].
     Swatch {
         /// Zero-based section in the guide panel.
         section: usize,
@@ -83,20 +99,6 @@ pub enum GuideHit {
         /// Original RGBA paint, before compositing.
         color: Color,
     },
-}
-
-/// A literal key in an authored legend, independent of scientific mappings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LegendSymbol {
-    pub(crate) fill: Color,
-}
-
-impl LegendSymbol {
-    /// A solid swatch with the supplied RGBA paint and no outline.
-    #[must_use]
-    pub const fn fill(color: Color) -> Self {
-        Self { fill: color }
-    }
 }
 
 /// One authored label and its explanatory key.
