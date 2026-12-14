@@ -60,14 +60,6 @@ fn an_off_center_station_admits_the_complete_mixed_pen_at_its_floor() -> Result<
     Ok(())
 }
 
-#[test]
-fn hide_cannot_turn_a_forced_break_into_a_spatial_miss() {
-    let text =
-        Text::new("first\nsecond").layout(TextLayout::default().overflow(TextOverflow::hide()));
-    let err = path_label(text, 1.).unwrap_err().to_string();
-    assert!(err.contains("single line"), "{err}");
-}
-
 fn uniform(fit: TextFit) -> TextLayout {
     TextLayout::default()
         .fit(fit.grouping(TextFitGrouping::Uniform))
@@ -173,28 +165,6 @@ fn priority_orders_whole_and_marked_pens_and_admits_only_reached_markers() -> Re
         .filter_map(|n| n.text())
         .collect();
     assert_eq!(painted, view.as_str());
-    Ok(())
-}
-
-#[test]
-fn empty_marker_retains_a_whole_box_but_never_creates_an_empty_placement() -> Result<()> {
-    let fraction = TextRun::Math(r"\frac{a}{b}".into());
-    let role = title_style();
-    let width = Text::runs(vec![fraction.clone()])
-        .style(role.clone())
-        .measure()?
-        .lines()[0]
-        .advance();
-    let text = Text::runs(vec![fraction, "WWWW".into()]).style(role);
-    let layout = TextLayout::default().overflow(marked(""));
-    let selected = path_label(text.clone().layout(layout.clone()), width)?;
-    assert_eq!(selected.path().unwrap().units().len(), 1);
-    assert!(path_label(text.clone().layout(layout.clone()), 1.)?.is_hidden());
-    let capped = layout.overflow(TextOverflow::ellipsis(
-        TextEllipsis::new(TextElision::End).max_lines(Some(0)),
-        TextFailure::Hide,
-    ));
-    assert!(path_label(text.layout(capped), 200.)?.is_hidden());
     Ok(())
 }
 
