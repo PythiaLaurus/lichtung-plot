@@ -211,24 +211,34 @@ fn upper_seed_count(span: f64, ch_quanta: i64) -> Result<usize, Error> {
         .map_err(|error| Error::Render(error.to_string().into()))?)
 }
 
-fn measured_seed(
+fn locator_seed(
+    positions_only: bool,
     projection: &Projection,
     side: AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<usize, Error> {
-    let probe = theme.measure_text(
-        "0",
-        &theme.typography.axes.tick_label,
-        PhysicalTextAlignment::Center,
-        "numeric tick pitch",
-        false,
-    )?;
+    // With no label face, use the same half-em estimate as a deferred
+    // independent ruler. A hidden label must never open a font for its zero.
+    let ch = if positions_only {
+        crate::layout::kernel::nearest_spatial_quanta(
+            theme.typography.axes.tick_label.get_font_size() / 2.,
+        )?
+    } else {
+        let probe = theme.measure_text(
+            "0",
+            &theme.typography.axes.tick_label,
+            PhysicalTextAlignment::Center,
+            "numeric tick pitch",
+            false,
+        )?;
+        probe.lines[0].logical_advance_quanta
+    };
     let (x0, x1, y0, y1) = projection.pixel_box();
     let (_, span) = match side {
         AxisSide::Bottom => super::projection::axis_quanta(x0, x1)?,
         AxisSide::Left => super::projection::axis_quanta(y0, y1)?,
     };
-    upper_seed_count(span as f64 / 1024.0, probe.lines[0].logical_advance_quanta)
+    upper_seed_count(span as f64 / 1024.0, ch)
 }
 
 pub(super) fn span_quanta(span: f64) -> Result<i64, Error> {
@@ -255,6 +265,7 @@ pub(crate) enum TickCoordinates {
 // ordinary plots and rulers still need physical values for e.g. minor ticks.
 #[derive(Clone, Copy)]
 struct LocatorView<'a> {
+    positions_only: bool,
     mapping: AxisMapping<'a>,
     range: (f64, f64),
     raw: Option<(f64, f64)>,
@@ -267,27 +278,51 @@ impl<'a> LocatorView<'a> {
         range: (f64, f64),
         coordinates: TickCoordinates,
         automatic: bool,
+        positions_only: bool,
     ) -> Self {
         match coordinates {
             TickCoordinates::Exponents { raw } => Self {
                 mapping,
+                positions_only,
                 range,
                 raw,
                 log: true,
             },
             TickCoordinates::Data if mapping.scale.is_log10() && !automatic => Self {
                 mapping,
+                positions_only,
                 range: mapping.scaled_range,
                 raw: Some(range),
                 log: true,
             },
             TickCoordinates::Data => Self {
                 mapping,
+                positions_only,
                 range,
                 raw: None,
                 log: false,
             },
         }
+    }
+
+    fn unlabelled(
+        self,
+        positions: &[f64],
+        operands: &[Operand],
+        source: TickSource,
+    ) -> crate::Result<NumericTickPlan> {
+        let mut ticks = crate::data::source::collect_source(
+            positions
+                .iter()
+                .map(|&position| Ok(DisplayTick::new(position, ""))),
+        )?;
+        self.physical_ticks(&mut ticks, operands)?;
+        Ok(NumericTickPlan {
+            ticks,
+            source,
+            numeric: None,
+            temporal_context: None,
+        })
     }
 
     fn projected_log(self) -> bool {
@@ -413,7 +448,7 @@ impl<'a> Sources<'a> {
         } else if generation.is_interval() || generation.target_count().is_some() {
             1
         } else {
-            measured_seed(projection, side, theme)?
+            locator_seed(view.positions_only, projection, side, theme)?
         };
 
         let corners = if generation.is_automatic() {
@@ -847,6 +882,12 @@ impl NumericTickPlan {
             range,
             coordinates,
             generation.is_automatic(),
+            format.is_some_and(|request| {
+                matches!(
+                    request.phase,
+                    crate::numeric::source::AxisNumericPhase::Positions { .. }
+                )
+            }),
         );
         if generation.position_function().is_some() {
             return function::plan(view, projection, side, theme, format, scope);
@@ -889,6 +930,9 @@ impl NumericTickPlan {
                         Ok(crate::numeric::operand::Operand::number(*value, view.log))
                     }))?
                 };
+                if view.positions_only {
+                    return Ok(view.unlabelled(&positions, &operands, source)?);
+                }
                 let plan = if let Some(format) = format {
                     Self::formatted(&positions, &operands, format, theme, source, None)?
                 } else {

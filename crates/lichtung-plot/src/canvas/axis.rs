@@ -90,6 +90,9 @@ impl AxisSource {
             false,
             Some(stage),
         )?;
+        if !self.major_labels(theme) {
+            return Ok(());
+        }
         // Generated text is admitted by reached numeric probes and actual sets.
         let role = theme.tick_text_appearance(self.orientation());
         let labels = if categories.is_empty() {
@@ -123,10 +126,14 @@ impl AxisSource {
         if let Some(title) = &self.title {
             hard = Axis::title_minimum(theme, title, vertical)?.max(hard);
         }
+        let major_labels = self.major_labels(theme);
         let categorical = !categories.is_empty();
-        let category_labels =
-            DisplayTick::category_labels(categories, &self.spec.category_labels, role)?;
-        if categorical {
+        let category_labels = if major_labels && categorical {
+            DisplayTick::category_labels(categories, &self.spec.category_labels, role)?
+        } else {
+            Vec::new()
+        };
+        if categorical && major_labels {
             let span = Axis::category_minimum(
                 theme,
                 categories.len(),
@@ -135,7 +142,7 @@ impl AxisSource {
                 self.orientation(),
             )?;
             hard = hard.max(span).max(intrinsic.range.1 / 1024.);
-        } else if self.spec.has_exact() {
+        } else if major_labels && self.spec.has_exact() {
             hard = hard.max(Axis::exact_minimum(
                 theme,
                 self.spec.exact_labels(),
@@ -164,20 +171,24 @@ impl AxisSource {
                 plot_id: None,
             },
         )?;
-        let labels = if categorical {
+        let labels = if categorical || !major_labels {
             category_labels
         } else {
             DisplayTick::visible_labels(self.spec.exact_labels().chain(&probe.labels), role)?
         };
         if natural_span {
             let ch = self.character_width(theme, &labels)?;
-            intrinsic.preferred_span = hard.max(if ch == 0. && probe.deferred {
-                // With only view-dependent labels there is no selected
-                // font yet. Use the CSS half-em estimate until assignment.
-                66. * role.theme.get_font_size() / 2.
-            } else {
-                66. * ch
-            });
+            intrinsic.preferred_span = hard.max(
+                if ch == 0.
+                    && (probe.deferred || !major_labels && (self.parts.ticks || self.parts.spine))
+                {
+                    // With only view-dependent labels there is no selected
+                    // font yet. Use the CSS half-em estimate until assignment.
+                    66. * role.theme.get_font_size() / 2.
+                } else {
+                    66. * ch
+                },
+            );
         }
         if vertical && natural_width {
             let extent = if probe.deferred {
@@ -187,7 +198,7 @@ impl AxisSource {
             };
             intrinsic.preferred_width =
                 self.vertical_preference(theme, probe.ticks, extent, probe.explanation.as_ref())?;
-        } else if categorical {
+        } else if categorical && self.parts.spine {
             // Natural width is chosen before gutter feedback. Include both
             // stroke caps so the inset spine still fits all category bands.
             let cap = theme
@@ -233,10 +244,7 @@ impl AxisSource {
         raw: (f64, f64),
         binding: NumericBinding<'_>,
     ) -> Result<AxisProbe> {
-        if self.spec.has_exact()
-            || self.category_keys().is_some()
-            || theme.tick_text_appearance(self.orientation()).hidden()
-        {
+        if self.spec.has_exact() || self.category_keys().is_some() || !self.major_labels(theme) {
             return Ok(AxisProbe {
                 ticks: true,
                 ..AxisProbe::default()
@@ -344,6 +352,34 @@ impl AxisSource {
         use crate::layout::interior::sizing::axis_text_preference;
         use crate::theme::AxisLengths;
         let standard = self.layout_inputs(theme)?;
+        if self.minor_only {
+            // No major stroke or label contributes to this band. The minor
+            // formatter only receives the actual, projected membership.
+            let mut width = MINIMUM_PANEL_SPAN;
+            if let Some(ticks) = standard.axes.get_ticks() {
+                let cap = crate::layout::kernel::required_length(
+                    f64::from(ticks.get_stroke().get_width()) / 2.,
+                )?;
+                width += ticks.minor_length() + 2. * cap;
+            }
+            if self.parts.labels && !theme.tick_text_appearance(self.orientation()).hidden() {
+                width += self.deferred_gutter(theme)?;
+                if self.spec.minor_ticks.get_format().is_some() {
+                    // Allow one rotated explanation line until actual text is known.
+                    let label = &standard.tick_label;
+                    let spacing = standard
+                        .axes
+                        .get_spacing()
+                        .lengths(label.get_font_size(), label.get_font_size())?;
+                    width += AxisLengths::hard(
+                        &spacing
+                            .y_title_tick_label_gap
+                            .add_length(&spacing.y_title_edge_padding),
+                    )? + label.line_pitch_pixels();
+                }
+            }
+            return Ok(width);
+        }
         let chrome = standard.axes.coordinate_chrome();
         let frame = chrome
             .frame
@@ -379,7 +415,11 @@ impl AxisSource {
         }
         Ok(AxisLengths::hard(&band)?
             + crate::layout::kernel::required_length(frame)?
-            + if self.spec.has_exact() || self.category_keys().is_some() || !ticks {
+            + if self.spec.has_exact()
+                || self.category_keys().is_some()
+                || !ticks
+                || !self.major_labels(theme)
+            {
                 MINIMUM_PANEL_SPAN
             } else {
                 // Preserve the declared Grid track preference inside the

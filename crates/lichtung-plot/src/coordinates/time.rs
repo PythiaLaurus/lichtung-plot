@@ -1931,6 +1931,12 @@ impl PreparedTemporalAxis {
         &self,
         policy: Option<&TimeTicks>,
     ) -> Result<Option<GeneratedTemporalTicks>> {
+        self.fixed_positions(policy)?
+            .map(|positions| self.format_positions(&positions, policy))
+            .transpose()
+    }
+
+    fn fixed_positions(&self, policy: Option<&TimeTicks>) -> Result<Option<Vec<i128>>> {
         let positions = match policy.map(|p| &p.kind) {
             Some(TimeTickKind::Calendar { unit, step }) => calendar_positions(
                 self.kind,
@@ -1945,7 +1951,7 @@ impl PreparedTemporalAxis {
             }
             _ => return Ok(None),
         };
-        self.format_positions(&positions, policy).map(Some)
+        Ok(Some(positions))
     }
 
     fn format_positions(
@@ -1984,7 +1990,7 @@ impl PreparedTemporalAxis {
         span_pixels: f64,
         assigned_extent: (f64, f64),
         policy: Option<&TimeTicks>,
-        mut fits: impl FnMut(&GeneratedTemporalTicks) -> Result<bool>,
+        mut fits: Option<impl FnMut(&GeneratedTemporalTicks) -> Result<bool>>,
     ) -> Result<GeneratedTemporalTicks> {
         let axis_name = match &axis_ref {
             AxisRef::X => "x-axis",
@@ -1995,7 +2001,16 @@ impl PreparedTemporalAxis {
         let (lo, hi) = self.effective_bounds(assigned_extent);
         let zone = self.effective_zone(policy);
         let view = self.with_bounds(lo, hi);
+        let labels = fits.is_some();
         let format_set = |positions: &[i128]| {
+            if !labels {
+                return Ok(GeneratedTemporalTicks {
+                    ticks: crate::data::source::collect_source(positions.iter().map(|&raw| {
+                        Ok(crate::layout::DisplayTick::new(view.to_display(raw)?, ""))
+                    }))?,
+                    context_note: None,
+                });
+            }
             view.format_positions(positions, policy)
                 .map_err(|err| err.with_prefix(axis_name))
         };
@@ -2045,12 +2060,10 @@ impl PreparedTemporalAxis {
                 }
                 vals
             }
-            Some(TimeTickKind::Calendar { .. } | TimeTickKind::Elapsed(_)) => {
-                return Ok(view
-                    .fixed_ticks(policy)
-                    .map_err(|err| err.with_prefix(axis_name))?
-                    .expect("fixed locator"));
-            }
+            Some(TimeTickKind::Calendar { .. } | TimeTickKind::Elapsed(_)) => view
+                .fixed_positions(policy)
+                .map_err(|err| err.with_prefix(axis_name))?
+                .expect("fixed locator"),
             Some(TimeTickKind::Automatic) | None => {
                 // The span supplies the initial density only. A real calendar lattice
                 // can put the first tick close to the edge or have unequal gaps.
@@ -2068,10 +2081,13 @@ impl PreparedTemporalAxis {
                         continue;
                     }
                     let set = format_set(&candidate)?;
-                    if fits(&set)? {
-                        return Ok(set);
+                    if let Some(fits) = &mut fits {
+                        if !fits(&set)? {
+                            previous = candidate;
+                            continue;
+                        }
                     }
-                    previous = candidate;
+                    return Ok(set);
                 }
                 // The widest possible pair still goes through normal final fit.
                 vec![lo, hi]

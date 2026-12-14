@@ -2578,11 +2578,15 @@ fn emit_secondary_axis(
             eff_span,
             sec_range,
             opts.time_generation.as_ref(),
-            |candidate| match place_time(candidate, eff_span, None) {
-                Ok(_) => Ok(true),
-                Err(fit::PlanError::Fit(_)) => Ok(false),
-                Err(fit::PlanError::Fatal(error)) => Err(error),
-            },
+            Some(
+                |candidate: &crate::coordinates::time::GeneratedTemporalTicks| match place_time(
+                    candidate, eff_span, None,
+                ) {
+                    Ok(_) => Ok(true),
+                    Err(fit::PlanError::Fit(_)) => Ok(false),
+                    Err(fit::PlanError::Fatal(error)) => Err(error),
+                },
+            ),
         )?;
         let mut slots = Vec::new();
         crate::data::source::reserve_source(&mut slots, generated.ticks.len())?;

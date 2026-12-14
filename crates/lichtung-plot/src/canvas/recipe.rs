@@ -28,7 +28,9 @@ use super::{
 };
 
 pub(super) fn unsupported_axis(path: &str) -> crate::Error {
-    crate::Error::Data(format!("{path}: independent Axis recipes are not supported").into())
+    crate::Error::Data(
+        format!("{path}: independent Axis and Ticks recipes are not supported").into(),
+    )
 }
 
 choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_column_per_row"});

@@ -64,14 +64,6 @@ pub(super) fn plan(
         cap: 1,
         precision: None,
     };
-    if count == 0 {
-        return Ok(NumericTickPlan {
-            ticks: Vec::new(),
-            source,
-            numeric: None,
-            temporal_context: None,
-        });
-    }
     let mut positions = Vec::new();
     let mut operands = Vec::new();
     let mut indices = Vec::new();
@@ -84,6 +76,9 @@ pub(super) fn plan(
             operands.push(Operand::number(value, power));
             indices.push(index);
         }
+    }
+    if count == 0 || view.positions_only {
+        return Ok(view.unlabelled(&positions, &operands, source)?);
     }
     let selected = if request.format.is_some() {
         NumericTickPlan::formatted(

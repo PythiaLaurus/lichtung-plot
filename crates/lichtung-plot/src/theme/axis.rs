@@ -153,6 +153,10 @@ impl TickTheme {
     pub fn get_length(&self) -> u32 {
         self.length
     }
+
+    pub(crate) fn minor_length(&self) -> f64 {
+        (f64::from(self.length) * 0.6).max(2.)
+    }
     /// Replace only the complete tick stroke.
     pub fn stroke(self, stroke: StrokeTheme) -> Result<Self> {
         Self::new(stroke, self.length)

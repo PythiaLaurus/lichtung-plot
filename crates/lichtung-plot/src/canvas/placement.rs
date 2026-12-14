@@ -29,7 +29,7 @@ pub(super) enum Payload {
     Vacant,
 }
 
-/// Content for a Canvas panel. Native Plots, axes, text, legends, local images and
+/// Content for a Canvas panel. Native Plots, axes, tick bands, text, legends, local images and
 /// frozen outputs can be passed directly.
 #[derive(Clone)]
 pub struct PanelContent(pub(super) Payload);
@@ -44,6 +44,20 @@ impl TryFrom<crate::coordinates::Axis> for PanelContent {
 impl TryFrom<&crate::coordinates::Axis> for PanelContent {
     type Error = Error;
     fn try_from(value: &crate::coordinates::Axis) -> crate::Result<Self> {
+        value.clone().try_into()
+    }
+}
+
+impl TryFrom<crate::coordinates::Ticks> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::coordinates::Ticks) -> crate::Result<Self> {
+        Ok(Self(Payload::Axis(Box::new(value.admit()?))))
+    }
+}
+
+impl TryFrom<&crate::coordinates::Ticks> for PanelContent {
+    type Error = Error;
+    fn try_from(value: &crate::coordinates::Ticks) -> crate::Result<Self> {
         value.clone().try_into()
     }
 }
