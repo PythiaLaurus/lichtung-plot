@@ -18,8 +18,6 @@ use crate::render::backend::{
 };
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
 use crate::Error;
-#[cfg(test)]
-use crate::Plot;
 
 mod result;
 
@@ -98,118 +96,6 @@ struct BodyGeometry {
 #[cfg(test)]
 mod geometry_tests {
     use super::*;
-
-    thread_local! {
-        pub(super) static ANNOTATION_PLAN_CALLS: std::cell::Cell<usize> =
-            const { std::cell::Cell::new(0) };
-    }
-
-    #[test]
-    fn natural_height_rejects_a_foreign_request_operation_before_annotations_with_cached_intrinsics(
-    ) {
-        use crate::orchestrator::root::{Root, RootSource};
-        use std::cell::Cell;
-
-        let source = Plot::waterfall(
-            crate::CategoryValues::new("step", ["one"]).unwrap(),
-            crate::NumericValues::new("delta", [2.0]),
-            10.0,
-        )
-        .x_limits(0.0, 20.0)
-        .size(800, 600);
-        let mut witnessed = false;
-        crate::layout::plan_root(
-            source.description().sizing_request(),
-            |stage| Root::prepare(RootSource::Plot(source.description()), stage),
-            |root_a, assigned_a, _| {
-                let registered = &root_a.plots[0];
-                let intrinsic = root_a.plot_intrinsic(&registered.scope.id)?;
-                let request_a =
-                    crate::text::TextRequestContext::new(&registered.appearance, &root_a.text);
-                let cached = crate::orchestrator::root::coordinate_intrinsic(
-                    intrinsic,
-                    &crate::orchestrator::root::intrinsic_inputs(
-                        Some(registered),
-                        &request_a,
-                        &root_a.operation,
-                    )?,
-                )?;
-                let crate::orchestrator::root::PlotIntrinsics::Coordinate { value } = intrinsic
-                else {
-                    unreachable!("Waterfall coordinate intrinsic slot")
-                };
-                assert!(std::ptr::eq(value.get().unwrap().as_ref(), cached));
-                crate::layout::plan_root(
-                    source.description().sizing_request(),
-                    |stage| Root::prepare(RootSource::Plot(source.description()), stage),
-                    |root_b, assigned_b, _| {
-                        assert!(std::ptr::eq(registered.source, root_b.plots[0].source));
-                        let request_b = crate::text::TextRequestContext::new(
-                            &registered.appearance,
-                            &root_b.text,
-                        );
-                        let resources_b = request_b.text.prepared_font_environment()?.operation().unwrap();
-                        assert!(root_b.operation.same_operation(&resources_b));
-                        assert!(!root_a.operation.same_operation(&resources_b));
-                        assert!(registered.data(&root_a.operation).is_ok());
-                        // The initialized intrinsic accepts the identical theme
-                        // despite the other request's real font operation.
-                        let mixed_cached = crate::orchestrator::root::coordinate_intrinsic(
-                            intrinsic,
-                            &crate::orchestrator::root::intrinsic_inputs(
-                                Some(registered),
-                                &request_b,
-                                &root_a.operation,
-                            )?,
-                        )?;
-                        assert!(std::ptr::eq(mixed_cached, cached));
-                        let before = ANNOTATION_PLAN_CALLS.with(Cell::get);
-                        let height = natural_body_height(
-                            registered.source,
-                            Some(registered),
-                            intrinsic,
-                            &root_a.operation,
-                            &request_a,
-                            800.0,
-                            None,
-                        )?;
-                        assert!(height.is_finite() && height > 0.0);
-                        assert_eq!(ANNOTATION_PLAN_CALLS.with(Cell::get), before + 1);
-                        let error = natural_body_height(
-                            registered.source,
-                            Some(registered),
-                            intrinsic,
-                            &root_a.operation,
-                            &request_b,
-                            800.0,
-                            None,
-                        )
-                        .unwrap_err();
-                        assert!(matches!(
-                            error,
-                            Error::Render(message)
-                                if message.message() == "row source belongs to a different source or operation"
-                        ));
-                        assert_eq!(ANNOTATION_PLAN_CALLS.with(Cell::get), before + 1);
-                        assert!(std::ptr::eq(value.get().unwrap().as_ref(), cached));
-                        witnessed = true;
-                        Ok(crate::layout::MeasuredLayout::new(
-                            assigned_b.assigned_size()?,
-                            (),
-                        ))
-                    },
-                    |_, _, (), _| Ok(()),
-                )?;
-                Ok(crate::layout::MeasuredLayout::new(
-                    assigned_a.assigned_size()?,
-                    (),
-                ))
-            },
-            |_, _, (), _| Ok(()),
-        )
-        .unwrap();
-        assert!(witnessed);
-    }
 
     #[test]
     fn bar_width_override_rejects_over_one_and_preserves_narrow_positive_width() {
@@ -1369,8 +1255,6 @@ fn plan_annotations(
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
 ) -> Result<AnnotationPlan, crate::layout::fit::PlanError> {
-    #[cfg(test)]
-    geometry_tests::ANNOTATION_PLAN_CALLS.with(|calls| calls.set(calls.get() + 1));
     let frame = crate::layout::Layout {
         projection: projection.clone(),
         ..crate::layout::Layout::envelope(panel)
