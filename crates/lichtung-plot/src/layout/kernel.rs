@@ -712,8 +712,12 @@ impl<Plan> FrozenRoot<Plan> {
     }
 }
 
+mod cuts;
 mod feedback;
 mod tracks;
+pub(crate) use cuts::{
+    allocate_cut_axis, cut_span_positive_slope, validate_cuts, CutAxisKind, CutRequirement,
+};
 pub(crate) use feedback::TrialOutcome;
 pub(crate) use feedback::{ChildFeedback, ChildFeedbackInputs};
 pub(crate) use feedback::{

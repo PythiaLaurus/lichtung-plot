@@ -20,7 +20,8 @@ defined by [rendering](02_RENDERING_CONTRACT.md), local appearance metrics by
 [guides](08_GUIDE_SYSTEM.md).
 
 Private owners are `crates/lichtung-plot/src/layout/kernel.rs`,
-`crates/lichtung-plot/src/layout/kernel/tracks.rs`, `crates/lichtung-plot/src/layout/kernel/feedback.rs`,
+`crates/lichtung-plot/src/layout/kernel/tracks.rs`,
+`crates/lichtung-plot/src/layout/kernel/cuts.rs`, `crates/lichtung-plot/src/layout/kernel/feedback.rs`,
 `crates/lichtung-plot/src/layout/interior.rs`, `crates/lichtung-plot/src/decorations/plan.rs`,
 `crates/lichtung-plot/src/canvas.rs` and `crates/lichtung-plot/src/orchestrator/facets.rs`.
 
@@ -2536,6 +2537,46 @@ required 66ch zero glyph; replaced unused Theme fonts remain unnecessary.
 Extra space expands chrome, not text. No topology repacking.
 Specialized records retain semantic category/source/declaration order; guide
 sections are stable descendants of their original guide slot.
+
+#### Explicit axis cuts (Canvas::split)
+
+`Canvas::split(x_cuts, y_cuts)?` returns an ordinary zero-based panel grid with
+`y_cuts.len() + 1` rows and `x_cuts.len() + 1` columns. An axis with no cuts
+retains one track and uses the ordinary grid track allocator. `get_x_cuts()` and
+`get_y_cuts()` borrow the declared cuts in declaration order without sorting.
+Ordinary spans, covered-cell rejection, `set_panel`/`set_panel_span` overwrite,
+reservations, floating slot borrows, headers, row titles, range/scale groups,
+and Theme `GridGap` (`CompositionTheme::canvas_grid_gap`) apply unchanged.
+
+Each cut is measured from the parent content box's leading left/top edge using
+CSS pixels (`f64` or `PositionComponent::px`), an explicit content-box fraction
+(`PositionComponent::fraction(f)?`), or both (`PositionComponent::new(f, px)?`).
+`PositionComponent::get_fraction()` and `get_offset()` read the declaration.
+`ObjectPosition` keeps its spare-space semantics unchanged.
+
+For content span `S` starting at layout-quantum origin `origin`, each cut
+quantizes with origin parity to `round_even(origin + fraction * S + offset)`
+and marks the center of the axis `GridGap`. Odd-quantum gaps deduct
+`floor(gap / 2)` quanta before the cut and `gap - floor(gap / 2)` after it.
+Adjacent tracks deduct the gap once; spanning owners include intervening gaps
+continuously. Track gutters (axis bands, owned ink, row titles) are deducted
+inside their cut track interval rather than shifting cut centers or crossing
+gaps. Out-of-bounds, coincident, inverted, gap-collapsed, and unsatisfied hard
+requirements fail with the offending cut, track, or owner position.
+
+Under automatic width or height sizing, cut axes solve closed-form exact linear
+bounds on `S` from track minima, gutters, and child hard/preferred requirements,
+clamp natural root rounding against any hard upper linear bound, and recheck all
+quantized hard constraints at the real origin without root-width search, extra
+feedback rounds, or growing fixed cuts. Under exact or capped widths, cut
+columns wrap width-dependent prose before row sizing, and existing root feedback
+coordinates gutters, alignment, ink, and content height. Fixed-height or
+upper-bounded cut rows disable flexible Plot `ContentHeight` expansion so
+embedded Plots fit within their declared cut band.
+
+Recipe capture rejects `Full` and `Layout` scopes for a split `Canvas` (and for
+`Placement` or `CompositionPlan` carrying one) rather than dropping cuts;
+`Style` scope capture and `apply_style` preserve declared cuts.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 

@@ -28,3 +28,77 @@ fn text_only_canvas_reserves_its_local_clip_inside_the_panel_layer() -> lichtung
     }
     Ok(())
 }
+
+fn assert_px(actual: f64, expected: f64) {
+    assert_eq!(
+        actual.to_bits(),
+        expected.to_bits(),
+        "expected {expected} px, got {actual} px"
+    );
+}
+
+#[test]
+fn canvas_split_midpoint_origin_quantization_and_span() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        layout::{PositionComponent, RectRef},
+        Text,
+    };
+
+    // Content width 412 (444 - 32 padding), central 0.5 cut, default 12px gap ->
+    // [16, 200], [228, 200], and a 2-column span covering the full 412px including the gap.
+    let report = Canvas::split(
+        [PositionComponent::fraction(0.5)?],
+        [PositionComponent::fraction(0.5)?],
+    )?
+    .size(444, 240)
+    .panel(0, 0, Text::new("Left"))?
+    .panel(0, 1, Text::new("Right"))?
+    .panel_span(1, 0, 1, 2, Text::new("Across"))?
+    .layout_report()?;
+    let left = report.rect(&RectRef::panel((0, 0)))?;
+    let right = report.rect(&RectRef::panel((0, 1)))?;
+    let span = report.rect(&RectRef::panel((1, 0)))?;
+    assert_px(left.left(), 16.0);
+    assert_px(left.width(), 200.0);
+    assert_px(right.left(), 228.0);
+    assert_px(right.width(), 200.0);
+    assert_px(span.left(), 16.0);
+    assert_px(span.width(), 412.0);
+    Ok(())
+}
+
+#[test]
+fn canvas_split_natural_bounds_keep_inactive_upper_bound_exact() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        layout::{GridGap, Insets, PositionComponent, RectRef, ReservedSlot},
+        Theme,
+    };
+
+    let base = Theme::publication();
+    let comp = base
+        .composition()
+        .clone()
+        .root_padding(Insets::zero())?
+        .canvas_grid_gap(GridGap::zero())?;
+    let theme = base.customize().composition(comp).build()?;
+    let canvas = Canvas::split(
+        [
+            PositionComponent::fraction(0.5)?,
+            PositionComponent::new(0.5 - f64::EPSILON, 200.0)?,
+        ],
+        [],
+    )?
+    .theme(theme)
+    .reserve(0, 0, ReservedSlot::at_least(110.0, 60.0)?)?
+    .reserve(0, 1, ReservedSlot::at_least(120.0, 20.0)?)?
+    .reserve(0, 2, ReservedSlot::at_least(115.0, 60.0)?)?;
+
+    let natural = canvas.layout_report()?;
+    assert_px(natural.viewport().width(), 630.0);
+    assert_px(natural.rect(&RectRef::slot(0, 1))?.width(), 200.0);
+
+    let fixed = canvas.size(640, 240).layout_report()?;
+    assert_px(fixed.viewport().width(), 640.0);
+    assert_px(fixed.rect(&RectRef::slot(0, 1))?.width(), 200.0);
+    Ok(())
+}

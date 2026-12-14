@@ -614,6 +614,11 @@ impl Canvas {
         if scope == CanvasRecipeScope::Style {
             return self.capture_style(true);
         }
+        if !self.x_cuts.is_empty() || !self.y_cuts.is_empty() {
+            return Err(invalid(format!(
+                "{path}: Canvas::split cut declarations are not supported in recipes"
+            )));
+        }
         let layout = scope == CanvasRecipeScope::Layout;
         if !layout {
             self.validate_recipe_text()?;

@@ -568,12 +568,32 @@ pub(super) fn grid_gutters(
     Ok(gutters)
 }
 
+fn clamp_root_dimension(
+    preferred_outer: f64,
+    upper_outer: Option<f64>,
+) -> Result<(f64, bool), Error> {
+    let Some(upper_outer) = upper_outer else {
+        return Ok((preferred_outer, false));
+    };
+    let ceiled = f64::from(root_dimension(preferred_outer)?);
+    if ceiled <= upper_outer {
+        return Ok((preferred_outer, false));
+    }
+    let floored = upper_outer.floor();
+    Ok(if floored >= 1.0 {
+        (floored, true)
+    } else {
+        (preferred_outer, true)
+    })
+}
+
 pub(super) fn content_frame(
     source: &Canvas,
     theme: &crate::text::TextRequestContext<'_, '_>,
     width: f64,
     height: f64,
-) -> Result<crate::layout::RootFramePlan, Error> {
+    upper_height: Option<f64>,
+) -> Result<(crate::layout::RootFramePlan, bool), Error> {
     let sources = source.prose();
     let alignments = RootAlignments::resolve(theme, source.prose_alignments(), [None; 2]);
     let prose = RootTitleBlockPlan::content_reserves(
@@ -584,8 +604,13 @@ pub(super) fn content_frame(
         &FitScope::root(),
     )
     .map_err(fit::PlanError::into_error)?;
-    let height = root_dimension(theme.root_outer_height(&prose.height_with_body(height)?)?)?;
-    crate::layout::RootFramePlan::measure(
+    let outer_pref = theme.root_outer_height(&prose.height_with_body(height)?)?;
+    let outer_upper = upper_height
+        .map(|limit| theme.root_outer_height(&prose.height_with_body(limit)?))
+        .transpose()?;
+    let (clamped_outer, upper_clamped) = clamp_root_dimension(outer_pref, outer_upper)?;
+    let height = root_dimension(clamped_outer)?;
+    let frame = crate::layout::RootFramePlan::measure(
         (width, f64::from(height)),
         theme,
         sources,
@@ -595,7 +620,8 @@ pub(super) fn content_frame(
             crate::layout::canvas::MINIMUM_PANEL_SPAN,
         ),
     )
-    .map_err(fit::PlanError::into_error)
+    .map_err(fit::PlanError::into_error)?;
+    Ok((frame, upper_clamped))
 }
 
 #[expect(
@@ -673,36 +699,14 @@ pub(super) fn measure(
     } else {
         ((0.0, 0.0), 0.0)
     };
-    let allocate = |width: Option<f64>, gutters: &[(usize, usize, EdgeSpaceRequirements)]| {
-        fit::measured(super::tracks::allocate(
-            PixelRect::new(0.0, width.unwrap_or(0.0), 0.0, 0.0),
-            &source.placements,
-            prepared,
-            Some(round),
-            &source.column_headers,
-            &source.row_headers,
-            &source.row_titles,
-            gutters,
-            theme,
-            &FitScope::root(),
-            Some(&super::tracks::ContentSizing {
-                source,
-                root: prepared,
-                output_dimensions: None,
-                initial_sizing: true,
-                round,
-                measurements: Some(measurements),
-                shared_allocation: None,
-                natural_width: width.is_none(),
-                natural_height: true,
-            }),
-        ))
-        .map_err(fit::PlanError::into_error)
-    };
+    let padding = theme.root_padding_lengths()?;
+    let x_origin = padding.left.after_pixels(0.0)?;
     // Initial selection excludes feedback. Empty/trailing tracks and spanning text
     // use precisely the rendering allocator's declared topology.
-    let mut preferred_width = if requested_width.is_none() {
-        let width = fit::measured(super::tracks::natural_width(
+    let (mut preferred_width, upper_outer_width) = if requested_width.is_none() {
+        let (width, upper_width) = fit::measured(super::tracks::natural_width(
+            x_origin,
+            (&source.x_cuts, &source.y_cuts),
             &source.placements,
             &source.column_headers,
             &source.row_headers,
@@ -722,9 +726,13 @@ pub(super) fn measure(
             },
         ))
         .map_err(fit::PlanError::into_error)?;
-        theme.root_outer_width(width + guide.0 + guide_gap)?
+        let outer = theme.root_outer_width(width + guide.0 + guide_gap)?;
+        let upper = upper_width
+            .map(|limit| theme.root_outer_width(limit + guide.0 + guide_gap))
+            .transpose()?;
+        (outer, upper)
     } else {
-        0.0
+        (0.0, None)
     };
     let sources = source.prose();
     if requested_width.is_none() {
@@ -737,12 +745,12 @@ pub(super) fn measure(
                     .max(theme.root_outer_width(text_width(theme, text, appearance)?)?);
             }
         }
+        preferred_width = clamp_root_dimension(preferred_width, upper_outer_width)?.0;
     }
     let width = requested.select_width(preferred_width)?;
     if let Some(height) = requested.exact_height() {
         return Ok(RootSize::new(width, height));
     }
-    let grid = allocate(Some(theme.root_inner_width(width)?), &gutters)?;
     let prose = RootTitleBlockPlan::content_reserves(
         theme,
         sources,
@@ -751,8 +759,42 @@ pub(super) fn measure(
         &FitScope::root(),
     )
     .map_err(fit::PlanError::into_error)?;
-    let height = root_dimension(
-        theme.root_outer_height(&prose.height_with_body(grid.size.1.max(guide.1))?)?,
+    let x1 = padding.right.before_pixels(width)?;
+    let top_origin = crate::layout::kernel::nearest_spatial_quanta(
+        prose.top.add_length(&padding.top).after_pixels(0.0)?,
     )?;
+    let grid = fit::measured(super::tracks::allocate(
+        PixelRect::new(x_origin, x1, 0.0, 0.0),
+        top_origin,
+        (&source.x_cuts, &source.y_cuts),
+        &source.placements,
+        prepared,
+        Some(round),
+        &source.column_headers,
+        &source.row_headers,
+        &source.row_titles,
+        &gutters,
+        theme,
+        &FitScope::root(),
+        Some(&super::tracks::ContentSizing {
+            source,
+            root: prepared,
+            output_dimensions: None,
+            initial_sizing: true,
+            round,
+            measurements: Some(measurements),
+            shared_allocation: None,
+            natural_width: false,
+            natural_height: true,
+        }),
+    ))
+    .map_err(fit::PlanError::into_error)?;
+    let outer_height =
+        theme.root_outer_height(&prose.height_with_body(grid.size.1.max(guide.1))?)?;
+    let upper_outer_height = grid
+        .y_upper_max
+        .map(|limit| theme.root_outer_height(&prose.height_with_body(limit)?))
+        .transpose()?;
+    let height = root_dimension(clamp_root_dimension(outer_height, upper_outer_height)?.0)?;
     Ok(RootSize::new(width, height))
 }
