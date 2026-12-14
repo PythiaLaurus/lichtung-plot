@@ -106,6 +106,9 @@ Query section zero at the panel path with `TextTarget::guide_title(0)` and
 `TextTarget::guide_entry(0, i)`. In a Rust `PickFrame`, visible fill ink
 returns the canonical Canvas anchor from `Hit::panel()` and
 `guides::GuideHit::Swatch { section: 0, index: i, color }` from `Hit::guide()`.
+In Python, `hit.panel` gives the same anchor and the read-only `hit.guide`
+returns a `lichtung_plot.guides.GuideHit` with `kind == "swatch"`, `section`,
+`index` and `color` (`Color`). For element hits, `hit.guide` is `None`.
 The color is the original RGBA, before compositing. A transparent entry
 retains its ordinal but contributes no visible ink. Ordinary clipping and
 occlusion apply to the painted polygon, not to the label or allocation.

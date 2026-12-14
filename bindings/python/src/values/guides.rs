@@ -1,9 +1,46 @@
-//! Authored guide declarations. Canvas owns placement and preparation.
+//! Authored guide declarations and their native picking results.
 
-use lichtung_plot::guides::{LegendEntry, LegendGroup, LegendSymbol};
+use lichtung_plot::guides::{GuideHit, LegendEntry, LegendGroup, LegendSymbol};
 use pyo3::prelude::*;
 
 use super::{text_value, PyColor};
+
+/// Visible guide ink with its declaration ordinal and original RGBA color.
+#[pyclass(
+    name = "GuideHit",
+    module = "lichtung_plot.guides",
+    frozen,
+    eq,
+    get_all,
+    skip_from_py_object
+)]
+#[derive(PartialEq, Eq)]
+pub(super) struct PyGuideHit {
+    kind: &'static str,
+    section: usize,
+    index: usize,
+    color: PyColor,
+}
+
+impl PyGuideHit {
+    pub(super) fn from_native(hit: &GuideHit) -> PyResult<Self> {
+        match *hit {
+            GuideHit::Swatch {
+                section,
+                index,
+                color,
+            } => Ok(Self {
+                kind: "swatch",
+                section,
+                index,
+                color: PyColor { native: color },
+            }),
+            _ => Err(pyo3::exceptions::PyNotImplementedError::new_err(
+                "unsupported native guide hit",
+            )),
+        }
+    }
+}
 
 /// A literal key for an authored legend entry.
 #[pyclass(
@@ -85,6 +122,7 @@ impl PyLegendGroup {
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyGuideHit>()?;
     module.add_class::<PyLegendSymbol>()?;
     module.add_class::<PyLegendEntry>()?;
     module.add_class::<PyLegendGroup>()

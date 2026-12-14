@@ -39,6 +39,7 @@ use super::{
         PyArrowStyle, PyDataClip, PyElement, PyLinePattern, PyPaint, PyPathEffect, PyPointShape,
         PyStroke, PyTransform2D,
     },
+    guides::PyGuideHit,
     layout_report::PyRect,
     numeric::coords::{PyAxisRef, PyInverse2D, PySizeScale, PyWidthScale},
     placement::{parse_anchor, PyAnchor},
@@ -2891,6 +2892,12 @@ impl PyHit {
             .element()
             .cloned()
             .map(|native| PyPickedElement { native })
+    }
+
+    /// Guide ink from this frame, or None for an element hit.
+    #[getter]
+    fn guide(&self) -> PyResult<Option<PyGuideHit>> {
+        self.native.guide().map(PyGuideHit::from_native).transpose()
     }
 
     #[getter]
