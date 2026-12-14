@@ -15,6 +15,21 @@ fn rulers(report: &LayoutReport) -> &[LayoutNode] {
         .children()
 }
 
+fn tick_positions(svg: &[u8], horizontal: bool) -> Vec<f64> {
+    let doc = roxmltree::Document::parse(std::str::from_utf8(svg).unwrap()).unwrap();
+    let dimension = usize::from(!horizontal);
+    doc.descendants()
+        .filter_map(|n| {
+            let mut points = n
+                .attribute("points")?
+                .split_whitespace()
+                .map(|p| p.split(',').nth(dimension)?.parse::<f64>().ok());
+            let start = points.next()??;
+            (start.to_bits() == points.next()??.to_bits()).then_some(start)
+        })
+        .collect()
+}
+
 #[test]
 fn independent_spines_project_raw_values_and_place_text_outward() -> Result<()> {
     let range = (0., 10.);
@@ -44,19 +59,7 @@ fn independent_spines_project_raw_values_and_place_text_outward() -> Result<()> 
             (spine.top(), spine.height(), spine.left(), AxisRef::Y)
         };
         let svg = out.encode(Format::svg().preserve_text(true))?;
-        let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-        let dimension = usize::from(!horizontal);
-        let ticks: Vec<_> = doc
-            .descendants()
-            .filter_map(|n| {
-                let mut points = n
-                    .attribute("points")?
-                    .split_whitespace()
-                    .map(|p| p.split(',').nth(dimension)?.parse::<f64>().ok());
-                let start = points.next()??;
-                (start.to_bits() == points.next()??.to_bits()).then_some(start)
-            })
-            .collect();
+        let ticks = tick_positions(&svg, horizontal);
         assert_eq!(ticks.len(), 3);
         for (pixel, fraction) in ticks.iter().zip([0., 0.2, 1.]) {
             let f = if horizontal == reversed {
@@ -140,6 +143,121 @@ fn natural_axis_only_locates_on_assigned_spans_and_freezes_the_selection() -> Re
         page.layout_report()?.grid_cells()[1].state(),
         GridCellState::Covered
     );
+    Ok(())
+}
+
+#[test]
+fn category_bands_keep_original_keys_and_text_slots_when_reversed() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::CategoryLabelSelection,
+        data::{KeyValues, RawKey, RawKeyValues},
+        formatting::Labels,
+        CategoryValues,
+    };
+
+    let number = RawKey::from(1);
+    let string = RawKey::from("1");
+    let keys = RawKeyValues::nullable(
+        "group",
+        [
+            Some(number.clone()),
+            None,
+            Some(true.into()),
+            Some(number.clone()),
+            Some(string.clone()),
+        ],
+    )?;
+    let values = CategoryValues::nullable(
+        "group",
+        [
+            Some("private-A"),
+            None,
+            Some("private-B"),
+            Some("private-A"),
+            Some("private-C"),
+        ],
+    )?
+    .with_key_values(KeyValues::Raw(keys.clone()))?;
+    let axis = Axis::top(values.clone())?;
+    assert_eq!(axis.get_category_keys(), Some(keys.levels()));
+    let order = [string, true.into(), number.clone()];
+    let formula = Text::math("x^2").alt_text("square");
+    let axis = axis
+        .category_order(order.clone())?
+        .category_label(number.clone(), formula.clone())?
+        .category_label(true, "\u{10ffff}")?
+        .category_labels(CategoryLabelSelection::every(2)?)?
+        .labels(Labels::raw().alias("1", "string"))?
+        .options(AxisOptions::new().label("Group").reversed(true));
+    assert_eq!(axis.get_values().unwrap().get_category(), Some(&values));
+    assert_eq!(axis.get_category_keys(), Some(order.as_slice()));
+    assert_eq!(axis.get_category_label(&number), Some(&formula));
+    assert!(axis.get_major().is_none());
+
+    let out = Canvas::grid(1, 1)?
+        .panel(0, 0, axis)?
+        .size(557, 180)
+        .render()?;
+    let report = out.layout_report()?;
+    let panel = &rulers(report)[0];
+    let spine = panel.children()[0].allocated();
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains("aria-label=\"square\"") && text.contains(">string<"));
+    assert!(!text.contains("private-"));
+    let positions = tick_positions(&svg, true);
+    assert_eq!(positions.len(), 3);
+    for (index, (&pixel, numerator)) in positions.iter().zip([5., 3., 1.]).enumerate() {
+        let center = spine.left() + spine.width() * numerator / 6.;
+        assert!((pixel - center).abs() <= 0.5 / 1024.);
+        let label =
+            out.text_metrics_in(panel.owner(), TextTarget::tick_label(AxisRef::X, index))?;
+        assert_eq!(label.visible_bounds().is_some(), index != 1);
+        if let Some(ink) = label.page_ink_bounds() {
+            assert!(ink.left() < center && ink.left() + ink.width() > center);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn category_admission_checks_the_complete_domain_before_replacement() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{CategoryLabelSelection, TimeTicks},
+        data::{RawKey, RawKeyValues},
+        CategoryValues, NumericFormat,
+    };
+    let keys = RawKeyValues::new("k", [RawKey::from(1), "1".into()])?;
+    let axis = Axis::right(keys)?.category_labels(CategoryLabelSelection::every(2)?)?;
+    let original = Axis::bottom(CategoryValues::new(
+        "k",
+        (0..5).map(|i| format!("WWWWWWWWWW{i}")),
+    )?)?;
+    let mut page = Canvas::grid(1, 2)?
+        .panel_span(0, 0, 1, 2, original)?
+        .name_panel(0, 0, "groups")?;
+    let before = page.render()?.encode(Format::svg())?;
+    let collision = axis
+        .clone()
+        .category_label(1, Text::new("1").alt_text("integer"))?;
+    let error = page
+        .place_panel_named("groups", collision, true)
+        .unwrap_err();
+    assert!(error.to_string().contains("collision"), "{error}");
+    let axis = axis
+        .category_label(1, "integer")?
+        .options(AxisOptions::new().generation(TickGeneration::automatic()));
+    for options in [
+        AxisOptions::new().generation(TickGeneration::function(|_| panic!("numeric locator"))),
+        AxisOptions::new().minor_format(Some(NumericFormat::default())),
+        AxisOptions::new().time_generation(TimeTicks::function(|_| panic!("time locator"))),
+    ] {
+        let invalid = axis.clone().options(options.visible(false));
+        assert!(page.place_panel_named("groups", invalid, true).is_err());
+    }
+    assert_eq!(page.render()?.encode(Format::svg())?, before);
+    page.place_panel_named("groups", axis, true)?;
+    page.render()?;
     Ok(())
 }
 

@@ -2526,9 +2526,9 @@ Extra space expands chrome, not text. No topology repacking.
 Specialized records retain semantic category/source/declaration order; guide
 sections are stable descendants of their original guide slot.
 
-#### Independent numeric and temporal axes (Canvas)
+#### Independent numeric, temporal and categorical axes (Canvas)
 
-`coordinates::Axis::{bottom,top,left,right}(input)?` takes either:
+`coordinates::Axis::{bottom,top,left,right}(input)?` takes one of:
 
 - Explicit limits: an `AxisWindow` or a strictly ascending pair of like
   endpoints (finite numbers, Gregorian `Date`, `Timestamp` or signed `Duration`).
@@ -2538,12 +2538,40 @@ sections are stable descendants of their original guide slot.
   Even a two-value vector uses the native automatic margin and scale rules.
   Constant sources use the native singleton expansion, including the source
   unit for elapsed time. Breaks and reversal do not change training.
+- Ordered categories: `CategoryValues`, `RawKeyValues`, or the corresponding
+  `AxisValues::Category` / `AxisValues::Keys`. Skip nulls. Reject empty or
+  all-null sources, unavailable keys and nonfinite floats, including inside
+  tuple or interval keys. Each distinct original `RawKey` owns one band, in
+  first-observed order. `category_order(keys)?` instead requires a permutation
+  of the whole key domain, with no repetitions, omissions or extra keys.
 
 `get_values()` borrows the original vector with its name, order, validity
 and source metadata; window-only axes return `None`. Automatic bounds are
 never written into `AxisOptions`. A matching explicit limit override retains
 the vector; `window_auto()` resumes training from it. Without a vector,
 clearing the only window is invalid.
+
+For categories, distinguish source slots from tick indices. `get_values()`
+retains repeated observations, nulls and any original keys behind a projected
+string column. `get_category_keys()` borrows the final key sequence; index
+`i` identifies both the original key for the supplied tick and its
+`TextTarget::tick_label` slot. Band `i` spans edges `i` and `i+1` in
+`[0,n]`, with center `i+1/2`. Apply the categorical rounding rules above
+after orienting the bands. The first band starts at the left or bottom by
+default. Reversal changes physical positions only. Neither category bands
+nor labels create continuous `AxisValue` endpoints or exact `get_major()` ticks.
+
+Resolve displays with the ordinary `Labels` policy (humanized by default).
+`Axis::labels(policy)?` sets the local policy; a Canvas policy supersedes it.
+`category_label(key, text)?` assigns a verbatim rich label to an existing
+original key, taking precedence over both policies. `get_category_label(&key)`
+borrows that authored override, not an automatic display. Validate distinct
+keys for colliding label content across the full domain before placement or
+replacement, and again with the current Canvas policy at preparation. A style
+or alternative description alone cannot distinguish identical text.
+`category_labels(selection)?` limits label eligibility for font admission,
+measurement and painting without changing tick membership or indices.
+The selected labels use their actual category cells and complete text requests.
 
 An axis is a complete native panel, even as the only content. Pass it by
 value or reference to the ordinary panel, span, name and replacement
@@ -2602,12 +2630,12 @@ frame supplies a single spine stroke on the declared side. For top/right,
 reverse the outward direction of tick geometry and move the fitted text
 footprints with their clips, keeping the glyphs upright. A hidden axis
 keeps its slot without drawing. Independent panels prefer a 66ch spine
-subject to measured title and exact-label minima. Measure the zero in the
+subject to measured title, exact-label and category-band minima. Measure the zero in the
 visible labels' selected typography, using the title when only it supplies
 text. Hidden and empty sources do not require a default tick face.
 
 Before width selection a vertical axis contributes its perpendicular
-preference from exact text, window-fixed calendar or elapsed sets, or the
+preference from exact or selected category text, window-fixed calendar or elapsed sets, or the
 shared low/mid/high probes, plus title, note and stroke geometry. A position
 function has no intrinsic span. Without a formatter or authored text its
 preference is geometric. For view-dependent temporal sets, estimate unresolved

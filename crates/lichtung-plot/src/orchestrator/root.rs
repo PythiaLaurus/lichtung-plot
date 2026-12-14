@@ -253,7 +253,7 @@ impl<'src> Root<'src> {
 pub(crate) struct GridSlot(pub(crate) usize);
 
 pub(crate) enum CanvasAnchor {
-    Axis,
+    Axis(Vec<crate::layout::DisplayTick>),
     Plot(crate::orchestrator::registration::PlotOccurrenceId),
     Text,
     Guide(Box<crate::canvas::guide_panel::GuidePanel>),

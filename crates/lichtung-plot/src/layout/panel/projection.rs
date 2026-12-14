@@ -529,8 +529,8 @@ impl Projection {
             return (px, py);
         }
 
-        let px = project_axis(x, (x_min, x_max), x0, x1, self.category_counts[0]);
-        let py = project_axis(y, (y_min, y_max), y0, y1, self.category_counts[1]);
+        let px = project_axis(x, (x_min, x_max), x0, x1, self.category_counts[0], false);
+        let py = project_axis(y, (y_min, y_max), y0, y1, self.category_counts[1], false);
         (px, py)
     }
 
@@ -696,8 +696,16 @@ impl AxisMapping<'_> {
     }
 
     fn project(self, value: f64, start: f64, end: f64, categories: Option<usize>) -> f64 {
-        if self.map.is_none() && !self.reversed && self.scale.is_linear() {
-            return project_axis(value, self.scaled_range, start, end, categories);
+        if self.map.is_none() && self.scale.is_linear() && (!self.reversed || categories.is_some())
+        {
+            return project_axis(
+                value,
+                self.scaled_range,
+                start,
+                end,
+                categories,
+                self.reversed,
+            );
         }
         let Ok(Some(unit)) = self.unit(value) else {
             return f64::NAN;
@@ -728,13 +736,16 @@ fn project_axis(
     start: f64,
     end: f64,
     categories: Option<usize>,
+    reversed: bool,
 ) -> f64 {
     // Clipped marks still need extrapolated coordinates outside the data domain.
     if value < range.0 || value > range.1 {
-        return start + fraction(value, range) * (end - start);
+        let unit = fraction(value, range);
+        let physical = if reversed { 1. - unit } else { unit };
+        return start + physical * (end - start);
     }
     let position = (|| {
-        let key = projection_key(value, range, false)?;
+        let key = projection_key(value, range, reversed)?;
         let (origin, span) = axis_quanta(start, end).ok()?;
         if let Some(count) = categories {
             let denominator = (count as u128).checked_mul(2)?;
@@ -743,7 +754,9 @@ fn project_axis(
             // then reconstruct exactly. Jittered positions are not snapped to bands.
             let band_position = range.0 + half_index * (range.1 - range.0) / denominator as f64;
             if value == band_position {
-                return ratio_position(origin, span, half_index as u128, denominator);
+                let index = half_index as u128;
+                let physical = if reversed { denominator - index } else { index };
+                return ratio_position(origin, span, physical, denominator);
             }
         }
         ratio_position(origin, span, u128::from(key), u128::from(u64::MAX))
@@ -820,6 +833,27 @@ pub(super) fn ratio_position(
 mod unproject_tests {
     use super::Projection;
     use crate::coordinates::{Aspect, AxisInterval, AxisScale};
+
+    #[test]
+    fn reversed_category_edges_and_centers_round_ties_at_the_page_origin() {
+        // Both midpoints fall at 512.5 quanta. Going through a rounded
+        // continuous fraction instead would put them at 513.
+        let projection =
+            Projection::new((0., 2.), (0., 3.), (0., 1025. / 1024., 0., 1025. / 1024.))
+                .with_axis_transforms(
+                    AxisScale::Linear,
+                    AxisScale::Linear,
+                    true,
+                    true,
+                    Vec::new(),
+                    Vec::new(),
+                    Aspect::Auto,
+                )
+                .unwrap()
+                .with_categories([Some(2), Some(3)]);
+        assert_eq!(projection.project(1., 1.5), (0.5, 0.5));
+        assert!(projection.project(0.5, 0.5).0 > 0.5);
+    }
 
     #[test]
     fn unproject_inverts_log_reversed_and_breaks() {

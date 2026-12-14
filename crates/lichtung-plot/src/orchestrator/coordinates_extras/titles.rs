@@ -108,7 +108,10 @@ pub(crate) fn append_requirements(
             crate::layout::text::push_tick_labels(
                 requirements,
                 &address,
-                options.display_labels(),
+                crate::layout::DisplayTick::visible_labels(
+                    options.display_labels(),
+                    (&tick).into(),
+                )?,
                 (&tick).into(),
                 Some(stage),
             )?;

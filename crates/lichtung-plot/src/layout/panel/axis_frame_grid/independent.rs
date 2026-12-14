@@ -101,15 +101,20 @@ impl AxisSource {
         &self,
         panel: PixelRect,
         range: (f64, f64),
+        categories: &[crate::layout::DisplayTick],
         theme: &TextRequestContext<'_, '_>,
         binding: NumericBinding<'_>,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
-        let projection = self.projection(panel, range)?;
+        let horizontal = self.side.is_horizontal();
+        let mut counts = [None; 2];
+        if !categories.is_empty() {
+            counts[usize::from(!horizontal)] = Some(categories.len());
+        }
+        let projection = self.projection(panel, range)?.with_categories(counts);
         if !self.visible {
             return Ok(None);
         }
-        let horizontal = self.side.is_horizontal();
         let side = self.orientation();
         let (reference, span) = if horizontal {
             (AxisRef::X, panel.width())
@@ -125,7 +130,9 @@ impl AxisSource {
                     crate::orchestrator::registration::ExactTicksRef { raw, log10: false }
                 }),
                 &spec.generation,
-                Vec::new(),
+                crate::data::source::collect_source(
+                    categories.iter().map(crate::layout::DisplayTick::try_copy),
+                )?,
                 &projection,
                 side,
                 theme,
@@ -150,7 +157,7 @@ impl AxisSource {
             &projection,
             usize::from(!horizontal),
             self.provenance(),
-            self.temporal.is_none(),
+            self.temporal.is_none() && categories.is_empty(),
             true,
             theme,
             || Ok(binding),
@@ -163,7 +170,9 @@ impl AxisSource {
             tick_labels_visible: true,
             category_labels: spec.category_labels.clone(),
             explicit_ticks: spec.has_exact(),
-            assigned_tick_width: None,
+            // Independent labels own their full perpendicular gutter. A
+            // string-only wrapping probe would lose local styles and math.
+            assigned_tick_width: (!categories.is_empty()).then_some(f64::from(u32::MAX)),
             assigned_cells: None,
             source: ticks.source,
             numeric: ticks.numeric,

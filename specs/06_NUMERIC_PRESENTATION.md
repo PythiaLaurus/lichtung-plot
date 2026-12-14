@@ -585,6 +585,14 @@ gain no attachment. Actual categorical axes reject non-Automatic choices before
 fonts; interval scale-kind mismatch rejects. Counts do not change scientific
 limits, transforms, format or automatic display-range policy.
 
+An independent categorical Canvas axis uses supplied category ticks even
+with explicit `TickGeneration::automatic()`. Before replacing a slot, reject
+continuous limits, explicit numeric or temporal ticks, scale and break
+instructions, non-Automatic numeric generation, temporal policies, numeric
+format instructions, enabled minor ticks or labels, retained minor formats
+and `result_unit`, including on hidden axes. Category displays follow the
+original-key and label-selection rules in `05_LAYOUT_SYSTEM.md`.
+
 `get_x_tick_generation` and `get_y_tick_generation` have the same family
 bounds as their setters. They return the authored primary `AxisTickPolicy`:
 `Time` for an explicit `TimeTicks`, otherwise `Numeric` (automatic by default).
