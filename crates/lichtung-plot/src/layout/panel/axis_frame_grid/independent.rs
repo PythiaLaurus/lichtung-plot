@@ -124,8 +124,9 @@ impl AxisSource {
         let side = self.orientation();
         let reference = if horizontal { AxisRef::X } else { AxisRef::Y };
         let spec = &self.spec;
+        let labels = self.parts.labels && !theme.tick_text_appearance(side).hidden();
         let major_labels = self.major_labels(theme);
-        let ticks = if let Some(temporal) = &self.temporal {
+        let mut ticks = if let Some(temporal) = &self.temporal {
             temporal.layout_ticks(spec, &projection, side, theme, binding, major_labels)?
         } else {
             crate::layout::layout_axis_ticks(
@@ -164,16 +165,20 @@ impl AxisSource {
             usize::from(!horizontal),
             self.provenance(),
             self.temporal.is_none() && categories.is_empty(),
-            major_labels,
+            labels,
             theme,
             || Ok(binding),
         )?;
+        if self.minor_only {
+            // The major lattice was needed for subdivision and exclusion only.
+            ticks.ticks.clear();
+        }
         let axis = Axis {
             label: self.title.clone(),
             ticks: ticks.ticks,
             minor_ticks,
             minor_numeric,
-            tick_labels_visible: major_labels,
+            tick_labels_visible: labels,
             category_labels: spec.category_labels.clone(),
             explicit_ticks: spec.has_exact(),
             // Independent labels own their full perpendicular gutter. A

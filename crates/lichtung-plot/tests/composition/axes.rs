@@ -286,6 +286,81 @@ fn hiding_tick_strokes_preserves_the_spine_discontinuity() -> Result<()> {
 }
 
 #[test]
+fn minor_band_subdivides_one_unformatted_major_lattice() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{MinorTicks, Ticks},
+        NumericFormat,
+    };
+    use std::sync::{Arc, Mutex};
+
+    let spans = Arc::new(Mutex::new(Vec::new()));
+    let seen = spans.clone();
+    let axis = Axis::right((0., 10.))?.options(
+        AxisOptions::new()
+            .generation(TickGeneration::function(move |ctx| {
+                let mut calls = seen.lock().unwrap();
+                assert!(!calls.contains(&ctx.span()));
+                calls.push(ctx.span());
+                Ok(vec![0., 4., 10.].into())
+            }))
+            .format(Some(
+                NumericFormat::default().set_function(|_| panic!("hidden major formatter")),
+            ))
+            .minor_ticks(MinorTicks::subdivisions(2)?)
+            .reversed(true),
+    );
+    let band = Ticks::minor(&axis).show_labels(true);
+    let out = Canvas::grid(1, 1)?.panel(0, 0, band)?.render()?;
+    let report = out.layout_report()?;
+    let panel = &rulers(report)[0];
+    let spine = panel.children()[0].allocated();
+    let positions = tick_positions(&out.encode(Format::svg().preserve_text(true))?, false);
+    assert_eq!(positions.len(), 2);
+    for (index, (pixel, fraction)) in positions.into_iter().zip([0.2, 0.7]).enumerate() {
+        assert!((pixel - spine.top() - fraction * spine.height()).abs() <= 1. / 1024.);
+        let label = out.text_metrics_in(
+            panel.owner(),
+            TextTarget::minor_tick_label(AxisRef::Y, index),
+        )?;
+        assert!(label.visible_bounds().is_some());
+    }
+    assert!(out
+        .text_metrics_in(panel.owner(), TextTarget::tick_label(AxisRef::Y, 0))
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn vertical_minor_explanation_clears_the_only_label_at_natural_width() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{MinorTicks, Ticks},
+        formatting::NumericLabels,
+        NumericFormat,
+    };
+    let format = NumericFormat::default()
+        .set_function(|_| Ok(NumericLabels::new(vec!["5.00".into()]).explanation("minor note")));
+    let axis = Axis::right((0., 10.))?
+        .major(MajorTicks::exact([
+            AxisTick::new(0., ""),
+            AxisTick::new(10., ""),
+        ]))
+        .options(AxisOptions::new().minor_ticks(MinorTicks::automatic().format(Some(format))));
+    let out = Canvas::grid(1, 1)?
+        .panel(0, 0, Ticks::minor(&axis).show_labels(true))?
+        .render()?;
+    let ink = |target| {
+        out.text_metrics_in(&(0, 0).into(), target)
+            .unwrap()
+            .page_ink_bounds()
+            .unwrap()
+    };
+    let label = ink(TextTarget::minor_tick_label(AxisRef::Y, 0));
+    let note = ink(TextTarget::minor_tick_explanation(AxisRef::Y));
+    assert!(label.left() + label.width() < note.left());
+    Ok(())
+}
+
+#[test]
 fn data_axis_shares_automatic_raw_and_scaled_limits_with_minor_labels() -> Result<()> {
     use lichtung_plot::{
         coordinates::{AxisScale, MinorTicks},

@@ -352,6 +352,34 @@ impl AxisSource {
         use crate::layout::interior::sizing::axis_text_preference;
         use crate::theme::AxisLengths;
         let standard = self.layout_inputs(theme)?;
+        if self.minor_only {
+            // No major stroke or label contributes to this band. The minor
+            // formatter only receives the actual, projected membership.
+            let mut width = MINIMUM_PANEL_SPAN;
+            if let Some(ticks) = standard.axes.get_ticks() {
+                let cap = crate::layout::kernel::required_length(
+                    f64::from(ticks.get_stroke().get_width()) / 2.,
+                )?;
+                width += ticks.minor_length() + 2. * cap;
+            }
+            if self.parts.labels && !theme.tick_text_appearance(self.orientation()).hidden() {
+                width += self.deferred_gutter(theme)?;
+                if self.spec.minor_ticks.get_format().is_some() {
+                    // Allow one rotated explanation line until actual text is known.
+                    let label = &standard.tick_label;
+                    let spacing = standard
+                        .axes
+                        .get_spacing()
+                        .lengths(label.get_font_size(), label.get_font_size())?;
+                    width += AxisLengths::hard(
+                        &spacing
+                            .y_title_tick_label_gap
+                            .add_length(&spacing.y_title_edge_padding),
+                    )? + label.line_pitch_pixels();
+                }
+            }
+            return Ok(width);
+        }
         let chrome = standard.axes.coordinate_chrome();
         let frame = chrome
             .frame

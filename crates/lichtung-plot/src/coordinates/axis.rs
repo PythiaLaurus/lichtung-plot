@@ -11,6 +11,7 @@ mod input;
 mod parts;
 pub use input::AxisInput;
 use input::{AxisData, Observed};
+pub use parts::Ticks;
 
 const NAME: &str = "independent Canvas axis";
 
@@ -233,6 +234,7 @@ impl Axis {
         let source = AxisSource {
             side: self.side,
             parts: self.parts,
+            minor_only: false,
             spec,
             data: self.data,
             temporal,
@@ -316,6 +318,7 @@ impl Axis {
 pub(crate) struct AxisSource {
     pub(crate) side: AxisSide,
     pub(crate) parts: parts::Parts,
+    pub(crate) minor_only: bool,
     pub(crate) spec: AuthoredAxisSpec,
     data: Option<Arc<AxisData>>,
     pub(crate) temporal: Option<PreparedTemporalAxis>,
@@ -325,7 +328,9 @@ pub(crate) struct AxisSource {
 
 impl AxisSource {
     pub(crate) fn major_labels(&self, theme: &crate::text::TextRequestContext<'_, '_>) -> bool {
-        self.parts.labels && !theme.tick_text_appearance(self.orientation()).hidden()
+        self.parts.labels
+            && !self.minor_only
+            && !theme.tick_text_appearance(self.orientation()).hidden()
     }
 
     pub(crate) fn provenance(&self) -> RangeProvenance {

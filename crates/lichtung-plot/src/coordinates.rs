@@ -2,7 +2,7 @@
 
 mod axis;
 pub(crate) use axis::AxisSource;
-pub use axis::{Axis, AxisInput, MajorTicks};
+pub use axis::{Axis, AxisInput, MajorTicks, Ticks};
 pub(crate) mod scale;
 pub(crate) mod secondary;
 pub(crate) mod space;

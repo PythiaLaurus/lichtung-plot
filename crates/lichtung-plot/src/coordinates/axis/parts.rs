@@ -1,5 +1,5 @@
 //! Visibility belongs to this independent presentation, never to a Plot edit.
-use super::Axis;
+use super::{Axis, AxisSource, Error, Result, NAME};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
@@ -72,5 +72,86 @@ impl Axis {
     /// Whether the title is requested, before whole-axis visibility.
     pub const fn title_visible(&self) -> bool {
         self.parts.title
+    }
+}
+
+/// A standalone Canvas band for one level of a captured independent axis.
+/// The source's overall visibility applies. The band has its own label switch
+/// and never includes the axis title or spine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ticks {
+    axis: Axis,
+    minor: bool,
+    labels: bool,
+}
+
+impl Ticks {
+    /// Major marks with their labels by default.
+    #[must_use]
+    pub fn major(axis: &Axis) -> Self {
+        Self {
+            axis: axis.clone(),
+            minor: false,
+            labels: true,
+        }
+    }
+
+    /// Minor marks only by default. Placement requires a numeric axis with
+    /// configured [crate::coordinates::MinorTicks].
+    #[must_use]
+    pub fn minor(axis: &Axis) -> Self {
+        Self {
+            axis: axis.clone(),
+            minor: true,
+            labels: false,
+        }
+    }
+
+    /// Enable or disable this band's labels and their associated explanation.
+    #[must_use]
+    pub const fn show_labels(mut self, show: bool) -> Self {
+        self.labels = show;
+        self
+    }
+
+    /// The original declaration, before applying this band's visibility.
+    pub const fn get_axis(&self) -> &Axis {
+        &self.axis
+    }
+
+    /// Whether this band selects minor rather than major ticks.
+    pub const fn is_minor(&self) -> bool {
+        self.minor
+    }
+
+    /// Whether this band requests labels.
+    pub const fn labels_visible(&self) -> bool {
+        self.labels
+    }
+
+    pub(crate) fn admit(mut self) -> Result<AxisSource> {
+        self.axis.parts = Parts {
+            labels: self.labels,
+            ticks: true,
+            spine: false,
+            title: false,
+        };
+        let mut source = self.axis.admit()?;
+        if self.minor {
+            if source.temporal.is_some()
+                || source.category_keys().is_some()
+                || !source.spec.minor_ticks.is_enabled()
+            {
+                return Err(Error::Data(
+                    format!("{NAME}: Ticks::minor requires enabled minor ticks on a numeric axis")
+                        .into(),
+                ));
+            }
+            source.minor_only = true;
+            source.spec.minor_ticks.show_labels = self.labels;
+        } else {
+            source.spec.minor_ticks = crate::coordinates::MinorTicks::none();
+        }
+        Ok(source)
     }
 }

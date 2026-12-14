@@ -651,7 +651,7 @@ limits. Report `Automatic` for a trained range, `Explicit` for supplied
 limits, including an override on a retained vector. Only the assigned
 spine span can reach a position function.
 
-Independent axes that do not display major labels need
+Independent marks and minor bands that do not display major labels need
 only the major positions. Use the same locator, scale, count constraints,
 break filtering and physical conversion, without formatting, font admission,
 label-fit rejection or an explanation for that set. For a font-free density
@@ -660,7 +660,8 @@ scientifically eligible complete candidate. Derive subdivisions and exclude
 coincident majors using that very selection, including when the major marks
 are absent. A locator runs at most once per distinct actual view; feedback
 may change the allocated span. Only visible minor labels materialize their
-own formatted set.
+own formatted set. A tick band is a separate Canvas owner, not a reference
+to another panel's assigned span.
 
 Ordinary unanchored automatic linear display windows extend the actual finite
 geometry extent by 5% of its span at each end, before independent tick
