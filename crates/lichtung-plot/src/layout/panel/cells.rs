@@ -247,7 +247,7 @@ pub(super) fn assign(
             continue;
         }
         let key = if categorical {
-            projection_key(tick.position, range, false)
+            projection_key(tick.position, range, mapping.reversed)
         } else if let Some(scaled) = tick.scaled {
             mapping.scaled_key(scaled)
         } else {
