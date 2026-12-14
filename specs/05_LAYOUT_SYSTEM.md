@@ -480,8 +480,10 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   root even when routed through a child. For an explicit Canvas
   `Legend::shared()` destination, `text_metrics_in` at that anchor or its
   name selects the same frozen occurrence as the root query, including
-  hidden labels. Contributing Plots do not gain local aliases. A local
-  legend or independent legend group uses its own panel.
+  hidden labels. Contributing Plots do not gain local aliases. For a routed
+  PerPlot legend the Plot anchor, its actual Marginal regions if present,
+  and the destination select one frozen occurrence. Only guide targets
+  follow the route. An independent legend group uses its own panel.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
   and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
@@ -2408,6 +2410,20 @@ the measured frame with the child's `rect_ref()` for export. There is no
 second frame at the root. An inactive route keeps the declared footprint
 and name, with no guide child or batch. Full, Style and Layout recipe
 capture reject this declaration even when inactive.
+
+An owned or borrowed Rust
+[`guides::Legend::from_panel(path)`](08_GUIDE_SYSTEM.md#placing-a-perplot-legend)
+uses the same grid placements and recipe restrictions. The destination
+owns the `Panel`, its `Legend` child and `Legend` paint batch, including
+their ink and export references. No PlotArea moves with the legend.
+Only the destination measures the guide against its assigned span, using
+the source Plot's appearance and original guide address for feedback.
+An explicit top or bottom outside track keeps horizontal flow; other
+placements, including native right tracks, use vertical flow. The source
+retains its scientific contribution but consumes no local guide for
+preferred width, height feedback, inside clearance or final paint. Release
+the entire old track and its gap. An empty or dormant route retains the
+declared panel without guide demand, text, child or batch.
 
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.

@@ -103,8 +103,7 @@ impl HeightInputs {
         parent_insets: [i64; 4],
         round: &FeedbackRound,
         owner: &ComponentAddress,
-        per_plot: bool,
-        dependencies: &[ConsumedGuideDependency],
+        guides: GuideConsumption<'_>,
     ) -> Result<Self, Error> {
         registered.axes.coordinate().ok_or_else(|| {
             Error::Render("height measurement requires prepared cell axes".into())
@@ -118,28 +117,6 @@ impl HeightInputs {
             round.insets_quanta(&child, FeedbackKind::OwnedInk),
         ];
 
-        let use_kind = if crate::orchestrator::registration::legend_policy(source, Some(registered))
-            == crate::guides::LegendPolicy::Hidden
-        {
-            GuideUse::Hidden
-        } else if per_plot {
-            GuideUse::Local
-        } else {
-            GuideUse::SharedSuppressed
-        };
-        let local = if use_kind == GuideUse::Local {
-            crate::orchestrator::registration::guide_descriptor(Some(registered))?
-                .map(|descriptor| {
-                    crate::decorations::legend::discrete::GuideSlot::new(
-                        descriptor,
-                        &child,
-                        source.legend_position_spec(),
-                    )
-                })
-                .transpose()?
-        } else {
-            None
-        };
         let inputs = Self {
             plot_id: registered.scope.id.clone(),
             prose: source.copy_prose()?,
@@ -167,14 +144,7 @@ impl HeightInputs {
             ),
             numeric: crate::numeric::inputs::NumericInputs::new(registered, canvas),
             alpha: source.alpha_inputs().clone(),
-            guides: ScopedGuideInputs::capture_sizing(
-                registered,
-                GuideConsumption {
-                    use_kind,
-                    local_guide: local.as_ref(),
-                    dependencies,
-                },
-            )?,
+            guides: ScopedGuideInputs::capture_sizing(registered, guides)?,
             scope: registered
                 .scope
                 .render_name
@@ -222,7 +192,7 @@ impl HeightMeasurements {
         parent_insets: [i64; 4],
         round: &FeedbackRound,
         owner: &ComponentAddress,
-        dependencies: &[ConsumedGuideDependency],
+        guides: GuideConsumption<'_>,
     ) -> Result<(), Error> {
         let inputs = HeightInputs::new(
             registered,
@@ -235,8 +205,7 @@ impl HeightMeasurements {
             parent_insets,
             round,
             owner,
-            true,
-            dependencies,
+            guides,
         )?;
         let index = usize::try_from(owner.leaf_slot_index())
             .map_err(|_| Error::Render("content height slot overflowed".into()))?;
@@ -328,7 +297,7 @@ pub(super) fn cell_height(
         [crate::layout::RangeProvenance; 2],
         Option<(f64, f64)>,
     ),
-    per_plot: bool,
+    use_kind: GuideUse,
     round: &FeedbackRound,
     owner: &ComponentAddress,
     parent_insets: [i64; 4],
@@ -358,6 +327,11 @@ pub(super) fn cell_height(
         &FitScope::root(),
     )
     .map_err(fit::PlanError::into_error)?;
+    let slot = if use_kind == GuideUse::Local {
+        registered.local_guide_slot()?
+    } else {
+        None
+    };
     let identity = HeightInputs::new(
         registered,
         Some(canvas),
@@ -369,8 +343,11 @@ pub(super) fn cell_height(
         parent_insets,
         round,
         owner,
-        per_plot,
-        dependencies,
+        GuideConsumption {
+            use_kind,
+            local_guide: slot.as_ref(),
+            dependencies,
+        },
     )?;
     if let Some(measurements) = measurements {
         if let Some(height) = measurements.measured(&identity, owner, round)? {
@@ -391,7 +368,7 @@ pub(super) fn cell_height(
         }
     }
     let body_width = width - local[0] - local[1];
-    let guide = if per_plot {
+    let guide = if use_kind == GuideUse::Local {
         crate::layout::interior::sizing::guided_preference(source, Some(registered))?
     } else {
         None

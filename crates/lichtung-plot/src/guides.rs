@@ -10,9 +10,10 @@ use crate::scales::ContinuousColorScale;
 use crate::{Color, Error, NumericFormat, Result, Text};
 
 /// A placement request for a scientific legend in a [`Canvas`](crate::Canvas).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Legend;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Legend {
+    pub(crate) source: Option<crate::layout::PanelPath>,
+}
 
 impl Legend {
     /// Move the complete [`CanvasLegendPolicy::Shared`] legend into this grid slot.
@@ -21,7 +22,21 @@ impl Legend {
     /// With another policy or no visible contributions the slot has no guide ink.
     #[must_use]
     pub const fn shared() -> Self {
-        Self
+        Self { source: None }
+    }
+
+    /// Move one Plot's complete legend here under [`CanvasLegendPolicy::PerPlot`].
+    ///
+    /// Pass an anchor name, a zero-based `(row, column)`, or an actual
+    /// [`PanelPath`](crate::layout::PanelPath). The path is resolved on each
+    /// layout, so the source may be declared later or replaced. Two claims
+    /// on the same Plot are an error. A hidden or absent legend leaves this
+    /// panel empty. Shared and Hidden policies leave the request dormant.
+    #[must_use]
+    pub fn from_panel(path: impl Into<crate::layout::PanelPath>) -> Self {
+        Self {
+            source: Some(path.into()),
+        }
     }
 }
 
