@@ -10,6 +10,14 @@ from lichtung_plot.scales import ColorDomain, ContinuousColorScale, Normalizatio
 from lichtung_plot.text import TextTarget
 
 
+def test_symbol_none_inherits_color_but_disables_an_outline():
+    for factory in (LegendSymbol.point, LegendSymbol.fill):
+        assert factory() == factory(None)
+        assert factory() != factory(outline=None)
+    color = Color(16, 32, 48)
+    assert LegendSymbol.fill(color) == LegendSymbol.fill(color, outline=None)
+
+
 def test_legend_entries_capture_order_and_freeze_at_the_named_anchor():
     blue = LegendSymbol.fill(Color(16, 32, 48, alpha=0.375))
     entries = [LegendEntry("Treatment", blue), LegendEntry(Text("Control"), blue)]
