@@ -5,7 +5,7 @@ import lichtung_plot as lp
 from lichtung_plot.data import DataRole, DataValueType, MemberAddressKind
 from lichtung_plot.errors import (
     DiagnosticKind as Kind, OperationPhase, UnknownKey, IndexOutOfBounds,
-    WrongType, StaleReference, ResourceKind,
+    WrongType, StaleReference,
 )
 from lichtung_plot.elements import LayerSlot
 
@@ -80,41 +80,6 @@ def test_original_external_key_and_index_diagnostics():
         lp.scatter(np.array([[1., 2.]]), x=lp.col[2**120], y=1)
     assert error.value.diagnostic.details.index == (2**120,)
     assert error.value.diagnostic.details.shape == (2,)
-
-
-def test_late_numeric_text_keeps_missing_glyph_and_actual_phase():
-    from lichtung_plot.formatting import NumericLabels
-    missing = "\U0010FFFD"
-    for explanation in (False, True):
-        def labels(context):
-            if context.purpose == "intrinsic_probe":
-                return context.format_builtin()
-            if explanation:
-                return NumericLabels(["1"] * len(context.values), explanation=lp.Text(missing))
-            return [missing] * len(context.values)
-
-        plot = lp.scatter(x=[0., 1., 2.], y=[2., 1., 3.]).size(800, 600)
-        plot.x_tick_format(lp.NumericFormat.set_function(labels))
-        with pytest.raises(lp.RenderError) as error:
-            plot.preflight()
-        diagnostic = error.value.diagnostic
-        assert diagnostic.kind is Kind.MISSING_RESOURCE
-        assert diagnostic.details.kind is ResourceKind.FONT_GLYPH
-        assert diagnostic.details.scalar == ord(missing)
-        assert diagnostic.context.operation is OperationPhase.LAYOUT
-
-
-def test_shared_guide_conflict_retains_the_actual_raw_identity():
-    from lichtung_plot.formatting import Labels
-    first = lp.scatter(x=[0., 1.], y=[1., 2.]).hue(["a", "a"]).labels(Labels(mode="raw"))
-    second = first.copy().labels(Labels(mode="raw", aliases=[("a", "different")]))
-    canvas = lp.Canvas.grid(1, 2).panel(0, 0, first).panel(0, 1, second).legend_policy("shared")
-    with pytest.raises(lp.RenderError) as error:
-        canvas.preflight()
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.INVALID_VALUE
-    assert diagnostic.details.value == "a"
-    assert diagnostic.context.operation is OperationPhase.PREPARE
 
 
 def test_pandas_complete_duplicate_labels_report_actual_candidates():

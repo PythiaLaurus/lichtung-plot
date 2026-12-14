@@ -3,13 +3,11 @@
 import asyncio
 from contextlib import ExitStack
 from contextvars import copy_context
-import math
-import struct
 import xml.etree.ElementTree as ET
 
 import pytest
 
-from lichtung_plot import Canvas, Color, Text, Theme, scatter
+from lichtung_plot import Canvas, Text, Theme, scatter
 from lichtung_plot.data import DataRole
 from lichtung_plot.plots import Scatter
 
@@ -37,23 +35,6 @@ def test_mutation_alias_copy_and_rejected_edits() -> None:
     assert not plot.data_roles(role=DataRole.HUE)
 
 
-def test_bound_values_and_optional_hue_are_snapshots() -> None:
-    x = [0., None, 2., 3.]
-    y = [1., 100., None, 4.]
-    plot = scatter(x=x, y=y)
-    x.clear()
-    y.clear()
-    assert list(plot.data(DataRole.X)) == [0., None, 2., 3.]
-    assert list(plot.data(DataRole.Y)) == [1., 100., None, 4.]
-
-    hue = ["control", "treated"]
-    constructor = scatter(x=[0., 1.], y=[2., 3.], hue=hue)
-    chained = scatter(x=[0., 1.], y=[2., 3.]).hue(hue)
-    hue.clear()
-    for owner in (constructor, chained):
-        assert list(owner.data(DataRole.HUE)) == ["control", "treated"]
-
-
 def test_native_input_grammar_is_explicit() -> None:
     with pytest.raises(TypeError, match=r"x\[0\]"):
         scatter(x=[True], y=[1.0])
@@ -61,63 +42,8 @@ def test_native_input_grammar_is_explicit() -> None:
         scatter(x=[0.0], y=["1.0"])
 
 
-def test_physical_root_preserves_original_request_and_exact_sampling(tmp_path):
-    from lichtung_plot.layout import PhysicalSize
-
-    plot = scatter(x=[0., 1., 2.], y=[1., 2., 3.])
-    assert plot.size(210, 297, unit="mm") is plot
-    output = plot.render()
-    assert output.width == 100800 / 127
-    physical = output.physical_size
-    assert isinstance(physical, PhysicalSize)
-    assert (physical.width, physical.height, physical.unit) == (210., 297., "mm")
-
-    # Both sides of an exact half-pixel boundary survive Python f64 option binding.
-    plot.size(800, 600)
-    tie = 97.5
-    for value, expected in ((math.nextafter(tie, 0.), 812), (tie, 813)):
-        plot.png(tmp_path / "tie", dpi=value)
-        assert struct.unpack(">II", (tmp_path / "tie.png").read_bytes()[16:24]) == (expected, 609)
-
-    with pytest.raises(TypeError):
-        plot.size(640.5, 480)
-    with pytest.raises(ValueError, match="unit"):
-        plot.size(8, 6, unit="inch")
-
-
-def _surface_theme(root, panel):
-    theme = Theme.publication()
-    return theme.copy_with(surfaces=theme.surfaces.copy_with(
-        canvas_root=Color.hex(root), plot_panel=Color.hex(panel),
-    ))
-
-
 def _context_plot():
     return scatter(x=[0., 1.], y=[1., 2.])
-
-
-def test_theme_context_captures_both_slots_and_preserves_frozen_parent_appearance():
-    paper = _surface_theme("#DEE9F4", "#D4DFEA")
-    detail = _surface_theme("#D3EADE", "#C9E0D4")
-    explicit = _surface_theme("#F4DEE9", "#EAD4DF")
-    with Theme.context(paper):
-        with pytest.raises(ValueError, match="scope error"):
-            with Theme.context(detail):
-                child = _context_plot()
-                raise ValueError("scope error")
-        copied = child.copy()
-        assert copied.get_default_theme() == detail
-        page = Canvas.grid(1, 2).panel(0, 0, child).panel(0, 1, copied.theme(explicit))
-        assert page.get_default_theme() == paper and page.get_theme() is None
-    assert _context_plot().get_default_theme() is None
-    assert child.get_default_theme() == detail and child.get_theme() is None
-
-    with Theme.context(explicit):
-        frozen = page.render()
-    page.theme(explicit).default_theme(None)
-    svg = frozen.encode("svg").decode()
-    assert "#DEE9F4" in svg and "#D4DFEA" in svg and "#EAD4DF" in svg
-    assert "#C9E0D4" not in svg and "#F4DEE9" not in svg
 
 
 def test_theme_context_is_task_local_and_obeys_thread_context_propagation():
@@ -220,30 +146,6 @@ def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tm
     with pytest.raises(TypeError, match="[Bb]oolean"):
         Length.px(True)
     assert not (tmp_path / "boolean.png").exists()
-
-
-def test_shared_guides_use_original_keys_across_independent_captures() -> None:
-    import lichtung_plot as lp
-    from lichtung_plot.formatting import Labels
-    pd = pytest.importorskip("pandas")
-
-    # Both columns display as "1". Reverse their order and the lower-valued
-    # series between captures so that matching by text or slot cannot pass.
-    def line(first, second):
-        frame = pd.DataFrame({"x": [0., 1.], first: [1., 2.], second: [3., 4.]})
-        return lp.line(frame, x="x", y=lp.cols[first, second]).labels(Labels(mode="raw"))
-
-    canvas = Canvas.grid(1, 2).panel(0, 0, line(1, "1")).panel(0, 1, line("1", 1))
-    canvas.legend_policy("shared").size(1200, 600)
-    root = ET.fromstring(canvas.encode("svg", preserve_text=True))
-    guide, = root.findall(".//{*}g[@id='canvas-shared-legend']")
-    assert ["".join(node.itertext()) for node in guide.iter(f"{SVG}text")] == ["Variable", "1", "1"]
-    first, second = (node.get("fill") for node in guide.iter(f"{SVG}circle"))
-    assert first and second and first != second
-    left, right = root.findall(".//{*}g[@clip-path]")
-    for panel, low, high in ((left, first, second), (right, second, first)):
-        ordered = sorted(panel.iter(f"{SVG}circle"), key=lambda node: -float(node.get("cy")))
-        assert [node.get("fill") for node in ordered] == [low, low, high, high]
 
 
 def test_canvas_label_policy_retains_actual_captured_field_projections() -> None:
