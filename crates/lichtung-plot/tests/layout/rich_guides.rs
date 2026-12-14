@@ -1,7 +1,9 @@
 use lichtung_plot::{
     coordinates::Orientation,
     elements::{LayerKey, LayerSlot, PointLayer},
-    guides::{CanvasLegendPolicy, LegendComposition, LegendEntry, LegendGroup, LegendSymbol},
+    guides::{
+        CanvasLegendPolicy, GuideHit, LegendComposition, LegendEntry, LegendGroup, LegendSymbol,
+    },
     kind,
     layout::PanelPath,
     output::Format,
@@ -359,10 +361,20 @@ fn shared_guide_freezes_the_font_selected_at_parent_width() -> Result<()> {
     Ok(())
 }
 
+fn polygon_corner(polygon: roxmltree::Node<'_, '_>) -> (f64, f64) {
+    let vertices = polygon.attribute("points").unwrap();
+    let (x, y) = vertices
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .split_once(',')
+        .unwrap();
+    (x.parse().unwrap(), y.parse().unwrap())
+}
+
 #[test]
 fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()> {
     use lichtung_plot::{
-        guides::GuideHit,
         layout::{InkExtent, PaintRole, RectRef},
         recipe::CanvasRecipeScope,
     };
@@ -433,10 +445,8 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
 
     // Probe the old frame at the published keys, not at the label boxes.
     for (index, color) in [blue, other, clear, blue].into_iter().enumerate() {
-        let vertices = swatches[index].attribute("points").unwrap();
-        let corner = vertices.split_whitespace().next().unwrap();
-        let (x, y) = corner.split_once(',').unwrap();
-        let (x, y) = (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap() - 0.5);
+        let (x, y) = polygon_corner(swatches[index]);
+        let y = y - 0.5;
         assert!(frame.hit_test((x - 0.5, y))?.is_empty());
         let hits = frame.hit_test((x + 0.5, y))?;
         if color == clear {
@@ -489,10 +499,7 @@ fn authored_group_does_not_join_a_shared_continuous_guide() -> Result<()> {
 
 #[test]
 fn unlabelled_strip_keeps_duplicate_identity_across_a_transparent_cell() -> Result<()> {
-    use lichtung_plot::{
-        guides::GuideHit,
-        layout::{InkExtent, PaintRole},
-    };
+    use lichtung_plot::layout::{InkExtent, PaintRole};
 
     let blue = Color::rgba(0, 24, 96, 0.5)?;
     let strip = LegendGroup::swatches([blue, Color::rgba(1, 2, 3, 0.)?, blue])?.cell_size(19.25)?;
@@ -526,7 +533,8 @@ fn unlabelled_strip_keeps_duplicate_identity_across_a_transparent_cell() -> Resu
 
 #[test]
 fn reused_colorbar_formats_at_each_canvas_anchor() -> Result<()> {
-    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(7., 7.)?))?;
+    let value = 7_f64.next_up();
+    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(value, value)?))?;
     let bar = LegendGroup::colorbar(scale)?.format(
         lichtung_plot::NumericFormat::default().set_function(|ctx| {
             let (_, column) = ctx.owner().canvas_cell().unwrap();
@@ -535,12 +543,72 @@ fn reused_colorbar_formats_at_each_canvas_anchor() -> Result<()> {
             ]))
         }),
     );
-    let out = Canvas::grid(1, 2)?
+    let frame = Canvas::grid(1, 2)?
         .panel(0, 0, &bar)?
         .panel(0, 1, bar)?
-        .render()?;
-    let display = svg(&out)?;
+        .render_for_picking()?;
+    let out = frame.output();
+    let display = svg(out)?;
     assert!(display.contains(">column 0</text>") && display.contains(">column 1</text>"));
+    let panel = PanelPath::from((0, 1));
+    let ink = out
+        .text_metrics_in(&panel, TextTarget::guide_number(0, 0))?
+        .page_ink_bounds()
+        .unwrap();
+    let center = (ink.left() + ink.width() / 2., ink.top() + ink.height() / 2.);
+    let hits = frame.hit_test_with_radius(center, ink.height())?;
+    let expected = GuideHit::ColorbarTick {
+        section: 0,
+        index: 0,
+        value,
+    };
+    assert_eq!(hits[0].panel(), &panel);
+    assert_eq!(hits[0].guide(), Some(&expected));
+    Ok(())
+}
+
+#[test]
+fn routed_colorbar_picks_the_source_interval_beside_a_transparent_bin() -> Result<()> {
+    use lichtung_plot::{data::IntervalClosed, guides::Legend};
+
+    let ramp = lichtung_plot::Theme::publication()
+        .color_scales()
+        .get_sequential()
+        .reversed();
+    let scale = ContinuousColorScale::binned([0., 2., 9.], true, Some(ramp))?
+        .alpha_range(Some((0., 0.375)))?;
+    let color = scale.map_value(Some(9.))?;
+    let plot = Plot::heatmap(
+        CategoryValues::new("x", ["A", "B"])?,
+        CategoryValues::new("y", ["run", "run"])?,
+        NumericValues::new("mass", [1., 8.]),
+    )
+    .continuous_color_scale(scale);
+    let frame = Canvas::grid(1, 2)?
+        .panel(0, 0, plot)?
+        .panel(0, 1, Legend::from_panel((0, 0)))?
+        .render_for_picking()?;
+    // Probe both sides of the published join in the destination, not the heatmap.
+    let display = svg(frame.output())?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let tile = doc
+        .descendants()
+        .rfind(|n| n.has_tag_name("polygon"))
+        .unwrap();
+    let (x, y) = polygon_corner(tile);
+    assert!(frame.hit_test((x + 1., y + 0.25))?.is_empty());
+    let hits = frame.hit_test((x + 1., y - 0.25))?;
+    let expected = GuideHit::ColorbarBin {
+        section: 0,
+        index: 1,
+        lower: 2.,
+        upper: 9.,
+        closed: IntervalClosed::Right,
+        color,
+    };
+    assert_eq!(hits[0].guide(), Some(&expected));
+    assert_eq!(hits[0].panel(), &PanelPath::from((0, 1)));
+    assert!(hits[0].element().is_none() && hits[0].source_rows().is_none());
     Ok(())
 }
 

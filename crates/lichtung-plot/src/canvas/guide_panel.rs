@@ -170,8 +170,26 @@ impl Root<'_> {
 pub(super) struct GuidePanelPlan {
     pub(super) anchor: usize,
     pub(super) role: PaintRole,
-    pub(super) layer: String,
+    layer: String,
     pub(super) draw: LegendDrawPlan,
+    descriptor: std::sync::Arc<PreparedGuide>,
+}
+
+impl GuidePanelPlan {
+    pub(super) fn paint(
+        &self,
+        backend: &mut dyn crate::render::backend::Backend,
+        owner: &PanelPath,
+        picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
+    ) -> Result<()> {
+        use crate::render::backend::{with_layer, with_paint};
+        with_paint(backend, owner, self.role, None, |backend| {
+            with_layer(backend, &self.layer, |backend| {
+                self.draw
+                    .draw_panel(backend, owner, &self.descriptor, picking)
+            })
+        })
+    }
 }
 
 pub(crate) struct GuidePanel {
@@ -251,6 +269,7 @@ impl GuidePanel {
             },
             layer: format!("panel-{anchor}-legend"),
             draw: resolved.legend.select(bounds)?,
+            descriptor: self.slot.descriptor.clone(),
         }))
     }
 

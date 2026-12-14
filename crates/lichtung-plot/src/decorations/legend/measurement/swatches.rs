@@ -251,7 +251,7 @@ impl MeasuredSwatches {
             } else {
                 (x, x + side, y - end, y - start)
             };
-            emit(LegendCall::Swatch {
+            emit(LegendCall::Sample {
                 section,
                 index,
                 style: FillStyle::tile(color),

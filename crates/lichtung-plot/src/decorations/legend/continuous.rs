@@ -642,7 +642,7 @@ impl MeasuredColorBody {
                 } else {
                     gradient.y1 - gradient.y0
                 };
-                for &(f0, f1, col) in blocks.iter() {
+                for (index, &(f0, f1, col)) in blocks.iter().enumerate() {
                     let fill = FillStyle::tile(col);
                     let quad = if self.horizontal {
                         let bx0 = gradient.x0 + span * f0;
@@ -663,7 +663,12 @@ impl MeasuredColorBody {
                             Point2D::new(gradient.x0, by1),
                         ]
                     };
-                    emit(LegendCall::Fill(quad, fill))?;
+                    emit(LegendCall::Sample {
+                        section,
+                        index,
+                        points: quad,
+                        style: fill,
+                    })?;
                 }
             }
             ColorbarPaint::Gradient(stops) => emit(LegendCall::Gradient(

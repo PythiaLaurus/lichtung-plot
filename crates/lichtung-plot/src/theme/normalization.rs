@@ -331,6 +331,34 @@ impl Normalization {
         })
     }
 
+    /// Original interval of a painted bin. The domain's outer limits always belong
+    /// to their adjacent bin, independent of the internal boundary convention.
+    pub(crate) fn bin_interval(
+        &self,
+        index: usize,
+    ) -> Result<(f64, f64, crate::data::IntervalClosed)> {
+        use crate::data::IntervalClosed;
+        let Self::Binned {
+            boundaries,
+            right_closed,
+        } = self
+        else {
+            return Err(Error::Render("colorbar sample lacks bin boundaries".into()));
+        };
+        let [lower, upper, rest @ ..] = boundaries.get(index..).unwrap_or_default() else {
+            return Err(Error::Render(
+                "colorbar bin index exceeds its boundaries".into(),
+            ));
+        };
+        let closed = match (*right_closed, index) {
+            (true, 0) => IntervalClosed::Both,
+            (true, _) => IntervalClosed::Right,
+            (false, _) if rest.is_empty() => IntervalClosed::Both,
+            (false, _) => IntervalClosed::Left,
+        };
+        Ok((*lower, *upper, closed))
+    }
+
     /// Non-portable user-supplied forward/inverse normalization (`FuncNorm`).
     pub fn function(
         forward: impl Fn(f64) -> Result<f64> + Send + Sync + 'static,

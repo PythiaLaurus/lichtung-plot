@@ -677,7 +677,7 @@ impl PickFrame {
     /// Exact visible hit test at top-down CSS pixel `point` with non-negative CSS pixel `radius`.
     ///
     /// Hits are returned front-to-back (topmost visible paint pass first) and include only
-    /// elements and guide keys whose actual frozen painted ink contributes visibly at `point`
+    /// elements and guide members whose actual frozen painted ink contributes visibly at `point`
     /// (or within `radius`), respecting exact stroke dashes and `gap_paint`, caps/joins/miter,
     /// fill rules and holes, clipping, glyph outlines, pixel alpha, spatial paint alpha,
     /// opaque occlusion (including non-pickable chrome), and W3C group compositing.

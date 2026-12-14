@@ -4303,11 +4303,7 @@ impl Canvas {
         for panel in &content.guide_panels {
             let owner =
                 PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
-            with_paint(backend, &owner, panel.role, None, |backend| {
-                with_layer(backend, &panel.layer, |backend| {
-                    panel.draw.draw_panel(backend, &owner, picking)
-                })
-            })?;
+            panel.paint(backend, &owner, picking)?;
         }
         for (index, panel) in &content.fixed_panels {
             let owner = PanelPath::root().panel(index / self.columns, index % self.columns);
