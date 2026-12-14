@@ -452,8 +452,36 @@ and `AxisRef.y()` for vertical ones. See `specs/05_LAYOUT_SYSTEM.md`.
 
 ## Independent legend panels
 
-Use a `LegendGroup` to explain literal colors in a Canvas grid. It needs no
-data plot and stays independent of any shared legend.
+Use a `LegendGroup` for a colorbar or literal keys in a Canvas grid. It needs
+no data plot and stays independent of any shared legend.
+
+For a colorbar, give the scale its own domain. Values increase upwards by
+default (`"vertical"`) or to the right (`"horizontal"`).
+
+```python
+from lichtung_plot import Canvas, NumericFormat, Text
+from lichtung_plot.guides import LegendGroup
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.scales import ColorDomain, ContinuousColorScale
+from lichtung_plot.text import TextTarget
+
+scale = ContinuousColorScale.diverging(0, domain=ColorDomain(-2, 6))
+bar = LegendGroup.colorbar(
+    scale, title=Text("Temperature change"), orientation="horizontal",
+    format=NumericFormat(suffix=" °C"),
+)
+out = Canvas.grid(1, 1).panel(0, 0, bar).name_panel(0, 0, "change").render()
+anchor = PanelPath.root().panel("change")
+center = out.text_metrics(TextTarget.guide_number(0, 1), panel=anchor)
+```
+
+`format=None` uses the native numeric defaults. A set formatter sees the
+complete tick set for each placement, with `context.owner.canvas_cell`
+identifying its anchor. Query an optional explanation with
+`TextTarget.guide_explanation(0)`. Frozen output queries do not call the
+formatter again.
+
+For literal keys, supply the entries in display order:
 
 ```python
 from lichtung_plot import Canvas, Color, Text

@@ -3,7 +3,7 @@
 from typing_extensions import assert_type
 from io import BytesIO
 
-from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
+from lichtung_plot import Canvas, Color, Element, NumericFormat, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.coordinates import Axis, AxisRef, TimeTicks
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
@@ -12,7 +12,7 @@ from lichtung_plot.formatting import NumericExplanation
 from lichtung_plot.guides import LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
-from lichtung_plot.scales import ScaleChannel, ScaleRef
+from lichtung_plot.scales import ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
     FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
@@ -190,6 +190,14 @@ def axis_panel_contract(times: TimeTicks, labels: list[tuple[float, str]]) -> No
     Axis.top(window=(0, 1), ticks=labels)
     Axis.right(window=(0, 1), major=times)  # type: ignore[call-overload]
     Axis.bottom(window=(0, 1), major=[("category", "label")])  # type: ignore[list-item]
+
+
+def colorbar_contract(scale: ContinuousColorScale, fmt: NumericFormat) -> None:
+    bar = LegendGroup.colorbar(scale, title=Text("Value"), orientation="horizontal", format=fmt)
+    assert_type(bar, LegendGroup)
+    LegendGroup.colorbar(Color(0, 0, 0))  # type: ignore[arg-type]
+    LegendGroup.colorbar(scale, orientation="right")  # type: ignore[arg-type]
+    LegendGroup.colorbar(scale, format=".2f")  # type: ignore[arg-type]
 
 
 def guide_panel_contract() -> None:

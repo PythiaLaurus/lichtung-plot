@@ -488,11 +488,8 @@ impl PyCanvasOwner {
             (panel.native.clone().into(), Vec::new())
         } else if let Ok(axis) = content.cast::<values::numeric::PyAxis>() {
             axis.get().panel_content(py)?
-        } else if let Ok(group) = content.extract::<PyRef<'_, values::PyLegendGroup>>() {
-            (
-                PanelContent::try_from(&group.native).map_err(crate::native_error)?,
-                Vec::new(),
-            )
+        } else if let Ok(group) = content.cast::<values::PyLegendGroup>() {
+            group.get().panel_content(py)?
         } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
             let (native, r) = layer.snapshot_parts(py)?;
             (

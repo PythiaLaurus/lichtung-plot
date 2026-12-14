@@ -4598,6 +4598,12 @@ class LegendGroup:
     def __new__(cls, _unavailable: NoReturn, /) -> LegendGroup: ...
     @staticmethod
     def entries(entries: Sequence[LegendEntry], *, title: _Text | None = None) -> LegendGroup: ...
+    @staticmethod
+    def colorbar(
+        scale: ContinuousColorScale, *, title: _Text | None = None,
+        orientation: Literal["vertical", "horizontal"] = "vertical",
+        format: NumericFormat | None = None,
+    ) -> LegendGroup: ...
 
 @final
 class TextPanel:
