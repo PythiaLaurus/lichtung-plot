@@ -70,7 +70,7 @@ fn checked_i64(value: i128) -> Result<i64, Error> {
 }
 
 /// Exact signed rational `num / den` with `den > 0`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 struct Rational {
     num: BigInt,
     den: BigInt,
@@ -195,19 +195,33 @@ impl Rational {
         Ok(Self { num, den })
     }
 
-    fn floor_i128(&self) -> Result<i128, Error> {
+    fn floor_bigint(&self) -> BigInt {
         let q = &self.num / &self.den;
         let r = &self.num % &self.den;
-        let result = if r < BigInt::ZERO { q - 1_u8 } else { q };
-        i128::try_from(&result)
+        if r < BigInt::ZERO {
+            q - 1_u8
+        } else {
+            q
+        }
+    }
+
+    fn ceil_bigint(&self) -> BigInt {
+        let q = &self.num / &self.den;
+        let r = &self.num % &self.den;
+        if r > BigInt::ZERO {
+            q + 1_u8
+        } else {
+            q
+        }
+    }
+
+    fn floor_i64(&self) -> Result<i64, Error> {
+        i64::try_from(&self.floor_bigint())
             .map_err(|_| Error::Render("cut linear bound overflowed layout quanta".into()))
     }
 
-    fn ceil_i128(&self) -> Result<i128, Error> {
-        let q = &self.num / &self.den;
-        let r = &self.num % &self.den;
-        let result = if r > BigInt::ZERO { q + 1_u8 } else { q };
-        i128::try_from(&result)
+    fn ceil_i64(&self) -> Result<i64, Error> {
+        i64::try_from(&self.ceil_bigint())
             .map_err(|_| Error::Render("cut linear bound overflowed layout quanta".into()))
     }
 
@@ -234,6 +248,14 @@ impl Rational {
             .map_err(|_| Error::Render("cut position overflowed layout quanta".into()))
     }
 }
+
+impl PartialEq for Rational {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.num * &other.den) == (&other.num * &self.den)
+    }
+}
+
+impl Eq for Rational {}
 
 impl Ord for Rational {
     fn cmp(&self, other: &Self) -> Ordering {
@@ -299,6 +321,7 @@ fn validate_open_interval(axis_name: &str, decoded: &[(Rational, Rational)]) -> 
         };
     apply_strict_positive(decoded[0].0.clone(), decoded[0].1.clone(), (0, None))?;
     for index in 1..decoded.len() {
+        crate::operation::check()?;
         let df = decoded[index].0.sub(&decoded[index - 1].0);
         let do_ = decoded[index].1.sub(&decoded[index - 1].1);
         apply_strict_positive(df, do_, (index - 1, Some(index)))?;
@@ -345,6 +368,7 @@ pub(crate) fn validate_cuts(axis_name: &str, cuts: &[PositionComponent]) -> Resu
     }
     let mut decoded = admitted(cuts.len())?;
     for (index, &cut) in cuts.iter().enumerate() {
+        crate::operation::check()?;
         let (f, o) = cut.components();
         let fraction = Rational::from_f64_shifted(f, 0).map_err(|_| {
             Error::Data(format!("Canvas::split {axis_name}[{index}] must be finite").into())
@@ -372,6 +396,7 @@ pub(crate) fn validate_cuts(axis_name: &str, cuts: &[PositionComponent]) -> Resu
         decoded.push((fraction, offset));
     }
     for index in 1..decoded.len() {
+        crate::operation::check()?;
         let df = decoded[index].0.sub(&decoded[index - 1].0);
         let do_ = decoded[index].1.sub(&decoded[index - 1].1);
         if df.is_zero() && do_.is_zero() {
@@ -452,6 +477,7 @@ fn quantize_ordered_cuts(
     let cuts_name = axis.cuts_name();
     let mut rel_cuts = admitted(decoded.len())?;
     for (index, cut) in decoded.iter().enumerate() {
+        crate::operation::check()?;
         let abs_q = cut.quantize(origin_q, span_q)?;
         let rel_q = i128::from(abs_q) - i128::from(origin_q);
         if rel_q <= 0 || rel_q >= i128::from(span_q) {
@@ -463,6 +489,7 @@ fn quantize_ordered_cuts(
         rel_cuts.push(rel_q);
     }
     for index in 1..rel_cuts.len() {
+        crate::operation::check()?;
         match rel_cuts[index].cmp(&rel_cuts[index - 1]) {
             Ordering::Equal => {
                 return Ok(FitOutcome::Miss(scope.failure(
@@ -522,6 +549,7 @@ fn evaluate_at_span(
     let mut tracks = admitted(track_count)?;
     let mut inner_sizes = admitted(track_count)?;
     for track in 0..track_count {
+        crate::operation::check()?;
         let start = if track == 0 {
             0_i128
         } else {
@@ -565,6 +593,7 @@ fn evaluate_at_span(
     }
     let mut least_miss = None;
     for &index in order {
+        crate::operation::check()?;
         let child = &children[index];
         let end = child.start + child.span - 1;
         let outer_span = i128::from(tracks[end].1) - i128::from(tracks[child.start].0);
@@ -597,16 +626,17 @@ fn evaluate_at_span(
 fn satisfies_positive_preferences(
     alloc: &CutAxisAllocation,
     constraints: &[AxisConstraint<'_>],
-) -> bool {
+) -> Result<bool, Error> {
     for c in constraints {
+        crate::operation::check()?;
         if c.slope.is_positive() {
             let span = i128::from(alloc.tracks[c.end].1) - i128::from(alloc.tracks[c.start].0);
             if span < c.pref_total {
-                return false;
+                return Ok(false);
             }
         }
     }
-    true
+    Ok(true)
 }
 
 /// Allocate one Grid axis partitioned by explicit cuts.
@@ -639,14 +669,22 @@ pub(crate) fn allocate_cut_axis(
         || insets.len() != track_count
         || gap_q < 0
         || declared_em.is_some_and(|em| em < 0)
-        || insets.iter().any(|edges| edges[0] < 0 || edges[1] < 0)
     {
         return Err(Error::Render(
             "Canvas cut axis has invalid topology or spacing".into(),
         ));
     }
+    for edges in insets {
+        crate::operation::check()?;
+        if edges[0] < 0 || edges[1] < 0 {
+            return Err(Error::Render(
+                "Canvas cut axis has invalid topology or spacing".into(),
+            ));
+        }
+    }
     let mut order = admitted(children.len())?;
     for (index, child) in children.iter().enumerate() {
+        crate::operation::check()?;
         if child.span == 0
             || child
                 .start
@@ -662,13 +700,13 @@ pub(crate) fn allocate_cut_axis(
         order.push(index);
     }
     order.sort_unstable_by(|&left, &right| children[left].address.cmp(children[right].address));
-    if order
-        .windows(2)
-        .any(|pair| children[pair[0]].address == children[pair[1]].address)
-    {
-        return Err(Error::Render(
-            "Canvas cut child address is duplicated".into(),
-        ));
+    for pair in order.windows(2) {
+        crate::operation::check()?;
+        if children[pair[0]].address == children[pair[1]].address {
+            return Err(Error::Render(
+                "Canvas cut child address is duplicated".into(),
+            ));
+        }
     }
     order.sort_unstable_by(|&left, &right| {
         children[left]
@@ -679,6 +717,7 @@ pub(crate) fn allocate_cut_axis(
 
     let mut decoded = admitted(cuts.len())?;
     for &cut in cuts {
+        crate::operation::check()?;
         decoded.push(DecodedCut::decode(cut)?);
     }
 
@@ -721,6 +760,7 @@ pub(crate) fn allocate_cut_axis(
     let mut constraints = admitted(constraint_count)?;
     let track_pref = i128::from(declared_em.unwrap_or(1).max(1));
     for (track, edges) in insets.iter().enumerate() {
+        crate::operation::check()?;
         let inset_sum = i128::from(edges[0]) + i128::from(edges[1]);
         let (rate, constant) = linear_span(track, track);
         constraints.push(AxisConstraint {
@@ -736,6 +776,7 @@ pub(crate) fn allocate_cut_axis(
         });
     }
     for &index in &order {
+        crate::operation::check()?;
         let child = &children[index];
         let end = child.start + child.span - 1;
         let inset_sum = i128::from(insets[child.start][0]) + i128::from(insets[end][1]);
@@ -760,6 +801,7 @@ pub(crate) fn allocate_cut_axis(
     let mut fixed_miss = None;
 
     for c in &constraints {
+        crate::operation::check()?;
         let rhs = Rational::from_i128(c.hard_total).sub(&c.constant);
         if c.slope.is_zero() {
             let infeasible = if c.start == 0 && c.end < last_track {
@@ -858,6 +900,7 @@ pub(crate) fn allocate_cut_axis(
 
     let mut p_lo = h_lo;
     for c in &constraints {
+        crate::operation::check()?;
         if c.slope.is_positive() {
             let rhs = Rational::from_i128(c.pref_total).sub(&c.constant);
             let bound = rhs.div(&c.slope)?;
@@ -867,17 +910,19 @@ pub(crate) fn allocate_cut_axis(
         }
     }
 
-    let raw_upper = match &h_hi {
-        Some((hi, _)) => Some(checked_i64(hi.floor_i128()?)?),
-        None => None,
-    };
     let (s_exact, upper_clamped) = match &h_hi {
         Some((hi, _)) if p_lo > *hi => (hi.clone(), true),
         _ => (p_lo, false),
     };
-
-    let s_floor = checked_i64(s_exact.floor_i128()?)?;
-    let s_ceil = checked_i64(s_exact.ceil_i128()?)?;
+    let s_floor = s_exact.floor_i64()?;
+    let s_ceil = s_exact.ceil_i64()?;
+    // Keep inactive huge upper bounds exact; only an upper bound within representable
+    // root dimensions can constrain integer CSS-pixel root rounding.
+    let max_root_span = i64::from(u32::MAX) * 1024;
+    let raw_upper = h_hi
+        .as_ref()
+        .and_then(|(hi, _)| i64::try_from(&hi.floor_bigint()).ok())
+        .filter(|&limit| limit <= max_root_span);
     let mut floor_feasible = None;
 
     if s_floor < s_ceil && s_floor >= 1 {
@@ -894,7 +939,7 @@ pub(crate) fn allocate_cut_axis(
             upper_clamped,
         )? {
             alloc.upper_bound = raw_upper;
-            if upper_clamped || satisfies_positive_preferences(&alloc, &constraints) {
+            if upper_clamped || satisfies_positive_preferences(&alloc, &constraints)? {
                 return Ok(FitOutcome::Measured(alloc));
             }
             floor_feasible = Some(alloc);
