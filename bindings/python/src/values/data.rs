@@ -993,6 +993,18 @@ fn temporal_local(value: &Bound<'_, PyAny>) -> PyResult<LocalTimestamp> {
     }
 }
 
+pub(crate) fn capture_axis_window(window: &Bound<'_, PyTuple>) -> PyResult<(AxisValue, AxisValue)> {
+    if window.len() != 2 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "window must be a (min, max) tuple",
+        ));
+    }
+    Ok((
+        capture_axis_value(&window.get_item(0)?)?,
+        capture_axis_value(&window.get_item(1)?)?,
+    ))
+}
+
 pub(crate) fn capture_axis_value(value: &Bound<'_, PyAny>) -> PyResult<AxisValue> {
     if value.is_instance_of::<PyBool>() {
         return Err(PyTypeError::new_err(

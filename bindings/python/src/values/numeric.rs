@@ -25,6 +25,22 @@ pub(crate) use axis::{AxisRoots, PyAxis};
 pub(crate) use scale::{PyAxisInterval, PyMinorTicks};
 pub(crate) use time::PyTimeTicks;
 
+pub(crate) fn tick_policy_object(
+    py: Python<'_>,
+    policy: core::coordinates::AxisTickPolicy,
+    roots: CallbackRoots,
+) -> PyResult<Py<PyAny>> {
+    use core::coordinates::AxisTickPolicy;
+    match policy {
+        AxisTickPolicy::Numeric(ticks) => {
+            Ok(Py::new(py, PyTickGeneration::from_parts(ticks, roots))?.into_any())
+        }
+        AxisTickPolicy::Time(ticks) => {
+            Ok(Py::new(py, PyTimeTicks::from_parts(ticks, roots))?.into_any())
+        }
+    }
+}
+
 fn cleared() -> PyErr {
     PyRuntimeError::new_err("numeric configuration has been cleared by garbage collection")
 }
