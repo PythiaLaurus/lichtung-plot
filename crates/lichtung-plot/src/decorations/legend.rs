@@ -28,6 +28,8 @@ use crate::Error;
 pub(crate) mod alpha;
 mod continuous;
 pub(crate) mod discrete;
+mod glyph;
+use glyph::{Glyph, KeyAddress};
 mod identity;
 mod measurement;
 pub(crate) mod source;
@@ -46,15 +48,15 @@ pub(crate) enum LegendCall {
         Point2D,
         std::sync::Arc<Vec<crate::render::backend::GradientStop>>,
     ),
-    Fill([Point2D; 4], FillStyle),
+    Fill([Point2D; 4], FillStyle, Option<KeyAddress>),
     Sample {
         section: usize,
         index: usize,
         points: [Point2D; 4],
         style: FillStyle,
     },
-    Line([Point2D; 2], LineStyle),
-    Point([Point2D; 1], PointStyle),
+    Line([Point2D; 2], LineStyle, Option<KeyAddress>),
+    Point([Point2D; 1], PointStyle, Option<KeyAddress>),
     Text(usize, GuideText, crate::render::backend::PlacedText),
     Hidden(usize, GuideText, f64),
 }
@@ -85,6 +87,15 @@ impl LegendCall {
                     value,
                 }))
             }
+            Self::Point(_, ref style, Some(key)) => Ok(Some(key.hit(
+                style.color,
+                style.outline.as_ref().map(|stroke| stroke.color),
+            ))),
+            Self::Line(_, ref style, Some(key)) => Ok(Some(key.hit(style.color, None))),
+            Self::Fill(_, ref style, Some(key)) => Ok(Some(key.hit(
+                style.color,
+                (style.stroke_width > 0.).then_some(style.stroke),
+            ))),
             Self::Sample {
                 section,
                 index,
@@ -124,11 +135,11 @@ impl LegendCall {
             Self::Gradient(bounds, start, end, stops) => {
                 geometry.linear_gradient(*bounds, *start, *end, stops, None)
             }
-            Self::Fill(points, style) | Self::Sample { points, style, .. } => {
+            Self::Fill(points, style, _) | Self::Sample { points, style, .. } => {
                 geometry.polygon(points, style, None)
             }
-            Self::Line(points, style) => geometry.line(points, style, None),
-            Self::Point(points, style) => geometry.scatter_with_clip(points, style, None),
+            Self::Line(points, style, _) => geometry.line(points, style, None),
+            Self::Point(points, style, _) => geometry.scatter_with_clip(points, style, None),
             Self::Hidden(..) => Ok(()),
             Self::Text(_, _, text) => geometry.text(text.placement, &text.plan, None),
         }
@@ -142,11 +153,11 @@ impl LegendCall {
             Self::Gradient(bounds, start, end, stops) => {
                 backend.draw_linear_gradient(*bounds, *start, *end, stops)
             }
-            Self::Fill(points, style) | Self::Sample { points, style, .. } => {
+            Self::Fill(points, style, _) | Self::Sample { points, style, .. } => {
                 backend.draw_polygon(points, style)
             }
-            Self::Line(points, style) => backend.draw_line(points, style),
-            Self::Point(points, style) => backend.draw_scatter(points, style),
+            Self::Line(points, style, _) => backend.draw_line(points, style),
+            Self::Point(points, style, _) => backend.draw_scatter(points, style),
             Self::Text(section, role, text) => backend.draw_layout_text(
                 LayoutTextSlot::Guide(*section, *role),
                 text.placement,
@@ -265,6 +276,8 @@ pub(crate) fn address_role(position: crate::guides::LegendPosition) -> crate::la
 /// Exact visible components of one legend glyph.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ResolvedGuideKey {
+    /// Literal overlays have no mapped slots or explanation mask.
+    ordered: std::sync::Arc<[Glyph]>,
     point: Option<PointStyle>,
     line: Option<LineStyle>,
     fill: Option<FillStyle>,
@@ -273,7 +286,8 @@ pub(crate) struct ResolvedGuideKey {
 
 impl PartialEq for ResolvedGuideKey {
     fn eq(&self, other: &Self) -> bool {
-        optional_point_style_eq(self.point.as_ref(), other.point.as_ref())
+        self.ordered == other.ordered
+            && optional_point_style_eq(self.point.as_ref(), other.point.as_ref())
             && optional_line_style_eq(self.line.as_ref(), other.line.as_ref())
             && optional_fill_style_eq(self.fill.as_ref(), other.fill.as_ref())
             && self.explanation == other.explanation
@@ -292,86 +306,6 @@ impl ResolvedGuideKey {
         } else {
             "explanation mask"
         }
-    }
-
-    fn glyph_ink(
-        &self,
-        metrics: &LegendMetrics,
-    ) -> Result<crate::render::geometry::GeometryBox, Error> {
-        let half_width = metrics.handle_w / 2.0;
-        let half_height = metrics.font_size * 0.32;
-        let mut ink = crate::render::geometry::GeometrySnapshot::new();
-        // Alpha never removes a component's structural key occupancy. Geometry
-        // and selected drawing share the same grammar and canonical materializer.
-        let mut occupied = self.clone();
-        if let Some(fill) = &mut occupied.fill {
-            fill.color = fill.color.with_alpha(1.0);
-            fill.stroke = fill.stroke.with_alpha(1.0);
-        }
-        if let Some(line) = &mut occupied.line {
-            line.color = line.color.with_alpha(1.0);
-        }
-        if let Some(point) = &mut occupied.point {
-            point.color = point.color.with_alpha(1.0);
-            if let Some(outline) = &mut point.outline {
-                outline.color = outline.color.with_alpha(1.0);
-            }
-        }
-        occupied.visit_calls(metrics, Point2D::new(0.0, 0.0), None, |call| {
-            call.geometry(&mut ink)
-        })?;
-
-        Ok(ink.bounds().iter().copied().fold(
-            crate::render::geometry::GeometryBox {
-                left: -half_width,
-                right: half_width,
-                bottom: -half_height,
-                top: half_height,
-                weight: 1.0,
-            },
-            crate::render::geometry::GeometryBox::union,
-        ))
-    }
-
-    fn visit_calls(
-        &self,
-        metrics: &LegendMetrics,
-        center: Point2D,
-        authored: Option<(usize, usize)>,
-        mut emit: impl FnMut(LegendCall) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        let half_width = metrics.handle_w / 2.0;
-        if let Some(fill) = &self.fill {
-            let half_height = metrics.font_size * 0.32;
-            let points = [
-                Point2D::new(center.x - half_width, center.y - half_height),
-                Point2D::new(center.x + half_width, center.y - half_height),
-                Point2D::new(center.x + half_width, center.y + half_height),
-                Point2D::new(center.x - half_width, center.y + half_height),
-            ];
-            emit(match authored {
-                Some((section, index)) => LegendCall::Sample {
-                    section,
-                    index,
-                    points,
-                    style: fill.clone(),
-                },
-                None => LegendCall::Fill(points, fill.clone()),
-            })?;
-        }
-        if let Some(line) = &self.line {
-            emit(LegendCall::Line(
-                [
-                    Point2D::new(center.x - half_width, center.y),
-                    Point2D::new(center.x + half_width, center.y),
-                ],
-                line.clone(),
-            ))?;
-        }
-        if let Some(point) = &self.point {
-            emit(LegendCall::Point([center], point.clone()))?;
-        }
-        Ok(())
     }
 }
 
@@ -985,11 +919,7 @@ impl Legend {
                 round.observe_text_block(title)?;
             }
             for (entry, slot) in section.entries().iter().zip(&layout.entries) {
-                round.observe_legend_glyph(
-                    entry.key.point.as_ref(),
-                    entry.key.line.as_ref(),
-                    entry.key.fill.as_ref(),
-                )?;
+                entry.key.observe(round)?;
                 round.observe_text_block(&slot.block)?;
                 for value in slot
                     .key

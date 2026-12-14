@@ -134,7 +134,7 @@ impl PyLegendEntry {
     #[new]
     fn new(label: &Bound<'_, PyAny>, symbol: &PyLegendSymbol) -> PyResult<Self> {
         Ok(Self {
-            native: LegendEntry::new(text_value(label)?, symbol.native),
+            native: LegendEntry::new(text_value(label)?, symbol.native.clone()),
         })
     }
 }

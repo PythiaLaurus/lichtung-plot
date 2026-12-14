@@ -470,6 +470,47 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
 }
 
 #[test]
+fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
+    use lichtung_plot::style::{LinePattern, PointShape, StyleOverride};
+
+    let ink = Color::rgb(24, 36, 48);
+    let wash = ink.alpha(0.375)?;
+    let stroke = LegendSymbol::line(wash)
+        .width(2.)?
+        .pattern(LinePattern::Solid)?;
+    let marker = LegendSymbol::point(ink)
+        .shape(PointShape::Circle)?
+        .radius(3)?
+        .point_outline(StyleOverride::Disabled)?;
+    let key = LegendSymbol::combine([stroke.clone(), marker, LegendSymbol::fill(wash), stroke])?;
+    let group = LegendGroup::entries([LegendEntry::new("overlay", key)])?;
+    let frame = Canvas::grid(1, 1)?
+        .panel(0, 0, group)?
+        .render_for_picking()?;
+    let display = svg(frame.output())?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let circle = doc
+        .descendants()
+        .find(|n| n.has_tag_name("circle"))
+        .unwrap();
+    let coord = |name| circle.attribute(name).unwrap().parse::<f64>().unwrap();
+    let parts = |dx| -> Result<Vec<_>> {
+        let hits = frame.hit_test((coord("cx") + dx, coord("cy")))?;
+        Ok(hits
+            .iter()
+            .map(|hit| match hit.guide() {
+                Some(&GuideHit::Symbol { part, color, .. }) => (part, color),
+                _ => panic!("unexpected key hit: {hit:?}"),
+            })
+            .collect())
+    };
+    // Only the opaque marker hides the first stroke. Both strokes survive beside it.
+    assert_eq!(parts(0.)?, [(3, wash), (2, wash), (1, ink)]);
+    assert_eq!(parts(4.)?, [(3, wash), (2, wash), (0, wash)]);
+    Ok(())
+}
+
+#[test]
 fn authored_group_does_not_join_a_shared_continuous_guide() -> Result<()> {
     let heat = Plot::heatmap(
         CategoryValues::new("x", ["A", "B"])?,

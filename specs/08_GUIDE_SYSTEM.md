@@ -164,9 +164,41 @@ the physical owners and frozen queries.
 ## Independent legend groups
 
 Rust `guides::LegendGroup::entries` accepts a nonempty ordered sequence of
-`LegendEntry::new(label, LegendSymbol::fill(color))`. Each label and the
-optional `.title(text)` accept `Text`, including rich runs and math. The fill
-retains the supplied RGBA without an outline, palette lookup or alpha mapping.
+`LegendEntry::new(label, symbol)`. Each label and the optional `.title(text)`
+accept `Text`, including rich runs and math.
+
+Rust `LegendSymbol` resolves missing components against the owning Canvas
+theme during preparation. `point`, `line` and `fill` take a literal `Color`
+(including its exact alpha) or `None` for the first mark accent with the
+role's fill or stroke alpha.
+
+- `point(color)` uses the primary point appearance and scatter radius.
+  `.shape(PointShape)`, `.radius(u32)` and `.point_outline(PointOutlineTheme)`
+  set a native circle or upward triangle, positive CSS-pixel radius and
+  independent radius-relative outline.
+- `line(color)` uses the series stroke. `.width(f32)` takes positive finite
+  CSS pixels; `.pattern(LinePattern)` uses native dashes, units and phase.
+- `fill(color)` remains a literal swatch with no outline. `fill(None)` uses
+  the bar body, including its outline. `.fill_outline(OutlineTheme)` sets
+  an independent solid stroke. Both outline setters accept `StyleOverride`
+  for explicit disabling or inheritance.
+
+Reject edits on the wrong kind of part, unsupported path markers and separate
+dash gap paints. `LegendSymbol::combine(parts)` overlays a nonempty sequence
+at one center. Flatten nested parts back to front without sorting or merging.
+Count each primitive once, including repeated and transparent paints. Their
+full structural extents reserve space; actual ink and picking follow the
+selected native commands, including stroke overhang, holes and clipping.
+Scientific keys retain their own role order.
+
+In a Rust `PickFrame`, a point, line, outlined fill or part of an overlay
+returns `GuideHit::Symbol { section, index, part, color, outline }`. These
+are the source section, key ordinal and flattened part ordinal (zero-based),
+and the original body or line RGBA and optional outline RGBA. Body and
+outline are one pick owner. Only visible parts contribute hits, front to
+back. The panel is the actual Canvas anchor. A lone outline-free fill
+retains the swatch contract below.
+
 In Python, import `LegendGroup`, `LegendEntry` and `LegendSymbol` from
 `lichtung_plot.guides`. Pass an ordered sequence of
 `LegendEntry(label, LegendSymbol.fill(color))` to
@@ -185,7 +217,7 @@ The group uses the Canvas guide typography, text layout defaults and frame.
 An omitted title has no font requirement, row, gap or frozen text slot.
 An explicit title follows ordinary guide-title rules, including visibility.
 Query section zero at the panel path with `TextTarget::guide_title(0)` and
-`TextTarget::guide_entry(0, i)`. In a Rust `PickFrame`, visible fill ink
+`TextTarget::guide_entry(0, i)`. In a Rust `PickFrame`, visible swatch ink
 returns the canonical Canvas anchor from `Hit::panel()` and
 `guides::GuideHit::Swatch { section: 0, index: i, color }` from `Hit::guide()`.
 In Python, `hit.panel` gives the same anchor and the read-only `hit.guide`
