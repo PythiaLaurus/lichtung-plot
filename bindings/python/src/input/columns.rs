@@ -675,27 +675,26 @@ pub(super) fn try_temporal_axis_scoped(
                     )));
                 }
             };
-            let ndim: usize = value.getattr("ndim")?.extract()?;
-            if ndim != 1 {
+            // Keep the original byte order and mask on the integer view. The
+            // ordinary array reader normalizes endianness and logical strides.
+            let order: String = dtype.getattr("byteorder")?.extract()?;
+            let view = value.call_method1("view", (format!("{order}i8"),))?;
+            let (Scratch::I64(ints), 1) = array::numpy(&view)? else {
                 return Err(PyTypeError::new_err(format!(
                     "{role}: timedelta64 array must be 1D"
                 )));
-            }
-            let ints: Vec<i64> = value
-                .call_method1("view", ("int64",))?
-                .call_method0("tolist")?
-                .extract()?;
+            };
             let mut out = Vec::with_capacity(ints.len());
             for raw in ints {
-                if raw == i64::MIN {
+                let Some(raw) = raw.filter(|&v| v != i64::MIN) else {
                     out.push(None);
-                } else {
-                    let ns = i128::from(raw)
-                        .checked_mul(step)
-                        .and_then(|v| v.checked_mul(mult))
-                        .ok_or_else(|| crate::data_error("timedelta64 duration overflow"))?;
-                    out.push(Some(Duration::from_nanos(ns)));
-                }
+                    continue;
+                };
+                let ns = i128::from(raw)
+                    .checked_mul(step)
+                    .and_then(|v| v.checked_mul(mult))
+                    .ok_or_else(|| crate::data_error("timedelta64 duration overflow"))?;
+                out.push(Some(Duration::from_nanos(ns)));
             }
             return finish(AxisValues::Duration(
                 DurationValues::nullable(role, unit, out).map_err(crate::native_error)?,

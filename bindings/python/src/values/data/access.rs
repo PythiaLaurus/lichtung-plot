@@ -1665,7 +1665,7 @@ impl PyAxisValues {
     }
 }
 
-fn axis_object(py: Python<'_>, value: &AxisValues) -> PyResult<Py<PyAny>> {
+pub(crate) fn axis_object(py: Python<'_>, value: &AxisValues) -> PyResult<Py<PyAny>> {
     match value {
         AxisValues::Numeric(native) => Ok(Py::new(
             py,

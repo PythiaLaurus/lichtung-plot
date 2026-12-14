@@ -2578,8 +2578,13 @@ context note is measured and frozen outside the title, including on top and righ
 
 Python exposes `Axis` and the read-only `AxisOptions` view in
 `lichtung_plot.coordinates`. Use `Axis.bottom(window=(0, 10), major=...)`
-or `top`, `left`, `right`. Window endpoints and exact positions use the
-same coordinate inputs as Plot: numbers, `datetime.date`, aware `datetime`
+or `top`, `left`, `right`. Each factory requires `values=`, `window=`
+or both. `values` takes one direct quantitative column as on Plot;
+`window` overrides its automatic limits. `get_values()` returns the
+captured `NumericValues`, `DateValues`, `TimeValues` or `DurationValues`,
+or `None` for a window alone. `get_options().window` is `None` for
+automatic limits. Window endpoints and exact positions use the same
+coordinate inputs as Plot: numbers, `datetime.date`, aware `datetime`
 or `Timestamp`, and `timedelta` or `Duration`. Exact major inputs are lists
 or tuples of `(position, str | Text)` pairs. `axis.get_options().window`
 and `.exact_ticks` return coordinates as `float`, `date`, `Timestamp`
