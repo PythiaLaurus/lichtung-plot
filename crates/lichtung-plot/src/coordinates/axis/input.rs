@@ -20,6 +20,7 @@ impl<T: TryInto<AxisWindow, Error: Into<Error>>> AxisInput<AxisWindow> for T {
         let window = self.try_into().map_err(Into::into)?;
         Ok(Axis {
             side,
+            parts: super::parts::Parts::default(),
             options: AxisOptions::new().axis_limits(window.lower, window.upper)?,
             data: None,
         })
@@ -32,6 +33,7 @@ impl<T: Into<AxisValues>> AxisInput<AxisValues> for T {
         let observed = Observed::collect(&values)?;
         Ok(Axis {
             side,
+            parts: super::parts::Parts::default(),
             options: AxisOptions::new(),
             data: Some(crate::data::source::source_arc(AxisData {
                 values,

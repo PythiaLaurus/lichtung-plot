@@ -176,7 +176,13 @@ impl OwnerInfo {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum AxisNumericPhase {
     Base,
-    Actual { parallel_span: f64 },
+    Actual {
+        parallel_span: f64,
+    },
+    /// Locate a lattice for marks or subdivisions without materializing text.
+    Positions {
+        parallel_span: f64,
+    },
 }
 
 #[derive(Debug)]
@@ -417,8 +423,12 @@ impl<'v> AxisRequest<'v> {
     }
 
     pub(crate) fn position_view(&self) -> Result<crate::spec::ticks::function::View> {
-        let AxisNumericPhase::Actual { parallel_span } = self.phase else {
-            unreachable!("position functions consume an actual axis view")
+        let parallel_span = match self.phase {
+            AxisNumericPhase::Actual { parallel_span }
+            | AxisNumericPhase::Positions { parallel_span } => parallel_span,
+            AxisNumericPhase::Base => {
+                unreachable!("position functions consume an actual axis view")
+            }
         };
         crate::layout::kernel::required_length(parallel_span)?;
         Ok(crate::spec::ticks::function::View {

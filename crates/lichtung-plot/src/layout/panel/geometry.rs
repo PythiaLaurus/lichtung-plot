@@ -139,36 +139,35 @@ impl Axis {
                 mapping.scale,
                 mapping.breaks,
             )?;
-            let labels: Vec<String> = if authored.minor_ticks.labels_visible() {
-                if let Some(fmt) = authored.minor_ticks.get_format() {
-                    let binding = binding()?;
-                    let set = crate::numeric::source::format_minor_axis_ticks(
-                        binding,
-                        &reference,
-                        crate::numeric::context::DomainInfo::axis(
-                            mapping.scaled_range,
-                            mapping.scale.clone(),
-                            provenance,
-                            Some(axis_range),
-                        ),
-                        fmt,
-                        &positions,
-                    )?;
-                    if tick_labels_visible {
+            let labels: Vec<String> =
+                if tick_labels_visible && authored.minor_ticks.labels_visible() {
+                    if let Some(fmt) = authored.minor_ticks.get_format() {
+                        let binding = binding()?;
+                        let set = crate::numeric::source::format_minor_axis_ticks(
+                            binding,
+                            &reference,
+                            crate::numeric::context::DomainInfo::axis(
+                                mapping.scaled_range,
+                                mapping.scale.clone(),
+                                provenance,
+                                Some(axis_range),
+                            ),
+                            fmt,
+                            &positions,
+                        )?;
                         set.admit_explanation(request, &request.typography.axes.tick_label)?;
+                        let labels = set.copy_labels()?;
+                        minor_numeric = Some(crate::data::source::source_arc(set)?);
+                        labels
+                    } else {
+                        positions
+                            .iter()
+                            .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
+                            .collect::<Result<Vec<_>, _>>()?
                     }
-                    let labels = set.copy_labels()?;
-                    minor_numeric = Some(crate::data::source::source_arc(set)?);
-                    labels
                 } else {
-                    positions
-                        .iter()
-                        .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
-                        .collect::<Result<Vec<_>, _>>()?
-                }
-            } else {
-                vec![String::new(); positions.len()]
-            };
+                    vec![String::new(); positions.len()]
+                };
             positions
                 .into_iter()
                 .zip(labels)
@@ -232,18 +231,17 @@ impl crate::coordinates::time::PreparedTemporalAxis {
             span_pixels,
             range,
             authored.time_generation.as_ref(),
-            |candidate| {
-                if !tick_labels_visible {
-                    return Ok(true);
-                }
-                crate::layout::panel::labels_fit_for_source(
-                    &candidate.ticks,
-                    projection,
-                    side,
-                    theme,
-                    source,
-                )
-            },
+            tick_labels_visible.then_some(
+                |candidate: &crate::coordinates::time::GeneratedTemporalTicks| {
+                    crate::layout::panel::labels_fit_for_source(
+                        &candidate.ticks,
+                        projection,
+                        side,
+                        theme,
+                        source,
+                    )
+                },
+            ),
         )?;
         if tick_labels_visible {
             generated.admit(theme, theme.tick_text_appearance(side), axis_name)?;

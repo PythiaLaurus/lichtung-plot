@@ -89,6 +89,12 @@ impl AxisSource {
         theme: &TextRequestContext<'_, '_>,
     ) -> Result<CoordinateLayoutInputs> {
         let mut standard = CoordinateLayoutInputs::new(theme)?;
+        if !self.parts.spine {
+            standard.axes.frame = None;
+        }
+        if !self.parts.ticks {
+            standard.axes.ticks = None;
+        }
         // A present frame supplies this one spine, regardless of Plot frame sides.
         if let Some(frame) = &mut standard.axes.frame {
             let horizontal = self.side.is_horizontal();
@@ -116,14 +122,11 @@ impl AxisSource {
             return Ok(None);
         }
         let side = self.orientation();
-        let (reference, span) = if horizontal {
-            (AxisRef::X, panel.width())
-        } else {
-            (AxisRef::Y, panel.height())
-        };
+        let reference = if horizontal { AxisRef::X } else { AxisRef::Y };
         let spec = &self.spec;
+        let major_labels = self.major_labels(theme);
         let ticks = if let Some(temporal) = &self.temporal {
-            temporal.layout_ticks(spec, &projection, side, theme, binding, true)?
+            temporal.layout_ticks(spec, &projection, side, theme, binding, major_labels)?
         } else {
             crate::layout::layout_axis_ticks(
                 spec.exact_ticks.as_deref().map(|raw| {
@@ -139,15 +142,18 @@ impl AxisSource {
                 scope,
                 None,
                 || {
-                    let mapping = projection.axis_mapping(side);
-                    Ok(Some(self.numeric_request(
-                        binding,
-                        range,
-                        mapping.scaled_range,
-                        AxisNumericPhase::Actual {
-                            parallel_span: span,
-                        },
-                    )))
+                    let limits = projection.axis_mapping(side).scaled_range;
+                    let parallel_span = if horizontal {
+                        panel.width()
+                    } else {
+                        panel.height()
+                    };
+                    let phase = if major_labels {
+                        AxisNumericPhase::Actual { parallel_span }
+                    } else {
+                        AxisNumericPhase::Positions { parallel_span }
+                    };
+                    Ok(Some(self.numeric_request(binding, range, limits, phase)))
                 },
             )?
         };
@@ -158,7 +164,7 @@ impl AxisSource {
             usize::from(!horizontal),
             self.provenance(),
             self.temporal.is_none() && categories.is_empty(),
-            true,
+            major_labels,
             theme,
             || Ok(binding),
         )?;
@@ -167,7 +173,7 @@ impl AxisSource {
             ticks: ticks.ticks,
             minor_ticks,
             minor_numeric,
-            tick_labels_visible: true,
+            tick_labels_visible: major_labels,
             category_labels: spec.category_labels.clone(),
             explicit_ticks: spec.has_exact(),
             // Independent labels own their full perpendicular gutter. A
@@ -185,6 +191,8 @@ impl AxisSource {
             .map(|frame| crate::theme::axis::stroke_style(frame.get_stroke()))
             .transpose()?;
         let mut axis = axis.measure(&projection, side, theme, &standard, scope)?;
+        // Discontinuities belong to this spine, even with tick strokes off.
+        axis.break_style.clone_from(&style);
         if matches!(self.side, Edge::Top | Edge::Right) {
             axis.opposite(panel, horizontal)?;
         }

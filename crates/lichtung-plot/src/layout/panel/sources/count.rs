@@ -168,6 +168,9 @@ pub(super) fn plan(
             temporal_context: None,
         });
     }
+    if view.positions_only {
+        return Ok(view.unlabelled(&positions.coordinates, &operands, source)?);
+    }
     let selected = if let Some(format) = format.filter(|req| req.format.is_some()) {
         NumericTickPlan::formatted(
             &positions.coordinates,

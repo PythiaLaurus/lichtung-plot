@@ -262,6 +262,30 @@ fn category_admission_checks_the_complete_domain_before_replacement() -> Result<
 }
 
 #[test]
+fn hiding_tick_strokes_preserves_the_spine_discontinuity() -> Result<()> {
+    let axis = Axis::bottom((0., 10.))?
+        .options(AxisOptions::new().breaks([AxisInterval::open(4., 6.)?])?)
+        .show_ticks(false)
+        .show_labels(false);
+    let svg = Canvas::grid(1, 1)?
+        .panel(0, 0, axis)?
+        .render()?
+        .encode(Format::svg())?;
+    assert!(tick_positions(&svg, true).is_empty());
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    assert!(doc.descendants().any(|node| {
+        let Some(points) = node.attribute("points") else {
+            return false;
+        };
+        let mut ends = points
+            .split_whitespace()
+            .filter_map(|point| point.split_once(','));
+        matches!((ends.next(), ends.next()), (Some((x, y)), Some((u, v))) if x != u && y != v)
+    }));
+    Ok(())
+}
+
+#[test]
 fn data_axis_shares_automatic_raw_and_scaled_limits_with_minor_labels() -> Result<()> {
     use lichtung_plot::{
         coordinates::{AxisScale, MinorTicks},

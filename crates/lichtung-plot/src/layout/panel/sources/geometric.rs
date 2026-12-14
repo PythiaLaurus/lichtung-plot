@@ -74,6 +74,13 @@ fn selected(
     format: Option<&crate::numeric::source::AxisRequest<'_>>,
 ) -> Result<Option<NumericTickPlan>> {
     view.retain_visible(&mut positions.coordinates, Some(&mut positions.operands))?;
+    if view.positions_only {
+        return Ok(Some(view.unlabelled(
+            &positions.coordinates,
+            &positions.operands,
+            source,
+        )?));
+    }
     let plan = if let Some(format) = format {
         NumericTickPlan::formatted(
             &positions.coordinates,
@@ -117,7 +124,7 @@ pub(super) fn plan(
     let seed = if fixed || count == BigInt::ZERO {
         1
     } else {
-        super::measured_seed(projection, side, theme)?
+        super::locator_seed(view.positions_only, projection, side, theme)?
     };
     let cap = if fixed { 1 } else { seed + 1 };
     let mut source = TickSource {

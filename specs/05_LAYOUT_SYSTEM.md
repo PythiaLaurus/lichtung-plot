@@ -2604,6 +2604,24 @@ even on hidden independent time axes. `MinorTicks::none()` disables ticks;
 clear a retained formatter separately with `minor_format(None)`. A generated
 context note is measured and frozen outside the title, including on top and right.
 
+##### Independent parts (Rust)
+
+`Axis::show_labels(bool)`, `show_ticks(bool)`, `show_spine(bool)` and
+`show_title(bool)` independently request the tick text, tick strokes,
+spine (including break marks) and title. All default to true. Read the requests with
+`labels_visible()`, `ticks_visible()`, `spine_visible()` and `title_visible()`.
+These local choices survive `options(...)`. They neither alter the original
+title or tick declarations nor turn on unrequested minor labels.
+`AxisOptions::visible(false)` hides the entire panel contents. The theme still controls which strokes
+exist and the text visibility rules still apply.
+
+An omitted part reserves no stroke, gap, font or text extent. Omitting
+labels omits their numeric explanations and temporal context too.
+For a marks-only natural span with no selected text face, use the half-em
+estimate in place of a measured zero.
+
+##### Python axis windows
+
 Python exposes `Axis` and the read-only `AxisOptions` view in
 `lichtung_plot.coordinates`. Use `Axis.bottom(window=(0, 10), major=...)`
 or `top`, `left`, `right`. Each factory requires `values=`, `window=`
@@ -2624,7 +2642,9 @@ A returned policy retains its own Python callbacks.
 an adjacent placement cannot retire them. The Python layout roles are
 `LayoutRole.AXIS_PANEL` and `LayoutRole.AXIS_SPINE`.
 
-Admit the title and label sources to the root font census. Use the primary
+##### Axis panel layout
+
+Admit visible title and label sources to the root font census. Use the primary
 axis cell, fit, title and minor-tick plans and Canvas theme. A present
 frame supplies a single spine stroke on the declared side. For top/right,
 reverse the outward direction of tick geometry and move the fitted text
@@ -2646,14 +2666,15 @@ text band **inside** the spanning slot through ordinary root feedback.
 An inadequate fixed allocation is a fit miss.
 
 The report contains an `AxisPanel` at `RectRef::panel(anchor)` and, for a
-visible axis, its `AxisSpine` centerline with zero perpendicular extent.
+visible axis, its `AxisSpine` centerline with zero perpendicular
+extent. A suppressed spine retains this projection reference with empty ink.
 This slot has no Plot area. A single `Axes` paint batch at the actual anchor
 captures native lines and addressed text. Frozen metrics, outlines and
 publication use this selection without another locator or formatter call.
-Panel-derived domains, data-trained and categorical sources, Plot attachment
-and separate tick/grid components are outside this declaration. Canvas
-recipe capture with an independent axis returns an explicit unsupported
-error until the component has a restorable recipe representation.
+Panel-derived domains, Plot attachment and tick/grid components are outside this
+declaration. Canvas recipe capture with an independent axis
+returns an explicit unsupported error until the component has a restorable
+recipe representation.
 
 ### Fixed grid content
 

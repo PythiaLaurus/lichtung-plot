@@ -651,6 +651,17 @@ limits. Report `Automatic` for a trained range, `Explicit` for supplied
 limits, including an override on a retained vector. Only the assigned
 spine span can reach a position function.
 
+Independent axes that do not display major labels need
+only the major positions. Use the same locator, scale, count constraints,
+break filtering and physical conversion, without formatting, font admission,
+label-fit rejection or an explanation for that set. For a font-free density
+seed substitute half the nominal tick em for one ch. Select the first
+scientifically eligible complete candidate. Derive subdivisions and exclude
+coincident majors using that very selection, including when the major marks
+are absent. A locator runs at most once per distinct actual view; feedback
+may change the allocated span. Only visible minor labels materialize their
+own formatted set.
+
 Ordinary unanchored automatic linear display windows extend the actual finite
 geometry extent by 5% of its span at each end, before independent tick
 generation. They do not round the data extent to a nice lattice first.

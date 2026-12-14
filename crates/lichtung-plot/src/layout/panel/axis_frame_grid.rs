@@ -247,6 +247,7 @@ struct FrozenAxisPlan {
     ticks: Vec<FrozenTick>,
     minor_ticks: Vec<FrozenMinorTick>,
     break_marks: Vec<[Point2D; 2]>,
+    break_style: Option<LineStyle>,
     title: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
     hidden: Vec<(AxisText, f64)>,
     explanations: Vec<(AxisText, (ResolvedTextPlan, PlannedTextPlacement))>,
@@ -396,7 +397,7 @@ impl FrozenAxisPlan {
                 geometry.text(*placement, plan, None)?;
             }
         }
-        if let Some(style) = &self.tick_style {
+        if let Some(style) = &self.break_style {
             for mark in &self.break_marks {
                 geometry.line(mark, style, None)?;
             }
@@ -436,7 +437,7 @@ impl FrozenAxisPlan {
                 backend.draw_layout_text(slot(AxisText::MinorTick(*index)), *placement, plan)?;
             }
         }
-        if let Some(style) = &self.tick_style {
+        if let Some(style) = &self.break_style {
             for mark in &self.break_marks {
                 backend.draw_line(mark, style)?;
             }
@@ -907,6 +908,87 @@ impl Axis {
             .gutter)
     }
 
+    fn measure_minor_ticks(
+        &self,
+        projection: &Projection,
+        side: AxisSide,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        standard: &super::CoordinateLayoutInputs,
+        minor_len: f64,
+        scope: &FitScope,
+    ) -> Result<Vec<FrozenMinorTick>, PlanError> {
+        let mut minor_ticks = Vec::new();
+        if !self.minor_ticks.is_empty() {
+            let (x0, x1, y0, y1) = projection.pixel_box();
+            fit::reserve(
+                &mut minor_ticks,
+                self.minor_ticks.len(),
+                "frozen minor ticks",
+            )?;
+            for (index, minor) in self.minor_ticks.iter().enumerate() {
+                let (px, py) = match side {
+                    AxisSide::Bottom => projection.project(minor.position, projection.y_range().0),
+                    AxisSide::Left => projection.project(projection.x_range().0, minor.position),
+                };
+                if !px.is_finite() || !py.is_finite() {
+                    continue;
+                }
+                let seg = match side {
+                    AxisSide::Bottom => {
+                        if px < x0 - 0.5 || px > x1 + 0.5 {
+                            continue;
+                        }
+                        [Point2D::new(px, y0), Point2D::new(px, y0 - minor_len)]
+                    }
+                    AxisSide::Left => {
+                        if py < y0 - 0.5 || py > y1 + 0.5 {
+                            continue;
+                        }
+                        [Point2D::new(x0, py), Point2D::new(x0 - minor_len, py)]
+                    }
+                };
+                let label = if !minor.label.is_empty() && self.tick_labels_visible {
+                    let mut minor_style = standard.tick_label.clone();
+                    minor_style.font_size = (minor_style.font_size * 0.8).max(6.0);
+                    let align = match side {
+                        AxisSide::Bottom => crate::text::TextAlignment::Center,
+                        AxisSide::Left => crate::text::TextAlignment::End,
+                    };
+                    let max_minor_width = match side {
+                        AxisSide::Bottom => (x1 - x0).max(200.0),
+                        AxisSide::Left => (y1 - y0).max(200.0),
+                    };
+                    let plan = fit::measured(fit::text(
+                        theme,
+                        &minor.label,
+                        &minor_style,
+                        max_minor_width,
+                        align.into(),
+                        "minor axis tick label",
+                        scope,
+                    ))?;
+                    let placement = match side {
+                        AxisSide::Bottom => PlannedTextPlacement::middle(
+                            Point2D::new(px, y0 - minor_len - 2.0 - plan.height() / 2.0),
+                            TextAnchor::Middle,
+                            0.0,
+                        ),
+                        AxisSide::Left => PlannedTextPlacement::middle(
+                            Point2D::new(x0 - minor_len - 2.0, py),
+                            TextAnchor::End,
+                            0.0,
+                        ),
+                    };
+                    Some((plan, placement))
+                } else {
+                    None
+                };
+                minor_ticks.push((index, seg, label));
+            }
+        }
+        Ok(minor_ticks)
+    }
+
     fn vertical_label_width(
         &self,
         panel: crate::layout::PixelRect,
@@ -1072,11 +1154,20 @@ impl Axis {
                 AxisSide::Left => frame.get_sides().get_left(),
             })
             .map_or(0.0, |frame| f64::from(frame.get_stroke().get_width()) / 2.0);
-        let tick_appearance = standard.axes.get_ticks().filter(|_| !self.ticks.is_empty());
+        let tick_appearance = standard
+            .axes
+            .get_ticks()
+            .filter(|_| !self.ticks.is_empty() || !self.minor_ticks.is_empty());
         let tick_style = tick_appearance
             .map(|ticks| crate::theme::axis::stroke_style(ticks.get_stroke()))
             .transpose()?;
-        let tick_length = tick_appearance.map_or(0.0, |ticks| f64::from(ticks.get_length()));
+        let major_length = tick_appearance.map_or(0.0, |ticks| f64::from(ticks.get_length()));
+        let minor_length = tick_appearance.map_or(0., crate::theme::TickTheme::minor_length);
+        let tick_length = if self.ticks.is_empty() {
+            minor_length
+        } else {
+            major_length
+        };
         let frame_offset = ExactLength::pixels(frame_half)?;
         let tick_end = frame_offset.add_pixels(tick_length)?;
         let outward = tick_end.add_pixels(
@@ -1327,6 +1418,25 @@ impl Axis {
         if labels_present {
             gutter = gutter.add_length(&label_extent);
         }
+        // A minor band has no major label row. Its explanation must clear
+        // the actual minor text, not just the ends of the strokes.
+        let minor_ticks =
+            self.measure_minor_ticks(projection, side, theme, standard, minor_length, scope)?;
+        for (plan, placement) in minor_ticks.iter().filter_map(|tick| tick.2.as_ref()) {
+            let bounds = crate::layout::text::placement::footprint(*placement, plan)?;
+            let extent = ExactLength::pixels(
+                (anchor
+                    - match side {
+                        AxisSide::Bottom => bounds.y0,
+                        AxisSide::Left => bounds.x0,
+                    })
+                .max(0.),
+            )?;
+            if extent.compare(&gutter).is_gt() {
+                gutter = extent;
+            }
+            labels_present = true;
+        }
         let title = self
             .label
             .as_ref()
@@ -1480,77 +1590,6 @@ impl Axis {
                 end_overhang = end_overhang.max(high - end);
             }
         }
-        let mut minor_ticks = Vec::new();
-        if !self.minor_ticks.is_empty() {
-            let (x0, x1, y0, y1) = projection.pixel_box();
-            let base_len = ticks.first().map_or(4.0, |t| {
-                (t.segment[1].x - t.segment[0].x).hypot(t.segment[1].y - t.segment[0].y)
-            });
-            let minor_len = (base_len * 0.6).max(2.0);
-            for (index, minor) in self.minor_ticks.iter().enumerate() {
-                let (px, py) = match side {
-                    AxisSide::Bottom => projection.project(minor.position, projection.y_range().0),
-                    AxisSide::Left => projection.project(projection.x_range().0, minor.position),
-                };
-                if !px.is_finite() || !py.is_finite() {
-                    continue;
-                }
-                let seg = match side {
-                    AxisSide::Bottom => {
-                        if px < x0 - 0.5 || px > x1 + 0.5 {
-                            continue;
-                        }
-                        [Point2D::new(px, y0), Point2D::new(px, y0 - minor_len)]
-                    }
-                    AxisSide::Left => {
-                        if py < y0 - 0.5 || py > y1 + 0.5 {
-                            continue;
-                        }
-                        [Point2D::new(x0, py), Point2D::new(x0 - minor_len, py)]
-                    }
-                };
-                let label = if !minor.label.is_empty() && self.tick_labels_visible {
-                    let mut minor_style = standard.tick_label.clone();
-                    minor_style.font_size = (minor_style.font_size * 0.8).max(6.0);
-                    let align = match side {
-                        AxisSide::Bottom => crate::text::TextAlignment::Center,
-                        AxisSide::Left => crate::text::TextAlignment::End,
-                    };
-                    let max_minor_width = match side {
-                        AxisSide::Bottom => (x1 - x0).max(200.0),
-                        AxisSide::Left => (y1 - y0).max(200.0),
-                    };
-                    if let Ok(plan) = fit::measured(fit::text(
-                        theme,
-                        &minor.label,
-                        &minor_style,
-                        max_minor_width,
-                        align.into(),
-                        "minor axis tick label",
-                        scope,
-                    )) {
-                        let placement = match side {
-                            AxisSide::Bottom => PlannedTextPlacement::middle(
-                                Point2D::new(px, y0 - minor_len - 2.0 - plan.height() / 2.0),
-                                TextAnchor::Middle,
-                                0.0,
-                            ),
-                            AxisSide::Left => PlannedTextPlacement::middle(
-                                Point2D::new(x0 - minor_len - 2.0, py),
-                                TextAnchor::End,
-                                0.0,
-                            ),
-                        };
-                        Some((plan, placement))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                minor_ticks.push((index, seg, label));
-            }
-        }
         let mut break_marks = Vec::new();
         {
             let (x0, x1, y0, y1) = projection.pixel_box();
@@ -1598,6 +1637,7 @@ impl Axis {
             ticks,
             minor_ticks,
             break_marks,
+            break_style: tick_style.clone(),
             hidden,
             title,
             explanations,

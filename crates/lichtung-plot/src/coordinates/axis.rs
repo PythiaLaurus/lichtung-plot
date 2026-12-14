@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 mod categories;
 mod input;
+mod parts;
 pub use input::AxisInput;
 use input::{AxisData, Observed};
 
@@ -90,6 +91,7 @@ impl MajorTicks {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Axis {
     side: AxisSide,
+    parts: parts::Parts,
     options: AxisOptions,
     data: Option<Arc<AxisData>>,
 }
@@ -230,10 +232,11 @@ impl Axis {
         }
         let source = AxisSource {
             side: self.side,
+            parts: self.parts,
             spec,
             data: self.data,
             temporal,
-            title,
+            title: title.filter(|_| self.parts.title),
             visible,
         };
         if source.category_keys().is_none() && source.temporal.is_none() {
@@ -312,6 +315,7 @@ impl Axis {
 #[derive(Clone)]
 pub(crate) struct AxisSource {
     pub(crate) side: AxisSide,
+    pub(crate) parts: parts::Parts,
     pub(crate) spec: AuthoredAxisSpec,
     data: Option<Arc<AxisData>>,
     pub(crate) temporal: Option<PreparedTemporalAxis>,
@@ -320,6 +324,10 @@ pub(crate) struct AxisSource {
 }
 
 impl AxisSource {
+    pub(crate) fn major_labels(&self, theme: &crate::text::TextRequestContext<'_, '_>) -> bool {
+        self.parts.labels && !theme.tick_text_appearance(self.orientation()).hidden()
+    }
+
     pub(crate) fn provenance(&self) -> RangeProvenance {
         if self.spec.window.is_some() || self.spec.temporal_window.is_some() {
             RangeProvenance::Configured
@@ -363,6 +371,16 @@ impl AxisSource {
 
     fn validate_numeric(&self) -> Result<()> {
         let spec = &self.spec;
+        if matches!(
+            spec.minor_ticks.kind,
+            super::scale::MinorTickKind::LogSubdivisions
+        ) && spec.scale.log_base().is_none()
+        {
+            return Err(Error::Data(
+                format!("{NAME}: logarithmic minor subdivisions require a logarithmic scale")
+                    .into(),
+            ));
+        }
         // A custom transform can only run in the root operation. Its automatic
         // limits (and thus break coverage) are not yet available at admission.
         if !spec.scale.is_function() || spec.window.is_some() || self.data.is_none() {
