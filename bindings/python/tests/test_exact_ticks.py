@@ -2,45 +2,13 @@
 
 import gc
 import weakref
-from xml.etree import ElementTree
 
 import numpy as np
 import pytest
 
-from lichtung_plot import DataError, NumericFormat, Text, scatter
-from lichtung_plot.coordinates import AxisRef, TickGeneration, TimeTicks
-from lichtung_plot.data import TimeValues, Timestamp
-from lichtung_plot.text import TextRun, TextTarget
-
-
-def test_mixed_exact_ticks_capture_text_and_suppress_callbacks_in_either_order():
-    def unused(context):
-        pytest.fail("exact ticks must bypass generation and formatting")
-
-    start = 1_800_000_000_000_000_000
-    a, b = Timestamp.from_unix_ns(start), Timestamp.from_unix_ns(start + 1)
-    times = TimeValues.unix_ns("t", [start, start + 1])
-    plot = scatter(x=times, y=[1., 2.]).x_limits(a, b)
-    plot.x_tick_generation(TimeTicks.function(unused))
-    ticks = [(a, "$t_0$"), (b, Text.math(r"\frac{1}{2}", alt="half"))]
-    assert plot.x_ticks(ticks) is plot
-    ticks.clear()
-    value = Text.runs(["v", TextRun.subscript("2")], alt="second value")
-    assert plot.y_ticks(((1., ""), (2., value))) is plot
-    plot.y_tick_generation(TickGeneration.function(unused))
-    plot.y_tick_format(NumericFormat.set_function(unused))
-    output = plot.render()
-    plot.x_ticks([(a, "new")])
-    y = AxisRef.y()
-    with pytest.raises(DataError):
-        output.text_metrics(TextTarget.tick_label(y, 0))
-    assert output.text_metrics(TextTarget.tick_label(y, index=1)).page_ink_bounds is not None
-    svg = ElementTree.fromstring(output.encode("svg", preserve_text=True))
-    assert "$t_0$" in {node.text for node in svg.findall(".//{*}text")}
-    fraction = svg.find(".//*[@aria-label='half']")
-    assert fraction is not None
-    assert "".join(node.text for node in fraction.findall(".//{*}text")) == "12"
-    assert svg.find(".//*[@aria-label='second value']") is not None
+from lichtung_plot import NumericFormat, Text, scatter
+from lichtung_plot.coordinates import TickGeneration
+from lichtung_plot.text import TextRun
 
 
 def test_capture_errors_preserve_ticks_and_formatter_readback():

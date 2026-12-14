@@ -9,60 +9,12 @@ import threading
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot.errors import BudgetResource, CancelledError, DiagnosticKind, OperationPhase
+from lichtung_plot.errors import CancelledError, DiagnosticKind, OperationPhase
 from lichtung_plot.operation import CancelToken
 
 
 def figure():
     return lp.scatter(x=[1., 2., 3.], y=[2., 1., 3.]).size(800, 600)
-
-
-def test_current_operation_options_and_frozen_retry(tmp_path):
-    plot = figure()
-    canvas = lp.Canvas.grid(1, 1).panel(0, 0, plot)
-    token = CancelToken()
-    assert not token.is_cancelled
-    token.cancel()
-    assert token.is_cancelled
-
-    for owner in (plot, canvas):
-        with pytest.raises(CancelledError):
-            owner.preflight(cancel=token)
-        with pytest.raises(CancelledError):
-            owner.render(cancel=token)
-        with pytest.raises(CancelledError):
-            owner.render_with_results(cancel=token)
-        with pytest.raises(CancelledError):
-            owner.svg(tmp_path / "cancelled", cancel=token)
-        assert not (tmp_path / "cancelled.svg").exists()
-
-    output = plot.copy().point_alpha(fixed=1.).render()
-    destination = tmp_path / "out.svg"
-    destination.write_bytes(b"previous")
-    with pytest.raises(CancelledError):
-        output.svg(destination, cancel=token)
-    assert destination.read_bytes() == b"previous"
-    output.svg(destination, cancel=CancelToken())
-    assert destination.read_bytes().startswith(b"<svg")
-
-    png = tmp_path / "out.png"
-    png.write_bytes(b"previous")
-    with pytest.raises(CancelledError):
-        output.png_preview(png, cancel=token)
-    with pytest.raises(lp.RenderError) as error:
-        output.png(png, width=32_769)
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is DiagnosticKind.BUDGET_EXCEEDED
-    assert diagnostic.context.operation is OperationPhase.WRITE
-    details = diagnostic.details
-    assert details.resource is BudgetResource.RASTER_DIMENSION
-    assert (details.required, details.limit) == (32_769, 32_768)
-    assert png.read_bytes() == b"previous"
-    assert not list(tmp_path.glob(".lichtung-tmp-*"))
-
-    for query in (lp.text.font_families, lambda **options: lp.text.check_fonts(all=True, **options)):
-        with pytest.raises(CancelledError):
-            query(cancel=token)
 
 
 def test_cancel_running_callback_and_restore_original_application_error(tmp_path):

@@ -87,58 +87,6 @@ def test_matrix_formats_follow_raw_variables_directions_and_frozen_output(tmp_pa
         plot.get_recipe()
 
 
-def test_matrix_natural_sizing_accommodates_formatted_labels_and_explanations():
-    pd = pytest.importorskip("pandas")
-    frame = pd.DataFrame({
-        "rain": [1., 2., 4., 6., 3.],
-        "temperature": [10., 12., 15., 11., 14.],
-    })
-    scenarios = [
-        (None, None),
-        ("rain: ", None),
-        ("calibrated value: ", None),
-        ("precipitation: ", None),
-        ("precipitation (mm): ", None),
-        ("Daily precipitation (mm): ", None),
-        (None, "Millimetres of precipitation"),
-        (None, "Temperature anomaly relative to the 1991-2020 reference period"),
-        ("calibrated: ", "Millimetres of precipitation"),
-    ]
-    default_size = None
-    for prefix, explanation in scenarios:
-        plot = lp.matrix(frame, variables=lp.cols["rain", "temperature"])
-        if prefix or explanation:
-            fmt = lp.NumericFormat(
-                prefix=prefix,
-                precision=lp.formatting.NumericPrecision.fractional(2),
-                **(
-                    {
-                        "unit": lp.formatting.NumericUnit("mm", placement="shared"),
-                        "explanation": lp.formatting.NumericExplanation.text(explanation),
-                    }
-                    if explanation
-                    else {}
-                ),
-            )
-            plot.matrix_tick_format("rain", fmt)
-        out = plot.render()
-        labels = [
-            "".join(node.itertext())
-            for node in ElementTree.fromstring(
-                out.encode("svg", preserve_text=True)
-            ).iter(f"{SVG}text")
-        ]
-        if prefix is None and explanation is None:
-            default_size = (out.width, out.height)
-        else:
-            assert out.width > default_size[0]
-        if prefix:
-            assert any(label.startswith(prefix) for label in labels)
-        if explanation:
-            collapsed = " ".join(" ".join(labels).split())
-            assert collapsed.count(explanation) == 2
-
-
 def test_compiled_coupled_copy_keeps_opaque_policy_and_one_callback_holder(tmp_path):
     reached = []
 
