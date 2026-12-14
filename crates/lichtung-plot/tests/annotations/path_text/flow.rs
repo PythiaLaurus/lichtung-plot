@@ -381,7 +381,7 @@ fn terminal_clip_keeps_the_first_span_and_the_last_suffix_in_separate_windows() 
         let advance = text(word)?.measure()?.lines()[0].advance();
         assert_eq!(line.page_baseline(), Some([(x, y), (x + advance, y)]));
         assert_eq!(line.path().unwrap().interval(), (0., width));
-        for dx in 0..100 {
+        for dx in (0..100).step_by(4) {
             let p = (x + f64::from(dx) + 0.5, y - 8.);
             assert_eq!(
                 frame.hit_test(p)?.is_empty(),

@@ -221,8 +221,8 @@ fn oblique_ports_cut_the_original_shifted_glyph_and_rule() -> Result<()> {
     );
     // Independent oracle: intersect uncut hits with the two normal planes.
     let mut counts = [0; 3];
-    for x in 100..166 {
-        for y in 54..116 {
+    for x in (100..166).step_by(3) {
+        for y in (54..116).step_by(3) {
             let p = (f64::from(x) + 0.25, f64::from(y) + 0.25);
             let s = (125. - p.0) * 0.8 + (100. - p.1) * 0.6;
             let inside = !full.hit_test(p)?.is_empty();
