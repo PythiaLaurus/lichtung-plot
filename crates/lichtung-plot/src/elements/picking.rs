@@ -9,6 +9,7 @@ use crate::{
         picking_scene::PickScene, ElementRef, ElementRole, ElementSide, GeometryKind, LayerSlot,
         MemberKey,
     },
+    guides::GuideHit,
     layout::{PanelPath, Projection, Rect},
     Error, Output, Result,
 };
@@ -177,46 +178,80 @@ impl PickedElement {
     }
 }
 
+#[derive(Debug, Clone)]
+struct PickedGuide {
+    panel: PanelPath,
+    hit: GuideHit,
+}
+
+// One owner namespace for painted ink. Only elements enter the frame's
+// element list; keep its per-owner lookup compact even for large scatters.
+#[derive(Debug, Clone)]
+enum PickOwner<E> {
+    Element(E),
+    Guide(Box<PickedGuide>),
+}
+
 /// One front-to-back hit returned by [`PickFrame::hit_test`].
 #[derive(Debug, Clone)]
 pub struct Hit {
-    pub(crate) element: Option<PickedElement>,
-    pub(crate) panel: PanelPath,
-    pub(crate) layer_slot: Option<LayerSlot>,
-    pub(crate) source_rows: Option<SourceRows>,
-    pub(crate) data_position: Option<DataPosition>,
-    pub(crate) css_position: (f64, f64),
+    owner: PickOwner<PickedElement>,
+    css_position: (f64, f64),
 }
 
 impl Hit {
     /// Matched semantic element record from the same frame.
     #[must_use]
     pub const fn element(&self) -> Option<&PickedElement> {
-        self.element.as_ref()
+        match &self.owner {
+            PickOwner::Element(element) => Some(element),
+            PickOwner::Guide(_) => None,
+        }
+    }
+
+    /// Explanatory guide ink, without an element reference or observation.
+    #[must_use]
+    pub const fn guide(&self) -> Option<&GuideHit> {
+        match &self.owner {
+            PickOwner::Guide(guide) => Some(&guide.hit),
+            PickOwner::Element(_) => None,
+        }
     }
 
     /// Canonical panel path.
     #[must_use]
     pub const fn panel(&self) -> &PanelPath {
-        &self.panel
+        match &self.owner {
+            PickOwner::Element(element) => element.panel(),
+            PickOwner::Guide(guide) => &guide.panel,
+        }
     }
 
     /// Owning scientific layer slot, if applicable.
     #[must_use]
     pub const fn layer_slot(&self) -> Option<LayerSlot> {
-        self.layer_slot
+        match self.element() {
+            Some(element) => element.layer_slot(),
+            None => None,
+        }
     }
 
     /// Original source-row identities associated with this hit, if any.
     #[must_use]
     pub const fn source_rows(&self) -> Option<&SourceRows> {
-        self.source_rows.as_ref()
+        match self.element() {
+            Some(element) => element.source_rows(),
+            None => None,
+        }
     }
 
     /// Unique scientific data position associated with this hit, if any.
     #[must_use]
     pub const fn data_position(&self) -> Option<&DataPosition> {
-        self.data_position.as_ref()
+        match self.element() {
+            Some(element) => element.data_position(),
+            None => None,
+        }
     }
 
     /// Query position in top-down CSS pixels.
@@ -260,7 +295,7 @@ pub(crate) struct PanelProjectionRecord {
 #[derive(Debug, Default)]
 pub(crate) struct PickCollector {
     pub(crate) frame_id: Option<FrameId>,
-    pub(crate) owners: Vec<PickedElement>,
+    owners: Vec<PickOwner<PickedElement>>,
     pub(crate) panels: HashMap<PanelPath, PanelPickBucket>,
     pub(crate) scene: Option<PickScene>,
 }
@@ -305,7 +340,7 @@ pub(crate) fn axis_context_owner(
         .context_owners
         .insert(axis.clone(), id);
     let frame_id = collector.frame_id();
-    collector.owners.push(PickedElement {
+    collector.owners.push(PickOwner::Element(PickedElement {
         frame_id,
         panel: panel.clone(),
         layer_slot: None,
@@ -327,7 +362,7 @@ pub(crate) fn axis_context_owner(
             ink_bounds: None,
             visible_bounds: None,
         }],
-    });
+    }));
     Ok(Some(id))
 }
 
@@ -418,7 +453,7 @@ impl PickCollector {
         element: PickedElement,
     ) -> Option<u32> {
         let id = u32::try_from(self.owners.len()).ok()?;
-        self.owners.push(element);
+        self.owners.push(PickOwner::Element(element));
         self.panels
             .entry(panel.clone())
             .or_default()
@@ -433,7 +468,7 @@ impl PickCollector {
         element: PickedElement,
     ) -> Option<u32> {
         let id = u32::try_from(self.owners.len()).ok()?;
-        self.owners.push(element);
+        self.owners.push(PickOwner::Element(element));
         self.panels
             .entry(panel.clone())
             .or_default()
@@ -442,8 +477,18 @@ impl PickCollector {
         Some(id)
     }
 
+    pub(crate) fn register_guide_owner(&mut self, panel: &PanelPath, hit: GuideHit) -> Result<u32> {
+        let id = u32::try_from(self.owners.len())
+            .map_err(|_| Error::Render("guide pick owner overflow".into()))?;
+        self.owners.push(PickOwner::Guide(Box::new(PickedGuide {
+            panel: panel.clone(),
+            hit,
+        })));
+        Ok(id)
+    }
+
     pub(crate) fn add_owner_geometry_kind(&mut self, owner_id: u32, kind: GeometryKind) {
-        if let Some(el) = self.owners.get_mut(owner_id as usize) {
+        if let Some(PickOwner::Element(el)) = self.owners.get_mut(owner_id as usize) {
             if !el.geometry_kinds.contains(&kind) {
                 el.geometry_kinds.push(kind);
             }
@@ -500,10 +545,8 @@ impl PickCollector {
                     } else {
                         let mut rest = Vec::new();
                         for id in authored {
-                            if self
-                                .owners
-                                .get(id as usize)
-                                .is_some_and(|e| e.layer_slot == Some(*slot))
+                            if matches!(self.owners.get(id as usize),
+                                Some(PickOwner::Element(e)) if e.layer_slot == Some(*slot))
                             {
                                 if seen.insert(id) {
                                     ordered_ids.push(id);
@@ -557,15 +600,18 @@ impl PickCollector {
         ranked.sort_unstable_by_key(|&(op_ord, logical, _)| (op_ord, logical));
 
         let mut elements = Vec::with_capacity(ranked.len());
-        let mut owner_to_element: HashMap<u32, usize> = HashMap::with_capacity(ranked.len());
-        let mut owners = self.owners;
-        for (draw_order, (_, _, id)) in ranked.into_iter().enumerate() {
-            let Some(slot_ref) = owners.get_mut(id as usize) else {
-                continue;
+        let mut owners = HashMap::with_capacity(ranked.len());
+        for (_, _, id) in ranked {
+            let mut el = match self.owners.get(id as usize) {
+                Some(PickOwner::Element(el)) => el.clone(),
+                Some(PickOwner::Guide(guide)) => {
+                    owners.insert(id, PickOwner::Guide(guide.clone()));
+                    continue;
+                }
+                None => continue,
             };
-            let mut el = slot_ref.clone();
             el.frame_id = frame_id.clone();
-            el.draw_order = draw_order;
+            el.draw_order = elements.len();
             if let Some(ext) = extents.get(&id) {
                 el.ink_bounds = ext.ink_rect();
                 el.visible_bounds = ext.visible_rect();
@@ -579,14 +625,14 @@ impl PickCollector {
             }
             let el_idx = elements.len();
             elements.push(el);
-            owner_to_element.insert(id, el_idx);
+            owners.insert(id, PickOwner::Element(el_idx));
         }
 
         PickFrame {
             frame_id,
             output,
             elements,
-            owner_to_element,
+            owners,
             scene,
             projections,
         }
@@ -599,7 +645,7 @@ pub struct PickFrame {
     frame_id: FrameId,
     output: Output,
     elements: Vec<PickedElement>,
-    owner_to_element: HashMap<u32, usize>,
+    owners: HashMap<u32, PickOwner<usize>>,
     scene: PickScene,
     projections: Vec<PanelProjectionRecord>,
 }
@@ -631,7 +677,7 @@ impl PickFrame {
     /// Exact visible hit test at top-down CSS pixel `point` with non-negative CSS pixel `radius`.
     ///
     /// Hits are returned front-to-back (topmost visible paint pass first) and include only
-    /// semantic elements whose actual frozen painted ink contributes visibly at `point`
+    /// elements and guide keys whose actual frozen painted ink contributes visibly at `point`
     /// (or within `radius`), respecting exact stroke dashes and `gap_paint`, caps/joins/miter,
     /// fill rules and holes, clipping, glyph outlines, pixel alpha, spatial paint alpha,
     /// opaque occlusion (including non-pickable chrome), and W3C group compositing.
@@ -651,16 +697,13 @@ impl PickFrame {
         let owner_ids = self.scene.hit_owners(point, radius);
         let mut hits = Vec::with_capacity(owner_ids.len());
         for owner_id in owner_ids {
-            let Some(&idx) = self.owner_to_element.get(&owner_id) else {
-                continue;
+            let owner = match self.owners.get(&owner_id) {
+                Some(PickOwner::Element(idx)) => PickOwner::Element(self.elements[*idx].clone()),
+                Some(PickOwner::Guide(guide)) => PickOwner::Guide(guide.clone()),
+                None => continue,
             };
-            let el = self.elements[idx].clone();
             hits.push(Hit {
-                panel: el.panel.clone(),
-                layer_slot: el.layer_slot,
-                source_rows: el.source_rows.clone(),
-                data_position: el.data_position.clone(),
-                element: Some(el),
+                owner,
                 css_position: point,
             });
         }

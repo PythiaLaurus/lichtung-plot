@@ -4261,6 +4261,7 @@ impl Canvas {
         width: f64,
         height: f64,
         backend: &mut dyn Backend,
+        picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
         use crate::decorations::apply;
         let root = PanelPath::root();
@@ -4326,7 +4327,9 @@ impl Canvas {
             let owner =
                 PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
             with_paint(backend, &owner, PaintRole::Legend, None, |backend| {
-                with_layer(backend, &panel.layer, |backend| panel.draw.draw(backend))
+                with_layer(backend, &panel.layer, |backend| {
+                    panel.draw.draw_panel(backend, &owner, picking)
+                })
             })?;
         }
         for (index, panel) in &content.fixed_panels {

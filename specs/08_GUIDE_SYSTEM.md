@@ -103,9 +103,14 @@ The group uses the Canvas guide typography, text layout defaults and frame.
 An omitted title has no font requirement, row, gap or frozen text slot.
 An explicit title follows ordinary guide-title rules, including visibility.
 Query section zero at the panel path with `TextTarget::guide_title(0)` and
-`TextTarget::guide_entry(0, i)`. A literal key has no observation, category,
-data position or element identity. Its paint participates in occlusion but
-does not produce an element hit.
+`TextTarget::guide_entry(0, i)`. In a Rust `PickFrame`, visible fill ink
+returns the canonical Canvas anchor from `Hit::panel()` and
+`guides::GuideHit::Swatch { section: 0, index: i, color }` from `Hit::guide()`.
+The color is the original RGBA, before compositing. A transparent entry
+retains its ordinal but contributes no visible ink. Ordinary clipping and
+occlusion apply to the painted polygon, not to the label or allocation.
+This explanation has no element, layer slot, source rows or data position
+and does not appear in `PickFrame::elements()`.
 
 ## Typed Identities And Provenance
 
