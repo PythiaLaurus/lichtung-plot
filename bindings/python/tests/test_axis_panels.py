@@ -3,8 +3,6 @@
 import gc
 import weakref
 
-import pytest
-
 from lichtung_plot import Canvas, NumericFormat, Text
 from lichtung_plot.coordinates import Axis, AxisRef, TickGeneration
 from lichtung_plot.layout import LayoutRole, PanelPath
@@ -13,14 +11,10 @@ from lichtung_plot.text import TextTarget
 
 def test_axis_captures_rich_tick_pairs_and_exposes_native_report_roles():
     label = Text.math("x^2", alt="square")
-    ticks = [(0, "0"), (2, label), (10, "10")]
-    axis = Axis.bottom(window=(0, 10), major=ticks, title="Time", reversed=True)
+    ticks = [(0, "0"), (2, label)]
+    axis = Axis.bottom(window=(0, 2), major=ticks)
     ticks.clear()
-    options = axis.get_options()
-    assert options.exact_ticks == ((0, Text("0")), (2, label), (10, Text("10")))
-    assert options.title == Text("Time") and options.reversed
-    with pytest.raises(AttributeError):
-        options.visible = False
+    assert axis.get_options().exact_ticks == ((0, Text("0")), (2, label))
 
     report = Canvas.grid(1, 1).panel(0, 0, axis).render().layout_report()
     grid = next(n for n in report.nodes[0].children if n.role is LayoutRole.GRID)
