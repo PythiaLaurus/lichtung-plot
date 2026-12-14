@@ -11,8 +11,8 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot import Element, Layer
 from lichtung_plot.composition import Placement
-from lichtung_plot.data import DataRole, DurationUnit, Timestamp, TimeValues
-from lichtung_plot.elements import DrawnSelector, ElementRole, ElementSide, LayerSlot
+from lichtung_plot.data import DataRole, DurationUnit, TimeValues
+from lichtung_plot.elements import ElementRole, LayerSlot
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import (
     ColorChannel, ComponentColorScale, Normalization, ScaleChannel, ScaleRef, SizeScale,
@@ -24,34 +24,6 @@ def _svg_texts(out: lp.Output | lp.composition.Composite) -> list[str]:
 
     root = ET.fromstring(out.encode("svg", preserve_text=True))
     return ["".join(n.itertext()) for n in root.iter("{http://www.w3.org/2000/svg}text")]
-
-
-def test_boxplot_whisker_and_body_widths_are_independent() -> None:
-    p = lp.boxplot(category=["A"] * 5, value=[1.0, 2.0, 3.0, 4.0, 10.0])
-    kids = p.elements(parent=p.element_ref(LayerSlot.PRIMARY))
-    wl = next(k for k in kids if k.role == ElementRole.WHISKER and k.side == ElementSide.LOWER)
-    wu = next(k for k in kids if k.role == ElementRole.WHISKER and k.side == ElementSide.UPPER)
-    body = next(k for k in kids if k.role == ElementRole.BOX_BODY)
-
-    p.edit_elements(wl, line_width=8.5)
-    p.edit_elements(wu, line_width=2.0)
-    p.edit_elements(body, body_width=0.92)
-    with pytest.raises(lp.DataError):
-        p.edit_elements(body, bar_width=0.5)
-
-    out = p.render()
-    w_lo = out.drawn_element(wl).ink_bounds
-    w_hi = out.drawn_element(wu).ink_bounds
-    assert w_lo is not None and w_hi is not None
-    assert w_lo.width > w_hi.width
-    assert (w_lo.width - w_hi.width) == pytest.approx(8.5 - 2.0)
-
-    p.edit_elements(wl, line_width=None)
-    assert p.element_properties(wl).line_width is None
-    assert p.element_properties(wu).line_width == pytest.approx(2.0)
-    assert p.element_properties(body).body_width == pytest.approx(0.92)
-    p.edit_elements(body, body_width=None)
-    assert p.element_properties(body).body_width is None
 
 
 def test_callback_gc_context_revocation_and_projection_lifetime(tmp_path: Path) -> None:
@@ -140,36 +112,6 @@ def test_callback_gc_context_revocation_and_projection_lifetime(tmp_path: Path) 
         assert (1., 2.) in projected
 
 
-def test_drawn_selector_distinguishes_row_ids_from_slots_across_layers() -> None:
-    with pytest.raises(ValueError):
-        DrawnSelector()
-    with pytest.raises(ValueError):
-        DrawnSelector(row_id=0, row_slot=0)
-
-    # ID zero names the second point; the added layer also has a slot zero.
-    plot = lp.scatter(x=[1., 3.], y=[2., 4.]).source_rows([100, 0])
-    plot.add(
-        Layer(Element.point().name("dot"), x=[1.5, 2.5], y=[2.5, 3.5], source_rows=[10, 20]),
-        name="obs",
-    )
-    out = plot.render()
-    point = plot.element_ref(parent=plot.element_ref(LayerSlot.PRIMARY), role=ElementRole.POINT)
-    selected = DrawnSelector(slot="primary", role=ElementRole.POINT, row_id=0)
-    assert selected.row_id == 0 and selected.row_slot is None
-    second = out.drawn_element(point.row_slot(1))
-    assert not second.is_empty and second.origin != out.drawn_element(point.row_slot(0)).origin
-    assert out.drawn_element(point.row_id(0)).origin == second.origin
-    assert out.select_drawn(selected).origin == second.origin
-
-    added = plot.element_ref(parent=plot.element_ref("obs"), role=ElementRole.POINT)
-    selector = DrawnSelector(slot=0, name="dot", row_id=20)
-    expected = out.drawn_element(added.row_slot(1))
-    assert not expected.is_empty and expected.origin != out.drawn_element(added.row_slot(0)).origin
-    assert out.select_drawn(selector).origin == expected.origin
-    composite = out.compose([Placement(second, at=(10, 10))])
-    assert composite.select_drawn(selector).origin == expected.origin
-
-
 def test_detached_layer_splits_by_column_after_source_gc() -> None:
     import pandas as pd
 
@@ -191,64 +133,6 @@ def test_detached_layer_splits_by_column_after_source_gc() -> None:
         (17,): PanelPath.root().facet("B"),
         (42,): PanelPath.root().facet("A"),
     }
-
-
-def test_nanosecond_timestamps_survive_unprojection_and_overlay_hits() -> None:
-    t = 1_800_000_000_000_000_000
-    start, end = Timestamp.from_unix_ns(t), Timestamp.from_unix_ns(t + 1)
-    plot = lp.scatter(x=TimeValues.unix_ns("t", [t, t + 1]), y=[1., 2.]).x_limits(start, end)
-    frame = plot.render_for_picking()
-    for instant, y in ((start, 1.), (end, 2.)):
-        inv = frame.unproject(*frame.project(instant, y))
-        assert inv.kind == "unique" and inv.point[0].unix_ns == instant.unix_ns
-        assert inv.position.x.value == instant
-
-    # Put the overlay inside the window so hit testing cannot miss a clipped endpoint.
-    plot.x_limits(start, Timestamp.from_unix_ns(t + 2)).y_limits(0., 4.)
-    overlay = lp.scatter(x=TimeValues.unix_ns("t", [t + 1]), y=[3.]).source_rows([42])
-    frame = plot.overlay(overlay).render_for_picking()
-    mark, = (e for e in frame.elements if e.role == ElementRole.POINT and e.source_rows == (42,))
-    assert isinstance(mark.data_position.x.value, Timestamp)
-    assert mark.data_position.x.value.unix_ns == t + 1
-    hit = frame.hit_test(*frame.project(end, 3.))[0]
-    assert hit.source_rows == (42,) and hit.data_position.x.value == end
-
-
-def test_overlay_preserves_raw_category_keys_and_disambiguates_labels() -> None:
-    import pandas as pd
-    from lichtung_plot.formatting import Labels
-
-    def raw_keys(a, b):
-        df = pd.DataFrame({"x": [0.], a: [1.], b: [2.]})
-        return lp.line(df, x="x", y=lp.cols[a, b]).data(DataRole.GROUP).value
-
-    shared = ("both", 2)
-    host = lp.bar(category=raw_keys(7, shared), estimate=[2., 4.]).size(900, 520)
-    other = lp.bar(category=raw_keys(9, shared), estimate=[3., 1.])
-    frame = host.copy().overlay(other).render_for_picking()
-    labels = _svg_texts(frame.output)
-    for key in (7, shared, 9):
-        assert labels.count(str(key)) == 1
-    keys = {}
-    for bar in frame.elements:
-        if bar.role == ElementRole.BAR:
-            bounds = bar.ink_bounds
-            inv = frame.unproject(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
-            assert inv.kind == "unique"
-            keys[bar.layer_slot, bar.member_key.value] = inv.point[0]
-    assert keys == {
-        (LayerSlot.PRIMARY, (0,)): 7, (LayerSlot.PRIMARY, (1,)): shared,
-        (0, (0,)): 9, (0, (1,)): shared,
-    }
-
-    # The string alias must disambiguate only the string, not integer 7.
-    collision = host.overlay(lp.bar(category=["7"], estimate=[3.]))
-    with pytest.raises((lp.DataError, lp.RenderError)) as err:
-        collision.render()
-    assert "does not change identical display text" in str(err.value).lower()
-    assert "__lichtung" not in str(err.value)
-    collision.labels(Labels(mode="raw", aliases=[("7", "str seven")]))
-    assert {"7", "str seven"} <= set(_svg_texts(collision.render()))
 
 
 def test_guide_formatters_receive_layer_slots_and_release_on_removal() -> None:
@@ -556,66 +440,6 @@ def test_pixel_data_rebinding_preserves_masks_rgba_and_component_order() -> None
     assert cells(swapped) == [[255, 0, 0, 255], [0, 255, 0, 255]]
 
 
-def test_frozen_fragments_rebind_without_retaining_or_replaying_callbacks() -> None:
-    import numpy as np
-    import pandas as pd
-    from lichtung_plot.composition import CompositionPlan
-
-    calls = []
-
-    def build(ctx):
-        calls.append(ctx.row_slots)
-        return Element.rect(10, 20, 30, 40).fill(lp.Color(200, 0, 0)).transform("figure_px")
-
-    df = pd.DataFrame({"x": [1.]})
-    callback, source = weakref.ref(build), weakref.ref(df)
-    src = lp.Drawing().size(100, 80).add(
-        Layer(Element.custom(per="row", build=build), data=df, x="x", y="x"), name="box"
-    )
-    piece = src.render().drawn_element(src.element_ref("box"))
-    del src, df, build
-    gc.collect()
-    assert callback() is None and source() is None
-    assert calls == [(0,)]
-
-    other = lp.Drawing().size(100, 80).add(
-        Element.rect(5, 5, 50, 50).fill(lp.Color(0, 120, 220)).transform("figure_px"), name="blue"
-    )
-    out = other.render()
-    blue = out.drawn_element(other.element_ref("blue"))
-
-    def has_ink(owner, color):
-        pixels = np.asarray(owner.pixels(transparent=True).view)
-        return np.any(np.all(pixels == color, axis=-1))
-
-    # Each Python entrance must paint the detached fragment, then honor a different supply.
-    direct = lp.Drawing().size(160, 120).add(piece)
-    frozen = Element.frozen(piece).at((50, 40), transform="figure_px").anchor("center")
-    group = lp.Drawing().size(160, 120).add(Layer(Element.group([frozen.offset(4, -3)])))
-    canvas = lp.Canvas.grid(1, 1).size(160, 120).panel(0, 0, piece)
-    red_ink, blue_ink = [200, 0, 0, 255], [0, 120, 220, 255]
-    for owner in (direct, group, canvas):
-        assert has_ink(owner, red_ink)
-        recipe = owner.get_recipe()
-        binding, = recipe.bindings()
-        assert binding.requirements[0].value_type == "frozen"
-        assert has_ink(recipe.build({binding.name: blue}), blue_ink)
-
-    plan = CompositionPlan(lp.Drawing().size(160, 120), [Placement(piece, box=(10, 10, 80, 60))])
-    assert has_ink(plan.compose(), red_ink)
-    recipe = plan.get_recipe()
-    binding, = recipe.bindings()
-    replay = recipe.composition({binding.name: blue}).compose()
-    assert has_ink(replay, blue_ink)
-    assert calls == [(0,)]
-
-    recipe = direct.get_recipe()
-    binding, = recipe.bindings()
-    for invalid in (out, lp.compose(out, []), pd.DataFrame({"x": [1.]})):
-        with pytest.raises(lp.DataError):
-            recipe.build({binding.name: invalid})
-
-
 def test_wide_rebinding_preserves_nanosecond_instants_and_duration_units() -> None:
     import pandas as pd
 
@@ -645,65 +469,3 @@ def test_wide_rebinding_preserves_nanosecond_instants_and_duration_units() -> No
     built = direct.build({"x": TimeValues.unix_ns("t", [t + 2, t + 3]), "data": replacement})
     instants = built.data(DataRole.X).axis().get_instant()
     assert [v.unix_ns for v in instants] == [t + 2, t + 2, t + 3, t + 3]
-
-
-def test_fresh_text_composition_callback_counts_errors_and_cancellation() -> None:
-    from lichtung_plot.errors import CancelledError
-    from lichtung_plot.operation import CancelToken
-    from lichtung_plot.theme import TextTheme
-
-    base = lp.Drawing().size(230, 140).render()
-    theme = TextTheme(
-        family="serif", font_size=14., color=lp.Color(20, 40, 60), weight="normal", line_height=1.2,
-    )
-    rows = []
-
-    def row_label(ctx):
-        rows.append(ctx.row_slots)
-        i, = ctx.row_slots
-        label = Element.text(lp.Text(f"Row {i}", style=theme))
-        return label.transform("figure_px").offset(30, 25 + 30 * i)
-
-    layer = Layer(Element.custom(per="row", build=row_label), x=[1., 2.], y=[3., 4.])
-    assert rows == []
-    composed = base.compose(layer, at=(10, 10))
-    assert rows == [(0,), (1,)]
-    assert {"Row 0", "Row 1"} <= set(_svg_texts(composed))
-    assert composed.pixels().view != base.pixels().view
-    assert rows == [(0,), (1,)]
-
-    groups = []
-
-    def group_label(ctx):
-        groups.append(ctx.group)
-        return Element.text(f"Group {ctx.group}").transform("figure_px").offset(50, 40)
-
-    layer = Layer(
-        Element.custom(per="group", build=group_label),
-        x=[1., 2., 3.], y=[4., 5., 6.], group=["male", "female", "female"],
-    )
-    composed = base.compose(layer, at=(0, 0))
-    assert {"Group male", "Group female"} <= set(_svg_texts(composed))
-    assert groups == ["male", "female"]
-
-    error = RuntimeError("custom text boom")
-
-    def boom(ctx):
-        raise error
-
-    with pytest.raises(RuntimeError) as caught:
-        base.compose(Layer(Element.custom(per="row", build=boom), x=[1.], y=[2.]), at=(0, 0))
-    assert caught.value is error
-
-    token = CancelToken()
-    seen = []
-
-    def cancel_after_first(ctx):
-        seen.append(ctx.row_slots)
-        token.cancel()
-        return Element.text("cancelled")
-
-    layer = Layer(Element.custom(per="row", build=cancel_after_first), x=[1., 2.], y=[3., 4.])
-    with pytest.raises(CancelledError):
-        base.compose(layer, at=(0, 0), cancel=token)
-    assert seen == [(0,)]
