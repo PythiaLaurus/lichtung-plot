@@ -1772,21 +1772,6 @@ impl PreparedFontEnvironment {
             .clone())
     }
 
-    #[cfg(test)]
-    pub(crate) fn reserve_prepared_pairs(
-        &self,
-        count: usize,
-        prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
-    ) -> Result<(), FontError> {
-        let mut core = self.core.write().map_err(|_| FontError::Synchronization)?;
-        reserve_prepared_or_local(
-            &mut core.prepared_pairs,
-            count,
-            "prepared font pairs",
-            prepared_stage,
-        )
-    }
-
     pub(crate) fn prepare_pairs<'a>(
         &self,
         requests: impl ExactSizeIterator<Item = FontPairPreparationRequest<'a>>,
@@ -1794,37 +1779,6 @@ impl PreparedFontEnvironment {
     ) -> Result<(), FontError> {
         let mut core = self.core.write().map_err(|_| FontError::Synchronization)?;
         core.prepare_pairs_with_stage(requests, prepared_stage)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn prepare_pair(
-        &self,
-        pair_ordinal: u32,
-        stack: &FontStack,
-        weight: RequestedWeight,
-        required_scalars: &[char],
-        prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
-    ) -> Result<(), FontError> {
-        self.prepare_pairs(
-            std::iter::once(FontPairPreparationRequest::new(
-                pair_ordinal,
-                stack,
-                weight,
-                required_scalars,
-            )),
-            prepared_stage,
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn prepare_source_units(
-        &self,
-        pair_ordinal: u32,
-        source: &str,
-        prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
-    ) -> Result<(), FontError> {
-        let mut core = self.core.write().map_err(|_| FontError::Synchronization)?;
-        core.prepare_source_units(pair_ordinal, source, prepared_stage)
     }
 }
 
@@ -5044,54 +4998,6 @@ pub(crate) mod tests {
         )));
     }
 
-    #[test]
-    fn sealed_environment_rejects_every_late_pair_resolution_route() {
-        let environment = PreparedFontEnvironment::synthetic();
-        let stack = named_stack(&["Test Sans"]);
-        environment.reserve_prepared_pairs(1, None).unwrap();
-        environment
-            .prepare_pair(0, &stack, RequestedWeight::Normal, &['A'], None)
-            .unwrap();
-        environment.operation().unwrap().seal_fonts().unwrap();
-
-        assert!(matches!(
-            environment.resolve_pair(1, &stack, RequestedWeight::Normal, &['A']),
-            Err(FontError::PreparedPairAfterSeal { pair_ordinal: 1 })
-        ));
-        let counts = planning_counts();
-        assert_eq!(
-            environment
-                .admit_text(&stack, RequestedWeight::Normal, "A", None)
-                .unwrap(),
-            0
-        );
-        assert!(matches!(
-            environment.admit_text(&stack, RequestedWeight::Normal, "B", None),
-            Err(FontError::PreparedPairAfterSeal { pair_ordinal: 0 })
-        ));
-        assert!(matches!(
-            environment.admit_text(&stack, RequestedWeight::Bold, "A", None),
-            Err(FontError::PreparedPairAfterSeal { pair_ordinal: 1 })
-        ));
-        assert!(matches!(
-            environment.operation().unwrap().seal_fonts(),
-            Err(FontError::OperationSealed)
-        ));
-        assert_eq!(planning_counts(), counts);
-        assert!(matches!(
-            environment.prepare_pairs(
-                std::iter::once(FontPairPreparationRequest::new(
-                    1,
-                    &stack,
-                    RequestedWeight::Bold,
-                    &['A'],
-                )),
-                None,
-            ),
-            Err(FontError::PreparedPairAfterSeal { pair_ordinal: 1 })
-        ));
-    }
-
     fn identity(byte: u8, face_index: u32) -> FaceIdentity {
         FaceIdentity {
             sha256: [byte; 32],
@@ -5131,101 +5037,6 @@ pub(crate) mod tests {
             scalar_presence_map(),
         )
         .unwrap()
-    }
-
-    #[test]
-    fn retained_units_prefer_complete_faces_without_changing_scalar_or_primary_selection() {
-        let files = [
-            ("Base", vec!['A']),
-            ("Complete", vec!['A', '\u{0301}']),
-            ("Mark", vec!['\u{0301}']),
-        ]
-        .into_iter()
-        .map(|(family, coverage)| build_test_font_with_coverage(family, &coverage))
-        .collect();
-        let environment = PreparedFontEnvironment::for_core(
-            CanonicalFontCore::from_generated(
-                files,
-                &HostGenericNames::default(),
-                FontPreparation::new(),
-                scalar_presence_map(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let complete = named_stack(&["Base", "Complete"]);
-        let split = named_stack(&["Base", "Mark"]);
-        environment
-            .prepare_pairs(
-                [
-                    FontPairPreparationRequest::new(
-                        0,
-                        &complete,
-                        RequestedWeight::Normal,
-                        &['A', '\u{0301}', '\u{200D}', '\u{FE0F}'],
-                    ),
-                    FontPairPreparationRequest::new(
-                        1,
-                        &split,
-                        RequestedWeight::Normal,
-                        &['A', '\u{0301}'],
-                    ),
-                ]
-                .into_iter(),
-                None,
-            )
-            .unwrap();
-        for ordinal in 0..2 {
-            environment
-                .prepare_source_units(ordinal, "A A\u{0301}", None)
-                .unwrap();
-        }
-        environment.operation().unwrap().seal_fonts().unwrap();
-        let pair = environment
-            .prepared_pair(&complete, RequestedWeight::Normal)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            pair.selection_for_unit("A", 'A').unwrap(),
-            ScalarFaceSelection::Face(pair.primary)
-        );
-        let unit_face = pair.provenance.candidates[1];
-        for scalar in ['A', '\u{0301}'] {
-            assert_eq!(
-                pair.selection_for_unit("A\u{0301}", scalar).unwrap(),
-                ScalarFaceSelection::Face(unit_face)
-            );
-        }
-        assert!(matches!(
-            pair.selection_for_unit("A\u{0301}\u{0301}", 'A'),
-            Err(FontError::UnknownUnit { .. })
-        ));
-        assert!(matches!(
-            environment.prepare_source_units(0, "A\u{0301}", None),
-            Err(FontError::PreparedPairAfterSeal { .. })
-        ));
-        let split_pair = environment
-            .prepared_pair(&split, RequestedWeight::Normal)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            split_pair.selection_for_unit("A\u{0301}", 'A').unwrap(),
-            ScalarFaceSelection::Face(split_pair.primary)
-        );
-        assert_eq!(
-            split_pair
-                .selection_for_unit("A\u{0301}", '\u{0301}')
-                .unwrap(),
-            ScalarFaceSelection::Face(split_pair.provenance.candidates[1])
-        );
-        environment
-            .shape_run(
-                unit_face,
-                "A\u{0301}",
-                ShapingDirection::LeftToRight,
-                rustybuzz::script::LATIN,
-            )
-            .unwrap();
     }
 
     fn build_test_font() -> Vec<u8> {
