@@ -161,7 +161,8 @@ pub(crate) fn guide_presentation(
                 .zip(values.last())
                 .map(|(lower, upper)| super::context::DomainInfo {
                     limits: (lower.to_bits(), upper.to_bits()),
-                    data: Some((lower.to_bits(), upper.to_bits())),
+                    data: (source.owner.kind.is_some() || source.owner.shared)
+                        .then_some((lower.to_bits(), upper.to_bits())),
                     scale: crate::coordinates::AxisScale::Linear,
                     origin,
                 });

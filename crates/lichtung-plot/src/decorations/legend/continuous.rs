@@ -5,8 +5,9 @@ use super::{GuideText, GuideTextRole, LegendCall, LegendMetrics};
 use crate::layout::fit::{self, FitKind, FitScope, PlanError};
 use crate::layout::kernel::{SpatialRounding, TrackSpec};
 use crate::layout::{AddressRole, PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
-use crate::render::backend::{self, FillStyle, GradientStop, PlacedText, Point2D, TextAnchor};
+use crate::render::backend::{self, FillStyle, PlacedText, Point2D, TextAnchor};
 use crate::theme::spacing::ExactLength;
+use crate::theme::ColorbarPaint;
 use crate::Error;
 
 fn hard(value: &ExactLength) -> Result<i64, Error> {
@@ -50,6 +51,7 @@ pub(super) fn intrinsic_width(
 ) -> Result<ExactLength, Error> {
     let mut width = ExactLength::pixels(0.0)?;
     for label in descriptor
+        .ticks
         .numeric
         .labels
         .iter()
@@ -71,7 +73,7 @@ pub(super) fn intrinsic_width(
             width = column;
         }
     }
-    if let Some(text) = &descriptor.numeric.explanation {
+    if let Some(text) = &descriptor.ticks.numeric.explanation {
         let candidate = ExactLength::pixels(crate::numeric::slot::preferred_width(
             text,
             theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
@@ -90,7 +92,6 @@ pub(super) struct ColorContent {
     labels: Vec<ResolvedTextPlan>,
     missing: Option<ResolvedTextPlan>,
     along: Vec<f64>,
-    fractions: Vec<f64>,
     required: f64,
     label_height: f64,
     label_width: f64,
@@ -120,12 +121,13 @@ impl ColorContent {
         let mut labels = Vec::new();
         fit::reserve(
             &mut labels,
-            descriptor.numeric.labels.len(),
+            descriptor.ticks.numeric.labels.len(),
             "continuous guide labels",
         )?;
-        let eligible =
-            crate::data::source::collect_source((0..descriptor.numeric.labels.len()).map(Ok))?;
-        for (index, label) in descriptor.numeric.labels.iter().enumerate() {
+        let eligible = crate::data::source::collect_source(
+            (0..descriptor.ticks.numeric.labels.len()).map(Ok),
+        )?;
+        for (index, label) in descriptor.ticks.numeric.labels.iter().enumerate() {
             let appearance = theme.guide_text_appearance(crate::guides::GuideTextRole::Number);
             let plan = fit::measured(crate::layout::text::request::measure_occurrence(
                 theme,
@@ -221,33 +223,11 @@ impl ColorContent {
             } / 2.0;
             along.push(half_box.max(painted));
         }
-        let (_, computed_fracs) = super::descriptor::domain_tick_values_and_fractions(
-            descriptor.domain,
-            descriptor.center,
-            Some(&descriptor.selection),
-        )?;
-        let mut fractions = Vec::new();
-        fit::reserve(
-            &mut fractions,
-            labels.len(),
-            "continuous guide numeric positions",
-        )?;
-        if computed_fracs.len() == labels.len() {
-            fractions.extend_from_slice(&computed_fracs);
-        } else {
-            match labels.len() {
-                1 => fractions.push(0.5),
-                2 => fractions.extend_from_slice(&[0.0, 1.0]),
-                n => {
-                    for i in 0..n {
-                        #[expect(
-                            clippy::cast_precision_loss,
-                            reason = "bounded guide label count"
-                        )]
-                        fractions.push(i as f64 / (n - 1) as f64);
-                    }
-                }
-            }
+        let fractions = &descriptor.ticks.fractions;
+        if fractions.len() != labels.len() {
+            return Err(
+                Error::Render("continuous guide tick and label counts disagree".into()).into(),
+            );
         }
         if fractions.windows(2).any(|pair| pair[1] <= pair[0]) {
             return Err(scope
@@ -259,7 +239,7 @@ impl ColorContent {
         }
         let required = projected_minimum(
             &along,
-            &fractions,
+            fractions,
             &metrics.exact.row_gap.add_pixels(2.0 / 1024.0)?,
             &metrics.exact.minimum,
         )?
@@ -274,6 +254,7 @@ impl ColorContent {
             .map(|plan| plan.occupied_size().0.max(plan.fit_width()))
             .fold(0.0_f64, f64::max);
         let explanation = descriptor
+            .ticks
             .numeric
             .explanation
             .as_ref()
@@ -301,7 +282,6 @@ impl ColorContent {
             labels,
             missing,
             along,
-            fractions,
             required,
             label_height,
             label_width,
@@ -324,13 +304,36 @@ impl ColorContent {
                 .add_length(&metrics.exact.row_gap)
                 .add_pixels(self.label_height)?
         } else {
-            ExactLength::pixels(length)?
-                .add_pixels(self.along[0].max(self.under_pad))?
-                .add_pixels(self.along[self.along.len() - 1].max(self.over_pad))?
+            self.full_span(length)?
         };
         Ok(body
             .add_length(&self.missing_height)
             .add_length(&self.explanation_height))
+    }
+
+    fn endpoints(&self) -> (f64, f64) {
+        (
+            self.along[0].max(self.under_pad),
+            self.along[self.along.len() - 1].max(self.over_pad),
+        )
+    }
+
+    /// Include the actual ink and end caps outside the ramp on either axis.
+    fn full_span(&self, length: f64) -> Result<ExactLength, Error> {
+        let (first, last) = self.endpoints();
+        ExactLength::pixels(length)?
+            .add_pixels(first)?
+            .add_pixels(last)
+    }
+
+    pub(super) fn horizontal_widths(
+        &self,
+        metrics: &LegendMetrics,
+    ) -> Result<(ExactLength, ExactLength), Error> {
+        Ok((
+            self.full_span(self.required)?,
+            self.full_span(self.required.max(metrics.preferred))?,
+        ))
     }
 
     pub(super) fn track(
@@ -366,8 +369,7 @@ impl ColorContent {
         scope: &FitScope,
     ) -> Result<MeasuredColorBody, PlanError> {
         let pixels = super::measurement::pixels;
-        let first = self.along[0].max(self.under_pad);
-        let last = self.along[self.along.len() - 1].max(self.over_pad);
+        let (first, last) = self.endpoints();
         let maximum = if self.horizontal {
             pixels(width) - first - last
         } else if let Some(height) = height {
@@ -399,9 +401,7 @@ impl ColorContent {
         }
         let length = if compact { self.required } else { preferred };
         let along_width = if self.horizontal {
-            ExactLength::pixels(length)?
-                .add_pixels(first)?
-                .add_pixels(last)?
+            self.full_span(length)?
         } else {
             metrics
                 .exact
@@ -446,17 +446,8 @@ impl ColorContent {
                 Point2D::new(thickness / 2.0, -last),
             )
         };
-        let resolved_colors =
-            crate::theme::ContinuousColors::selected(descriptor.domain, &descriptor.selection)?;
-        let binned_blocks =
-            if super::descriptor::same_value(descriptor.domain.0, descriptor.domain.1) {
-                None
-            } else {
-                resolved_colors.binned_blocks()?
-            };
-        let stops = crate::data::source::collect_source(descriptor.stops.iter().copied().map(Ok))?;
-        if binned_blocks.is_none() {
-            backend::validate_linear_gradient(gradient, start, end, &stops)?;
+        if let ColorbarPaint::Gradient(stops) = &descriptor.paint {
+            backend::validate_linear_gradient(gradient, start, end, stops)?;
         }
         let extremes = descriptor.selection.get_extremes();
         let label_x = metrics
@@ -474,7 +465,7 @@ impl ColorContent {
             self.labels.len(),
             "placed continuous guide labels",
         )?;
-        for (plan, fraction) in self.labels.into_iter().zip(self.fractions) {
+        for (plan, &fraction) in self.labels.into_iter().zip(&descriptor.ticks.fractions) {
             let (x, y) = if self.horizontal {
                 (
                     gradient.x0 + length * fraction,
@@ -538,8 +529,7 @@ impl ColorContent {
             gradient,
             start,
             end,
-            stops,
-            binned_blocks,
+            paint: descriptor.paint.clone(),
             under_cap: extremes.under,
             over_cap: extremes.over,
             horizontal: self.horizontal,
@@ -577,8 +567,7 @@ pub(super) struct MeasuredColorBody {
     pub(super) gradient: PixelRect,
     start: Point2D,
     end: Point2D,
-    stops: Vec<GradientStop>,
-    binned_blocks: Option<Vec<crate::theme::BinnedGuideBlock>>,
+    paint: ColorbarPaint,
     under_cap: Option<crate::Color>,
     over_cap: Option<crate::Color>,
     horizontal: bool,
@@ -633,44 +622,43 @@ impl MeasuredColorBody {
         };
         let bounds = self.gradient;
         let gradient = PixelRect::new(bounds.x0 + x, bounds.x1 + x, bounds.y0 + y, bounds.y1 + y);
-        if let Some(blocks) = &self.binned_blocks {
-            let span = if self.horizontal {
-                gradient.x1 - gradient.x0
-            } else {
-                gradient.y1 - gradient.y0
-            };
-            for &(f0, f1, rgb) in blocks {
-                let col = crate::Color::rgb(rgb.0, rgb.1, rgb.2);
-                let fill = FillStyle::new(col, col, 0.0);
-                let quad = if self.horizontal {
-                    let bx0 = gradient.x0 + span * f0;
-                    let bx1 = gradient.x0 + span * f1;
-                    [
-                        Point2D::new(bx0, gradient.y0),
-                        Point2D::new(bx1, gradient.y0),
-                        Point2D::new(bx1, gradient.y1),
-                        Point2D::new(bx0, gradient.y1),
-                    ]
+        match &self.paint {
+            ColorbarPaint::Bins(blocks) => {
+                let span = if self.horizontal {
+                    gradient.x1 - gradient.x0
                 } else {
-                    let by0 = gradient.y0 + span * f0;
-                    let by1 = gradient.y0 + span * f1;
-                    [
-                        Point2D::new(gradient.x0, by0),
-                        Point2D::new(gradient.x1, by0),
-                        Point2D::new(gradient.x1, by1),
-                        Point2D::new(gradient.x0, by1),
-                    ]
+                    gradient.y1 - gradient.y0
                 };
-                emit(LegendCall::Fill(quad, fill))?;
+                for &(f0, f1, col) in blocks.iter() {
+                    let fill = FillStyle::tile(col);
+                    let quad = if self.horizontal {
+                        let bx0 = gradient.x0 + span * f0;
+                        let bx1 = gradient.x0 + span * f1;
+                        [
+                            Point2D::new(bx0, gradient.y0),
+                            Point2D::new(bx1, gradient.y0),
+                            Point2D::new(bx1, gradient.y1),
+                            Point2D::new(bx0, gradient.y1),
+                        ]
+                    } else {
+                        let by0 = gradient.y0 + span * f0;
+                        let by1 = gradient.y0 + span * f1;
+                        [
+                            Point2D::new(gradient.x0, by0),
+                            Point2D::new(gradient.x1, by0),
+                            Point2D::new(gradient.x1, by1),
+                            Point2D::new(gradient.x0, by1),
+                        ]
+                    };
+                    emit(LegendCall::Fill(quad, fill))?;
+                }
             }
-        } else {
-            let stops = crate::data::source::collect_source(self.stops.iter().copied().map(Ok))?;
-            emit(LegendCall::Gradient(
+            ColorbarPaint::Gradient(stops) => emit(LegendCall::Gradient(
                 gradient,
                 translate(self.start),
                 translate(self.end),
-                stops,
-            ))?;
+                stops.clone(),
+            ))?,
         }
         let cap_len = 5.0_f64;
         if let Some(under) = self.under_cap {
@@ -761,11 +749,25 @@ impl MeasuredColorBody {
             round.observe_text(&explanation.plan)?;
             round.observe_placement(explanation.placement)?;
         }
-        round.observe_count(self.stops.len())?;
-        for stop in &self.stops {
-            round.observe_number(stop.offset)?;
-            for channel in [stop.color.0, stop.color.1, stop.color.2] {
-                round.observe_count(usize::from(channel))?;
+        match &self.paint {
+            ColorbarPaint::Gradient(stops) => {
+                round.observe_count(stops.len())?;
+                for stop in stops.iter() {
+                    round.observe_number(stop.offset())?;
+                    let paint = stop.color();
+                    round.observe_number(paint.get_alpha())?;
+                    for channel in [paint.red(), paint.green(), paint.blue()] {
+                        round.observe_count(usize::from(channel))?;
+                    }
+                }
+            }
+            ColorbarPaint::Bins(blocks) => {
+                round.observe_count(blocks.len())?;
+                for &(start, end, paint) in blocks.iter() {
+                    round.observe_number(start)?;
+                    round.observe_number(end)?;
+                    round.observe_legend_glyph(None, None, Some(&FillStyle::tile(paint)))?;
+                }
             }
         }
         round.observe_count(usize::from(self.missing.is_some()))?;

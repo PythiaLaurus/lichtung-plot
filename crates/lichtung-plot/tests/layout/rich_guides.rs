@@ -1,10 +1,11 @@
 use lichtung_plot::{
+    coordinates::Orientation,
     elements::{LayerKey, LayerSlot, PointLayer},
     guides::{CanvasLegendPolicy, LegendComposition, LegendEntry, LegendGroup, LegendSymbol},
     kind,
     layout::PanelPath,
     output::Format,
-    scales::{ScaleChannel, ScaleRef},
+    scales::{ColorDomain, ContinuousColorScale, Normalization, ScaleChannel, ScaleRef},
     text::{FontFamily, FontStack, TextFit, TextLayout, TextVisibility},
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
     TextRunStyle, TextSyntax, TextTarget,
@@ -483,5 +484,101 @@ fn authored_group_does_not_join_a_shared_continuous_guide() -> Result<()> {
     assert!(out
         .text_metrics_in(&key, TextTarget::guide_number(0, 0))
         .is_err());
+    Ok(())
+}
+
+#[test]
+fn reused_colorbar_formats_at_each_canvas_anchor() -> Result<()> {
+    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(7., 7.)?))?;
+    let bar = LegendGroup::colorbar(scale)?.format(
+        lichtung_plot::NumericFormat::default().set_function(|ctx| {
+            let (_, column) = ctx.owner().canvas_cell().unwrap();
+            Ok(lichtung_plot::formatting::NumericLabels::new(vec![
+                format!("column {column}"),
+            ]))
+        }),
+    );
+    let out = Canvas::grid(1, 2)?
+        .panel(0, 0, &bar)?
+        .panel(0, 1, bar)?
+        .render()?;
+    let display = svg(&out)?;
+    assert!(display.contains(">column 0</text>") && display.contains(">column 1</text>"));
+    Ok(())
+}
+
+#[test]
+fn binned_colorbar_png_samples_one_bin_per_pixel_at_uneven_boundaries() -> Result<()> {
+    let scale = ContinuousColorScale::binned([0., 2., 7., 10.], false, None)?
+        .alpha_range(Some((0.25, 0.75)))?;
+    let bar = LegendGroup::colorbar(scale)?.orientation(Orientation::Horizontal);
+    let out = Canvas::grid(1, 1)?
+        .panel(0, 0, bar)?
+        .size(384, 160)
+        .render()?;
+    let png = resvg::tiny_skia::Pixmap::decode_png(&out.encode(Format::png().transparent(true))?)
+        .unwrap();
+    // A scan through the middle bin must cross both joins without extra
+    // opacity levels, gaps or overlaps. Locate it without assuming a font.
+    let row = png
+        .pixels()
+        .chunks_exact(png.width() as usize)
+        .max_by_key(|row| row.iter().filter(|p| p.alpha() == 128).count())
+        .unwrap();
+    let first = row.iter().position(|p| p.alpha() == 64).unwrap();
+    let last = row.iter().rposition(|p| p.alpha() == 191).unwrap();
+    let runs: Vec<_> = row[first..=last]
+        .chunk_by(|a, b| a.alpha() == b.alpha())
+        .map(|run| (run[0].alpha(), run.len()))
+        .collect();
+    let &[(64, low), (128, middle), (191, high)] = runs.as_slice() else {
+        panic!("unexpected colorbar coverage: {runs:?}");
+    };
+    let width = low + middle + high;
+    assert!(low.abs_diff(width / 5) <= 1 && middle.abs_diff(width / 2) <= 1);
+    Ok(())
+}
+
+#[test]
+fn opposite_extreme_control_points_preserve_the_midpoint() -> Result<()> {
+    let span = (-f64::MAX, f64::MAX);
+    let norm = Normalization::control_points([(span.0, 0.), (span.1, 1.)])?;
+    assert_eq!(norm.forward_scalar(0.)?.to_bits(), 0.5_f64.to_bits());
+    assert_eq!(norm.inverse(span, 0.5)?.to_bits(), 0);
+    Ok(())
+}
+
+#[test]
+fn cropped_colorbar_keeps_source_paint_and_projects_the_center_tick() -> Result<()> {
+    let ramp = lichtung_plot::Theme::publication()
+        .color_scales()
+        .get_diverging()
+        .clone();
+    let scale =
+        ContinuousColorScale::diverging(0., Some(ramp), Some(ColorDomain::exact(-4., 4.)?))?
+            .normalization(Normalization::control_points([
+                (-4., 0.25),
+                (0., 0.375),
+                (4., 0.75),
+            ])?)?
+            .alpha_range(Some((1., 0.)))?;
+    let expected = scale.map_value(Some(-4.))?;
+    let bar = LegendGroup::colorbar(scale)?.orientation(Orientation::Horizontal);
+    let out = Canvas::grid(1, 1)?.panel(0, 0, bar)?.render()?;
+    let display = svg(&out)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let first = doc.descendants().find(|n| n.has_tag_name("stop")).unwrap();
+    let paint = Color::hex(first.attribute("stop-color").unwrap())?
+        .alpha(first.attribute("stop-opacity").unwrap().parse().unwrap())?;
+    assert_eq!(paint, expected);
+
+    let [low, center, high] = [0, 1, 2].map(|i| {
+        let label = out
+            .text_metrics_in(&PanelPath::from((0, 0)), TextTarget::guide_number(0, i))
+            .unwrap();
+        let ink = label.page_ink_bounds().unwrap();
+        ink.left() + ink.width() / 2.
+    });
+    assert!((center - low - (high - low) * 0.25).abs() < 0.01);
     Ok(())
 }

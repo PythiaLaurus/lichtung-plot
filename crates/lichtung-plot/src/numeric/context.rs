@@ -149,7 +149,7 @@ pub(crate) struct OwnerInfo {
 #[derive(Debug, Clone)]
 pub struct NumericOwner<'a>(pub(crate) &'a OwnerInfo);
 impl<'a> NumericOwner<'a> {
-    /// The local family, absent for independent axes and heterogeneous shared owners.
+    /// The local family, absent for independent axes, guides and heterogeneous shared owners.
     pub const fn plot_kind(&self) -> Option<PlotKind> {
         self.0.kind
     }

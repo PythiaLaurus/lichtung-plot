@@ -16,24 +16,40 @@ pub(super) struct GuidePanelPlan {
 
 pub(crate) struct GuidePanel {
     pub(super) slot: GuideSlot,
+    placement: GuidePlacement,
     intrinsics: std::sync::OnceLock<((f64, f64), f64)>,
 }
 
 impl GuidePanel {
-    pub(super) fn new(index: usize, group: &crate::guides::LegendGroup) -> Result<Self> {
+    pub(super) fn new(
+        index: usize,
+        columns: usize,
+        group: &crate::guides::LegendGroup,
+        theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Self> {
         let owner = FitScope::root()
             .child(AddressRole::CanvasGrid, 0)?
             .child(AddressRole::CanvasCell, index)?
             .address;
-        Ok(Self::from_slot(GuideSlot {
-            descriptor: PreparedGuide::authored(group)?,
+        let slot = GuideSlot {
+            descriptor: PreparedGuide::authored(
+                group,
+                (index / columns, index % columns),
+                theme,
+                operation,
+            )?,
             owner,
-        }))
+        };
+        Ok(Self::from_slot(slot, group.orientation))
     }
 
-    pub(super) fn from_slot(slot: GuideSlot) -> Self {
+    pub(super) fn from_slot(slot: GuideSlot, orientation: crate::coordinates::Orientation) -> Self {
         Self {
             slot,
+            placement: GuidePlacement::Outside {
+                horizontal: orientation == crate::coordinates::Orientation::Horizontal,
+            },
             intrinsics: std::sync::OnceLock::new(),
         }
     }
@@ -46,7 +62,7 @@ impl GuidePanel {
         if let Some(value) = self.intrinsics.get() {
             return Ok(*value);
         }
-        let value = Legend::panel_intrinsics(&self.slot.descriptor, request)?;
+        let value = Legend::panel_intrinsics(&self.slot, self.placement, request)?;
         Ok(*self.intrinsics.get_or_init(|| value))
     }
 
@@ -85,7 +101,7 @@ impl GuidePanel {
         Legend::measure_assigned(
             self.slot.descriptor.clone(),
             (width, height),
-            GuidePlacement::Outside { horizontal: false },
+            self.placement,
             false,
             request,
             &mut false,

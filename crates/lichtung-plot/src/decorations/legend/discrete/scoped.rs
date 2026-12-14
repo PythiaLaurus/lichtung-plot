@@ -31,22 +31,6 @@ pub(crate) const SUPPRESSED_GUIDES: GuideConsumption<'static> = GuideConsumption
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GuideOrientation {
-    Horizontal,
-    Vertical,
-}
-
-impl GuideOrientation {
-    pub(crate) const fn from_horizontal(horizontal: bool) -> Self {
-        if horizontal {
-            Self::Horizontal
-        } else {
-            Self::Vertical
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GuideAllocation {
     Width(i64),
     Box([i64; 4]),
@@ -81,7 +65,7 @@ pub(crate) enum DependencyUse {
     AllocationOnly,
     DescriptorAndAllocation {
         descriptor: Arc<PreparedGuide>,
-        orientation: GuideOrientation,
+        orientation: crate::coordinates::Orientation,
         compact: bool,
     },
 }

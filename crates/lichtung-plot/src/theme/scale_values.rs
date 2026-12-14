@@ -248,9 +248,6 @@ impl ColorStop {
     pub fn color(&self) -> OpaqueColor {
         self.color
     }
-    pub(crate) fn backend_stop(&self) -> crate::render::backend::GradientStop {
-        crate::render::backend::GradientStop::new(self.offset(), self.color().as_rgb())
-    }
 }
 
 pub(crate) const HEATMAP_SEQUENTIAL_STOPS: [ColorStop; 2] = [

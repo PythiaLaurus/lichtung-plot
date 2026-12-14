@@ -349,10 +349,10 @@ continuous scale or contributes to a shared color domain. A continuous color
 label or scale requires actual numeric color values.
 Beeswarm packing retains the complete glyph placement independently of point
 fill opacity, including a wholly transparent fixed Color.
-Point/cell alpha is independent of
-the opaque color gradient. Required labels are endpoints and an interior diverging
-center, or one constant, not every gradient stop. Heatmap missing blocks and
-fully-null-row annotations retain their distinct semantic owners.
+Point/cell alpha is independent of the scale's own RGBA gradient. Required
+labels are endpoints and an interior diverging center, or one constant,
+not every gradient stop. Heatmap missing blocks and fully-null-row annotations
+retain their distinct semantic owners.
 
 ### Facets And Composition
 

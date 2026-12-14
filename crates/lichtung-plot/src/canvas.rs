@@ -1978,6 +1978,7 @@ impl Canvas {
     fn prepare_interiors(
         &self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
+        root: &ResolvedTheme,
         appearances: Vec<Option<ResolvedTheme>>,
     ) -> Result<
         (
@@ -2002,7 +2003,7 @@ impl Canvas {
                     Some(placement::Payload::Axis(_)) => Some(CanvasAnchor::Axis),
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),
                     Some(placement::Payload::Guide(group)) => Some(CanvasAnchor::Guide(Box::new(
-                        guide_panel::GuidePanel::new(index, group)?,
+                        guide_panel::GuidePanel::new(index, self.columns, group, root, &resources)?,
                     ))),
                     Some(placement::Payload::Fixed(_)) => Some(CanvasAnchor::Fixed),
                     _ => None,
@@ -2636,6 +2637,7 @@ impl Canvas {
     fn prepare_registrations<'src>(
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
+        root: &ResolvedTheme,
         appearances: Vec<Option<ResolvedTheme>>,
     ) -> Result<
         (
@@ -2644,7 +2646,7 @@ impl Canvas {
         ),
         Error,
     > {
-        let (mut registry, mut topology) = self.prepare_interiors(stage, appearances)?;
+        let (mut registry, mut topology) = self.prepare_interiors(stage, root, appearances)?;
         let slots = &topology.slots;
         self.prepare_color_domains(&mut registry, slots)?;
         let operation = stage.operation();
@@ -2664,7 +2666,7 @@ impl Canvas {
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
         self.root_size.validate()?;
-        let (_, appearances) = resolve_appearances(
+        let (root, appearances) = resolve_appearances(
             self.get_theme().or(self.get_default_theme()),
             &self.placements,
             &self.guide_text_layouts,
@@ -2672,7 +2674,9 @@ impl Canvas {
         if self.placements.slots().next().is_some() {
             self.validate_structure()?;
             crate::layout::kernel::prepare_only(|stage| {
-                self.prepare_registrations(stage, appearances)?.0.finish()?;
+                self.prepare_registrations(stage, &root, appearances)?
+                    .0
+                    .finish()?;
                 Ok(())
             })?;
         }
@@ -2714,7 +2718,8 @@ impl Canvas {
         } else {
             None
         };
-        let (registry, mut topology) = self.prepare_registrations(stage, appearances)?;
+        let (registry, mut topology) =
+            self.prepare_registrations(stage, &root_appearance, appearances)?;
         let slots = &topology.slots;
         let operation = stage.operation();
         let plots = registry.finish()?;
@@ -2777,7 +2782,10 @@ impl Canvas {
         // that slot before sizing so only one placement can consume it.
         if let Some(index) = destination {
             topology.slots[index] = topology.shared_guide.take().map(|slot| {
-                CanvasAnchor::Guide(Box::new(guide_panel::GuidePanel::from_slot(slot)))
+                CanvasAnchor::Guide(Box::new(guide_panel::GuidePanel::from_slot(
+                    slot,
+                    crate::coordinates::Orientation::Vertical,
+                )))
             });
         }
         Ok(Root {

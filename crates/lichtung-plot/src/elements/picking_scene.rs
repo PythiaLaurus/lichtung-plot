@@ -2577,9 +2577,9 @@ impl Backend for PickSceneBuilder {
         let stops: Vec<(f64, f64)> = gradient
             .stops
             .iter()
-            .map(|s| (s.offset.value().clamp(0.0, 1.0), 1.0))
+            .map(|s| (s.offset.value(), s.color.get_alpha()))
             .collect();
-        if stops.is_empty() {
+        if stops.iter().all(|&(_, alpha)| alpha <= ALPHA_EPS) {
             return Ok(());
         }
         let owner = self.current_owner();

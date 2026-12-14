@@ -571,17 +571,21 @@ observation. Constant-at-center paints neutral.
 For an interior center fraction c in the final domain, semantic stop offsets
 0/0.5/1 map exactly to 0/c/1; u<0.5 maps `(u*2)*c`, u>0.5 maps
 `c+((u-0.5)*2)*(1-c)` in that binary64 order without FMA. Exact center returns
-neutral. Endpoint centers use only the noncollapsed half; all extra branch stops
-participate. Nonfinite/non-strict remapped offsets reject, not coalesce. Preserve
-observed-color sampling and reject six-decimal serialized-stop collisions between
-distinct colors. Required numeric labels remain endpoints plus interior center,
+neutral. Discard a branch only when the center maps to the corresponding
+gradient endpoint. An endpoint center can still map inside the gradient;
+crop to the interval reached by the domain after remapping the stops.
+Reject nonfinite or non-strict remapped offsets. Preserve observed-color
+sampling and reject six-decimal serialized-stop collisions between distinct
+RGBA colors. Required numeric labels remain endpoints plus interior center,
 or one constant, independently of stop count.
 
 Marks, guides and Heatmap contrast consume the same final-domain mapping. Shared
 compatibility/domain installation is preparation before labels/contrast/fonts,
-not feedback or a merge of already projected local stops. Numeric gradient stops
-are opaque; they do not borrow point/cell alpha. Exact RGB source identity and
-Shared compatibility are defined in the guide system.
+not feedback or a merge of already projected local stops. The gradient's
+source stops are opaque. Apply the scale's own `alpha_range` at the original
+normalized fraction to obtain each RGBA paint. Guides never borrow point/cell
+alpha. Exact source identity and Shared compatibility are defined in the guide
+system.
 
 ## Automatic Contrast
 

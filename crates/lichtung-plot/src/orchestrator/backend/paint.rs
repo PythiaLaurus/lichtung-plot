@@ -2,7 +2,7 @@
 
 use super::PlannedCall;
 use crate::layout::{InkExtent, PaintBatch, PaintBatchRef, Rect};
-use crate::render::coordinates::CanonicalPoint;
+use crate::render::coordinates::{gradient_has_ink, CanonicalPoint};
 use crate::render::primitives::{CanonicalMarkers, CanonicalPlannedText};
 use crate::render::svg_backend::{CountBuffer, SvgSerializer};
 use crate::{Error, Result};
@@ -202,6 +202,9 @@ fn extent(call: &PlannedCall, viewport: Rect, clip: Rect) -> Result<InkExtent> {
                     stroke * crate::render::backend::POLYGON_MITER_LIMIT / 2.,
                 )?
             }
+        }
+        PlannedCall::LinearGradient(gradient) if !gradient_has_ink(&gradient.stops) => {
+            InkExtent::Empty
         }
         PlannedCall::LinearGradient(gradient) => {
             InkExtent::Bounds(Rect::from_canonical(gradient.bounds)?)
@@ -425,6 +428,7 @@ mod tests {
             points: vec![point(10, 10), point(90, 90), point(50, 50)],
             style: CanonicalFillStyle {
                 color: black,
+                crisp_edges: false,
                 stroke: black,
                 stroke_width: CanonicalCoordinate::from_quanta(0),
             },

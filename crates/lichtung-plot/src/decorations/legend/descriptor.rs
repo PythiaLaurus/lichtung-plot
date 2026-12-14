@@ -1,10 +1,9 @@
-//! Font-independent shared continuous guide semantics. The containing frame
+//! Font-independent continuous guide semantics. The containing frame
 //! measures one assigned guide only after semantic compatibility is established.
 
 use crate::data::category::RawField;
 use crate::numeric::{format::NumericFormat, set::FormattedSet};
-use crate::render::backend::GradientStop;
-use crate::theme::{Color, ColorStop, ContinuousColorScale};
+use crate::theme::{Color, ColorStop, ColorbarPaint, ContinuousColorScale};
 use crate::Error;
 use std::sync::Arc;
 
@@ -61,24 +60,95 @@ impl PartialEq for ContinuousContributor<'_> {
     }
 }
 
+/// Keep the complete numeric set and its matching normalized positions together.
+/// Finite layout may change the ramp length, never the scientific projection.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct ContinuousTicks {
+    pub numeric: FormattedSet,
+    pub fractions: Vec<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ContinuousDescriptor {
-    pub field: RawField,
-    pub title: Arc<crate::Text>,
-    /// Complete final-domain gradient, retained before guide measurement.
-    pub stops: Vec<GradientStop>,
+    /// Only scientific contributors have a raw field and producer-owned title.
+    pub mapping: Option<(RawField, Arc<crate::Text>)>,
+    /// Complete final-domain paint, retained before guide measurement.
+    pub paint: ColorbarPaint,
     pub selection: ContinuousColorScale,
     pub center: Option<f64>,
     pub missing: Option<MissingKey>,
     pub domain: (f64, f64),
     pub exact: bool,
     pub format: Option<Arc<NumericFormat>>,
-    pub numeric: FormattedSet,
+    pub ticks: Arc<ContinuousTicks>,
 }
 
 // Prepared coordinates, stops and formats are finite, validated immutable values.
 // Equality therefore has the same reflexive contract as resolved symbol glyphs.
 impl Eq for ContinuousDescriptor {}
+
+impl ContinuousDescriptor {
+    pub(super) fn mapping(&self) -> crate::Result<&(RawField, Arc<crate::Text>)> {
+        self.mapping.as_ref().ok_or_else(|| {
+            Error::Render("a standalone colorbar cannot contribute a scientific mapping".into())
+        })
+    }
+
+    pub(super) fn authored(
+        scale: &ContinuousColorScale,
+        format: Option<Arc<NumericFormat>>,
+        cell: (usize, usize),
+        theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> crate::Result<Self> {
+        let selection = scale.resolved_in(theme.color_scales())?;
+        let domain = selection
+            .prepared_domain(&[], "standalone colorbar")?
+            .as_pair();
+        let center = selection.get_center();
+        let paint =
+            crate::theme::ContinuousColors::selected(domain, &selection)?.guide_paint(&[])?;
+        let owner = crate::numeric::context::OwnerInfo {
+            kind: None,
+            layer_slot: crate::elements::LayerSlot::Primary,
+            canvas: Some(cell),
+            facet: None,
+            original_facet: None,
+            shared: false,
+            scope: Some("standalone colorbar".into()),
+            alpha_guide: None,
+            matrix_variable: None,
+        };
+        let binding = crate::numeric::source::NumericBinding {
+            operation,
+            owner: &owner,
+            plot_id: None,
+        };
+        let ticks = domain_presentation_for_selection(
+            domain,
+            center,
+            Some(&selection),
+            format.as_deref().map(|format| {
+                (
+                    format,
+                    binding,
+                    crate::formatting::NumericRangeOrigin::Explicit,
+                )
+            }),
+        )?;
+        Ok(Self {
+            mapping: None,
+            paint,
+            selection,
+            center,
+            missing: None,
+            domain,
+            exact: true,
+            format,
+            ticks,
+        })
+    }
+}
 
 impl<'v> ContinuousContributor<'v> {
     pub(crate) fn for_plot(
@@ -187,8 +257,9 @@ pub(crate) fn merge_continuous<'v>(
                 (Some(a), Some(b)) => a.to_bits() == b.to_bits(),
                 _ => false,
             };
-            if existing.field != contributor.field
-                || existing.title.as_ref() != &contributor.title
+            let (field, title) = existing.mapping()?;
+            if field != &contributor.field
+                || title.as_ref() != &contributor.title
                 || existing.selection.without_domain() != contributor.selection.without_domain()
                 || !same_stops(existing.selection.stops()?, contributor.selection.stops()?)
                 || !same_center
@@ -229,21 +300,18 @@ pub(crate) fn merge_continuous<'v>(
                 automatic = Some(contributor.domain);
             }
             combined = Some(ContinuousDescriptor {
-                field: contributor.field,
-                title: crate::data::source::source_arc(contributor.title)?,
+                mapping: Some((
+                    contributor.field,
+                    crate::data::source::source_arc(contributor.title)?,
+                )),
                 center: contributor.selection.get_center(),
                 selection: contributor.selection,
-                stops: Vec::new(),
+                paint: ColorbarPaint::Gradient(Arc::default()),
                 missing: contributor.missing,
                 domain: contributor.domain,
                 exact: contributor.exact,
                 format: contributor.format,
-                numeric: FormattedSet {
-                    members: Vec::new(),
-                    labels: Vec::new(),
-                    precision: 0,
-                    ..FormattedSet::default()
-                },
+                ticks: Arc::default(),
             });
         }
         crate::data::source::reserve_source(&mut samples, contributor.samples.len())?;
@@ -278,25 +346,26 @@ fn finish_shared(
             .then(|| crate::theme::ColorDomain::exact(existing.domain.0, existing.domain.1))
             .transpose()?,
     )?;
-    existing.stops =
+    existing.paint =
         crate::theme::ContinuousColors::selected(existing.domain, &existing.selection)?
-            .guide_stops(samples)?;
+            .guide_paint(samples)?;
     owner.shared = true;
     owner.canvas = None;
     owner.facet = None;
     owner.original_facet = None;
     let mut scope = String::new();
+    let field = existing.mapping()?.0.as_str();
     let prefix = "shared continuous ";
     let length = prefix
         .len()
-        .checked_add(existing.field.as_str().len())
+        .checked_add(field.len())
         .ok_or_else(|| Error::Render("shared numeric owner length overflow".into()))?;
     crate::data::source::reserve_source_string(&mut scope, length)?;
     scope.push_str(prefix);
-    scope.push_str(existing.field.as_str());
+    scope.push_str(field);
     owner.scope = Some(scope);
     let numeric = crate::numeric::source::NumericBinding::shared(root, operation, owner)?;
-    existing.numeric = domain_presentation_for_selection(
+    existing.ticks = domain_presentation_for_selection(
         existing.domain,
         existing.center,
         Some(&existing.selection),
@@ -335,13 +404,12 @@ pub(crate) fn domain_tick_values_and_fractions(
     if let Some(sel) = selection {
         if let crate::theme::Normalization::Binned { boundaries, .. } = sel.get_normalization() {
             if boundaries.len() >= 2 {
-                let b0 = boundaries[0];
-                let bn = boundaries[boundaries.len() - 1];
-                let span = (bn - b0).max(f64::MIN_POSITIVE);
-                let fracs: Vec<f64> = boundaries
-                    .iter()
-                    .map(|&b| ((b - b0) / span).clamp(0.0, 1.0))
-                    .collect();
+                let bounds = (boundaries[0], boundaries[boundaries.len() - 1]);
+                let fracs = crate::data::source::collect_source(
+                    boundaries
+                        .iter()
+                        .map(|&b| crate::numeric::mapping::normalized_fraction(bounds, b)),
+                )?;
                 return Ok((boundaries.to_vec(), fracs));
             }
         }
@@ -365,15 +433,20 @@ pub(crate) fn domain_tick_values_and_fractions(
             if norm.is_linear() {
                 crate::numeric::mapping::normalized_fraction(domain, mid)?
             } else {
-                norm.normalize_unclamped(domain, mid)?.clamp(0.0, 1.0)
+                let span = norm.guide_span(domain)?;
+                let position = norm.normalize_unclamped(domain, mid)?;
+                crate::numeric::mapping::normalized_fraction(span, position)?
             }
         } else {
             crate::numeric::mapping::normalized_fraction(domain, mid)?
         };
-        if f > 0.0 && f < 1.0 {
-            vals.push(mid);
-            fracs.push(f);
+        if !(f > 0.0 && f < 1.0) {
+            return Err(Error::Data(
+                "continuous guide center has no distinct position".into(),
+            ));
         }
+        vals.push(mid);
+        fracs.push(f);
     }
     vals.push(domain.1);
     fracs.push(1.0);
@@ -389,9 +462,9 @@ pub(crate) fn domain_presentation_for_selection(
         crate::numeric::source::NumericBinding<'_>,
         crate::formatting::NumericRangeOrigin,
     )>,
-) -> Result<FormattedSet, Error> {
-    let (values, _) = domain_tick_values_and_fractions(domain, center, selection)?;
-    crate::numeric::set::guide_presentation(
+) -> Result<Arc<ContinuousTicks>, Error> {
+    let (values, fractions) = domain_tick_values_and_fractions(domain, center, selection)?;
+    let numeric = crate::numeric::set::guide_presentation(
         &values,
         format.map(|(format, binding, origin)| {
             (
@@ -401,5 +474,6 @@ pub(crate) fn domain_presentation_for_selection(
                 crate::formatting::NumericRole::ContinuousColor,
             )
         }),
-    )
+    )?;
+    crate::data::source::source_arc(ContinuousTicks { numeric, fractions })
 }

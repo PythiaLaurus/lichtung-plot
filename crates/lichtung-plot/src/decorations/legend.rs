@@ -44,7 +44,7 @@ pub(crate) enum LegendCall {
         crate::layout::PixelRect,
         Point2D,
         Point2D,
-        Vec<crate::render::backend::GradientStop>,
+        std::sync::Arc<Vec<crate::render::backend::GradientStop>>,
     ),
     Fill([Point2D; 4], FillStyle),
     Swatch {
@@ -659,7 +659,7 @@ impl SectionLayout {
     ) -> Option<&'a crate::Text> {
         match &section.body {
             discrete::GuideSectionBody::ContinuousColor(color) => {
-                color.numeric.explanation.as_ref().filter(|_| {
+                color.ticks.numeric.explanation.as_ref().filter(|_| {
                     self.color
                         .as_ref()
                         .is_some_and(|body| body.explanation.is_none())
@@ -835,10 +835,11 @@ impl Legend {
     }
 
     pub(crate) fn panel_intrinsics(
-        descriptor: &PreparedGuide,
+        slot: &discrete::GuideSlot,
+        placement: GuidePlacement,
         theme: &crate::text::TextRequestContext<'_, '_>,
     ) -> Result<((f64, f64), f64), Error> {
-        measurement::panel_intrinsics(descriptor, theme)
+        measurement::panel_intrinsics(slot, placement, theme)
     }
 
     pub(crate) fn vertical_widths(
@@ -1055,13 +1056,14 @@ impl Legend {
     pub(crate) fn select(&self, bounds: LegendBox) -> Result<LegendDrawPlan, Error> {
         let color_calls = self.descriptor.continuous().map_or(Ok(0), |color| {
             color
+                .ticks
                 .numeric
                 .labels
                 .len()
                 .checked_add(1)
                 .and_then(|count| count.checked_add(usize::from(color.missing.is_some()) * 2))
                 .and_then(|count| {
-                    count.checked_add(usize::from(color.numeric.explanation.is_some()))
+                    count.checked_add(usize::from(color.ticks.numeric.explanation.is_some()))
                 })
                 .ok_or_else(|| Error::Render("legend call count overflow".into()))
         })?;

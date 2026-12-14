@@ -145,43 +145,38 @@ pub(crate) struct FillStyle {
     pub(crate) stroke: Color,
     /// Stroke width in pixels (0.0 for no outline).
     pub(crate) stroke_width: f32,
+    pub(crate) crisp_edges: bool,
 }
 
 impl FillStyle {
     pub(crate) const fn new(color: Color, stroke: Color, stroke_width: f32) -> Self {
         // Width zero is the operational encoding of structural absence. Its
         // unused paint cannot become guide/cache/feedback identity.
-        if stroke_width == 0.0 {
-            return Self {
-                color,
-                stroke: Color::TRANSPARENT,
-                stroke_width: 0.0,
-            };
-        }
+        let (stroke, stroke_width) = if stroke_width == 0.0 {
+            (Color::TRANSPARENT, 0.0)
+        } else {
+            (stroke, stroke_width)
+        };
         Self {
             color,
             stroke,
             stroke_width,
+            crisp_edges: false,
+        }
+    }
+
+    /// One axis-aligned cell in a contiguous tiling. Sample the shared
+    /// edge once instead of compositing two partial coverages over the page.
+    pub(crate) const fn tile(color: Color) -> Self {
+        Self {
+            crisp_edges: true,
+            ..Self::new(color, Color::TRANSPARENT, 0.0)
         }
     }
 }
 
-/// One color in a linear gradient at a normalized offset.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GradientStop {
-    /// Position along the gradient vector, in the inclusive range `[0, 1]`.
-    pub offset: f64,
-    /// Color at this position (R, G, B).
-    pub color: (u8, u8, u8),
-}
-
-impl GradientStop {
-    /// Construct a gradient stop.
-    #[must_use]
-    pub const fn new(offset: f64, color: (u8, u8, u8)) -> Self {
-        Self { offset, color }
-    }
-}
+// Native gradients and vector paints retain the same validated RGBA stops.
+pub(crate) use crate::style::ColorStop as GradientStop;
 
 /// Text anchor alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

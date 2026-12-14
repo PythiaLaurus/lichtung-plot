@@ -99,9 +99,7 @@ impl TryFrom<crate::guides::LegendGroup> for PanelContent {
     type Error = Error;
 
     fn try_from(group: crate::guides::LegendGroup) -> crate::Result<Self> {
-        if let Some(title) = &group.title {
-            title.validate_content("legend group title")?;
-        }
+        group.validate()?;
         Ok(Self(Payload::Guide(group)))
     }
 }

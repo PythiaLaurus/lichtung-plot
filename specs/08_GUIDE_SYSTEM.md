@@ -27,8 +27,8 @@ Symbols, ContinuousColor or Alpha. It has one frame/chrome envelope, one font
 census traversal, one placement/collision owner, one measurement/cache path and
 one frozen LegendDrawPlan. Combined/Separate is not a second renderer. Native
 color-plus-alpha is admitted within this envelope; categorical-RGB and continuous-
-color Shared contributors remain incompatible. Independently authored fill
-keys use the same Symbols body and measurement path.
+color Shared contributors remain incompatible. Independent groups use the
+same Symbols or ContinuousColor bodies and measurement path.
 
 Source owners are `crates/lichtung-plot/src/decorations/legend/discrete.rs`,
 `crates/lichtung-plot/src/decorations/legend/discrete/composition.rs`,
@@ -64,7 +64,7 @@ as fit recovery.
 | Canvas PerPlot | Each Plot selection and complete resolved Theme |
 | Canvas Shared | Canvas selection/chrome/text, each source Plot's complete glyphs/neutral RGB |
 | Canvas Hidden / Hidden Plot contribution | No scientific explanatory sections/projections/aliases/font work |
-| Independent Canvas legend group | Canvas guide roles and chrome, literal author-supplied keys |
+| Independent Canvas legend group | Canvas guide roles and chrome, literal keys or an explicit color scale |
 
 Shared ignores stored child composition without mutation or conflict; switching
 back to PerPlot restores its meaning. Explicit child legend position rejects under
@@ -112,7 +112,7 @@ the scientific guide. Switching back to Shared resolves the current sources
 and destination anew. See [Canvas placement](05_LAYOUT_SYSTEM.md) for
 the physical owners and frozen queries.
 
-## Independent symbol groups
+## Independent legend groups
 
 Rust `guides::LegendGroup::entries` accepts a nonempty ordered sequence of
 `LegendEntry::new(label, LegendSymbol::fill(color))`. Each label and the
@@ -147,6 +147,37 @@ retains its ordinal but contributes no visible ink. Ordinary clipping and
 occlusion apply to the painted polygon, not to the label or allocation.
 This explanation has no element, layer slot, source rows or data position
 and does not appear in `PickFrame::elements()`.
+
+### Independent colorbars
+
+Rust `LegendGroup::colorbar(scale)?` takes a `ContinuousColorScale` with its
+own exact domain. For an automatic scale, supply limits first using
+`scale.domain(Some(ColorDomain::exact(low, high)?))?`. There is no data source
+to train. Binned domains must span the declared boundaries. Resolve an omitted
+gradient against the Canvas theme. Explicit under/over colors use the native
+end caps. There is no missing-observation row.
+
+Authored and scientific bars retain the scale's RGBA paint. Evaluate
+`alpha_range` at the original normalized sample, including when only part
+of the gradient is displayed. A constant repeats its mapped color. One bin
+samples 0.5; with `n > 1` bins the zero-based bin `i` samples `i / (n - 1)`.
+Boundary positions determine block widths independently of those samples.
+Freeze either the gradient stops or the exact discrete blocks before layout.
+Keep each discrete block as a separate vector rectangle with its exact
+shared edges. Use hard-edge sampling for these tiles: a pixel at an internal
+boundary receives one bin's paint, never two partial coverages.
+SVG and PNG composite that paint over the actual surface. The bar contributes
+its local opacity to picking occlusion without creating an observation hit.
+
+The authored section uses ContinuousColor, with no producer field, fallback
+title or shared contribution. Its vertical direction increases upwards;
+`.orientation(coordinates::Orientation::Horizontal)` increases to the right.
+`.title(text)` follows the same optional-title rules as literal keys.
+`.format(format)` applies the [numeric policy](06_NUMERIC_PRESENTATION.md)
+to the complete set before font census. The panel path owns
+`TextTarget::guide_number(0, i)` and `TextTarget::guide_explanation(0)`.
+The group remains visible under Hidden and independent of Shared. Literal
+entries reject numeric formatting and horizontal colorbar layout at placement.
 
 ## Typed Identities And Provenance
 
@@ -491,11 +522,20 @@ not freeze a scene's automatic dimensions.
 
 ### Continuous Bodies Under The Same Envelope
 
-Orientation is horizontal Top/Bottom, vertical Left/Right. The section owns title;
-color body measures gradient/labels/optional missing row without another frame.
-Labels are final lo/interior-center/hi or one constant; use actual numeric-domain
-fractions, not gradient-stop indices or assumed center0.5. Projected outward label
-extents/required adjacent gaps determine hard gradient length, combined with
+Attached guides run horizontally at Top/Bottom and vertically at Left/Right.
+Independent colorbars use their declared direction. The section owns its
+optional title; the color body measures gradient, labels and an optional
+missing row without another frame.
+Prepare final lo/interior-center/hi, one constant or every bin boundary with
+their normalized positions. Keep those positions with the formatted set across
+measurement and replay. Binned labels and blocks use the same finite domain
+projection, including subnormal and opposite-extreme spans. For control points
+and boundary-centered two-slope scales, crop the gradient to the normalized
+interval actually reached by the domain. Project interior ticks and observed
+stops relative to that same interval. A guide extending beyond the control
+point support or collapsing distinct coordinates must fail rather than invent
+a continuous color range. Projected outward label extents and required
+adjacent gaps determine hard gradient length, combined with
 Theme minimum. Endpoint overhang is included outside gradient span, never clipped.
 
 For finite assignment derive maximum from available width/height after measured

@@ -262,6 +262,7 @@ consumes retained plans without additional font planning.
 | --- | --- |
 | x_tick_format / y_tick_format | Existing sealed NumericX/NumericY; generated axis presentation |
 | color_label_format | ContinuousColor: Heatmap and Beeswarm guide numbers |
+| `LegendGroup::format` | ContinuousColor: independent Canvas colorbar numbers |
 | cell_value_format | Finite active prepared Heatmap cells, displayed only with `annotations(true)` |
 | estimate_label_format | Available point-only Coefficient estimates, displayed only with `estimate_labels(true)`; intervals plus visible labels reject |
 | Plot<kind::Waterfall>::total_format | Base/terminal numeric part, separately from WaterfallLabels names |
@@ -418,10 +419,16 @@ presentation error; real arithmetic/certification/allocation failure is fatal.
 | Owner set | Membership |
 | --- | --- |
 | Generated axis candidate | Every selected position in that complete current-domain source, with exponent identity for Log10 |
-| Continuous guide | Final domain lo/interior-center/hi or one constant; not missing key or stop samples |
+| Continuous guide | Final domain lo/interior-center/hi, one constant or all bin boundaries; not missing key or stop samples |
 | Heatmap Values | Every finite Some active prepared cell, with every occurrence; no saturation/window/narrow-cell filtering |
 | Coefficient labels | Every available point-only estimate in panel, including outside exact x window; not bounds/reference/unavailable/significance |
 | Waterfall totals | Base/ordered cumulative terminal eligible in closed effective x/y window, with separate named occurrences |
+
+An independent colorbar has one ActualSet per Canvas anchor and operation.
+Its owner is the anchor cell (primary slot), with no Plot kind, facet or
+sharing. Retain Explicit scale limits without observed data limits. Use
+`GuideTick { source_index }` in ascending source order in either direction.
+The optional explanation occupies its own measured guide slot.
 
 Retain occurrence-to-member maps and deterministic sorted distinct members without
 changing paint/source order. Normalize zero only for scientific distinctness;

@@ -275,6 +275,7 @@ impl CanonicalLineStyle {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CanonicalFillStyle {
     pub(crate) color: Color,
+    pub(crate) crisp_edges: bool,
     pub(crate) stroke: Color,
     pub(crate) stroke_width: CanonicalCoordinate,
 }
@@ -284,6 +285,7 @@ impl CanonicalFillStyle {
         backend::validate_fill_style(style)?;
         Ok(Self {
             color: style.color,
+            crisp_edges: style.crisp_edges,
             stroke: style.stroke,
             stroke_width: CanonicalCoordinate::nonnegative_length(
                 f64::from(style.stroke_width),

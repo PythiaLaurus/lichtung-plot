@@ -2418,11 +2418,16 @@ impl<S: SvgSink> SvgSerializer<S> {
         self.ensure_begun("draw_polygon")?;
         let fill = SvgPaint::from(style.color).attributes("fill");
         let stroke = SvgPaint::from(style.stroke).attributes("stroke");
+        let sampling = if style.crisp_edges {
+            " shape-rendering=\"crispEdges\""
+        } else {
+            ""
+        };
         let pts_str = PointTokens(points);
         let buf = self.buf();
         let _ = writeln!(
             buf,
-            "<polygon points=\"{pts_str}\" {fill} {stroke} stroke-width=\"{}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>",
+            "<polygon points=\"{pts_str}\"{sampling} {fill} {stroke} stroke-width=\"{}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>",
             style.stroke_width,
         );
         Ok(())
@@ -2458,10 +2463,18 @@ impl<S: SvgSink> SvgSerializer<S> {
         for stop in &gradient.stops {
             let offset = stop.offset;
             let color = SvgPaint::from(stop.color);
-            let _ = writeln!(
+            let _ = write!(
                 self.gradient_defs,
-                "<stop offset=\"{offset}\" stop-color=\"{color}\"/>"
+                "<stop offset=\"{offset}\" stop-color=\"{color}\""
             );
+            if stop.color.get_alpha() < 1.0 {
+                let _ = write!(
+                    self.gradient_defs,
+                    " stop-opacity=\"{}\"",
+                    stop.color.get_alpha()
+                );
+            }
+            let _ = writeln!(self.gradient_defs, "/>");
         }
         let _ = writeln!(self.gradient_defs, "</linearGradient>");
         let _ = writeln!(

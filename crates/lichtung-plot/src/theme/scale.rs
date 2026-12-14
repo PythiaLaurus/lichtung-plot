@@ -1,5 +1,4 @@
-//! One immutable opaque mapping over prepared raw semantic identities.
-//! Prepared family and guide consumers share this opaque mapping.
+//! Marks and guides share one immutable mapping over prepared raw identities.
 
 use super::color_spaces::ColorSpace;
 use super::normalization::{ColorExtremes, Normalization, NormalizedSample};
@@ -11,6 +10,7 @@ use crate::font::canonical::OperationContext;
 use crate::numeric::mapping::normalized_fraction;
 use crate::render::backend::GradientStop;
 use crate::Error;
+use std::sync::Arc;
 
 type Rgb = (u8, u8, u8);
 
@@ -270,8 +270,13 @@ pub(crate) struct ContinuousColors {
     alpha_range: Option<(f64, f64)>,
 }
 
-/// Discrete `(f0, f1, rgb)` segment for a `Normalization::Binned` colorbar guide.
-pub(crate) type BinnedGuideBlock = (f64, f64, (u8, u8, u8));
+/// Frozen scale paint, shared with measurement and replay. A discrete
+/// jump is a pair of adjacent rectangles, never two rounded gradient stops.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ColorbarPaint {
+    Gradient(Arc<Vec<GradientStop>>),
+    Bins(Arc<Vec<(f64, f64, Color)>>),
+}
 
 impl ContinuousColors {
     pub(crate) fn same(&self, other: &Self) -> bool {
@@ -329,13 +334,15 @@ impl ContinuousColors {
             stops.push(ColorStop::new(0.0, neutral)?);
             stops.push(ColorStop::new(1.0, neutral)?);
         } else {
-            let at_low = center.to_bits() == pair.0.to_bits();
-            let at_high = center.to_bits() == pair.1.to_bits();
             let c = if norm.is_linear() {
                 normalized_fraction(pair, center)?
             } else {
                 norm.normalize_unclamped(pair, center)?.clamp(0.0, 1.0)
             };
+            // A domain endpoint can still be interior to the gradient.
+            // Discard a branch only at an actual gradient endpoint.
+            let at_low = center.to_bits() == pair.0.to_bits() && c == 0.0;
+            let at_high = center.to_bits() == pair.1.to_bits() && c.to_bits() == 1.0_f64.to_bits();
             if !(at_low || at_high || c > 0.0 && c < 1.0) {
                 return Err(Error::Data(
                     "diverging center has no representable gradient stop".into(),
@@ -372,10 +379,6 @@ impl ContinuousColors {
             extremes,
             alpha_range,
         })
-    }
-
-    pub(crate) fn stops(&self) -> &[ColorStop] {
-        self.gradient.stops()
     }
 
     pub(crate) fn domain(&self) -> (f64, f64) {
@@ -502,7 +505,11 @@ impl ContinuousColors {
         let Some((a0, a1)) = self.alpha_range else {
             return Ok(rgb.into());
         };
-        let a = (a0 + (a1 - a0) * fraction.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        let a = if fraction >= 1.0 {
+            a1
+        } else {
+            (a0 + (a1 - a0) * fraction.max(0.0)).clamp(0.0, 1.0)
+        };
         Color::from(rgb).alpha(a)
     }
 
@@ -525,138 +532,89 @@ impl ContinuousColors {
                     self.apply_alpha(self.gradient.at(1.0)?, 1.0)
                 }
             }
-            NormalizedSample::Fraction(fraction) => {
-                if let (Some(v), Some((center, neutral))) = (value, self.neutral) {
-                    if v.to_bits() == center.to_bits() || (v == 0.0 && center == 0.0) {
-                        return self.apply_alpha(neutral, fraction);
-                    }
-                }
-                let rgb = self.gradient.at(fraction)?;
-                self.apply_alpha(rgb, fraction)
+            NormalizedSample::Fraction(fraction) => self.normalized_color(value, fraction),
+        }
+    }
+
+    fn normalized_color(&self, value: Option<f64>, fraction: f64) -> Result<Color, Error> {
+        if let (Some(v), Some((center, neutral))) = (value, self.neutral) {
+            if v.to_bits() == center.to_bits() || (v == 0.0 && center == 0.0) {
+                return self.apply_alpha(neutral, fraction);
             }
         }
+        self.apply_alpha(self.gradient.at(fraction)?, fraction)
     }
 
-    pub(crate) fn color(&self, value: f64) -> Result<OpaqueColor, Error> {
-        let c = self.color_rgba(Some(value))?;
-        Ok(OpaqueColor::rgb(c.red(), c.green(), c.blue()))
-    }
-
-    /// Discrete `(f0, f1, rgb)` blocks for `Normalization::Binned` colorbars, preserving exact
-    /// jump boundaries without emitting duplicate SVG gradient offsets.
-    pub(crate) fn binned_blocks(&self) -> Result<Option<Vec<BinnedGuideBlock>>, Error> {
-        let Normalization::Binned { boundaries, .. } = &self.normalization else {
-            return Ok(None);
-        };
-        let n_bins = boundaries.len().saturating_sub(1);
-        if n_bins == 0 {
-            return Ok(None);
+    pub(crate) fn guide_paint(&self, observed: &[f64]) -> Result<ColorbarPaint, Error> {
+        use crate::data::source::{collect_source, source_arc};
+        if let Normalization::Binned {
+            boundaries,
+            right_closed,
+        } = &self.normalization
+        {
+            if boundaries.len() < 2 {
+                return Err(Error::Data(
+                    "a binned guide requires at least two boundaries".into(),
+                ));
+            }
+            let domain = (boundaries[0], boundaries[boundaries.len() - 1]);
+            let blocks = collect_source(boundaries.windows(2).map(|pair| {
+                // The included boundary is a real sample even when there is
+                // no representable floating-point value inside the bin.
+                let sample = pair[usize::from(*right_closed)];
+                Ok((
+                    normalized_fraction(domain, pair[0])?,
+                    normalized_fraction(domain, pair[1])?,
+                    self.color_rgba(Some(sample))?,
+                ))
+            }))?;
+            return Ok(ColorbarPaint::Bins(source_arc(blocks)?));
         }
-        let lo = boundaries[0];
-        let span = (boundaries[n_bins] - lo).max(f64::MIN_POSITIVE);
-        let mut blocks = Vec::with_capacity(n_bins);
-        for b in 0..n_bins {
-            #[expect(clippy::cast_precision_loss, reason = "discrete bin index")]
-            let frac = if n_bins == 1 {
-                0.5
-            } else {
-                b as f64 / (n_bins - 1) as f64
-            };
-            let rgb = self.gradient.at(frac)?.as_rgb();
-            let o0 = ((boundaries[b] - lo) / span).clamp(0.0, 1.0);
-            let o1 = ((boundaries[b + 1] - lo) / span).clamp(0.0, 1.0);
-            blocks.push((o0, o1, rgb));
-        }
-        Ok(Some(blocks))
+        Ok(ColorbarPaint::Gradient(source_arc(
+            self.guide_stops(observed)?,
+        )?))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "preserves exact semantic and observed stops, handles binned ramps safely, and adaptively subdivides non-sRGB spaces"
-    )]
-    pub(crate) fn guide_stops(&self, observed: &[f64]) -> Result<Vec<GradientStop>, Error> {
+    /// Pin original scale coordinates before projecting to display offsets.
+    /// Inverting a rounded offset could change alpha even at an exact knot.
+    fn required_guide_stops(
+        &self,
+        span: (f64, f64),
+        observed: &[f64],
+    ) -> Result<Vec<(i64, GradientStop)>, Error> {
         use crate::render::coordinates::{CanonicalCoordinate, CoordinatePrecision};
 
-        let domain = self.domain();
-        let constant = domain.0.total_cmp(&domain.1).is_eq();
-        let midpoint = constant.then(|| self.color(domain.0)).transpose()?;
-        if let Some(blocks) = self.binned_blocks()? {
-            if !constant {
-                // Strictly ascending millionths-precision stops so callers passing guide_stops
-                // to validate_linear_gradient never fail on duplicate interior boundaries.
-                // Continuous legend rendering draws exact discrete rectangles via binned_blocks().
-                let mut stepped: Vec<(i64, GradientStop)> = Vec::with_capacity(blocks.len() * 2);
-                let mut last_units = -1_i64;
-                for (b_idx, &(o0, o1, rgb)) in blocks.iter().enumerate() {
-                    let c0 = CanonicalCoordinate::from_f64(
-                        o0,
-                        CoordinatePrecision::Millionths,
-                        "binned guide stop start",
-                    )?;
-                    let u0 = if b_idx == 0 {
-                        c0.units()
-                    } else {
-                        c0.units().max(last_units + 1)
-                    };
-                    let c1 = CanonicalCoordinate::from_f64(
-                        o1,
-                        CoordinatePrecision::Millionths,
-                        "binned guide stop end",
-                    )?;
-                    let max_end = if b_idx + 1 == blocks.len() {
-                        1_000_000
-                    } else {
-                        c1.units().saturating_sub(1)
-                    };
-                    if u0 <= 1_000_000 {
-                        #[expect(clippy::cast_precision_loss, reason = "millionths <= 1_000_000")]
-                        let f0 = u0 as f64 / 1_000_000.0;
-                        stepped.push((u0, GradientStop::new(f0, rgb)));
-                        last_units = u0;
-                    }
-                    if max_end > last_units && max_end <= 1_000_000 {
-                        #[expect(clippy::cast_precision_loss, reason = "millionths <= 1_000_000")]
-                        let f1 = max_end as f64 / 1_000_000.0;
-                        stepped.push((max_end, GradientStop::new(f1, rgb)));
-                        last_units = max_end;
-                    }
-                }
-                if stepped.len() == 1 {
-                    let rgb = stepped[0].1.color;
-                    stepped.push((1_000_000, GradientStop::new(1.0, rgb)));
-                }
-                return Ok(stepped.into_iter().map(|(_, s)| s).collect());
-            }
-        }
         let mut required_candidates = Vec::new();
-        let mut push_req = |stop: GradientStop| -> Result<(), Error> {
+        let mut push_req = |position, paint| -> Result<(), Error> {
             let canonical = CanonicalCoordinate::from_f64(
-                stop.offset,
+                normalized_fraction(span, position)?,
                 CoordinatePrecision::Millionths,
                 "continuous guide stop offset",
             )?;
             required_candidates.push((
                 canonical.units(),
-                GradientStop::new(canonical.value(), stop.color),
+                GradientStop::new(canonical.value(), paint)?,
             ));
             Ok(())
         };
-        if let Some(color) = midpoint {
-            push_req(GradientStop::new(0.0, color.as_rgb()))?;
-            push_req(GradientStop::new(1.0, color.as_rgb()))?;
-        } else {
-            for stop in self.stops() {
-                push_req(stop.backend_stop())?;
+        if span.0 > 0.0 {
+            push_req(span.0, self.normalized_color(None, span.0)?)?;
+        }
+        for stop in self.gradient.stops() {
+            let t = stop.offset();
+            if t >= span.0 && t <= span.1 {
+                push_req(t, self.apply_alpha(stop.color(), t)?)?;
             }
-            for &value in observed {
-                match self.normalization.normalize(domain, Some(value))? {
-                    NormalizedSample::Fraction(offset) => {
-                        let color = self.color(value)?;
-                        push_req(GradientStop::new(offset, color.as_rgb()))?;
-                    }
-                    NormalizedSample::Under
-                    | NormalizedSample::Over
-                    | NormalizedSample::Missing => {}
+        }
+        if span.1 < 1.0 {
+            push_req(span.1, self.normalized_color(None, span.1)?)?;
+        }
+        for &value in observed {
+            if let NormalizedSample::Fraction(position) =
+                self.normalization.normalize(self.domain(), Some(value))?
+            {
+                if position >= span.0 && position <= span.1 {
+                    push_req(position, self.normalized_color(Some(value), position)?)?;
                 }
             }
         }
@@ -669,7 +627,7 @@ impl ContinuousColors {
         for (units, stop) in required_candidates {
             if let Some((last_units, last_color)) = previous {
                 if last_units == units {
-                    if last_color != stop.color {
+                    if last_color != stop.color() {
                         return Err(Error::Data(
                             "distinct continuous mark colors collapse at one serialized guide offset".into(),
                         ));
@@ -677,26 +635,45 @@ impl ContinuousColors {
                     continue;
                 }
             }
-            previous = Some((units, stop.color));
+            previous = Some((units, stop.color()));
             selected.push((units, stop));
         }
+        Ok(selected)
+    }
+
+    fn guide_stops(&self, observed: &[f64]) -> Result<Vec<GradientStop>, Error> {
+        let domain = self.domain();
+        let span = self.normalization.guide_span(domain)?;
+        if domain.0.total_cmp(&domain.1).is_eq() {
+            let paint = self.color_rgba(Some(domain.0))?;
+            return Ok(vec![
+                GradientStop::new(0., paint)?,
+                GradientStop::new(1., paint)?,
+            ]);
+        }
+        let cropped;
+        let gradient = if span.0 > 0.0 || span.1 < 1.0 {
+            cropped = self.gradient.truncated(span.0, span.1)?;
+            &cropped
+        } else {
+            &self.gradient
+        };
+        let mut selected = self.required_guide_stops(span, observed)?;
         // Adaptively subdivide every non-sRGB color space (including Oklab) so linear-sRGB SVG
         // `<linearGradient>` matches exact `gradient.at(t)` within <= 0.5/255 per channel without
         // colliding against already-pinned semantic or observed stops.
-        if !constant
-            && (self.gradient.space() != ColorSpace::Srgb || self.gradient.has_composite_eval())
-        {
+        if gradient.space() != ColorSpace::Srgb || gradient.has_composite_eval() {
             let mut occupied: std::collections::HashSet<i64> =
                 selected.iter().map(|(u, _)| *u).collect();
-            let mut synthetic: Vec<(i64, GradientStop)> = Vec::new();
-            let sem_stops = self.stops();
+            let mut synthetic: Vec<(i64, ColorStop)> = Vec::new();
+            let sem_stops = gradient.stops();
             for win in sem_stops.windows(2) {
                 let t0 = win[0].offset();
                 let t1 = win[1].offset();
-                let c0 = self.gradient.at(t0)?.as_rgb();
-                let c1 = self.gradient.at(t1)?.as_rgb();
+                let c0 = gradient.at(t0)?.as_rgb();
+                let c1 = gradient.at(t1)?.as_rgb();
                 subdivide_guide_interval(
-                    &self.gradient,
+                    gradient,
                     t0,
                     c0,
                     t1,
@@ -707,7 +684,12 @@ impl ContinuousColors {
                 )?;
             }
             if !synthetic.is_empty() {
-                selected.extend(synthetic);
+                crate::data::source::reserve_source(&mut selected, synthetic.len())?;
+                for (units, stop) in synthetic {
+                    let position = span.0 + stop.offset() * (span.1 - span.0);
+                    let paint = self.apply_alpha(stop.color(), position)?;
+                    selected.push((units, GradientStop::new(stop.offset(), paint)?));
+                }
                 crate::data::source::sort_source_by(&mut selected, |left, right| {
                     left.0.cmp(&right.0)
                 })?;
@@ -729,14 +711,15 @@ fn subdivide_guide_interval(
     c1: (u8, u8, u8),
     depth: u8,
     occupied: &mut std::collections::HashSet<i64>,
-    out: &mut Vec<(i64, GradientStop)>,
+    out: &mut Vec<(i64, ColorStop)>,
 ) -> Result<(), Error> {
     use crate::render::coordinates::{CanonicalCoordinate, CoordinatePrecision};
     if depth >= 7 || (t1 - t0) <= 2e-6 {
         return Ok(());
     }
     let tm = f64::midpoint(t0, t1);
-    let cm = gradient.at(tm)?.as_rgb();
+    let midpoint = gradient.at(tm)?;
+    let cm = midpoint.as_rgb();
     let max_err = [
         (f64::from(cm.0) - f64::midpoint(f64::from(c0.0), f64::from(c1.0))).abs(),
         (f64::from(cm.1) - f64::midpoint(f64::from(c0.1), f64::from(c1.1))).abs(),
@@ -770,7 +753,10 @@ fn subdivide_guide_interval(
         "adaptive guide stop offset",
     )?;
     if occupied.insert(canonical.units()) {
-        out.push((canonical.units(), GradientStop::new(canonical.value(), cm)));
+        out.push((
+            canonical.units(),
+            ColorStop::new(canonical.value(), midpoint)?,
+        ));
     }
     subdivide_guide_interval(gradient, t0, c0, tm, cm, depth + 1, occupied, out)?;
     subdivide_guide_interval(gradient, tm, cm, t1, c1, depth + 1, occupied, out)

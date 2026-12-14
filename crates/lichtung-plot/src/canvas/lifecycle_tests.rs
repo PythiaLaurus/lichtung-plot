@@ -56,12 +56,12 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
         crate::layout::RootRequest::size(1., 1.),
         |stage| {
             let operation = stage.operation();
-            let (_, appearances) = resolve_appearances(
+            let (root, appearances) = resolve_appearances(
                 canvas.get_theme().or(canvas.get_default_theme()),
                 &canvas.placements,
                 &canvas.guide_text_layouts,
             )?;
-            let (mut registry, topology) = canvas.prepare_interiors(stage, appearances)?;
+            let (mut registry, topology) = canvas.prepare_interiors(stage, &root, appearances)?;
             let slots = &topology.slots;
             assert_eq!(registry.panels.len(), 2);
             assert!(matches!(
