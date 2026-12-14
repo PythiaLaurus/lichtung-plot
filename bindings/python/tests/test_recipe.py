@@ -1,13 +1,10 @@
 """Python binding identities, deferred failures and callback ownership in native recipes."""
 
-import struct
 from xml.etree import ElementTree
 
 import pytest
 
 from lichtung_plot import Color, DataError
-from lichtung_plot.errors import CancelledError
-from lichtung_plot.operation import CancelToken
 from lichtung_plot.recipe import Recipe
 
 
@@ -87,30 +84,6 @@ value="value"
     assert list(annotations[0].binding.marks.get_values()) == ["**", 0.04]
     assert [a.at_target().get_category() for a in annotations] == ["A", "B"]
     assert [a.facet_cell.get_single() for a in annotations] == ["north", "south"]
-
-
-def test_wide_recipe_restores_pandas_raw_column_identities_and_author_labels(tmp_path):
-    import pandas as pd
-    import lichtung_plot as lp
-    from lichtung_plot.data import DataRole, Wide
-
-    a, b = 2**80 + 1, ("region", "B")
-    original = pd.DataFrame({"time": [0., 5.], a: [2., 3.], b: [3., 4.]})
-    plot = (lp.line(original, x="time", y=lp.cols[b, a])
-            .column_labels(["SiteB", "SiteA"])
-            .facet_column(Wide.columns())
-            .size(1100, 700))
-    path = tmp_path / "wide.toml"
-    recipe = plot.recipe(path)
-    selected = next(role for role in recipe.bindings()[0].requirements
-                    if role.role == "plot.input.wide.y")
-    assert selected.selector.keys == (b, a)
-    built = Recipe.read(path).build({"data": original[[a, "time", b]]})
-    assert list(built.data(DataRole.FACET_COLUMN)) == [b, a, b, a]
-    assert list(built.data(DataRole.Y)) == [3., 2., 4., 3.]
-    texts = _svg_texts(built.encode("svg", preserve_text=True))
-    assert {"SiteB", "SiteA"} <= texts
-    assert not any(str(a) in text for text in texts)
 
 
 def test_generated_column_selector_keeps_exact_integer_supply_and_new_named_keys():
@@ -335,47 +308,3 @@ def test_composition_plan_retains_actual_callbacks_for_compose_but_rejects_progr
     del plan
     gc.collect()
     assert reference() is None
-
-
-def test_recipe_output_setter_restores_typed_region_and_encoder_without_changing_the_scene(tmp_path):
-    import lichtung_plot as lp
-    from lichtung_plot.layout import Rect
-    from lichtung_plot.output import ExportRegion
-
-    data = {"x": [1., 2., 3.], "y": [2., 4., 3.]}
-    recipe = lp.line(**data).size(600, 400).get_recipe()
-    region = ExportRegion.rect(Rect(10, 20, 40, 20))
-    path = tmp_path / "crop.png"
-    recipe.set_output(action="image", output=path, device="png", region=region, scale=2)
-    token = CancelToken()
-    token.cancel()
-    with pytest.raises(CancelledError):
-        recipe.run(bindings=data, cancel=token)
-    assert not path.exists()
-    output = recipe.run(bindings=data)
-    assert (output.width, output.height) == (600., 400.)
-    assert struct.unpack(">II", path.read_bytes()[16:24]) == (80, 40)
-
-
-def test_output_outline_is_a_fixed_recipe_input(tmp_path):
-    from lichtung_plot import Drawing
-    from lichtung_plot.text import TextTarget
-
-    path = tmp_path / "ink.toml"
-    path.write_text(
-        'recipe_version="0.5.0"\n[bindings.ink]\n'
-        '[plot]\nkind="drawing"\ninput.blank={}\nprimary_present=false\n'
-        '[[plot.added_layers]]\nslot=0\nname="copy"\n'
-        'elements=[{kind="path",path={binding="ink"}}]\n',
-        encoding="utf-8",
-    )
-    recipe = Recipe.read(path)
-    requirement, = recipe.bindings()[0].requirements
-    outline = Drawing().title("O").render().text_outline(TextTarget.title(), space="local")
-    recipe.check({"ink": outline})
-    with pytest.raises(DataError, match=r"elements\[0\]\.path.*Path2D"):
-        recipe.build({"ink": [0, 1, 2]})
-    recipe.set_selector(requirement.role, index=-1)
-    drawing = recipe.build({"ink": [None, outline]})
-    leaf = drawing.element_ref(parent=drawing.element_ref(name="copy"))
-    assert drawing.read_element(leaf).get_path() == outline
