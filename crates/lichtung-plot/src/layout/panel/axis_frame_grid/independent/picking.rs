@@ -3,6 +3,7 @@
 use std::sync::Mutex;
 
 use crate::coordinates::{AxisRef, AxisValue};
+use crate::data::RawKey;
 use crate::elements::picking::PickCollector;
 use crate::guides::{AxisTickHit, GuideHit};
 use crate::layout::PanelPath;
@@ -18,6 +19,8 @@ use super::super::FrozenAxisPlan;
 pub(super) struct AxisTickPickData {
     /// Exact temporal major tick values in source order, matching `FrozenAxisPlan::ticks`.
     temporal_major: Option<Vec<AxisValue>>,
+    /// Original category keys in final explicit order, matching `FrozenAxisPlan::ticks`.
+    category_keys: Option<Vec<RawKey>>,
     /// Exact numeric minor tick positions when `FrozenAxisPlan::numeric[1]` is absent.
     minor_positions: Vec<f64>,
     /// Original declared minor slots for `MinorTicks::positions` when `numeric[1]` is absent.
@@ -28,6 +31,7 @@ impl AxisTickPickData {
     pub(super) fn capture(
         capture: bool,
         temporal_major: Option<Vec<AxisValue>>,
+        category_keys: Option<&[RawKey]>,
         minor_ticks: &[crate::layout::AxisTick],
         minor_numeric: Option<&FormattedSet>,
         minor_source_indices: Option<Vec<usize>>,
@@ -35,7 +39,12 @@ impl AxisTickPickData {
         if !capture {
             return Ok(None);
         }
-        let (minor_positions, minor_source_indices) = if minor_numeric.is_none() {
+        let category_keys = category_keys
+            .map(|keys| crate::data::source::collect_source(keys.iter().map(|k| Ok(k.clone()))))
+            .transpose()?;
+        let (minor_positions, minor_source_indices) = if category_keys.is_none()
+            && minor_numeric.is_none()
+        {
             (
                 crate::data::source::collect_source(minor_ticks.iter().map(|t| Ok(t.position)))?,
                 minor_source_indices,
@@ -45,6 +54,7 @@ impl AxisTickPickData {
         };
         Ok(Some(Self {
             temporal_major,
+            category_keys,
             minor_positions,
             minor_source_indices,
         }))
@@ -79,7 +89,12 @@ impl<'a> TickOwnerEmitter<'a> {
         plan: &FrozenAxisPlan,
         index: usize,
     ) -> Result<u32> {
-        let hit = if let Some(temporal) = &self.data.temporal_major {
+        let hit = if let Some(keys) = &self.data.category_keys {
+            let key = keys.get(index).cloned().ok_or_else(|| {
+                Error::Render("independent category tick pick metadata mismatch".into())
+            })?;
+            AxisTickHit::from_category(self.axis.clone(), index, key)
+        } else if let Some(temporal) = &self.data.temporal_major {
             let value = temporal.get(index).cloned().ok_or_else(|| {
                 Error::Render("independent temporal tick pick metadata mismatch".into())
             })?;

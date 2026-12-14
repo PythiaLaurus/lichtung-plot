@@ -470,3 +470,69 @@ fn independent_axis_picking_preserves_major_and_minor_source_slots() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn independent_category_picking_retains_raw_keys_and_sparse_slots() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::CategoryLabelSelection,
+        data::{RawKey, RawKeyValues},
+        formatting::Labels,
+    };
+
+    let raw = RawKeyValues::nullable(
+        "group",
+        [
+            Some(RawKey::from(1)),
+            None,
+            Some(RawKey::from(true)),
+            Some(RawKey::from(1)),
+            Some(RawKey::from("1")),
+        ],
+    )?;
+    let axis = Axis::top(raw.clone())?
+        .category_order([RawKey::from("1"), true.into(), 1.into()])?
+        .category_label(1, Text::math("x^2"))?
+        .category_labels(CategoryLabelSelection::every(2)?)?
+        .labels(Labels::raw().alias("1", "string"))?
+        .options(AxisOptions::new().reversed(true));
+    assert_eq!(axis.get_values().unwrap().get_keys(), Some(&raw));
+
+    let frame = Canvas::grid(1, 1)?
+        .size(480, 160)
+        .panel(0, 0, axis)?
+        .render_for_picking()?;
+    assert!(frame.elements().is_empty());
+    let out = frame.output();
+    let spine = rulers(out.layout_report()?)[0].children()[0].allocated();
+
+    // Slot 0: aliased string key "1" -> raw key before aliasing, mark & label share owner.
+    let (label0, _) = label_points(out, TextTarget::tick_label(AxisRef::X, 0))?;
+    let hit0 = single_tick_hit(&frame, label0, 2.)?;
+    let mark0 = single_tick_hit(
+        &frame,
+        (spine.left() + spine.width() * 5. / 6., spine.top() - 2.5),
+        1.5,
+    )?;
+    assert_eq!(mark0, hit0);
+    assert!(!hit0.is_minor() && hit0.axis() == &AxisRef::X && hit0.source_index() == 0);
+    assert_eq!(hit0.category_key(), Some(&RawKey::from("1")));
+    assert!(hit0.value().is_none() && hit0.numeric_operand().is_none());
+
+    // Slot 1: sparse unlabeled tick mark keeps its original band slot and raw key.
+    let mark1 = single_tick_hit(
+        &frame,
+        (spine.left() + spine.width() * 0.5, spine.top() - 2.5),
+        1.5,
+    )?;
+    assert!(!mark1.is_minor() && mark1.source_index() == 1);
+    assert_eq!(mark1.category_key(), Some(&RawKey::from(true)));
+    assert!(mark1.value().is_none() && mark1.numeric_operand().is_none());
+
+    // Slot 2: math-overridden integer key 1 stays distinct from string "1".
+    let (label2, _) = label_points(out, TextTarget::tick_label(AxisRef::X, 2))?;
+    let hit2 = single_tick_hit(&frame, label2, 2.)?;
+    assert_eq!(hit2.source_index(), 2);
+    assert_eq!(hit2.category_key(), Some(&RawKey::from(1)));
+    assert!(hit2.value().is_none() && hit2.numeric_operand().is_none());
+    Ok(())
+}

@@ -1,6 +1,7 @@
 //! Scientific tick identity returned by [`GuideHit::AxisTick`](super::GuideHit::AxisTick).
 
 use crate::coordinates::{AxisRef, AxisValue};
+use crate::data::RawKey;
 use crate::formatting::NumericOperand;
 use crate::numeric::operand::Operand;
 use crate::{Error, Result};
@@ -9,6 +10,7 @@ use crate::{Error, Result};
 enum TickValue {
     Axis(AxisValue),
     Mathematical(Operand),
+    Category(RawKey),
 }
 
 /// One visible major or minor tick mark or label hit on an independent axis.
@@ -65,6 +67,15 @@ impl AxisTickHit {
         })
     }
 
+    pub(crate) const fn from_category(axis: AxisRef, source_index: usize, key: RawKey) -> Self {
+        Self {
+            axis,
+            is_minor: false,
+            source_index,
+            value: TickValue::Category(key),
+        }
+    }
+
     /// Coordinate axis owning this tick.
     #[must_use]
     pub const fn axis(&self) -> &AxisRef {
@@ -90,26 +101,38 @@ impl AxisTickHit {
     /// Original finite numeric or exact temporal value, when representable as an [`AxisValue`].
     ///
     /// Returns `None` for mathematical [`NumericOperand::PowerOfTen`] and
-    /// [`NumericOperand::Multiplicative`] operands instead of rounding them via `powf`;
-    /// inspect those losslessly via [`Self::numeric_operand`].
+    /// [`NumericOperand::Multiplicative`] operands instead of rounding them via `powf`,
+    /// and for categorical ticks (inspect those via [`Self::category_key`]).
     #[must_use]
     pub const fn value(&self) -> Option<&AxisValue> {
         match &self.value {
             TickValue::Axis(value) => Some(value),
-            TickValue::Mathematical(_) => None,
+            TickValue::Mathematical(_) | TickValue::Category(_) => None,
         }
     }
 
     /// Original lossless numeric operand, including mathematical powers of ten and
     /// anchored multiplicative lattice members.
     ///
-    /// Returns `None` for temporal ticks.
+    /// Returns `None` for temporal and categorical ticks.
     #[must_use]
     pub fn numeric_operand(&self) -> Option<NumericOperand<'_>> {
         match &self.value {
             TickValue::Axis(AxisValue::Numeric(value)) => Some(NumericOperand::Binary64(*value)),
-            TickValue::Axis(_) => None,
+            TickValue::Axis(_) | TickValue::Category(_) => None,
             TickValue::Mathematical(operand) => Some(operand.view()),
+        }
+    }
+
+    /// Original category key in final explicit order before display aliasing.
+    ///
+    /// Returns `None` for numeric and temporal ticks. When `Some`, both
+    /// [`Self::value`] and [`Self::numeric_operand`] return `None`.
+    #[must_use]
+    pub const fn category_key(&self) -> Option<&RawKey> {
+        match &self.value {
+            TickValue::Category(key) => Some(key),
+            TickValue::Axis(_) | TickValue::Mathematical(_) => None,
         }
     }
 }

@@ -19,7 +19,6 @@ pub(crate) struct AxisPanelPlan {
     spine_ink: Option<GeometryBox>,
     style: Option<LineStyle>,
     axis: FrozenAxisPlan,
-    categorical: bool,
     tick_picking: Option<picking::AxisTickPickData>,
 }
 
@@ -119,7 +118,7 @@ impl AxisSource {
     > {
         let side = self.orientation();
         let spec = &self.spec;
-        let capture_picking = binding.operation.pick_collector.is_some() && categories.is_empty();
+        let capture_picking = binding.operation.pick_collector.is_some();
         if let Some(temporal) = &self.temporal {
             let (plan, values) = temporal.layout_ticks_with_values(
                 spec,
@@ -187,7 +186,13 @@ impl AxisSource {
         let reference = if horizontal { AxisRef::X } else { AxisRef::Y };
         let spec = &self.spec;
         let categorical = !categories.is_empty();
-        let capture_picking = binding.operation.pick_collector.is_some() && !categorical;
+        let capture_picking = binding.operation.pick_collector.is_some();
+        let category_keys = self.category_keys();
+        if categorical && category_keys.is_none_or(|keys| keys.len() != categories.len()) {
+            return Err(
+                Error::Render("independent category axis tick metadata mismatch".into()).into(),
+            );
+        }
         let (ticks, temporal_major) =
             self.select_major_ticks(&projection, range, categories, theme, binding, scope)?;
         let minor = Axis::minor_records(
@@ -204,6 +209,7 @@ impl AxisSource {
         let tick_picking = picking::AxisTickPickData::capture(
             capture_picking,
             temporal_major,
+            category_keys,
             &minor.ticks,
             minor.numeric.as_deref(),
             minor.source_indices,
@@ -239,17 +245,9 @@ impl AxisSource {
             let owner = crate::layout::PanelPath::root().panel(row, column);
             axis.register_context_owner(binding.operation, &owner, reference.clone())?;
         }
-        AxisPanelPlan::new(
-            self.side,
-            reference,
-            panel,
-            style,
-            axis,
-            categorical,
-            tick_picking,
-        )
-        .map(Some)
-        .map_err(Into::into)
+        AxisPanelPlan::new(self.side, reference, panel, style, axis, tick_picking)
+            .map(Some)
+            .map_err(Into::into)
     }
 }
 
@@ -260,7 +258,6 @@ impl AxisPanelPlan {
         panel: PixelRect,
         style: Option<LineStyle>,
         axis: FrozenAxisPlan,
-        categorical: bool,
         tick_picking: Option<picking::AxisTickPickData>,
     ) -> Result<Self> {
         let x = if edge == Edge::Right {
@@ -292,7 +289,6 @@ impl AxisPanelPlan {
             spine_ink: geometry.bounds().iter().copied().reduce(GeometryBox::union),
             style,
             axis,
-            categorical,
             tick_picking,
         })
     }
@@ -375,9 +371,6 @@ impl AxisPanelPlan {
         let Some(picking) = picking else {
             return self.draw(backend);
         };
-        if self.categorical {
-            return self.draw(backend);
-        }
         let data = self.tick_picking.as_ref().ok_or_else(|| {
             Error::Render("independent axis picking metadata missing during capture".into())
         })?;
