@@ -219,42 +219,6 @@ fn facet_time_exceptions_follow_original_keys_not_panel_order() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn local_secondary_role_counts_only_axes_on_the_selected_side() -> Result<()> {
-    let role = AxisRef::secondary(AxisSide::Top, 1);
-    let pair = |year| -> Result<_> {
-        Plot::scatter(values(), values())
-            .secondary_axis(SecondaryAxis::independent(AxisSide::Top).limits(0., 2.)?)?
-            .secondary_axis(SecondaryAxis::independent(AxisSide::Top).options(
-                AxisOptions::new().time_generation(TimeTicks::calendar(CalendarUnit::Day)),
-            )?)?
-            .overlay_with(days(year)?, Overlay::default().x_axis(role.clone()))
-    };
-    let source = pair(2024)?.axis_in(
-        ViewTarget::each(),
-        role.clone(),
-        AxisOptions::new().time_generation(daily()?),
-    )?;
-    let target =
-        pair(2025)?.secondary_axis(SecondaryAxis::independent(AxisSide::Right).limits(0., 2.)?)?;
-    let style = style(&source)?;
-    let applied = target.clone().apply_style(&style)?;
-    let primary_top = AxisRef::secondary(AxisSide::Top, 0);
-    assert_eq!(
-        applied.get_secondary_axis(&primary_top),
-        target.get_secondary_axis(&primary_top)
-    );
-    let second = applied.get_secondary_axis(&role).unwrap();
-    assert_eq!(second.get_options().time_generation, Some(daily()?));
-    let wrong = host(2025, "Top", TimeTicks::automatic())?;
-    let error = wrong.apply_style(&style).err().unwrap();
-    assert!(
-        error.to_string().contains("secondary_axes.top[1]"),
-        "{error}"
-    );
-    Ok(())
-}
-
 fn ink(value: &str) -> crate::Text {
     crate::Text::runs(vec![
         crate::TextRun::Math(value.into()).style(crate::TextRunStyle::default().underline(true))

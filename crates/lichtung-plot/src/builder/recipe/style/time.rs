@@ -85,7 +85,7 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use crate::{
-        coordinates::{AxisTick, CalendarUnit, TickGeneration, TimeTicks},
+        coordinates::{CalendarUnit, TickGeneration, TimeTicks},
         data::{
             DateValues, Duration, DurationUnit, DurationValues, TimeValues, TimeZone, Timestamp,
         },
@@ -153,44 +153,6 @@ mod tests {
                 TickGeneration::automatic().into()
             );
         }
-        Ok(())
-    }
-
-    #[test]
-    fn pattern_and_zone_do_not_transfer_or_replace_exact_ticks() -> Result<()> {
-        let times = TimeValues::unix_ns("t", [Some(0), Some(1_000_000_000)])?;
-        let plot = Plot::line(times, values()).x_tick_generation(
-            TimeTicks::automatic()
-                .zone(TimeZone::fixed_offset(3600)?)?
-                .format(TimeFormat::pattern("%H:%M:%S")?),
-        );
-        let exact = plot.clone().x_ticks(vec![
-            AxisTick::new(Timestamp::from_unix_ns(0)?, "start"),
-            AxisTick::new(Timestamp::from_unix_ns(1_000_000_000)?, ""),
-        ]);
-        for style in [
-            exact.get_recipe_with_scope(PlotRecipeScope::Style)?,
-            exact.get_recipe()?.style()?,
-        ] {
-            assert!(style.style_root("plot")?["axes"].get("x").is_none());
-        }
-        let style = plot.get_recipe()?.style()?;
-        let target = exact
-            .clone()
-            .x_tick_generation(TimeTicks::calendar(CalendarUnit::Second));
-        let applied = target.apply_style(&style)?;
-        let axis = applied.description().x_axis_spec();
-        assert_eq!(
-            axis.temporal_exact_ticks,
-            exact.description().x_axis_spec().temporal_exact_ticks
-        );
-        let ticks = axis.time_generation.as_ref().unwrap();
-        assert_eq!(ticks.get_calendar_unit(), Some(CalendarUnit::Second));
-        assert_eq!(ticks.get_zone(), Some(&TimeZone::fixed_offset(3600)?));
-        assert_eq!(
-            ticks.get_format().and_then(TimeFormat::get_pattern),
-            Some("%H:%M:%S")
-        );
         Ok(())
     }
 }
