@@ -2523,11 +2523,26 @@ sections are stable descendants of their original guide slot.
 
 #### Independent numeric and temporal axes (Canvas)
 
-`coordinates::Axis::{bottom,top,left,right}(window)?` takes an `AxisWindow`
-or a strictly ascending pair of like endpoints: finite numbers, Gregorian
-`Date`, `Timestamp` or signed `Duration`. This declaration is a complete native
-panel, including when it is the only content. Pass it by value or reference
-to the ordinary panel, span, name and replacement operations. Admission
+`coordinates::Axis::{bottom,top,left,right}(input)?` takes either:
+
+- Explicit limits: an `AxisWindow` or a strictly ascending pair of like
+  endpoints (finite numbers, Gregorian `Date`, `Timestamp` or signed `Duration`).
+- Automatic limits: `NumericValues`, `DateValues`, `TimeValues`, `DurationValues`
+  or the corresponding `data::AxisValues`. Skip null slots for training.
+  Reject any present nonfinite number and sources with no present values.
+  Even a two-value vector uses the native automatic margin and scale rules.
+  Constant sources use the native singleton expansion, including the source
+  unit for elapsed time. Breaks and reversal do not change training.
+
+`get_values()` borrows the original vector with its name, order, validity
+and source metadata; window-only axes return `None`. Automatic bounds are
+never written into `AxisOptions`. A matching explicit limit override retains
+the vector; `window_auto()` resumes training from it. Without a vector,
+clearing the only window is invalid.
+
+An axis is a complete native panel, even as the only content. Pass it by
+value or reference to the ordinary panel, span, name and replacement
+operations. Admission
 precedes replacement, including rejecting breaks that remove the whole
 window or contain an explicit tick. It has no observation rows or hidden paired axis and
 does not supply Plot range groups or guides.
@@ -2541,13 +2556,14 @@ takes `AxisTick<P>` or `(P, Text)` items. `get_major()` retains the typed
 positions and rich labels. Exact ticks take precedence, keeping input
 order on a reversed scale. Use the native locator for the window kind.
 Use the actual scale, breaks and assigned span for projection and generation.
-Locators receive the actual Canvas anchor, explicit domain and allocated
+Locators receive the actual Canvas anchor, resolved domain and allocated
 span, without a Plot identity.
 
 Prepare temporal windows in integer days or nanoseconds. Subtract the
 exact origin before projection. Use `AxisOptions::time_generation` and
 the [time presentation rules](06_NUMERIC_PRESENTATION.md): an instant
-window inherits a common explicit endpoint zone, otherwise UTC, subject
+axis inherits a common explicit zone across all valid source instants
+(the endpoints alone for a window-only axis), otherwise UTC, subject
 to the locator's zone override. Numeric scales, breaks and numeric major
 policies do not apply to time. Admission rejects numeric minor ticks, minor
 labels, a retained minor formatter and conversion metadata (`result_unit`)

@@ -346,7 +346,7 @@ impl<'v> AxisRequest<'v> {
     }
 
     fn probe_values(&self) -> [f64; 3] {
-        let (lo, hi) = crate::numeric::context::NumericDomain(&self.domain).scale_limits();
+        let (lo, hi) = self.domain.locator_limits();
         [lo, f64::midpoint(lo, hi), hi]
     }
 
@@ -456,6 +456,19 @@ impl DomainInfo {
         Ok(Self::axis(limits, scale, axis.provenance(), raw))
     }
 
+    // Match the locator's operand space: Log10 uses exponents, other
+    // projections (e.g. logit) still locate and label physical values.
+    fn locator_limits(&self) -> (f64, f64) {
+        let domain = crate::numeric::context::NumericDomain(self);
+        if self.scale.is_log10() {
+            domain.scale_limits()
+        } else {
+            domain
+                .data_limits()
+                .unwrap_or_else(|| domain.scale_limits())
+        }
+    }
+
     pub(crate) fn empty_fixed_source(
         &self,
         generation: &crate::coordinates::TickGeneration,
@@ -466,7 +479,7 @@ impl DomainInfo {
         {
             return Ok(true);
         }
-        let range = crate::numeric::context::NumericDomain(self).scale_limits();
+        let range = self.locator_limits();
         let log = self.scale.is_log10();
         let maximum = generation.get_maximum_count().unwrap_or(usize::MAX);
         if let Some((anchor, ratio, requirement)) = generation.multiplicative_parameters() {
@@ -522,17 +535,11 @@ pub(crate) fn operands_for_axis_scale(
 /// Format an axis or channel guide value set through the full `NumericFormat` engine,
 /// retaining its exact [`NumericRole`], [`AxisRef`], [`NumericRangeOrigin`], exact operands,
 /// distinctness policy, and optional shared unit/factor explanation.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "explicit semantic owner, role, origin, operands, and distinctness contract"
-)]
 pub(crate) fn format_axis_tick_set(
     binding: NumericBinding<'_>,
     role: NumericRole,
     axis: Option<&AxisRef>,
-    range: (f64, f64),
-    scale: &crate::coordinates::AxisScale,
-    origin: NumericRangeOrigin,
+    domain: DomainInfo,
     format: &super::format::NumericFormat,
     values: &[f64],
     require_distinct: bool,
@@ -540,13 +547,7 @@ pub(crate) fn format_axis_tick_set(
     if values.is_empty() {
         return Ok(super::set::FormattedSet::default());
     }
-    let operands = operands_for_axis_scale(scale, values)?;
-    let domain = DomainInfo {
-        limits: (range.0.to_bits(), range.1.to_bits()),
-        data: Some((range.0.to_bits(), range.1.to_bits())),
-        scale: scale.clone(),
-        origin,
-    };
+    let operands = operands_for_axis_scale(&domain.scale, values)?;
     let info = binding.indexed_for_axis(
         &operands,
         role,
@@ -564,9 +565,7 @@ pub(crate) fn format_axis_tick_set(
 pub(crate) fn format_minor_axis_ticks(
     binding: NumericBinding<'_>,
     axis: &AxisRef,
-    range: (f64, f64),
-    scale: &crate::coordinates::AxisScale,
-    origin: NumericRangeOrigin,
+    domain: DomainInfo,
     format: &super::format::NumericFormat,
     values: &[f64],
 ) -> Result<super::set::FormattedSet> {
@@ -576,17 +575,7 @@ pub(crate) fn format_minor_axis_ticks(
         AxisRef::Secondary { .. } => NumericRole::SecondaryMinorAxis,
         AxisRef::Floating(_) => NumericRole::FloatingMinorAxis,
     };
-    format_axis_tick_set(
-        binding,
-        role,
-        Some(axis),
-        range,
-        scale,
-        origin,
-        format,
-        values,
-        false,
-    )
+    format_axis_tick_set(binding, role, Some(axis), domain, format, values, false)
 }
 
 pub(crate) fn collect_values(

@@ -8,7 +8,7 @@ use crate::coordinates::{
     SecondaryAxis, SecondaryAxisKind,
 };
 use crate::layout::{fit, FacetCell, PanelPath, PixelRect, Projection, RangeProvenance};
-use crate::numeric::context::{NumericRangeOrigin, NumericRole};
+use crate::numeric::context::{DomainInfo, NumericRole};
 use crate::numeric::set::FormattedSet;
 use crate::numeric::source::{
     format_axis_tick_set, format_minor_axis_ticks, AxisRequest, NumericBinding,
@@ -1618,11 +1618,6 @@ fn generate_major_ticks_for_axis(
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
 ) -> Result<MajorTicks> {
-    let origin = match provenance {
-        RangeProvenance::Automatic => NumericRangeOrigin::Automatic,
-        RangeProvenance::Configured => NumericRangeOrigin::Explicit,
-        RangeProvenance::Shared => NumericRangeOrigin::ParentResolved,
-    };
     let span = span_px.max(40.0);
     let layout_side = if horizontal {
         crate::layout::AxisSide::Bottom
@@ -1755,9 +1750,7 @@ fn generate_major_ticks_for_axis(
             binding,
             role,
             Some(axis_ref),
-            range,
-            scale,
-            origin,
+            DomainInfo::axis(range, scale.clone(), provenance, Some(range)),
             fmt,
             &pos,
             true,
@@ -2055,15 +2048,14 @@ fn emit_floating_axis(
     let mut minor_numeric = None;
     if eff_minor.is_enabled() {
         let mpos = eff_minor.generate(&positions, extent, &eff_scale, &eff_breaks)?;
-        let origin = match provenance {
-            RangeProvenance::Automatic => NumericRangeOrigin::Automatic,
-            RangeProvenance::Configured => NumericRangeOrigin::Explicit,
-            RangeProvenance::Shared => NumericRangeOrigin::ParentResolved,
-        };
         let mlabs = if eff_minor.labels_visible() {
             if let Some(mfmt) = eff_minor.get_format() {
                 let set = format_minor_axis_ticks(
-                    binding, &axis_ref, extent, &eff_scale, origin, mfmt, &mpos,
+                    binding,
+                    &axis_ref,
+                    DomainInfo::axis(extent, eff_scale.clone(), provenance, Some(extent)),
+                    mfmt,
+                    &mpos,
                 )?;
                 set.admit_explanation(request, &titles::role(theme, false)?)?;
                 let labels = set.copy_labels()?;
@@ -2667,19 +2659,12 @@ fn emit_secondary_axis(
         if let SecondaryAxisKind::Converted(transform) = sec.kind() {
             transform.validate_inverse_points(&mpos)?;
         }
-        let origin = match provenance {
-            RangeProvenance::Automatic => NumericRangeOrigin::Automatic,
-            RangeProvenance::Configured => NumericRangeOrigin::Explicit,
-            RangeProvenance::Shared => NumericRangeOrigin::ParentResolved,
-        };
         let mlabs = if opts.minor_ticks.labels_visible() {
             if let Some(mfmt) = opts.minor_ticks.get_format() {
                 let set = format_minor_axis_ticks(
                     binding,
                     &sec_axis_ref,
-                    sec_range,
-                    &scale_used,
-                    origin,
+                    DomainInfo::axis(sec_range, scale_used.clone(), provenance, Some(sec_range)),
                     mfmt,
                     &mpos,
                 )?;
@@ -4375,9 +4360,12 @@ fn format_guide_values(
             binding,
             role,
             None,
-            range,
-            &AxisScale::Linear,
-            NumericRangeOrigin::Automatic,
+            DomainInfo::axis(
+                range,
+                AxisScale::Linear,
+                RangeProvenance::Automatic,
+                Some(range),
+            ),
             fmt,
             values,
             false,

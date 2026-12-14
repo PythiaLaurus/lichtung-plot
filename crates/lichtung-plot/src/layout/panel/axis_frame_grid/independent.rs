@@ -2,7 +2,7 @@
 use super::{Axis, AxisRef, AxisSide, FrozenAxisPlan, LineStyle, Point2D};
 use crate::coordinates::{Aspect, AxisScale, AxisSide as Edge, AxisSource};
 use crate::layout::fit::{FitScope, PlanError};
-use crate::layout::{CoordinateLayoutInputs, PixelRect, Projection, RangeProvenance};
+use crate::layout::{CoordinateLayoutInputs, PixelRect, Projection};
 use crate::numeric::source::{AxisNumericPhase, AxisRequest, NumericBinding};
 use crate::render::backend::{Backend, PlacedText};
 use crate::render::geometry::{GeometryBox, GeometrySnapshot};
@@ -30,6 +30,7 @@ impl AxisSource {
     pub(crate) fn numeric_request<'a>(
         &'a self,
         binding: NumericBinding<'a>,
+        raw: (f64, f64),
         limits: (f64, f64),
         phase: AxisNumericPhase,
     ) -> AxisRequest<'a> {
@@ -46,18 +47,14 @@ impl AxisSource {
             crate::numeric::context::DomainInfo::axis(
                 limits,
                 spec.scale.clone(),
-                RangeProvenance::Configured,
-                spec.window.map(crate::layout::RawWindow::pair),
+                self.provenance(),
+                Some(raw),
             ),
             phase,
         )
     }
 
-    fn projection(&self, panel: PixelRect) -> Result<Projection> {
-        let range = match &self.temporal {
-            Some(temporal) => temporal.display_extent()?,
-            None => self.spec.window.expect("validated numeric window").pair(),
-        };
+    fn projection(&self, panel: PixelRect, range: (f64, f64)) -> Result<Projection> {
         let scale = self.spec.scale.clone();
         let reverse = self.spec.reversed;
         let breaks = self.spec.breaks.clone();
@@ -103,11 +100,12 @@ impl AxisSource {
     pub(crate) fn measure(
         &self,
         panel: PixelRect,
+        range: (f64, f64),
         theme: &TextRequestContext<'_, '_>,
         binding: NumericBinding<'_>,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
-        let projection = self.projection(panel)?;
+        let projection = self.projection(panel, range)?;
         if !self.visible {
             return Ok(None);
         }
@@ -137,6 +135,7 @@ impl AxisSource {
                     let mapping = projection.axis_mapping(side);
                     Ok(Some(self.numeric_request(
                         binding,
+                        range,
                         mapping.scaled_range,
                         AxisNumericPhase::Actual {
                             parallel_span: span,
@@ -150,7 +149,7 @@ impl AxisSource {
             &ticks.ticks,
             &projection,
             usize::from(!horizontal),
-            RangeProvenance::Configured,
+            self.provenance(),
             self.temporal.is_none(),
             true,
             theme,
