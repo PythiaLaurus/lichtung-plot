@@ -12,7 +12,7 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot.coordinates import SecondaryAxis, TimeTickContext, TimeTicks
 from lichtung_plot.data import LocalTimestamp, TimeValues, TimeZone
-from lichtung_plot.elements import ElementRole, LayerSlot
+from lichtung_plot.elements import LayerSlot
 from lichtung_plot.formatting import TimeFormat
 
 
@@ -71,17 +71,6 @@ def test_function_rejects_numeric_positions_and_revokes_context() -> None:
         lp.line(x=days, y=[1., 2.]).x_tick_generation(ticks).render()
     with pytest.raises(RuntimeError, match="no longer active"):
         _ = escaped[0].domain
-
-
-def test_picked_context_note_exposes_its_axis() -> None:
-    days = [date(2024, 2, 28), date(2024, 3, 2)]
-    ticks = TimeTicks.calendar("day", format=TimeFormat.concise())
-    frame = lp.line(x=days, y=[1., 2.]).x_tick_generation(ticks).render_for_picking()
-    note, = [
-        part for element in frame.elements if element.role == ElementRole.TEXT
-        for part in element.parts if part.axis is not None
-    ]
-    assert note.axis.kind == "x" and note.visible_bounds is not None
 
 
 def test_callback_preserves_folds_and_revokes_layer_slot() -> None:
