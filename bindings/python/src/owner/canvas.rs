@@ -145,18 +145,12 @@ impl PyCanvasOwner {
             let placed = target
                 .place(canvas, content, overwrite)
                 .map_err(crate::native_error)?;
-            // Only a grid overwrite can evict other anchors. Native slots include
-            // non-Plot callback owners (notably Axis), in row-major order.
-            let slots = (replaces_region && !roots.is_empty()).then(|| canvas.slots());
+            // A grid overwrite can also evict a span whose anchor lies outside it.
             let mut index = 0;
             while index < roots.len() {
                 let anchor = roots[index].anchor;
                 if anchor == placed
-                    || slots.as_ref().is_some_and(|slots| {
-                        slots
-                            .binary_search_by_key(&anchor, |s| (s.row(), s.column()))
-                            .is_err()
-                    })
+                    || (replaces_region && !canvas.contains_slot_anchor(anchor.0, anchor.1))
                 {
                     retired.push(roots.swap_remove(index));
                 } else {

@@ -423,15 +423,14 @@ impl Canvas {
         })
     }
 
-    /// Whether this cell is the top-left anchor of a placed Plot.
-    ///
-    /// Covered cells, TextPanels, empty cells and out-of-range coordinates return false.
+    /// Whether this cell is a declared slot's own anchor, regardless of content.
+    /// Host callback owners can check this after replacement without collecting slots.
+    #[doc(hidden)]
     #[must_use]
-    pub fn contains_plot_anchor(&self, row: usize, column: usize) -> bool {
-        if row >= self.rows || column >= self.columns {
-            return false;
-        }
-        self.placements.plot(row * self.columns + column).is_some()
+    pub fn contains_slot_anchor(&self, row: usize, column: usize) -> bool {
+        self.placements
+            .anchor(row, column)
+            .is_some_and(|anchor| anchor == row * self.columns + column)
     }
 
     /// Place native content at a zero-based grid anchor.
