@@ -3,15 +3,22 @@
 use lichtung_plot::coordinates::Orientation;
 use lichtung_plot::guides::{GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol};
 use lichtung_plot::layout::PanelContent;
+use lichtung_plot::style::StyleOverride;
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
-    color_scales::extract_color_any, numeric::PyNumericFormat, ordered_sequence, text_value,
-    theme::PyQualitativePalette, PyColor, PyContinuousColorScale,
+    color_scales::extract_color_any,
+    elements::{extract_line_pattern, extract_point_shape},
+    is_omitted,
+    numeric::PyNumericFormat,
+    omitted, ordered_sequence, text_value,
+    theme::{PyOutlineTheme, PyPointOutlineTheme, PyQualitativePalette},
+    PyColor, PyContinuousColorScale,
 };
 use crate::callbacks::{self, CallbackRoots};
+use crate::{input::numeric_argument, native_error};
 
 fn guide_orientation(value: &str) -> PyResult<Orientation> {
     match value {
@@ -57,8 +64,9 @@ impl PyLegend {
 
 /// Visible guide ink. Read kind, section and index first.
 ///
-/// Ticks have a value, bins have lower, upper and closed, and bins and
-/// swatches have a color. Inapplicable attributes return None.
+/// Ticks have a value, bins have lower, upper and closed, and symbols have
+/// a part and optional outline. All but ticks have a color. Inapplicable
+/// attributes return None.
 #[pyclass(
     name = "GuideHit",
     module = "lichtung_plot.guides",
@@ -73,6 +81,7 @@ impl PyGuideHit {
     fn identity(&self) -> PyResult<(&'static str, usize, usize)> {
         match self.0 {
             GuideHit::Swatch { section, index, .. } => Ok(("swatch", section, index)),
+            GuideHit::Symbol { section, index, .. } => Ok(("symbol", section, index)),
             GuideHit::ColorbarTick { section, index, .. } => Ok(("colorbar_tick", section, index)),
             GuideHit::ColorbarBin { section, index, .. } => Ok(("colorbar_bin", section, index)),
             _ => Err(pyo3::exceptions::PyTypeError::new_err(
@@ -97,6 +106,24 @@ impl PyGuideHit {
     #[getter]
     fn index(&self) -> PyResult<usize> {
         Ok(self.identity()?.2)
+    }
+
+    /// Zero-based position in the flattened key, counted back to front.
+    #[getter]
+    fn part(&self) -> Option<usize> {
+        match self.0 {
+            GuideHit::Symbol { part, .. } => Some(part),
+            _ => None,
+        }
+    }
+
+    /// Original outline RGBA, including a declared transparent outline.
+    #[getter]
+    fn outline(&self) -> Option<PyColor> {
+        match self.0 {
+            GuideHit::Symbol { outline, .. } => outline.map(|native| PyColor { native }),
+            _ => None,
+        }
     }
 
     /// Original tick value before formatting.
@@ -137,15 +164,15 @@ impl PyGuideHit {
     #[getter]
     fn color(&self) -> Option<PyColor> {
         match self.0 {
-            GuideHit::Swatch { color, .. } | GuideHit::ColorbarBin { color, .. } => {
-                Some(PyColor { native: color })
-            }
+            GuideHit::Swatch { color, .. }
+            | GuideHit::Symbol { color, .. }
+            | GuideHit::ColorbarBin { color, .. } => Some(PyColor { native: color }),
             _ => None,
         }
     }
 }
 
-/// A literal key for an authored legend entry.
+/// An authored key. Omit color or pass None to use the Canvas theme.
 #[pyclass(
     name = "LegendSymbol",
     module = "lichtung_plot.guides",
@@ -160,12 +187,83 @@ struct PyLegendSymbol {
 
 #[pymethods]
 impl PyLegendSymbol {
-    /// Use the supplied RGBA color for a solid swatch.
+    /// A marker with an integral CSS-pixel radius. Pass outline=None to disable the theme outline.
     #[staticmethod]
-    fn fill(color: &PyColor) -> Self {
-        Self {
-            native: LegendSymbol::fill(color.native),
+    #[pyo3(signature = (color=None, *, shape=None, radius=None, outline=omitted()),
+        text_signature = "(color=None, *, shape=None, radius=None, outline=...)")]
+    fn point(
+        py: Python<'_>,
+        color: Option<&PyColor>,
+        shape: Option<&Bound<'_, PyAny>>,
+        #[pyo3(from_py_with = numeric_argument)] radius: Option<u32>,
+        outline: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let mut native = LegendSymbol::point(color.map(|c| c.native));
+        if let Some(shape) = shape {
+            native = native
+                .shape(extract_point_shape(shape)?)
+                .map_err(native_error)?;
         }
+        if let Some(radius) = radius {
+            native = native.radius(radius).map_err(native_error)?;
+        }
+        let outline = &outline.into_bound(py);
+        if !is_omitted(outline) {
+            let style = outline
+                .extract::<Option<PyRef<'_, PyPointOutlineTheme>>>()?
+                .map_or(StyleOverride::Disabled, |o| {
+                    StyleOverride::Set(o.native.clone())
+                });
+            native = native.point_outline(style).map_err(native_error)?;
+        }
+        Ok(Self { native })
+    }
+
+    /// A series stroke with optional CSS-pixel width and native dash pattern.
+    #[staticmethod]
+    #[pyo3(signature = (color=None, *, width=None, pattern=None))]
+    fn line(
+        color: Option<&PyColor>,
+        #[pyo3(from_py_with = numeric_argument)] width: Option<f32>,
+        pattern: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mut native = LegendSymbol::line(color.map(|c| c.native));
+        if let Some(width) = width {
+            native = native.width(width).map_err(native_error)?;
+        }
+        if let Some(pattern) = pattern {
+            native = native
+                .pattern(extract_line_pattern(pattern)?)
+                .map_err(native_error)?;
+        }
+        Ok(Self { native })
+    }
+
+    /// A literal swatch or the theme's bar body. Pass outline=None to disable its outline.
+    #[staticmethod]
+    #[pyo3(signature = (color=None, *, outline=omitted()),
+        text_signature = "(color=None, *, outline=...)")]
+    fn fill(py: Python<'_>, color: Option<&PyColor>, outline: Py<PyAny>) -> PyResult<Self> {
+        let mut native = LegendSymbol::fill(color.map(|c| c.native));
+        let outline = &outline.into_bound(py);
+        if !is_omitted(outline) {
+            let style = outline
+                .extract::<Option<PyRef<'_, PyOutlineTheme>>>()?
+                .map_or(StyleOverride::Disabled, |o| {
+                    StyleOverride::Set(o.native.clone())
+                });
+            native = native.fill_outline(style).map_err(native_error)?;
+        }
+        Ok(Self { native })
+    }
+
+    /// Overlay a nonempty sequence of symbols, back to front.
+    #[staticmethod]
+    fn combine(parts: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let parts = ordered_sequence(parts)?.extract::<Vec<PyRef<'_, Self>>>()?;
+        let native = LegendSymbol::combine(parts.into_iter().map(|part| part.native.clone()))
+            .map_err(native_error)?;
+        Ok(Self { native })
     }
 }
 

@@ -579,23 +579,37 @@ For a visible tile, `hit.guide.index` is its original zero-based position
 and `hit.guide.color` is the supplied RGBA. Transparent tiles keep their
 positions but yield no hit.
 
-For literal keys, supply the entries in display order:
+For custom keys, supply entries in display order. `LegendSymbol.combine`
+overlays parts from back to front, so the marker below sits on the line.
 
 ```python
 from lichtung_plot import Canvas, Color, Text
 from lichtung_plot.guides import LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import PanelPath
+from lichtung_plot.style import LinePattern, PointShape
 from lichtung_plot.text import TextTarget
 
+orange = Color(208, 128, 66, alpha=0.8)
+treatment_key = LegendSymbol.combine([
+    LegendSymbol.line(orange, width=2, pattern=LinePattern.short_dash()),
+    LegendSymbol.point(orange, shape=PointShape.triangle_up(), radius=4, outline=None),
+])
 keys = LegendGroup.entries([
     LegendEntry("Control", LegendSymbol.fill(Color.hex("#3B6FB6"))),
-    LegendEntry(Text("Treatment"), LegendSymbol.fill(Color(208, 128, 66, alpha=0.8))),
+    LegendEntry(Text("Treatment"), treatment_key),
 ], title="Sample")
 page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2).name_panel(0, 0, "key")
 out = page.render()
 anchor = PanelPath.root().panel("key")
 treatment = out.text_metrics(TextTarget.guide_entry(0, 1), panel=anchor)
 ```
+
+Omit the first color or pass `None` to use the Canvas theme. A point
+inherits its marker outline; `fill()` inherits the bar outline, while
+`fill(color)` alone is a plain swatch. Set `outline=None` to disable a
+stroke, or supply `lichtung_plot.theme.PointOutlineTheme` for a point and
+`lichtung_plot.theme.OutlineTheme` for a fill. Point radius is a positive
+integer in CSS pixels. Lines accept native dash patterns without gap paint.
 
 The group captures a nonempty sequence in order, including duplicates. Labels
 and the optional title accept `str` or `Text`. Omit `title` or pass `None`
@@ -615,6 +629,7 @@ Use `guide.kind` to select the applicable fields:
 | `guide.kind` | Fields |
 | --- | --- |
 | `"swatch"` | `color` is the original RGBA `Color`. |
+| `"symbol"` | `part` is the zero-based position in the flattened key, including transparent parts. `color` is the fill or line RGBA and `outline` is the outline RGBA or `None`. |
 | `"colorbar_tick"` | `value` is the original float, before scaling or label formatting. |
 | `"colorbar_bin"` | `lower` and `upper` are the original boundaries, `closed` identifies the included endpoints, and `color` is the bin's RGBA `Color` before compositing. |
 

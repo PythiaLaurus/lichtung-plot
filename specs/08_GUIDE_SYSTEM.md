@@ -201,10 +201,26 @@ back. The panel is the actual Canvas anchor. A lone outline-free fill
 retains the swatch contract below.
 
 In Python, import `LegendGroup`, `LegendEntry` and `LegendSymbol` from
-`lichtung_plot.guides`. Pass an ordered sequence of
-`LegendEntry(label, LegendSymbol.fill(color))` to
-`LegendGroup.entries(entries, *, title=None)`. Labels and titles accept
-`str` or `Text`; `None` omits the title. The color is a `Color`.
+`lichtung_plot.guides`. Pass an ordered sequence of `LegendEntry(label, symbol)`
+to `LegendGroup.entries(entries, *, title=None)`. Labels and titles accept
+`str` or `Text`; `None` omits the title. The factories mirror the native
+rules above. Omit `color` or pass `None` for the theme; pass `Color` for
+literal RGBA.
+
+- `LegendSymbol.point(color=None, *, shape=None, radius=None, outline=...)`
+  takes a `PointShape` or its built-in name, a positive integer radius and
+  a `PointOutlineTheme`.
+- `LegendSymbol.line(color=None, *, width=None, pattern=None)` takes a
+  positive CSS width and a `LinePattern` or its built-in name.
+- `LegendSymbol.fill(color=None, *, outline=...)` takes an `OutlineTheme`.
+  Omitting `outline` preserves the factory default: inherit for points
+  and themed fills, no stroke for literal fills. Explicit `outline=None`
+  disables the stroke.
+- `LegendSymbol.combine(parts)` captures a nonempty ordered sequence of
+  `LegendSymbol` values. A `"symbol"` hit exposes `section`, `index`,
+  `part`, `color` and optional `outline` on `hit.guide`. Other kinds have
+  `part` and `outline` set to `None`.
+
 Use the [Canvas grid anchor](05_LAYOUT_SYSTEM.md) as the owner.
 
 The group prepares one authored Symbols section. Each entry's identity is its

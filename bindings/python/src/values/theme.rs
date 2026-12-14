@@ -178,6 +178,7 @@ mod scales;
 
 use chrome::{PyAxisTheme, PyCompositionTheme, PyLegendTheme};
 use marks::{PyAnnotationTheme, PyMarkTheme};
+pub(super) use paint::{PyOutlineTheme, PyPointOutlineTheme};
 use scales::PyColorScales;
 pub(super) use scales::{PyDivergingGradient, PyQualitativePalette, PySequentialGradient};
 
