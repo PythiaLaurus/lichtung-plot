@@ -475,6 +475,31 @@ The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets
 and `AxisRef.y()` for vertical ones. See `specs/05_LAYOUT_SYSTEM.md`.
 
+## Move a legend into the grid
+
+Use `Legend.from_panel` to move a Plot's whole legend to another panel.
+The Plot keeps its theme, data and number formatting.
+
+```python
+from lichtung_plot import Canvas, heatmap
+from lichtung_plot.guides import Legend
+
+page = Canvas.grid(1, 2).size(800, 400).panel(0, 0, heatmap(grid=[[10, 17]]))
+page.name_panel(0, 0, "profile").panel(0, 1, Legend.from_panel("profile"))
+page.name_panel(0, 1, "key")
+local = page.render()
+
+page.legend_policy("shared").panel("key", Legend.shared(), overwrite=True)
+shared = page.render()
+```
+
+A zero-based `(row, column)` or `PanelPath` also selects the source.
+The default `"per_plot"` policy uses `from_panel`; `"shared"` uses only
+`shared()`. Other requests stay dormant, including both under `"hidden"`.
+Place each legend once. Replacing a source updates the next render;
+replacing a route restores the usual placement. Previously rendered
+outputs keep their original legends.
+
 ## Independent legend panels
 
 Use a `LegendGroup` for a colorbar or literal keys in a Canvas grid. It needs
@@ -505,6 +530,28 @@ complete tick set for each placement, with `context.owner.canvas_cell`
 identifying its anchor. Query an optional explanation with
 `TextTarget.guide_explanation(0)`. Frozen output queries do not call the
 formatter again.
+
+For a strip of adjacent colors, pass a `QualitativePalette` or an ordered
+sequence of colors. Omit `labels` for a plain strip, or supply one string
+or `Text` per color. `cell_size` fixes the square side in CSS pixels.
+
+```python
+from lichtung_plot import Canvas, Color, Text
+from lichtung_plot.guides import LegendGroup
+from lichtung_plot.scales import QualitativePalette
+
+preview = LegendGroup.swatches(QualitativePalette.hls(5))
+strip = LegendGroup.swatches(
+    ["#3B6FB6", Color(208, 128, 66, alpha=0.8)],
+    labels=["A", Text.math("B_2")], orientation="vertical", cell_size=32,
+)
+frame = Canvas.grid(1, 2).panel(0, 0, preview).panel(0, 1, strip).render_for_picking()
+```
+
+The default order runs left to right; vertical strips run top to bottom.
+For a visible tile, `hit.guide.index` is its original zero-based position
+and `hit.guide.color` is the supplied RGBA. Transparent tiles keep their
+positions but yield no hit.
 
 For literal keys, supply the entries in display order:
 

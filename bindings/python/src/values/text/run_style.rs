@@ -7,12 +7,12 @@ use pyo3::{
     types::{PyDict, PyMapping, PyTuple},
 };
 
-use super::rich::sequence;
 use crate::{
     input::numeric_argument,
     native_error,
     values::{
         font::font_stack,
+        ordered_sequence,
         theme::{text_weight, text_weight_name},
         PyColor,
     },
@@ -26,7 +26,7 @@ fn features(value: &Bound<'_, PyAny>) -> PyResult<Vec<(String, u32)>> {
     } else {
         value
     };
-    sequence(pairs)?
+    ordered_sequence(pairs)?
         .try_iter()?
         .map(|item| {
             let (tag, setting) = item?.extract::<(String, Bound<'_, PyAny>)>()?;

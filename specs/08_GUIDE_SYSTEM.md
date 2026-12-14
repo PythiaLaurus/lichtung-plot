@@ -79,6 +79,15 @@ must not create another outer panel guide. Hidden suppresses native placement.
 Matrix remains standalone native, Marginal nongeneric-facetable; no parent
 capability is inferred from the common guide representation.
 
+## Python legend placement
+
+Python `lichtung_plot.guides.Legend.from_panel(path)` and `Legend.shared()`
+use the native PerPlot and Shared rules below. Pass a `PanelPath`, a name
+or a zero-based `(row, column)` tuple for `path`. The immutable request
+captures only the selector. The source retains its callbacks through the
+ordinary Canvas placement and operation snapshot, including during
+reentrant edits. Replacing a destination does not retire the source.
+
 ## Placing a PerPlot legend
 
 Rust `guides::Legend::from_panel(path)` moves one Plot's **whole effective
@@ -189,6 +198,15 @@ This explanation has no element, layer slot, source rows or data position
 and does not appear in `PickFrame::elements()`.
 
 ### Swatch strips
+
+Python `LegendGroup.swatches(palette, *, labels=None,
+orientation="horizontal", cell_size=None)` captures a `QualitativePalette`
+or an ordered sequence of `Color`, `OpaqueColor` or explicit color literals
+(`#RRGGBB`, `#RRGGBBAA` or namespaced names). A single string is not a
+sequence of colors or labels. `labels` accepts one `str` or `Text` per
+cell. Use `"vertical"` for top-to-bottom order. The native strip owns the
+captured values; `hit.guide` exposes the original index and RGBA as for
+literal keys.
 
 Rust `LegendGroup::swatches(&palette)?` displays the supplied colors of a
 `QualitativePalette` (including extendable seeds), or a nonempty slice of

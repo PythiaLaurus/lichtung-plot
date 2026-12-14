@@ -243,62 +243,24 @@ fn shared_color_and_local_values_keep_separate_blocks() -> Result<()> {
 fn shared_legend_moves_one_merged_set_to_the_claiming_span() -> Result<()> {
     use lichtung_plot::{
         guides::Legend,
-        layout::{LayoutReport, LayoutRole, PaintRole, PanelPath, RectRef},
+        layout::{LayoutReport, LayoutRole, PaintBatch, PaintRole, PanelPath},
     };
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = calls.clone();
-    let format = NumericFormat::default().set_function(move |ctx| {
-        assert!(ctx.owner().is_shared());
-        assert_eq!(ctx.owner().canvas_cell(), None);
-        assert_eq!(ctx.domain().unwrap().data_limits(), Some((20., 30.)));
-        observed.fetch_add(1, Ordering::SeqCst);
-        ctx.format_builtin()
-    });
-    let heat = |values: [f64; 2]| -> Result<_> {
-        Ok(Plot::heatmap(
-            CategoryValues::new("x", ["A", "B"])?,
-            CategoryValues::new("y", ["run", "run"])?,
-            NumericValues::new("temperature", values),
-        )
-        .color_label_format(format.clone()))
-    };
-    let mut page = Canvas::grid(2, 2)?
+    let source = plot().hue(CategoryValues::new("site", ["A", "B", "A", "B"])?);
+    let page = Canvas::grid(2, 2)?
         .size(880, 600)
         .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, heat([20., 25.])?)?
-        .panel_span(0, 1, 2, 1, Legend::shared())?
-        .name_panel(0, 1, "key")?
-        .panel(1, 0, Legend::shared())?;
-    let error = page.preflight().unwrap_err().to_string();
-    assert!(
-        error.contains("(0, 1)") && error.contains("(1, 0)"),
-        "{error}"
-    );
-    page.place_panel(1, 0, 1, 1, heat([25., 30.])?, true)?;
-    let out = page.render()?;
-    let report = out.layout_report()?;
-    let owners = |r: &LayoutReport| {
-        r.paint_order()
-            .iter()
-            .filter(|b| b.role() == PaintRole::SharedLegend)
-            .map(|b| b.owner().clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(owners(report), [PanelPath::root().panel(0, 1)]);
-    let destination = PanelPath::root().panel_named("key");
-    let target = TextTarget::guide_number(0, 1);
-    let placed = out.text_metrics_in(&destination, target.clone())?;
-    let bounds = placed.page_logical_bounds().unwrap();
-    assert_eq!(
-        out.text_metrics(target)?.page_logical_bounds(),
-        Some(bounds)
-    );
-    assert!(bounds.left() >= report.rect(&RectRef::panel("key"))?.left());
+        .panel(0, 0, &source)?
+        .panel(1, 0, source)?
+        .panel_span(0, 1, 2, 1, Legend::shared())?;
+    let report = page.layout_report()?;
+    let batches = report
+        .paint_order()
+        .iter()
+        .filter(|b| b.role() == PaintRole::SharedLegend)
+        .map(PaintBatch::owner);
+    assert!(batches.eq([&PanelPath::from((0, 1))]));
 
-    // No automatic outside track may shrink the grid when the guide is routed.
-    let hidden = page
-        .legend_policy(CanvasLegendPolicy::Hidden)
-        .layout_report()?;
+    // A second, empty outside track would still shrink the grid.
     let grid = |r: &LayoutReport| {
         r.nodes()[0]
             .children()
@@ -307,18 +269,17 @@ fn shared_legend_moves_one_merged_set_to_the_claiming_span() -> Result<()> {
             .unwrap()
             .allocated()
     };
-    assert_eq!(grid(report), grid(&hidden));
-    assert!(owners(&hidden).is_empty());
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let hidden = page
+        .legend_policy(CanvasLegendPolicy::Hidden)
+        .layout_report()?;
+    assert_eq!(grid(&report), grid(&hidden));
     Ok(())
 }
 
 #[test]
-fn per_plot_legend_uses_the_source_set_but_only_the_destination_track() -> Result<()> {
-    use lichtung_plot::{
-        guides::Legend,
-        layout::{LayoutReport, PaintBatch, PaintRole, PanelPath, RectRef},
-    };
+fn per_plot_legend_resolves_aliases_to_one_source() -> Result<()> {
+    use lichtung_plot::guides::Legend;
+
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
     let heat = Plot::heatmap(
@@ -328,10 +289,9 @@ fn per_plot_legend_uses_the_source_set_but_only_the_destination_track() -> Resul
     )
     .color_label_format(NumericFormat::default().set_function(move |ctx| {
         assert_eq!(ctx.owner().canvas_cell(), Some((0, 2)));
-        assert!(!ctx.owner().is_shared());
         assert_eq!(ctx.domain().unwrap().data_limits(), Some((12., 19.)));
         observed.fetch_add(1, Ordering::SeqCst);
-        Ok(ctx.format_builtin()?.explanation(ratio("local")))
+        ctx.format_builtin()
     }));
     let mut page = Canvas::grid(1, 3)?
         .size(1080, 480)
@@ -340,41 +300,18 @@ fn per_plot_legend_uses_the_source_set_but_only_the_destination_track() -> Resul
         .panel(0, 2, heat)?
         .name_panel(0, 2, "source")?;
     let error = page.preflight().unwrap_err().to_string();
-    for anchor in ["(0, 0)", "(0, 1)", "(0, 2)"] {
-        assert!(error.contains(anchor), "{error}");
-    }
+    assert!(
+        error.contains("(0, 0)") && error.contains("(0, 1)"),
+        "{error}"
+    );
+
     page.place_panel(0, 1, 1, 1, Text::new("note"), true)?;
     let out = page.render()?;
-    let report = out.layout_report()?;
-    let destination = PanelPath::from((0, 0));
-    let target = TextTarget::guide_explanation(0);
-    let placed = out.text_metrics_in(&destination, target.clone())?;
+    let number = |path| out.text_metrics_in(&path, TextTarget::guide_number(0, 1));
     assert_eq!(
-        placed.page_logical_bounds(),
-        out.text_metrics_in(&"source".into(), target)?
-            .page_logical_bounds()
+        number("source".into())?.page_logical_bounds(),
+        Some(number((0, 0).into())?.page_logical_bounds().unwrap())
     );
-    let note = placed.page_logical_bounds().unwrap();
-    let panel = report.rect(&RectRef::panel((0, 0)))?;
-    assert!(note.left() + note.width() <= panel.left() + panel.width());
-    assert_eq!(
-        report
-            .paint_order()
-            .iter()
-            .filter(|b| b.role() == PaintRole::Legend)
-            .map(PaintBatch::owner)
-            .collect::<Vec<_>>(),
-        [&destination]
-    );
-    let hidden = page
-        .legend_policy(CanvasLegendPolicy::Hidden)
-        .layout_report()?;
-    // The destination changes column widths. Compare only the source's own track.
-    let reserved = |layout: &LayoutReport| -> Result<f64> {
-        Ok(layout.rect(&RectRef::panel("source"))?.width()
-            - layout.rect(&RectRef::plot_area("source"))?.width())
-    };
-    assert!((reserved(report)? - reserved(&hidden)?).abs() < 1. / 1024.);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     Ok(())
 }

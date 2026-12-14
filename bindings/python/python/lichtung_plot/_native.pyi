@@ -336,6 +336,7 @@ __all__: list[str] = [
     "PathTextMetrics",
     "PathTextUnit",
     "TextPanel",
+    "Legend",
     "LegendSymbol",
     "LegendEntry",
     "LegendGroup",
@@ -4584,6 +4585,14 @@ class GuideHit:
     def color(self) -> Color: ...
 
 @final
+class Legend:
+    def __new__(cls, _unavailable: NoReturn, /) -> Legend: ...
+    @staticmethod
+    def shared() -> Legend: ...
+    @staticmethod
+    def from_panel(path: PanelPath | str | tuple[int, int]) -> Legend: ...
+
+@final
 class LegendSymbol:
     def __new__(cls, _unavailable: NoReturn, /) -> LegendSymbol: ...
     @staticmethod
@@ -4598,6 +4607,13 @@ class LegendGroup:
     def __new__(cls, _unavailable: NoReturn, /) -> LegendGroup: ...
     @staticmethod
     def entries(entries: Sequence[LegendEntry], *, title: _Text | None = None) -> LegendGroup: ...
+    @staticmethod
+    def swatches(
+        palette: QualitativePalette | Sequence[Color | OpaqueColor | str], *,
+        labels: Sequence[_Text] | None = None,
+        orientation: Literal["horizontal", "vertical"] = "horizontal",
+        cell_size: float | None = None,
+    ) -> LegendGroup: ...
     @staticmethod
     def colorbar(
         scale: ContinuousColorScale, *, title: _Text | None = None,

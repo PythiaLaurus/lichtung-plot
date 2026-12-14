@@ -1,14 +1,59 @@
-//! Authored guide declarations and their native picking results.
+//! Legend routes, authored guide declarations and their native picking results.
 
 use lichtung_plot::coordinates::Orientation;
-use lichtung_plot::guides::{GuideHit, LegendEntry, LegendGroup, LegendSymbol};
+use lichtung_plot::guides::{GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol};
 use lichtung_plot::layout::PanelContent;
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::{PyTraverseError, PyVisit};
 
-use super::{numeric::PyNumericFormat, text_value, PyColor, PyContinuousColorScale};
+use super::{
+    color_scales::extract_color_any, numeric::PyNumericFormat, ordered_sequence, text_value,
+    theme::PyQualitativePalette, PyColor, PyContinuousColorScale,
+};
 use crate::callbacks::{self, CallbackRoots};
+
+fn guide_orientation(value: &str) -> PyResult<Orientation> {
+    match value {
+        "vertical" => Ok(Orientation::Vertical),
+        "horizontal" => Ok(Orientation::Horizontal),
+        _ => Err(PyValueError::new_err(
+            "orientation must be 'vertical' or 'horizontal'",
+        )),
+    }
+}
+
+/// Move a complete scientific legend to a Canvas panel.
+#[pyclass(
+    name = "Legend",
+    module = "lichtung_plot.guides",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(PartialEq, Eq)]
+pub(crate) struct PyLegend {
+    pub(crate) native: Legend,
+}
+
+#[pymethods]
+impl PyLegend {
+    /// Move the Canvas legend when the policy is "shared".
+    #[staticmethod]
+    fn shared() -> Self {
+        Self {
+            native: Legend::shared(),
+        }
+    }
+
+    /// Select a Plot by name, (row, column) or PanelPath under "per_plot".
+    #[staticmethod]
+    fn from_panel(path: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: Legend::from_panel(super::data::access::panel_selector(path)?),
+        })
+    }
+}
 
 /// Visible guide ink with its declaration ordinal and original RGBA color.
 #[pyclass(
@@ -146,6 +191,40 @@ impl PyLegendGroup {
         Self::new(native, title, Vec::new())
     }
 
+    /// Display an ordered palette as adjacent cells, optionally labeled with str or Text.
+    #[staticmethod]
+    #[pyo3(signature = (palette, *, labels=None, orientation="horizontal", cell_size=None))]
+    fn swatches(
+        palette: &Bound<'_, PyAny>,
+        labels: Option<&Bound<'_, PyAny>>,
+        orientation: &str,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] cell_size: Option<f64>,
+    ) -> PyResult<Self> {
+        let orientation = guide_orientation(orientation)?;
+        let mut native = if let Ok(palette) = palette.cast::<PyQualitativePalette>() {
+            LegendGroup::swatches(&palette.get().native)
+        } else {
+            let colors = ordered_sequence(palette)?
+                .try_iter()?
+                .map(|item| extract_color_any(&item?))
+                .collect::<PyResult<Vec<_>>>()?;
+            LegendGroup::swatches(colors)
+        }
+        .map_err(crate::native_error)?
+        .orientation(orientation);
+        if let Some(labels) = labels {
+            let labels = ordered_sequence(labels)?
+                .try_iter()?
+                .map(|item| text_value(&item?))
+                .collect::<PyResult<Vec<_>>>()?;
+            native = native.labels(labels).map_err(crate::native_error)?;
+        }
+        if let Some(side) = cell_size {
+            native = native.cell_size(side).map_err(crate::native_error)?;
+        }
+        Self::new(native, None, Vec::new())
+    }
+
     /// Explain a continuous scale with its own domain, increasing upwards or to the right.
     #[staticmethod]
     #[pyo3(signature = (scale, *, title=None, orientation="vertical", format=None))]
@@ -156,15 +235,7 @@ impl PyLegendGroup {
         orientation: &str,
         format: Option<&PyNumericFormat>,
     ) -> PyResult<Self> {
-        let orientation = match orientation {
-            "vertical" => Orientation::Vertical,
-            "horizontal" => Orientation::Horizontal,
-            _ => {
-                return Err(PyValueError::new_err(
-                    "orientation must be 'vertical' or 'horizontal'",
-                ))
-            }
-        };
+        let orientation = guide_orientation(orientation)?;
         let (scale, mut roots) = scale.snapshot(py)?;
         let mut native = LegendGroup::colorbar(scale)
             .map_err(crate::native_error)?
@@ -190,6 +261,7 @@ impl PyLegendGroup {
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyLegend>()?;
     module.add_class::<PyGuideHit>()?;
     module.add_class::<PyLegendSymbol>()?;
     module.add_class::<PyLegendEntry>()?;

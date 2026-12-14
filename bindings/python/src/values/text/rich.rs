@@ -4,10 +4,7 @@ use lichtung_plot::text::{MathStyle, TextRun, TextRunKind, TextSyntax};
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
-    types::{
-        PyByteArray, PyBytes, PyDict, PyMapping, PyMappingProxy, PySequence, PyString, PyTuple,
-        PyType,
-    },
+    types::{PyDict, PyMapping, PyMappingProxy, PyString, PyTuple, PyType},
 };
 
 use super::{
@@ -16,7 +13,7 @@ use super::{
     parse_math_direction,
     run_style::{self, PyTextRunStyle},
 };
-use crate::{input::numeric_argument, native_error};
+use crate::{input::numeric_argument, native_error, values::ordered_sequence};
 
 pub(crate) fn syntax(name: &str) -> PyResult<TextSyntax> {
     match name {
@@ -66,22 +63,8 @@ pub(super) fn macros<'py>(
     Ok(Some(PyMappingProxy::new(py, mapping.as_mapping())))
 }
 
-pub(super) fn sequence<'a, 'py>(
-    value: &'a Bound<'py, PyAny>,
-) -> PyResult<&'a Bound<'py, PySequence>> {
-    if value.is_instance_of::<PyString>()
-        || value.is_instance_of::<PyBytes>()
-        || value.is_instance_of::<PyByteArray>()
-    {
-        return Err(PyTypeError::new_err(
-            "expected an ordered sequence, not a string or bytes",
-        ));
-    }
-    Ok(value.cast::<PySequence>()?)
-}
-
 pub(super) fn path(value: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
-    sequence(value)?
+    ordered_sequence(value)?
         .try_iter()?
         .map(|entry| {
             let index = entry?;
@@ -110,7 +93,7 @@ pub(super) fn run(value: &Bound<'_, PyAny>) -> PyResult<TextRun> {
 }
 
 pub(super) fn runs(value: &Bound<'_, PyAny>) -> PyResult<Vec<TextRun>> {
-    sequence(value)?
+    ordered_sequence(value)?
         .try_iter()?
         .map(|entry| run(&entry?))
         .collect()
