@@ -44,13 +44,6 @@ pub(super) fn assert_unique_svg_ids(svg: &str) {
     }
 }
 
-pub(super) fn attribute<'a>(line: &'a str, name: &str) -> &'a str {
-    let marker = format!("{name}=\"");
-    let start = line.find(&marker).unwrap() + marker.len();
-    let end = line[start..].find('"').unwrap() + start;
-    &line[start..end]
-}
-
 pub(super) fn tempdir(name: &str) -> std::path::PathBuf {
     loop {
         let sequence = TEMP_DIRECTORY_SEQUENCE.fetch_add(1, Ordering::Relaxed);
