@@ -728,3 +728,53 @@ fn cropped_colorbar_keeps_source_paint_and_projects_the_center_tick() -> Result<
     assert!((center - low - (high - low) * 0.25).abs() < 0.01);
     Ok(())
 }
+
+#[test]
+fn legend_groups_isolate_same_domain_colorbars_and_orientations() -> Result<()> {
+    use lichtung_plot::guides::Legend;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let format = lichtung_plot::NumericFormat::default().set_function(move |ctx| {
+        let call = seen.fetch_add(1, Ordering::SeqCst);
+        Ok(lichtung_plot::formatting::NumericLabels::new(
+            (0..ctx.values().len())
+                .map(|i| format!("s{call}-{i}"))
+                .collect(),
+        ))
+    });
+    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0., 10.)?))?;
+    let legend = Legend::groups([
+        LegendGroup::colorbar(scale.clone())?
+            .orientation(Orientation::Horizontal)
+            .format(format.clone()),
+        LegendGroup::colorbar(scale)?
+            .orientation(Orientation::Vertical)
+            .format(format),
+    ])?;
+    let out = Canvas::grid(1, 1)?.panel(0, 0, legend)?.render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    let panel = PanelPath::from((0, 0));
+    let pos = |section, index| {
+        let bounds = out
+            .text_metrics_in(&panel, TextTarget::guide_number(section, index))
+            .unwrap()
+            .page_logical_bounds()
+            .unwrap();
+        (bounds.left(), bounds.top())
+    };
+    let (h0, h1) = (pos(0, 0), pos(0, 1));
+    let (v0, v1) = (pos(1, 0), pos(1, 1));
+    assert!(h1.0 - h0.0 > (h1.1 - h0.1).abs());
+    assert!(v0.1 - v1.1 > (v1.0 - v0.0).abs());
+    assert!(h0.1 < v1.1);
+
+    let display = svg(&out)?;
+    assert!(display.contains(">s0-0</text>") && display.contains(">s1-0</text>"));
+    Ok(())
+}

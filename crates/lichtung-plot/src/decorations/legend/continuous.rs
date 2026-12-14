@@ -349,7 +349,7 @@ impl ColorContent {
             min: minimum,
             preferred,
             max: Some(preferred),
-            flexible: true,
+            flexible: !self.horizontal,
         })
     }
 
@@ -747,6 +747,7 @@ impl MeasuredColorBody {
         &self,
         round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<(), Error> {
+        round.observe_count(usize::from(self.horizontal))?;
         for value in [
             self.gradient.x0,
             self.gradient.y0,

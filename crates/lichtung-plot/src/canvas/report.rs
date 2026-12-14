@@ -110,9 +110,7 @@ impl Canvas {
                             node.children.push(spine);
                         }
                         node
-                    } else if let Some(guide @ (Payload::Guide(_) | Payload::Legend(_))) =
-                        self.placements.payload(index)
-                    {
+                    } else if let Some(Payload::Legend(legend)) = self.placements.payload(index) {
                         let mut node = LayoutNode::new(
                             owner.clone(),
                             LayoutRole::Panel,
@@ -125,7 +123,8 @@ impl Canvas {
                                 root_height,
                                 panel.role == crate::layout::PaintRole::SharedLegend,
                             )?);
-                        } else if !matches!(guide, Payload::Legend(_)) {
+                        } else if matches!(legend.source(), crate::guides::LegendSource::Groups(_))
+                        {
                             return Err(Error::Render(
                                 "accepted Canvas guide has no report owner".into(),
                             ));

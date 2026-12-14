@@ -57,7 +57,7 @@ impl GuideSectionIdentity {
             Self::ContinuousColor(_) => {
                 Err(Error::Render("continuous title is producer-owned".into()))
             }
-            Self::Authored => Err(Error::Render(
+            Self::Authored(_) => Err(Error::Render(
                 "authored guide titles have no mapping".into(),
             )),
             Self::Alpha(_) => Err(Error::Render("alpha title is declaration-owned".into())),
@@ -73,7 +73,7 @@ impl GuideSectionIdentity {
             Self::Literal(_) => 3,
             Self::SupplementalSeries => 4,
             Self::ContinuousColor(_) => 5,
-            Self::Authored => 9,
+            Self::Authored(_) => 9,
             Self::Alpha(identity) => match identity.target {
                 crate::alpha::AlphaTarget::Point => 6,
                 crate::alpha::AlphaTarget::Line => 7,
@@ -500,6 +500,7 @@ fn finish(
         retained.push(PreparedGuideSection {
             identity: section.identity,
             display_title: Some(section.title),
+            orientation: None,
             body: GuideSectionBody::Symbols(shared_slice(section.entries)?),
         });
     }
@@ -508,6 +509,7 @@ fn finish(
         retained.push(PreparedGuideSection {
             identity: GuideSectionIdentity::ContinuousColor(field.clone()),
             display_title: Some(Arc::clone(title)),
+            orientation: None,
             body: GuideSectionBody::ContinuousColor(color),
         });
     }

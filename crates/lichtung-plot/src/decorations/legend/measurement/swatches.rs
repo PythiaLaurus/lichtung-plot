@@ -221,6 +221,10 @@ pub(super) fn measure(
 }
 
 impl MeasuredSwatches {
+    pub(super) fn label_plans(&self) -> impl Iterator<Item = &crate::layout::ResolvedTextPlan> {
+        self.labels.iter().map(|label| &label.plan)
+    }
+
     pub(crate) fn observe_feedback(&self, round: &mut FeedbackRound) -> Result<()> {
         round.observe_count(usize::from(self.horizontal))?;
         round.observe_number(pixels(self.step))?;

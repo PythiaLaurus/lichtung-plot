@@ -13,10 +13,32 @@ use crate::layout::kernel::{LayoutScalar, SpatialRounding};
 use crate::scales::ContinuousColorScale;
 use crate::{Color, Error, NumericFormat, Result, Text};
 
-/// A placement request for a scientific legend in a [`Canvas`](crate::Canvas).
+/// The declared origin or authored sections of a [`Legend`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LegendSource<'a> {
+    /// The Canvas's complete [`CanvasLegendPolicy::Shared`] legend.
+    Shared,
+    /// One Plot's complete legend addressed by its original
+    /// [`PanelPath`](crate::layout::PanelPath).
+    Panel(&'a crate::layout::PanelPath),
+    /// Nonempty ordered authored [`LegendGroup`] sections.
+    Groups(&'a [LegendGroup]),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LegendKind {
+    Shared,
+    Panel(crate::layout::PanelPath),
+    Authored(Arc<[LegendGroup]>),
+}
+
+/// A legend declaration for a [`Canvas`](crate::Canvas) grid slot: either the
+/// Canvas's shared guide, one Plot's routed legend, or one or more independent
+/// authored [`LegendGroup`] sections.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Legend {
-    pub(crate) source: Option<crate::layout::PanelPath>,
+    pub(crate) kind: LegendKind,
 }
 
 impl Legend {
@@ -26,7 +48,9 @@ impl Legend {
     /// With another policy or no visible contributions the slot has no guide ink.
     #[must_use]
     pub const fn shared() -> Self {
-        Self { source: None }
+        Self {
+            kind: LegendKind::Shared,
+        }
     }
 
     /// Move one Plot's complete legend here under [`CanvasLegendPolicy::PerPlot`].
@@ -39,7 +63,44 @@ impl Legend {
     #[must_use]
     pub fn from_panel(path: impl Into<crate::layout::PanelPath>) -> Self {
         Self {
-            source: Some(path.into()),
+            kind: LegendKind::Panel(path.into()),
+        }
+    }
+
+    /// Stack one or more independent [`LegendGroup`] sections top to bottom in
+    /// declaration order within one [`Canvas`](crate::Canvas) panel.
+    ///
+    /// Each group keeps its own declared orientation, titles, labels, RGBA
+    /// paints, colorbar domain and numeric callbacks, independent of the
+    /// Canvas's `Shared`, `PerPlot` or `Hidden` legend policy. Groups are
+    /// validated in order before construction succeeds.
+    pub fn groups(groups: impl IntoIterator<Item = LegendGroup>) -> Result<Self> {
+        let groups = crate::data::source::collect_source(groups.into_iter().enumerate().map(
+            |(index, group)| {
+                group
+                    .validate()
+                    .map_err(|error| error.with_prefix(&format!("legend group {index}")))?;
+                Ok(group)
+            },
+        ))?;
+        if groups.is_empty() {
+            return Err(Error::Data("Legend requires at least one group".into()));
+        }
+        u32::try_from(groups.len()).map_err(|_| {
+            Error::Data("Legend group count exceeds supported section limit".into())
+        })?;
+        Ok(Self {
+            kind: LegendKind::Authored(crate::decorations::legend::discrete::shared_slice(groups)?),
+        })
+    }
+
+    /// Read the declared source or authored groups without copying.
+    #[must_use]
+    pub fn source(&self) -> LegendSource<'_> {
+        match &self.kind {
+            LegendKind::Shared => LegendSource::Shared,
+            LegendKind::Panel(path) => LegendSource::Panel(path),
+            LegendKind::Authored(groups) => LegendSource::Groups(groups),
         }
     }
 }

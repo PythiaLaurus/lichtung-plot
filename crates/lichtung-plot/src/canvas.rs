@@ -432,7 +432,8 @@ impl Canvas {
     /// Pass a [`crate::Text`] or `&Text` for a single body with no heading or
     /// title gap. Use [`TextPanel::new`] for a title and body. Bare strings
     /// are local image paths. An owned or borrowed [`crate::guides::LegendGroup`]
-    /// supplies its own explanation, independent of the Plot legend policy.
+    /// or [`crate::guides::Legend::groups`] supplies an independent authored
+    /// explanation, independent of the Plot legend policy.
     /// [`crate::guides::Legend::from_panel`] moves a Plot's own legend here;
     /// [`crate::guides::Legend::shared()`] moves the Canvas's shared legend here.
     ///
@@ -2002,9 +2003,18 @@ impl Canvas {
                         axis.category_ticks(self.labels.as_ref())?,
                     )),
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),
-                    Some(placement::Payload::Guide(group)) => Some(CanvasAnchor::Guide(Box::new(
-                        guide_panel::GuidePanel::new(index, self.columns, group, root, &resources)?,
-                    ))),
+                    Some(placement::Payload::Legend(legend)) => match legend.source() {
+                        crate::guides::LegendSource::Groups(groups) => Some(CanvasAnchor::Guide(
+                            Box::new(guide_panel::GuidePanel::authored(
+                                index,
+                                self.columns,
+                                groups,
+                                root,
+                                &resources,
+                            )?),
+                        )),
+                        _ => None,
+                    },
                     Some(placement::Payload::Fixed(_)) => Some(CanvasAnchor::Fixed),
                     _ => None,
                 });
