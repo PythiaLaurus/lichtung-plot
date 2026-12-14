@@ -43,6 +43,19 @@ pub(crate) use theme::{PyColor, PyInsets, PyOpaqueColor, PyTextTheme, PyTheme};
 
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyByteArray, PyBytes, PySequence, PyString};
+
+fn ordered_sequence<'a, 'py>(value: &'a Bound<'py, PyAny>) -> PyResult<&'a Bound<'py, PySequence>> {
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<PyBytes>()
+        || value.is_instance_of::<PyByteArray>()
+    {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "expected an ordered sequence, not a string or bytes",
+        ));
+    }
+    Ok(value.cast::<PySequence>()?)
+}
 
 /// A private boundary marker, never retained by a configuration value.
 #[pyclass(frozen)]

@@ -199,6 +199,15 @@ and does not appear in `PickFrame::elements()`.
 
 ### Swatch strips
 
+Python `LegendGroup.swatches(palette, *, labels=None,
+orientation="horizontal", cell_size=None)` captures a `QualitativePalette`
+or an ordered sequence of `Color`, `OpaqueColor` or explicit color literals
+(`#RRGGBB`, `#RRGGBBAA` or namespaced names). A single string is not a
+sequence of colors or labels. `labels` accepts one `str` or `Text` per
+cell. Use `"vertical"` for top-to-bottom order. The native strip owns the
+captured values; `hit.guide` exposes the original index and RGBA as for
+literal keys.
+
 Rust `LegendGroup::swatches(&palette)?` displays the supplied colors of a
 `QualitativePalette` (including extendable seeds), or a nonempty slice of
 `OpaqueColor` or `Color`. Use `gradient.sample(n)?` for a discrete preview.
