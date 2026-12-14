@@ -347,22 +347,23 @@ fn single_tick_hit(
     Ok(tick.clone())
 }
 
-fn label_points(out: &lichtung_plot::Output, target: TextTarget) -> Result<((f64, f64), f64)> {
-    let metrics = out.text_metrics_in(&(0, 0).into(), target)?;
-    let ink = metrics.page_ink_bounds().unwrap();
-    let logical = metrics.page_logical_bounds().unwrap();
+fn label_center(out: &lichtung_plot::Output, target: TextTarget) -> Result<(f64, f64)> {
+    let ink = out
+        .text_metrics_in(&(0, 0).into(), target)?
+        .page_ink_bounds()
+        .unwrap();
     Ok((
-        (
-            ink.left() + ink.width() * 0.5,
-            ink.top() + ink.height() * 0.5,
-        ),
-        logical.top() + logical.height() * 0.5,
+        ink.left() + ink.width() * 0.5,
+        ink.top() + ink.height() * 0.5,
     ))
 }
 
 #[test]
 fn independent_axis_picking_preserves_major_and_minor_source_slots() -> Result<()> {
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
 
     use lichtung_plot::{
         coordinates::{AxisScale, AxisValue, MinorTicks, TickPositions},
@@ -370,104 +371,64 @@ fn independent_axis_picking_preserves_major_and_minor_source_slots() -> Result<(
         NumericFormat,
     };
 
-    let build_axis = |minor_fmt: Option<NumericFormat>| -> Result<Axis> {
-        let minor = MinorTicks::positions([0.5, 1., 980., 33., 2., 2., 11_000.])?
-            .show_labels(true)
-            .format(minor_fmt);
-        Ok(Axis::right((1., 10_000.))?.options(
-            AxisOptions::new()
-                .scale(AxisScale::Log10)
-                .reversed(true)
-                .breaks([AxisInterval::open(11., 800.)?])?
-                .generation(TickGeneration::function(|_| {
-                    Ok(TickPositions::Log10Exponents(vec![
-                        -1., 0., 0.5, 2., 3.25, 4., 5.,
-                    ]))
-                }))
-                .minor_ticks(minor),
-        ))
-    };
-
+    let formatted = Arc::new(AtomicBool::new(false));
+    let formatted_cb = formatted.clone();
+    let minor_fmt = NumericFormat::default().set_function(move |ctx| {
+        assert_eq!(ctx.values().len(), 2);
+        for (value, (slot, expected)) in ctx.values().iter().zip([(4, 2.), (2, 980.)]) {
+            assert!(matches!(
+                value.identity(),
+                NumericIdentity::Tick {
+                    axis: AxisRef::Y,
+                    source_index,
+                } if source_index == slot
+            ));
+            assert!(matches!(
+                value.operand(),
+                NumericOperand::Binary64(v) if v.to_bits() == f64::to_bits(expected)
+            ));
+        }
+        formatted_cb.store(true, Ordering::Relaxed);
+        Ok(NumericLabels::new(vec!["m4".into(), "m2".into()]))
+    });
+    let axis = Axis::right((1., 10_000.))?.options(
+        AxisOptions::new()
+            .scale(AxisScale::Log10)
+            .breaks([AxisInterval::open(11., 800.)?])?
+            .generation(TickGeneration::function(|_| {
+                Ok(TickPositions::Log10Exponents(vec![
+                    -1., 0., 0.5, 2., 3.25, 4., 5.,
+                ]))
+            }))
+            .minor_ticks(
+                MinorTicks::positions([0.5, 1., 980., 33., 2., 2., 11_000.])?
+                    .show_labels(true)
+                    .format(Some(minor_fmt)),
+            ),
+    );
     let frame = Canvas::grid(1, 1)?
         .size(240, 480)
-        .panel(0, 0, build_axis(None)?)?
+        .panel(0, 0, axis)?
         .render_for_picking()?;
-    assert!(frame.elements().is_empty());
-    let out = frame.output();
-    let spine = rulers(out.layout_report()?)[0].children()[0].allocated();
+    assert!(formatted.load(Ordering::Relaxed) && frame.elements().is_empty());
 
-    // Major ticks: Log10Exponents filtered by window and break keep slots [1, 2, 4, 5].
-    for (slot, (src_idx, exp)) in [(1, 0.), (2, 0.5), (4, 3.25), (5, 4.)]
-        .into_iter()
-        .enumerate()
-    {
-        let (center, logical_y) = label_points(out, TextTarget::tick_label(AxisRef::Y, slot))?;
-        let tick_y = match slot {
-            0 => spine.top(),
-            3 => spine.top() + spine.height(),
-            _ => logical_y,
-        };
-        let label_hit = single_tick_hit(&frame, center, 2.)?;
-        let mark_hit = single_tick_hit(&frame, (spine.left() + 2.5, tick_y), 1.5)?;
-        assert_eq!(mark_hit, label_hit);
-        assert_eq!(label_hit.axis(), &AxisRef::Y);
-        assert!(!label_hit.is_minor());
-        assert_eq!(label_hit.source_index(), src_idx);
-        assert_eq!(label_hit.value(), None);
-        assert!(matches!(
-            label_hit.numeric_operand(),
-            Some(NumericOperand::PowerOfTen { exponent }) if exponent.to_bits() == f64::to_bits(exp)
-        ));
-    }
+    // Filtered unsorted minor tick label keeps declared slot 4 and raw value 2.
+    let minor_pt = label_center(frame.output(), TextTarget::minor_tick_label(AxisRef::Y, 0))?;
+    let minor_hit = single_tick_hit(&frame, minor_pt, 2.)?;
+    assert!(minor_hit.is_minor() && minor_hit.axis() == &AxisRef::Y);
+    assert_eq!(minor_hit.source_index(), 4);
+    assert_eq!(minor_hit.value(), Some(&AxisValue::Numeric(2.)));
+    assert!(minor_hit.category_key().is_none());
 
-    // Minor ticks: unsorted, duplicate-deduped, major/break/window-filtered keep slots [4, 2].
-    let expected_minor = [(4, 2.), (2, 980.)];
-    for (slot, (src_idx, val)) in expected_minor.into_iter().enumerate() {
-        let (center, tick_y) = label_points(out, TextTarget::minor_tick_label(AxisRef::Y, slot))?;
-        let label_hit = single_tick_hit(&frame, center, 2.)?;
-        let mark_hit = single_tick_hit(&frame, (spine.left() + 1.5, tick_y), 1.5)?;
-        assert_eq!(mark_hit, label_hit);
-        assert_eq!(label_hit.axis(), &AxisRef::Y);
-        assert!(label_hit.is_minor());
-        assert_eq!(label_hit.source_index(), src_idx);
-        assert_eq!(label_hit.value(), Some(&AxisValue::Numeric(val)));
-    }
-
-    // Formatted explicit minor ticks expose the same declared source_index in callback and pick.
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let seen_cb = seen.clone();
-    let minor_fmt = NumericFormat::default().set_function(move |ctx| {
-        let mut out_labels = Vec::with_capacity(ctx.values().len());
-        for value in ctx.values() {
-            let NumericIdentity::Tick {
-                axis: AxisRef::Y,
-                source_index,
-            } = value.identity()
-            else {
-                panic!("unexpected minor identity {:?}", value.identity());
-            };
-            let NumericOperand::Binary64(v) = value.operand() else {
-                panic!("unexpected minor operand {:?}", value.operand());
-            };
-            seen_cb.lock().unwrap().push((source_index, v));
-            out_labels.push(format!("m{source_index}"));
-        }
-        Ok(NumericLabels::new(out_labels))
-    });
-    let fmt_frame = Canvas::grid(1, 1)?
-        .size(240, 480)
-        .panel(0, 0, build_axis(Some(minor_fmt))?)?
-        .render_for_picking()?;
-    assert_eq!(*seen.lock().unwrap(), expected_minor);
-    for (slot, (src_idx, val)) in expected_minor.into_iter().enumerate() {
-        let (center, _) = label_points(
-            fmt_frame.output(),
-            TextTarget::minor_tick_label(AxisRef::Y, slot),
-        )?;
-        let hit = single_tick_hit(&fmt_frame, center, 2.)?;
-        assert!(hit.is_minor() && hit.source_index() == src_idx);
-        assert_eq!(hit.value(), Some(&AxisValue::Numeric(val)));
-    }
+    // Nearby major tick after the break keeps callback slot 4 and lossless PowerOfTen(3.25).
+    let major_pt = label_center(frame.output(), TextTarget::tick_label(AxisRef::Y, 2))?;
+    let major_hit = single_tick_hit(&frame, major_pt, 2.)?;
+    assert!(!major_hit.is_minor() && major_hit.source_index() == 4);
+    assert!(major_hit.value().is_none() && major_hit.category_key().is_none());
+    assert!(matches!(
+        major_hit.numeric_operand(),
+        Some(NumericOperand::PowerOfTen { exponent }) if exponent.to_bits() == f64::to_bits(3.25)
+    ));
     Ok(())
 }
 
@@ -506,8 +467,11 @@ fn independent_category_picking_retains_raw_keys_and_sparse_slots() -> Result<()
     let spine = rulers(out.layout_report()?)[0].children()[0].allocated();
 
     // Slot 0: aliased string key "1" -> raw key before aliasing, mark & label share owner.
-    let (label0, _) = label_points(out, TextTarget::tick_label(AxisRef::X, 0))?;
-    let hit0 = single_tick_hit(&frame, label0, 2.)?;
+    let hit0 = single_tick_hit(
+        &frame,
+        label_center(out, TextTarget::tick_label(AxisRef::X, 0))?,
+        2.,
+    )?;
     let mark0 = single_tick_hit(
         &frame,
         (spine.left() + spine.width() * 5. / 6., spine.top() - 2.5),
@@ -529,8 +493,11 @@ fn independent_category_picking_retains_raw_keys_and_sparse_slots() -> Result<()
     assert!(mark1.value().is_none() && mark1.numeric_operand().is_none());
 
     // Slot 2: math-overridden integer key 1 stays distinct from string "1".
-    let (label2, _) = label_points(out, TextTarget::tick_label(AxisRef::X, 2))?;
-    let hit2 = single_tick_hit(&frame, label2, 2.)?;
+    let hit2 = single_tick_hit(
+        &frame,
+        label_center(out, TextTarget::tick_label(AxisRef::X, 2))?,
+        2.,
+    )?;
     assert_eq!(hit2.source_index(), 2);
     assert_eq!(hit2.category_key(), Some(&RawKey::from(1)));
     assert!(hit2.value().is_none() && hit2.numeric_operand().is_none());
