@@ -117,6 +117,9 @@ of the gradient is displayed. A constant repeats its mapped color. One bin
 samples 0.5; with `n > 1` bins the zero-based bin `i` samples `i / (n - 1)`.
 Boundary positions determine block widths independently of those samples.
 Freeze either the gradient stops or the exact discrete blocks before layout.
+Keep each discrete block as a separate vector rectangle with its exact
+shared edges. Use hard-edge sampling for these tiles: a pixel at an internal
+boundary receives one bin's paint, never two partial coverages.
 SVG and PNG composite that paint over the actual surface. The bar contributes
 its local opacity to picking occlusion without creating an observation hit.
 

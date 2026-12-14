@@ -2418,11 +2418,16 @@ impl<S: SvgSink> SvgSerializer<S> {
         self.ensure_begun("draw_polygon")?;
         let fill = SvgPaint::from(style.color).attributes("fill");
         let stroke = SvgPaint::from(style.stroke).attributes("stroke");
+        let sampling = if style.crisp_edges {
+            " shape-rendering=\"crispEdges\""
+        } else {
+            ""
+        };
         let pts_str = PointTokens(points);
         let buf = self.buf();
         let _ = writeln!(
             buf,
-            "<polygon points=\"{pts_str}\" {fill} {stroke} stroke-width=\"{}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>",
+            "<polygon points=\"{pts_str}\"{sampling} {fill} {stroke} stroke-width=\"{}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>",
             style.stroke_width,
         );
         Ok(())

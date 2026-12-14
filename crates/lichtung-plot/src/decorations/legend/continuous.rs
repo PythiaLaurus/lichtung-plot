@@ -630,7 +630,7 @@ impl MeasuredColorBody {
                     gradient.y1 - gradient.y0
                 };
                 for &(f0, f1, col) in blocks.iter() {
-                    let fill = FillStyle::new(col, col, 0.0);
+                    let fill = FillStyle::tile(col);
                     let quad = if self.horizontal {
                         let bx0 = gradient.x0 + span * f0;
                         let bx1 = gradient.x0 + span * f1;
@@ -766,11 +766,7 @@ impl MeasuredColorBody {
                 for &(start, end, paint) in blocks.iter() {
                     round.observe_number(start)?;
                     round.observe_number(end)?;
-                    round.observe_legend_glyph(
-                        None,
-                        None,
-                        Some(&FillStyle::new(paint, paint, 0.)),
-                    )?;
+                    round.observe_legend_glyph(None, None, Some(&FillStyle::tile(paint)))?;
                 }
             }
         }

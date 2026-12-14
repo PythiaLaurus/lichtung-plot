@@ -428,6 +428,7 @@ mod tests {
             points: vec![point(10, 10), point(90, 90), point(50, 50)],
             style: CanonicalFillStyle {
                 color: black,
+                crisp_edges: false,
                 stroke: black,
                 stroke_width: CanonicalCoordinate::from_quanta(0),
             },

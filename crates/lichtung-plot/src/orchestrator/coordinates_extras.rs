@@ -3739,7 +3739,7 @@ fn emit_numeric_colorbar_block(
     let bar_h = 84.0_f64;
     let bar_w = 12.0_f64;
     let bar_bot = *cursor_y - bar_h;
-    let mut block = |f0: f64, f1: f64, paint| {
+    let mut block = |f0: f64, f1: f64, fill| {
         let sy0 = bar_bot + f0 * bar_h;
         let sy1 = bar_bot + f1 * bar_h;
         snap.unclipped_polygons.push((
@@ -3749,13 +3749,13 @@ fn emit_numeric_colorbar_block(
                 Point2D::new(base_x + bar_w, sy1),
                 Point2D::new(base_x, sy1),
             ],
-            FillStyle::new(paint, paint, 0.0),
+            fill,
         ));
     };
     match resolved_color.guide_paint(&[])? {
         crate::theme::ColorbarPaint::Bins(blocks) => {
             for &(f0, f1, paint) in blocks.iter() {
-                block(f0, f1, paint);
+                block(f0, f1, FillStyle::tile(paint));
             }
         }
         crate::theme::ColorbarPaint::Gradient(stops)
@@ -3763,8 +3763,13 @@ fn emit_numeric_colorbar_block(
         {
             // Keep the established opaque constant swatch geometry. A
             // translucent swatch needs a single fill to avoid seams.
+            let paint = stops[0].color();
             for i in 0..24 {
-                block(f64::from(i) / 24., f64::from(i + 1) / 24., stops[0].color());
+                block(
+                    f64::from(i) / 24.,
+                    f64::from(i + 1) / 24.,
+                    FillStyle::new(paint, paint, 0.),
+                );
             }
         }
         crate::theme::ColorbarPaint::Gradient(stops) => {
