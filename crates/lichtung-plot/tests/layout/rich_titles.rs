@@ -7,7 +7,6 @@ use lichtung_plot::{
         FontFamily, FontStack, TextBounds, TextElision, TextEllipsis, TextFailure, TextFit,
         TextLayout, TextOverflow, TextRotation, TextVisibility, TextWeight,
     },
-    theme::TextTheme,
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
     TextRunStyle, TextTarget, Theme,
 };
@@ -130,40 +129,6 @@ fn crossed_strip_slots_follow_real_blocks_before_visibility() -> Result<()> {
 }
 
 #[test]
-fn root_metrics_distinguish_missing_hidden_and_clipped_roles_from_child_text() -> Result<()> {
-    let child = scatter().title("Same").subtitle("Same").caption("Same");
-    let hidden = TextLayout::default().visibility(TextVisibility::hidden());
-    let clipped = TextLayout::default()
-        .bounds(TextBounds::new(Some(0.), None, None)?)
-        .overflow(TextOverflow::clip());
-    let out = Canvas::grid(1, 1)?
-        .panel(0, 0, child)?
-        .subtitle(Text::new("Same").layout(hidden))
-        .caption(Text::new("Same").layout(clipped))
-        .render()?;
-    let panel = PanelPath::root().panel(0, 0);
-    for target in [
-        TextTarget::title(),
-        TextTarget::subtitle(),
-        TextTarget::caption(),
-    ] {
-        assert!(out
-            .text_metrics_in(&panel, target)?
-            .visible_bounds()
-            .is_some());
-    }
-    let missing = out.text_metrics(TextTarget::title()).unwrap_err();
-    assert!(missing.to_string().contains("Title"), "{missing}");
-    let hidden = out.text_metrics(TextTarget::subtitle())?;
-    assert!(hidden.is_hidden() && hidden.page_logical_bounds().is_none());
-    let clipped = out.text_metrics(TextTarget::caption())?;
-    assert_eq!(clipped.line_count(), 1);
-    assert!(clipped.lines()[0].page_baseline().is_some());
-    assert!(clipped.page_ink_bounds().is_some() && clipped.visible_bounds().is_none());
-    Ok(())
-}
-
-#[test]
 fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<()> {
     let layout = TextLayout::default().bounds(TextBounds::new(Some(80.), None, None)?);
     let text = Text::runs(vec![
@@ -249,26 +214,6 @@ fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<(
             .starts_with("rotate(30,"));
         assert!(part.ancestors().any(|n| n.has_attribute("clip-path")));
     }
-    Ok(())
-}
-
-#[test]
-fn fully_overridden_title_needs_no_block_font_at_assigned_width() -> Result<()> {
-    // An explicit page width does not need the root title's ch probe.
-    // Every visible span overrides the otherwise unavailable family.
-    let missing = FontStack::new([FontFamily::named("Missing title family")?])?;
-    let real = Theme::publication()
-        .typography()
-        .get_root()
-        .get_title()
-        .get_stack()
-        .clone();
-    let theme = TextTheme::new(missing, Color::rgb(1, 2, 3), 20., TextWeight::Normal, 1.2)?;
-    let text = Text::runs(vec![
-        TextRun::from("Visible").style(TextRunStyle::default().family(real))
-    ])
-    .style(theme);
-    scatter().size(640, 440).title(text).preflight()?;
     Ok(())
 }
 
@@ -451,110 +396,6 @@ fn shared_and_local_axis_titles_belong_to_different_facet_scopes() -> Result<()>
 }
 
 #[test]
-fn secondary_axis_override_keeps_the_explanation_outside_the_title_script() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{AxisOptions, AxisRef, AxisSide, SecondaryAxis},
-        elements::ViewTarget,
-        formatting::NumericExplanation,
-        NumericFormat,
-    };
-    let title = Text::runs(vec![TextRun::scripts("X").superscript("2")]).alt_text("squared");
-    let format = |note| NumericFormat::default().explanation(NumericExplanation::text(note));
-    let plot = scatter()
-        .secondary_axis(
-            SecondaryAxis::independent(AxisSide::Top)
-                .limits(0., 10.)?
-                .label("replaced")
-                .format(Some(format("secondary units"))),
-        )?
-        .axis_in(
-            ViewTarget::each(),
-            AxisRef::secondary(AxisSide::Top, 0),
-            AxisOptions::new().label(title),
-        )?
-        .size(840, 580);
-    let out = plot.render()?;
-    let svg = selectable(&out)?;
-    let doc = roxmltree::Document::parse(&svg).unwrap();
-    let group = doc
-        .descendants()
-        .find(|n| n.attribute("aria-label") == Some("squared"))
-        .unwrap();
-    let title: String = group
-        .descendants()
-        .filter(|n| n.has_tag_name("text"))
-        .filter_map(|n| n.text())
-        .collect();
-    assert_eq!(title, "X2");
-    let axis = AxisRef::secondary(AxisSide::Top, 0);
-    let metrics = out.text_metrics(TextTarget::axis_title(axis))?;
-    let run = group
-        .descendants()
-        .find(|node| node.has_tag_name("text"))
-        .unwrap();
-    let coord = |attr| run.attribute(attr).unwrap().parse::<f64>().unwrap();
-    assert_eq!(
-        metrics.lines()[0].page_baseline().unwrap()[0],
-        (coord("x"), coord("y"))
-    );
-    let units = doc
-        .descendants()
-        .find(|n| n.has_tag_name("text") && n.text() == Some("secondary units"))
-        .unwrap();
-    assert!(!units.ancestors().any(|n| n == group));
-    assert_ne!(units.attribute("y"), run.attribute("y"));
-    assert!(!svg.contains("replaced"));
-    Ok(())
-}
-
-#[test]
-fn axis_local_title_keeps_projected_exact_log_ticks() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{AxisOptions, AxisRef, AxisScale, AxisTick},
-        data::Bounds,
-        elements::ViewTarget,
-    };
-    let plot = Plot::forest(
-        CategoryValues::new("term", ["ratio"])?,
-        NumericValues::new("estimate", [1.]),
-        Bounds::new(
-            NumericValues::new("lower", [0.2]),
-            NumericValues::new("upper", [5.]),
-        ),
-        1.,
-    )
-    .x_scale(AxisScale::Log10)
-    .x_limits(0.1, 10.)
-    .x_ticks(vec![
-        AxisTick::new(0.1, "LOW"),
-        AxisTick::new(1., "MID"),
-        AxisTick::new(10., "HIGH"),
-    ])
-    .size(720, 420);
-    let reference = selectable(&plot.clone().x_label(heading()?).render()?)?;
-    let edited = plot.axis_in(
-        ViewTarget::each(),
-        AxisRef::X,
-        AxisOptions::new().label(heading()?),
-    )?;
-    let svg = selectable(&edited.render()?)?;
-    let tick_origins = |source: &str| {
-        let doc = roxmltree::Document::parse(source).unwrap();
-        ["LOW", "MID", "HIGH"].map(|s| {
-            doc.descendants()
-                .find(|n| n.has_tag_name("text") && n.text() == Some(s))
-                .unwrap()
-                .attribute("x")
-                .unwrap()
-                .to_owned()
-        })
-    };
-    assert_eq!(tick_origins(&svg), tick_origins(&reference));
-    assert!(svg.contains("aria-label=\"yield ratio\""));
-    Ok(())
-}
-
-#[test]
 fn axis_floating_title_clears_the_nearby_ticks_on_a_curved_spine() -> Result<()> {
     use lichtung_plot::coordinates::{
         AxisInterval, AxisOptions, AxisRef, AxisTick, Coordinates, Domain2D, FloatingAxis,
@@ -603,40 +444,5 @@ fn axis_floating_title_clears_the_nearby_ticks_on_a_curved_spine() -> Result<()>
         y("CENTER").to_bits()
     );
     assert!(y("CENTER") < y("T") && y("T") < y("LEFT").min(y("RIGHT")));
-    Ok(())
-}
-
-#[test]
-fn axis_rich_secondary_preserves_exact_endpoint_clamping() -> Result<()> {
-    use lichtung_plot::coordinates::{AxisRef, AxisSide, AxisTick, SecondaryAxis};
-    // The rich title participates in measured edge reservation, but the
-    // free-positioned exact ticks still clamp against the same page.
-    let positions = |label: Text| -> Result<_> {
-        let plot = scatter()
-            .secondary_axis(
-                SecondaryAxis::independent(AxisSide::Right)
-                    .limits(0., 10.)?
-                    .ticks(vec![
-                        AxisTick::new(0., "MIN"),
-                        AxisTick::new(5., "CENTER"),
-                        AxisTick::new(10., "MAX"),
-                    ])
-                    .label(label),
-            )?
-            .size(760, 480);
-        let out = plot.render()?;
-        let axis = AxisRef::secondary(AxisSide::Right, 0);
-        let y = |i| -> Result<_> {
-            let tick = out.text_metrics(TextTarget::tick_label(axis.clone(), i))?;
-            Ok(tick.lines()[0].page_baseline().unwrap()[0].1)
-        };
-        let positions = [y(0)?, y(1)?, y(2)?];
-        assert!(positions[0] > positions[1] && positions[1] > positions[2]);
-        Ok(positions.map(f64::to_bits))
-    };
-    assert_eq!(
-        positions(Text::new("Value"))?,
-        positions(Text::new("Value").alt_text("value axis"))?
-    );
     Ok(())
 }

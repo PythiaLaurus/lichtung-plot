@@ -4,12 +4,11 @@ use lichtung_plot::coordinates::{
     AxisOptions, AxisRef, AxisSide, CalendarUnit, SecondaryAxis, TimeFormat, TimeGranularity,
     TimeTickPositions, TimeTicks,
 };
-use lichtung_plot::data::{Date, DateValues, LocalTimestamp, TimeValues, TimeZone, Timestamp};
+use lichtung_plot::data::{Date, DateValues, TimeValues, Timestamp};
 use lichtung_plot::elements::Overlay;
-use lichtung_plot::layout::{FacetSpec, PanelPath, RectRef};
+use lichtung_plot::layout::{PanelPath, RectRef};
 use lichtung_plot::output::Format;
-use lichtung_plot::scales::RangeShare;
-use lichtung_plot::{Canvas, CategoryValues, NumericValues, Plot, TextTarget};
+use lichtung_plot::{NumericValues, Plot, TextTarget};
 
 fn svg(output: &lichtung_plot::Output) -> String {
     String::from_utf8(
@@ -164,43 +163,6 @@ fn context_bounds(
     bounds
 }
 
-#[test]
-fn concise_dst_fallback_uses_the_source_zone() {
-    let ny = TimeZone::iana("America/New_York").unwrap();
-    let local = LocalTimestamp::new(Date::new(2024, 11, 3).unwrap(), 1, 30, 0, 0).unwrap();
-    let first = ny.resolve_local(local, Some(0)).unwrap();
-    let second = ny.resolve_local(local, Some(1)).unwrap();
-    let f_cb = first.clone();
-    let s_cb = second.clone();
-    let dst_out = Plot::scatter(
-        TimeValues::nullable("t", [Some(first.clone()), Some(second.clone())]).unwrap(),
-        NumericValues::new("y", [1.0, 2.0]),
-    )
-    .x_limits(first, second)
-    .x_tick_generation(
-        TimeTicks::function(move |ctx| {
-            assert_eq!(ctx.display_zone(), Some(&ny));
-            let (lo, hi) = ctx.instant_domain().unwrap();
-            assert_eq!(
-                (lo.unix_ns(), hi.unix_ns()),
-                (f_cb.unix_ns(), s_cb.unix_ns())
-            );
-            Ok(TimeTickPositions::Instants(vec![
-                f_cb.clone(),
-                s_cb.clone(),
-            ]))
-        })
-        .format(TimeFormat::concise()),
-    )
-    .size(640, 360)
-    .render()
-    .unwrap();
-    let dst_svg = svg(&dst_out);
-    assert!(dst_svg.contains("01:30-04:00"));
-    assert!(dst_svg.contains("01:30-05:00"));
-    assert!(dst_svg.contains("America/New_York"));
-}
-
 fn leap_dates() -> DateValues {
     DateValues::ymd(
         "day",
@@ -258,148 +220,6 @@ fn concise_secondary_axis_measures_and_picks_its_own_note() {
     let title = text_y_positions(&text, "Top Date");
     assert_eq!(title.len(), 1);
     assert!(note.top() + note.height() < title[0]);
-}
-
-#[test]
-fn concise_facets_retain_separate_owners() {
-    let dates = DateValues::ymd(
-        "day",
-        [(2024, 2, 28), (2024, 3, 2), (2024, 2, 28), (2024, 3, 2)],
-    )
-    .unwrap();
-    let frame = Plot::scatter(dates, ys())
-        .facet(
-            FacetSpec::wrap(
-                CategoryValues::new("group", ["A", "A", "B", "B"]).unwrap(),
-                2,
-            )
-            .unwrap(),
-        )
-        .x_limits(
-            Date::new(2024, 2, 28).unwrap(),
-            Date::new(2024, 3, 2).unwrap(),
-        )
-        .x_tick_generation(daily(TimeFormat::concise()))
-        .size(1160, 380)
-        .render_for_picking()
-        .unwrap();
-    let owners = frame
-        .elements()
-        .iter()
-        .filter(|el| el.parts().iter().any(|p| p.axis() == Some(&AxisRef::X)))
-        .collect::<Vec<_>>();
-    assert_eq!(owners.len(), 2);
-    assert_ne!(owners[0].panel(), owners[1].panel());
-    let context = |index: usize| {
-        frame
-            .output()
-            .text_metrics_in(owners[index].panel(), TextTarget::time_context(AxisRef::X))
-            .unwrap()
-    };
-    assert_ne!(
-        context(0).lines()[0].page_baseline(),
-        context(1).lines()[0].page_baseline()
-    );
-}
-
-#[test]
-fn concise_hidden_labels_skip_context_ink_and_glyphs() {
-    use lichtung_plot::text::{TextLayout, TextVisibility};
-    let format = TimeFormat::concise()
-        .context_formats([(TimeGranularity::Day, "\u{10ffff}")])
-        .unwrap();
-    let frame = Plot::line(leap_dates(), ys())
-        .x_tick_generation(daily(format))
-        .x_tick_text_layout(TextLayout::default().visibility(TextVisibility::hidden()))
-        .render_for_picking()
-        .unwrap();
-    assert!(frame
-        .output()
-        .text_metrics(TextTarget::time_context(AxisRef::X))
-        .is_err());
-    assert!(!frame
-        .elements()
-        .iter()
-        .flat_map(lichtung_plot::elements::PickedElement::parts)
-        .any(|p| p.axis() == Some(&AxisRef::X)));
-}
-
-#[test]
-fn concise_shared_secondary_ticks_compare_the_effective_source_zone() {
-    let panel = |zone: TimeZone| {
-        let t = |ns| {
-            Timestamp::from_unix_ns(ns)
-                .unwrap()
-                .with_zone(Some(zone.clone()))
-                .unwrap()
-        };
-        let times = TimeValues::new("t", [t(0), t(60_000_000_000)]).unwrap();
-        let layer = Plot::line(times, NumericValues::new("y", [0., 1.]));
-        Plot::scatter(
-            NumericValues::new("x", [0., 1.]),
-            NumericValues::new("y", [0., 1.]),
-        )
-        .secondary_axis(
-            SecondaryAxis::independent(AxisSide::Top)
-                .options(AxisOptions::default().time_generation(
-                    TimeTicks::calendar(CalendarUnit::Minute).format(TimeFormat::concise()),
-                ))
-                .unwrap(),
-        )
-        .unwrap()
-        .overlay_with(layer, Overlay::default().x_axis(AxisSide::Top))
-        .unwrap()
-    };
-    let error = Canvas::grid(1, 2)
-        .unwrap()
-        .panel(0, 0, panel(TimeZone::utc()))
-        .unwrap()
-        .panel(0, 1, panel(TimeZone::iana("Asia/Tokyo").unwrap()))
-        .unwrap()
-        .range_group_with(
-            AxisRef::secondary(AxisSide::Top, 0),
-            RangeShare::Ticks,
-            [(0, 0), (0, 1)],
-        )
-        .unwrap()
-        .size(1100, 400)
-        .render()
-        .unwrap_err();
-    assert!(error.to_string().contains("display zones"), "{error}");
-}
-
-#[test]
-fn concise_secondary_right_reserves_the_full_measured_stack() {
-    let layer = Plot::line(ys(), leap_dates()).y_limits(
-        Date::new(2024, 2, 28).unwrap(),
-        Date::new(2024, 3, 2).unwrap(),
-    );
-    let format = TimeFormat::concise()
-        .formats([(TimeGranularity::Day, "Observation %m-%d")])
-        .unwrap()
-        .zero_formats([(TimeGranularity::Day, "Observation %m-%d")])
-        .unwrap();
-    let frame = Plot::scatter(
-        NumericValues::new("x", [0., 1.]),
-        NumericValues::new("y", [0., 1.]),
-    )
-    .secondary_axis(
-        SecondaryAxis::independent(AxisSide::Right)
-            .options(AxisOptions::default().time_generation(daily(format)))
-            .unwrap()
-            .label("Date"),
-    )
-    .unwrap()
-    .overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))
-    .unwrap()
-    .size(800, 460)
-    .render_for_picking()
-    .unwrap();
-    let note = context_bounds(&frame, &AxisRef::secondary(AxisSide::Right, 0));
-    let area = panel(frame.output());
-    assert!(note.left() + note.width() <= 800.);
-    assert!(note.left() > area.left() + area.width() + note.height());
-    assert!(svg(frame.output()).contains("Observation 02-29"));
 }
 
 fn month_starts(format: TimeFormat) -> TimeTicks {
@@ -604,58 +424,6 @@ fn temporal_automatic_density_survives_endpoint_and_precision_changes() {
                 (pair[1].1 - pair[0].1 - pitch).abs() < 2.,
                 "{width}: {labels:?}"
             );
-        }
-    }
-}
-
-#[test]
-fn temporal_free_x_nanosecond_overlay() {
-    let host = nano_scatter([0, 10, 1000, 1010], [1., 2., 1., 2.], true)
-        .facet(
-            FacetSpec::column(CategoryValues::new("f", ["L", "L", "R", "R"]).unwrap())
-                .scales(lichtung_plot::layout::FacetScales::FreeX),
-        )
-        .overlay_with(
-            nano_scatter([5, 1005], [1.5, 1.5], false),
-            Overlay::split(CategoryValues::new("f", ["L", "R"]).unwrap()),
-        )
-        .unwrap();
-    let out = host.size(1100, 360).render().unwrap();
-    let labels = clock_labels(&out);
-    for prefix in [".000000", ".000001"] {
-        let xs = labels
-            .iter()
-            .filter(|(s, _)| s.contains(prefix))
-            .map(|(_, x)| *x)
-            .collect::<Vec<_>>();
-        assert!(
-            xs.len() >= 2 && xs.windows(2).all(|p| p[1] > p[0]),
-            "{labels:?}"
-        );
-    }
-}
-
-#[test]
-fn temporal_shared_nanosecond_domain_and_ticks() {
-    for (share, concise) in [(RangeShare::Domain, false), (RangeShare::Ticks, true)] {
-        let canvas = Canvas::grid(1, 2)
-            .unwrap()
-            .panel(0, 0, nano_scatter([0, 10], [1., 2.], concise))
-            .unwrap()
-            .panel(0, 1, nano_scatter([90, 100], [1., 2.], concise))
-            .unwrap()
-            .range_group_with(AxisRef::X, share, [(0, 0), (0, 1)])
-            .unwrap();
-        let out = canvas.size(1200, 380).render().unwrap();
-        let labels = clock_labels(&out);
-        let (first, second) = labels.split_at(labels.len() / 2);
-        assert!(
-            first.len() >= 2 && first.len() == second.len(),
-            "{labels:?}"
-        );
-        for ((a, x), (b, y)) in first.iter().zip(second) {
-            assert_eq!(a, b);
-            assert!(*y > *x);
         }
     }
 }

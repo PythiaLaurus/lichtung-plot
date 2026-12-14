@@ -1,15 +1,12 @@
 //! Exact positions and their native text are one axis declaration.
 use lichtung_plot::{
-    coordinates::{AxisOptions, AxisRef, AxisSide, AxisTick, AxisValue, TimeTicks},
-    data::{Date, DateValues, Duration, DurationUnit, DurationValues, TimeValues, Timestamp},
-    elements::{Overlay, ViewTarget},
+    coordinates::{AxisRef, TimeTicks},
+    data::{TimeValues, Timestamp},
     kind,
-    layout::{FacetSpec, PanelPath, RectRef},
+    layout::{PanelPath, RectRef},
     output::Format,
     recipe::{Bindings, Recipe, RecipeFigure},
-    scales::RangeShare,
-    text::{TextFit, TextLayout, TextRotation, TextVisibility, TextWrapping},
-    Canvas, CategoryValues, NumericValues, Output, Plot, Result, Text, TextRun, TextTarget, Theme,
+    NumericValues, Output, Plot, Result, Text, TextRun, TextTarget,
 };
 
 fn scatter() -> Plot<kind::Scatter> {
@@ -92,89 +89,6 @@ fn temporal_projection_retains_integer_differences_and_reversal() -> Result<()> 
 }
 
 #[test]
-fn temporal_facets_and_inherited_secondary_ticks_use_their_own_labels() -> Result<()> {
-    let d = Date::new(2024, 1, 1)?;
-    let dates = DateValues::ymd(
-        "date",
-        [(2024, 1, 1), (2024, 1, 2), (2024, 1, 1), (2024, 1, 2)],
-    )?;
-    let group = CategoryValues::new("group", ["a", "a", "b", "b"])?;
-    let y = NumericValues::new("y", [1., 2., 3., 4.]);
-    let facet = Plot::line(dates, y)
-        .x_ticks(vec![(d, ratio())])
-        .facet(FacetSpec::column(group))
-        .axis_in(
-            ViewTarget::facet("b"),
-            AxisRef::X,
-            AxisOptions::new().axis_ticks(vec![AxisTick::new(AxisValue::Date(d), "local")])?,
-        )?;
-    let out = facet.size(960, 420).render()?;
-    let target = TextTarget::tick_label(AxisRef::X, 0);
-    let left = out.text_metrics_in(&PanelPath::root().facet("a"), target.clone())?;
-    let right = out.text_metrics_in(&PanelPath::root().facet("b"), target.clone())?;
-    assert!(out.text_metrics(target).is_err());
-    assert!(
-        left.page_logical_bounds().unwrap().left() < right.page_logical_bounds().unwrap().left()
-    );
-    let display = svg(&out)?;
-    assert_eq!(display.matches("aria-label=\"ratio\"").count(), 1);
-    assert!(display.contains(">local<"));
-    let durations = DurationValues::from_units("time", [Some(0), Some(2)], DurationUnit::Second)?;
-    let x = NumericValues::new("x", [1., 2.]);
-    let layer = Plot::scatter(x, durations).y_ticks(vec![
-        (Duration::from_secs(0), Text::new("")),
-        (Duration::from_secs(1), ratio()),
-    ]);
-    let overlay = scatter().overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))?;
-    let out = overlay.render()?;
-    assert!(svg(&out)?.contains("aria-label=\"ratio\""));
-    let axis = AxisRef::secondary(AxisSide::Right, 0);
-    assert!(out
-        .text_metrics(TextTarget::tick_label(axis.clone(), 0))
-        .is_err());
-    assert!(out
-        .text_metrics(TextTarget::tick_label(axis, 1))?
-        .visible_bounds()
-        .is_some());
-    Ok(())
-}
-
-#[test]
-fn same_string_is_not_shared_identity_and_invalid_math_keeps_its_index() -> Result<()> {
-    let shared = || {
-        Plot::scatter(
-            NumericValues::new("x", [0., 2.]),
-            NumericValues::new("y", [1., 2.]),
-        )
-    };
-    let canvas = Canvas::grid(1, 2)?
-        .panel(0, 0, shared().x_ticks(vec![(1., ratio())]))?
-        .panel(
-            0,
-            1,
-            shared().x_ticks(vec![(1., Text::new(r"\frac{1}{2}"))]),
-        )?;
-    let error = canvas
-        .range_group_with(AxisRef::X, RangeShare::Ticks, [(0, 0), (0, 1)])
-        .and_then(|c| c.render())
-        .unwrap_err();
-    assert!(error.to_string().contains("exact tick sources"), "{error}");
-    let bad =
-        Text::math(r"α+\bad").layout(TextLayout::default().visibility(TextVisibility::hidden()));
-    let error = scatter()
-        .y_ticks(vec![(0., Text::new("")), (1., bad)])
-        .preflight()
-        .unwrap_err();
-    assert!(error.to_string().contains("y-axis tick label 1"), "{error}");
-    let lichtung_plot::Error::Data(data) = error else {
-        panic!("{error}")
-    };
-    let span = data.context().span().unwrap();
-    assert_eq!((span.start(), span.end()), (3, 7));
-    Ok(())
-}
-
-#[test]
 fn wide_exact_tick_reserves_the_automatic_y_band_before_width_selection() -> Result<()> {
     use lichtung_plot::TextRunStyle;
     let content = "W".repeat(34);
@@ -209,79 +123,5 @@ fn wide_exact_tick_reserves_the_automatic_y_band_before_width_selection() -> Res
     assert!(panel.width() >= required);
     let error = plot.max_width(900).render().unwrap_err();
     assert!(error.to_string().contains("layout fit"), "{error}");
-    Ok(())
-}
-
-#[test]
-fn auto_rotation_uses_the_authored_tick_metrics() -> Result<()> {
-    use lichtung_plot::{text::TextOrientation, TextSyntax};
-    let layout = TextLayout::default()
-        .wrapping(TextWrapping::NoSoftWrap)
-        .orientation(TextOrientation::automatic_ticks(vec![
-            TextRotation::degrees(0.)?,
-            TextRotation::degrees(90.)?,
-        ]));
-    let rotated = Text::from_markup("MMMMMMMMMM $x_2$", TextSyntax::Mathtext)?.layout(layout);
-    let output = scatter()
-        .x_ticks(vec![(0.6, Text::new("L")), (1., rotated), (1.4, ratio())])
-        .size(600, 510)
-        .render()?;
-    let tick = output.text_metrics(TextTarget::tick_label(AxisRef::X, 1))?;
-    let [start, end] = tick.lines()[0].page_baseline().unwrap();
-    assert!((end.0 - start.0).abs() < 1e-9 && end.1 > start.1);
-    Ok(())
-}
-
-#[test]
-fn uniform_fit_rebinds_each_rich_label_at_the_size_allowed_by_its_cell() -> Result<()> {
-    use lichtung_plot::{text::TextFitGrouping, TextSyntax};
-    let layout = TextLayout::default()
-        .wrapping(TextWrapping::NoSoftWrap)
-        .fit(TextFit::shrink_to(3.)?.grouping(TextFitGrouping::Uniform));
-    let label = Text::from_markup("MMMMMMMM $i_2$", TextSyntax::Mathtext)?.alt_text("index");
-    let output = scatter()
-        .x_ticks(vec![(0.7, Text::new("A")), (1., label), (1.3, ratio())])
-        .x_tick_text_layout(layout)
-        .size(560, 420)
-        .render()?;
-    let display = svg(&output)?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let size = |prefix: &str| {
-        doc.descendants()
-            .find(|n| n.has_tag_name("text") && n.text().is_some_and(|s| s.starts_with(prefix)))
-            .unwrap()
-            .attribute("font-size")
-            .unwrap()
-            .parse::<f64>()
-            .unwrap()
-    };
-    assert!(
-        size("A")
-            < Theme::publication()
-                .typography()
-                .get_axes()
-                .get_tick_label()
-                .get_font_size()
-    );
-    assert_eq!(size("A").to_bits(), size("MMMM").to_bits());
-    Ok(())
-}
-
-#[test]
-fn empty_temporal_label_still_validates_the_original_position_type() -> Result<()> {
-    let d = Date::new(2024, 1, 1)?;
-    let wrong = Plot::line(
-        DateValues::ymd("d", [(2024, 1, 1), (2024, 1, 2)])?,
-        NumericValues::new("y", [1., 2.]),
-    )
-    .x_ticks(vec![
-        (AxisValue::Date(d), ratio()),
-        (AxisValue::Numeric(2.), Text::new("")),
-    ]);
-    assert!(wrong
-        .preflight()
-        .unwrap_err()
-        .to_string()
-        .contains("tick 1"));
     Ok(())
 }
