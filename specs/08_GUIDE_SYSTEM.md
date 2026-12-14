@@ -148,6 +148,26 @@ occlusion apply to the painted polygon, not to the label or allocation.
 This explanation has no element, layer slot, source rows or data position
 and does not appear in `PickFrame::elements()`.
 
+### Swatch strips
+
+Rust `LegendGroup::swatches(&palette)?` displays the supplied colors of a
+`QualitativePalette` (including extendable seeds), or a nonempty slice of
+`OpaqueColor` or `Color`. Use `gradient.sample(n)?` for a discrete preview.
+This independent Canvas section has no scale, tick format or inferred text.
+It uses the same `GuideHit::Swatch` and panel ownership as literal keys.
+Keep declaration order, including duplicates and fully transparent cells;
+paint adjacent hard-edged tiles at the original RGBA without strokes or a
+checkerboard. A transparent cell occupies space but gives no hit.
+
+Read left to right, or top to bottom with `.orientation(Orientation::Vertical)`.
+`.labels(labels)?` takes one string or rich `Text` per cell in that order.
+Only supplied labels have `TextTarget::guide_entry(0, i)` slots. Place them
+below a row or to the right of a column. The guide key width supplies the
+default thickness. Lengthen all cells equally to accommodate measured labels.
+`.cell_size(side)?` fixes square cells in CSS pixels (positive and finite
+after rounding to layout quanta). Honor text fit and visibility in that
+space; never wrap the strip or drop colors to fit.
+
 ### Independent colorbars
 
 Rust `LegendGroup::colorbar(scale)?` takes a `ContinuousColorScale` with its

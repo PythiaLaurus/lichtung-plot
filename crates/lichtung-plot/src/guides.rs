@@ -6,6 +6,7 @@ pub use crate::text::roles::GuideTextRole;
 use std::sync::Arc;
 
 use crate::coordinates::Orientation;
+use crate::layout::kernel::{LayoutScalar, SpatialRounding};
 use crate::scales::ContinuousColorScale;
 use crate::{Color, Error, NumericFormat, Result, Text};
 
@@ -29,7 +30,7 @@ impl Legend {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GuideHit {
-    /// A literal fill in [`LegendGroup::entries`], independent of observations.
+    /// A literal fill in [`LegendGroup::entries`] or [`LegendGroup::swatches`].
     Swatch {
         /// Zero-based section in the guide panel.
         section: usize,
@@ -72,12 +73,31 @@ impl LegendEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Swatches {
+    pub(crate) colors: Arc<[Color]>,
+    pub(crate) labels: Arc<[Text]>,
+    pub(crate) cell_size: Option<LayoutScalar>,
+}
+
+impl Swatches {
+    /// Keep every boundary exactly representable when projecting to CSS pixels.
+    pub(crate) fn span(&self, step: i64) -> Result<i64> {
+        i64::try_from(self.colors.len())
+            .ok()
+            .and_then(|n| n.checked_mul(step))
+            .filter(|&total| total <= 1 << 53)
+            .ok_or_else(|| Error::Data("swatch strip exceeds representable CSS dimensions".into()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LegendBody {
+    Swatches(Swatches),
     Entries(Arc<[LegendEntry]>),
     Colorbar(Arc<ContinuousColorScale>),
 }
 
-/// An independent group of keys or a colorbar for a [`Canvas`](crate::Canvas) panel.
+/// An independent group of keys, swatches or a colorbar for a [`Canvas`](crate::Canvas) panel.
 /// Entry indices follow declaration order, even for identical labels or paints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendGroup {
@@ -111,6 +131,72 @@ impl LegendGroup {
         Ok(Self::new(LegendBody::Entries(entries.into())))
     }
 
+    /// Place equal, contiguous color samples, left to right by default.
+    ///
+    /// Accepts a borrowed [`QualitativePalette`](crate::scales::QualitativePalette)
+    /// or a slice of opaque or RGBA colors. Supplied repeats and transparent
+    /// cells retain their positions. No labels are inferred.
+    pub fn swatches<C: Copy + Into<Color>>(palette: impl AsRef<[C]>) -> Result<Self> {
+        let colors = crate::data::source::collect_source(
+            palette.as_ref().iter().map(|&color| Ok(color.into())),
+        )?;
+        if colors.is_empty() {
+            return Err(Error::Data(
+                "a swatch strip requires at least one color".into(),
+            ));
+        }
+        Ok(Self::new(LegendBody::Swatches(Swatches {
+            colors: colors.into(),
+            labels: Arc::default(),
+            cell_size: None,
+        }))
+        .orientation(Orientation::Horizontal))
+    }
+
+    /// Supply one label per swatch, including transparent cells, in declaration order.
+    pub fn labels(mut self, labels: impl IntoIterator<Item = impl Into<Text>>) -> Result<Self> {
+        let LegendBody::Swatches(strip) = &mut self.body else {
+            return Err(Error::Data("labels require a swatch strip".into()));
+        };
+        let labels = crate::data::source::collect_source(labels.into_iter().map(|label| {
+            let text = label.into();
+            text.validate_content("swatch label")?;
+            Ok(text)
+        }))?;
+        if labels.len() != strip.colors.len() {
+            return Err(Error::Data(
+                format!(
+                    "expected one label per swatch ({}); got {}",
+                    strip.colors.len(),
+                    labels.len()
+                )
+                .into(),
+            ));
+        }
+        strip.labels = labels.into();
+        Ok(self)
+    }
+
+    /// Fix each square swatch's side length in CSS pixels. By default the
+    /// guide key width sets the thickness and labels can lengthen the strip.
+    pub fn cell_size(mut self, pixels: f64) -> Result<Self> {
+        let LegendBody::Swatches(strip) = &mut self.body else {
+            return Err(Error::Data("cell_size requires a swatch strip".into()));
+        };
+        let size = LayoutScalar::from_css_pixels(pixels, SpatialRounding::NearestEven)
+            .ok()
+            .filter(|size| size.quanta() > 0)
+            .ok_or_else(|| {
+                Error::Data(
+                    "swatch cell_size must be finite, positive and representable in CSS quanta"
+                        .into(),
+                )
+            })?;
+        strip.span(size.quanta())?;
+        strip.cell_size = Some(size);
+        Ok(self)
+    }
+
     /// Explain a continuous scale in its own panel, vertically by default.
     /// An automatic scale has no observations here: supply its limits first
     /// with `scale.domain(Some(ColorDomain::exact(low, high)?))?`.
@@ -132,7 +218,8 @@ impl LegendGroup {
         Ok(Self::new(LegendBody::Colorbar(Arc::new(scale))))
     }
 
-    /// Set the direction of increasing values on a colorbar.
+    /// Set the direction of increasing values on a colorbar or the layout
+    /// of a swatch strip. Vertical swatches read from top to bottom.
     #[must_use]
     pub const fn orientation(mut self, orientation: Orientation) -> Self {
         self.orientation = orientation;
@@ -150,11 +237,14 @@ impl LegendGroup {
         if let Some(title) = &self.title {
             title.validate_content("legend group title")?;
         }
-        if matches!(self.body, LegendBody::Entries(_))
-            && (self.format.is_some() || self.orientation == Orientation::Horizontal)
+        if self.format.is_some() && !matches!(self.body, LegendBody::Colorbar(_)) {
+            return Err(Error::Data("numeric format requires a colorbar".into()));
+        }
+        if self.orientation == Orientation::Horizontal
+            && matches!(self.body, LegendBody::Entries(_))
         {
             return Err(Error::Data(
-                "numeric format and horizontal orientation require a colorbar".into(),
+                "horizontal orientation requires a colorbar or swatch strip".into(),
             ));
         }
         Ok(())

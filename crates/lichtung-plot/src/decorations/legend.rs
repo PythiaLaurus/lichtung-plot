@@ -649,6 +649,7 @@ struct SectionLayout {
     entries: Vec<LegendSlot>,
     body_top: i64,
     color: Option<continuous::MeasuredColorBody>,
+    swatches: Option<measurement::swatches::MeasuredSwatches>,
     symbol_explanation: Option<crate::render::backend::PlacedText>,
 }
 
@@ -738,10 +739,9 @@ impl Legend {
         };
         for section in descriptor.sections.iter() {
             let eligible =
-                crate::data::source::collect_source((0..section.entries().len()).map(Ok))?;
+                crate::data::source::collect_source((0..section.labels().count()).map(Ok))?;
             let mut fitted = Vec::new();
-            for (index, entry) in section.entries().iter().enumerate() {
-                let text = &entry.display_label;
+            for (index, text) in section.labels().enumerate() {
                 let appearance = text.appearance(theme.guide_text_appearance(GuideTextRole::Entry));
                 if !appearance.includes(index, &eligible) {
                     continue;
@@ -959,6 +959,10 @@ impl Legend {
                 {
                     round.observe_number(measurement::pixels(value))?;
                 }
+            }
+            if let Some(strip) = &layout.swatches {
+                round.observe_number(measurement::pixels(layout.body_top))?;
+                strip.observe_feedback(round)?;
             }
             if let Some(color) = &layout.color {
                 round.observe_number(measurement::pixels(layout.body_top))?;
@@ -1178,13 +1182,12 @@ impl Legend {
                     },
                 ))?;
             }
+            let body_y = y - measurement::pixels(layout.body_top);
+            if let Some(strip) = &layout.swatches {
+                strip.visit_calls(ordinal, x, body_y, &mut emit)?;
+            }
             if let Some(color) = &layout.color {
-                color.visit_calls(
-                    ordinal,
-                    x,
-                    y - measurement::pixels(layout.body_top),
-                    &mut emit,
-                )?;
+                color.visit_calls(ordinal, x, body_y, &mut emit)?;
             }
             if let Some(explanation) = &layout.symbol_explanation {
                 let mut text = explanation.clone();

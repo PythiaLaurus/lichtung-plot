@@ -2392,6 +2392,8 @@ without a PlotArea. A symbol group requires at least its tallest key plus
 chrome vertically. A colorbar projects measured labels, gaps and end caps along
 its declared axis. Include this span in horizontal minimum/preferred widths
 or in vertical height, with the label row/column on the perpendicular axis.
+A [swatch strip](08_GUIDE_SYSTEM.md#swatch-strips) reserves one contiguous
+run with a common cell step and an optional perpendicular label band.
 Measure the preferred height at assigned width. Flow the group from the upper
 left of the finite allocation, retaining exterior insets but no gap to a
 scientific body.
