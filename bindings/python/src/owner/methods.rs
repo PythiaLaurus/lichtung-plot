@@ -93,12 +93,7 @@ macro_rules! plot_api {
                         PyTypeError::new_err("this exact plot family does not support that operation")
                     })?;
                     let roots = callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::$tick_slot))?;
-                    match policy {
-                        core::coordinates::AxisTickPolicy::Numeric(ticks) =>
-                            Ok(Py::new(py, PyTickGeneration::from_parts(ticks, roots))?.into_any()),
-                        core::coordinates::AxisTickPolicy::Time(ticks) =>
-                            Ok(Py::new(py, PyTimeTicks::from_parts(ticks, roots))?.into_any()),
-                    }
+                    values::numeric::tick_policy_object(py, policy, roots)
                 }
 
                 fn $generation(

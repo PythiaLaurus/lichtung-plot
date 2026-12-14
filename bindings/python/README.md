@@ -417,10 +417,11 @@ single-cell text panels, panel-title alignment and native range groups.
 explicitly unavailable Forest estimates and annotated/highlighted Heatmap cells.
 Its synthetic values and supplied bounds are illustrative, not inferential results.
 
-## Independent numeric axes
+## Independent numeric and temporal axes
 
 Place a ruler in a Canvas without a data plot. Choose `Axis.bottom`, `top`,
-`left` or `right` and supply an increasing numeric window.
+`left` or `right` and supply an increasing pair of the same kind: numbers,
+dates, instants or durations.
 
 ```python
 from lichtung_plot import Canvas, Text
@@ -441,10 +442,34 @@ second = out.text_metrics(TextTarget.tick_label(AxisRef.x(), 1), panel=anchor)
 
 `get_options()` reads the immutable declaration. `exact_ticks` retains the
 original positions and `Text` labels; it is `None` when using `generation`.
-Omit `major` for automatic ticks or pass a `TickGeneration`. Use the numeric
+Omit `major` for automatic ticks. For numbers, pass a `TickGeneration` and use the
 `axis_in` keywords for `scale`, `reversed`, `breaks`, `format`, `minor`,
 `minor_format`, `title`, `visible` and `result_unit`. The effective minor
 formatter is available through `options.minor_ticks.get_format()`.
+
+Use `datetime.date` for dates, an aware `datetime` or `Timestamp` for
+instants, and `timedelta` or `Duration` for elapsed time. The `window` and
+`exact_ticks` properties return `date`, `Timestamp` or `Duration`, respectively.
+Use `major=TimeTicks(...)` for time ticks, or pair typed positions with
+`str` or `Text` labels. Numeric scales, breaks, formatters, minor ticks
+and result units do not apply.
+
+```python
+from datetime import date
+from lichtung_plot import Canvas
+from lichtung_plot.coordinates import Axis, TimeTicks
+from lichtung_plot.formatting import TimeFormat
+
+days = (date(2024, 2, 28), date(2024, 3, 2))
+daily = TimeTicks.calendar("day", format=TimeFormat.concise())
+ruler = Axis.top(window=days, major=daily, title="Sampling dates")
+out = Canvas.grid(1, 1).panel(0, 0, ruler).render()
+```
+
+`options.generation` returns the declared `TimeTicks` or `TickGeneration`
+(automatic by default). A `TimeTicks.function` locator receives the exact
+domain and the placement's `canvas_cell` and `span_pixels`. Instants use
+the common endpoint zone or UTC unless you override it with `zone=`.
 
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets

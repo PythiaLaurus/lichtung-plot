@@ -1,20 +1,21 @@
-//! Independent numeric axes use the same native policies as Plot.axis_in.
+//! Independent axes use the same native policies as Plot.axis_in.
 
-use lichtung_plot::coordinates::{Axis, AxisOptions, AxisValue, MajorTicks};
+use lichtung_plot::coordinates::{Axis, AxisOptions, MajorTicks};
 use lichtung_plot::layout::PanelContent;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::scale::PyAxisScale;
 use super::{
-    is_omitted, omitted, PyAxisInterval, PyMinorTicks, PyNumericFormat, PyText, PyTickGeneration,
+    is_omitted, omitted, tick_policy_object, PyAxisInterval, PyMinorTicks, PyNumericFormat, PyText,
+    PyTickGeneration, PyTimeTicks,
 };
 use crate::callbacks::{self, CallbackRoots};
 use crate::native_error;
 use crate::values::{
-    data::{axis_value_object, capture_axis_value},
+    data::{axis_value_object, capture_axis_window},
     object_model::extract_axis_options,
 };
 
@@ -45,39 +46,7 @@ fn policy_roots(py: Python<'_>, roots: &CallbackRoots) -> PyResult<CallbackRoots
     callbacks::clone_roots(py, roots)
 }
 
-fn numeric(value: &AxisValue) -> PyResult<f64> {
-    value
-        .as_numeric()
-        .ok_or_else(|| PyTypeError::new_err("Axis requires numeric coordinates"))
-}
-
-fn window_pair(window: &Bound<'_, PyTuple>) -> PyResult<(f64, f64)> {
-    if window.len() != 2 {
-        return Err(PyValueError::new_err("window must be a (min, max) tuple"));
-    }
-    Ok((
-        numeric(&capture_axis_value(&window.get_item(0)?)?)?,
-        numeric(&capture_axis_value(&window.get_item(1)?)?)?,
-    ))
-}
-
-// The native Axis owns rich exact labels. The shared axis_in decoder
-// handles "auto" and numeric generation policies, but also accepts time
-// policies and literal-only ticks for plots, which must not reach this axis.
-fn exact_major(value: &Bound<'_, PyAny>) -> PyResult<MajorTicks> {
-    if value.is_instance_of::<super::PyTimeTicks>() {
-        return Err(PyTypeError::new_err(
-            "Axis requires numeric ticks, not TimeTicks",
-        ));
-    }
-    let exact = crate::input::display_ticks(value)?
-        .into_iter()
-        .map(|(position, text)| Ok((numeric(&position)?, text)))
-        .collect::<PyResult<Vec<_>>>()?;
-    Ok(MajorTicks::exact(exact))
-}
-
-/// A numeric ruler with its own window, for placement in a Canvas grid.
+/// A numeric or temporal ruler with its own window, for placement in a Canvas grid.
 #[pyclass(name = "Axis", module = "lichtung_plot.coordinates", frozen, weakref)]
 pub(crate) struct PyAxis {
     native: Axis,
@@ -102,7 +71,7 @@ macro_rules! axis_factories {
         #[pymethods]
         impl PyAxis {
             $(
-                /// Capture the numeric window, tick declarations and presentation policies.
+                /// Capture the explicit window, tick declarations and presentation policies.
                 #[staticmethod]
                 #[pyo3(signature = (*, window, scale=None, reversed=None, major=None, ticks=None,
                     minor=None, minor_ticks=None, breaks=None, format=None, minor_format=omitted(),
@@ -123,15 +92,17 @@ macro_rules! axis_factories {
                     visible: Option<bool>,
                     result_unit: Option<String>,
                 ) -> PyResult<Self> {
-                    let mut axis = Axis::$side(window_pair(window)?).map_err(native_error)?;
+                    let mut axis = Axis::$side(capture_axis_window(window)?).map_err(native_error)?;
                     if major.is_some() && ticks.is_some() {
                         return Err(PyValueError::new_err("pass at most one of `major` or `ticks`"));
                     }
                     let policy = match major.or(ticks) {
                         Some(value) if value.is_instance_of::<PyString>() => Some(value),
-                        Some(value) if major.is_some() && value.is_instance_of::<PyTickGeneration>() => Some(value),
+                        Some(value) if major.is_some() && (value.is_instance_of::<PyTickGeneration>()
+                            || value.is_instance_of::<PyTimeTicks>()) => Some(value),
                         Some(value) => {
-                            axis = axis.major(exact_major(value)?);
+                            // Unlike axis_in, independent axes retain rich labels.
+                            axis = axis.major(MajorTicks::exact(crate::input::display_ticks(value)?));
                             None
                         }
                         None => None,
@@ -184,8 +155,12 @@ impl PyAxisOptions {
 #[pymethods]
 impl PyAxisOptions {
     #[getter]
-    fn window(&self) -> (f64, f64) {
-        self.native().window.expect("independent numeric window")
+    fn window(&self, py: Python<'_>) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+        let (lo, hi) = self
+            .native()
+            .get_axis_limits()
+            .expect("independent axis window");
+        Ok((axis_value_object(py, &lo)?, axis_value_object(py, &hi)?))
     }
 
     #[getter]
@@ -231,11 +206,12 @@ impl PyAxisOptions {
     }
 
     #[getter]
-    fn generation(&self, py: Python<'_>) -> PyResult<PyTickGeneration> {
-        Ok(PyTickGeneration::from_parts(
-            self.native().generation.clone(),
+    fn generation(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        tick_policy_object(
+            py,
+            self.native().get_tick_generation(),
             policy_roots(py, &self.axis.get().roots.generation)?,
-        ))
+        )
     }
 
     #[getter]

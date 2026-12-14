@@ -2557,10 +2557,15 @@ context note is measured and frozen outside the title, including on top and righ
 
 Python exposes `Axis` and the read-only `AxisOptions` view in
 `lichtung_plot.coordinates`. Use `Axis.bottom(window=(0, 10), major=...)`
-or `top`, `left`, `right` with numeric `axis_in` keywords. Exact major
-inputs are lists or tuples of `(number, str | Text)` pairs. Read them
-as `axis.get_options().exact_ticks` with native Text labels, independently
-of `generation`. A returned policy retains its own Python callbacks.
+or `top`, `left`, `right`. Window endpoints and exact positions use the
+same coordinate inputs as Plot: numbers, `datetime.date`, aware `datetime`
+or `Timestamp`, and `timedelta` or `Duration`. Exact major inputs are lists
+or tuples of `(position, str | Text)` pairs. `axis.get_options().window`
+and `.exact_ticks` return coordinates as `float`, `date`, `Timestamp`
+or `Duration`, with native `Text` labels for ticks. `major=TimeTicks(...)`
+sets time generation and formatting. As on Plot, `.generation` reads the
+declared `TimeTicks` or otherwise `TickGeneration` (automatic by default).
+A returned policy retains its own Python callbacks.
 `Canvas.panel` captures the declaration and roots at the actual anchor;
 an adjacent placement cannot retire them. The Python layout roles are
 `LayoutRole.AXIS_PANEL` and `LayoutRole.AXIS_SPINE`.

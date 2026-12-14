@@ -3854,7 +3854,7 @@ class Canvas:
         """Place native content, a local image or a frozen output at an anchor.
 
         Pass Text for a body alone, or TextPanel or both title= and body=
-        for two roles. Use coordinates.Axis for an independent numeric axis
+        for two roles. Use coordinates.Axis for an independent numeric or time axis
         or guides.LegendGroup for a legend.
         A bare string names a local image.
         """
