@@ -144,6 +144,42 @@ fn natural_axis_only_locates_on_assigned_spans_and_freezes_the_selection() -> Re
 }
 
 #[test]
+fn data_axis_shares_automatic_raw_and_scaled_limits_with_minor_labels() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisScale, MinorTicks},
+        formatting::{NumericDomain, NumericRangeOrigin},
+        NumericFormat, NumericValues,
+    };
+
+    let check = |domain: NumericDomain<'_>| {
+        assert_eq!(domain.origin(), NumericRangeOrigin::Automatic);
+        let (lo, hi) = domain.data_limits().unwrap();
+        assert!(lo < 1. && hi > 10000.);
+        let (a, b) = domain.scale_limits();
+        assert!((a + 0.2).abs() < 1e-12 && (b - 4.2).abs() < 1e-12);
+    };
+    let values = NumericValues::nullable("pressure", [Some(10000.), None, Some(1.)]);
+    let axis = Axis::bottom(values.clone())?.options(
+        AxisOptions::new()
+            .scale(AxisScale::Log10)
+            .generation(TickGeneration::function(move |view| {
+                check(view.domain());
+                Ok(vec![1., 100., 10000.].into())
+            }))
+            .minor_ticks(MinorTicks::positions([10., 1000.])?.show_labels(true))
+            .minor_format(Some(NumericFormat::default().set_function(move |set| {
+                check(set.domain().unwrap());
+                set.format_builtin()
+            }))),
+    );
+    assert_eq!(axis.get_values().unwrap().get_numeric(), Some(&values));
+    assert_eq!(axis.get_options().get_axis_limits(), None);
+    let out = Canvas::grid(1, 1)?.panel(0, 0, axis)?.render()?;
+    out.text_metrics_in(&(0, 0).into(), TextTarget::minor_tick_label(AxisRef::X, 1))?;
+    Ok(())
+}
+
+#[test]
 fn independent_time_axis_keeps_nanoseconds_and_places_context_above_the_title() -> Result<()> {
     use lichtung_plot::coordinates::{AxisWindow, TimeFormat, TimeTickPositions, TimeTicks};
     use lichtung_plot::data::Timestamp;

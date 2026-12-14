@@ -636,6 +636,13 @@ allocation and no lossy float conversion of a lattice index.
 Additive first tries requested step, then step times1,2,3,5 by decades, omitting
 exact duplicates. Stop after first finite decade base beyond max absolute domain
 or before next nonfinite base; original midpoint last. No interval subsequences.
+
+An independent numeric axis trains on the original present values. Its
+locator and both major and minor formatters share the resolved raw and scaled
+limits. Report `Automatic` for a trained range, `Explicit` for supplied
+limits, including an override on a retained vector. Only the assigned
+spine span can reach a position function.
+
 Ordinary unanchored automatic linear display windows extend the actual finite
 geometry extent by 5% of its span at each end, before independent tick
 generation. They do not round the data extent to a nice lattice first.

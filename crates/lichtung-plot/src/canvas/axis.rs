@@ -16,6 +16,7 @@ use crate::{Error, Result};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AxisIntrinsics {
+    range: (f64, f64),
     hard: f64,
     preferred_span: f64,
     pub(super) preferred_width: f64,
@@ -106,6 +107,7 @@ impl AxisSource {
     ) -> Result<AxisIntrinsics> {
         let mut hard = MINIMUM_PANEL_SPAN;
         let mut intrinsic = AxisIntrinsics {
+            range: self.range()?,
             hard,
             preferred_span: hard,
             preferred_width: hard,
@@ -140,6 +142,7 @@ impl AxisSource {
         let owner = Self::owner(cell);
         let probe = self.probe(
             theme,
+            intrinsic.range,
             NumericBinding {
                 operation,
                 owner: &owner,
@@ -186,6 +189,7 @@ impl AxisSource {
     fn probe(
         &self,
         theme: &TextRequestContext<'_, '_>,
+        raw: (f64, f64),
         binding: NumericBinding<'_>,
     ) -> Result<AxisProbe> {
         if self.spec.has_exact() || theme.tick_text_appearance(self.orientation()).hidden() {
@@ -225,13 +229,12 @@ impl AxisSource {
                 explanation: None,
             });
         }
-        let raw = self.spec.window.expect("numeric window").pair();
         let limits = if self.spec.scale.is_log10() || self.spec.format.is_some() {
             self.spec.scale.validate_range(raw, self.side.as_str())?
         } else {
             raw
         };
-        let request = self.numeric_request(binding, limits, AxisNumericPhase::Base);
+        let request = self.numeric_request(binding, raw, limits, AxisNumericPhase::Base);
         let Some((labels, explanation)) = request.preference_labels(theme)? else {
             return Ok(AxisProbe::default());
         };
@@ -364,6 +367,7 @@ impl AxisSource {
         root: &Root<'_>,
         cell: (usize, usize),
         panel: PixelRect,
+        range: (f64, f64),
         scope: &FitScope,
     ) -> Result<FitOutcome<Option<AxisPanelPlan>>> {
         let owner = Self::owner(cell);
@@ -372,7 +376,7 @@ impl AxisSource {
             owner: &owner,
             plot_id: None,
         };
-        fit::outcome(self.measure(panel, &root.request(), binding, scope)).map_err(|error| {
+        fit::outcome(self.measure(panel, range, &root.request(), binding, scope)).map_err(|error| {
             error.with_prefix(&format!("Canvas {cell:?} {} axis", self.side.as_str()))
         })
     }
@@ -448,10 +452,14 @@ impl Canvas {
                     scope.failure(FitKind::Tick, "axis decorations leave no spine"),
                 ));
             }
+            let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] else {
+                unreachable!("independent axis prepared before allocation")
+            };
             let plan = match source.plan(
                 root,
                 (index / self.columns, index % self.columns),
                 inset,
+                intrinsic.range,
                 &scope,
             )? {
                 FitOutcome::Measured(plan) => plan,

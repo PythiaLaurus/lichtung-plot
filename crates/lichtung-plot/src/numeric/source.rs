@@ -346,7 +346,7 @@ impl<'v> AxisRequest<'v> {
     }
 
     fn probe_values(&self) -> [f64; 3] {
-        let (lo, hi) = crate::numeric::context::NumericDomain(&self.domain).scale_limits();
+        let (lo, hi) = self.domain.locator_limits();
         [lo, f64::midpoint(lo, hi), hi]
     }
 
@@ -456,6 +456,19 @@ impl DomainInfo {
         Ok(Self::axis(limits, scale, axis.provenance(), raw))
     }
 
+    // Match the locator's operand space: Log10 uses exponents, other
+    // projections (e.g. logit) still locate and label physical values.
+    fn locator_limits(&self) -> (f64, f64) {
+        let domain = crate::numeric::context::NumericDomain(self);
+        if self.scale.is_log10() {
+            domain.scale_limits()
+        } else {
+            domain
+                .data_limits()
+                .unwrap_or_else(|| domain.scale_limits())
+        }
+    }
+
     pub(crate) fn empty_fixed_source(
         &self,
         generation: &crate::coordinates::TickGeneration,
@@ -466,7 +479,7 @@ impl DomainInfo {
         {
             return Ok(true);
         }
-        let range = crate::numeric::context::NumericDomain(self).scale_limits();
+        let range = self.locator_limits();
         let log = self.scale.is_log10();
         let maximum = generation.get_maximum_count().unwrap_or(usize::MAX);
         if let Some((anchor, ratio, requirement)) = generation.multiplicative_parameters() {
