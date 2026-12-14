@@ -995,10 +995,44 @@ pub(super) fn try_pandas_temporal_series(
     Ok(None)
 }
 
+/// Keep an owned key vector intact: a Plot's string projection is not
+/// needed for an independent axis. Other columns use the normal axis binder.
+pub(crate) fn direct_axis(value: &Bound<'_, PyAny>) -> PyResult<AxisValues> {
+    use crate::values::data::{access::PyAxisValues, PyRawKeyValues};
+    if let Ok(keys) = value.cast::<PyRawKeyValues>() {
+        return Ok(AxisValues::Keys(keys.get().native.clone()));
+    }
+    if let Ok(axis) = value.cast::<PyAxisValues>() {
+        return Ok(axis.get().native.clone());
+    }
+    super::channels::reject_dataframe(value, "values")?;
+    // Untyped empty vectors historically go through numeric admission.
+    // Let AxisInput report a missing domain even with an explicit window.
+    bind_axis(
+        None,
+        value,
+        "values",
+        Some(Role::Numeric),
+        &mut InputRoots::default(),
+        &mut Vec::new(),
+    )
+}
+
 pub(super) fn axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<AxisValues> {
+    bind_axis(source, value, role, None, roots, aliases)
+}
+
+fn bind_axis(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    untyped: Option<Role>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
@@ -1047,31 +1081,34 @@ pub(super) fn axis(
         }
         return axis_values(&values, object);
     } else if super::native_sequence(value) {
-        let entries = super::entries(value, "x")?;
-        let Some(first) = entries.iter().find(|entry| !entry.is_none()) else {
-            return Err(PyTypeError::new_err(
-                "empty or all-missing x is ambiguous; provide a typed variable",
-            ));
-        };
-        let role = if first.is_instance_of::<PyString>() {
-            Role::Category
-        } else {
-            Role::Numeric
+        let entries = super::entries(value, role)?;
+        let kind = match entries.iter().find(|entry| !entry.is_none()) {
+            Some(first) if first.is_instance_of::<PyString>() => Role::Category,
+            Some(_) => Role::Numeric,
+            None => untyped.ok_or_else(|| {
+                PyTypeError::new_err(format!(
+                    "empty or all-missing {role} is ambiguous; provide a typed variable"
+                ))
+            })?,
         };
         return axis_values(
-            &Scalar::prepare(None, value, role, "x", roots, aliases)?,
+            &Scalar::prepare(None, value, kind, role, roots, aliases)?,
             false,
         );
     } else if super::instance(value, "polars", "Series")? {
-        let column = super::polars::import_series(value, "x")?;
-        if column.dtype() == &DataType::Null {
-            return Err(PyTypeError::new_err(
-                "untyped Null x is ambiguous; provide a typed variable",
-            ));
-        }
+        let column = super::polars::import_series(value, role)?;
+        let kind = if column.dtype() == &DataType::Null {
+            untyped.ok_or_else(|| {
+                PyTypeError::new_err(format!(
+                    "untyped Null {role} is ambiguous; provide a typed variable"
+                ))
+            })?
+        } else {
+            Role::Category
+        };
         let values = Scalar {
             name: column.name().to_string(),
-            values: ScalarValues::Imported(array::from_polars(&column, Role::Category)?),
+            values: ScalarValues::Imported(array::from_polars(&column, kind)?),
             named: true,
             field: Some(Arc::new((
                 RawKey::from(column.name().as_str()),
@@ -1086,7 +1123,7 @@ pub(super) fn axis(
     }
     // Category permits admitted pandas object-string carriers without coercing
     // numeric dtypes. The native ArraySource axis method distinguishes both.
-    let values = Scalar::prepare(None, value, Role::Category, "x", roots, aliases)?;
+    let values = Scalar::prepare(None, value, Role::Category, role, roots, aliases)?;
     if object != pandas_object_axis(None, None, value, roots)? {
         return Err(crate::data_error(
             "pandas x dtype changed during axis admission",

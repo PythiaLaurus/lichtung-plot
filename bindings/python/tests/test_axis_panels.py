@@ -6,10 +6,11 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import numpy as np
+import pytest
 
-from lichtung_plot import Canvas, NumericFormat, Text
+from lichtung_plot import Canvas, DataError, NumericFormat, Text
 from lichtung_plot.coordinates import Axis, AxisRef, TickGeneration, TimeTicks
-from lichtung_plot.data import Duration, DurationUnit, DurationValues
+from lichtung_plot.data import Duration, DurationUnit, DurationValues, RawKeyValues
 from lichtung_plot.layout import LayoutRole, PanelPath
 from lichtung_plot.text import TextTarget
 
@@ -43,6 +44,25 @@ def test_axis_values_keep_exact_masked_durations_across_window_override():
     detail = Axis.top(values=values, window=window)
     assert detail.get_options().window == window
     assert tuple(detail.get_values()) == (window[0], None, window[1], None, Duration(start + 11))
+
+
+def test_category_pairs_distinguish_keys_that_python_mappings_merge():
+    values = RawKeyValues("group", [1, None, True, "1", 1])
+    formula = Text.math("x^2", alt="square")
+    axis = Axis.left(
+        values=values, category_order=("1", True, 1),
+        category_label=[(True, "flag"), (1, formula)],
+    )
+    assert tuple(map(type, axis.get_category_keys())) == (str, bool, int)
+    assert axis.get_category_label(True) == Text("flag")
+    assert axis.get_category_label(1) == formula
+    assert axis.get_category_label("1") is None
+
+
+def test_numpy_duration_cannot_override_an_integer_category():
+    codes = RawKeyValues("code", [1])
+    with pytest.raises(DataError):
+        Axis.top(values=codes, category_label=[(np.timedelta64(1, "ns"), "elapsed")])
 
 
 def test_axis_locator_survives_neighbor_and_reentrant_span_replacement():

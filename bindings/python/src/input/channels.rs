@@ -704,7 +704,7 @@ pub(crate) fn estimate_status_categorical<K: kind::EstimateStatus>(
     )
 }
 
-fn reject_dataframe(value: &Bound<'_, PyAny>, name: &str) -> PyResult<()> {
+pub(super) fn reject_dataframe(value: &Bound<'_, PyAny>, name: &str) -> PyResult<()> {
     if super::instance(value, "pandas", "DataFrame")?
         || super::instance(value, "polars", "DataFrame")?
     {

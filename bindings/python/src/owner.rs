@@ -49,6 +49,7 @@ pub(crate) mod publication;
 
 pub(crate) use canvas::PyCanvasOwner;
 pub(crate) use plot::PyPlotOwner;
+pub(crate) use policy::category_labels;
 
 impl NativePlot {
     fn numeric_format(

@@ -105,6 +105,14 @@ pub(crate) struct PyCategoryValues {
 
 #[pymethods]
 impl PyCategoryValues {
+    /// Capture a nullable column of literal strings, without display aliases.
+    #[new]
+    fn new(name: &str, values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: crate::input::category(values, name)?,
+        })
+    }
+
     #[getter]
     fn name(&self) -> &str {
         self.native.original_name()
@@ -150,16 +158,18 @@ column_value!(
     RawKeyValues,
     Option<Py<PyAny>>,
     |py, value: Option<&RawKey>| value.map(|value| key_object(py, value)).transpose(),
+    /// Capture typed category identities, even when the values are all numbers.
+    #[new]
+    fn new(name: &str, values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let values = super::ordered_sequence(values)?;
+        let keys = nullable_values(values.as_any(), capture_key)?;
+        Ok(Self {
+            native: RawKeyValues::nullable(name, keys).map_err(crate::native_error)?,
+        })
+    },
     #[getter]
     fn levels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(
-            py,
-            self.native
-                .levels()
-                .iter()
-                .map(|key| key_object(py, key))
-                .collect::<PyResult<Vec<_>>>()?,
-        )
+        key_tuple(py, self.native.levels())
     }
 );
 
@@ -588,21 +598,22 @@ pub(crate) fn date_object(py: Python<'_>, date: Date) -> PyResult<Py<PyAny>> {
         .unbind())
 }
 
+pub(crate) fn key_tuple<'py>(py: Python<'py>, keys: &[RawKey]) -> PyResult<Bound<'py, PyTuple>> {
+    PyTuple::new(
+        py,
+        keys.iter()
+            .map(|key| key_object(py, key))
+            .collect::<PyResult<Vec<_>>>()?,
+    )
+}
+
 pub(crate) fn key_object(py: Python<'_>, key: &RawKey) -> PyResult<Py<PyAny>> {
     Ok(match key {
         RawKey::String(value) => PyString::new(py, value).into_any().unbind(),
         RawKey::Integer(value) => return integer_object(py, value),
         RawKey::Boolean(value) => PyBool::new(py, *value).to_owned().into_any().unbind(),
         RawKey::Float(value) => PyFloat::new(py, *value).into_any().unbind(),
-        RawKey::Tuple(values) => PyTuple::new(
-            py,
-            values
-                .iter()
-                .map(|key| key_object(py, key))
-                .collect::<PyResult<Vec<_>>>()?,
-        )?
-        .into_any()
-        .unbind(),
+        RawKey::Tuple(values) => key_tuple(py, values)?.into_any().unbind(),
         RawKey::Date(value) => return date_object(py, *value),
         RawKey::Instant(value) => Py::new(
             py,
@@ -876,6 +887,13 @@ pub(crate) fn capture_key(value: &Bound<'_, PyAny>) -> PyResult<RawKey> {
         return Ok(RawKey::Boolean(value.call_method0("item")?.extract()?));
     }
     if value.is_instance_of::<PyInt>() || crate::input::instance(value, "numpy", "integer")? {
+        // timedelta64 is an integer subclass. A bare count would lose its unit
+        // and could alias an unrelated integer key, including inside tuples.
+        if !value.is_instance_of::<PyInt>()
+            && crate::input::instance(value, "numpy", "timedelta64")?
+        {
+            return unavailable("use timedelta or Duration for an elapsed key");
+        }
         return Ok(RawKey::Integer(exact_integer(value)?));
     }
     let numpy_float = crate::input::instance(value, "numpy", "floating")?;

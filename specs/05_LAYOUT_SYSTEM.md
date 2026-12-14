@@ -2618,9 +2618,19 @@ context note is measured and frozen outside the title, including on top and righ
 Python exposes `Axis` and the read-only `AxisOptions` view in
 `lichtung_plot.coordinates`. Use `Axis.bottom(window=(0, 10), major=...)`
 or `top`, `left`, `right`. Each factory requires `values=`, `window=`
-or both. `values` takes one direct quantitative column as on Plot;
-`window` overrides its automatic limits. `get_values()` returns the
-captured `NumericValues`, `DateValues`, `TimeValues` or `DurationValues`,
+or both. `values` takes one direct coordinate column as on Plot. For
+category bands, pass a nullable string column, `CategoryValues` or
+`RawKeyValues` (including `RawKeyValues(name, values)` to explicitly
+request bands for numeric keys). A captured `AxisValues` keeps its
+native kind. Read original observations from `get_values()` and the
+ordered tick identities from `get_category_keys()` (`None` on continuous
+axes). `category_order` takes keys, `category_label` takes ordered
+`(key, str | Text)` pairs, and `get_category_label(key)` reads the
+override. Use `category_labels=CategoryLabelSelection(every=..., offset=...,
+endpoints=...)` for sparse labels and `labels=Labels(...)` for display policy.
+
+For quantitative columns, `window` overrides the automatic limits.
+`get_values()` returns the captured `NumericValues`, `DateValues`, `TimeValues` or `DurationValues`,
 or `None` for a window alone. `get_options().window` is `None` for
 automatic limits. Window endpoints and exact positions use the same
 coordinate inputs as Plot: numbers, `datetime.date`, aware `datetime`
