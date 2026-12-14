@@ -3,12 +3,13 @@
 from typing_extensions import assert_type
 from io import BytesIO
 
-from lichtung_plot import Canvas, Element, Output, Text, Theme, compose, scatter
+from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.coordinates import AxisRef
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
+from lichtung_plot.guides import LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import ScaleChannel, ScaleRef
@@ -169,7 +170,10 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(NumericExplanation.text(text).get_text(), Text | None)
     panel = TextPanel("heading", text)
     assert_type(panel.get_body(), Text)
-    canvas = Canvas.grid(1, 1).panel(0, 0, panel)
+    canvas = Canvas.grid(2, 2).panel(0, 0, panel)
+    assert_type(canvas.panel(0, 1, text, row_span=2), Canvas)
+    assert_type(canvas.name_panel(0, 1, "note").panel("note", text, overwrite=True), Canvas)
+    canvas.panel(0, 1, text, fit="cover")  # type: ignore[call-overload]
     assert_type(canvas.get_column_header(0), Text | None)
     note = PlotTextAnnotation(TextPosition.corner("top_left"), text)
     assert_type(sc.text_annotation(note), Scatter)
@@ -177,6 +181,21 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
     sc.get_line_width_label()  # type: ignore[attr-defined]
     line.get_color_label()  # type: ignore[attr-defined]
+
+
+def guide_panel_contract() -> None:
+    symbol = LegendSymbol.fill(Color.hex("#3B6FB6"))
+    entry = LegendEntry(Text("Control"), symbol)
+    keys = LegendGroup.entries([entry, LegendEntry("Other", symbol)], title="Sample")
+    assert_type(keys, LegendGroup)
+    page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2)
+    assert_type(page.name_panel(0, 0, "key").panel("key", keys, overwrite=True), Canvas)
+    assert_type(LegendGroup.entries((entry,), title=Text("Sample")), LegendGroup)
+    LegendSymbol.fill("blue")  # type: ignore[arg-type]
+    LegendGroup.entries([symbol])  # type: ignore[list-item]
+    page.panel(0, 0, entry)  # type: ignore[call-overload]
+    page.panel("key", symbol)  # type: ignore[call-overload]
+    page.panel("key", plot=keys, fit="contain")  # type: ignore[call-overload]
 
 
 def owner_contract(destination: str) -> None:

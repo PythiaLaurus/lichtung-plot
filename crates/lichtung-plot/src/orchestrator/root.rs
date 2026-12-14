@@ -253,6 +253,7 @@ pub(crate) enum CanvasAnchor {
     Axis,
     Plot(crate::orchestrator::registration::PlotOccurrenceId),
     Text,
+    Guide(Box<crate::canvas::guide_panel::GuidePanel>),
     Fixed,
 }
 

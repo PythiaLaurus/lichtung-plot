@@ -1,10 +1,16 @@
 """Real selector descriptions and public data bindings."""
 
+from xml.etree import ElementTree
+
 import pytest
 
 from lichtung_plot import DataError, col, cols, heatmap, scatter
 from lichtung_plot.data import DataRole
-from lichtung_plot.plots import Scatter
+
+
+def _label_texts(chart):
+    root = ElementTree.fromstring(chart.encode("svg", preserve_text=True))
+    return {"".join(node.itertext()) for node in root.findall(".//{*}text")}
 
 
 def test_partial_date_interval_and_multiindex_queries_fail_even_if_unique():
@@ -15,11 +21,10 @@ def test_partial_date_interval_and_multiindex_queries_fail_even_if_unique():
     multi = pd.DataFrame([[0], [1]], columns=pd.MultiIndex.from_tuples([("a", "b")]))
     for frame, query in ((date, "2024"), (date, "2024-04-03"),
                          (intervals, 1), (multi, "a"), (multi, ("a",))):
-        with pytest.raises((KeyError, DataError)):
+        with pytest.raises(KeyError):
             scatter(frame, x=col[query], y=[2, 3])
-    assert isinstance(scatter(date, x=col[pd.Timestamp("2024-04-03")], y=[2, 3]), Scatter)
-    assert isinstance(scatter(intervals, x=col[interval], y=[2, 3]), Scatter)
-    assert isinstance(scatter(multi, x=col[("a", "b")], y=[2, 3]), Scatter)
+    for frame in (date, intervals, multi):
+        scatter(frame, x=col[frame.columns[0]], y=[2, 3])
 
 
 def test_heatmap_cell_highlights_and_row_metadata_use_one_binding():
@@ -29,22 +34,17 @@ def test_heatmap_cell_highlights_and_row_metadata_use_one_binding():
         "display": ["Top", "Bottom"],
     })
     chart = heatmap(source, grid=cols["a", "b", "c"]).size(800, 600)
-    assert chart.y_labels(col["display"]) is chart
-    assert chart.highlight_cells([[True, False, False], [False, True, False]]) is chart
-
-    original = chart.data(DataRole.HIGHLIGHT_CELLS)
-    assert list(original.boolean()) == [True, False, False, False, True, False]
-    replayed = chart.copy().highlight_cells(original.boolean())
-    assert replayed.data(DataRole.HIGHLIGHT_CELLS).info.source == original.info.source
-    assert list(replayed.data(DataRole.HIGHLIGHT_CELLS).boolean()) == list(original.boolean())
-    with pytest.raises(DataError):
+    chart.y_labels(col["display"])
+    marked = chart.copy().highlight_cells([[True, False, False], [False, True, False]])
+    original = marked.data(DataRole.HIGHLIGHT_CELLS)
+    chart.highlight_cells(original.boolean())
+    replayed = chart.data(DataRole.HIGHLIGHT_CELLS)
+    assert replayed.info.source == original.info.source
+    assert list(replayed.boolean()) == [True, False, False, False, True, False]
+    with pytest.raises(DataError, match="cell shape"):
         chart.highlight_cells([[True, False], [False, True], [True, False]])
-    assert chart.data(DataRole.HIGHLIGHT_CELLS).info.reference == original.info.reference
-
-    selected = chart.encode("svg", preserve_text=True).decode()
-    assert ">Top</text>" in selected and ">Bottom</text>" in selected
-    chart.y_labels(["Top", "Bottom"]).highlight_cells([True, False, False, False, True, False])
-    assert chart.encode("svg", preserve_text=True).decode() == selected
+    assert chart.data(DataRole.HIGHLIGHT_CELLS).info.reference == replayed.info.reference
+    assert {"Top", "Bottom"} <= _label_texts(chart)
 
 
 def test_heatmap_raw_row_labels_retain_captured_display_only():
@@ -61,9 +61,7 @@ def test_heatmap_raw_row_labels_retain_captured_display_only():
     chart = heatmap(grid=[[1., 2.], [3., 4.]]).size(900, 600)
     original = chart.data(DataRole.Y)
     chart.y_labels(keys)
-    assert list(chart.data(DataRole.Y)) == list(original) == [0, 0, 1, 1]
     assert chart.data(DataRole.Y).info.reference == original.info.reference
-    svg = chart.encode("svg", preserve_text=True).decode()
-    assert f">{first}</text>" in svg
-    assert ">Foreign field</text>" in svg
-    assert "__lichtung_python_key_" not in svg
+    labels = _label_texts(chart)
+    assert {str(first), "Foreign field"} <= labels
+    assert not any("__lichtung_python_key_" in label for label in labels)

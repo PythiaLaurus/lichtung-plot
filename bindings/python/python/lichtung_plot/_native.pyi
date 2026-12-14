@@ -11,6 +11,7 @@ from ._owners import (
     _DataSource,
     _DirectNumericColumn,
     _NativeNumericRectangle,
+    _NativePanelInput,
     _NumericColumnInput,
     _Tick,
     Canvas as _Canvas,
@@ -333,6 +334,9 @@ __all__: list[str] = [
     "PathTextMetrics",
     "PathTextUnit",
     "TextPanel",
+    "LegendSymbol",
+    "LegendEntry",
+    "LegendGroup",
     "PlotTextAnnotation",
     "PointLabels",
     "HeatmapNullRowAnnotation",
@@ -4564,6 +4568,22 @@ class TextLineMetrics:
     def page_baseline(self) -> tuple[tuple[float, float], tuple[float, float]] | None: ...
 
 @final
+class LegendSymbol:
+    def __new__(cls, _unavailable: NoReturn, /) -> LegendSymbol: ...
+    @staticmethod
+    def fill(color: Color) -> LegendSymbol: ...
+
+@final
+class LegendEntry:
+    def __new__(cls, label: _Text, symbol: LegendSymbol) -> LegendEntry: ...
+
+@final
+class LegendGroup:
+    def __new__(cls, _unavailable: NoReturn, /) -> LegendGroup: ...
+    @staticmethod
+    def entries(entries: Sequence[LegendEntry], *, title: _Text | None = None) -> LegendGroup: ...
+
+@final
 class TextPanel:
     def __new__(cls, title: _Text, body: _Text) -> TextPanel: ...
     def get_title(self) -> Text: ...
@@ -7607,7 +7627,7 @@ class _CanvasOwner:
     def panel_native_content(
         self,
         target: tuple[int, int] | str,
-        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | TextPanel,
+        content: _NativePanelInput,
         *,
         row_span: int = 1,
         column_span: int = 1,

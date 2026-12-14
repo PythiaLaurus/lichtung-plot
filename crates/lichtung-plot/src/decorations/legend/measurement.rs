@@ -97,14 +97,16 @@ fn guide_intrinsics(
         "guide section intrinsics",
     )?;
     for section in descriptor.sections.iter() {
-        let (minimum, natural) = fit::authored_widths(
-            theme,
-            &section.display_title,
-            section
-                .display_title
-                .appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Title)),
-            "legend title intrinsic",
-        )?;
+        let (minimum, natural) = if let Some(title) = &section.display_title {
+            fit::authored_widths(
+                theme,
+                title,
+                title.appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Title)),
+                "legend title intrinsic",
+            )?
+        } else {
+            (0.0, 0.0)
+        };
         let mut entries = Vec::new();
         fit::reserve(
             &mut entries,
@@ -208,7 +210,7 @@ impl MeasuredEntry {
 }
 
 struct MeasuredSection {
-    title: TextBlock,
+    title: Option<TextBlock>,
     title_gap: ExactLength,
     title_ascent: i64,
     title_width: ExactLength,
@@ -500,10 +502,22 @@ fn measure_section(
                 .into());
         }
     }
-    let (title, title_gap) = measure_title(&section.display_title, inner_width, theme, scope)?;
-    let (title_ascent, title_descent) = text_extents(&title)?;
-    let title_height = add(title_ascent, title_descent)?;
-    let title_occupancy = length(title_height)?.add_length(&title_gap);
+    let (title, title_gap, title_ascent, title_width, title_occupancy) =
+        if let Some(source) = &section.display_title {
+            let (plan, gap) = measure_title(source, inner_width, theme, scope)?;
+            let (ascent, descent) = text_extents(&plan)?;
+            let width = ExactLength::pixels(plan.occupied_size().0.max(plan.fit_width()))?;
+            let occupancy = length(add(ascent, descent)?)?.add_length(&gap);
+            (
+                Some(TextBlock::from_resolved(plan)),
+                gap,
+                ascent,
+                width,
+                occupancy,
+            )
+        } else {
+            (None, length(0)?, 0, length(0)?, length(0)?)
+        };
     let eligible = crate::data::source::collect_source((0..section.entries().len()).map(Ok))?;
     let mut entries = fit::collect(
         "measured guide entries",
@@ -591,8 +605,8 @@ fn measure_section(
     };
     Ok(MeasuredSection {
         title_gap,
-        title_width: ExactLength::pixels(title.occupied_size().0.max(title.fit_width()))?,
-        title: TextBlock::from_resolved(title),
+        title_width,
+        title,
         title_ascent,
         title_occupancy,
         entries,
@@ -959,6 +973,35 @@ pub(super) fn width_requirements(
         GuidePlacement::Outside { horizontal: false },
     )?;
     let intrinsics = guide_intrinsics(descriptor, theme, &metrics)?;
+    vertical_widths(intrinsics, &metrics, frame_minimum.0)
+}
+
+/// A standalone symbol panel needs at least its tallest key and frame.
+/// The assigned width then determines label wrapping and actual row demand.
+pub(super) fn panel_intrinsics(
+    descriptor: &PreparedGuide,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<((f64, f64), f64), Error> {
+    let (metrics, frame_minimum) = Legend::allocation_metrics(
+        descriptor,
+        theme,
+        GuidePlacement::Outside { horizontal: false },
+    )?;
+    let intrinsics = guide_intrinsics(descriptor, theme, &metrics)?;
+    let mut height = 0;
+    for entry in intrinsics.iter().flat_map(|section| &section.entries) {
+        height = height.max(add(entry.key.ascent, entry.key.descent)?);
+    }
+    let minimum_height = metrics.outer_height(&length(height)?)?.max(frame_minimum.1);
+    let widths = vertical_widths(intrinsics, &metrics, frame_minimum.0)?;
+    Ok(((widths.minimum, minimum_height), widths.preferred))
+}
+
+fn vertical_widths(
+    intrinsics: Vec<SectionIntrinsics>,
+    metrics: &LegendMetrics,
+    frame_minimum: f64,
+) -> Result<super::GuideWidths, Error> {
     let mut title = 0;
     let mut minimum = length(0)?;
     let preferred = preferred_content_width(&intrinsics)?;
@@ -975,13 +1018,13 @@ pub(super) fn width_requirements(
         }
     }
     Ok(super::GuideWidths {
-        title_minimum: metrics.outer_width(&length(title)?)?.max(frame_minimum.0),
+        title_minimum: metrics.outer_width(&length(title)?)?.max(frame_minimum),
         minimum: metrics
             .outer_width(&length(hard(&minimum)?)?)?
-            .max(frame_minimum.0),
+            .max(frame_minimum),
         preferred: metrics
             .outer_width(&length(hard(&preferred)?)?)?
-            .max(frame_minimum.0),
+            .max(frame_minimum),
         outside_gap: metrics.outside_gap,
     })
 }

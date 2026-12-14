@@ -16,6 +16,7 @@ use crate::{guides::LegendComposition, Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GuideSectionIdentity {
+    Authored,
     Combined(PrimaryTitleIdentity),
     GroupStyle(RawField),
     Joint(RawField),
@@ -48,7 +49,7 @@ pub(crate) struct PreparedGuideEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreparedGuideSection {
     pub(crate) identity: GuideSectionIdentity,
-    pub(crate) display_title: Arc<crate::Text>,
+    pub(crate) display_title: Option<Arc<crate::Text>>,
     pub(crate) body: GuideSectionBody,
 }
 
@@ -131,6 +132,42 @@ pub(super) fn shared_slice<T>(values: Vec<T>) -> Result<Arc<[T]>> {
 }
 
 impl PreparedGuide {
+    /// Literal keys have declaration ordinals, never producer occurrences.
+    pub(crate) fn authored(group: &crate::guides::LegendGroup) -> Result<Arc<Self>> {
+        let entries = crate::data::source::collect_source(group.entries.iter().enumerate().map(
+            |(ordinal, entry)| {
+                Ok(PreparedGuideEntry {
+                    identity: GuideEntryIdentity::Authored(count(ordinal)?),
+                    display_label: Arc::clone(&entry.label),
+                    key: ResolvedGuideKey {
+                        fill: Some(super::FillStyle::new(
+                            entry.symbol.fill,
+                            crate::Color::TRANSPARENT,
+                            0.0,
+                        )),
+                        ..ResolvedGuideKey::default()
+                    },
+                    sources: Arc::default(),
+                })
+            },
+        ))?;
+        let len = count(entries.len())?;
+        crate::data::source::source_arc(Self {
+            composition: LegendComposition::Separate,
+            counts: GuideCounts {
+                sections: 1,
+                entries: len,
+                fills: len,
+                ..GuideCounts::default()
+            },
+            sections: Arc::from([PreparedGuideSection {
+                identity: GuideSectionIdentity::Authored,
+                display_title: group.title.clone(),
+                body: GuideSectionBody::Symbols(shared_slice(entries)?),
+            }]),
+        })
+    }
+
     /// A shared alpha guide first merges its complete declarations and
     /// formats the final numeric set once, under the actual shared owner.
     pub(crate) fn finalize_shared_alpha(
@@ -199,7 +236,7 @@ impl PreparedGuide {
                 requirements,
                 section_owner.child(AddressRole::LegendTitle, 0)?,
                 PreparedTextRole::LegendTitle,
-                Some(&section.display_title),
+                section.display_title.as_deref(),
                 theme.guide_text_appearance(crate::guides::GuideTextRole::Title),
                 false,
                 stage.as_deref_mut(),

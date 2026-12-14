@@ -676,7 +676,7 @@ fn alpha_section(
     }
     Ok(PreparedGuideSection {
         identity: GuideSectionIdentity::Alpha(identity),
-        display_title: crate::data::source::source_arc(crate::Text::from(title))?,
+        display_title: Some(crate::data::source::source_arc(crate::Text::from(title))?),
         body: GuideSectionBody::Alpha(source_arc(body)?),
     })
 }

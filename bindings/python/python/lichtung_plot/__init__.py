@@ -7,6 +7,7 @@ from . import data as data
 from . import elements as elements
 from . import errors as errors
 from . import formatting as formatting
+from . import guides as guides
 from . import layout as layout
 from . import operation as operation
 from . import output as output
@@ -90,6 +91,7 @@ __all__ = [
     "errors",
     "forest",
     "formatting",
+    "guides",
     "heatmap",
     "histogram",
     "horizontal_bar",

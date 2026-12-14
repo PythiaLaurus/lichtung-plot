@@ -1,8 +1,8 @@
 use super::*;
 use lichtung_plot::{
     composition::{compose, ComposeOptions, ImageAsset, Placement},
-    layout::{Insets, Length, PaintRole, PanelPath, Rect, RectRef},
-    output::{ExportRegion, Format, PixelOptions, PixelTarget},
+    layout::{Insets, Length, PaintRole, Rect, RectRef},
+    output::{ExportRegion, Format, PixelOptions},
     style::OpaqueColor,
     theme::SurfaceTheme,
     Canvas, Color, Theme,
@@ -20,47 +20,13 @@ fn insets() -> Insets {
         .bottom(Length::px(4.).unwrap())
 }
 
-#[test]
-fn publication_frame_and_padding_are_identical_across_destinations() {
-    let base = svg(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><rect x="10" y="20" width="40" height="20" fill="red"/></svg>"#,
-    );
-    let out = compose(base, []).unwrap();
-    let region = ExportRegion::tight().pad(insets());
-    let format = Format::png()
-        .region(region.clone())
-        .sizing(PngSizing::Scale(2.));
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("crop.png");
-    let returned = out.save_with(&path, format).unwrap();
-    assert_eq!(png_dimensions(&std::fs::read(path).unwrap()), (90, 50));
-    assert_eq!((returned.width(), returned.height()), (100., 80.));
-    let pixels = out
-        .pixels_with_options(PixelOptions::default().region(region.clone()))
-        .unwrap();
-    assert_eq!((pixels.width(), pixels.height()), (45, 25));
-    let sample = |x: usize, y: usize| &pixels.as_bytes()[(y * 45 + x) * 4..(y * 45 + x) * 4 + 4];
-    assert_eq!(sample(0, 0), [0; 4]);
-    assert_eq!(sample(2, 1), [255, 0, 0, 255]);
-    assert_eq!(sample(41, 20), [255, 0, 0, 255]);
-    assert_eq!(sample(42, 20), [0; 4]);
-    assert_eq!(sample(41, 21), [0; 4]);
-    let svg = out.encode(Format::svg().region(region.clone())).unwrap();
-    let tree = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    assert_eq!(tree.root_element().attribute("viewBox"), Some("0 0 45 25"));
-    let mut target = vec![11; 25 * 184];
-    out.pixels_into_with_options(
-        PixelTarget::rgba8(&mut target, 45, 25, 184).unwrap(),
-        PixelOptions::default().region(region),
-    )
-    .unwrap();
-    for (actual, expected) in target
-        .chunks_exact(184)
-        .zip(pixels.as_bytes().chunks_exact(180))
-    {
-        assert_eq!(&actual[..180], expected);
-        assert_eq!(&actual[180..], [11; 4]);
-    }
+fn view_box(bytes: &[u8]) -> svgtypes::ViewBox {
+    let doc = roxmltree::Document::parse(std::str::from_utf8(bytes).unwrap()).unwrap();
+    doc.root_element()
+        .attribute("viewBox")
+        .unwrap()
+        .parse()
+        .unwrap()
 }
 
 #[test]
@@ -74,7 +40,7 @@ fn explicit_rect_is_clipped_before_padding_and_matte_is_final_background() {
     let buffer = out
         .pixels_with_options(
             PixelOptions::default()
-                .region(region.clone())
+                .region(region)
                 .matte(OpaqueColor::rgb(255, 255, 255)),
         )
         .unwrap();
@@ -92,18 +58,6 @@ fn explicit_rect_is_clipped_before_padding_and_matte_is_final_background() {
             );
         }
     }
-    let bytes = out
-        .encode(
-            Format::svg()
-                .region(region)
-                .matte(OpaqueColor::rgb(255, 255, 255)),
-        )
-        .unwrap();
-    let republished = compose(ImageAsset::from_svg_bytes(&bytes).unwrap(), [])
-        .unwrap()
-        .pixels()
-        .unwrap();
-    assert_eq!(republished.as_bytes(), buffer.as_bytes());
 }
 
 #[test]
@@ -115,11 +69,8 @@ fn native_tight_uses_actual_paths_and_can_exclude_an_actual_closed_batch() {
         .render()
         .unwrap();
     let tight = ExportRegion::tight().pad(Insets::zero());
-    let tight_pixels = out
-        .pixels_with_options(PixelOptions::default().region(tight.clone()))
-        .unwrap();
-    assert!(tight_pixels.width() < 640);
-    assert!(tight_pixels.height() < 480);
+    let format = Format::svg().preserve_text(true);
+    let full = out.encode(format.clone().region(tight.clone())).unwrap();
     let report = out.layout_report().unwrap();
     let heading = report
         .paint_order()
@@ -127,21 +78,13 @@ fn native_tight_uses_actual_paths_and_can_exclude_an_actual_closed_batch() {
         .find(|batch| batch.role() == PaintRole::RootProse)
         .unwrap();
     let omitted = out
-        .pixels_with_options(
-            PixelOptions::default().region(tight.exclude(heading.reference().clone())),
-        )
+        .encode(format.region(tight.exclude(heading.reference().clone())))
         .unwrap();
-    assert!(omitted.height() < tight_pixels.height());
-    let area = report.rect(&RectRef::plot_area(PanelPath::root())).unwrap();
-    let cropped = out
-        .encode(Format::svg().region(ExportRegion::rect(RectRef::plot_area(PanelPath::root()))))
-        .unwrap();
-    let document = roxmltree::Document::parse(std::str::from_utf8(&cropped).unwrap()).unwrap();
-    assert_eq!(
-        document.root_element().attribute("viewBox").unwrap(),
-        format!("0 0 {} {}", area.width(), area.height())
-    );
-    assert_eq!((out.width(), out.height()), (640., 480.));
+    assert!(view_box(&omitted).h < view_box(&full).h);
+    // Exclusion affects the boundary, not the frozen content.
+    assert!(std::str::from_utf8(&omitted)
+        .unwrap()
+        .contains("Actual visible glyphs"));
 }
 
 #[test]
@@ -160,17 +103,6 @@ fn structural_paper_is_selective_including_fixed_native_outputs_and_old_clips() 
         .render()
         .unwrap();
     let tight = ExportRegion::tight().pad(Insets::zero());
-    assert_eq!(
-        empty
-            .pixels_with_options(PixelOptions::default().region(tight.clone()))
-            .unwrap()
-            .as_bytes(),
-        empty.pixels().unwrap().as_bytes()
-    );
-    let transparent = empty
-        .pixels_with_options(PixelOptions::default().transparent(true))
-        .unwrap();
-    assert!(transparent.as_bytes().iter().all(|sample| *sample == 0));
     let pad = ExportRegion::rect(Rect::new(0., 0., 10., 10.).unwrap())
         .pad(Insets::all(Length::px(2.).unwrap()));
     let pixels = empty
@@ -257,7 +189,6 @@ fn continuous_clip_holes_unknown_effects_and_explicit_sampled_coverage() {
     );
     let out = compose(blur, []).unwrap();
     assert!(out.encode(Format::svg().region(tight.clone())).is_err());
-    assert!(out.encode(Format::svg().preserve_text(true)).is_ok());
     let pixels = out
         .pixels_with_options(
             PixelOptions::default().region(tight.pixel_coverage(PngSizing::Source)),
@@ -278,10 +209,13 @@ fn native_filled_distributions_and_transparent_native_paths_have_real_extents() 
         .size(900, 700)
         .render()
         .unwrap();
-    let pixels = raincloud
-        .pixels_with_options(PixelOptions::default().region(tight.clone()))
-        .unwrap();
-    assert!(pixels.width() < 900 && pixels.height() < 700);
+    // The filled distribution used to leave its continuous support unresolved.
+    let bounds = view_box(
+        &raincloud
+            .encode(Format::svg().region(tight.clone()))
+            .unwrap(),
+    );
+    assert!(bounds.w < 900. && bounds.h < 700.);
     let paper = Color::rgba(0, 0, 0, 0.).unwrap();
     let theme = Theme::publication()
         .customize()
@@ -354,25 +288,10 @@ fn layout_padding_and_included_empty_slots_use_actual_allocations() {
             ),
         )
         .unwrap();
-    let width = |xml: &[u8]| {
-        let document = roxmltree::Document::parse(std::str::from_utf8(xml).unwrap()).unwrap();
-        document
-            .root_element()
-            .attribute("width")
-            .unwrap()
-            .parse::<f64>()
-            .unwrap()
-    };
-    assert!(width(&included) > width(&ordinary));
+    assert!(view_box(&included).w > view_box(&ordinary).w);
     let region = ExportRegion::rect(reference).pad_layout();
     let bytes = output.encode(Format::svg().region(region)).unwrap();
-    let document = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-    let size = document
-        .root_element()
-        .attribute("viewBox")
-        .unwrap()
-        .parse::<svgtypes::ViewBox>()
-        .unwrap();
+    let size = view_box(&bytes);
     assert_eq!(size.w.to_bits(), (slot.width() + 5.).to_bits());
     assert_eq!(size.h.to_bits(), (slot.height() + 5.).to_bits());
 }

@@ -24,7 +24,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     placement, Arc, AxisRef, Canvas, CanvasCategoryLabels, CanvasHeader, CanvasLegendPolicy,
-    LegendComposition, PanelPath, ReservedSlot, TextPanel, Theme,
+    LegendComposition, PanelPath, PanelProse, ReservedSlot, TextPanel, Theme,
 };
 
 pub(super) fn unsupported_axis(path: &str) -> crate::Error {
@@ -35,28 +35,32 @@ choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
 
 const TEXT_PANEL_FIELDS: &[grammar::Field] = &[
-    grammar::custom("title", true, crate::Text::recipe_content_schema),
+    grammar::custom("title", false, crate::Text::recipe_content_schema),
     grammar::custom("body", true, crate::Text::recipe_content_schema),
 ];
 
-impl Codec for TextPanel {
+impl Codec for PanelProse {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::record(ctx, TEXT_PANEL_FIELDS)
     }
 
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
-        fields.insert("title", self.title.encode());
+        if let Some(title) = &self.title {
+            fields.insert("title", title.encode());
+        }
         fields.insert("body", self.body.encode());
         fields.into()
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, TEXT_PANEL_FIELDS)?;
-        Self::new(
-            field::<crate::Text>(fields, "title", None)?,
-            field::<crate::Text>(fields, "body", None)?,
-        )
+        let body = field::<crate::Text>(fields, "body", None)?;
+        if fields.contains_key("title") {
+            TextPanel::new(field::<crate::Text>(fields, "title", None)?, body).map(Into::into)
+        } else {
+            Self::body_only(body)
+        }
     }
 }
 
@@ -563,6 +567,10 @@ fn read_panel(
     }
 }
 
+pub(super) fn unsupported_group(path: &str) -> crate::Error {
+    invalid(format!("{path}: LegendGroup recipes are unsupported"))
+}
+
 impl Canvas {
     fn validate_recipe_topology(&self) -> Result<()> {
         self.root_size.validate()?;
@@ -602,6 +610,7 @@ impl Canvas {
                 str::to_owned,
             );
             let panel_path = format!("{path}.panels[{}]", panels.len());
+            let payload = self.placements.payload(index).expect("actual panel owner");
             let mut panel = InlineTable::new();
             for (key, value) in [
                 ("row", slot.row()),
@@ -619,10 +628,15 @@ impl Canvas {
                 reserved.insert("min_width", width.encode());
                 reserved.insert("min_height", height.encode());
                 panel.insert("reserve", reserved.into());
-            } else if !layout || self.placements.axis(index).is_some() {
+            } else if !layout
+                || matches!(
+                    payload,
+                    placement::Payload::Axis(_) | placement::Payload::Guide(_)
+                )
+            {
                 context.owner(&prefix, |context| {
                     let origin = self.placements.content_origin(index);
-                    match self.placements.payload(index).expect("actual panel owner") {
+                    match payload {
                         placement::Payload::Axis(_) => return Err(unsupported_axis(&panel_path)),
                         placement::Payload::Vacant => {
                             panel.insert("vacant", true.into());
@@ -651,6 +665,7 @@ impl Canvas {
                                 crate::recipe::boxes::capture(context, |_| Ok(text.encode()))?,
                             );
                         }
+                        placement::Payload::Guide(_) => return Err(unsupported_group(&panel_path)),
                         placement::Payload::Fixed(fixed) => {
                             capture_fixed_panel(fixed, &mut panel, context, origin, &panel_path)?;
                         }

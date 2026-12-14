@@ -235,7 +235,7 @@ pub(crate) fn project_placement(item: &Item) -> Result<Value> {
     } else if let Some(text) = source.get("text") {
         style.insert(
             "text",
-            TextPanelStyle::capture(&crate::layout::TextPanel::decode(text, None)?)?,
+            TextPanelStyle::capture(&crate::canvas::PanelProse::decode(text, None)?)?,
         );
     } else if let Some(kind) = ["asset", "frozen", "drawn"]
         .into_iter()

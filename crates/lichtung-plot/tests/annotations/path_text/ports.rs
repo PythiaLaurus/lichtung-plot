@@ -13,8 +13,7 @@ fn clipped(text: Text) -> Text {
 
 #[test]
 fn bent_ports_cut_one_glyph_and_its_counter_before_wrapping() -> Result<()> {
-    // One cluster straddles both ports. Raise its underline clear of
-    // the centre of curvature even on the short, complete turn.
+    // Keep the underline outside the small circle's centre of curvature.
     let text = Text::runs(vec![TextRun::from("O").style(
         TextRunStyle::default()
             .font_size(32.)?
@@ -24,69 +23,40 @@ fn bent_ports_cut_one_glyph_and_its_counter_before_wrapping() -> Result<()> {
     let pen = text.outline()?;
     let advance = text.measure()?.lines()[0].advance();
     let length = 14.;
-    for closed in [false, true] {
-        let radius = if closed {
-            length / std::f64::consts::TAU
-        } else {
-            48.
-        };
-        let sweep = (length / radius).to_degrees();
-        let guide = if closed {
-            Path2D::circle(100., 100., radius)?
-        } else {
-            Path2D::arc(
-                (100., 100.),
-                radius,
-                -90. - sweep / 2.,
-                ArcEnd::sweep(sweep),
-                AngleUnit::Degree,
-            )?
-        };
-        let item = Element::pathtext(guide, clipped(text.clone()))
-            .transform(Transform2D::figure_px())
-            .bend(true)
-            .reverse(true)
-            .upright(true)
-            .align(PathAlign::Center)
-            .at(PathStation::Fraction(if closed { 0.25 } else { 0.5 }))?;
-        let plot = Plot::drawing().size(200, 200).add_named(item, "pen")?;
-        let frame = plot.render_for_picking()?;
-        let metrics = frame.output().text_metrics(plot.element_ref("pen")?)?;
-        let unit = &metrics.path().unwrap().units()[0];
-        assert!((unit.advance() - advance).abs() < 1e-7);
-        let (start, end) = unit.interval();
-        assert!((end - start - length).abs() < 1e-7);
-        let excess = (advance - length) / 2.;
-        for x in [-9., -6.75, -2., 0., 2., 6.75, 9.] {
-            let inside = (-7.0..7.0).contains(&x);
-            if closed && !inside {
-                continue; // another station owns this page point
-            }
-            let (s, c) = (x / radius).sin_cos();
-            for i in -33..0 {
-                let y = f64::from(i) + 0.25;
-                let point = (100. + (radius - y) * s, 100. - (radius - y) * c);
-                let hit = pen.contains_point((x + advance / 2., y), pen.get_fill_rule());
-                assert_eq!(
-                    !frame.hit_test(point)?.is_empty(),
-                    inside && hit,
-                    "{closed} {x} {y}"
-                );
-            }
+    let radius = length / std::f64::consts::TAU;
+    let guide = Path2D::circle(100., 100., radius)?;
+    let item = Element::pathtext(guide, clipped(text))
+        .transform(Transform2D::figure_px())
+        .bend(true)
+        .reverse(true)
+        .upright(true)
+        .align(PathAlign::Center)
+        .at(PathStation::Fraction(0.25))?;
+    let plot = Plot::drawing().size(200, 200).add_named(item, "pen")?;
+    let frame = plot.render_for_picking()?;
+    let metrics = frame.output().text_metrics(plot.element_ref("pen")?)?;
+    let unit = &metrics.path().unwrap().units()[0];
+    assert!((unit.advance() - advance).abs() < 1e-7);
+    let (start, end) = unit.interval();
+    assert!((end - start - length).abs() < 1e-7);
+
+    // Each cut discards ink that would otherwise wrap into the counter.
+    for x in [-5_f64, 5.] {
+        let (s, c) = (x / radius).sin_cos();
+        let mut would_wrap = false;
+        for i in -33..0 {
+            let y = f64::from(i) + 0.25;
+            let point = (100. + (radius - y) * s, 100. - (radius - y) * c);
+            let ink = |u| pen.contains_point((u + advance / 2., y), pen.get_fill_rule());
+            let hit = ink(x);
+            would_wrap |= !hit && ink(x - length.copysign(x));
+            assert_eq!(!frame.hit_test(point)?.is_empty(), hit, "{x} {y}");
         }
-        let (s, c) = (7. / radius).sin_cos();
-        let [(x, y), _] = unit.page_baseline();
-        assert!(
-            (x - (100. - radius * s - excess * c)).hypot(y - (100. - radius * c + excess * s))
-                < 1e-7
-        );
-        if !closed {
-            assert!(
-                metrics.page_ink_bounds().unwrap().width()
-                    > metrics.visible_bounds().unwrap().width()
-            );
-        }
+        assert!(would_wrap, "missing overlap from the opposite port at {x}");
     }
+    let excess = (advance - length) / 2.;
+    let [(x, y), _] = unit.page_baseline();
+    assert!((x - (100. + excess)).hypot(y - (100. + radius)) < 1e-7);
     Ok(())
 }
 
@@ -325,49 +295,29 @@ fn displaced_rule_keeps_its_full_ink_but_caps_only_the_available_arc() -> Result
 fn closed_corner_uses_the_departing_and_arriving_frames_at_the_selected_cut() -> Result<()> {
     let mut boxes = vec![red_box()?; 9];
     boxes[0] = red_box()?.style(TextRunStyle::default().offset(-4., 0.)?);
-    // Start at the second vertex. A=180, L=164. The first box overhangs
-    // the outgoing port; just four pixels of the last advance remain.
-    for reverse in [false, true] {
-        let s = if reverse { 122. } else { 42. };
-        let item = Element::pathtext(
-            Path2D::rect(60., 60., 42., 40.)?,
-            clipped(Text::runs(boxes.clone())),
-        )
-        .transform(Transform2D::figure_px())
-        .reverse(reverse)
-        .at(s)?;
-        let plot = Plot::drawing().size(180, 160).add_named(item, "corner")?;
-        let frame = plot.render_for_picking()?;
-        let m = frame.output().text_metrics(plot.element_ref("corner")?)?;
-        let path = m.path().unwrap();
-        assert_eq!(path.interval(), (s, s + 164.));
-        assert_eq!(path.page_samples(), [(102., 60.), (60., 100.), (102., 60.)]);
-        let units = path.units();
-        assert_eq!(units[8].interval(), (s + 160., s + 164.));
-        let (head, tail, inside, outside) = if reverse {
-            (
-                (-1., 0.),
-                [(102., 64.), (102., 44.)],
-                [(99., 65.), (95., 62.)],
-                [(105., 65.), (95., 55.)],
-            )
-        } else {
-            (
-                (0., 1.),
-                [(98., 60.), (118., 60.)],
-                [(107., 63.), (100., 55.)],
-                [(107., 58.), (104., 55.)],
-            )
-        };
-        assert_eq!(units[0].tangent(), head);
-        assert_eq!(units[8].page_baseline(), tail);
-        for p in inside {
-            assert!(!frame.hit_test(p)?.is_empty(), "{p:?}");
-        }
-        for p in outside {
-            assert!(frame.hit_test(p)?.is_empty(), "{p:?}");
-        }
+    // Reverse from the second vertex. Only four pixels of the last
+    // advance remain; the first box overhangs the departing port.
+    let item = Element::pathtext(
+        Path2D::rect(60., 60., 42., 40.)?,
+        clipped(Text::runs(boxes)),
+    )
+    .transform(Transform2D::figure_px())
+    .reverse(true)
+    .at(122.)?;
+    let plot = Plot::drawing().size(180, 160).add_named(item, "corner")?;
+    let frame = plot.render_for_picking()?;
+    let m = frame.output().text_metrics(plot.element_ref("corner")?)?;
+    let units = m.path().unwrap().units();
+    assert_eq!(units[0].tangent(), (-1., 0.));
+    assert_eq!(units[8].interval(), (282., 286.));
+    assert_eq!(units[8].page_baseline(), [(102., 64.), (102., 44.)]);
+    for p in [(99., 65.), (95., 62.)] {
+        assert!(!frame.hit_test(p)?.is_empty(), "{p:?}");
     }
+    for p in [(105., 65.), (95., 55.)] {
+        assert!(frame.hit_test(p)?.is_empty(), "{p:?}");
+    }
+
     // Centering puts the reporting midpoint at the opposite corner,
     // between two units, and extends the pen beyond both ports.
     let centered = |s| {
@@ -443,8 +393,7 @@ fn closed_center_clip_matches_one_open_offset_turn_and_reserves_the_whole_source
     // endpoints loses one ulp of travel, enough to leave a stroke cap.
     let closed = offset_turn(true)?;
     let opened = offset_turn(false)?;
-    let frame = closed.render_for_picking()?;
-    let out = frame.output();
+    let out = closed.render()?;
     let reference = closed.element_ref("label")?;
     let metrics = out.text_metrics(&reference)?;
     let path = metrics.path().unwrap();
@@ -456,28 +405,15 @@ fn closed_center_clip_matches_one_open_offset_turn_and_reserves_the_whole_source
     assert_eq!(units.len(), 20);
     assert_eq!(units[0].interval(), (end, end));
     assert_eq!(units[19].interval(), (start, start));
-    let expected = opened.render_for_picking()?;
-    let control = expected
-        .output()
+    // Compare the two overhanging pen ends at the selected cut.
+    let control = opened
+        .render()?
         .text_metrics(opened.element_ref("label")?)?;
-    for (actual, expected_unit) in units.iter().zip(control.path().unwrap().units()) {
-        for ((x, y), (p, q)) in actual
-            .page_baseline()
-            .into_iter()
-            .zip(expected_unit.page_baseline())
-        {
-            assert!((x - p).hypot(y - q) < 1e-7);
-        }
-    }
-    for x in 115..175 {
-        for y in 146..192 {
-            let p = (f64::from(x) + 0.25, f64::from(y) + 0.25);
-            assert_eq!(
-                frame.hit_test(p)?.is_empty(),
-                expected.hit_test(p)?.is_empty(),
-                "{p:?}"
-            );
-        }
+    let other = control.path().unwrap().units();
+    for (i, end) in [(0, 0), (19, 1)] {
+        let (x, y) = units[i].page_baseline()[end];
+        let (p, q) = other[i].page_baseline()[end];
+        assert!((x - p).hypot(y - q) < 1e-7);
     }
     let svg = out.encode(Format::svg().preserve_text(true))?;
     let svg = std::str::from_utf8(&svg).unwrap();

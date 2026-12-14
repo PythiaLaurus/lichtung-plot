@@ -27,8 +27,8 @@ Symbols, ContinuousColor or Alpha. It has one frame/chrome envelope, one font
 census traversal, one placement/collision owner, one measurement/cache path and
 one frozen LegendDrawPlan. Combined/Separate is not a second renderer. Native
 color-plus-alpha is admitted within this envelope; categorical-RGB and continuous-
-color Shared contributors remain incompatible. Manual caller-authored entries or
-graphics are outside this contract.
+color Shared contributors remain incompatible. Independently authored fill
+keys use the same Symbols body and measurement path.
 
 Source owners are `crates/lichtung-plot/src/decorations/legend/discrete.rs`,
 `crates/lichtung-plot/src/decorations/legend/discrete/composition.rs`,
@@ -63,7 +63,8 @@ as fit recovery.
 | Generic facets | Owning Plot selection/Theme, parent-ordered symbol union; no new Theme scope |
 | Canvas PerPlot | Each Plot selection and complete resolved Theme |
 | Canvas Shared | Canvas selection/chrome/text, each source Plot's complete glyphs/neutral RGB |
-| Canvas Hidden / Hidden Plot contribution | No explanatory sections/projections/aliases/font work |
+| Canvas Hidden / Hidden Plot contribution | No scientific explanatory sections/projections/aliases/font work |
+| Independent Canvas legend group | Canvas guide roles and chrome, literal author-supplied keys |
 
 Shared ignores stored child composition without mutation or conflict; switching
 back to PerPlot restores its meaning. Explicit child legend position rejects under
@@ -77,6 +78,34 @@ grid track. Transporting their descriptor for identity, census or Shared union
 must not create another outer panel guide. Hidden suppresses native placement.
 Matrix remains standalone native, Marginal nongeneric-facetable; no parent
 capability is inferred from the common guide representation.
+
+## Independent symbol groups
+
+Rust `guides::LegendGroup::entries` accepts a nonempty ordered sequence of
+`LegendEntry::new(label, LegendSymbol::fill(color))`. Each label and the
+optional `.title(text)` accept `Text`, including rich runs and math. The fill
+retains the supplied RGBA without an outline, palette lookup or alpha mapping.
+In Python, import `LegendGroup`, `LegendEntry` and `LegendSymbol` from
+`lichtung_plot.guides`. Pass an ordered sequence of
+`LegendEntry(label, LegendSymbol.fill(color))` to
+`LegendGroup.entries(entries, *, title=None)`. Labels and titles accept
+`str` or `Text`; `None` omits the title. The color is a `Color`.
+Use the [Canvas grid anchor](05_LAYOUT_SYSTEM.md) as the owner.
+
+The group prepares one authored Symbols section. Each entry's identity is its
+zero-based declaration ordinal within that section, independent of its display
+text and color. Preserve duplicates and original run trees. There are no
+source occurrences, domains, aliases or scientific mappings to merge. The
+group neither contributes to nor consumes a Shared guide. PerPlot, Shared
+and Hidden govern Plot explanations only.
+
+The group uses the Canvas guide typography, text layout defaults and frame.
+An omitted title has no font requirement, row, gap or frozen text slot.
+An explicit title follows ordinary guide-title rules, including visibility.
+Query section zero at the panel path with `TextTarget::guide_title(0)` and
+`TextTarget::guide_entry(0, i)`. A literal key has no observation, category,
+data position or element identity. Its paint participates in occlusion but
+does not produce an element hit.
 
 ## Typed Identities And Provenance
 
@@ -98,7 +127,7 @@ Field, ordered Pair, Series or BarSign. Literal domains remain BarSign,
 DumbbellEndpoints and RegressionReference. Distinct domain types cannot alias
 because their current title happens to be series.
 
-Each nonempty symbol entry retains resolved label, complete key and all actual
+Each scientific symbol entry retains resolved label, complete key and all actual
 source occurrence records: producer, structural contributor address, actual
 layer slot, source ordinal, mapping, projection and selected neutral RGB.
 Scientific observed-pair domains may remain for marks, but no parallel flat semantic guide is retained. Authoritative
@@ -454,9 +483,10 @@ beside authoritative descriptor traversal. Exact source styles serve marks/keys;
 compatibility preparation requires no panel probe or font measurement.
 
 Stable LegendSection ordinals descend from the original local/facet/CanvasShared/
-native Matrix guide slot, with title/entry/key/label descendants. Flow columns,
-section capacities and routed references are inline payload, not new semantic
-owners/calls/addresses. Native facet color census visits actual scoped guides.
+native Matrix guide slot or independent CanvasCell, with title/entry/key/label
+descendants. Flow columns, section capacities and routed references are inline
+payload, not new semantic owners/calls/addresses. Native facet color census
+visits actual scoped guides.
 No edge-dependent reparenting or global entry index replaces source identity.
 
 Scoped inputs distinguish effective composition, Local/Hidden/SharedSuppressed,

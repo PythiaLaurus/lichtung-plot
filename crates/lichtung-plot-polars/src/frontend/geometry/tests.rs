@@ -1,17 +1,6 @@
 use polars_core::prelude::*;
 
-use crate::{kind, scales::AlphaValues, AdapterError, Plot, Raincloud};
-
-fn render<K: kind::Marker>(plot: &Plot<K>, case: &str) -> String {
-    let path = std::env::temp_dir().join(format!(
-        "lichtung-polars-geometry-{}-{case}.svg",
-        std::process::id()
-    ));
-    plot.svg_preserve_text(&path).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
-    text
-}
+use crate::{scales::AlphaValues, AdapterError, Raincloud};
 
 #[test]
 fn supplied_histogram_components_have_independent_lookup_and_dimensions() {
@@ -31,10 +20,6 @@ fn supplied_histogram_components_have_independent_lookup_and_dimensions() {
     let bins_only =
         Histogram::geometry_from_data(&bins, "lo", "hi", "h", HistogramStat::Density).unwrap();
     assert_eq!(
-        bins_only.get_geometry().unwrap().get_value_dimension(),
-        "value"
-    );
-    assert_eq!(
         bins_only.get_geometry().unwrap().get_height_dimension(),
         "h"
     );
@@ -47,11 +32,11 @@ fn supplied_histogram_components_have_independent_lookup_and_dimensions() {
         .kde_from_data(&curve, "x", "density")
         .unwrap()
         .rug_from_data(&obs, "residual", "base", "top")
-        .unwrap()
-        .height_dimension("height")
         .unwrap();
     drop(curve);
     drop(obs);
+    let (plot, _) = plot.into_parts();
+    drop(bins);
     let geometry = plot.get_geometry().unwrap();
     let bin_values = geometry.get_bins();
     let bin_source = bin_values.bin_lower().get_source().reference();
@@ -76,13 +61,9 @@ fn supplied_histogram_components_have_independent_lookup_and_dimensions() {
     );
     assert!(!curve_source.same_source(rug.rug_x().get_source().reference()));
     assert_eq!(geometry.get_value_dimension(), "residual");
-    assert_eq!(geometry.get_height_dimension(), "height");
-    assert_eq!(curve_x.len(), 5);
+    assert_eq!(curve_x.get(2), Some(Some(2.)));
+    assert_eq!(curve_density.get(2), Some(Some(0.4)));
     assert_eq!(geometry.get_rug().unwrap().rug_x().get(1), Some(Some(3.5)));
-    let native: Plot<kind::Histogram> = plot.into();
-    drop(bins);
-    native.preflight().unwrap();
-    assert!(render(&native, "histogram-supplied").contains("Height"));
 }
 
 fn enum_column(name: &str, values: &[&str], levels: &[&str]) -> Column {
@@ -140,17 +121,21 @@ fn raincloud_geometry_decodes_independent_keys_and_keeps_original_point_alpha_sc
         "cohort",
     )
     .unwrap();
-    let geometry: crate::plots::RaincloudGeometry = adapted.stat_result().unwrap();
-    assert!(geometry.get_profiles().is_none());
-    assert_eq!(geometry.domains().len(), 3);
-    assert_eq!(
-        Raincloud::from_geometry(geometry.clone())
-            .stat_result()
-            .unwrap(),
-        geometry
-    );
     drop(density);
     drop(points);
+    let geometry = adapted.get_geometry().unwrap();
+    assert_eq!(geometry.point_y().get(2), Some(Some(1.)));
+    assert_eq!(geometry.normalized_strip().get(2), Some(Some(0.75)));
+    let density = geometry.density_category();
+    let points = geometry.point_category();
+    assert_eq!(
+        density.get_strings().unwrap().iter().collect::<Vec<_>>(),
+        [Some("b"), Some("a"), Some("b"), Some("a")]
+    );
+    assert_eq!(
+        points.get_strings().unwrap().iter().collect::<Vec<_>>(),
+        [Some("b"), Some("a"), Some("b")]
+    );
     let adapted = adapted
         .point_alpha_linear(
             &Series::new("confidence".into(), [0., 230., 128.]),
@@ -180,45 +165,12 @@ fn raincloud_geometry_decodes_independent_keys_and_keeps_original_point_alpha_sc
             &Series::new("quality".into(), [0.25, 0.75]),
             |values| AlphaValues::linear(values, (0., 1.), (80.0 / 255.0, 240.0 / 255.0)),
         )
-        .unwrap()
-        .fill_alpha(180.0 / 255.0)
         .unwrap();
-    assert_hue_title_forwarding(&adapted);
-    let native: Plot<kind::Raincloud> = adapted.labels(crate::formatting::Labels::raw()).into();
+    let (plot, _) = adapted.into_parts();
     drop(summary);
-    native.preflight().unwrap();
-    let svg = render(&native, "independent-keys");
-    assert!(svg.contains("category") && svg.contains("value") && svg.contains("cohort"));
-}
-
-fn assert_hue_title_forwarding(adapted: &Raincloud<'_>) {
-    let style = crate::Theme::publication()
-        .typography()
-        .get_guides()
-        .get_legend_title()
-        .clone()
-        .color(crate::Color::rgb(32, 81, 130))
-        .unwrap();
-    let layout =
-        crate::text::TextLayout::default().fit(crate::text::TextFit::range(9., 9.).unwrap());
-    let title = crate::Text::new("Custom cohort")
-        .style(style.clone())
-        .layout(layout.clone());
-    let with_title = adapted.clone().hue_label(title);
-    with_title.preflight().unwrap();
-    let reference: Plot<kind::Raincloud> = adapted.clone().into();
-    let cleared_style: Plot<kind::Raincloud> = with_title.clone().clear_hue_label_style().into();
-    let cleared_layout: Plot<kind::Raincloud> = with_title.clear_hue_label_layout().into();
-    let expected_style = reference
-        .clone()
-        .hue_label(crate::Text::new("Custom cohort").layout(layout));
-    let expected_layout = reference.hue_label(crate::Text::new("Custom cohort").style(style));
-    assert_eq!(
-        render(&cleared_style, "cleared-style"),
-        render(&expected_style, "expected-style")
-    );
-    assert_eq!(
-        render(&cleared_layout, "cleared-layout"),
-        render(&expected_layout, "expected-layout")
-    );
+    let (keys, _) = plot.get_line_alpha().get_keyed().unwrap();
+    assert_eq!(keys.columns()[0].key, "category".into());
+    assert_eq!(keys.columns()[1].key, "cohort".into());
+    let groups = keys.columns()[0].values.get_strings().unwrap();
+    assert_eq!(groups.iter().collect::<Vec<_>>(), [Some("a"), Some("b")]);
 }

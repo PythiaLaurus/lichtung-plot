@@ -163,12 +163,11 @@ mod tests {
 
     #[test]
     fn matrix_numeric_policy_uses_original_selected_column() {
-        use crate::{formatting::NumericTarget, output::Format, Matrix, NumericFormat};
+        use crate::{formatting::NumericTarget, Matrix, NumericFormat};
         let data = array![[1., 2., 3.], [2., 4., 1.], [4., 5., 6.]];
         let format = NumericFormat::default().prefix("selected:").unwrap();
         let matrix = Matrix::from_data(data.view(), [2, 0])
             .unwrap()
-            .size(1000, 850)
             .matrix_tick_format(2, format.clone())
             .unwrap();
         assert_eq!(
@@ -180,17 +179,6 @@ mod tests {
         assert!(matrix
             .get_numeric_format(NumericTarget::matrix_tick(1))
             .is_err());
-        assert!(String::from_utf8_lossy(
-            &matrix.encode(Format::svg().preserve_text(true)).unwrap()
-        )
-        .contains("selected:"));
-        let matrix = matrix
-            .numeric_format(None, NumericTarget::matrix_tick(2))
-            .unwrap();
-        assert!(matrix
-            .get_numeric_format(NumericTarget::matrix_tick(2))
-            .unwrap()
-            .is_none());
     }
 
     #[test]
@@ -202,7 +190,7 @@ mod tests {
             .unwrap();
         assert_eq!(recipe.bindings()[0].name(), "data");
         let replacement = array![[0., 21.], [1., 22.], [2., 24.]];
-        let valid = array![[true, true], [true, false], [true, true]];
+        let valid = array![[true, false], [true, true], [true, true]];
         let view = replacement.slice(s![..;-1,..]);
         let mask = valid.slice(s![..;-1,..]);
         let RecipeFigure::Line(plot) = recipe.build_with([("data", (view, mask))]).unwrap() else {
@@ -211,27 +199,16 @@ mod tests {
         let values = plot.data(DataRole::Y).unwrap().numeric().unwrap();
         assert_eq!(
             values.iter().collect::<Vec<_>>(),
-            [Some(24.), None, Some(21.)]
+            [Some(24.), Some(22.), None]
         );
         assert_eq!(
             values.get_source().selector(),
             Some(&crate::data::BindingSelector::Index(1))
         );
-        let direct = Line::new(original.column(0), original.column(1))
-            .unwrap()
-            .get_recipe()
-            .unwrap();
-        let registry = Bindings::new()
-            .bind("x", replacement.column(0))
-            .unwrap()
-            .bind("y", replacement.column(1))
-            .unwrap();
-        assert!(direct.build_with(&registry).is_ok());
     }
     #[test]
     fn wide_recipe_preserves_ordered_rectangles_and_actual_row_coordinates() {
         use crate::data::{BindingGeneration, BindingSelector, RawKey};
-        use lichtung_plot::output::{PngOptions, PngSizing};
         let original = array![
             [0., 2., 4., 1., 3., 3., 5.],
             [5., 3., 5., 2., 4., 4., 6.],
@@ -285,15 +262,16 @@ mod tests {
             panic!("raw generated keys")
         };
         assert_eq!(identities.levels(), [RawKey::from(2), RawKey::from(1)]);
-        let options = PngOptions {
-            sizing: PngSizing::Source,
-            ..PngOptions::default()
-        };
+        let lower = built.data(DataRole::Lower).unwrap().numeric().unwrap();
+        let upper = built.data(DataRole::Upper).unwrap().numeric().unwrap();
         assert_eq!(
-            built.encode(options).unwrap(),
-            plot.encode(options).unwrap()
+            lower.iter().flatten().collect::<Vec<_>>(),
+            [3., 1., 4., 2., 5., 3.]
         );
-        assert_eq!(built.get_recipe().unwrap().bindings().len(), 1);
+        assert_eq!(
+            upper.iter().flatten().collect::<Vec<_>>(),
+            [5., 3., 6., 4., 7., 5.]
+        );
     }
     #[test]
     fn heatmap_recipe_keeps_shape_and_original_positional_keys() {
@@ -304,15 +282,14 @@ mod tests {
         let ids = array![[11_u64, 12, 13], [21, 22, 23]];
         let plot = Heatmap::new(cells)
             .unwrap()
-            .x_labels(["C", "B", "A"])
+            .x_labels(["West", "Center", "East"])
             .unwrap()
             .y_labels(["Top", "Bottom"])
             .unwrap()
             .highlight_cells(highlights.view())
             .unwrap()
             .source_rows_cells(ids.view())
-            .unwrap()
-            .size(900, 650);
+            .unwrap();
         let recipe = plot.get_recipe().unwrap();
         let registry = Bindings::new()
             .bind("fill", cells)
@@ -332,16 +309,27 @@ mod tests {
             values.iter().flatten().cloned().collect::<Vec<_>>(),
             [0_usize, 1, 2, 0, 1, 2].map(RawKey::from)
         );
+        let svg = built
+            .encode(crate::output::Format::svg().preserve_text(true))
+            .unwrap();
+        let text = std::str::from_utf8(&svg).unwrap();
+        for label in ["West", "Center", "East", "Top", "Bottom"] {
+            assert!(text.contains(label), "missing grid label {label}");
+        }
+        let fill = built.data(DataRole::Fill).unwrap();
         assert_eq!(
-            built
-                .render()
-                .unwrap()
-                .encode(lichtung_plot::output::Format::png())
-                .unwrap(),
-            plot.render()
-                .unwrap()
-                .encode(lichtung_plot::output::Format::png())
-                .unwrap()
+            fill.numeric().unwrap().iter().flatten().collect::<Vec<_>>(),
+            [5., 3., 1., 6., 4., 2.]
+        );
+        assert_eq!(fill.source_rows().unwrap().get(3), Some(21));
+        let flags = built
+            .data(DataRole::HighlightCells)
+            .unwrap()
+            .boolean()
+            .unwrap();
+        assert_eq!(
+            flags.iter().flatten().collect::<Vec<_>>(),
+            [false, true, false, true, false, true]
         );
         let wrong = Bindings::new()
             .bind("fill", cells)

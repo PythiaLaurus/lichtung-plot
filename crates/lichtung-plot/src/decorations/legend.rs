@@ -582,7 +582,7 @@ struct LegendLayout {
 
 #[derive(Debug)]
 struct SectionLayout {
-    title: TextBlock,
+    title: Option<TextBlock>,
     title_baseline: i64,
     top: i64,
     width: i64,
@@ -777,6 +777,13 @@ impl Legend {
         measurement::natural_preference(descriptor, theme)
     }
 
+    pub(crate) fn panel_intrinsics(
+        descriptor: &PreparedGuide,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<((f64, f64), f64), Error> {
+        measurement::panel_intrinsics(descriptor, theme)
+    }
+
     pub(crate) fn vertical_widths(
         descriptor: &PreparedGuide,
         theme: &crate::text::TextRequestContext<'_, '_>,
@@ -876,7 +883,9 @@ impl Legend {
             {
                 round.observe_number(measurement::pixels(value))?;
             }
-            round.observe_text_block(&layout.title)?;
+            if let Some(title) = &layout.title {
+                round.observe_text_block(title)?;
+            }
             for (entry, slot) in section.entries().iter().zip(&layout.entries) {
                 round.observe_legend_glyph(
                     entry.key.point.as_ref(),
@@ -1057,25 +1066,27 @@ impl Legend {
             .zip(&self.layout.sections)
             .enumerate()
         {
-            let title = layout.title.plan();
-            let (title_offset, title_anchor) = label_anchor(title)?;
-            let title_placement = crate::layout::text::placement::resolve(
-                PlannedTextPlacement::baseline(
-                    translate([title_offset, layout.title_baseline]),
-                    title_anchor,
-                    0.0,
-                ),
-                title,
-                None,
-            )?;
-            emit(LegendCall::text(
-                ordinal,
-                GuideText::Label(GuideTextRole::Title, 0),
-                crate::render::backend::PlacedText {
-                    placement: title_placement,
-                    plan: title.clone(),
-                },
-            ))?;
+            if let Some(block) = &layout.title {
+                let title = block.plan();
+                let (title_offset, title_anchor) = label_anchor(title)?;
+                let title_placement = crate::layout::text::placement::resolve(
+                    PlannedTextPlacement::baseline(
+                        translate([title_offset, layout.title_baseline]),
+                        title_anchor,
+                        0.0,
+                    ),
+                    title,
+                    None,
+                )?;
+                emit(LegendCall::text(
+                    ordinal,
+                    GuideText::Label(GuideTextRole::Title, 0),
+                    crate::render::backend::PlacedText {
+                        placement: title_placement,
+                        plan: title.clone(),
+                    },
+                ))?;
+            }
             for (index, (entry, slot)) in section.entries().iter().zip(&layout.entries).enumerate()
             {
                 entry.key.visit_calls(m, translate(slot.key), &mut emit)?;

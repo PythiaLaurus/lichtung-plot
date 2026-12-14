@@ -1,5 +1,6 @@
 //! Canonical payload/footprint owners, with a derived slot-to-anchor lookup.
 
+use super::PanelProse;
 use crate::builder::PlotDescription;
 use crate::{
     data::RawKey,
@@ -21,13 +22,14 @@ pub(super) struct Footprint {
 pub(super) enum Payload {
     Plot(PlotDescription),
     Axis(Box<crate::coordinates::AxisSource>),
-    Text(TextPanel),
+    Text(PanelProse),
+    Guide(crate::guides::LegendGroup),
     Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
     Vacant,
 }
 
-/// Content for a Canvas panel. Native Plots, axes, text, fixed local images and
+/// Content for a Canvas panel. Native Plots, axes, text, legend groups, local images and
 /// frozen outputs can be passed directly.
 #[derive(Clone)]
 pub struct PanelContent(pub(super) Payload);
@@ -58,15 +60,56 @@ impl<K: ExactFamily> From<&Plot<K>> for PanelContent {
     }
 }
 
+impl From<PanelProse> for PanelContent {
+    fn from(text: PanelProse) -> Self {
+        Self(Payload::Text(text))
+    }
+}
+
+impl TryFrom<crate::Text> for PanelContent {
+    type Error = Error;
+
+    fn try_from(body: crate::Text) -> crate::Result<Self> {
+        PanelProse::body_only(body).map(Into::into)
+    }
+}
+
+impl TryFrom<&crate::Text> for PanelContent {
+    type Error = Error;
+
+    fn try_from(body: &crate::Text) -> crate::Result<Self> {
+        body.clone().try_into()
+    }
+}
+
+impl TryFrom<crate::guides::LegendGroup> for PanelContent {
+    type Error = Error;
+
+    fn try_from(group: crate::guides::LegendGroup) -> crate::Result<Self> {
+        if let Some(title) = &group.title {
+            title.validate_content("legend group title")?;
+        }
+        Ok(Self(Payload::Guide(group)))
+    }
+}
+
+impl TryFrom<&crate::guides::LegendGroup> for PanelContent {
+    type Error = Error;
+
+    fn try_from(group: &crate::guides::LegendGroup) -> crate::Result<Self> {
+        group.clone().try_into()
+    }
+}
+
 impl From<TextPanel> for PanelContent {
     fn from(text: TextPanel) -> Self {
-        Self(Payload::Text(text))
+        PanelProse::from(text).into()
     }
 }
 
 impl From<&TextPanel> for PanelContent {
     fn from(text: &TextPanel) -> Self {
-        Self(Payload::Text(text.clone()))
+        text.clone().into()
     }
 }
 
@@ -362,7 +405,7 @@ impl Placements {
             _ => None,
         }
     }
-    pub fn text(&self, index: usize) -> Option<&TextPanel> {
+    pub fn text(&self, index: usize) -> Option<&PanelProse> {
         match &self.owners.get(index)?.as_ref()?.payload {
             Payload::Text(text) => Some(text),
             _ => None,
@@ -412,7 +455,7 @@ impl Placements {
     pub fn plots(&self) -> impl ExactSizeIterator<Item = Option<&PlotDescription>> {
         (0..self.len()).map(|index| self.plot(index))
     }
-    pub fn texts(&self) -> impl ExactSizeIterator<Item = Option<&TextPanel>> {
+    pub fn texts(&self) -> impl ExactSizeIterator<Item = Option<&PanelProse>> {
         (0..self.len()).map(|index| self.text(index))
     }
     pub fn footprint(&self, index: usize) -> Option<Footprint> {

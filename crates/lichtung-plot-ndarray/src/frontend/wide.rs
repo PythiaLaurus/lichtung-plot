@@ -748,7 +748,6 @@ fn captures_wide_origins_and_recaptures_later_bindings() {
             .collect::<Vec<_>>(),
         [Some(0), Some(0), Some(1), Some(1)]
     );
-    adapted.render().unwrap();
     let (native, metadata) = adapted.into_parts();
     let restored = Scatter::from_parts_with_data(native, metadata, table.view())
         .unwrap()

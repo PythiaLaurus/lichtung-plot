@@ -739,7 +739,10 @@ pub(crate) fn unify_canvas_temporal_axes(
     let panel_slot_of = |grid_idx: usize| -> Option<usize> {
         match slots.get(grid_idx)?.as_ref()? {
             CanvasAnchor::Plot(id) => Some(id.slot),
-            CanvasAnchor::Axis | CanvasAnchor::Text | CanvasAnchor::Fixed => None,
+            CanvasAnchor::Axis
+            | CanvasAnchor::Text
+            | CanvasAnchor::Guide(_)
+            | CanvasAnchor::Fixed => None,
         }
     };
 

@@ -29,6 +29,7 @@ impl Canvas {
         let mut plots = plan.plots.iter();
         let mut rulers = plan.axes.iter();
         let mut text_panels = plan.text_panels.iter();
+        let mut guide_panels = plan.guide_panels.iter();
         let mut fixed_panels = plan.fixed_panels.iter();
         for index in 0..count {
             let row = index / self.columns;
@@ -108,6 +109,25 @@ impl Canvas {
                             node.children.push(spine);
                         }
                         node
+                    } else if matches!(
+                        self.placements.payload(index),
+                        Some(super::placement::Payload::Guide(_))
+                    ) {
+                        let panel = guide_panels
+                            .next()
+                            .filter(|panel| panel.anchor == index)
+                            .ok_or_else(|| {
+                                Error::Render("accepted Canvas guide has no report owner".into())
+                            })?;
+                        let mut node = LayoutNode::new(
+                            owner.clone(),
+                            LayoutRole::Panel,
+                            allocated,
+                            Some(RectRef::panel(owner.clone())),
+                        );
+                        node.children
+                            .push(panel.draw.report_node(&owner, root_height, false)?);
+                        node
                     } else if let Some(fixed) = self.placements.fixed(index) {
                         let (_, panel) = fixed_panels
                             .next()
@@ -160,6 +180,7 @@ impl Canvas {
         if plots.next().is_some()
             || rulers.next().is_some()
             || text_panels.next().is_some()
+            || guide_panels.next().is_some()
             || fixed_panels.next().is_some()
         {
             return Err(Error::Render(

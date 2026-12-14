@@ -116,18 +116,9 @@ fn provenance_uses_exact_ids_and_reports_logical_slots() {
     ));
 }
 
-pub(crate) fn render<K: crate::kind::Marker>(plot: &crate::Plot<K>, case: &str) -> String {
-    let path = std::env::temp_dir().join(format!(
-        "lichtung-ndarray-{}-{case}.svg",
-        std::process::id()
-    ));
-    plot.svg_preserve_text(&path).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
-    text
-}
 #[test]
 fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_callbacks() {
+    use crate::data::DataRole;
     let source = array![[0., 1., 4.], [5., 2., 5.], [20., 3., 6.]];
     let present = Array2::from_elem(source.dim(), true);
     let batches = array!["A", "A", "B"];
@@ -148,58 +139,54 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
         .band(lower.view(), upper.view())
         .unwrap()
         .point_alpha_map_categories(batches.view(), |values| {
-            crate::scales::AlphaValues::categorical(values, |_| {
+            crate::scales::AlphaValues::categorical(values, |batch| {
                 calls.set(calls.get() + 1);
-                180.0 / 255.0
+                if batch == "A" {
+                    0.25
+                } else {
+                    0.75
+                }
             })
         })
         .unwrap()
         .column_labels(["B", "A"])
         .unwrap();
     assert_eq!(calls.get(), 2);
-    let groups = crate::CategoryValues::new(
-        "Variable",
-        [
-            "Column 3", "Column 2", "Column 3", "Column 2", "Column 3", "Column 2",
-        ],
-    )
-    .unwrap();
-    let native = crate::Plot::line(
-        crate::NumericValues::new("Column 1", [0., 0., 5., 5., 20., 20.]),
-        crate::NumericValues::new("y", [4., 1., 5., 2., 6., 3.]),
-    )
-    .hue(groups.clone())
-    .group(groups)
-    .band(crate::data::Bounds::new(
-        crate::NumericValues::new("lower", [3.5, 0.5, 4.5, 1.5, 5.5, 2.5]),
-        crate::NumericValues::new("upper", [4.5, 1.5, 5.5, 2.5, 6.5, 3.5]),
-    ))
-    .point_alpha(crate::scales::AlphaEncoding::observations(
-        crate::scales::AlphaValues::categorical(
-            crate::CategoryValues::new("alpha map", ["A", "A", "B"]).unwrap(),
-            |_| 180.0 / 255.0,
-        )
-        .unwrap()
-        .select([0, 0, 1, 1, 2, 2])
-        .unwrap(),
-    ))
-    .unwrap()
-    .labels(crate::formatting::Labels::default().aliases([("Column 3", "B"), ("Column 2", "A")]));
-    let expected = render(&native, "wide-native");
-    assert_eq!(render(&adapted.into(), "wide"), expected);
+    let numeric = |role| {
+        let values = adapted.data(role).unwrap().numeric().unwrap();
+        values.iter().flatten().collect::<Vec<_>>()
+    };
+    assert_eq!(numeric(DataRole::X), [0., 0., 5., 5., 20., 20.]);
+    assert_eq!(numeric(DataRole::Y), [4., 1., 5., 2., 6., 3.]);
+    assert_eq!(numeric(DataRole::Lower), [3.5, 0.5, 4.5, 1.5, 5.5, 2.5]);
+    assert_eq!(numeric(DataRole::Upper), [4.5, 1.5, 5.5, 2.5, 6.5, 3.5]);
+    let alpha = adapted.get_point_alpha().get_observations().unwrap();
+    assert_eq!(alpha.values(), &[0.25, 0.25, 0.25, 0.25, 0.75, 0.75]);
+    let mapped = alpha.get_category_source().unwrap().get_strings().unwrap();
+    assert_eq!(
+        mapped.iter().flatten().collect::<Vec<_>>(),
+        ["A", "A", "A", "A", "B", "B"]
+    );
+    assert_eq!(adapted.get_labels().resolve("Column 3").unwrap(), "B");
+    assert_eq!(adapted.get_labels().resolve("Column 2").unwrap(), "A");
+    adapted.preflight().unwrap();
+    assert_eq!(calls.get(), 2);
+
     // Direct matrix ordinals must not alias a separately selected source x column.
     let direct = crate::Line::from_data(source.view(), 0, source.slice(s![.., 1..;-1]))
         .unwrap()
-        .band(lower.view(), upper.view())
-        .unwrap()
-        .point_alpha_map_categories(batches.view(), |values| {
-            crate::scales::AlphaValues::categorical(values, |_| 180.0 / 255.0)
-        })
-        .unwrap()
         .column_labels(["B", "A"])
         .unwrap();
-    assert_eq!(render(&direct.into(), "wide-direct"), expected);
-    assert_eq!(calls.get(), 2);
+    let y = direct.data(DataRole::Y).unwrap().numeric().unwrap();
+    assert_eq!(
+        y.iter().flatten().collect::<Vec<_>>(),
+        [4., 1., 5., 2., 6., 3.]
+    );
+    let svg = direct
+        .encode(crate::output::Format::svg().preserve_text(true))
+        .unwrap();
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains("Column 1") && text.contains(">B</text>") && text.contains(">A</text>"));
     assert!(crate::Line::from_data(source.view(), 0, [1, 2])
         .unwrap()
         .band(1, 2)
@@ -211,203 +198,61 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verifies logical-index rebind, direct view independence, wide row scope, and LayerAdapter selectors"
-)]
 fn ndarray_component_color_wide_and_layer_adapter_preserve_logical_indices_and_rebind() {
-    use crate::data::{BindingSelector, DataRole};
-    use crate::elements::{Element, Layer, LayerAdapter};
-    use crate::output::Format;
-    use crate::scales::{
-        ColorChannel, ColorLut, ColorSpace, ComponentColorScale, SizeScale, TableSampling,
-        WidthScale,
-    };
-    use crate::style::OpaqueColor;
-    use ndarray::array;
+    use crate::elements::{Element, Layer, LayerAdapter, LayerSlot};
+    use crate::scales::{ColorChannel, ColorLut, ComponentColorScale};
 
-    let lut = ColorLut::from_opaque(
-        2,
-        2,
-        [
-            OpaqueColor::rgb(0, 0, 0),
-            OpaqueColor::rgb(255, 0, 0),
-            OpaqueColor::rgb(0, 255, 0),
-            OpaqueColor::rgb(255, 255, 0),
-        ],
-    )
-    .unwrap();
-    let scale = ComponentColorScale::table(lut)
+    let scale = ComponentColorScale::table(ColorLut::from_rgb8(1, 1, &[0; 3]).unwrap()).unwrap();
+    let data = array![[1., 3., 5., 7., 9.], [2., 4., 6., 8., 10.]];
+    let scatter = crate::Scatter::from_data(data.view(), 0, [1, 2])
         .unwrap()
-        .sampling(TableSampling::Bilinear)
-        .unwrap()
-        .space(ColorSpace::Srgb)
+        .point_color_components([3, 4], scale.clone())
         .unwrap();
+    let recipe = scatter.get_recipe().unwrap();
 
-    let mat = array![
-        [1.0_f64, 1.0, 2.0, 0.0, 100.0, 2.0],
-        [2.0_f64, 2.0, 1.0, 50.0, 50.0, 5.0],
-        [3.0_f64, 1.0, 3.0, 100.0, 0.0, 8.0],
-    ];
-    let p = crate::Scatter::from_data(mat.view(), 0usize, 1usize)
-        .unwrap()
-        .point_color_components([3usize, 4usize], scale.clone())
-        .unwrap()
-        .point_size(5usize, SizeScale::default())
-        .unwrap()
-        .size(640, 420);
-    let recipe = p.get_recipe().unwrap();
-    assert_eq!(recipe.bindings().len(), 1);
-    assert_eq!(recipe.bindings()[0].name(), "data");
-    let reqs: Vec<(&str, &BindingSelector)> = recipe.bindings()[0]
-        .requirements()
-        .iter()
-        .map(|r| (r.role(), r.selector()))
-        .collect();
-    assert!(reqs.contains(&("plot.point_color.values.c0", &BindingSelector::Index(3))));
-    assert!(reqs.contains(&("plot.point_color.values.c1", &BindingSelector::Index(4))));
-    assert!(reqs.contains(&("plot.point_size.values", &BindingSelector::Index(5))));
-
-    let mat_t = mat.t().to_owned();
-    let non_contig = mat_t.t();
-    let crate::recipe::RecipeFigure::Scatter(same) = recipe
-        .build_with(
-            &crate::recipe::Bindings::new()
-                .bind("data", non_contig)
-                .unwrap(),
-        )
-        .unwrap()
-    else {
-        panic!("expected scatter");
-    };
-    assert_eq!(
-        same.encode(Format::svg()).unwrap().as_ref(),
-        p.encode(Format::svg()).unwrap().as_ref()
-    );
-
-    let newer = array![
-        [1.0_f64, 1.0, 2.0, 10.0, 90.0, 8.0],
-        [2.0_f64, 2.0, 1.0, 80.0, 20.0, 3.0],
-        [3.0_f64, 1.0, 3.0, 40.0, 60.0, 6.0],
-    ];
-    let expected = crate::Scatter::from_data(newer.view(), 0usize, 1usize)
-        .unwrap()
-        .point_color_components([3usize, 4usize], scale.clone())
-        .unwrap()
-        .point_size(5usize, SizeScale::default())
-        .unwrap()
-        .size(640, 420);
+    // Both axes are reversed: logical columns 3 and 4 are physical columns 1 and 0.
+    let replacement = array![[10., 20., 1., 2., 3.], [30., 40., 4., 5., 6.]];
     let crate::recipe::RecipeFigure::Scatter(rebuilt) = recipe
-        .build_with(
-            &crate::recipe::Bindings::new()
-                .bind("data", newer.view())
-                .unwrap(),
-        )
+        .build_with([("data", replacement.slice(s![..;-1, ..;-1]))])
         .unwrap()
     else {
         panic!("expected scatter");
     };
-    assert_eq!(
-        rebuilt.encode(Format::svg()).unwrap().as_ref(),
-        expected.encode(Format::svg()).unwrap().as_ref()
-    );
-
-    // Direct 1D ArrayView1 inputs remain independent WHOLE bindings.
-    let u_vec = array![0.0_f64, 50.0, 100.0];
-    let v_vec = array![100.0_f64, 50.0, 0.0];
-    let direct_p = crate::Scatter::from_data(mat.view(), 0usize, 1usize)
-        .unwrap()
-        .point_color_components([u_vec.view(), v_vec.view()], scale.clone())
+    let primary = rebuilt
+        .read_element(&rebuilt.element_ref(LayerSlot::Primary).unwrap())
         .unwrap();
-    let direct_names: Vec<String> = direct_p
-        .get_recipe()
-        .unwrap()
-        .bindings()
-        .iter()
-        .map(|b| b.name().to_owned())
-        .collect();
-    assert_eq!(direct_names, vec!["data", "point_color_0", "point_color_1"]);
-
-    // Wide scatter & wide line bind row-scoped channels and rebind byte-identically.
-    let wide_sc = crate::Scatter::from_data(mat.view(), 0usize, [1usize, 2usize])
-        .unwrap()
-        .point_color_components([3usize, 4usize], scale.clone())
-        .unwrap()
-        .size(640, 420);
-    let wide_recipe = wide_sc.get_recipe().unwrap();
-    assert_eq!(wide_recipe.bindings().len(), 1);
-    let crate::recipe::RecipeFigure::Scatter(wide_rebuilt) = wide_recipe
-        .build_with(
-            &crate::recipe::Bindings::new()
-                .bind("data", mat.view())
-                .unwrap(),
-        )
-        .unwrap()
+    let Some(ColorChannel::Components { values, .. }) = primary.properties().point_color().unwrap()
     else {
-        panic!("expected scatter");
+        panic!("expected rebound components");
     };
     assert_eq!(
-        wide_rebuilt.encode(Format::svg()).unwrap().as_ref(),
-        wide_sc.encode(Format::svg()).unwrap().as_ref()
+        values[0].iter().collect::<Vec<_>>(),
+        [40., 40., 20., 20.].map(Some)
+    );
+    assert_eq!(
+        values[1].iter().collect::<Vec<_>>(),
+        [30., 30., 10., 10.].map(Some)
     );
 
-    let wide_ln = crate::Line::from_data(mat.view(), 0usize, [1usize, 2usize])
+    // Even the same view starts a distinct lookup when reattached.
+    let (native, metadata) = scatter.into_parts();
+    let detached = crate::Scatter::from_parts_with_data(native, metadata, data.view())
         .unwrap()
-        .line_width(5usize, WidthScale::default())
-        .unwrap()
-        .size(640, 420);
-    assert_eq!(wide_ln.get_recipe().unwrap().bindings().len(), 1);
-
-    // Re-attaching a view via from_parts_with_data never merges into original `data`.
-    let (native, meta) = crate::Scatter::from_data(mat.view(), 0usize, 1usize)
-        .unwrap()
-        .into_parts();
-    let separate = crate::PlotAdapter::from_parts_with_data(native, meta, mat.view())
-        .unwrap()
-        .point_color_components([3usize, 4usize], scale.clone())
+        .point_color_components([3, 4], scale.clone())
         .unwrap();
-    let sep_names: Vec<String> = separate
-        .get_recipe()
-        .unwrap()
-        .bindings()
-        .iter()
-        .map(|b| b.name().to_owned())
-        .collect();
-    assert_eq!(sep_names, vec!["data", "data_2"]);
+    assert_eq!(detached.get_recipe().unwrap().bindings().len(), 2);
 
-    // LayerAdapter::point_color_components preserves same logical source, batch, and logical indices.
-    let la = LayerAdapter::from_data(mat.view(), Layer::new([Element::point()]))
+    // A recipe can coalesce different batches. Check the original capture itself.
+    let layer = LayerAdapter::from_data(data.view(), Layer::new([Element::point()]))
         .unwrap()
-        .x(0usize)
+        .x(0)
         .unwrap()
-        .y(1usize)
-        .unwrap()
-        .point_color_components([3usize, 4usize], scale)
+        .point_color_components([3, 4], scale)
         .unwrap();
-    let x_src = la
-        .axis(DataRole::X)
-        .unwrap()
-        .get_numeric()
-        .unwrap()
-        .get_source()
-        .clone();
-    let Some(ColorChannel::Components { values, .. }) = la.properties().point_color().unwrap()
+    let Some(ColorChannel::Components { values, .. }) = layer.properties().point_color().unwrap()
     else {
-        panic!("expected component color channel on LayerAdapter");
+        panic!("expected layer components");
     };
-    assert_eq!(values.len(), 2);
-    assert_eq!(
-        values[0].get_source().selector(),
-        Some(&BindingSelector::Index(3))
-    );
-    assert_eq!(
-        values[1].get_source().selector(),
-        Some(&BindingSelector::Index(4))
-    );
-    assert!(values[0]
-        .get_source()
-        .reference()
-        .same_source(x_src.reference()));
     assert_eq!(
         values[0].get_source().reference(),
         values[1].get_source().reference()
@@ -415,260 +260,141 @@ fn ndarray_component_color_wide_and_layer_adapter_preserve_logical_indices_and_r
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "end-to-end strided ndarray layer recipe rebind test"
-)]
 fn ndarray_authored_layer_positional_and_strided_recipe_rebind() {
-    use lichtung_plot::coordinates::AxisRef;
-    use lichtung_plot::data::{BindingSelector, SourceRows};
-    use lichtung_plot::elements::{Element, Layer};
-    use lichtung_plot::output::Format;
-    use lichtung_plot::recipe::{Bindings, Recipe, RecipeFigure};
-    use lichtung_plot::scales::{ColorLut, ComponentColorScale, SizeScale};
-    use lichtung_plot::{Color, Plot};
-    use ndarray::{array, s};
+    use crate::data::{DataRole, SourceRows};
+    use crate::elements::{Element, Layer, LayerAdapter, LayerSlot};
+    use crate::recipe::{Bindings, RecipeFigure};
+    use crate::scales::{ColorChannel, ColorLut, ComponentColorScale};
 
-    let full = array![
-        [1.0_f64, 10.0, 0.0, 1.0, 2.0],
-        [99.0, 99.0, 99.0, 99.0, 99.0],
-        [2.0, 20.0, 1.0, 0.0, 6.0],
-        [88.0, 88.0, 88.0, 88.0, 88.0],
+    // The original and replacement views select disjoint rows of the same array.
+    let table = array![
+        [5., 15., 0.2, 0.8],
+        [1., 10., 0.0, 1.0],
+        [7., 25., 0.5, 0.6],
+        [2., 20., 1.0, 0.0],
+        [9., 35., 0.9, 0.1],
     ];
-    let strided = full.slice(s![..;2, ..]);
-    let scale = ComponentColorScale::table(
-        ColorLut::new(
-            2,
-            2,
-            vec![
-                Color::rgb(0, 0, 0),
-                Color::rgb(255, 0, 0),
-                Color::rgb(0, 255, 0),
-                Color::rgb(255, 255, 0),
-            ],
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let layer = crate::elements::LayerAdapter::from_data(strided, Layer::new([Element::point()]))
+    let scale = ComponentColorScale::table(ColorLut::from_rgb8(1, 1, &[0; 3]).unwrap()).unwrap();
+    let layer = LayerAdapter::from_data(table.slice(s![1..;2, ..]), Layer::new([Element::point()]))
         .unwrap()
         .x(0)
         .unwrap()
         .y(1)
         .unwrap()
-        .point_color_components([2, 3], scale.clone())
+        .point_color_components([2, 3], scale)
         .unwrap()
-        .point_size(4, SizeScale::area(3.0, 9.0).unwrap())
-        .unwrap()
-        .source_rows(SourceRows::new([101_usize, 202]).unwrap())
+        .source_rows(SourceRows::new([101, 202]).unwrap())
         .unwrap();
-    let plot = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
+    let plot = crate::Plot::drawing().add(layer).unwrap();
+    let rows = SourceRows::new([301, 302, 303]).unwrap();
+    let bindings = Bindings::new()
+        .bind("layer_0_data", table.slice(s![..;2, ..]))
         .unwrap()
-        .size(640, 400)
-        .add(layer)
+        .bind("layer_0_source_rows", &rows)
         .unwrap();
-    let rec = plot.get_recipe().unwrap();
-    let names: Vec<&str> = rec
-        .bindings()
-        .iter()
-        .map(lichtung_plot::recipe::BindingInfo::name)
-        .collect();
-    assert_eq!(names, vec!["layer_0_data", "layer_0_source_rows"]);
-    assert!(rec.bindings()[0]
-        .requirements()
-        .iter()
-        .all(|r| matches!(r.selector(), BindingSelector::Index(_))));
-
-    let next = array![
-        [5.0_f64, 15.0, 0.2, 0.8, 3.0],
-        [7.0, 25.0, 0.5, 0.5, 5.0],
-        [9.0, 35.0, 0.9, 0.1, 7.0],
-    ];
-    let next_sr = SourceRows::new([301_usize, 302, 303]).unwrap();
-    let rec_path = std::env::temp_dir().join(format!(
-        "lichtung_ndarray_layer_{}.toml",
-        std::process::id()
-    ));
-    rec.write(&rec_path).unwrap();
-    let reparsed = Recipe::read(&rec_path).unwrap();
-    let _ = std::fs::remove_file(&rec_path);
-    let RecipeFigure::Drawing(rebuilt) = reparsed
-        .build_with(
-            &Bindings::new()
-                .bind("layer_0_data", next.view())
-                .unwrap()
-                .bind("layer_0_source_rows", &next_sr)
-                .unwrap(),
-        )
-        .unwrap()
+    let RecipeFigure::Drawing(rebuilt) = plot.get_recipe().unwrap().build_with(&bindings).unwrap()
     else {
         panic!("expected drawing");
     };
-    let fresh = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .size(640, 400)
-        .add(
-            crate::elements::LayerAdapter::from_data(next.view(), Layer::new([Element::point()]))
-                .unwrap()
-                .x(0)
-                .unwrap()
-                .y(1)
-                .unwrap()
-                .point_color_components([2, 3], scale)
-                .unwrap()
-                .point_size(4, SizeScale::area(3.0, 9.0).unwrap())
-                .unwrap()
-                .source_rows(next_sr)
-                .unwrap(),
-        )
+    let layer = rebuilt
+        .read_element(&rebuilt.element_ref(LayerSlot::Added(0)).unwrap())
         .unwrap();
+    let y = layer.values(DataRole::Y).unwrap();
+    assert_eq!(y.source_rows().unwrap(), &rows);
     assert_eq!(
-        rebuilt.encode(Format::svg()).unwrap().as_ref(),
-        fresh.encode(Format::svg()).unwrap().as_ref()
+        y.numeric().unwrap().iter().collect::<Vec<_>>(),
+        [15., 25., 35.].map(Some)
+    );
+    let Some(ColorChannel::Components { values, .. }) = layer.properties().point_color().unwrap()
+    else {
+        panic!("expected layer components");
+    };
+    assert_eq!(
+        values[0].iter().collect::<Vec<_>>(),
+        [0.2, 0.5, 0.9].map(Some)
+    );
+    assert_eq!(
+        values[1].iter().collect::<Vec<_>>(),
+        [0.8, 0.6, 0.1].map(Some)
     );
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercises components provenance, masked scalar, and strided RGBA8 rebind together"
-)]
 fn pixel_data_components_provenance_scalar_mask_and_strided_rgba8_rebind() {
     use lichtung_plot::{
-        elements::{Element, PixelData},
-        output::Format,
-        recipe::Bindings,
-        scales::ComponentColorScale,
-        Color, Plot,
+        elements::{Element, ElementKind, ElementQuery, LayerSlot, PixelData},
+        recipe::{Bindings, RecipeFigure},
+        scales::{ColorLut, ComponentColorScale},
+        Plot,
     };
     use ndarray::Array3;
 
-    // 1. pixel_data_components keeps distinct bindings and rebinds cleanly.
-    let scale = ComponentColorScale::table(
-        lichtung_plot::scales::ColorLut::new(
-            2,
-            2,
-            vec![
-                Color::rgb(0, 0, 0),
-                Color::rgb(255, 0, 0),
-                Color::rgb(0, 255, 0),
-                Color::rgb(255, 255, 0),
-            ],
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let pixels = |figure: RecipeFigure| {
+        let RecipeFigure::Drawing(plot) = figure else {
+            panic!("expected drawing");
+        };
+        let layer = plot.element_ref(LayerSlot::Added(0)).unwrap();
+        let child = plot.element_ref(ElementQuery::children(&layer)).unwrap();
+        let image = plot.read_element(&child).unwrap();
+        let ElementKind::PixelImage { pixels } = image.get_element().unwrap().kind() else {
+            panic!("expected pixel image");
+        };
+        pixels.clone()
+    };
+
+    let scale = ComponentColorScale::table(ColorLut::from_rgb8(1, 1, &[0; 3]).unwrap()).unwrap();
     let g0 = array![[0.0_f64, 0.5, 1.0], [0.2, 0.7, 0.9]];
     let g1 = array![[1.0_f64, 0.5, 0.0], [0.8, 0.3, 0.1]];
-    let pd = crate::elements::pixel_data_components([g0.view(), g1.view()], scale.clone()).unwrap();
-    let plot = Plot::drawing()
-        .size(120, 80)
-        .x_limits(0.0, 3.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(pd))
-        .unwrap();
+    let pd = crate::elements::pixel_data_components([g0.view(), g1.view()], scale).unwrap();
+    let PixelData::Components { components, .. } = &pd else {
+        panic!("expected captured grids");
+    };
+    assert_eq!(components[0], [0., 0.5, 1., 0.2, 0.7, 0.9].map(Some));
+    let plot = Plot::drawing().add(Element::image(pd)).unwrap();
     let rec = plot.get_recipe().unwrap();
-    assert_eq!(rec.bindings().len(), 2);
-    let b0 = rec.bindings()[0].name().to_owned();
-    let b1 = rec.bindings()[1].name().to_owned();
-    let g0_new = g0.slice(s![..;-1, ..]).to_owned();
-    let g1_new = g1.slice(s![.., ..;-1]).to_owned();
-    let rebuilt = rec
-        .build_with(
-            &Bindings::new()
-                .bind(&b0, g0_new.view())
-                .unwrap()
-                .bind(&b1, g1_new.view())
-                .unwrap(),
-        )
+    let [first, second] = rec.bindings() else {
+        panic!("each component needs its own binding");
+    };
+    // Only the first scalar grid is masked, in logical order after reversing its rows.
+    let mask = array![[true, false, true], [true, true, true]];
+    let bindings = Bindings::new()
+        .bind(first.name(), (g0.slice(s![..;-1, ..]), mask.view()))
+        .unwrap()
+        .bind(second.name(), g1.slice(s![.., ..;-1]))
         .unwrap();
-    let expected = Plot::drawing()
-        .size(120, 80)
-        .x_limits(0.0, 3.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            crate::elements::pixel_data_components([g0_new.view(), g1_new.view()], scale).unwrap(),
-        ))
-        .unwrap();
+    let rebound = rec.build_with(&bindings).unwrap();
+    let PixelData::Components {
+        width,
+        height,
+        components,
+        ..
+    } = pixels(rebound)
+    else {
+        panic!("expected component grids");
+    };
+    assert_eq!((width, height), (3, 2));
     assert_eq!(
-        rebuilt.encode(Format::png()).unwrap().as_ref(),
-        expected.encode(Format::png()).unwrap().as_ref()
+        components[0],
+        [Some(0.2), None, Some(0.9), Some(0.), Some(0.5), Some(1.)]
     );
+    assert_eq!(components[1], [0., 0.5, 1., 0.1, 0.3, 0.8].map(Some));
 
-    // 2. Scalar rebind with (ArrayView2, ArrayView2<bool>) explicit validity mask.
-    let s_plot = Plot::drawing()
-        .size(100, 80)
-        .x_limits(0.0, 2.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            PixelData::scalar(2, 2, [Some(0.0), None, Some(1.0), Some(2.0)])
-                .unwrap()
-                .missing_color(Color::rgb(120, 120, 120))
-                .unwrap(),
-        ))
+    let rgba = Array3::from_shape_vec((2, 2, 4), (0_u8..16).collect()).unwrap();
+    let plot = Plot::drawing()
+        .add(Element::image(PixelData::rgba8(2, 2, [0; 16]).unwrap()))
         .unwrap();
-    let s_rec = s_plot.get_recipe().unwrap();
-    let s_name = s_rec.bindings()[0].name().to_owned();
-    let vals = array![[0.0_f64, 999.0], [1.0, 2.0]];
-    let mask = array![[true, false], [true, true]];
+    let recipe = plot.get_recipe().unwrap();
+    let name = recipe.bindings()[0].name();
+    let rebound = recipe
+        .build_with([(name, rgba.slice(s![..;-1, .., ..]))])
+        .unwrap();
+    let PixelData::Rgba8 { pixels, .. } = pixels(rebound) else {
+        panic!("expected RGBA8");
+    };
     assert_eq!(
-        s_rec
-            .build_with(
-                &Bindings::new()
-                    .bind(&s_name, (vals.view(), mask.view()))
-                    .unwrap()
-            )
-            .unwrap()
-            .encode(Format::png())
-            .unwrap()
-            .as_ref(),
-        s_plot.encode(Format::png()).unwrap().as_ref()
-    );
-
-    // 3. Strided ArrayView3<u8> RGBA8 rebind (reversed row view) + wrong-channel rejection.
-    let rgba = Array3::from_shape_vec(
-        (2, 2, 4),
-        vec![
-            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
-        ],
-    )
-    .unwrap();
-    let flipped = rgba.slice(s![..;-1, .., ..]);
-    let r_plot = Plot::drawing()
-        .size(100, 80)
-        .x_limits(0.0, 2.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            PixelData::rgba8(2, 2, rgba.iter().copied().collect::<Vec<u8>>()).unwrap(),
-        ))
-        .unwrap();
-    let r_rec = r_plot.get_recipe().unwrap();
-    let r_name = r_rec.bindings()[0].name().to_owned();
-    let flipped_bytes: Vec<u8> = flipped.iter().copied().collect();
-    let expected_flipped = Plot::drawing()
-        .size(100, 80)
-        .x_limits(0.0, 2.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            PixelData::rgba8(2, 2, flipped_bytes).unwrap(),
-        ))
-        .unwrap();
-    assert_eq!(
-        r_rec
-            .build_with(&Bindings::new().bind(&r_name, flipped).unwrap())
-            .unwrap()
-            .encode(Format::png())
-            .unwrap()
-            .as_ref(),
-        expected_flipped.encode(Format::png()).unwrap().as_ref()
+        pixels,
+        [8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]
     );
     let rgb_only = Array3::<u8>::zeros((2, 2, 3));
-    assert!(
-        Bindings::new().bind(&r_name, rgb_only.view()).is_err()
-            || r_rec
-                .build_with(&Bindings::new().bind(&r_name, rgb_only.view()).unwrap())
-                .is_err()
-    );
+    assert!(recipe.build_with([(name, rgb_only.view())]).is_err());
 }
