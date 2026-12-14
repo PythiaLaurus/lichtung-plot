@@ -15,7 +15,9 @@ ClipName: _TypeAlias = _Literal["panel", "visible"]
 
 from ._native import (
     Affine2D,
+    Axis,
     AxisInterval,
+    AxisOptions,
     AxisRef,
     AxisScale,
     Coordinates,
@@ -38,7 +40,9 @@ from ._native import (
 __all__ = [
     "Affine2D",
     "AspectInput",
+    "Axis",
     "AxisInterval",
+    "AxisOptions",
     "AxisRef",
     "AxisScale",
     "AxisSide",

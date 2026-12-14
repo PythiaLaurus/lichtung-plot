@@ -1,0 +1,285 @@
+//! Independent numeric axes use the same native policies as Plot.axis_in.
+
+use lichtung_plot::coordinates::{Axis, AxisOptions, AxisValue, MajorTicks};
+use lichtung_plot::layout::PanelContent;
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::{PyString, PyTuple};
+use pyo3::{PyTraverseError, PyVisit};
+
+use super::scale::PyAxisScale;
+use super::{
+    is_omitted, omitted, PyAxisInterval, PyMinorTicks, PyNumericFormat, PyText, PyTickGeneration,
+};
+use crate::callbacks::{self, CallbackRoots};
+use crate::native_error;
+use crate::values::{data::capture_axis_value, object_model::extract_axis_options};
+
+/// Keep policies separate: reading back a locator must not pin a formatter.
+#[derive(Default)]
+pub(crate) struct AxisRoots {
+    pub(crate) scale: CallbackRoots,
+    pub(crate) generation: CallbackRoots,
+    pub(crate) format: CallbackRoots,
+    pub(crate) minor: CallbackRoots,
+}
+
+impl AxisRoots {
+    pub(crate) fn into_roots(self) -> CallbackRoots {
+        [self.scale, self.generation, self.format, self.minor]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    fn groups(&self) -> [&CallbackRoots; 4] {
+        [&self.scale, &self.generation, &self.format, &self.minor]
+    }
+}
+
+fn policy_roots(py: Python<'_>, roots: &CallbackRoots) -> PyResult<CallbackRoots> {
+    callbacks::ensure_live(py, roots)?;
+    callbacks::clone_roots(py, roots)
+}
+
+fn numeric(value: &AxisValue) -> PyResult<f64> {
+    value
+        .as_numeric()
+        .ok_or_else(|| PyTypeError::new_err("Axis requires numeric coordinates"))
+}
+
+fn window_pair(window: &Bound<'_, PyTuple>) -> PyResult<(f64, f64)> {
+    if window.len() != 2 {
+        return Err(PyValueError::new_err("window must be a (min, max) tuple"));
+    }
+    Ok((
+        numeric(&capture_axis_value(&window.get_item(0)?)?)?,
+        numeric(&capture_axis_value(&window.get_item(1)?)?)?,
+    ))
+}
+
+// The native Axis owns rich exact labels. The shared axis_in decoder
+// handles "auto" and numeric generation policies, but also accepts time
+// policies and literal-only ticks for plots, which must not reach this axis.
+fn exact_major(value: &Bound<'_, PyAny>) -> PyResult<MajorTicks> {
+    if value.is_instance_of::<super::PyTimeTicks>() {
+        return Err(PyTypeError::new_err(
+            "Axis requires numeric ticks, not TimeTicks",
+        ));
+    }
+    let exact = crate::input::display_ticks(value)?
+        .into_iter()
+        .map(|(position, text)| Ok((numeric(&position)?, text)))
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(MajorTicks::exact(exact))
+}
+
+/// A numeric ruler with its own window, for placement in a Canvas grid.
+#[pyclass(name = "Axis", module = "lichtung_plot.coordinates", frozen, weakref)]
+pub(crate) struct PyAxis {
+    native: Axis,
+    roots: AxisRoots,
+}
+
+impl PyAxis {
+    pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
+        let content = PanelContent::try_from(&self.native).map_err(native_error)?;
+        let mut roots = Vec::new();
+        for group in self.roots.groups() {
+            callbacks::ensure_live(py, group)?;
+            roots.extend(group.iter().map(|root| root.clone_ref(py)));
+        }
+        Ok((content, roots))
+    }
+}
+
+// Generate real keyword signatures for all four native constructors.
+macro_rules! axis_factories {
+    ($($side:ident),+) => {
+        #[pymethods]
+        impl PyAxis {
+            $(
+                /// Capture the numeric window, tick declarations and presentation policies.
+                #[staticmethod]
+                #[pyo3(signature = (*, window, scale=None, reversed=None, major=None, ticks=None,
+                    minor=None, minor_ticks=None, breaks=None, format=None, minor_format=omitted(),
+                    title=None, visible=None, result_unit=None))]
+                #[allow(clippy::too_many_arguments, reason = "shared axis_in keywords")]
+                fn $side(
+                    window: &Bound<'_, PyTuple>,
+                    scale: Option<&Bound<'_, PyAny>>,
+                    reversed: Option<bool>,
+                    major: Option<&Bound<'_, PyAny>>,
+                    ticks: Option<&Bound<'_, PyAny>>,
+                    minor: Option<&Bound<'_, PyAny>>,
+                    minor_ticks: Option<&Bound<'_, PyAny>>,
+                    breaks: Option<&Bound<'_, PyAny>>,
+                    format: Option<&Bound<'_, PyAny>>,
+                    minor_format: Py<PyAny>,
+                    title: Option<&Bound<'_, PyAny>>,
+                    visible: Option<bool>,
+                    result_unit: Option<String>,
+                ) -> PyResult<Self> {
+                    let mut axis = Axis::$side(window_pair(window)?).map_err(native_error)?;
+                    if major.is_some() && ticks.is_some() {
+                        return Err(PyValueError::new_err("pass at most one of `major` or `ticks`"));
+                    }
+                    let policy = match major.or(ticks) {
+                        Some(value) if value.is_instance_of::<PyString>() => Some(value),
+                        Some(value) if major.is_some() && value.is_instance_of::<PyTickGeneration>() => Some(value),
+                        Some(value) => {
+                            axis = axis.major(exact_major(value)?);
+                            None
+                        }
+                        None => None,
+                    };
+                    let minor_format = &minor_format.into_bound(window.py());
+                    let (options, roots) = extract_axis_options(
+                        None, scale, reversed, policy, None, minor, minor_ticks, breaks,
+                        format, false, (!is_omitted(minor_format)).then_some(minor_format),
+                        minor_format.is_none(), title, visible, result_unit, false,
+                    )?;
+                    Ok(Self { native: axis.options(options), roots })
+                }
+            )+
+
+            #[getter]
+            fn side(&self) -> &'static str {
+                self.native.side().as_str()
+            }
+
+            /// Read the immutable declaration, before tick selection and layout.
+            fn get_options(slf: &Bound<'_, Self>) -> PyAxisOptions {
+                PyAxisOptions { axis: slf.clone().unbind() }
+            }
+
+            #[allow(clippy::needless_pass_by_value, reason = "PyO3 traversal signature")]
+            fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+                for root in self.roots.groups().into_iter().flatten() {
+                    visit.call(root)?;
+                }
+                Ok(())
+            }
+        }
+    };
+}
+
+axis_factories!(bottom, top, left, right);
+
+/// Read-only view of the native declaration. No generated positions or fitted text.
+#[pyclass(name = "AxisOptions", module = "lichtung_plot.coordinates", frozen)]
+struct PyAxisOptions {
+    axis: Py<PyAxis>,
+}
+
+impl PyAxisOptions {
+    fn native(&self) -> &AxisOptions {
+        self.axis.get().native.get_options()
+    }
+}
+
+#[pymethods]
+impl PyAxisOptions {
+    #[getter]
+    fn window(&self) -> (f64, f64) {
+        self.native().window.expect("independent numeric window")
+    }
+
+    #[getter]
+    fn scale(&self, py: Python<'_>) -> PyResult<PyAxisScale> {
+        Ok(PyAxisScale::from_parts(
+            self.native().scale.clone(),
+            policy_roots(py, &self.axis.get().roots.scale)?,
+        ))
+    }
+
+    #[getter]
+    fn reversed(&self) -> bool {
+        self.native().reversed
+    }
+
+    #[getter]
+    fn breaks<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native()
+                .breaks
+                .iter()
+                .copied()
+                .map(|native| PyAxisInterval { native }),
+        )
+    }
+
+    /// Explicit positions and full Text labels in declaration order, or None.
+    #[getter]
+    fn exact_ticks<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.axis
+            .get()
+            .native
+            .get_major()
+            .map(|ticks| {
+                PyTuple::new(
+                    py,
+                    ticks
+                        .into_iter()
+                        .map(|(pos, native)| (pos, PyText { native })),
+                )
+            })
+            .transpose()
+    }
+
+    #[getter]
+    fn generation(&self, py: Python<'_>) -> PyResult<PyTickGeneration> {
+        Ok(PyTickGeneration::from_parts(
+            self.native().generation.clone(),
+            policy_roots(py, &self.axis.get().roots.generation)?,
+        ))
+    }
+
+    #[getter]
+    fn format(&self, py: Python<'_>) -> PyResult<Option<PyNumericFormat>> {
+        self.native()
+            .format
+            .as_deref()
+            .map(|fmt| {
+                Ok(PyNumericFormat::from_parts(
+                    fmt.clone(),
+                    policy_roots(py, &self.axis.get().roots.format)?,
+                ))
+            })
+            .transpose()
+    }
+
+    #[getter]
+    fn minor_ticks(&self, py: Python<'_>) -> PyResult<PyMinorTicks> {
+        Ok(PyMinorTicks::from_parts(
+            self.native().minor_ticks.clone(),
+            policy_roots(py, &self.axis.get().roots.minor)?,
+        ))
+    }
+
+    #[getter]
+    fn title(&self) -> Option<PyText> {
+        self.native().label.clone().map(|native| PyText { native })
+    }
+
+    #[getter]
+    fn visible(&self) -> bool {
+        self.native().visible
+    }
+
+    #[getter]
+    fn result_unit(&self) -> Option<&str> {
+        self.native().result_unit.as_deref()
+    }
+
+    #[expect(clippy::needless_pass_by_value, reason = "PyO3 traversal signature")]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self.axis)
+    }
+}
+
+pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyAxis>()?;
+    module.add_class::<PyAxisOptions>()
+}

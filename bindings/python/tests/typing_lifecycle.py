@@ -5,7 +5,7 @@ from io import BytesIO
 
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
-from lichtung_plot.coordinates import AxisRef
+from lichtung_plot.coordinates import Axis, AxisRef, TimeTicks
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
@@ -181,6 +181,15 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
     sc.get_line_width_label()  # type: ignore[attr-defined]
     line.get_color_label()  # type: ignore[attr-defined]
+
+
+def axis_panel_contract(times: TimeTicks, labels: list[tuple[float, str]]) -> None:
+    axis = Axis.bottom(window=(0, 1), major=[(0, "0"), (1, Text.math("x"))])
+    assert_type(axis.get_options().exact_ticks, tuple[tuple[float, Text], ...] | None)
+    Canvas.grid(1, 1).panel(0, 0, axis)
+    Axis.top(window=(0, 1), ticks=labels)
+    Axis.right(window=(0, 1), major=times)  # type: ignore[call-overload]
+    Axis.bottom(window=(0, 1), major=[("category", "label")])  # type: ignore[list-item]
 
 
 def guide_panel_contract() -> None:

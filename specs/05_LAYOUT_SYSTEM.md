@@ -2499,7 +2499,7 @@ Extra space expands chrome, not text. No topology repacking.
 Specialized records retain semantic category/source/declaration order; guide
 sections are stable descendants of their original guide slot.
 
-#### Independent numeric axes (Rust Canvas)
+#### Independent numeric axes (Canvas)
 
 `coordinates::Axis::{bottom,top,left,right}((min, max))?` takes a finite
 strictly ascending numeric window. This declaration is a complete native
@@ -2517,6 +2517,16 @@ takes `AxisTick` or `(f64, Text)` items. `get_major()` retains rich labels.
 Use the actual scale, breaks and assigned span for projection, generation
 and formatting. Numeric callbacks receive the actual Canvas anchor and
 explicit domain. Exact ticks keep input order even on a reversed scale.
+
+Python exposes `Axis` and the read-only `AxisOptions` view in
+`lichtung_plot.coordinates`. Use `Axis.bottom(window=(0, 10), major=...)`
+or `top`, `left`, `right` with numeric `axis_in` keywords. Exact major
+inputs are lists or tuples of `(number, str | Text)` pairs. Read them
+as `axis.get_options().exact_ticks` with native Text labels, independently
+of `generation`. A returned policy retains its own Python callbacks.
+`Canvas.panel` captures the declaration and roots at the actual anchor;
+an adjacent placement cannot retire them. The Python layout roles are
+`LayoutRole.AXIS_PANEL` and `LayoutRole.AXIS_SPINE`.
 
 Admit the title and label sources to the root font census. Use the primary
 axis cell, fit, title and minor-tick plans and Canvas theme. A present

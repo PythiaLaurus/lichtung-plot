@@ -141,13 +141,17 @@ impl PyCanvasOwner {
                 .try_reserve(roots.len())
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             let canvas = Arc::make_mut(native);
+            let replaces_region = overwrite && matches!(target, PanelTarget::Grid { .. });
             let placed = target
                 .place(canvas, content, overwrite)
                 .map_err(crate::native_error)?;
+            // A grid overwrite can also evict a span whose anchor lies outside it.
             let mut index = 0;
             while index < roots.len() {
                 let anchor = roots[index].anchor;
-                if anchor == placed || !canvas.contains_plot_anchor(anchor.0, anchor.1) {
+                if anchor == placed
+                    || (replaces_region && !canvas.contains_slot_anchor(anchor.0, anchor.1))
+                {
                     retired.push(roots.swap_remove(index));
                 } else {
                     index += 1;
@@ -482,6 +486,8 @@ impl PyCanvasOwner {
             )
         } else if let Ok(panel) = content.extract::<PyRef<'_, values::text_owners::PyTextPanel>>() {
             (panel.native.clone().into(), Vec::new())
+        } else if let Ok(axis) = content.cast::<values::numeric::PyAxis>() {
+            axis.get().panel_content(py)?
         } else if let Ok(group) = content.extract::<PyRef<'_, values::PyLegendGroup>>() {
             (
                 PanelContent::try_from(&group.native).map_err(crate::native_error)?,
@@ -506,7 +512,7 @@ impl PyCanvasOwner {
             )
         } else {
             return Err(PyTypeError::new_err(
-                "panel content expects Text, TextPanel, LegendGroup, Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
+                "panel content expects Text, TextPanel, Axis, LegendGroup, Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
             ));
         };
         Self::place_content(slf, target, panel_content, roots, Vec::new(), overwrite)

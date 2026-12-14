@@ -417,6 +417,39 @@ single-cell text panels, panel-title alignment and native range groups.
 explicitly unavailable Forest estimates and annotated/highlighted Heatmap cells.
 Its synthetic values and supplied bounds are illustrative, not inferential results.
 
+## Independent numeric axes
+
+Place a ruler in a Canvas without a data plot. Choose `Axis.bottom`, `top`,
+`left` or `right` and supply an increasing numeric window.
+
+```python
+from lichtung_plot import Canvas, Text
+from lichtung_plot.coordinates import Axis, AxisRef
+from lichtung_plot.layout import PanelPath, RectRef
+from lichtung_plot.text import TextTarget
+
+ruler = Axis.bottom(
+    window=(0, 10), major=[(0, "0"), (2, Text.math("2")), (10, "10")],
+    title="Time (s)",
+)
+options = ruler.get_options()
+out = Canvas.grid(1, 2).panel(0, 0, ruler, column_span=2).name_panel(0, 0, "time").render()
+anchor = PanelPath.root().panel("time")
+frame = out.layout_report().rect(RectRef.panel(anchor))
+second = out.text_metrics(TextTarget.tick_label(AxisRef.x(), 1), panel=anchor)
+```
+
+`get_options()` reads the immutable declaration. `exact_ticks` retains the
+original positions and `Text` labels; it is `None` when using `generation`.
+Omit `major` for automatic ticks or pass a `TickGeneration`. Use the numeric
+`axis_in` keywords for `scale`, `reversed`, `breaks`, `format`, `minor`,
+`minor_format`, `title`, `visible` and `result_unit`. The effective minor
+formatter is available through `options.minor_ticks.get_format()`.
+
+The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
+`LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets
+and `AxisRef.y()` for vertical ones. See `specs/05_LAYOUT_SYSTEM.md`.
+
 ## Independent legend panels
 
 Use a `LegendGroup` to explain literal colors in a Canvas grid. It needs no

@@ -3,7 +3,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Seq
 from datetime import date, date as _date, datetime, timedelta
 from os import PathLike
 from pathlib import Path
-from typing import ContextManager, Generic, Literal, NoReturn, TypeAlias, TypeVar, final, overload
+from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, TypeAlias, TypeVar, final, overload
 
 from ._owners import (
     _Array,
@@ -36,7 +36,7 @@ from .elements import (
     MemberKind,
     SignificanceMark,
 )
-from .coordinates import CalendarUnit
+from .coordinates import AxisSide, CalendarUnit
 from .formatting import NumericTarget, TimeGranularity
 from .text import (
     FontDiscovery, FontStyle, FontSupport, MathBreaks, MathDirection, MathStyle, TextRunKind, TextSyntax,
@@ -192,6 +192,8 @@ __all__: list[str] = [
     "NumericValueContext",
     "NumericSetContext",
     "TickContext",
+    "Axis",
+    "AxisOptions",
     "AxisScale",
     "AxisInterval",
     "AxisRef",
@@ -7783,6 +7785,75 @@ def _pixels_into(
     region: RegionInput = None, pad: Padding = None, transparent: bool = False,
     matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
 ) -> None: ...
+
+_AxisTickPair: TypeAlias = tuple[float, str | Text]
+_AxisTick = TypeVar("_AxisTick", bound=_AxisTickPair)
+_AxisTicks: TypeAlias = list[_AxisTickPair] | tuple[_AxisTickPair, ...] | Literal["auto"]
+
+@final
+class AxisOptions:
+    def __new__(cls, _unavailable: NoReturn, /) -> AxisOptions: ...
+    @property
+    def window(self) -> tuple[float, float]: ...
+    @property
+    def scale(self) -> AxisScale: ...
+    @property
+    def reversed(self) -> bool: ...
+    @property
+    def breaks(self) -> tuple[AxisInterval, ...]: ...
+    @property
+    def exact_ticks(self) -> tuple[tuple[float, Text], ...] | None: ...
+    @property
+    def generation(self) -> TickGeneration: ...
+    @property
+    def format(self) -> NumericFormat | None: ...
+    @property
+    def minor_ticks(self) -> MinorTicks: ...
+    @property
+    def title(self) -> Text | None: ...
+    @property
+    def visible(self) -> bool: ...
+    @property
+    def result_unit(self) -> str | None: ...
+
+# The four native factories have the same keyword-only call signature.
+# Contextualize mixed literals first, then accept invariant lists of narrower pairs.
+class _AxisFactory(Protocol):
+    @overload
+    def __call__(
+        self, *, window: tuple[float, float],
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | _AxisTicks | None = None,
+        ticks: _AxisTicks | None = None,
+        minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
+        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+    ) -> Axis: ...
+    @overload
+    def __call__(
+        self, *, window: tuple[float, float],
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | list[_AxisTick] | None = None,
+        ticks: list[_AxisTick] | None = None,
+        minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
+        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+    ) -> Axis: ...
+
+@final
+class Axis:
+    def __new__(cls, _unavailable: NoReturn, /) -> Axis: ...
+    @property
+    def side(self) -> AxisSide: ...
+    def get_options(self) -> AxisOptions: ...
+    bottom: ClassVar[_AxisFactory]
+    top: ClassVar[_AxisFactory]
+    left: ClassVar[_AxisFactory]
+    right: ClassVar[_AxisFactory]
 
 @final
 class AxisScale:
