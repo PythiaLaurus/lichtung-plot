@@ -578,6 +578,23 @@ for no title. Place the group itself, without image options. Replacing it with
 still describes the original group. See `specs/08_GUIDE_SYSTEM.md` for the
 native guide contract.
 
+### Read guide hits
+
+For each hit from `frame.hit_test(x, y)`, read `guide = hit.guide`. It is
+`None` for an element hit. Otherwise `hit.panel` identifies the destination
+panel, including for a moved legend. The read-only `guide.section` and
+`guide.index` are zero-based positions in the complete guide and its section.
+Use `guide.kind` to select the applicable fields:
+
+| `guide.kind` | Fields |
+| --- | --- |
+| `"swatch"` | `color` is the original RGBA `Color`. |
+| `"colorbar_tick"` | `value` is the original float, before scaling or label formatting. |
+| `"colorbar_bin"` | `lower` and `upper` are the original boundaries, `closed` identifies the included endpoints, and `color` is the bin's RGBA `Color` before compositing. |
+
+Other fields return `None`. As with `IntervalKey.closed`, `"left"` includes
+the lower endpoint, `"right"` the upper, `"both"` both and `"neither"` neither.
+
 ## Alpha
 
 Use the same finite [0,1] coefficient for Color, theme roles and scientific

@@ -294,6 +294,13 @@ These hits have no element, layer, data position or observation rows.
 Ordinary rendering builds no pick index. Unrouted Plot and automatic Shared
 colorbars participate only in occlusion.
 
+Python `hit.guide` returns the same read-only `GuideHit` as for swatches.
+`kind`, `section` and `index` identify every guide hit. A `"colorbar_tick"`
+exposes the unformatted `value` as a Python `float`. A `"colorbar_bin"`
+exposes `lower`, `upper`, `closed` (using `IntervalKey.closed` spellings)
+and `color`. Both bins and `"swatch"` hits retain the original RGBA `Color`.
+Fields that do not apply to the current kind return `None`.
+
 ## Typed Identities And Provenance
 
 Raw field/category identities retain the complete original RawKey independently

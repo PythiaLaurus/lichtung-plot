@@ -510,6 +510,15 @@ impl PyLocalTimestamp {
     }
 }
 
+pub(super) fn interval_closed_name(closed: IntervalClosed) -> &'static str {
+    match closed {
+        IntervalClosed::Left => "left",
+        IntervalClosed::Right => "right",
+        IntervalClosed::Both => "both",
+        IntervalClosed::Neither => "neither",
+    }
+}
+
 #[pyclass(
     name = "IntervalKey",
     module = "lichtung_plot.data",
@@ -535,12 +544,7 @@ impl PyIntervalKey {
     }
     #[getter]
     fn closed(&self) -> &'static str {
-        match self.native.closed() {
-            IntervalClosed::Left => "left",
-            IntervalClosed::Right => "right",
-            IntervalClosed::Both => "both",
-            IntervalClosed::Neither => "neither",
-        }
+        interval_closed_name(self.native.closed())
     }
 }
 
