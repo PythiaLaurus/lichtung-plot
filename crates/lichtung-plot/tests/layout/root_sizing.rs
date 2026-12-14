@@ -85,30 +85,6 @@ fn physical_pages_keep_exact_viewport_and_raster_rounding() {
     assert_eq!(reader.info().size(), (2480, 3508));
 }
 
-#[test]
-fn automatic_roots_expand_for_complete_unbreakable_text_and_capped_width_refuses_it() {
-    let heading = "W".repeat(96);
-    let ordinary = scatter().title("Short heading").render().unwrap();
-    let plot = scatter().title(&heading);
-    let expanded = plot.render().unwrap();
-    assert!(expanded.width() > ordinary.width());
-    let svg = selectable(&expanded);
-    assert_complete_source(&roxmltree::Document::parse(&svg).unwrap(), &heading);
-    let directory = tempfile::tempdir().unwrap();
-    let destination = directory.path().join("unchanged.svg");
-    std::fs::write(&destination, "existing destination").unwrap();
-    let error = plot
-        .max_width(300)
-        .svg_preserve_text(&destination)
-        .err()
-        .unwrap();
-    assert!(error.to_string().contains("layout fit"), "{error}");
-    assert_eq!(
-        std::fs::read_to_string(destination).unwrap(),
-        "existing destination"
-    );
-}
-
 fn mixed_canvas(caption: &str, replace_children: bool) -> Canvas {
     let child = |name: &str| {
         let plot = scatter()

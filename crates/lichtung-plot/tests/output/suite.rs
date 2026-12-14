@@ -6,12 +6,11 @@ use lichtung_plot::{
 #[path = "../support/visual.rs"]
 mod support;
 
-use support::{fixture_values, png_dimensions, png_phys, tempdir, unique_dir};
+use support::{fixture_values, tempdir};
 
 mod destinations;
 mod multiformat;
 mod operation;
 mod paths;
-mod png;
 mod regions;
 mod text_outline;

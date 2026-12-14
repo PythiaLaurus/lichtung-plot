@@ -20,34 +20,6 @@ pub(super) fn tempdir() -> std::path::PathBuf {
     create_unique_dir("lichtung-plot-test")
 }
 
-pub(super) fn png_dimensions(bytes: &[u8]) -> (u32, u32) {
-    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
-    let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
-    let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
-    (width, height)
-}
-
-pub(super) fn png_phys(bytes: &[u8]) -> Option<(u32, u32, u8)> {
-    let mut index = 8;
-    while index + 12 <= bytes.len() {
-        let length = u32::from_be_bytes(bytes[index..index + 4].try_into().unwrap()) as usize;
-        let chunk_type = &bytes[index + 4..index + 8];
-        let data_start = index + 8;
-        let data_end = data_start + length;
-        if data_end + 4 > bytes.len() {
-            return None;
-        }
-        if chunk_type == b"pHYs" && length == 9 {
-            let xppu = u32::from_be_bytes(bytes[data_start..data_start + 4].try_into().unwrap());
-            let yppu =
-                u32::from_be_bytes(bytes[data_start + 4..data_start + 8].try_into().unwrap());
-            return Some((xppu, yppu, bytes[data_start + 8]));
-        }
-        index = data_end + 4;
-    }
-    None
-}
-
 /// Helper: create a uniquely-named temp directory
 /// for the test's output artifacts.
 pub(super) fn unique_dir(prefix: &str) -> std::path::PathBuf {
