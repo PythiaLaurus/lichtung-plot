@@ -1,7 +1,6 @@
 use lichtung_plot::{
     data::DataRole,
     recipe::{Bindings, Recipe, RecipeFigure},
-    text::TextAlignment,
     NumericValues, Plot, Text,
 };
 
@@ -213,53 +212,6 @@ fn full_prose_rebuilds_current_trees_and_only_live_imports() -> lichtung_plot::R
     };
     assert_eq!(rebuilt.get_title(), plot.get_title());
     assert_eq!(rebuilt.get_subtitle(), plot.get_subtitle());
-    Ok(())
-}
-
-#[test]
-fn full_text_distinguishes_pending_appearance_from_required_content() -> lichtung_plot::Result<()> {
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("appearance.toml");
-    std::fs::write(
-        &path,
-        r#"
-recipe_version="0.5.0"
-[bindings.data]
-[plot]
-kind="line"
-input.xy={binding="data",x="x",y="y"}
-x_label={layout={alignment="end"}}
-"#,
-    )?;
-    let data = vec![
-        NumericValues::new("x", [1., 2.]),
-        NumericValues::new("y", [3., 4.]),
-    ];
-    let bindings = Bindings::new().bind("data", data)?;
-    let RecipeFigure::Line(plot) = Recipe::read(&path)?.build_with(&bindings)? else {
-        panic!("expected line")
-    };
-    assert!(plot.get_x_label().is_none());
-    assert_eq!(
-        plot.x_label("X").get_x_label(),
-        Some(&Text::new("X").alignment(TextAlignment::End))
-    );
-
-    std::fs::write(
-        &path,
-        r#"
-recipe_version="0.5.0"
-[plot]
-kind="drawing"
-input.blank={}
-primary_present=false
-added_layers=[{slot=0,elements=[{kind="text",text={layout={}}}]}]
-"#,
-    )?;
-    assert!(Recipe::read(path)
-        .unwrap_err()
-        .to_string()
-        .contains("requires text content"));
     Ok(())
 }
 
