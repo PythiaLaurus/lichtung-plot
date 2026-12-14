@@ -5,6 +5,7 @@ use lichtung_plot::{
     output::Format,
     recipe::{Bindings, Recipe, RecipeFigure},
     scales::SizeScale,
+    style::Paint,
     Canvas, Color, NumericValues, Plot,
 };
 
@@ -489,6 +490,38 @@ input.wide = { binding = "data", x = "t", x_type = "instant", y = { keys = ["a",
         [5., 8., 6., 9.].map(f64::to_bits)
     );
 
+    Ok(())
+}
+
+#[test]
+fn grouped_markers_pick_the_original_rows_one_nanosecond_apart() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{coordinates::AxisRef, data::TimeValues, elements::Path2D};
+    let t0 = 1_800_000_000_000_000_000_i128;
+    let markers = Element::markers(
+        TimeValues::unix_ns("t", [Some(t0), Some(t0 + 1)])?,
+        NumericValues::new("y", [1., 2.]),
+        Element::path(Path2D::circle(0., 0., 2.5)?).fill(Paint::solid(Color::rgb(200, 0, 0))),
+    )?
+    .marker_source_rows(SourceRows::new([17, 42])?)?;
+    let plot = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .add(Element::group([markers]))?;
+    let pick = plot.render_for_picking()?;
+    let pts: Vec<_> = pick
+        .elements()
+        .iter()
+        .filter(|e| e.role() == ElementRole::Point)
+        .collect();
+    assert_eq!(pts.len(), 2);
+    assert_eq!(pts[0].source_rows().unwrap().as_slice(), &[17]);
+    assert_eq!(pts[1].source_rows().unwrap().as_slice(), &[42]);
+    for (pt, expected) in pts.iter().zip([t0, t0 + 1]) {
+        let x = pt.data_position().unwrap().get_x();
+        assert_eq!(x.get_instant_value().unwrap().unix_ns(), expected);
+    }
+    // Keeping typed metadata alone is insufficient if the projected positions collapse.
+    let first = pts[0].ink_bounds().unwrap();
+    assert!(first.left() + first.width() < pts[1].ink_bounds().unwrap().left());
     Ok(())
 }
 

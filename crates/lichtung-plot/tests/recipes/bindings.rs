@@ -250,6 +250,28 @@ labels_at={values="eq",syntax="math",alpha=0.0,color='#123456',layout={}}
 }
 
 #[test]
+fn text_precision_and_json_integer_zero_preserve_role_semantics() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let path = root.join("trend.toml");
+    std::fs::write(root.join("trend.json"), r#"{"time":[-0,2],"mean":[1,3]}"#).unwrap();
+    let recipe = file_recipe(
+        &path,
+        "path=\"trend.json\"",
+        "input.xy={x=\"time\",y=\"mean\"}\nsource_rows=\"time\"",
+    );
+    let RecipeFigure::Line(plot) = recipe.build().unwrap() else {
+        panic!("Line")
+    };
+    let x = plot.data(DataRole::X).unwrap();
+    assert_eq!(
+        x.numeric().unwrap().get(0).unwrap().unwrap().to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert_eq!(x.source_rows().unwrap().as_slice(), &[0, 2]);
+}
+
+#[test]
 fn fixed_paths_share_one_indexed_source_then_belong_to_the_native_drawing(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
