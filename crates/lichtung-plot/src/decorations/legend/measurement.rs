@@ -1063,6 +1063,37 @@ pub(super) fn panel_intrinsics(
     let descriptor = &slot.descriptor;
     let (metrics, frame_minimum) = Legend::allocation_metrics(descriptor, theme, placement)?;
     let mut intrinsics = guide_intrinsics(descriptor, placement, theme, &metrics)?;
+    // Share one initial probe width across all continuous sections so
+    // section-local updates neither depend on declaration order nor rescan O(N²).
+    // Include unwrapped explanation widths so minimum_height never over-reserves
+    // wrapped lines that unwrap at a wider assigned width.
+    let mut explanations = Vec::new();
+    let color_width = if descriptor.continuous().is_some() {
+        fit::reserve(
+            &mut explanations,
+            descriptor.sections.len(),
+            "guide explanation widths",
+        )?;
+        let mut width = preferred_content_width(&intrinsics)?;
+        for section in descriptor.sections.iter() {
+            crate::operation::check()?;
+            let explanation = match &section.body {
+                GuideSectionBody::ContinuousColor(color) => {
+                    explanation_widths(color.ticks.numeric.explanation.as_ref(), theme)?
+                }
+                _ => None,
+            };
+            if let Some((_, preferred)) = &explanation {
+                if width.compare(preferred).is_lt() {
+                    width = preferred.times(1);
+                }
+            }
+            explanations.push(explanation);
+        }
+        Some(add(hard(&width)?, 1)?)
+    } else {
+        None
+    };
     let mut min_height = length(0)?;
     for (ordinal, section) in descriptor.sections.iter().enumerate() {
         crate::operation::check()?;
@@ -1084,14 +1115,13 @@ pub(super) fn panel_intrinsics(
             GuideSectionBody::ContinuousColor(color) => {
                 let scope =
                     FitScope::new(&slot.owner, 0).child(AddressRole::LegendSection, ordinal)?;
-                let width = add(hard(&preferred_content_width(&intrinsics)?)?, 1)?;
+                let width = color_width.expect("continuous guide probe width");
                 let body = ColorContent::prepare(color, width, horizontal, theme, &metrics, &scope)
                     .map_err(PlanError::into_error)?;
                 if horizontal {
                     let section = &mut intrinsics[ordinal];
                     section.strip_widths = Some(body.horizontal_widths(&metrics)?);
-                    section.explanation =
-                        explanation_widths(color.ticks.numeric.explanation.as_ref(), theme)?;
+                    section.explanation = explanations[ordinal].take();
                 }
                 body.track(&length(0)?, &metrics)?.min
             }
@@ -1114,6 +1144,7 @@ fn section_widths(
     let mut minimum = length(0)?;
     let preferred = preferred_content_width(&intrinsics)?;
     for section in intrinsics {
+        crate::operation::check()?;
         title = title.max(section.title_minimum);
         for candidate in std::iter::once(length(section.title_minimum)?)
             .chain(section.strip_widths.map(|(minimum, _)| minimum))
@@ -1140,6 +1171,7 @@ fn section_widths(
 fn preferred_content_width(intrinsics: &[SectionIntrinsics]) -> Result<ExactLength, Error> {
     let mut preferred = length(0)?;
     for section in intrinsics {
+        crate::operation::check()?;
         let title = length(add(section.title_preferred, 1)?)?;
         let symbols = (!section.entries.is_empty())
             .then(|| length(add(section.preferred_column, 1)?))
