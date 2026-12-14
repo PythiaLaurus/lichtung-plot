@@ -1908,9 +1908,9 @@ pub(crate) fn extract_breaks_seq(
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "decodes the complete DF16 Plot.axis_in option patch with typed temporal values and explicit clear flags"
+    reason = "shared Axis and Plot.axis_in keywords with typed temporal values and explicit clear flags"
 )]
-pub(crate) fn extract_axis_in_options(
+pub(crate) fn extract_axis_options(
     window: Option<&Bound<'_, PyAny>>,
     scale: Option<&Bound<'_, PyAny>>,
     reversed: Option<bool>,
@@ -1927,9 +1927,9 @@ pub(crate) fn extract_axis_in_options(
     visible: Option<bool>,
     result_unit: Option<String>,
     clear_result_unit: bool,
-) -> PyResult<(core::coordinates::AxisOptions, callbacks::CallbackRoots)> {
+) -> PyResult<(core::coordinates::AxisOptions, super::numeric::AxisRoots)> {
     let mut opts = core::coordinates::AxisOptions::default();
-    let mut roots = Vec::new();
+    let mut roots = super::numeric::AxisRoots::default();
     if let Some(w) = window {
         if let Ok(s) = w.extract::<&str>() {
             if s != "auto" {
@@ -1953,14 +1953,14 @@ pub(crate) fn extract_axis_in_options(
     if let Some(sc) = scale {
         let (parsed, sc_roots) = super::numeric::scale::extract_axis_scale(sc.py(), sc)?;
         opts = opts.scale(parsed);
-        roots.extend(sc_roots);
+        roots.scale = sc_roots;
     }
     if let Some(rev) = reversed {
         opts = opts.reversed(rev);
     }
     if major.is_some() && ticks.is_some() {
         return Err(PyValueError::new_err(
-            "axis_in: pass at most one of `major` or `ticks`",
+            "pass at most one of `major` or `ticks`",
         ));
     }
     if let Some(m) = major.or(ticks) {
@@ -1975,11 +1975,11 @@ pub(crate) fn extract_axis_in_options(
         } else if let Ok(gen) = m.extract::<PyRef<'_, crate::values::numeric::PyTickGeneration>>() {
             let (gnative, groots) = gen.snapshot(py)?;
             opts = opts.clear_ticks().generation(gnative);
-            roots.extend(groots);
+            roots.generation = groots;
         } else if let Ok(tgen) = m.extract::<PyRef<'_, super::numeric::time::PyTimeTicks>>() {
             let (tnative, troots) = tgen.snapshot(py)?;
             opts = opts.clear_ticks().time_generation(tnative);
-            roots.extend(troots);
+            roots.generation = troots;
         } else {
             let exact = crate::input::ticks(m)?;
             opts = opts.axis_ticks(exact).map_err(native_error)?;
@@ -1987,14 +1987,14 @@ pub(crate) fn extract_axis_in_options(
     }
     if minor.is_some() && minor_ticks.is_some() {
         return Err(PyValueError::new_err(
-            "axis_in: pass at most one of `minor` or `minor_ticks`",
+            "pass at most one of `minor` or `minor_ticks`",
         ));
     }
     if let Some(mn) = minor.or(minor_ticks) {
         let py_minor = mn.extract::<PyRef<'_, super::numeric::scale::PyMinorTicks>>()?;
         let (mnative, mroots) = py_minor.snapshot(mn.py())?;
         opts = opts.minor_ticks(mnative);
-        roots.extend(mroots);
+        roots.minor = mroots;
     }
     if let Some(br) = breaks {
         let list = extract_breaks_seq(br)?;
@@ -2006,15 +2006,16 @@ pub(crate) fn extract_axis_in_options(
         let py_fmt = fmt_obj.extract::<PyRef<'_, crate::values::numeric::PyNumericFormat>>()?;
         let (fnative, froots) = py_fmt.snapshot(fmt_obj.py())?;
         opts = opts.format(Some(fnative));
-        roots.extend(froots);
+        roots.format = froots;
     }
     if clear_minor_format {
         opts = opts.minor_format(None);
+        roots.minor.clear();
     } else if let Some(mfmt_obj) = minor_format {
         let py_fmt = mfmt_obj.extract::<PyRef<'_, crate::values::numeric::PyNumericFormat>>()?;
         let (fnative, froots) = py_fmt.snapshot(mfmt_obj.py())?;
         opts = opts.minor_format(Some(fnative));
-        roots.extend(froots);
+        roots.minor = froots;
     }
     if let Some(t) = title {
         if let Ok(pt) = t.extract::<PyRef<'_, PyText>>() {

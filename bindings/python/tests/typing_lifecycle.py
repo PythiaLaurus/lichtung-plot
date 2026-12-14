@@ -5,7 +5,7 @@ from io import BytesIO
 
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
-from lichtung_plot.coordinates import AxisRef
+from lichtung_plot.coordinates import Axis, AxisOptions, AxisRef, MinorTicks, TickGeneration, TimeTicks
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
@@ -181,6 +181,21 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
     sc.get_line_width_label()  # type: ignore[attr-defined]
     line.get_color_label()  # type: ignore[attr-defined]
+
+
+def axis_panel_contract(times: TimeTicks) -> None:
+    axis = Axis.bottom(window=(0, 10), major=[(0, "0"), (2, Text.math("x")), (10, "10")])
+    assert_type(axis.get_options(), AxisOptions)
+    assert_type(axis.get_options().exact_ticks, tuple[tuple[float, Text], ...] | None)
+    ticks = [(0, "a"), (1, "b")]
+    other = Axis.top(window=(0, 1), ticks=ticks, title=Text("Title"), minor=MinorTicks.automatic())
+    page = Canvas.grid(2, 1).panel(0, 0, axis, row_span=2).name_panel(0, 0, "scale")
+    assert_type(page.panel("scale", other, overwrite=True), Canvas)
+    page.panel("scale", plot=Axis.left(window=(1, 10), scale="log10", major=TickGeneration.target(3)))
+    Axis.right(window=(0, 1), major=times)  # type: ignore[call-overload]
+    Axis.bottom(window=(0, 1), major=[("category", "label")])  # type: ignore[list-item]
+    axis.get_options().visible = False  # type: ignore[misc]
+    page.panel(0, 0, axis, fit="contain")  # type: ignore[call-overload]
 
 
 def guide_panel_contract() -> None:

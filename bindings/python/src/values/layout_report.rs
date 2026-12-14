@@ -161,6 +161,8 @@ fn layout_role(py: Python<'_>, role: LayoutRole) -> PyResult<Py<PyAny>> {
         LayoutRole::Grid => "grid",
         LayoutRole::Panel => "panel",
         LayoutRole::PlotArea => "plot_area",
+        LayoutRole::AxisPanel => "axis_panel",
+        LayoutRole::AxisSpine => "axis_spine",
         LayoutRole::TextPanel => "text_panel",
         LayoutRole::ImagePanel => "image_panel",
         LayoutRole::FrozenPanel => "frozen_panel",

@@ -41,6 +41,8 @@ class LayoutRole(_Enum):
     GRID = "grid"
     PANEL = "panel"
     PLOT_AREA = "plot_area"
+    AXIS_PANEL = "axis_panel"
+    AXIS_SPINE = "axis_spine"
     TEXT_PANEL = "text_panel"
     IMAGE_PANEL = "image_panel"
     FROZEN_PANEL = "frozen_panel"

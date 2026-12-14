@@ -9,6 +9,7 @@ use super::{is_omitted, omitted, text_intent, PyText};
 use crate::callbacks::{self, CallbackRoots};
 use crate::native_error;
 
+mod axis;
 pub(crate) mod coords;
 mod format;
 mod labels;
@@ -20,6 +21,7 @@ mod ticks;
 pub(crate) mod time;
 mod unit;
 
+pub(crate) use axis::{AxisRoots, PyAxis};
 pub(crate) use scale::{PyAxisInterval, PyMinorTicks};
 pub(crate) use time::PyTimeTicks;
 
@@ -167,6 +169,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyTickGeneration>()?;
     module.add_class::<PyTickPositions>()?;
     module.add_class::<PyNumericLabels>()?;
+    axis::register(module)?;
     coords::register(module)?;
     scale::register(module)?;
     time::register(module)

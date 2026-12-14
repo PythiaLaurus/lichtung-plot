@@ -1786,7 +1786,7 @@ owner_api! {
         }
         let view_target = values::object_model::extract_view_target(facet, target)?
             .unwrap_or_else(core::elements::ViewTarget::each);
-        let (edit, scale_roots) = values::object_model::extract_axis_in_options(
+        let (edit, roots) = values::object_model::extract_axis_options(
             window,
             scale,
             reversed,
@@ -1804,7 +1804,7 @@ owner_api! {
             result_unit,
             clear_result_unit,
         )?;
-        Self::update_callback(slf, CallbackSlot::AppendExtra, scale_roots, |native| {
+        Self::update_callback(slf, CallbackSlot::AppendExtra, roots.into_roots(), |native| {
             macro_rules! edit_axis {
                 ([$($kind:ident),+] $val:expr) => {
                     match $val {
