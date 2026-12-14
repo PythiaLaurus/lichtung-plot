@@ -142,3 +142,35 @@ fn natural_axis_only_locates_on_assigned_spans_and_freezes_the_selection() -> Re
     );
     Ok(())
 }
+
+#[test]
+fn independent_time_axis_keeps_nanoseconds_and_places_context_above_the_title() -> Result<()> {
+    use lichtung_plot::coordinates::{AxisWindow, TimeFormat, TimeTickPositions, TimeTicks};
+    use lichtung_plot::data::Timestamp;
+
+    let at = |delta: i128| Timestamp::from_unix_ns(1_800_000_000_000_000_000 + delta);
+    let ticks = TimeTicks::function(move |view| {
+        assert_eq!(view.owner().canvas_cell(), Some((1, 0)));
+        assert_eq!(view.owner().plot_kind(), None);
+        let (lo, hi) = view.instant_domain().unwrap();
+        assert_eq!(hi.unix_ns() - lo.unix_ns(), 4);
+        Ok(TimeTickPositions::Instants(vec![at(0)?, at(2)?, at(4)?]))
+    })
+    .format(TimeFormat::concise());
+    // Each clock label fits a full neighbor interval, but not the inward
+    // half at either end. The endpoint bands must settle at natural width.
+    let axis = Axis::top(AxisWindow::time(at(0)?, at(4)?)?)?
+        .options(AxisOptions::new().time_generation(ticks).label("Time"));
+    let out = Canvas::grid(2, 1)?.panel(1, 0, axis)?.render()?;
+    let ink = |target| {
+        out.text_metrics_in(&(1, 0).into(), target)
+            .unwrap()
+            .page_ink_bounds()
+            .unwrap()
+    };
+    let note = ink(TextTarget::time_context(AxisRef::X));
+    let title = ink(TextTarget::axis_title(AxisRef::X));
+    assert!(note.top() + note.height() < title.top());
+    assert!(title.top() + title.height() < ink(TextTarget::tick_label(AxisRef::X, 1)).top());
+    Ok(())
+}

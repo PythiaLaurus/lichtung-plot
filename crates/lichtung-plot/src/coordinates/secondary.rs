@@ -623,6 +623,25 @@ impl AxisOptions {
         }
     }
 
+    /// Read the declared endpoints without converting temporal coordinates to numbers.
+    pub fn get_axis_limits(&self) -> Option<(super::AxisValue, super::AxisValue)> {
+        use super::time::TemporalWindow;
+        match &self.temporal_window {
+            Some(TemporalWindow::Date(a, b)) => Some(((*a).into(), (*b).into())),
+            Some(TemporalWindow::Instant(a, b)) => Some((a.clone().into(), b.clone().into())),
+            Some(TemporalWindow::Duration(a, b)) => Some(((*a).into(), (*b).into())),
+            None => self.window.map(|(a, b)| (a.into(), b.into())),
+        }
+    }
+
+    /// Read the declared generation policy even when exact ticks take precedence.
+    pub fn get_tick_generation(&self) -> super::AxisTickPolicy {
+        match &self.time_generation {
+            Some(time) => time.clone().into(),
+            None => self.generation.clone().into(),
+        }
+    }
+
     /// Set explicit numeric or typed temporal ticks (`AxisTick<AxisValue>`), rejecting mixed kinds.
     pub fn axis_ticks(self, ticks: Vec<AxisTick<crate::coordinates::AxisValue>>) -> Result<Self> {
         if ticks.is_empty() {
@@ -720,7 +739,7 @@ impl AxisOptions {
         self
     }
 
-    /// Set temporal tick generation policy (`TimeTicks`) for temporal `axis_in`.
+    /// Set temporal tick generation and formatting for an independent axis or `axis_in`.
     #[must_use]
     pub fn time_generation(mut self, generation: crate::coordinates::TimeTicks) -> Self {
         self.time_generation = Some(generation);

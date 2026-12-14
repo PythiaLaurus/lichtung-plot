@@ -454,8 +454,8 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   declarations on that side, including hidden axes. Only a declared floating
   name is addressable. A shared facet title belongs to the root; an explicit
   local title belongs to its facet. Use the Canvas anchor for an embedded Plot
-  or independent numeric axis. On an independent axis the title, ticks and
-  numeric explanations use X for bottom/top or Y for left/right.
+  or independent axis. On an independent axis the title, ticks, numeric
+  explanations and time context use X for bottom/top or Y for left/right.
   Matrix variables are these same titles: at `matrix(x, y)` the bottom row
   owns X for column `x` and the left column owns Y for row `y`. Inner edges
   have no variable title. Select by the original variable keys.
@@ -2209,6 +2209,10 @@ outside the primary axis title and labels. Hiding the axis tick labels also
 hides their note. Recompute context with the selected tick set during layout
 feedback; retain the final text and placement for capture and export. Replaying
 an `Output` neither locates ticks nor formats them again.
+For a fixed generated temporal endpoint, prefer inward placement when the
+label fits between the panel edge and the neighbor boundary. Otherwise keep
+the anchor on its tick within the extended endpoint cell and report actual
+overhang. Following a moving midpoint can prevent feedback from settling.
 
 Categorical axes retain every semantic tick/label and one independent label-eligibility
 policy. At span S/count n, equal band
@@ -2482,10 +2486,11 @@ Extra space expands chrome, not text. No topology repacking.
 Specialized records retain semantic category/source/declaration order; guide
 sections are stable descendants of their original guide slot.
 
-#### Independent numeric axes (Rust Canvas)
+#### Independent numeric and temporal axes (Rust Canvas)
 
-`coordinates::Axis::{bottom,top,left,right}((min, max))?` takes a finite
-strictly ascending numeric window. This declaration is a complete native
+`coordinates::Axis::{bottom,top,left,right}(window)?` takes an `AxisWindow`
+or a strictly ascending pair of like endpoints: finite numbers, Gregorian
+`Date`, `Timestamp` or signed `Duration`. This declaration is a complete native
 panel, including when it is the only content. Pass it by value or reference
 to the ordinary panel, span, name and replacement operations. Admission
 precedes replacement, including rejecting breaks that remove the whole
@@ -2494,12 +2499,23 @@ does not supply Plot range groups or guides.
 
 `axis.options(AxisOptions::new().label(title).reversed(true))` replaces
 presentation options, retaining the window and any exact ticks unless
-explicitly changed. `get_options()` reads the declaration. The default
-locator is the native numeric locator; `.major(MajorTicks::exact(ticks))`
-takes `AxisTick` or `(f64, Text)` items. `get_major()` retains rich labels.
-Use the actual scale, breaks and assigned span for projection, generation
-and formatting. Numeric callbacks receive the actual Canvas anchor and
-explicit domain. Exact ticks keep input order even on a reversed scale.
+explicitly changed. On `get_options()`, `get_axis_limits()` reads the pair
+of original `AxisValue` endpoints and `get_tick_generation()` reads the
+authored `AxisTickPolicy` as on Plot. `.major(MajorTicks::exact(ticks))`
+takes `AxisTick<P>` or `(P, Text)` items. `get_major()` retains the typed
+positions and rich labels. Exact ticks take precedence, keeping input
+order on a reversed scale. Use the native locator for the window kind.
+Use the actual scale, breaks and assigned span for projection and generation.
+Locators receive the actual Canvas anchor, explicit domain and allocated
+span, without a Plot identity.
+
+Prepare temporal windows in integer days or nanoseconds. Subtract the
+exact origin before projection. Use `AxisOptions::time_generation` and
+the [time presentation rules](06_NUMERIC_PRESENTATION.md): an instant
+window inherits a common explicit endpoint zone, otherwise UTC, subject
+to the locator's zone override. Numeric scales, breaks and numeric major
+policies do not apply to time. A generated context note is measured and
+frozen outside the title, including on top and right.
 
 Admit the title and label sources to the root font census. Use the primary
 axis cell, fit, title and minor-tick plans and Canvas theme. A present
@@ -2512,11 +2528,13 @@ visible labels' selected typography, using the title when only it supplies
 text. Hidden and empty sources do not require a default tick face.
 
 Before width selection a vertical axis contributes its perpendicular
-preference from exact text or the shared low/mid/high numeric probe, plus
-title, explanation and stroke geometry. A position function has no intrinsic
-span. Without a formatter or authored text its preference is geometric;
-only allocated cells can supply its positions and actual labels. At the
-assigned span, reserve measured end overhangs, strokes and the outward
+preference from exact text, window-fixed calendar or elapsed sets, or the
+shared low/mid/high probes, plus title, note and stroke geometry. A position
+function has no intrinsic span. Without a formatter or authored text its
+preference is geometric. For view-dependent temporal sets, estimate unresolved
+labels and any context band geometrically; only the selected set supplies
+concise slots and their glyphs. At the assigned span, reserve measured end
+overhangs, strokes and the outward
 text band **inside** the spanning slot through ordinary root feedback.
 An inadequate fixed allocation is a fit miss.
 
@@ -2525,7 +2543,7 @@ visible axis, its `AxisSpine` centerline with zero perpendicular extent.
 This slot has no Plot area. A single `Axes` paint batch at the actual anchor
 captures native lines and addressed text. Frozen metrics, outlines and
 publication use this selection without another locator or formatter call.
-Panel-derived domains, temporal and categorical sources, Plot attachment
+Panel-derived domains, data-trained and categorical sources, Plot attachment
 and separate tick/grid components are outside this declaration. Canvas
 recipe capture with an independent axis returns an explicit unsupported
 error until the component has a restorable recipe representation.

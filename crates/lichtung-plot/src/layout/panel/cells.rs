@@ -167,13 +167,20 @@ impl LabelCell {
         }
         let mut center = i128::from(nearest_spatial_quanta(self.center)?);
         if let Some((start, end)) = self.inward.filter(|_| !allow) {
-            // Prefer inward placement. If the whole label cannot fit between
-            // panel and midpoint, only its necessary excess enters the gutter.
+            // Prefer inward placement. If the panel and the hard neighbor
+            // cannot both contain a temporal endpoint, keep it on its tick.
+            // Pinning to the moving midpoint would grow the overhang on
+            // every feedback round as the assigned spine shrinks.
             let left =
                 i128::from(nearest_spatial_quanta(start + LABEL_CLEARANCE)?) - i128::from(lower);
             let right =
                 i128::from(nearest_spatial_quanta(end - LABEL_CLEARANCE)?) - i128::from(upper);
-            center = center.max(left).min(right).clamp(minimum, maximum);
+            let inward = (left.max(minimum), right.min(maximum));
+            center = if inward.0 <= inward.1 {
+                center.clamp(inward.0, inward.1)
+            } else {
+                center.clamp(minimum, maximum)
+            };
         }
         if !allow && (center < minimum || center > maximum) {
             return Ok(None);
