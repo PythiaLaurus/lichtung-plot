@@ -1660,11 +1660,11 @@ fn push_plot_axis_ticks(
 pub(crate) fn push_tick_labels<'a>(
     requirements: &mut Vec<PreparedTextRequirement>,
     axis: &ComponentAddress,
-    labels: impl Iterator<Item = &'a crate::Text> + Clone,
+    labels: impl IntoIterator<Item = (usize, &'a crate::Text)>,
     role: crate::text::TextAppearance<'_>,
     mut stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
 ) -> Result<(), Error> {
-    for (index, label) in crate::layout::DisplayTick::visible_labels(labels, role)? {
+    for (index, label) in labels {
         let slot = u32::try_from(index)
             .map_err(|_| Error::Render("exact tick census index overflowed".into()))?;
         PreparedTextRequirement::push_authored(
@@ -1701,7 +1701,7 @@ pub(crate) fn push_axis_ticks<'a>(
         push_tick_labels(
             requirements,
             axis,
-            spec.exact_labels(),
+            crate::layout::DisplayTick::visible_labels(spec.exact_labels(), appearance)?,
             appearance,
             prepared_stage,
         )?;

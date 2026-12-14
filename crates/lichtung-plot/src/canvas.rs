@@ -139,9 +139,10 @@ fn plot_at<'v, 'src>(
 ) -> Option<&'v crate::orchestrator::registration::PlotRegistration<'src>> {
     match slots[index].as_ref()? {
         CanvasAnchor::Plot(id) => Some(&plots[id.slot]),
-        CanvasAnchor::Axis | CanvasAnchor::Guide(_) | CanvasAnchor::Text | CanvasAnchor::Fixed => {
-            None
-        }
+        CanvasAnchor::Axis(_)
+        | CanvasAnchor::Guide(_)
+        | CanvasAnchor::Text
+        | CanvasAnchor::Fixed => None,
     }
 }
 
@@ -541,6 +542,10 @@ impl Canvas {
             column_span,
         };
         let payload = item.try_into().map_err(Into::into)?.0;
+        if let placement::Payload::Axis(axis) = &payload {
+            // Validate against the receiving policy before retiring any owner.
+            axis.category_ticks(self.labels.as_ref())?;
+        }
         let placements = Arc::make_mut(&mut self.placements);
         if overwrite {
             placements.replace(footprint, payload)
@@ -1993,7 +1998,9 @@ impl Canvas {
         for (index, (plot, appearance)) in self.placements.plots().zip(appearances).enumerate() {
             let Some(source) = plot else {
                 slots.push(match self.placements.payload(index) {
-                    Some(placement::Payload::Axis(_)) => Some(CanvasAnchor::Axis),
+                    Some(placement::Payload::Axis(axis)) => Some(CanvasAnchor::Axis(
+                        axis.category_ticks(self.labels.as_ref())?,
+                    )),
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),
                     Some(placement::Payload::Guide(group)) => Some(CanvasAnchor::Guide(Box::new(
                         guide_panel::GuidePanel::new(index, self.columns, group, root, &resources)?,
@@ -2873,20 +2880,24 @@ impl Canvas {
             }
         }
         let panels = crate::data::source::collect_source((0..slots.len()).map(|index| {
-            Ok(if let Some(axis) = self.placements.axis(index) {
-                Some(PanelIntrinsics::Axis(axis.intrinsics(
-                    request,
-                    self.root_size,
-                    operation,
-                    (index / self.columns, index % self.columns),
-                )?))
-            } else if let Some(panel) = self.placements.text(index) {
-                Some(PanelIntrinsics::Text(
-                    text_panel::TextPanelIntrinsics::prepare(panel, request)?,
-                ))
-            } else {
-                None
-            })
+            Ok(
+                if let Some(CanvasAnchor::Axis(categories)) = &slots[index] {
+                    let axis = self.placements.axis(index).expect("prepared axis");
+                    Some(PanelIntrinsics::Axis(axis.intrinsics(
+                        request,
+                        categories,
+                        self.root_size,
+                        operation,
+                        (index / self.columns, index % self.columns),
+                    )?))
+                } else if let Some(panel) = self.placements.text(index) {
+                    Some(PanelIntrinsics::Text(
+                        text_panel::TextPanelIntrinsics::prepare(panel, request)?,
+                    ))
+                } else {
+                    None
+                },
+            )
         }))?;
         let mut plot_titles = Vec::new();
         crate::layout::fit::reserve(
@@ -3038,7 +3049,8 @@ impl Canvas {
             )?;
         }
         for (index, panel) in self.placements.texts().enumerate() {
-            if let Some(axis) = self.placements.axis(index) {
+            if let Some(CanvasAnchor::Axis(categories)) = &slots[index] {
+                let axis = self.placements.axis(index).expect("prepared axis");
                 let cell = root
                     .child(crate::layout::AddressRole::CanvasGrid, 0)?
                     .child(
@@ -3047,7 +3059,13 @@ impl Canvas {
                             Error::Render("Canvas axis census index overflow".into())
                         })?,
                     )?;
-                axis.census(&cell, request, &mut requirements, prepared_stage)?;
+                axis.census(
+                    &cell,
+                    request,
+                    categories,
+                    &mut requirements,
+                    prepared_stage,
+                )?;
             } else if let Some(CanvasAnchor::Guide(guide)) = &slots[index] {
                 guide.slot.descriptor.append_requirements(
                     &mut requirements,

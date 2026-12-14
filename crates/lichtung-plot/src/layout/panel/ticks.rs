@@ -28,6 +28,21 @@ impl DisplayTick {
         )
     }
 
+    pub(crate) fn category_labels<'a>(
+        ticks: &'a [Self],
+        selection: &crate::coordinates::CategoryLabelSelection,
+        role: crate::text::TextAppearance<'_>,
+    ) -> crate::Result<Vec<(usize, &'a crate::Text)>> {
+        let eligible = crate::data::source::collect_source(selection.indices(ticks.len()).map(Ok))?;
+        crate::data::source::collect_source(
+            eligible
+                .iter()
+                .copied()
+                .filter(|&index| ticks[index].label.tick_visible(role, index, &eligible))
+                .map(|index| Ok((index, &ticks[index].label))),
+        )
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "each trial retains the original index, real cell, panel and role"
@@ -132,48 +147,80 @@ impl Axis {
     ) -> Result<f64, Error> {
         let mut span = 0_f64;
         for (index, text) in DisplayTick::visible_labels(labels, role)? {
-            let appearance = text.appearance(role);
-            if cells::allows_overlap(appearance) {
-                continue;
-            }
-            let owner = format!("{}-axis tick label {index}", ["x", "y"][side]);
-            // A data angle is only known in the final scientific frame.
-            let layout = appearance.layout;
-            if layout
-                .and_then(crate::text::TextLayout::get_orientation)
-                .is_some_and(|angle| angle.get_data_direction().is_some())
-            {
-                continue;
-            }
-            let length = if side == 0 {
-                fit::authored_widths(theme, text, appearance, &owner)?.0
-            } else {
-                let authored = theme.authored(text, appearance)?;
-                let (context, display) = authored.bind(theme);
-                if let Some(height) =
-                    crate::layout::text::font_fit::minimum_height(&context, display, appearance)?
-                {
-                    span = span.max(height as f64 / 1024. + 2. * cells::LABEL_CLEARANCE);
-                    continue;
-                }
-                if layout
-                    .and_then(crate::text::TextLayout::get_orientation)
-                    .is_some_and(|angle| angle.get_automatic_angles().is_some())
-                {
-                    continue;
-                }
-                let plan = context.measure_appearance_text(
-                    display,
-                    appearance,
-                    PhysicalTextAlignment::End,
-                    &owner,
-                )?;
-                let local = cells::LabelCell::local(&plan, AxisSide::Left)?;
-                crate::layout::text::placement::footprint(local, &plan)?.height()
-            };
-            span = span.max(length + 2. * cells::LABEL_CLEARANCE);
+            span = span.max(Self::tick_minimum(theme, text, role, side, index)?);
         }
         Ok(span)
+    }
+
+    pub(crate) fn category_minimum(
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        count: usize,
+        labels: &[(usize, &crate::Text)],
+        selection: &crate::coordinates::CategoryLabelSelection,
+        side: AxisSide,
+    ) -> Result<f64, Error> {
+        let role = theme.tick_text_appearance(side);
+        let mut visible = labels.iter().copied().peekable();
+        cells::category_label_span(selection, count, |index| {
+            let Some((_, text)) = visible.next_if(|&(slot, _)| slot == index) else {
+                return Ok(0.);
+            };
+            Self::tick_minimum(
+                theme,
+                text,
+                role,
+                usize::from(side == AxisSide::Left),
+                index,
+            )
+        })
+    }
+
+    fn tick_minimum(
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        text: &crate::Text,
+        role: crate::text::TextAppearance<'_>,
+        side: usize,
+        index: usize,
+    ) -> Result<f64, Error> {
+        let appearance = text.appearance(role);
+        if cells::allows_overlap(appearance) {
+            return Ok(0.);
+        }
+        let owner = format!("{}-axis tick label {index}", ["x", "y"][side]);
+        // A data angle is only known in the final scientific frame.
+        let layout = appearance.layout;
+        if layout
+            .and_then(crate::text::TextLayout::get_orientation)
+            .is_some_and(|angle| angle.get_data_direction().is_some())
+        {
+            return Ok(0.);
+        }
+        let length = if side == 0 {
+            fit::authored_widths(theme, text, appearance, &owner)?.0
+        } else {
+            let authored = theme.authored(text, appearance)?;
+            let (context, display) = authored.bind(theme);
+            if let Some(height) =
+                crate::layout::text::font_fit::minimum_height(&context, display, appearance)?
+            {
+                return Ok(height as f64 / 1024. + 2. * cells::LABEL_CLEARANCE);
+            }
+            if layout
+                .and_then(crate::text::TextLayout::get_orientation)
+                .is_some_and(|angle| angle.get_automatic_angles().is_some())
+            {
+                return Ok(0.);
+            }
+            let plan = context.measure_appearance_text(
+                display,
+                appearance,
+                PhysicalTextAlignment::End,
+                &owner,
+            )?;
+            let local = cells::LabelCell::local(&plan, AxisSide::Left)?;
+            crate::layout::text::placement::footprint(local, &plan)?.height()
+        };
+        Ok(length + 2. * cells::LABEL_CLEARANCE)
     }
 
     pub(crate) fn exact_gutter(
@@ -189,17 +236,22 @@ impl Axis {
         if !visible || role.hidden() {
             return Ok(Some(0.));
         }
-        Self::label_gutter(theme, spec.exact_labels(), side).map(Some)
+        Self::label_gutter(
+            theme,
+            DisplayTick::visible_labels(spec.exact_labels(), role)?,
+            side,
+        )
+        .map(Some)
     }
 
     pub(crate) fn label_gutter<'a>(
         theme: &crate::text::TextRequestContext<'_, '_>,
-        labels: impl Iterator<Item = &'a crate::Text> + Clone,
+        labels: impl IntoIterator<Item = (usize, &'a crate::Text)>,
         side: AxisSide,
     ) -> Result<f64, Error> {
         let role = theme.tick_text_appearance(side);
         let mut extent = 0_f64;
-        for (index, text) in DisplayTick::visible_labels(labels, role)? {
+        for (index, text) in labels {
             let mut appearance = text.appearance(role);
             let fixed;
             if let Some(layout) = appearance.layout {

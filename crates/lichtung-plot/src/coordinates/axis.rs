@@ -1,4 +1,4 @@
-//! A single ruler has its own domain and no observation source.
+//! A single ruler owns its domain without a paired coordinate or Plot.
 use super::time::{PreparedTemporalAxis, TemporalExactTick};
 use super::{AxisOptions, AxisSide, AxisValue, AxisWindow};
 use crate::data::AxisValues;
@@ -6,6 +6,7 @@ use crate::layout::{AuthoredAxisSpec, DisplayTick, RangeProvenance};
 use crate::{Error, Result, Text};
 use std::sync::Arc;
 
+mod categories;
 mod input;
 pub use input::AxisInput;
 use input::{AxisData, Observed};
@@ -53,8 +54,8 @@ impl MajorTicks {
     }
 }
 
-/// A numeric or temporal axis for an independent Canvas slot.
-/// Supply quantitative values for automatic limits, or an explicit
+/// A numeric, temporal or categorical axis for an independent Canvas slot.
+/// Supply typed values for automatic limits or category bands, or an explicit
 /// [`AxisWindow`] or pair of endpoints of the same type.
 ///
 /// ```
@@ -63,6 +64,17 @@ impl MajorTicks {
 /// let clock = Axis::top(TimeValues::unix_ns("time", [Some(0), Some(13)])?)?;
 /// assert!(pressure.get_options().get_axis_limits().is_none());
 /// assert_eq!(clock.get_values().unwrap().len(), 2);
+/// # Ok::<(), lichtung_plot::Error>(())
+/// ```
+///
+/// ```
+/// use lichtung_plot::{coordinates::Axis, data::{RawKey, RawKeyValues}, Text};
+/// let groups = RawKeyValues::new("group", [1.into(), "1".into(), 1.into()])?;
+/// let axis = Axis::left(groups)?
+///     .category_order([RawKey::from("1"), 1.into()])?
+///     .category_label(1, Text::math("x_1"))?;
+/// assert_eq!(axis.get_category_keys().unwrap()[0], RawKey::from("1"));
+/// assert_eq!(axis.get_values().unwrap().len(), 3);
 /// # Ok::<(), lichtung_plot::Error>(())
 /// ```
 ///
@@ -197,7 +209,15 @@ impl Axis {
             .apply_to_authored(&mut spec, &mut title, &mut visible);
         spec.validate(NAME)?;
         let temporal = self.prepare_time(&spec)?;
-        if temporal.is_none() {
+        if let Some(categories) = self.categories() {
+            self.reject_numeric_options("categorical")?;
+            if self.options.has_temporal_fields() {
+                return Err(Error::Data(
+                    format!("{NAME}: temporal options cannot be applied to categories").into(),
+                ));
+            }
+            spec.category_labels = categories.selection.clone();
+        } else if temporal.is_none() {
             if self.options.has_temporal_fields() {
                 return Err(Error::Data(
                     format!("{NAME}: temporal options require a temporal axis").into(),
@@ -216,7 +236,7 @@ impl Axis {
             title,
             visible,
         };
-        if source.temporal.is_none() {
+        if source.category_keys().is_none() && source.temporal.is_none() {
             source.validate_numeric()?;
         }
         Ok(source)
@@ -225,7 +245,7 @@ impl Axis {
     fn prepare_time(&self, spec: &AuthoredAxisSpec) -> Result<Option<PreparedTemporalAxis>> {
         let window = spec.temporal_window.as_ref();
         let temporal = match self.data.as_deref().map(|data| &data.observed) {
-            Some(Observed::Numeric(_)) => return Ok(None),
+            Some(Observed::Numeric(_) | Observed::Categories(_)) => return Ok(None),
             Some(Observed::Temporal(collector)) => {
                 if let Some(window) = window {
                     if Some(window.kind()) != collector.kind {
@@ -248,14 +268,21 @@ impl Axis {
             return Ok(None);
         };
         let kind = temporal.kind();
+        self.reject_numeric_options(kind.label())?;
+        if let Some(policy) = &spec.time_generation {
+            policy.validate_for(kind, NAME)?;
+        }
+        if window.is_none() {
+            if let Some(ticks) = &spec.temporal_exact_ticks {
+                temporal.validate_exact_ticks(ticks, temporal.exact_bounds(), NAME)?;
+            }
+        }
+        Ok(Some(temporal))
+    }
+
+    fn reject_numeric_options(&self, kind: &str) -> Result<()> {
         let unsupported = |field: &str| {
-            Error::Data(
-                format!(
-                    "{NAME}: {field} is not supported for {} windows",
-                    kind.label()
-                )
-                .into(),
-            )
+            Error::Data(format!("{NAME}: {field} is not supported for {kind} axes").into())
         };
         // Disabling minor positions preserves a separately configured formatter.
         let minor = &self.options.minor_ticks;
@@ -268,21 +295,17 @@ impl Axis {
         if self.options.result_unit.is_some() {
             return Err(unsupported("result_unit"));
         }
-        if self.options.has_numeric_only_fields() {
+        let numeric = if self.categories().is_some() {
+            self.options.has_category_conflict()
+        } else {
+            self.options.has_numeric_only_fields()
+        };
+        if numeric {
             return Err(Error::Data(format!(
-                "{NAME}: numeric limits, ticks, formats, scales or breaks cannot be applied to {} windows",
-                kind.label()
+                "{NAME}: numeric limits, ticks, formats, scales or breaks cannot be applied to {kind} axes"
             ).into()));
         }
-        if let Some(policy) = &spec.time_generation {
-            policy.validate_for(kind, NAME)?;
-        }
-        if window.is_none() {
-            if let Some(ticks) = &spec.temporal_exact_ticks {
-                temporal.validate_exact_ticks(ticks, temporal.exact_bounds(), NAME)?;
-            }
-        }
-        Ok(Some(temporal))
+        Ok(())
     }
 }
 
@@ -305,8 +328,13 @@ impl AxisSource {
         }
     }
 
-    /// Raw numeric limits or exact-origin-relative time coordinates.
+    /// Physical numeric limits, origin-relative time coordinates or category edges.
     pub(crate) fn range(&self) -> Result<(f64, f64)> {
+        if let Some(keys) = self.category_keys() {
+            let count = u32::try_from(keys.len())
+                .map_err(|_| Error::Data(format!("{NAME}: too many category bands").into()))?;
+            return Ok((0., f64::from(count)));
+        }
         if let Some(temporal) = &self.temporal {
             return temporal.display_extent();
         }
