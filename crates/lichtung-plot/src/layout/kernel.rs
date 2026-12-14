@@ -15,16 +15,6 @@ pub(crate) fn ceil_spatial_quanta(value: f64) -> Result<i64, Error> {
     LayoutScalar::from_css_pixels(value, SpatialRounding::Ceil).map(|value| value.0)
 }
 
-#[cfg(test)]
-thread_local! {
-    static FORCED_RESERVATION_FAILURE: std::cell::Cell<Option<ReservationStage>> = const { std::cell::Cell::new(None) };
-}
-
-#[cfg(test)]
-pub(crate) fn force_reservation_failure(stage: ReservationStage) {
-    FORCED_RESERVATION_FAILURE.with(|forced| forced.set(Some(stage)));
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct LayoutScalar(i64);
 
@@ -547,17 +537,6 @@ impl ReservationDriver {
                 )
                 .into(),
             ));
-        }
-        #[cfg(test)]
-        if FORCED_RESERVATION_FAILURE.with(|forced| {
-            if forced.get() == Some(stage) {
-                forced.set(None);
-                true
-            } else {
-                false
-            }
-        }) {
-            return Err(reservation_error(stage, payload, "forced test refusal"));
         }
         let _ = payload;
         Ok(())

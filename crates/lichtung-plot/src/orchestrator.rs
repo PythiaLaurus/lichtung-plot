@@ -17,8 +17,6 @@ pub(crate) mod layers;
 mod lifecycle;
 #[cfg(test)]
 pub(crate) use lifecycle::{complete_prepared_plot_for_test, with_prepared_plot_for_test};
-#[cfg(test)]
-pub(crate) mod measurements;
 mod output;
 pub(crate) mod plan;
 pub(crate) mod registration;
