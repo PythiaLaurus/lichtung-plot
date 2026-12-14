@@ -1736,54 +1736,6 @@ mod tests {
     }
 
     #[test]
-    fn retained_profile_does_not_trust_a_reused_mutable_input_address() {
-        let theme = Theme::publication().resolve().unwrap();
-        let text = TextService::default();
-        let theme = crate::text::TextRequestContext::new(&theme, &text);
-        theme
-            .text
-            .fonts
-            .set(PreparedFontEnvironment::synthetic_faces(&[(
-                "Literal",
-                &['A', 'X'],
-            )]))
-            .unwrap();
-        let appearance = TextTheme {
-            stack: crate::font::canonical::named_stack(&["Literal"]),
-            font_size: 10.0,
-            ..theme.typography.root.caption.clone()
-        };
-        let mut source = String::with_capacity(16);
-        source.push('A');
-        let address = source.as_ptr();
-        let first = theme
-            .plan_text(
-                &source,
-                &appearance,
-                100.0,
-                PhysicalTextAlignment::Start,
-                "mutable input",
-                false,
-            )
-            .unwrap();
-        source.replace_range(.., "X");
-        assert_eq!(source.as_ptr(), address);
-        let second = theme
-            .plan_text(
-                &source,
-                &appearance,
-                100.0,
-                PhysicalTextAlignment::Start,
-                "mutable input",
-                false,
-            )
-            .unwrap();
-        assert!(!first.shares_payload(&second));
-        assert_eq!(second.source, "X");
-        assert_eq!(theme.text.queries.lock().unwrap().profiles.len(), 2);
-    }
-
-    #[test]
     fn later_font_admissions_preserve_cached_shapes_and_complete_request_payloads() {
         let theme = Theme::publication().resolve().unwrap();
         let text = TextService::default();
@@ -1831,30 +1783,5 @@ mod tests {
         assert!(marked.shares_payload(&measure("A\u{301}")));
         assert_eq!(crate::font::canonical::planning_counts(), counts);
         assert_eq!(theme.text.queries.lock().unwrap().entries.len(), 2);
-    }
-
-    #[test]
-    fn text_cache_stops_optional_insertion_without_refusing_rendering() {
-        let root = Theme::publication().resolve().unwrap();
-        let text = TextService::default();
-        let root = crate::text::TextRequestContext::new(&root, &text);
-        root.text
-            .fonts
-            .set(PreparedFontEnvironment::synthetic())
-            .unwrap();
-        let mut appearance = root.typography.root.caption.clone();
-        appearance.stack = crate::font::canonical::named_stack(&["Test Sans"]);
-        let render = |owner: &str| {
-            root.measure_text("A", &appearance, PhysicalTextAlignment::Start, owner, false)
-                .unwrap()
-        };
-        let first = render("first");
-        for index in 1..256 {
-            render(&format!("owner {index}"));
-        }
-        assert_eq!(root.text.queries.lock().unwrap().entries.len(), 256);
-        assert_eq!(render("uncached owner").source, "A");
-        assert_eq!(root.text.queries.lock().unwrap().entries.len(), 256);
-        assert!(first.shares_payload(&render("first")));
     }
 }

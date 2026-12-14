@@ -228,11 +228,6 @@ impl CategoryColors {
             .into(),
         ))
     }
-
-    #[cfg(test)]
-    pub(crate) fn colors(&self) -> &[OpaqueColor] {
-        &self.colors
-    }
 }
 
 #[derive(Debug, Clone)]
