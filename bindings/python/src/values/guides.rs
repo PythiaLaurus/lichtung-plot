@@ -55,39 +55,92 @@ impl PyLegend {
     }
 }
 
-/// Visible guide ink with its declaration ordinal and original RGBA color.
+/// Visible guide ink. Read kind, section and index first.
+///
+/// Ticks have a value, bins have lower, upper and closed, and bins and
+/// swatches have a color. Inapplicable attributes return None.
 #[pyclass(
     name = "GuideHit",
     module = "lichtung_plot.guides",
     frozen,
     eq,
-    get_all,
     skip_from_py_object
 )]
-#[derive(PartialEq, Eq)]
-pub(super) struct PyGuideHit {
-    kind: &'static str,
-    section: usize,
-    index: usize,
-    color: PyColor,
-}
+#[derive(PartialEq)]
+pub(super) struct PyGuideHit(pub(super) GuideHit);
 
 impl PyGuideHit {
-    pub(super) fn from_native(hit: &GuideHit) -> PyResult<Self> {
-        match *hit {
-            GuideHit::Swatch {
-                section,
-                index,
-                color,
-            } => Ok(Self {
-                kind: "swatch",
-                section,
-                index,
-                color: PyColor { native: color },
-            }),
-            _ => Err(pyo3::exceptions::PyNotImplementedError::new_err(
+    fn identity(&self) -> PyResult<(&'static str, usize, usize)> {
+        match self.0 {
+            GuideHit::Swatch { section, index, .. } => Ok(("swatch", section, index)),
+            GuideHit::ColorbarTick { section, index, .. } => Ok(("colorbar_tick", section, index)),
+            GuideHit::ColorbarBin { section, index, .. } => Ok(("colorbar_bin", section, index)),
+            _ => Err(pyo3::exceptions::PyTypeError::new_err(
                 "unsupported native guide hit",
             )),
+        }
+    }
+}
+
+#[pymethods]
+impl PyGuideHit {
+    #[getter]
+    fn kind(&self) -> PyResult<&'static str> {
+        Ok(self.identity()?.0)
+    }
+
+    #[getter]
+    fn section(&self) -> PyResult<usize> {
+        Ok(self.identity()?.1)
+    }
+
+    #[getter]
+    fn index(&self) -> PyResult<usize> {
+        Ok(self.identity()?.2)
+    }
+
+    /// Original tick value before formatting.
+    #[getter]
+    fn value(&self) -> Option<f64> {
+        match self.0 {
+            GuideHit::ColorbarTick { value, .. } => Some(value),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn lower(&self) -> Option<f64> {
+        match self.0 {
+            GuideHit::ColorbarBin { lower, .. } => Some(lower),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn upper(&self) -> Option<f64> {
+        match self.0 {
+            GuideHit::ColorbarBin { upper, .. } => Some(upper),
+            _ => None,
+        }
+    }
+
+    /// Included bin endpoints, using the spelling of IntervalKey.closed.
+    #[getter]
+    fn closed(&self) -> Option<&'static str> {
+        match self.0 {
+            GuideHit::ColorbarBin { closed, .. } => Some(super::data::interval_closed_name(closed)),
+            _ => None,
+        }
+    }
+
+    /// Original RGBA paint before compositing.
+    #[getter]
+    fn color(&self) -> Option<PyColor> {
+        match self.0 {
+            GuideHit::Swatch { color, .. } | GuideHit::ColorbarBin { color, .. } => {
+                Some(PyColor { native: color })
+            }
+            _ => None,
         }
     }
 }

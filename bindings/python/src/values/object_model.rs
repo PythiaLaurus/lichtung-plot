@@ -2889,8 +2889,8 @@ impl PyHit {
 
     /// Guide ink from this frame, or None for an element hit.
     #[getter]
-    fn guide(&self) -> PyResult<Option<PyGuideHit>> {
-        self.native.guide().map(PyGuideHit::from_native).transpose()
+    fn guide(&self) -> Option<PyGuideHit> {
+        self.native.guide().copied().map(PyGuideHit)
     }
 
     #[getter]
