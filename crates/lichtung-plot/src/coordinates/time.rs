@@ -216,6 +216,14 @@ pub struct AxisWindow {
     pub(crate) upper: AxisValue,
 }
 
+impl<P: Into<AxisBound>> TryFrom<(P, P)> for AxisWindow {
+    type Error = Error;
+
+    fn try_from((lo, hi): (P, P)) -> Result<Self> {
+        Self::from_bounds(lo.into(), hi.into())
+    }
+}
+
 impl AxisWindow {
     /// Construct a finite strictly ascending numeric window.
     pub fn numeric(lower: f64, upper: f64) -> Result<Self> {
@@ -320,6 +328,19 @@ pub(crate) enum TemporalWindow {
 }
 
 impl TemporalWindow {
+    /// An independent window is the only source of display-zone metadata.
+    pub(crate) fn prepare(&self) -> Result<PreparedTemporalAxis> {
+        let zone = if let Self::Instant(lo, hi) = self {
+            let mut zones = ZoneMergeState::default();
+            zones.observe(lo.zone());
+            zones.observe(hi.zone());
+            Some(zones.finish())
+        } else {
+            None
+        };
+        PreparedTemporalAxis::new(self.kind(), None, Some(self.exact_pair()), zone, None)
+    }
+
     pub(crate) const fn kind(&self) -> TemporalKind {
         match self {
             Self::Date(_, _) => TemporalKind::Date,
@@ -1904,12 +1925,58 @@ impl GeneratedTemporalTicks {
 }
 
 impl PreparedTemporalAxis {
-    /// Generate exact relative-positioned, formatted `AxisTick<f64>` entries plus optional
-    /// axis-owned temporal context note.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "dispatches validated Function, Calendar, Elapsed, and Automatic temporal tick generation"
-    )]
+    /// Calendar and elapsed positions depend only on the exact window and zone.
+    /// An independent axis can measure this complete set before track allocation.
+    pub(crate) fn fixed_ticks(
+        &self,
+        policy: Option<&TimeTicks>,
+    ) -> Result<Option<GeneratedTemporalTicks>> {
+        let positions = match policy.map(|p| &p.kind) {
+            Some(TimeTickKind::Calendar { unit, step }) => calendar_positions(
+                self.kind,
+                self.lower,
+                self.upper,
+                *unit,
+                *step,
+                self.effective_zone(policy).as_ref(),
+            )?,
+            Some(TimeTickKind::Elapsed(duration)) => {
+                elapsed_positions(self.kind, self.lower, self.upper, duration.nanoseconds())?
+            }
+            _ => return Ok(None),
+        };
+        self.format_positions(&positions, policy).map(Some)
+    }
+
+    fn format_positions(
+        &self,
+        positions: &[i128],
+        policy: Option<&TimeTicks>,
+    ) -> Result<GeneratedTemporalTicks> {
+        let formatted = format_temporal_tick_set(
+            self.kind,
+            positions,
+            self.upper.saturating_sub(self.lower).max(1),
+            self.effective_zone(policy).as_ref(),
+            policy.and_then(TimeTicks::get_format),
+            self.duration_unit,
+            policy.and_then(TimeTicks::get_calendar_unit),
+        )?;
+        let ticks = crate::data::source::collect_source(
+            positions.iter().zip(formatted.labels).map(|(&raw, label)| {
+                Ok(crate::layout::DisplayTick::new(
+                    self.to_display(raw)?,
+                    label,
+                ))
+            }),
+        )?;
+        Ok(GeneratedTemporalTicks {
+            ticks,
+            context_note: formatted.context_note.map(crate::Text::new),
+        })
+    }
+
+    /// Generate ticks for the actual domain and assigned parallel span.
     pub(crate) fn generate_ticks(
         &self,
         axis_ref: AxisRef,
@@ -1927,32 +1994,10 @@ impl PreparedTemporalAxis {
         };
         let (lo, hi) = self.effective_bounds(assigned_extent);
         let zone = self.effective_zone(policy);
-        let explicit_format = policy.and_then(TimeTicks::get_format);
-        let span = hi.saturating_sub(lo).max(1);
-        let calendar_hint = policy.and_then(TimeTicks::get_calendar_unit);
-
-        let format_set = |positions: &[i128]| -> Result<GeneratedTemporalTicks> {
-            let formatted = format_temporal_tick_set(
-                self.kind,
-                positions,
-                span,
-                zone.as_ref(),
-                explicit_format,
-                self.duration_unit,
-                calendar_hint,
-            )
-            .map_err(|err| err.with_prefix(axis_name))?;
-            let mut ticks = Vec::new();
-            crate::data::source::reserve_source(&mut ticks, positions.len())?;
-            for (&raw, label) in positions.iter().zip(formatted.labels) {
-                let pos = self.to_display(raw)?;
-                ticks.push(crate::layout::DisplayTick::new(pos, label));
-            }
-            let context_note = formatted.context_note.map(crate::Text::new);
-            Ok(GeneratedTemporalTicks {
-                ticks,
-                context_note,
-            })
+        let view = self.with_bounds(lo, hi);
+        let format_set = |positions: &[i128]| {
+            view.format_positions(positions, policy)
+                .map_err(|err| err.with_prefix(axis_name))
         };
         let positions: Vec<i128> = match policy.map(|p| &p.kind) {
             Some(TimeTickKind::Function(locator)) => {
@@ -2000,11 +2045,11 @@ impl PreparedTemporalAxis {
                 }
                 vals
             }
-            Some(TimeTickKind::Calendar { unit, step }) => {
-                calendar_positions(self.kind, lo, hi, *unit, *step, zone.as_ref())?
-            }
-            Some(TimeTickKind::Elapsed(duration)) => {
-                elapsed_positions(self.kind, lo, hi, duration.nanoseconds())?
+            Some(TimeTickKind::Calendar { .. } | TimeTickKind::Elapsed(_)) => {
+                return Ok(view
+                    .fixed_ticks(policy)
+                    .map_err(|err| err.with_prefix(axis_name))?
+                    .expect("fixed locator"));
             }
             Some(TimeTickKind::Automatic) | None => {
                 // The span supplies the initial density only. A real calendar lattice

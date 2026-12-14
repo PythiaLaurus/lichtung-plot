@@ -13,7 +13,10 @@ use super::{
 };
 use crate::callbacks::{self, CallbackRoots};
 use crate::native_error;
-use crate::values::{data::capture_axis_value, object_model::extract_axis_options};
+use crate::values::{
+    data::{axis_value_object, capture_axis_value},
+    object_model::extract_axis_options,
+};
 
 /// Keep policies separate: reading back a locator must not pin a formatter.
 #[derive(Default)]
@@ -218,12 +221,11 @@ impl PyAxisOptions {
             .native
             .get_major()
             .map(|ticks| {
-                PyTuple::new(
-                    py,
-                    ticks
-                        .into_iter()
-                        .map(|(pos, native)| (pos, PyText { native })),
-                )
+                let pairs = ticks
+                    .into_iter()
+                    .map(|(pos, native)| Ok((axis_value_object(py, &pos)?, PyText { native })))
+                    .collect::<PyResult<Vec<_>>>()?;
+                PyTuple::new(py, pairs)
             })
             .transpose()
     }

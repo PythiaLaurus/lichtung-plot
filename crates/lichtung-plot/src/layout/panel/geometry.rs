@@ -192,3 +192,78 @@ impl Axis {
         Ok((minor_ticks, minor_numeric))
     }
 }
+
+impl crate::coordinates::time::PreparedTemporalAxis {
+    /// Use exact native bounds for selection and the assigned projection for fit.
+    pub(crate) fn layout_ticks(
+        &self,
+        authored: &super::AuthoredAxisSpec,
+        projection: &Projection,
+        side: AxisSide,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        binding: crate::numeric::source::NumericBinding<'_>,
+        tick_labels_visible: bool,
+    ) -> crate::Result<NumericTickPlan> {
+        let (range, axis_ref, axis_name, span_pixels) = match side {
+            AxisSide::Bottom => (
+                projection.x_range(),
+                crate::coordinates::AxisRef::X,
+                "x-axis",
+                projection.panel_box().width(),
+            ),
+            AxisSide::Left => (
+                projection.y_range(),
+                crate::coordinates::AxisRef::Y,
+                "y-axis",
+                projection.panel_box().height(),
+            ),
+        };
+        let bounds = self.effective_bounds(range);
+        if let Some(exact) = authored.temporal_exact_ticks.as_deref() {
+            let ticks = self.validate_exact_ticks(exact, bounds, axis_name)?;
+            return Ok(NumericTickPlan {
+                ticks,
+                source: TickSource::EXACT,
+                numeric: None,
+                temporal_context: None,
+            });
+        }
+        if let Some(policy) = &authored.time_generation {
+            policy.validate_for(self.kind, axis_name)?;
+        }
+        let source = TickSource::temporal(
+            authored
+                .time_generation
+                .as_ref()
+                .is_none_or(crate::coordinates::TimeTicks::automatic_locator),
+        );
+        let generated = self.generate_ticks(
+            axis_ref,
+            binding,
+            span_pixels,
+            range,
+            authored.time_generation.as_ref(),
+            |candidate| {
+                if !tick_labels_visible {
+                    return Ok(true);
+                }
+                crate::layout::panel::labels_fit_for_source(
+                    &candidate.ticks,
+                    projection,
+                    side,
+                    theme,
+                    source,
+                )
+            },
+        )?;
+        if tick_labels_visible {
+            generated.admit(theme, theme.tick_text_appearance(side), axis_name)?;
+        }
+        Ok(NumericTickPlan {
+            ticks: generated.ticks,
+            source,
+            numeric: None,
+            temporal_context: generated.context_note,
+        })
+    }
+}

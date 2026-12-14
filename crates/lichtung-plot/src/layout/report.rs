@@ -176,7 +176,7 @@ pub enum LayoutRole {
     Panel,
     /// Actual scientific plotting region.
     PlotArea,
-    /// An independent numeric ruler and its measured text bands.
+    /// An independent ruler and its measured text bands.
     AxisPanel,
     /// Projected extent of the axis centerline, before stroke expansion.
     AxisSpine,

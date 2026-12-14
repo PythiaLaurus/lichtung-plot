@@ -269,10 +269,7 @@ impl AxisSystemPlan {
             (&mut self.x_axis, AxisRef::X),
             (&mut self.y_axis, AxisRef::Y),
         ] {
-            if axis.temporal_context.is_some() {
-                axis.context_owner =
-                    crate::elements::picking::axis_context_owner(operation, panel, reference)?;
-            }
+            axis.register_context_owner(operation, panel, reference)?;
         }
         Ok(())
     }
@@ -366,6 +363,19 @@ mod independent;
 pub(crate) use independent::AxisPanelPlan;
 
 impl FrozenAxisPlan {
+    fn register_context_owner(
+        &mut self,
+        operation: &crate::font::canonical::OperationContext,
+        panel: &crate::layout::PanelPath,
+        reference: AxisRef,
+    ) -> Result<(), Error> {
+        if self.temporal_context.is_some() {
+            self.context_owner =
+                crate::elements::picking::axis_context_owner(operation, panel, reference)?;
+        }
+        Ok(())
+    }
+
     fn geometry(
         &self,
         geometry: &mut crate::render::geometry::GeometrySnapshot,

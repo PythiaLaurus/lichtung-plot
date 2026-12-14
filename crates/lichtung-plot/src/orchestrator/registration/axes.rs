@@ -493,7 +493,6 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
 
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "dispatches temporal and numeric tick placement with optional panel-local axis_in override"
     )]
     pub(crate) fn layout_ticks_with_override(
@@ -516,67 +515,14 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
         let authored = authored_override
             .unwrap_or_else(|| self.base.authored().expect("coordinate authored intent"));
         if let Some(temporal) = self.base.source.temporal.as_ref() {
-            let (range, axis_ref, axis_name, span_pixels) = match side {
-                AxisSide::Bottom => (
-                    eff_projection.x_range(),
-                    crate::coordinates::AxisRef::X,
-                    "x-axis",
-                    eff_projection.panel_box().width(),
-                ),
-                AxisSide::Left => (
-                    eff_projection.y_range(),
-                    crate::coordinates::AxisRef::Y,
-                    "y-axis",
-                    eff_projection.panel_box().height(),
-                ),
-            };
-            let bounds = temporal.effective_bounds(range);
-            if let Some(exact) = authored.temporal_exact_ticks.as_deref() {
-                let ticks = temporal.validate_exact_ticks(exact, bounds, axis_name)?;
-                return Ok(crate::layout::NumericTickPlan {
-                    ticks,
-                    source: crate::layout::TickSource::EXACT,
-                    numeric: None,
-                    temporal_context: None,
-                });
-            }
-            if let Some(policy) = &authored.time_generation {
-                policy.validate_for(temporal.kind, axis_name)?;
-            }
-            let source = crate::layout::TickSource::temporal(
-                authored
-                    .time_generation
-                    .as_ref()
-                    .is_none_or(crate::coordinates::TimeTicks::automatic_locator),
-            );
-            let generated = temporal.generate_ticks(
-                axis_ref,
+            return Ok(temporal.layout_ticks(
+                authored,
+                eff_projection,
+                side,
+                theme,
                 binding,
-                span_pixels,
-                range,
-                authored.time_generation.as_ref(),
-                |candidate| {
-                    if !tick_labels_visible {
-                        return Ok(true);
-                    }
-                    crate::layout::panel::labels_fit_for_source(
-                        &candidate.ticks,
-                        eff_projection,
-                        side,
-                        theme,
-                        source,
-                    )
-                },
-            )?;
-            if tick_labels_visible {
-                generated.admit(theme, theme.tick_text_appearance(side), axis_name)?;
-            }
-            return Ok(crate::layout::NumericTickPlan {
-                ticks: generated.ticks,
-                source,
-                numeric: None,
-                temporal_context: generated.context_note,
-            });
+                tick_labels_visible,
+            )?);
         }
         crate::layout::layout_axis_ticks(
             self.base.exact_from(authored),

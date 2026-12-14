@@ -1,7 +1,7 @@
 //! Grid-owned ruler measurements. The spine and both endpoint bands belong
 //! inside this allocation; they do not create plot gutters in adjacent cells.
 use super::{Canvas, Root};
-use crate::coordinates::{AxisSide, AxisSource};
+use crate::coordinates::{AxisSide, AxisSource, TimeFormat, TimeTicks};
 use crate::layout::canvas::MINIMUM_PANEL_SPAN;
 use crate::layout::fit::{self, FitKind, FitOutcome, FitScope};
 use crate::layout::kernel::{FeedbackRound, PreparedStage};
@@ -162,7 +162,7 @@ impl AxisSource {
                 }
             }
             intrinsic.preferred_span = hard.max(if ch == 0. && probe.deferred {
-                // With only an actual-view function there is no selected
+                // With only view-dependent labels there is no selected
                 // font yet. Use the CSS half-em estimate until assignment.
                 66. * role.theme.get_font_size() / 2.
             } else {
@@ -171,8 +171,7 @@ impl AxisSource {
         }
         if vertical && natural_width {
             let extent = if probe.deferred {
-                // One nominal numeric pitch, without admitting any glyph.
-                6. * role.theme.get_font_size() / 2.
+                self.deferred_gutter(theme)?
             } else {
                 Axis::label_gutter(theme, labels, self.orientation())?
             };
@@ -195,11 +194,35 @@ impl AxisSource {
                 ..AxisProbe::default()
             });
         }
-        if self.spec.generation.position_function().is_some() && self.spec.format.is_none() {
+        let policy = self.spec.time_generation.as_ref();
+        if policy.is_some_and(TimeTicks::is_function)
+            || (self.spec.generation.position_function().is_some() && self.spec.format.is_none())
+        {
             return Ok(AxisProbe {
                 ticks: true,
                 deferred: true,
                 ..AxisProbe::default()
+            });
+        }
+        if let Some(temporal) = &self.temporal {
+            if let Some(set) = temporal.fixed_ticks(policy)? {
+                return Ok(AxisProbe {
+                    ticks: !set.ticks.is_empty(),
+                    labels: crate::data::source::collect_source(
+                        set.ticks.into_iter().map(|tick| Ok(tick.label)),
+                    )?,
+                    explanation: set.context_note,
+                    deferred: false,
+                });
+            }
+            let labels = temporal.probe_labels(policy)?;
+            return Ok(AxisProbe {
+                ticks: true,
+                deferred: labels.is_empty(),
+                labels: crate::data::source::collect_source(
+                    labels.into_iter().map(|s| Ok(crate::Text::new(s))),
+                )?,
+                explanation: None,
             });
         }
         let raw = self.spec.window.expect("numeric window").pair();
@@ -220,6 +243,48 @@ impl AxisSource {
             )?,
             explanation,
         })
+    }
+
+    // Concise slots and their glyphs are unknown until the complete set is
+    // selected. Estimate one ISO date or full-precision clock and one optional
+    // rotated note, without selecting a granularity or admitting any text.
+    fn deferred_gutter(&self, theme: &TextRequestContext<'_, '_>) -> Result<f64> {
+        let role = theme.tick_text_appearance(self.orientation()).theme;
+        let em = role.get_font_size();
+        let Some(temporal) = &self.temporal else {
+            return Ok(6. * em / 2.);
+        };
+        let policy = self.spec.time_generation.as_ref();
+        let context = policy
+            .and_then(TimeTicks::get_format)
+            .and_then(TimeFormat::get_show_context);
+        let lengths = theme.axes.get_spacing().lengths(em, em)?;
+        let mut band = lengths.y_tick_label_gap;
+        // An uncalled function may return no text. Prefer one em per
+        // scalar without opening a font; only the actual gutter is hard.
+        let nominal = |text: &str| text.chars().map(|_| em).sum::<f64>();
+        let width = if context.is_none() {
+            temporal
+                .probe_labels(policy)?
+                .iter()
+                .map(|s| nominal(s))
+                .fold(0., f64::max)
+        } else if let Some(zone) = temporal.effective_zone(policy) {
+            let clock = 18. * em; // hh:mm:ss.fffffffff
+            if context == Some(false) {
+                clock + 12. * em + nominal(&zone.to_string()) // date and two spaces
+            } else {
+                clock
+            }
+        } else {
+            10. * em // YYYY-MM-DD
+        };
+        if context == Some(true) {
+            band = band
+                .add_length(&lengths.y_title_tick_label_gap)
+                .add_pixels(role.line_pitch_pixels())?;
+        }
+        crate::theme::AxisLengths::hard(&band.add_pixels(width)?)
     }
 
     fn vertical_preference(

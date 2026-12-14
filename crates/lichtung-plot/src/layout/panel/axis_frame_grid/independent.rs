@@ -54,7 +54,10 @@ impl AxisSource {
     }
 
     fn projection(&self, panel: PixelRect) -> Result<Projection> {
-        let range = self.spec.window.expect("validated numeric window").pair();
+        let range = match &self.temporal {
+            Some(temporal) => temporal.display_extent()?,
+            None => self.spec.window.expect("validated numeric window").pair(),
+        };
         let scale = self.spec.scale.clone();
         let reverse = self.spec.reversed;
         let breaks = self.spec.breaks.clone();
@@ -116,35 +119,39 @@ impl AxisSource {
             (AxisRef::Y, panel.height())
         };
         let spec = &self.spec;
-        let ticks = crate::layout::layout_axis_ticks(
-            spec.exact_ticks
-                .as_deref()
-                .map(|raw| crate::orchestrator::registration::ExactTicksRef { raw, log10: false }),
-            &spec.generation,
-            Vec::new(),
-            &projection,
-            side,
-            theme,
-            scope,
-            None,
-            || {
-                let mapping = projection.axis_mapping(side);
-                Ok(Some(self.numeric_request(
-                    binding,
-                    mapping.scaled_range,
-                    AxisNumericPhase::Actual {
-                        parallel_span: span,
-                    },
-                )))
-            },
-        )?;
+        let ticks = if let Some(temporal) = &self.temporal {
+            temporal.layout_ticks(spec, &projection, side, theme, binding, true)?
+        } else {
+            crate::layout::layout_axis_ticks(
+                spec.exact_ticks.as_deref().map(|raw| {
+                    crate::orchestrator::registration::ExactTicksRef { raw, log10: false }
+                }),
+                &spec.generation,
+                Vec::new(),
+                &projection,
+                side,
+                theme,
+                scope,
+                None,
+                || {
+                    let mapping = projection.axis_mapping(side);
+                    Ok(Some(self.numeric_request(
+                        binding,
+                        mapping.scaled_range,
+                        AxisNumericPhase::Actual {
+                            parallel_span: span,
+                        },
+                    )))
+                },
+            )?
+        };
         let (minor_ticks, minor_numeric) = Axis::minor_records(
             spec,
             &ticks.ticks,
             &projection,
             usize::from(!horizontal),
             RangeProvenance::Configured,
-            true,
+            self.temporal.is_none(),
             true,
             theme,
             || Ok(binding),
@@ -161,7 +168,7 @@ impl AxisSource {
             assigned_cells: None,
             source: ticks.source,
             numeric: ticks.numeric,
-            temporal_context: None,
+            temporal_context: ticks.temporal_context,
         };
         let standard = self.layout_inputs(theme)?;
         let style = standard
@@ -172,6 +179,11 @@ impl AxisSource {
         let mut axis = axis.measure(&projection, side, theme, &standard, scope)?;
         if matches!(self.side, Edge::Top | Edge::Right) {
             axis.opposite(panel, horizontal)?;
+        }
+        if axis.temporal_context.is_some() {
+            let (row, column) = binding.owner.canvas.expect("Canvas axis owner");
+            let owner = crate::layout::PanelPath::root().panel(row, column);
+            axis.register_context_owner(binding.operation, &owner, reference.clone())?;
         }
         AxisPanelPlan::new(self.side, reference, panel, style, axis)
             .map(Some)
@@ -249,6 +261,7 @@ impl FrozenAxisPlan {
             .filter_map(|t| t.label.as_mut())
             .chain(self.minor_ticks.iter_mut().filter_map(|t| t.2.as_mut()))
             .chain(&mut self.title)
+            .chain(&mut self.temporal_context)
             .chain(self.explanations.iter_mut().map(|t| &mut t.1))
         {
             let bounds = crate::layout::text::placement::footprint(*placement, plan)?;

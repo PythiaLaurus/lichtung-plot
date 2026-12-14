@@ -3,7 +3,6 @@ use crate::coordinates::AxisTickPolicy;
 use crate::formatting::{Labels, NumericTarget};
 use crate::input::PlotInput;
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
-use crate::layout::DisplayTick;
 use crate::spec::{
     AxisScale, BarSpacing, CategoryOrder, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
     HistogramComposite, HistogramStat, InteractionStyle, LegendPolicy, LinePathStyle,
@@ -2034,37 +2033,7 @@ pub(super) fn set_axis_ticks<P: Into<crate::coordinates::AxisValue>>(
     axis: &mut crate::layout::AuthoredAxisSpec,
     ticks: Vec<impl Into<(P, crate::Text)>>,
 ) {
-    use crate::coordinates::{time::TemporalExactTick, AxisValue};
-    axis.exact_ticks = None;
-    axis.temporal_exact_ticks = None;
-    let converted: Vec<(AxisValue, crate::Text)> = ticks
-        .into_iter()
-        .map(Into::into)
-        .map(|(position, label)| (position.into(), label))
-        .collect();
-    if converted.is_empty() {
-        // Keep empty numeric slice so Vec::<AxisTick>::new() fails validation with empty-ticks error.
-        axis.exact_ticks = Some(Vec::new());
-        return;
-    }
-    if converted
-        .iter()
-        .all(|(pos, _)| matches!(pos, AxisValue::Numeric(_)))
-    {
-        axis.exact_ticks = Some(
-            converted
-                .into_iter()
-                .map(|(pos, label)| DisplayTick::new(pos.as_numeric().expect("numeric"), label))
-                .collect(),
-        );
-    } else {
-        axis.temporal_exact_ticks = Some(
-            converted
-                .into_iter()
-                .map(|(position, label)| TemporalExactTick::new(position, label))
-                .collect(),
-        );
-    }
+    crate::coordinates::MajorTicks::exact(ticks).apply_to(axis);
 }
 
 fn axis_generation(axis: &crate::layout::AuthoredAxisSpec) -> AxisTickPolicy {
