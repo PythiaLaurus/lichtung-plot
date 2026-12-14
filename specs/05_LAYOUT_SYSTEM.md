@@ -483,7 +483,9 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   hidden labels. Contributing Plots do not gain local aliases. For a routed
   PerPlot legend the Plot anchor, its actual Marginal regions if present,
   and the destination select one frozen occurrence. Only guide targets
-  follow the route. An independent legend group uses its own panel.
+  follow the route. An independent authored legend (`LegendGroup` or
+  `Legend::groups`) uses its own panel, indexing sections zero-based in
+  declaration order.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
   and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
@@ -2389,22 +2391,31 @@ rules apply to spans, named fills and replacements. Validate before mutating
 the owner or releasing the previous panel's callbacks.
 
 Rust `canvas.panel(0, 1, group)?` accepts an owned or borrowed
-[independent legend group](08_GUIDE_SYSTEM.md#independent-legend-groups).
+[independent legend group](08_GUIDE_SYSTEM.md#independent-legend-groups),
+and `canvas.panel(0, 1, legend)?` accepts an owned or borrowed
+[`guides::Legend::groups`](08_GUIDE_SYSTEM.md#multi-group-authored-legends)
+on the exact same placement and measurement path: placing a single
+`LegendGroup` is identical to placing a one-group `Legend`.
 Python `canvas.panel(0, 1, group)` accepts the whole `LegendGroup`, not a
 bare entry or symbol. As with prose, image options are invalid.
 It has its own grid allocation, including when named, spanned or replaced.
-The anchor owns a `Panel` with a `Legend` child and a `Legend` paint batch,
-without a PlotArea. A symbol group requires at least its tallest key plus
+The anchor owns one `Panel` with one `Legend` child and one `Legend` paint
+batch, without a PlotArea. Sections stack top to bottom in declaration order
+while each keeps its own declared orientation; finite allocations partition
+vertical capacity across vertical sections without rotating horizontal
+sections. A symbol group requires at least its tallest key plus
 chrome vertically. A colorbar projects measured labels, gaps and end caps along
 its declared axis. Include this span in horizontal minimum/preferred widths
 or in vertical height, with the label row/column on the perpendicular axis.
 A [swatch strip](08_GUIDE_SYSTEM.md#swatch-strips) reserves one contiguous
 run with a common cell step and an optional perpendicular label band.
-Measure the preferred height at assigned width. Flow the group from the upper
+Multi-group panels sum per-section vertical minima and inter-section gaps.
+Measure the preferred height at assigned width. Flow the guide from the upper
 left of the finite allocation, retaining exterior insets but no gap to a
 scientific body.
-A fit miss cannot discard entries. Full, Style and Layout recipe capture reject
-a grid containing a `LegendGroup` until its declaration can be represented.
+A fit miss cannot discard entries or sections. Full, Style and Layout recipe
+capture reject a grid containing a `LegendGroup` or `Legend::groups` until its
+declaration can be represented.
 
 Rust also accepts an owned or borrowed
 [`guides::Legend::shared()`](08_GUIDE_SYSTEM.md#placing-the-shared-legend)

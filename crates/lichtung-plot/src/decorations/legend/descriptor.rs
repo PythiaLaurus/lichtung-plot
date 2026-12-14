@@ -98,9 +98,12 @@ impl ContinuousDescriptor {
         scale: &ContinuousColorScale,
         format: Option<Arc<NumericFormat>>,
         cell: (usize, usize),
+        section: usize,
         theme: &crate::theme::ResolvedTheme,
         operation: &crate::font::canonical::OperationContext,
     ) -> crate::Result<Self> {
+        use std::fmt::Write as _;
+
         let selection = scale.resolved_in(theme.color_scales())?;
         let domain = selection
             .prepared_domain(&[], "standalone colorbar")?
@@ -108,6 +111,10 @@ impl ContinuousDescriptor {
         let center = selection.get_center();
         let paint =
             crate::theme::ContinuousColors::selected(domain, &selection)?.guide_paint(&[])?;
+        let mut scope = String::new();
+        crate::data::source::reserve_source_string(&mut scope, 48)?;
+        write!(scope, "standalone colorbar section {section}")
+            .expect("admitted standalone colorbar scope");
         let owner = crate::numeric::context::OwnerInfo {
             kind: None,
             layer_slot: crate::elements::LayerSlot::Primary,
@@ -115,7 +122,7 @@ impl ContinuousDescriptor {
             facet: None,
             original_facet: None,
             shared: false,
-            scope: Some("standalone colorbar".into()),
+            scope: Some(scope),
             alpha_guide: None,
             matrix_variable: None,
         };

@@ -544,11 +544,6 @@ impl Canvas {
                     TextPanelStyle::capture(text)
                         .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].text")))?,
                 ),
-                Payload::Guide(_) => {
-                    return Err(super::recipe::unsupported_group(&format!(
-                        "panels[{ordinal}]"
-                    )))
-                }
                 Payload::Legend(legend) => {
                     return Err(super::recipe::unsupported_legend(
                         &format!("panels[{ordinal}]"),

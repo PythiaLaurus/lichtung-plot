@@ -37,9 +37,9 @@ impl Canvas {
             let Some(Payload::Legend(legend)) = self.placements.payload(destination) else {
                 continue;
             };
-            let source = match (self.legend_policy, &legend.source) {
-                (CanvasLegendPolicy::Shared, None) => Source::Shared,
-                (CanvasLegendPolicy::PerPlot, Some(path)) => {
+            let source = match (self.legend_policy, legend.source()) {
+                (CanvasLegendPolicy::Shared, crate::guides::LegendSource::Shared) => Source::Shared,
+                (CanvasLegendPolicy::PerPlot, crate::guides::LegendSource::Panel(path)) => {
                     let index = self.panel_index(path).map_err(|error| match error {
                         Error::Data(d) => Error::Data(d.with_prefix(&format!(
                             "Legend::from_panel({path:?}) at {}",
@@ -182,10 +182,10 @@ pub(crate) struct GuidePanel {
 }
 
 impl GuidePanel {
-    pub(super) fn new(
+    pub(super) fn authored(
         index: usize,
         columns: usize,
-        group: &crate::guides::LegendGroup,
+        groups: &[crate::guides::LegendGroup],
         theme: &crate::theme::ResolvedTheme,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Self> {
@@ -195,14 +195,14 @@ impl GuidePanel {
             .address;
         let slot = GuideSlot {
             descriptor: PreparedGuide::authored(
-                group,
+                groups,
                 (index / columns, index % columns),
                 theme,
                 operation,
             )?,
             owner,
         };
-        Ok(Self::from_slot(slot, group.orientation, None))
+        Ok(Self::from_slot(slot, Orientation::Vertical, None))
     }
 
     fn from_slot(slot: GuideSlot, orientation: Orientation, source: Option<usize>) -> Self {

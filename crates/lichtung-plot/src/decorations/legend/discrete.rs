@@ -16,7 +16,7 @@ use crate::{guides::LegendComposition, Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GuideSectionIdentity {
-    Authored,
+    Authored(u32),
     Combined(PrimaryTitleIdentity),
     GroupStyle(RawField),
     Joint(RawField),
@@ -50,6 +50,7 @@ pub(crate) struct PreparedGuideEntry {
 pub(crate) struct PreparedGuideSection {
     pub(crate) identity: GuideSectionIdentity,
     pub(crate) display_title: Option<Arc<crate::Text>>,
+    pub(crate) orientation: Option<crate::coordinates::Orientation>,
     pub(crate) body: GuideSectionBody,
 }
 
@@ -62,6 +63,13 @@ pub(crate) enum GuideSectionBody {
 }
 
 impl PreparedGuideSection {
+    pub(crate) fn is_horizontal(&self, placement: super::GuidePlacement) -> bool {
+        self.orientation.map_or_else(
+            || placement.horizontal(),
+            |orientation| orientation == crate::coordinates::Orientation::Horizontal,
+        )
+    }
+
     pub(crate) fn entries(&self) -> &[PreparedGuideEntry] {
         match &self.body {
             GuideSectionBody::Symbols(entries) => entries,
@@ -134,7 +142,7 @@ fn count(value: usize) -> Result<u32> {
     u32::try_from(value).map_err(|_| Error::Render("discrete guide count overflow".into()))
 }
 
-pub(super) fn shared_slice<T>(values: Vec<T>) -> Result<Arc<[T]>> {
+pub(crate) fn shared_slice<T>(values: Vec<T>) -> Result<Arc<[T]>> {
     let storage = std::alloc::Layout::array::<T>(values.len())
         .map_err(|_| Error::Render("discrete guide storage overflow".into()))?;
     std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>()
@@ -145,47 +153,60 @@ pub(super) fn shared_slice<T>(values: Vec<T>) -> Result<Arc<[T]>> {
 
 impl PreparedGuide {
     pub(crate) fn authored(
-        group: &crate::guides::LegendGroup,
+        groups: &[crate::guides::LegendGroup],
         cell: (usize, usize),
         theme: &crate::theme::ResolvedTheme,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<Self>> {
         use crate::guides::LegendBody;
-        let body = match &group.body {
-            LegendBody::Swatches(strip) => GuideSectionBody::Swatches(strip.clone()),
-            LegendBody::Entries(entries) => Self::authored_symbols(entries)?,
-            LegendBody::Colorbar(scale) => {
-                GuideSectionBody::ContinuousColor(crate::data::source::source_arc(
-                    super::descriptor::ContinuousDescriptor::authored(
-                        scale,
-                        group.format.clone(),
-                        cell,
-                        theme,
-                        operation,
-                    )?,
-                )?)
-            }
-        };
-        let section = PreparedGuideSection {
-            identity: GuideSectionIdentity::Authored,
-            display_title: group.title.clone(),
-            body,
-        };
-        let entries = count(section.labels().count())?;
-        let fills = if let GuideSectionBody::Swatches(strip) = &section.body {
-            count(strip.colors.len())?
-        } else {
-            entries
-        };
+        if groups.is_empty() {
+            return Err(Error::Render(
+                "authored guide requires at least one group".into(),
+            ));
+        }
+        let mut sections = Vec::new();
+        crate::data::source::reserve_source(&mut sections, groups.len())?;
+        let mut counts = GuideCounts::default();
+        for (ordinal, group) in groups.iter().enumerate() {
+            crate::operation::check()?;
+            let section_ordinal = count(ordinal)?;
+            let body = match &group.body {
+                LegendBody::Swatches(strip) => GuideSectionBody::Swatches(strip.clone()),
+                LegendBody::Entries(entries) => Self::authored_symbols(entries)?,
+                LegendBody::Colorbar(scale) => {
+                    GuideSectionBody::ContinuousColor(crate::data::source::source_arc(
+                        super::descriptor::ContinuousDescriptor::authored(
+                            scale,
+                            group.format.clone(),
+                            cell,
+                            ordinal,
+                            theme,
+                            operation,
+                        )?,
+                    )?)
+                }
+            };
+            let section = PreparedGuideSection {
+                identity: GuideSectionIdentity::Authored(section_ordinal),
+                display_title: group.title.clone(),
+                orientation: Some(group.orientation),
+                body,
+            };
+            let entries = count(section.labels().count())?;
+            let fills = match &section.body {
+                GuideSectionBody::Swatches(strip) => count(strip.colors.len())?,
+                GuideSectionBody::Symbols(_) => entries,
+                GuideSectionBody::ContinuousColor(_) | GuideSectionBody::Alpha(_) => 0,
+            };
+            add(&mut counts.sections, 1)?;
+            add(&mut counts.entries, entries)?;
+            add(&mut counts.fills, fills)?;
+            sections.push(section);
+        }
         crate::data::source::source_arc(Self {
             composition: LegendComposition::Separate,
-            counts: GuideCounts {
-                sections: 1,
-                entries,
-                fills,
-                ..GuideCounts::default()
-            },
-            sections: Arc::from([section]),
+            counts,
+            sections: shared_slice(sections)?,
         })
     }
 
@@ -269,6 +290,7 @@ impl PreparedGuide {
         mut stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
     ) -> Result<()> {
         for (ordinal, section) in self.sections.iter().enumerate() {
+            crate::operation::check()?;
             if matches!(&section.body, GuideSectionBody::Alpha(alpha) if alpha.pending_numeric()) {
                 return Err(Error::Render(
                     "shared alpha guide numeric source is not finalized".into(),

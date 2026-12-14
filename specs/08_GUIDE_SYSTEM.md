@@ -23,12 +23,13 @@ is validated/admitted/measured unchanged, with no locale or rounding postprocess
 ## One Explanatory Owner
 
 A guide is one typed PreparedGuide containing ordered sections whose bodies are
-Symbols, ContinuousColor or Alpha. It has one frame/chrome envelope, one font
-census traversal, one placement/collision owner, one measurement/cache path and
-one frozen LegendDrawPlan. Combined/Separate is not a second renderer. Native
-color-plus-alpha is admitted within this envelope; categorical-RGB and continuous-
-color Shared contributors remain incompatible. Independent groups use the
-same Symbols or ContinuousColor bodies and measurement path.
+Symbols, Swatches, ContinuousColor or Alpha. It has one frame/chrome envelope,
+one font census traversal, one placement/collision owner, one measurement/cache
+path and one frozen LegendDrawPlan. Combined/Separate is not a second renderer.
+Native color-plus-alpha is admitted within this envelope; categorical-RGB and
+continuous-color Shared contributors remain incompatible. Independent groups
+and multi-group authored legends use the same Symbols, Swatches or
+ContinuousColor sections and measurement path.
 
 Source owners are `crates/lichtung-plot/src/decorations/legend/discrete.rs`,
 `crates/lichtung-plot/src/decorations/legend/discrete/composition.rs`,
@@ -243,9 +244,37 @@ title or shared contribution. Its vertical direction increases upwards;
 `.title(text)` follows the same optional-title rules as literal keys.
 `.format(format)` applies the [numeric policy](06_NUMERIC_PRESENTATION.md)
 to the complete set before font census. The panel path owns
-`TextTarget::guide_number(0, i)` and `TextTarget::guide_explanation(0)`.
+`TextTarget::guide_number(s, i)` and `TextTarget::guide_explanation(s)` for
+its zero-based section `s`.
 The group remains visible under Hidden and independent of Shared. Literal
-entries reject numeric formatting and horizontal colorbar layout at placement.
+entries reject numeric formatting and horizontal layout at construction of
+`Legend::groups` or placement of a single `LegendGroup`.
+
+### Multi-group authored legends
+
+Rust `guides::Legend::groups([LegendGroup, ...])?` accepts a nonempty ordered
+sequence of `LegendGroup` values (entries, swatch strips and colorbars),
+validating each group in declaration order before returning. `Legend` retains
+a single representation distinguishing `Legend::shared()`,
+`Legend::from_panel(path)` and `Legend::groups(...)`. Read it back without
+copying via `Legend::source() -> guides::LegendSource<'_>`, whose
+`LegendSource::Panel(&PanelPath)` preserves names and complete paths losslessly
+and whose `LegendSource::Groups(&[LegendGroup])` returns the ordered groups.
+
+Placing a single `LegendGroup` in a Canvas panel converts through the same
+one-group `Legend` path as `Legend::groups([group])?`, with no auxiliary Plot,
+nested Canvas or exported image. Multi-group panels prepare one `PreparedGuide`
+with zero-based `LegendSection(s)` addresses in declaration order, stack
+sections top to bottom with exact section gaps, and keep each section's own
+declared `Orientation` without forcing one orientation across the whole panel.
+Each colorbar section carries its own section-scoped numeric owner so distinct
+domains and formatter callbacks never collide across sections or panels.
+`TextTarget::guide_*(s, ...)` and `GuideHit::Swatch { section: s, index, color }`
+report each section's real zero-based ordinal; colorbars still emit no swatch
+or observation hit. Authored legends remain independent of `Shared`, `PerPlot`
+and `Hidden`, neither contributing to nor splitting scientific guides, and are
+explicitly rejected by `Full`, `Style` and `Layout` Canvas recipes until a
+restorable recipe representation is defined.
 
 ## Typed Identities And Provenance
 
@@ -529,12 +558,15 @@ and continuous numbers resolve their size from the consuming guide's Theme role.
 
 Assigned inner width W subtracts complete hard horizontal insets; optional inner
 height H subtracts one outer vertical reserve. Negative/unusable space misses.
-All sections stack vertically in both orientations and get full W. Exact section
-gap before section s is its selected title_gap[s]+row_gap under their separate
-role metrics. All continuous along-scale and explanatory gaps use the row
-relationship, including horizontal colorbars. The column relationship only
-separates discrete columns. Titles measure at W, retaining empty-line metrics
-and their gap.
+All sections stack vertically in both orientations and get full W. Each
+authored section keeps its declared orientation; attached and routed scientific
+sections inherit the guide placement's orientation. Finite vertical capacity
+partitions height across vertical sections while keeping fixed-height
+horizontal sections intact. Exact section gap before section s is its selected
+title_gap[s]+row_gap under their separate role metrics. All continuous
+along-scale and explanatory gaps use the row relationship, including horizontal
+colorbars. The column relationship only separates discrete columns. Titles
+measure at W, retaining empty-line metrics and their gap.
 No per-section position/variant/search.
 
 Key measurement visits the same complete frozen-call grammar as drawing. Fill
@@ -674,11 +706,13 @@ structure; outlined SVG/PNG use retained glyph geometry from the same operation.
 ## Placed Guide Text
 
 For [placed text metrics](05_LAYOUT_SYSTEM.md#placed-text-metrics), use the
-consumed `LegendSection` ordinal and its own `LegendEntry` ordinal. Count
-sections after composition and shared union: Combined or GroupStyle, Joint,
-HueColor, Literal, SupplementalSeries, ContinuousColor, then Point/Line/Fill
-alpha, stable within each class. Skip absent sections. Entries follow the
-prepared domain and stable contribution order above, including hidden labels.
+consumed `LegendSection` ordinal and its own `LegendEntry` ordinal. For
+scientific guides, count sections after composition and shared union: Combined
+or GroupStyle, Joint, HueColor, Literal, SupplementalSeries, ContinuousColor,
+then Point/Line/Fill alpha, stable within each class. Skip absent sections.
+Authored `Legend::groups` and single `LegendGroup` panels index sections
+zero-based in declaration order. Entries follow the prepared domain and stable
+contribution order above, including hidden labels.
 Whole-series and added-layer keys are actual entries, not layer indices:
 a merged key occupies one slot; a suppressed contribution occupies none.
 

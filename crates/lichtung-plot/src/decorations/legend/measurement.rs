@@ -107,7 +107,7 @@ fn explanation_widths(
 
 fn guide_intrinsics(
     descriptor: &PreparedGuide,
-    horizontal: bool,
+    placement: GuidePlacement,
     theme: &crate::text::TextRequestContext<'_, '_>,
     metrics: &LegendMetrics,
 ) -> Result<Vec<SectionIntrinsics>, Error> {
@@ -118,6 +118,8 @@ fn guide_intrinsics(
         "guide section intrinsics",
     )?;
     for section in descriptor.sections.iter() {
+        crate::operation::check()?;
+        let horizontal = section.is_horizontal(placement);
         let (minimum, natural) = if let Some(title) = &section.display_title {
             fit::authored_widths(
                 theme,
@@ -219,6 +221,7 @@ impl MeasuredEntry {
 }
 
 struct MeasuredSection {
+    horizontal: bool,
     title: Option<TextBlock>,
     title_gap: ExactLength,
     title_ascent: i64,
@@ -626,6 +629,7 @@ fn measure_section(
         length(0)?
     };
     Ok(MeasuredSection {
+        horizontal,
         title_gap,
         title_width,
         title,
@@ -715,12 +719,11 @@ fn section_capacities(
 fn stack_sections(
     measured: Vec<MeasuredSection>,
     assignment: &Assignment,
-    horizontal: bool,
     metrics: &LegendMetrics,
     frame_minimum: (f64, f64),
     scope: &FitScope,
 ) -> Result<LegendLayout, PlanError> {
-    let capacities = if horizontal {
+    let capacities = if measured.iter().all(|section| section.horizontal) {
         None
     } else {
         assignment
@@ -734,11 +737,13 @@ fn stack_sections(
     let mut width = length(0)?;
     let mut compact_changes = false;
     for (ordinal, mut section) in measured.into_iter().enumerate() {
+        crate::operation::check()?;
         if ordinal > 0 {
             top = top
                 .add_length(&section.title_gap)
                 .add_length(&metrics.exact.row_gap);
         }
+        let horizontal = section.horizontal;
         let section_scope = scope.child(AddressRole::LegendSection, ordinal)?;
         let capacity = capacities.as_ref().map(|values| values[ordinal]);
         let color = section.assigned_color(
@@ -854,6 +859,10 @@ fn select_entry_visibility(
     clippy::too_many_arguments,
     reason = "one owner consumes fixed metrics, intrinsics, assignment and the global flow variant"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "measures per-section orientations and updates metrics consistently after uniform fit"
+)]
 fn measure_layout(
     descriptor: &PreparedGuide,
     intrinsic: &[SectionIntrinsics],
@@ -866,16 +875,20 @@ fn measure_layout(
     compact_changes: &mut bool,
     scope: &FitScope,
 ) -> Result<LegendLayout, PlanError> {
-    let horizontal = placement.horizontal();
     count_gaps(descriptor.sections.len())?;
     let compact_cap = assignment.compact_cap(metrics)?;
     if !compact {
-        *compact_changes = intrinsic.iter().any(|section| {
-            section.entries.iter().any(|entry| {
-                entry_allocation(entry, section, assignment.inner_width, horizontal)
-                    != entry_allocation(entry, section, compact_cap, horizontal)
-            })
-        });
+        *compact_changes = descriptor
+            .sections
+            .iter()
+            .zip(intrinsic)
+            .any(|(section, intrinsic)| {
+                let horizontal = section.is_horizontal(placement);
+                intrinsic.entries.iter().any(|entry| {
+                    entry_allocation(entry, intrinsic, assignment.inner_width, horizontal)
+                        != entry_allocation(entry, intrinsic, compact_cap, horizontal)
+                })
+            });
     }
     let cap = if compact {
         compact_cap
@@ -898,7 +911,7 @@ fn measure_layout(
                     section,
                     intrinsic,
                     cap,
-                    horizontal,
+                    section.is_horizontal(placement),
                     theme,
                     metrics,
                     &scope.child(AddressRole::LegendSection, ordinal)?,
@@ -913,7 +926,18 @@ fn measure_layout(
     // text fit or a second search for a width.
     let selected = measured
         .iter()
-        .flat_map(|section| section.entries.iter().map(|entry| entry.block.plan()))
+        .flat_map(|section| {
+            section
+                .entries
+                .iter()
+                .map(|entry| entry.block.plan())
+                .chain(
+                    section
+                        .swatches
+                        .iter()
+                        .flat_map(swatches::MeasuredSwatches::label_plans),
+                )
+        })
         .filter(|plan| !plan.lines.is_empty())
         .map(|plan| plan.style.font_size)
         .chain(
@@ -925,7 +949,16 @@ fn measure_layout(
     let adjusted;
     let assignment = if let Some(size) = selected.filter(|&size| size < metrics.font_size) {
         (*metrics, frame_minimum) = Legend::metrics_at_size(descriptor, theme, placement, size)?;
-        for (section, source) in measured.iter_mut().zip(descriptor.sections.iter()) {
+        adjusted = Assignment::new(
+            (pixels(assignment.width), assignment.height.map(pixels)),
+            metrics,
+            scope,
+        )?;
+        for (ordinal, (section, source)) in measured
+            .iter_mut()
+            .zip(descriptor.sections.iter())
+            .enumerate()
+        {
             for (entry, source) in section.entries.iter_mut().zip(source.entries()) {
                 let key = KeyExtent::new(&source.key, metrics)?;
                 let (ascent, descent) = text_extents(entry.block.plan())?;
@@ -937,24 +970,42 @@ fn measure_layout(
             if let Some(plan) = &section.explanation {
                 section.explanation_height = metrics.exact.row_gap.add_pixels(plan.height)?;
             }
+            let section_scope = scope.child(AddressRole::LegendSection, ordinal)?;
+            match &source.body {
+                GuideSectionBody::Swatches(strip) => {
+                    let (_, preferred) =
+                        swatches::widths(strip, section.horizontal, theme, metrics)?;
+                    section.swatches = Some(swatches::measure(
+                        strip,
+                        section.horizontal,
+                        adjusted.inner_width.min(hard(&preferred)?),
+                        theme,
+                        metrics,
+                        &section_scope,
+                    )?);
+                }
+                GuideSectionBody::ContinuousColor(color) => {
+                    section.color = Some(ColorSection {
+                        descriptor: Arc::clone(color),
+                        content: ColorContent::prepare(
+                            color,
+                            adjusted.inner_width,
+                            section.horizontal,
+                            theme,
+                            metrics,
+                            &section_scope,
+                        )?,
+                        compact,
+                    });
+                }
+                GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_) => {}
+            }
         }
-        adjusted = Assignment::new(
-            (pixels(assignment.width), assignment.height.map(pixels)),
-            metrics,
-            scope,
-        )?;
         &adjusted
     } else {
         assignment
     };
-    let layout = stack_sections(
-        measured,
-        assignment,
-        horizontal,
-        metrics,
-        frame_minimum,
-        scope,
-    )?;
+    let layout = stack_sections(measured, assignment, metrics, frame_minimum, scope)?;
     if !compact {
         *compact_changes |= layout.compact_changes;
     }
@@ -965,12 +1016,9 @@ pub(super) fn natural_preference(
     descriptor: &PreparedGuide,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
-    let (mut metrics, frame_minimum) = Legend::allocation_metrics(
-        descriptor,
-        theme,
-        GuidePlacement::Outside { horizontal: false },
-    )?;
-    let intrinsic = guide_intrinsics(descriptor, false, theme, &metrics)?;
+    let placement = GuidePlacement::Outside { horizontal: false };
+    let (mut metrics, frame_minimum) = Legend::allocation_metrics(descriptor, theme, placement)?;
+    let intrinsic = guide_intrinsics(descriptor, placement, theme, &metrics)?;
     // The text planner's conservative advance guard is a quantum, not a new
     // layout alternative. Include it once in the complete natural requirement.
     let width = metrics
@@ -983,7 +1031,7 @@ pub(super) fn natural_preference(
         descriptor,
         &intrinsic,
         &assignment,
-        GuidePlacement::Outside { horizontal: false },
+        placement,
         false,
         theme,
         &mut metrics,
@@ -999,17 +1047,14 @@ pub(super) fn width_requirements(
     descriptor: &PreparedGuide,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<super::GuideWidths, Error> {
-    let (metrics, frame_minimum) = Legend::allocation_metrics(
-        descriptor,
-        theme,
-        GuidePlacement::Outside { horizontal: false },
-    )?;
-    let intrinsics = guide_intrinsics(descriptor, false, theme, &metrics)?;
+    let placement = GuidePlacement::Outside { horizontal: false };
+    let (metrics, frame_minimum) = Legend::allocation_metrics(descriptor, theme, placement)?;
+    let intrinsics = guide_intrinsics(descriptor, placement, theme, &metrics)?;
     section_widths(intrinsics, &metrics, frame_minimum.0)
 }
 
-/// Routed legends may have several sections. Project endpoint overhang and
-/// adjacent clearance at the continuous section's real address.
+/// Panel legends may stack several sections with independent orientations.
+/// Project endpoint overhang and adjacent clearance at each section's real address.
 pub(super) fn panel_intrinsics(
     slot: &super::discrete::GuideSlot,
     placement: GuidePlacement,
@@ -1017,42 +1062,45 @@ pub(super) fn panel_intrinsics(
 ) -> Result<((f64, f64), f64), Error> {
     let descriptor = &slot.descriptor;
     let (metrics, frame_minimum) = Legend::allocation_metrics(descriptor, theme, placement)?;
-    let mut intrinsics = guide_intrinsics(descriptor, placement.horizontal(), theme, &metrics)?;
-    let mut height = 0;
-    for entry in intrinsics.iter().flat_map(|section| &section.entries) {
-        height = height.max(add(entry.key.ascent, entry.key.descent)?);
-    }
+    let mut intrinsics = guide_intrinsics(descriptor, placement, theme, &metrics)?;
+    let mut min_height = length(0)?;
     for (ordinal, section) in descriptor.sections.iter().enumerate() {
-        if let GuideSectionBody::Swatches(strip) = &section.body {
-            height = height.max(swatches::minimum_height(
-                strip,
-                placement.horizontal(),
-                &metrics,
-            )?);
+        crate::operation::check()?;
+        if ordinal > 0 {
+            min_height = min_height.add_length(&metrics.exact.row_gap);
         }
-        let GuideSectionBody::ContinuousColor(color) = &section.body else {
-            continue;
+        let horizontal = section.is_horizontal(placement);
+        let section_height = match &section.body {
+            GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_) => {
+                let mut height = 0;
+                for entry in &intrinsics[ordinal].entries {
+                    height = height.max(add(entry.key.ascent, entry.key.descent)?);
+                }
+                height
+            }
+            GuideSectionBody::Swatches(strip) => {
+                swatches::minimum_height(strip, horizontal, &metrics)?
+            }
+            GuideSectionBody::ContinuousColor(color) => {
+                let scope =
+                    FitScope::new(&slot.owner, 0).child(AddressRole::LegendSection, ordinal)?;
+                let width = add(hard(&preferred_content_width(&intrinsics)?)?, 1)?;
+                let body = ColorContent::prepare(color, width, horizontal, theme, &metrics, &scope)
+                    .map_err(PlanError::into_error)?;
+                if horizontal {
+                    let section = &mut intrinsics[ordinal];
+                    section.strip_widths = Some(body.horizontal_widths(&metrics)?);
+                    section.explanation =
+                        explanation_widths(color.ticks.numeric.explanation.as_ref(), theme)?;
+                }
+                body.track(&length(0)?, &metrics)?.min
+            }
         };
-        let scope = FitScope::new(&slot.owner, 0).child(AddressRole::LegendSection, ordinal)?;
-        let width = add(hard(&preferred_content_width(&intrinsics)?)?, 1)?;
-        let body = ColorContent::prepare(
-            color,
-            width,
-            placement.horizontal(),
-            theme,
-            &metrics,
-            &scope,
-        )
-        .map_err(PlanError::into_error)?;
-        height = height.max(body.track(&length(0)?, &metrics)?.min);
-        if placement.horizontal() {
-            let section = &mut intrinsics[ordinal];
-            section.strip_widths = Some(body.horizontal_widths(&metrics)?);
-            section.explanation =
-                explanation_widths(color.ticks.numeric.explanation.as_ref(), theme)?;
-        }
+        min_height = min_height.add_length(&length(section_height)?);
     }
-    let minimum_height = metrics.outer_height(&length(height)?)?.max(frame_minimum.1);
+    let minimum_height = metrics
+        .outer_height(&length(hard(&min_height)?)?)?
+        .max(frame_minimum.1);
     let widths = section_widths(intrinsics, &metrics, frame_minimum.0)?;
     Ok(((widths.minimum, minimum_height), widths.preferred))
 }
@@ -1164,7 +1212,7 @@ fn measure_uncached(
         Err(PlanError::Fit(failure)) => return Ok(FitOutcome::Miss(failure)),
         Err(PlanError::Fatal(error)) => return Err(error),
     };
-    let intrinsic = guide_intrinsics(&descriptor, placement.horizontal(), theme, &metrics)?;
+    let intrinsic = guide_intrinsics(&descriptor, placement, theme, &metrics)?;
     let layout = match measure_layout(
         &descriptor,
         &intrinsic,

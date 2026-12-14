@@ -583,19 +583,13 @@ fn capture_slot(slot: &super::PanelSlot) -> InlineTable {
     panel
 }
 
-pub(super) fn unsupported_group(path: &str) -> crate::Error {
-    invalid(format!("{path}: LegendGroup recipes are unsupported"))
-}
-
 pub(super) fn unsupported_legend(path: &str, legend: &crate::guides::Legend) -> crate::Error {
-    let method = if legend.source.is_some() {
-        "from_panel"
-    } else {
-        "shared"
+    let description = match legend.source() {
+        crate::guides::LegendSource::Shared => "Legend::shared()",
+        crate::guides::LegendSource::Panel(_) => "Legend::from_panel()",
+        crate::guides::LegendSource::Groups(_) => "Legend::groups() / LegendGroup",
     };
-    invalid(format!(
-        "{path}: Legend::{method}() recipes are unsupported"
-    ))
+    invalid(format!("{path}: {description} recipes are unsupported"))
 }
 
 impl Canvas {
@@ -647,9 +641,7 @@ impl Canvas {
             } else if !layout
                 || matches!(
                     payload,
-                    placement::Payload::Axis(_)
-                        | placement::Payload::Guide(_)
-                        | placement::Payload::Legend(_)
+                    placement::Payload::Axis(_) | placement::Payload::Legend(_)
                 )
             {
                 context.owner(&prefix, |context| {
@@ -683,7 +675,6 @@ impl Canvas {
                                 crate::recipe::boxes::capture(context, |_| Ok(text.encode()))?,
                             );
                         }
-                        placement::Payload::Guide(_) => return Err(unsupported_group(&panel_path)),
                         placement::Payload::Legend(legend) => {
                             return Err(unsupported_legend(&panel_path, legend))
                         }

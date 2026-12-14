@@ -23,7 +23,6 @@ pub(super) enum Payload {
     Plot(PlotDescription),
     Axis(Box<crate::coordinates::AxisSource>),
     Text(PanelProse),
-    Guide(crate::guides::LegendGroup),
     Legend(crate::guides::Legend),
     Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
@@ -99,8 +98,7 @@ impl TryFrom<crate::guides::LegendGroup> for PanelContent {
     type Error = Error;
 
     fn try_from(group: crate::guides::LegendGroup) -> crate::Result<Self> {
-        group.validate()?;
-        Ok(Self(Payload::Guide(group)))
+        Ok(Self::from(crate::guides::Legend::groups([group])?))
     }
 }
 

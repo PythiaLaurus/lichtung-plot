@@ -821,10 +821,15 @@ impl Legend {
     ) -> Result<(LegendMetrics, (f64, f64)), Error> {
         let mut metrics = LegendMetrics::from_theme(theme, label_size, placement)?;
         let inset = descriptor
-            .continuous()
-            .and_then(|color| color.missing.as_ref())
-            .and_then(|key| key.outline.as_ref())
-            .map_or(0.0, |outline| f64::from(outline.get_width()) / 2.0);
+            .sections
+            .iter()
+            .filter_map(|section| match &section.body {
+                discrete::GuideSectionBody::ContinuousColor(color) => color.missing.as_ref(),
+                _ => None,
+            })
+            .filter_map(|key| key.outline.as_ref())
+            .map(|outline| f64::from(outline.get_width()) / 2.0)
+            .fold(0.0_f64, f64::max);
         let minimum = metrics.allocation_insets(inset)?;
         metrics.ensure_key_gap(inset)?;
         Ok((metrics, minimum))
@@ -930,6 +935,7 @@ impl Legend {
             }
         }
         for (section, layout) in self.descriptor.sections.iter().zip(&self.layout.sections) {
+            crate::operation::check()?;
             round.observe_count(layout.columns)?;
             round.observe_count(layout.entries.len())?;
             round.observe_count(usize::from(layout.capacity.is_some()))?;
@@ -1092,6 +1098,7 @@ impl Legend {
             calls.push(call);
             Ok(())
         })?;
+        debug_assert_eq!(calls.len(), count);
         Ok(LegendDrawPlan { calls, bounds })
     }
 
