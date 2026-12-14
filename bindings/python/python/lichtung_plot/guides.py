@@ -1,5 +1,5 @@
-"""Independent legend groups, authored keys and guide hits."""
+"""Legend routes, independent groups, authored keys and guide hits."""
 
-from ._native import GuideHit, LegendEntry, LegendGroup, LegendSymbol
+from ._native import GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol
 
-__all__ = ["GuideHit", "LegendEntry", "LegendGroup", "LegendSymbol"]
+__all__ = ["GuideHit", "Legend", "LegendEntry", "LegendGroup", "LegendSymbol"]

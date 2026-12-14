@@ -450,6 +450,31 @@ The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets
 and `AxisRef.y()` for vertical ones. See `specs/05_LAYOUT_SYSTEM.md`.
 
+## Move a legend into the grid
+
+Use `Legend.from_panel` to move a Plot's whole legend to another panel.
+The Plot keeps its theme, data and number formatting.
+
+```python
+from lichtung_plot import Canvas, heatmap
+from lichtung_plot.guides import Legend
+
+page = Canvas.grid(1, 2).size(800, 400).panel(0, 0, heatmap(grid=[[10, 17]]))
+page.name_panel(0, 0, "profile").panel(0, 1, Legend.from_panel("profile"))
+page.name_panel(0, 1, "key")
+local = page.render()
+
+page.legend_policy("shared").panel("key", Legend.shared(), overwrite=True)
+shared = page.render()
+```
+
+A zero-based `(row, column)` or `PanelPath` also selects the source.
+The default `"per_plot"` policy uses `from_panel`; `"shared"` uses only
+`shared()`. Other requests stay dormant, including both under `"hidden"`.
+Place each legend once. Replacing a source updates the next render;
+replacing a route restores the usual placement. Previously rendered
+outputs keep their original legends.
+
 ## Independent legend panels
 
 Use a `LegendGroup` for a colorbar or literal keys in a Canvas grid. It needs

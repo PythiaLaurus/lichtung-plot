@@ -23,7 +23,7 @@ pub(crate) mod text_owners;
 mod theme;
 
 pub(crate) use alpha::PyAlphaEncoding;
-pub(crate) use guides::PyLegendGroup;
+pub(crate) use guides::{PyLegend, PyLegendGroup};
 pub(crate) use histogram::{PyHistogramGeometry, PyRaincloudGeometry};
 pub(crate) use labels::PyLabels;
 pub(crate) use policy::{

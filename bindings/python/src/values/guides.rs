@@ -1,7 +1,7 @@
-//! Authored guide declarations and their native picking results.
+//! Legend routes, authored guide declarations and their native picking results.
 
 use lichtung_plot::coordinates::Orientation;
-use lichtung_plot::guides::{GuideHit, LegendEntry, LegendGroup, LegendSymbol};
+use lichtung_plot::guides::{GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol};
 use lichtung_plot::layout::PanelContent;
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
@@ -9,6 +9,38 @@ use pyo3::{PyTraverseError, PyVisit};
 
 use super::{numeric::PyNumericFormat, text_value, PyColor, PyContinuousColorScale};
 use crate::callbacks::{self, CallbackRoots};
+
+/// Move a complete scientific legend to a Canvas panel.
+#[pyclass(
+    name = "Legend",
+    module = "lichtung_plot.guides",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(PartialEq, Eq)]
+pub(crate) struct PyLegend {
+    pub(crate) native: Legend,
+}
+
+#[pymethods]
+impl PyLegend {
+    /// Move the Canvas legend when the policy is "shared".
+    #[staticmethod]
+    fn shared() -> Self {
+        Self {
+            native: Legend::shared(),
+        }
+    }
+
+    /// Select a Plot by name, (row, column) or PanelPath under "per_plot".
+    #[staticmethod]
+    fn from_panel(path: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: Legend::from_panel(super::data::access::panel_selector(path)?),
+        })
+    }
+}
 
 /// Visible guide ink with its declaration ordinal and original RGBA color.
 #[pyclass(
@@ -190,6 +222,7 @@ impl PyLegendGroup {
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyLegend>()?;
     module.add_class::<PyGuideHit>()?;
     module.add_class::<PyLegendSymbol>()?;
     module.add_class::<PyLegendEntry>()?;

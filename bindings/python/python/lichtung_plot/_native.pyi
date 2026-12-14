@@ -336,6 +336,7 @@ __all__: list[str] = [
     "PathTextMetrics",
     "PathTextUnit",
     "TextPanel",
+    "Legend",
     "LegendSymbol",
     "LegendEntry",
     "LegendGroup",
@@ -4582,6 +4583,14 @@ class GuideHit:
     def index(self) -> int: ...
     @property
     def color(self) -> Color: ...
+
+@final
+class Legend:
+    def __new__(cls, _unavailable: NoReturn, /) -> Legend: ...
+    @staticmethod
+    def shared() -> Legend: ...
+    @staticmethod
+    def from_panel(path: PanelPath | str | tuple[int, int]) -> Legend: ...
 
 @final
 class LegendSymbol:

@@ -79,6 +79,15 @@ must not create another outer panel guide. Hidden suppresses native placement.
 Matrix remains standalone native, Marginal nongeneric-facetable; no parent
 capability is inferred from the common guide representation.
 
+## Python legend placement
+
+Python `lichtung_plot.guides.Legend.from_panel(path)` and `Legend.shared()`
+use the native PerPlot and Shared rules below. Pass a `PanelPath`, a name
+or a zero-based `(row, column)` tuple for `path`. The immutable request
+captures only the selector. The source retains its callbacks through the
+ordinary Canvas placement and operation snapshot, including during
+reentrant edits. Replacing a destination does not retire the source.
+
 ## Placing a PerPlot legend
 
 Rust `guides::Legend::from_panel(path)` moves one Plot's **whole effective
