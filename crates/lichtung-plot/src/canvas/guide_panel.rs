@@ -1,14 +1,15 @@
-//! An authored guide consumes its own grid allocation, never a Plot's legend track.
+//! Grid placement for authored and routed guides, retaining the original guide owner.
 
 use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
 use crate::decorations::legend::{GuidePlacement, Legend, LegendDrawPlan};
 use crate::layout::fit::{FitOutcome, FitScope};
-use crate::layout::{AddressRole, PixelRect};
+use crate::layout::{AddressRole, PaintRole, PixelRect};
 use crate::text::TextRequestContext;
 use crate::Result;
 
 pub(super) struct GuidePanelPlan {
     pub(super) anchor: usize,
+    pub(super) role: PaintRole,
     pub(super) layer: String,
     pub(super) draw: LegendDrawPlan,
 }
@@ -24,13 +25,17 @@ impl GuidePanel {
             .child(AddressRole::CanvasGrid, 0)?
             .child(AddressRole::CanvasCell, index)?
             .address;
-        Ok(Self {
-            slot: GuideSlot {
-                descriptor: PreparedGuide::authored(group)?,
-                owner,
-            },
+        Ok(Self::from_slot(GuideSlot {
+            descriptor: PreparedGuide::authored(group)?,
+            owner,
+        }))
+    }
+
+    pub(super) fn from_slot(slot: GuideSlot) -> Self {
+        Self {
+            slot,
             intrinsics: std::sync::OnceLock::new(),
-        })
+        }
     }
 
     // First read is after the root font census. All assignments use the same theme.
@@ -61,6 +66,11 @@ impl GuidePanel {
         resolved.observe_feedback(round, resolved.legend.available_width())?;
         Ok(FitOutcome::Measured(GuidePanelPlan {
             anchor,
+            role: if self.slot.owner.leaf_role() == AddressRole::CanvasSharedLegend {
+                PaintRole::SharedLegend
+            } else {
+                PaintRole::Legend
+            },
             layer: format!("panel-{anchor}-legend"),
             draw: resolved.legend.select(bounds)?,
         }))

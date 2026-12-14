@@ -549,6 +549,11 @@ impl Canvas {
                         "panels[{ordinal}]"
                     )))
                 }
+                Payload::SharedLegend => {
+                    return Err(super::recipe::unsupported_shared_legend(&format!(
+                        "panels[{ordinal}]"
+                    )))
+                }
                 Payload::Fixed(fixed) => (
                     if fixed.is_frozen() { "frozen" } else { "asset" },
                     FixedAppearance::capture(fixed),

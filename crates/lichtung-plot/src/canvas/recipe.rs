@@ -567,8 +567,28 @@ fn read_panel(
     }
 }
 
+fn capture_slot(slot: &super::PanelSlot) -> InlineTable {
+    let mut panel = InlineTable::new();
+    for (key, value) in [
+        ("row", slot.row()),
+        ("column", slot.column()),
+        ("row_span", slot.row_span()),
+        ("column_span", slot.column_span()),
+    ] {
+        panel.insert(key, value.encode());
+    }
+    if let Some(name) = slot.name() {
+        panel.insert("name", Value::from(name));
+    }
+    panel
+}
+
 pub(super) fn unsupported_group(path: &str) -> crate::Error {
     invalid(format!("{path}: LegendGroup recipes are unsupported"))
+}
+
+pub(super) fn unsupported_shared_legend(path: &str) -> crate::Error {
+    invalid(format!("{path}: Legend::shared() recipes are unsupported"))
 }
 
 impl Canvas {
@@ -611,18 +631,7 @@ impl Canvas {
             );
             let panel_path = format!("{path}.panels[{}]", panels.len());
             let payload = self.placements.payload(index).expect("actual panel owner");
-            let mut panel = InlineTable::new();
-            for (key, value) in [
-                ("row", slot.row()),
-                ("column", slot.column()),
-                ("row_span", slot.row_span()),
-                ("column_span", slot.column_span()),
-            ] {
-                panel.insert(key, value.encode());
-            }
-            if let Some(name) = slot.name() {
-                panel.insert("name", Value::from(name));
-            }
+            let mut panel = capture_slot(&slot);
             if let Some((width, height)) = slot.reservation() {
                 let mut reserved = InlineTable::new();
                 reserved.insert("min_width", width.encode());
@@ -631,7 +640,9 @@ impl Canvas {
             } else if !layout
                 || matches!(
                     payload,
-                    placement::Payload::Axis(_) | placement::Payload::Guide(_)
+                    placement::Payload::Axis(_)
+                        | placement::Payload::Guide(_)
+                        | placement::Payload::SharedLegend
                 )
             {
                 context.owner(&prefix, |context| {
@@ -666,6 +677,9 @@ impl Canvas {
                             );
                         }
                         placement::Payload::Guide(_) => return Err(unsupported_group(&panel_path)),
+                        placement::Payload::SharedLegend => {
+                            return Err(unsupported_shared_legend(&panel_path))
+                        }
                         placement::Payload::Fixed(fixed) => {
                             capture_fixed_panel(fixed, &mut panel, context, origin, &panel_path)?;
                         }

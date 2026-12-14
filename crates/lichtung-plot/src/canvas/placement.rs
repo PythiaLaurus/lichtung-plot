@@ -24,12 +24,13 @@ pub(super) enum Payload {
     Axis(Box<crate::coordinates::AxisSource>),
     Text(PanelProse),
     Guide(crate::guides::LegendGroup),
+    SharedLegend,
     Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
     Vacant,
 }
 
-/// Content for a Canvas panel. Native Plots, axes, text, legend groups, local images and
+/// Content for a Canvas panel. Native Plots, axes, text, legends, local images and
 /// frozen outputs can be passed directly.
 #[derive(Clone)]
 pub struct PanelContent(pub(super) Payload);
@@ -79,6 +80,18 @@ impl TryFrom<&crate::Text> for PanelContent {
 
     fn try_from(body: &crate::Text) -> crate::Result<Self> {
         body.clone().try_into()
+    }
+}
+
+impl From<crate::guides::Legend> for PanelContent {
+    fn from(_: crate::guides::Legend) -> Self {
+        Self(Payload::SharedLegend)
+    }
+}
+
+impl From<&crate::guides::Legend> for PanelContent {
+    fn from(legend: &crate::guides::Legend) -> Self {
+        (*legend).into()
     }
 }
 
@@ -473,6 +486,35 @@ impl Placements {
 
     pub fn slots(&self) -> impl Iterator<Item = PanelSlot> + '_ {
         self.owners.iter().flatten().map(Owner::slot)
+    }
+
+    pub(super) fn shared_legend_anchor(&self) -> crate::Result<Option<usize>> {
+        let mut claims = self.owners.iter().enumerate().filter_map(|(index, owner)| {
+            let owner = owner.as_ref()?;
+            matches!(owner.payload, Payload::SharedLegend).then_some((index, owner))
+        });
+        let Some((index, first)) = claims.next() else {
+            return Ok(None);
+        };
+        if let Some((_, second)) = claims.next() {
+            let location = |owner: &Owner| {
+                let Footprint { row, column, .. } = owner.footprint;
+                let name = owner
+                    .name
+                    .as_deref()
+                    .map_or_else(String::new, |s| format!(" {s:?}"));
+                format!("({row}, {column}){name}")
+            };
+            return Err(Error::Data(
+                format!(
+                    "Canvas shared legend claimed by both {} and {}",
+                    location(first),
+                    location(second)
+                )
+                .into(),
+            ));
+        }
+        Ok(Some(index))
     }
 
     pub fn slot(&self, index: usize) -> Option<PanelSlot> {

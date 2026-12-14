@@ -477,8 +477,11 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   zero-based within the final descriptor, before visibility and column flow.
   `guide_explanation(s)` and `guide_missing(s)` identify distinct blocks;
   neither consumes a number or entry index. Shared legends belong to the
-  root even when routed through a child. A local legend or independent symbol
-  group uses its own panel.
+  root even when routed through a child. For an explicit Canvas
+  `Legend::shared()` destination, `text_metrics_in` at that anchor or its
+  name selects the same frozen occurrence as the root query, including
+  hidden labels. Contributing Plots do not gain local aliases. A local
+  legend or independent symbol group uses its own panel.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
   and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
@@ -2391,6 +2394,17 @@ height at assigned width. Flow the complete group from the upper left of the
 finite allocation, retaining exterior insets but no gap to a scientific body.
 A fit miss cannot discard entries. Full, Style and Layout recipe capture reject
 a grid containing a `LegendGroup` until its declaration can be represented.
+
+Rust also accepts an owned or borrowed
+[`guides::Legend::shared()`](08_GUIDE_SYSTEM.md#placing-the-shared-legend)
+in a cell, span or named slot. Measure the entire vertical guide in that
+allocation by the same grid rules. The destination `Panel` owns the
+`SharedLegend` layout child and `SharedLegend` paint batch at its actual
+anchor, with no PlotArea. Select the footprint with `RectRef::panel` or
+the measured frame with the child's `rect_ref()` for export. There is no
+second frame at the root. An inactive route keeps the declared footprint
+and name, with no guide child or batch. Full, Style and Layout recipe
+capture reject this declaration even when inactive.
 
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.

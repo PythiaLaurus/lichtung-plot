@@ -95,6 +95,8 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) secondary_tick_spans:
         std::sync::Mutex<std::collections::HashMap<(usize, crate::coordinates::AxisRef), f64>>,
     pub(crate) category_bands: Vec<Vec<PlotOccurrenceId>>,
+    /// After the census, only the automatic outside track remains here.
+    /// A routed guide moves into `slots` before sizing.
     pub(crate) shared_guide: Option<GuideSlot>,
 }
 

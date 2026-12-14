@@ -7,6 +7,22 @@ use std::sync::Arc;
 
 use crate::{Color, Error, Result, Text};
 
+/// A placement request for a scientific legend in a [`Canvas`](crate::Canvas).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Legend;
+
+impl Legend {
+    /// Move the complete [`CanvasLegendPolicy::Shared`] legend into this grid slot.
+    ///
+    /// The Canvas still owns the merged guide. Only one destination may claim it.
+    /// With another policy or no visible contributions the slot has no guide ink.
+    #[must_use]
+    pub const fn shared() -> Self {
+        Self
+    }
+}
+
 /// Explanatory ink returned by [`Hit::guide`](crate::elements::Hit::guide).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]

@@ -240,6 +240,80 @@ fn shared_color_and_local_values_keep_separate_blocks() -> Result<()> {
 }
 
 #[test]
+fn shared_legend_moves_one_merged_set_to_the_claiming_span() -> Result<()> {
+    use lichtung_plot::{
+        guides::Legend,
+        layout::{LayoutReport, LayoutRole, PaintRole, PanelPath, RectRef},
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let format = NumericFormat::default().set_function(move |ctx| {
+        assert!(ctx.owner().is_shared());
+        assert_eq!(ctx.owner().canvas_cell(), None);
+        assert_eq!(ctx.domain().unwrap().data_limits(), Some((20., 30.)));
+        observed.fetch_add(1, Ordering::SeqCst);
+        ctx.format_builtin()
+    });
+    let heat = |values: [f64; 2]| -> Result<_> {
+        Ok(Plot::heatmap(
+            CategoryValues::new("x", ["A", "B"])?,
+            CategoryValues::new("y", ["run", "run"])?,
+            NumericValues::new("temperature", values),
+        )
+        .color_label_format(format.clone()))
+    };
+    let mut page = Canvas::grid(2, 2)?
+        .size(880, 600)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, heat([20., 25.])?)?
+        .panel_span(0, 1, 2, 1, Legend::shared())?
+        .name_panel(0, 1, "key")?
+        .panel(1, 0, Legend::shared())?;
+    let error = page.preflight().unwrap_err().to_string();
+    assert!(
+        error.contains("(0, 1)") && error.contains("(1, 0)"),
+        "{error}"
+    );
+    page.place_panel(1, 0, 1, 1, heat([25., 30.])?, true)?;
+    let out = page.render()?;
+    let report = out.layout_report()?;
+    let owners = |r: &LayoutReport| {
+        r.paint_order()
+            .iter()
+            .filter(|b| b.role() == PaintRole::SharedLegend)
+            .map(|b| b.owner().clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(owners(report), [PanelPath::root().panel(0, 1)]);
+    let destination = PanelPath::root().panel_named("key");
+    let target = TextTarget::guide_number(0, 1);
+    let placed = out.text_metrics_in(&destination, target.clone())?;
+    let bounds = placed.page_logical_bounds().unwrap();
+    assert_eq!(
+        out.text_metrics(target)?.page_logical_bounds(),
+        Some(bounds)
+    );
+    assert!(bounds.left() >= report.rect(&RectRef::panel("key"))?.left());
+
+    // No automatic outside track may shrink the grid when the guide is routed.
+    let hidden = page
+        .legend_policy(CanvasLegendPolicy::Hidden)
+        .layout_report()?;
+    let grid = |r: &LayoutReport| {
+        r.nodes()[0]
+            .children()
+            .iter()
+            .find(|n| n.role() == LayoutRole::Grid)
+            .unwrap()
+            .allocated()
+    };
+    assert_eq!(grid(report), grid(&hidden));
+    assert!(owners(&hidden).is_empty());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
 fn log_locator_formats_only_visible_raw_decades() -> Result<()> {
     use lichtung_plot::{
         coordinates::{AxisInterval, AxisScale},

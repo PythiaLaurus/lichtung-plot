@@ -73,7 +73,7 @@ struct OwnedCanvasPlot {
     legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
 }
 
-use crate::decorations::legend::discrete::PreparedGuide;
+use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
 
 pub(crate) struct OwnedCanvasPlan {
     grid: tracks::CanvasGridAssignment,
@@ -440,6 +440,7 @@ impl Canvas {
     /// title gap. Use [`TextPanel::new`] for a title and body. Bare strings
     /// are local image paths. An owned or borrowed [`crate::guides::LegendGroup`]
     /// supplies its own explanation, independent of the Plot legend policy.
+    /// [`crate::guides::Legend::shared()`] moves the Canvas's shared legend here.
     ///
     /// An already erased plot cannot be inserted:
     ///
@@ -2640,11 +2641,10 @@ impl Canvas {
         (
             crate::orchestrator::registration::PlotRegistryBuilder<'src>,
             PreparedCanvasTopology,
-            Option<Arc<PreparedGuide>>,
         ),
         Error,
     > {
-        let (mut registry, topology) = self.prepare_interiors(stage, appearances)?;
+        let (mut registry, mut topology) = self.prepare_interiors(stage, appearances)?;
         let slots = &topology.slots;
         self.prepare_color_domains(&mut registry, slots)?;
         let operation = stage.operation();
@@ -2652,8 +2652,14 @@ impl Canvas {
         if let Some(descriptor) = &continuous {
             self.install_shared_continuous_domain(&mut registry, slots, descriptor)?;
         }
-        let shared_guide = self.prepare_discrete_guides(&mut registry, slots, &operation)?;
-        Ok((registry, topology, shared_guide))
+        if let Some(descriptor) = self.prepare_discrete_guides(&mut registry, slots, &operation)? {
+            topology.shared_guide = Some(GuideSlot {
+                descriptor,
+                owner: crate::layout::ComponentAddress::root()
+                    .child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
+            });
+        }
+        Ok((registry, topology))
     }
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
@@ -2703,8 +2709,12 @@ impl Canvas {
         let text = crate::text::TextService::default();
         let request = crate::text::TextRequestContext::new(&root_appearance, &text);
         let bands = self.validate_structure()?;
-        let (registry, mut topology, shared_guide) =
-            self.prepare_registrations(stage, appearances)?;
+        let destination = if self.legend_policy == CanvasLegendPolicy::Shared {
+            self.placements.shared_legend_anchor()?
+        } else {
+            None
+        };
+        let (registry, mut topology) = self.prepare_registrations(stage, appearances)?;
         let slots = &topology.slots;
         let operation = stage.operation();
         let plots = registry.finish()?;
@@ -2720,7 +2730,7 @@ impl Canvas {
             &request,
             &plots,
             slots,
-            shared_guide.as_ref(),
+            topology.shared_guide.as_ref(),
             stage,
         )?;
         let census = text.prepare_font_environment_from_requirements(
@@ -2761,18 +2771,15 @@ impl Canvas {
             }))
         };
         let category_bands = ids(&bands)?;
-        let shared_guide = shared_guide
-            .map(|descriptor| {
-                Ok::<_, Error>(crate::decorations::legend::discrete::GuideSlot {
-                    descriptor,
-                    owner: crate::layout::ComponentAddress::root()
-                        .child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
-                })
-            })
-            .transpose()?;
         topology.headers = headers;
         topology.category_bands = category_bands;
-        topology.shared_guide = shared_guide;
+        // Census and scientific preparation belong to CanvasSharedLegend. Move
+        // that slot before sizing so only one placement can consume it.
+        if let Some(index) = destination {
+            topology.slots[index] = topology.shared_guide.take().map(|slot| {
+                CanvasAnchor::Guide(Box::new(guide_panel::GuidePanel::from_slot(slot)))
+            });
+        }
         Ok(Root {
             source: RootSource::Canvas(self),
             identity: operation.root_identity(),
@@ -2944,7 +2951,7 @@ impl Canvas {
         request: &crate::text::TextRequestContext<'_, '_>,
         plots: &[crate::orchestrator::registration::PlotRegistration<'_>],
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
-        shared_guide: Option<&Arc<PreparedGuide>>,
+        shared_guide: Option<&GuideSlot>,
         prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
     ) -> Result<Vec<crate::layout::PreparedTextRequirement>, Error> {
         let root = crate::layout::ComponentAddress::root();
@@ -2984,10 +2991,10 @@ impl Canvas {
         }
 
         if let Some(guide) = shared_guide {
-            guide.append_requirements(
+            guide.descriptor.append_requirements(
                 &mut requirements,
                 request,
-                &root.child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
+                &guide.owner,
                 Some(prepared_stage),
             )?;
         }
@@ -3155,10 +3162,6 @@ impl Canvas {
         Ok(requirements)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one Canvas round consumes separate retained domains, hue identities, and child inputs"
-    )]
     fn build_canvas_plan(
         &self,
         root: &Root<'_>,
@@ -3172,25 +3175,13 @@ impl Canvas {
         use crate::layout::kernel::TrialOutcome;
         let assigned = measurement.measurement_size;
         let canvas_layout = self.prepare_canvas_frame(root, assigned, round)?;
-        let body_probes = if self.legend_policy == CanvasLegendPolicy::Shared {
-            self.preflight_shared_legend(
-                root,
-                &measurement,
-                canvas_layout.panel_box,
-                children,
-                round,
-            )?
-        } else {
-            Vec::new()
-        };
-        let shared_legend = root.canvas_topology().shared_guide.as_ref();
         let mut compact_changes = true;
-        if self.legend_policy != CanvasLegendPolicy::Shared || shared_legend.is_none() {
+        let Some(outside) = &root.canvas_topology().shared_guide else {
             return match self.build_canvas_attempt(
                 root,
                 measurement,
                 &canvas_layout,
-                &body_probes,
+                &[],
                 content_sizing,
                 round,
                 None,
@@ -3201,9 +3192,15 @@ impl Canvas {
                 FitOutcome::Measured(plan) => Ok(plan),
                 FitOutcome::Miss(reason) => Err(reason.into_error()),
             };
-        }
-        let owner = crate::layout::ComponentAddress::root()
-            .child(crate::layout::AddressRole::CanvasSharedLegend, 0)?;
+        };
+        let body_probes = self.preflight_shared_legend(
+            root,
+            &measurement,
+            canvas_layout.panel_box,
+            children,
+            round,
+        )?;
+        let owner = &outside.owner;
         let mut first_miss = None;
         for (edge_index, edge) in [
             crate::guides::LegendPosition::OutsideRight,
@@ -3220,7 +3217,7 @@ impl Canvas {
                     continue;
                 }
                 round.claim_guide_trial(
-                    &owner,
+                    owner,
                     8,
                     u32::try_from(edge_index * 2 + usize::from(compact))
                         .map_err(|_| Error::Render("Canvas guide ordinal overflowed".into()))?,
@@ -3264,7 +3261,7 @@ impl Canvas {
         }
         Err(first_miss
             .unwrap_or_else(|| {
-                FitScope::new(&owner, 0).failure(
+                FitScope::new(owner, 0).failure(
                     FitKind::LegendOrGuide,
                     "shared guide cannot fit its containing Canvas frame",
                 )
@@ -4326,7 +4323,7 @@ impl Canvas {
         for panel in &content.guide_panels {
             let owner =
                 PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
-            with_paint(backend, &owner, PaintRole::Legend, None, |backend| {
+            with_paint(backend, &owner, panel.role, None, |backend| {
                 with_layer(backend, &panel.layer, |backend| {
                     panel.draw.draw_panel(backend, &owner, picking)
                 })

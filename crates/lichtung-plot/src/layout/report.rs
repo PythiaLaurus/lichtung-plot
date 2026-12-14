@@ -172,7 +172,7 @@ pub enum LayoutRole {
     Viewport,
     /// Allocated native grid.
     Grid,
-    /// Native chart, compound chart or independent guide allocation.
+    /// Native chart, compound chart or guide panel allocation.
     Panel,
     /// Actual scientific plotting region.
     PlotArea,
@@ -372,9 +372,10 @@ impl LayoutNode {
                         Headers | RowTitles | SharedAxes | SharedLegend
                     )
             }
+            LayoutRole::Panel if batch.role() == SharedLegend => !batch.owner().is_root(),
             LayoutRole::Panel => !matches!(
                 batch.role(),
-                RootSurface | RootProse | SharedAxes | SharedLegend | Headers | RowTitles
+                RootSurface | RootProse | SharedAxes | Headers | RowTitles
             ),
             LayoutRole::PlotArea => {
                 batch.owner() == &self.owner

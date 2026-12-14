@@ -79,6 +79,39 @@ must not create another outer panel guide. Hidden suppresses native placement.
 Matrix remains standalone native, Marginal nongeneric-facetable; no parent
 capability is inferred from the common guide representation.
 
+## Placing the Shared legend
+
+Rust `guides::Legend::shared()` moves the **whole effective Shared guide**
+to a Canvas grid anchor. For example, given two compatible Plots:
+
+```rust
+let page = Canvas::grid(2, 2)?
+    .legend_policy(CanvasLegendPolicy::Shared)
+    .panel(0, 0, first)?
+    .panel(1, 0, second)?
+    .panel_span(0, 1, 2, 1, Legend::shared())?
+    .name_panel(0, 1, "key")?;
+```
+
+The source remains `CanvasSharedLegend`. Resolve the same scientific
+contributions, composition, final domains and formatter callbacks once,
+in source order, before layout. The destination contributes no data or
+keys. Source edits affect their actual glyphs; Canvas still supplies the
+frame, typography and guide layout. The destination consumes the one
+prepared slot after font census, before natural sizing. It replaces the
+automatic outside track, including its gap and placement trials. An
+independent `LegendGroup` may occupy a different panel on the same page.
+
+Under Shared, two claims fail before scientific preparation, identifying
+both anchors and their names if present. Replace either claim and retry.
+Replacing the sole destination restores automatic Shared placement.
+With no effective guide, the declared panel has no guide content. Switching
+to PerPlot or Hidden leaves the route dormant, without guide size demand,
+text or paint. PerPlot uses each Plot's own settings again; Hidden suppresses
+the scientific guide. Switching back to Shared resolves the current sources
+and destination anew. See [Canvas placement](05_LAYOUT_SYSTEM.md) for
+the physical owners and frozen queries.
+
 ## Independent symbol groups
 
 Rust `guides::LegendGroup::entries` accepts a nonempty ordered sequence of

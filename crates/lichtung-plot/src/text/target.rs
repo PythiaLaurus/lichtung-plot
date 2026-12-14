@@ -147,7 +147,8 @@ impl TextTarget {
     }
 
     /// Title of a zero-based section in the consuming legend, after
-    /// composition and shared union. A shared legend belongs to the root.
+    /// composition and shared union. A shared legend belongs to the root;
+    /// an explicit Canvas destination selects the same frozen text.
     #[must_use]
     pub const fn guide_title(section: usize) -> Self {
         Self::Guide(section, GuideTextRole::Title, 0)
@@ -354,23 +355,30 @@ pub(crate) enum AxisText {
 }
 
 #[derive(Default)]
-pub(crate) struct LayoutTexts(std::collections::HashMap<(PanelPath, LayoutTextSlot), SelectedText>);
+pub(crate) struct LayoutTexts {
+    entries: std::collections::HashMap<(PanelPath, LayoutTextSlot), SelectedText>,
+    shared_destination: Option<PanelPath>,
+}
 
 impl LayoutTexts {
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.entries.len()
     }
 
     pub(crate) fn record(
         &mut self,
-        owner: &PanelPath,
+        batch: &crate::layout::PaintBatchRef,
         slot: LayoutTextSlot,
         text: SelectedText,
     ) -> Result<()> {
-        self.0
+        let owner = batch.owner();
+        if batch.role() == crate::layout::PaintRole::SharedLegend && !owner.is_root() {
+            self.shared_destination.get_or_insert_with(|| owner.clone());
+        }
+        self.entries
             .try_reserve(1)
             .map_err(|error| Error::Render(format!("layout text reservation: {error}").into()))?;
-        match self.0.entry((owner.clone(), slot)) {
+        match self.entries.entry((owner.clone(), slot)) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(text);
                 Ok(())
@@ -386,8 +394,15 @@ impl LayoutTexts {
         owner: PanelPath,
         slot: LayoutTextSlot,
     ) -> Result<TextOccurrence<'_>> {
+        // The Canvas root and the explicit placement address the same frozen
+        // occurrence, including hidden slots that have no painted glyphs.
+        let owner = if owner.is_root() && matches!(slot, LayoutTextSlot::Guide(..)) {
+            self.shared_destination.clone().unwrap_or(owner)
+        } else {
+            owner
+        };
         let key = (owner, slot);
-        self.0
+        self.entries
             .get(&key)
             .cloned()
             .map(TextOccurrence::new)

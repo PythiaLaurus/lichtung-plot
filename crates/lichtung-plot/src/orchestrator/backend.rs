@@ -346,8 +346,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             .active_paint
             .as_ref()
             .ok_or_else(|| Error::Render("layout text has no active paint owner".into()))?;
-        self.layout_texts
-            .record(batch.reference.owner(), slot, selected)
+        self.layout_texts.record(&batch.reference, slot, selected)
     }
 
     fn capture_text(
