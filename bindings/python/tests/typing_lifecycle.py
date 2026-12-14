@@ -6,8 +6,8 @@ from io import BytesIO
 
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
-from lichtung_plot.coordinates import Axis, AxisRef, MinorTicks, TimeTicks
-from lichtung_plot.data import Duration, TimeValues, Timestamp
+from lichtung_plot.coordinates import Axis, AxisRef, CategoryLabelSelection, MinorTicks, TimeTicks
+from lichtung_plot.data import Duration, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
@@ -209,6 +209,17 @@ def axis_panel_contract(
     Axis.bottom(window=(0, 1), major=[("category", "label")])  # type: ignore[list-item]
     Axis.top(window=(start, end), minor=MinorTicks.automatic())  # type: ignore[arg-type]
     Axis.left(window=(start, end), ticks=labels)  # type: ignore[arg-type]
+
+
+def category_axis_contract() -> None:
+    groups = RawKeyValues("group", [True, 1, "1"])
+    bands = Axis.left(
+        values=groups, category_order=("1", True, 1),
+        category_label=[(True, "flag"), (1, Text.math("x"))],
+        category_labels=CategoryLabelSelection(every=2),
+    )
+    assert_type(bands.get_category_label(1), Text | None)
+    Axis.top(values=groups, category_label={1: "one"})  # type: ignore[call-overload]
 
 
 def guide_panel_contract() -> None:

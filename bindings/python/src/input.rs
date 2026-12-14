@@ -29,7 +29,7 @@ pub(crate) use channels::{
     point_color_numeric, point_size, series, series_cells, series_columns, x_labels, y_labels,
     LayerBinder,
 };
-pub(crate) use columns::bootstrap_units;
+pub(crate) use columns::{bootstrap_units, direct_axis};
 pub(crate) use facets::{
     facet_column, facet_column_cells, facet_columns_column, facet_columns_row, facet_columns_wrap,
     facet_grid, facet_grid_cells, facet_grid_column_cells, facet_grid_columns_column,
@@ -475,17 +475,6 @@ pub(crate) fn mapping_source_ref(data: &Bound<'_, PyAny>) -> PyResult<Option<Dat
     } else {
         Ok(None)
     }
-}
-
-/// Capture one direct quantitative column before any numeric conversion.
-pub(crate) fn direct_quantitative_axis(
-    value: &Bound<'_, PyAny>,
-    role: &'static str,
-) -> PyResult<lichtung_plot::data::AxisValues> {
-    if let Some(axis) = try_direct_temporal_axis(value, role)? {
-        return Ok(axis);
-    }
-    direct_numeric(value, role, role).map(Into::into)
 }
 
 pub(crate) fn try_direct_temporal_axis(

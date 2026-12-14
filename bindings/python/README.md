@@ -417,10 +417,48 @@ single-cell text panels, panel-title alignment and native range groups.
 explicitly unavailable Forest estimates and annotated/highlighted Heatmap cells.
 Its synthetic values and supplied bounds are illustrative, not inferential results.
 
-## Independent numeric and temporal axes
+## Independent axes
 
 Place a ruler in a Canvas without a data plot. Choose `Axis.bottom`, `top`,
-`left` or `right`. Pass `values=` for automatic limits, `window=` for an
+`left` or `right`. Use `values=` for category bands or automatic limits.
+
+### Category bands
+
+Pass a string column directly, including a nullable list or tuple, a NumPy
+string vector or a supported pandas or Polars Series. `CategoryValues` holds
+literal strings. Use `RawKeyValues` for typed keys, including numbers that
+should form bands rather than a continuous scale.
+
+```python
+from lichtung_plot import Canvas, Text
+from lichtung_plot.coordinates import Axis, CategoryLabelSelection
+from lichtung_plot.data import RawKeyValues
+from lichtung_plot.formatting import Labels
+
+groups = RawKeyValues("group", [1, None, True, "1", 1])
+axis = Axis.left(
+    values=groups, category_order=("1", True, 1),
+    category_label=[(True, "Flag"), (1, Text.math("x^2"))],
+    category_labels=CategoryLabelSelection(every=2),
+    labels=Labels(aliases=[("1", "Control")]),
+)
+out = Canvas.grid(1, 1).panel(0, 0, axis).render()
+```
+
+`category_label` takes ordered pairs so Python never merges `True` and `1`
+as dictionary keys. `get_category_label(key)` returns just the authored
+override. It wins over `Canvas.labels()`, which supersedes the axis's
+`labels`. Distinct keys need distinct display text, even for skipped labels.
+
+`get_values()` keeps the source rows, including repeats and nulls.
+`get_category_keys()` returns the distinct keys in first-seen order or
+the complete `category_order` you supplied. Reversal and label selection
+leave these tick indices intact. Selection accepts the same `every`, `offset`
+and `endpoints` options as `plot.x_category_labels()`.
+
+### Numeric and temporal rulers
+
+Pass `values=` for automatic limits, `window=` for an
 increasing pair of endpoints, or both to override the limits while keeping
 the observations.
 

@@ -146,7 +146,7 @@ pub(super) fn category_order(
     }
 }
 
-pub(super) fn category_labels(
+pub(crate) fn category_labels(
     every: usize,
     offset: usize,
     endpoints: &str,

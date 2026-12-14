@@ -7,6 +7,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
+mod categories;
+
+use self::categories::PyCategoryLabelSelection;
 use super::scale::PyAxisScale;
 use super::{
     is_omitted, omitted, tick_policy_object, PyAxisInterval, PyMinorTicks, PyNumericFormat, PyText,
@@ -14,8 +17,12 @@ use super::{
 };
 use crate::callbacks::{self, CallbackRoots};
 use crate::values::{
-    data::{access::axis_object, axis_value_object, capture_axis_window},
+    data::{
+        access::axis_object, axis_value_object, capture_axis_window, capture_key, key_tuple,
+        key_values_object,
+    },
     object_model::extract_axis_options,
+    PyLabels,
 };
 use crate::{input, native_error};
 
@@ -46,7 +53,7 @@ fn policy_roots(py: Python<'_>, roots: &CallbackRoots) -> PyResult<CallbackRoots
     callbacks::clone_roots(py, roots)
 }
 
-/// A numeric or temporal ruler with its own domain, for placement in a Canvas grid.
+/// A numeric, temporal or categorical ruler with its own domain, for placement in a Canvas grid.
 #[pyclass(name = "Axis", module = "lichtung_plot.coordinates", frozen, weakref)]
 pub(crate) struct PyAxis {
     native: Axis,
@@ -71,11 +78,12 @@ macro_rules! axis_factories {
         #[pymethods]
         impl PyAxis {
             $(
-                /// Capture values for automatic limits, an explicit window, or both.
+                /// Capture category bands, quantitative values, or explicit limits.
                 #[staticmethod]
                 #[pyo3(signature = (*, window=None, values=None, scale=None, reversed=None, major=None, ticks=None,
                     minor=None, minor_ticks=None, breaks=None, format=None, minor_format=omitted(),
-                    title=None, visible=None, result_unit=None))]
+                    title=None, visible=None, result_unit=None, category_order=None,
+                    category_label=None, category_labels=None, labels=None))]
                 #[allow(clippy::too_many_arguments, reason = "shared axis_in keywords")]
                 fn $side(
                     py: Python<'_>,
@@ -93,11 +101,15 @@ macro_rules! axis_factories {
                     title: Option<&Bound<'_, PyAny>>,
                     visible: Option<bool>,
                     result_unit: Option<String>,
+                    category_order: Option<&Bound<'_, PyAny>>,
+                    category_label: Option<&Bound<'_, PyAny>>,
+                    category_labels: Option<&PyCategoryLabelSelection>,
+                    labels: Option<&PyLabels>,
                 ) -> PyResult<Self> {
                     // Values train the native axis; only an additional window is an options edit.
                     let (axis, limits) = match (values, window) {
                         (Some(values), window) => (
-                            Axis::$side(input::direct_quantitative_axis(values, "values")?),
+                            Axis::$side(input::direct_axis(values)?),
                             window.map(Bound::as_any),
                         ),
                         (None, Some(window)) => (Axis::$side(capture_axis_window(window)?), None),
@@ -105,7 +117,9 @@ macro_rules! axis_factories {
                             "Axis requires values or a window",
                         )),
                     };
-                    let mut axis = axis.map_err(native_error)?;
+                    let mut axis = categories::apply(
+                        axis.map_err(native_error)?, category_order, category_label, category_labels, labels,
+                    )?;
                     if major.is_some() && ticks.is_some() {
                         return Err(PyValueError::new_err("pass at most one of `major` or `ticks`"));
                     }
@@ -137,7 +151,22 @@ macro_rules! axis_factories {
 
             /// Original values, including nulls and source metadata, or None for a window alone.
             fn get_values(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-                self.native.get_values().map(|v| axis_object(py, v)).transpose()
+                self.native.get_values().map(|values| {
+                    if let Some(column) = values.get_category() {
+                        return key_values_object(py, &column.key_values());
+                    }
+                    axis_object(py, values)
+                }).transpose()
+            }
+
+            /// Original keys in tick order, before visual reversal, or None for a continuous axis.
+            fn get_category_keys<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+                self.native.get_category_keys().map(|keys| key_tuple(py, keys)).transpose()
+            }
+
+            /// Read the authored override, without resolving automatic displays.
+            fn get_category_label(&self, key: &Bound<'_, PyAny>) -> PyResult<Option<PyText>> {
+                Ok(self.native.get_category_label(&capture_key(key)?).map(PyText::from))
             }
 
             /// Read the immutable declaration, before tick selection and layout.
@@ -275,6 +304,7 @@ impl PyAxisOptions {
 }
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyCategoryLabelSelection>()?;
     module.add_class::<PyAxis>()?;
     module.add_class::<PyAxisOptions>()
 }

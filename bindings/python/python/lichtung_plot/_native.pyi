@@ -10,6 +10,7 @@ from ._owners import (
     _CategoryInput,
     _DataSource,
     _DirectNumericColumn,
+    _NativeCategoryColumn,
     _NativeNumericRectangle,
     _NativeTemporalColumn,
     _NativePanelInput,
@@ -198,6 +199,7 @@ __all__: list[str] = [
     "TickContext",
     "Axis",
     "AxisOptions",
+    "CategoryLabelSelection",
     "AxisScale",
     "AxisInterval",
     "AxisRef",
@@ -725,7 +727,7 @@ class TextValues:
 
 @final
 class CategoryValues:
-    def __new__(cls, _unavailable: NoReturn, /) -> CategoryValues: ...
+    def __new__(cls, name: str, values: _NativeCategoryColumn) -> CategoryValues: ...
     @property
     def name(self) -> str: ...
     def __len__(self) -> int: ...
@@ -757,7 +759,12 @@ class IntegerValues:
 
 @final
 class RawKeyValues:
-    def __new__(cls, _unavailable: NoReturn, /) -> RawKeyValues: ...
+    @overload
+    def __new__(
+        cls, name: str, values: list[_RawKey | None] | tuple[_RawKey | None, ...],
+    ) -> RawKeyValues: ...
+    @overload
+    def __new__(cls, name: str, values: list[_KeyCell]) -> RawKeyValues: ...
     @property
     def name(self) -> str: ...
     def __len__(self) -> int: ...
@@ -856,6 +863,7 @@ class UnavailableKey:
     def reason(self) -> str: ...
 
 _RawKey: TypeAlias = str | int | bool | float | tuple["_RawKey", ...] | date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
+_KeyCell = TypeVar("_KeyCell", bound=_RawKey | None)
 _KeyValues: TypeAlias = CategoryValues | RawKeyValues
 
 @final
@@ -7838,11 +7846,20 @@ _TimeTickPair: TypeAlias = tuple[_TimeInput, str | Text]
 _TimeTick = TypeVar("_TimeTick", bound=_TimeTickPair)
 _TimeTicksInput: TypeAlias = list[_TimeTickPair] | tuple[_TimeTickPair, ...] | Literal["auto"]
 
-# A bare Axis accepts either family; factories preserve the types needed
+# A bare Axis accepts any domain; factories preserve the types needed
 # to reuse a captured window and ticks without widening numeric calls.
 _AxisDomain = TypeVar("_AxisDomain", covariant=True, default=tuple[float, float] | _TimeDomain | None)
 _AxisPosition = TypeVar("_AxisPosition", covariant=True, default=float | _TimePosition)
 _AxisPolicy = TypeVar("_AxisPolicy", covariant=True, default=TickGeneration | TimeTicks)
+
+_CategoryColumn: TypeAlias = _NativeCategoryColumn | _KeyValues | AxisValues | _Array | _Series
+_CategoryKey = TypeVar("_CategoryKey", bound=_RawKey)
+
+@final
+class CategoryLabelSelection:
+    def __new__(
+        cls, *, every: int = 1, offset: int = 0, endpoints: _Endpoints = "none",
+    ) -> CategoryLabelSelection: ...
 
 @final
 class AxisOptions(Generic[_AxisDomain, _AxisPosition, _AxisPolicy]):
@@ -7958,13 +7975,24 @@ class _AxisFactory(Protocol):
         major: list[_TimeTick] | None = None, ticks: list[_TimeTick] | None = None,
         title: str | Text | None = None, visible: bool | None = None,
     ) -> Axis[None, float | _TimePosition, TickGeneration]: ...
+    @overload
+    def __call__(
+        self, *, values: _CategoryColumn, window: None = None,
+        category_order: list[_CategoryKey] | tuple[_RawKey, ...] | None = None,
+        category_label: Sequence[tuple[_RawKey, str | Text]] | None = None,
+        category_labels: CategoryLabelSelection | None = None, labels: Labels | None = None,
+        major: TickGeneration | Literal["auto"] | None = None, ticks: Literal["auto"] | None = None,
+        reversed: bool | None = None, title: str | Text | None = None, visible: bool | None = None,
+    ) -> Axis[None, float | _TimePosition, TickGeneration]: ...
 
 @final
 class Axis(Generic[_AxisDomain, _AxisPosition, _AxisPolicy]):
     def __new__(cls, _unavailable: NoReturn, /) -> Axis: ...
     @property
     def side(self) -> AxisSide: ...
-    def get_values(self) -> NumericValues | _TemporalValues | None: ...
+    def get_values(self) -> NumericValues | _TemporalValues | _KeyValues | None: ...
+    def get_category_keys(self) -> tuple[_RawKey, ...] | None: ...
+    def get_category_label(self, key: _RawKey) -> Text | None: ...
     def get_options(self) -> AxisOptions[_AxisDomain, _AxisPosition, _AxisPolicy]: ...
     bottom: ClassVar[_AxisFactory]
     top: ClassVar[_AxisFactory]
