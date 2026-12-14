@@ -346,7 +346,8 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             .active_paint
             .as_ref()
             .ok_or_else(|| Error::Render("layout text has no active paint owner".into()))?;
-        self.layout_texts.record(&batch.reference, slot, selected)
+        self.layout_texts
+            .record(batch.reference.owner(), slot, selected)
     }
 
     fn capture_text(
@@ -478,7 +479,7 @@ pub(crate) fn capture_calls(
     size: crate::layout::RootSize,
     verifier: &SealedTextVerifier<'_>,
     final_stage: &mut crate::layout::kernel::FinalStage<'_>,
-    report: Option<crate::layout::LayoutReport>,
+    capture: Option<(crate::layout::LayoutReport, LayoutTexts)>,
     draw: impl FnOnce(&mut dyn Backend) -> Result<(), Error>,
 ) -> Result<TextReplayPlan, Error> {
     #[cfg(test)]
@@ -487,6 +488,10 @@ pub(crate) fn capture_calls(
         .layout_dimensions()
         .map_err(|_| Error::Render("prepared scene dimensions must be positive".into()))?;
     let mut backend = TextPlanningBackend::new(verifier, final_stage, height);
+    let report = capture.map(|(report, texts)| {
+        backend.layout_texts = texts;
+        report
+    });
     draw(&mut backend)?;
     backend.into_plan(size, report)
 }

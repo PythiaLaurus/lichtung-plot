@@ -98,6 +98,7 @@ pub(crate) struct PreparedCanvasTopology {
     /// After the census, only the automatic outside track remains here.
     /// A routed guide moves into `slots` before sizing.
     pub(crate) shared_guide: Option<GuideSlot>,
+    pub(crate) legend_routes: crate::canvas::guide_panel::LegendRoutes,
 }
 
 pub(crate) enum DeclaredFacetSelector {

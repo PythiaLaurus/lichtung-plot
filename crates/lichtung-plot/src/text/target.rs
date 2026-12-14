@@ -148,7 +148,7 @@ impl TextTarget {
 
     /// Title of a zero-based section in the consuming legend, after
     /// composition and shared union. A shared legend belongs to the root;
-    /// an explicit Canvas destination selects the same frozen text.
+    /// an explicit destination and its source select the same frozen text.
     #[must_use]
     pub const fn guide_title(section: usize) -> Self {
         Self::Guide(section, GuideTextRole::Title, 0)
@@ -357,24 +357,27 @@ pub(crate) enum AxisText {
 #[derive(Default)]
 pub(crate) struct LayoutTexts {
     entries: std::collections::HashMap<(PanelPath, LayoutTextSlot), SelectedText>,
-    shared_destination: Option<PanelPath>,
+    guide_destinations: std::collections::HashMap<PanelPath, PanelPath>,
 }
 
 impl LayoutTexts {
+    pub(crate) fn new(guide_destinations: std::collections::HashMap<PanelPath, PanelPath>) -> Self {
+        Self {
+            guide_destinations,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
 
     pub(crate) fn record(
         &mut self,
-        batch: &crate::layout::PaintBatchRef,
+        owner: &PanelPath,
         slot: LayoutTextSlot,
         text: SelectedText,
     ) -> Result<()> {
-        let owner = batch.owner();
-        if batch.role() == crate::layout::PaintRole::SharedLegend && !owner.is_root() {
-            self.shared_destination.get_or_insert_with(|| owner.clone());
-        }
         self.entries
             .try_reserve(1)
             .map_err(|error| Error::Render(format!("layout text reservation: {error}").into()))?;
@@ -394,10 +397,12 @@ impl LayoutTexts {
         owner: PanelPath,
         slot: LayoutTextSlot,
     ) -> Result<TextOccurrence<'_>> {
-        // The Canvas root and the explicit placement address the same frozen
-        // occurrence, including hidden slots that have no painted glyphs.
-        let owner = if owner.is_root() && matches!(slot, LayoutTextSlot::Guide(..)) {
-            self.shared_destination.clone().unwrap_or(owner)
+        // Only guide targets follow a route; all other text stays at its owner.
+        let owner = if matches!(slot, LayoutTextSlot::Guide(..)) {
+            self.guide_destinations
+                .get(&owner)
+                .cloned()
+                .unwrap_or(owner)
         } else {
             owner
         };

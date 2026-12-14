@@ -79,6 +79,46 @@ must not create another outer panel guide. Hidden suppresses native placement.
 Matrix remains standalone native, Marginal nongeneric-facetable; no parent
 capability is inferred from the common guide representation.
 
+## Placing a PerPlot legend
+
+Rust `guides::Legend::from_panel(path)` moves one Plot's **whole effective
+legend** under `CanvasLegendPolicy::PerPlot` (the default). A destination
+may precede its source:
+
+```rust
+let page = Canvas::grid(1, 2)?
+    .panel(0, 0, Legend::from_panel("profile"))?
+    .name_panel(0, 0, "key")?
+    .panel(0, 1, profile)?
+    .name_panel(0, 1, "profile")?;
+```
+
+Resolve the current grid on each operation. `"profile"`, `(0, 1)` and
+`PanelPath::root().panel(0, 1)` select the same Plot occurrence here.
+An actual Marginal Joint, Top or Right path selects its owning Plot's one
+legend. Reject missing or covered anchors, non-Plots (including other
+routes), the Canvas root and invalid descendants. Canvas cannot nest
+faceted Plots or Matrix; a path cannot make those children admissible.
+Claiming one Plot by two paths fails before scientific preparation and
+identifies the source and both destinations by coordinates and any names.
+Two placements of identical Plot data are distinct sources.
+
+The Plot keeps its resolved Theme, text layouts, composition, visibility,
+edited glyphs, domains and complete numeric presentations. Formatters run
+at the original scientific owner. Census the prepared sections there, then
+route the same slot before sizing. Include native Heatmap/Beeswarm color,
+missing keys and alpha sections. Separate `ScaleRef` channel blocks stay
+with their axes and consume no legend ordinals.
+
+A valid Plot with no effective legend (including a Hidden Plot) leaves the
+destination empty. Under Canvas Hidden or Shared, `from_panel` is dormant:
+do not resolve its path or claim a contribution. Shared still enforces its
+own compatibility and placement rules; only `Legend::shared()` can move it.
+Switching back to PerPlot resolves current paths again. Replacing a source
+rebinds its route if the path still resolves. Replacing the destination
+releases the source to its own placement. Failed operations can be retried
+after repairing the grid; previously frozen outputs retain their own routes.
+
 ## Placing the Shared legend
 
 Rust `guides::Legend::shared()` moves the **whole effective Shared guide**

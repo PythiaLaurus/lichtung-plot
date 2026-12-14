@@ -204,7 +204,9 @@ pub(crate) fn capture_selected(
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
     let report = crate::layout::LayoutReport::capture(root, &plan)?;
-    capture_calls(plan.size, verifier, stage, Some(report), |backend| {
+    let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
+    let capture = Some((report, texts));
+    capture_calls(plan.size, verifier, stage, capture, |backend| {
         let (width, height) = plan.size.layout_dimensions()?;
         match root.source {
             RootSource::Plot(source) => {

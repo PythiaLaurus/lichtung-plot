@@ -13,7 +13,7 @@ use crate::{
 };
 
 impl Canvas {
-    fn panel_index(&self, panel: &PanelPath) -> Result<usize> {
+    pub(super) fn panel_index(&self, panel: &PanelPath) -> Result<usize> {
         let index = match panel.steps().first() {
             Some(step) => self.placements.resolve_step(step)?,
             None => {
