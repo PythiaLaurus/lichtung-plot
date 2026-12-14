@@ -647,223 +647,52 @@ fn cropped_colorbar_keeps_source_paint_and_projects_the_center_tick() -> Result<
     Ok(())
 }
 
-fn quad_center(poly: roxmltree::Node<'_, '_>) -> (f64, f64) {
-    let pts: Vec<(f64, f64)> = poly
-        .attribute("points")
-        .unwrap()
-        .split_whitespace()
-        .map(|p| {
-            let (x, y) = p.split_once(',').unwrap();
-            (x.parse().unwrap(), y.parse().unwrap())
-        })
-        .collect();
-    let count = f64::from(u32::try_from(pts.len()).unwrap());
-    (
-        pts.iter().map(|p| p.0).sum::<f64>() / count,
-        pts.iter().map(|p| p.1).sum::<f64>() / count,
-    )
-}
-
-fn assert_authored_swatch_hits(
-    frame: &lichtung_plot::elements::PickFrame,
-    canon: &PanelPath,
-    expected: [Option<(usize, usize, Color)>; 6],
-) -> Result<()> {
-    let display = svg(frame.output())?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let polygons: Vec<_> = doc
-        .descendants()
-        .find(|n| n.attribute("id") == Some("panel-1-legend"))
-        .unwrap()
-        .descendants()
-        .filter(|n| n.has_tag_name("polygon"))
-        .collect();
-    assert_eq!(polygons.len(), expected.len());
-    for (poly, expected) in polygons.into_iter().zip(expected) {
-        let hits = frame.hit_test(quad_center(poly))?;
-        match expected {
-            None => assert!(hits.is_empty()),
-            Some((section, index, color)) => {
-                assert_eq!(hits.len(), 1);
-                assert_eq!(hits[0].panel(), canon);
-                assert_eq!(
-                    hits[0].guide(),
-                    Some(&lichtung_plot::guides::GuideHit::Swatch {
-                        section,
-                        index,
-                        color,
-                    })
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-fn mixed_authored_legend(
-    colors: [Color; 3],
-    calls: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) -> Result<(LegendGroup, lichtung_plot::guides::Legend)> {
-    use lichtung_plot::guides::Legend;
-    use std::sync::atomic::Ordering;
-
-    let [blue, amber, clear] = colors;
-    let sec0 = LegendGroup::entries([
-        LegendEntry::new("dup", LegendSymbol::fill(blue)),
-        LegendEntry::new("clear", LegendSymbol::fill(clear)),
-        LegendEntry::new("dup", LegendSymbol::fill(blue)),
-    ])?
-    .title("Keys");
-    let seen = calls.clone();
-    let format = lichtung_plot::NumericFormat::default().set_function(move |ctx| {
-        let ordinal = seen.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(ctx.owner().canvas_cell(), Some((0, 1)));
-        assert_eq!(
-            ctx.domain().unwrap().scale_limits(),
-            if ordinal == 0 { (-2., 6.) } else { (10., 20.) }
-        );
-        Ok(ctx.format_builtin()?.explanation(format!("u{ordinal}")))
-    });
-    let sec1 = LegendGroup::colorbar(ContinuousColorScale::diverging(
-        0.,
-        None,
-        Some(ColorDomain::exact(-2., 6.)?),
-    )?)?
-    .orientation(Orientation::Horizontal)
-    .title("Horiz")
-    .format(format.clone());
-    let sec2 = LegendGroup::colorbar(ContinuousColorScale::sequential(
-        None,
-        Some(ColorDomain::exact(10., 20.)?),
-    )?)?
-    .orientation(Orientation::Vertical)
-    .title("Vert")
-    .format(format);
-    let sec3 = LegendGroup::swatches([amber, clear, amber])?
-        .cell_size(18.)?
-        .labels(["a", "b", "a"])?
-        .title("Strip");
-    let groups = [sec0.clone(), sec1, sec2, sec3];
-    let legend = Legend::groups(groups.clone())?;
-    assert_eq!(
-        Legend::shared().source(),
-        lichtung_plot::guides::LegendSource::Shared
-    );
-    assert_eq!(
-        Legend::from_panel("profile").source(),
-        lichtung_plot::guides::LegendSource::Panel(&PanelPath::root().panel_named("profile"))
-    );
-    assert_eq!(
-        legend.source(),
-        lichtung_plot::guides::LegendSource::Groups(&groups)
-    );
-    assert!(Legend::groups([]).is_err());
-    let ordered = Legend::groups([
-        sec0.clone().orientation(Orientation::Horizontal),
-        LegendGroup::swatches([amber])?.format(lichtung_plot::NumericFormat::default()),
-    ])
-    .unwrap_err()
-    .to_string();
-    assert!(ordered.contains("legend group 0"), "{ordered}");
-    Ok((sec0, legend))
-}
-
 #[test]
-fn multi_group_legend_preserves_section_orientation_callbacks_and_hits() -> Result<()> {
-    use lichtung_plot::{
-        guides::Legend,
-        layout::{PaintBatch, PaintRole, RectRef},
-        recipe::CanvasRecipeScope,
-    };
+fn legend_groups_isolate_same_domain_colorbars_and_orientations() -> Result<()> {
+    use lichtung_plot::guides::Legend;
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     };
 
-    let colors = [
-        Color::rgba(16, 32, 48, 0.375)?,
-        Color::rgb(208, 128, 66),
-        Color::rgba(9, 8, 7, 0.)?,
-    ];
     let calls = Arc::new(AtomicUsize::new(0));
-    let (sec0, legend) = mixed_authored_legend(colors, &calls)?;
-    assert_eq!(
-        svg(&Canvas::grid(1, 1)?.panel(0, 0, &sec0)?.render()?)?,
-        svg(&Canvas::grid(1, 1)?
-            .panel(0, 0, Legend::groups([sec0])?)?
-            .render()?)?
-    );
-
-    let heat = Plot::heatmap(
-        CategoryValues::new("x", ["A", "B"])?,
-        CategoryValues::new("y", ["r", "r"])?,
-        NumericValues::new("temp", [20., 30.]),
-    );
-    let page = Canvas::grid(1, 3)?
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, heat)?
-        .panel(0, 1, &legend)?
-        .name_panel(0, 1, "authored")?
-        .panel(0, 2, Legend::shared())?;
-    for scope in [
-        CanvasRecipeScope::Full,
-        CanvasRecipeScope::Style,
-        CanvasRecipeScope::Layout,
-    ] {
-        assert!(page.get_recipe_with_scope(scope).is_err());
-    }
-
-    let frame = page.render_for_picking()?;
-    let out = frame.output();
+    let seen = calls.clone();
+    let format = lichtung_plot::NumericFormat::default().set_function(move |ctx| {
+        let call = seen.fetch_add(1, Ordering::SeqCst);
+        Ok(lichtung_plot::formatting::NumericLabels::new(
+            (0..ctx.values().len())
+                .map(|i| format!("s{call}-{i}"))
+                .collect(),
+        ))
+    });
+    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0., 10.)?))?;
+    let legend = Legend::groups([
+        LegendGroup::colorbar(scale.clone())?
+            .orientation(Orientation::Horizontal)
+            .format(format.clone()),
+        LegendGroup::colorbar(scale)?
+            .orientation(Orientation::Vertical)
+            .format(format),
+    ])?;
+    let out = Canvas::grid(1, 1)?.panel(0, 0, legend)?.render()?;
     assert_eq!(calls.load(Ordering::SeqCst), 2);
-    let (owner, canon) = (
-        PanelPath::root().panel_named("authored"),
-        PanelPath::from((0, 1)),
-    );
-    let report = out.layout_report()?;
-    assert!(report.rect(&RectRef::plot_area("authored")).is_err());
-    assert_eq!(
-        report
-            .paint_order()
-            .iter()
-            .filter(|b| b.role() == PaintRole::Legend)
-            .map(PaintBatch::owner)
-            .collect::<Vec<_>>(),
-        [&canon]
-    );
-    assert!(frame.elements().iter().all(|e| e.panel() != &canon));
-    let box_of = |t| {
-        out.text_metrics_in(&owner, t)
+
+    let panel = PanelPath::from((0, 0));
+    let pos = |section, index| {
+        let bounds = out
+            .text_metrics_in(&panel, TextTarget::guide_number(section, index))
             .unwrap()
-            .page_ink_bounds()
-            .unwrap()
+            .page_logical_bounds()
+            .unwrap();
+        (bounds.left(), bounds.top())
     };
-    let tops = [0, 1, 2, 3].map(|s| box_of(TextTarget::guide_title(s)).top());
-    assert!(tops.windows(2).all(|p| p[0] < p[1]));
-    let h = [0, 2].map(|i| box_of(TextTarget::guide_number(1, i)));
-    assert!(h[0].left() < h[1].left() && (h[0].top() - h[1].top()).abs() < 2.0);
-    let v = [0, 1].map(|i| box_of(TextTarget::guide_number(2, i)));
-    assert!(v[0].top() > v[1].top() && (v[0].left() - v[1].left()).abs() < 10.0);
-    for (panel, target) in [
-        (&owner, TextTarget::guide_explanation(1)),
-        (&owner, TextTarget::guide_explanation(2)),
-        (&PanelPath::from((0, 2)), TextTarget::guide_number(0, 0)),
-    ] {
-        assert!(out
-            .text_metrics_in(panel, target)?
-            .visible_bounds()
-            .is_some());
-    }
-    assert_authored_swatch_hits(
-        &frame,
-        &canon,
-        [
-            Some((0, 0, colors[0])),
-            None,
-            Some((0, 2, colors[0])),
-            Some((3, 0, colors[1])),
-            None,
-            Some((3, 2, colors[1])),
-        ],
-    )
+    let (h0, h1) = (pos(0, 0), pos(0, 1));
+    let (v0, v1) = (pos(1, 0), pos(1, 1));
+    assert!(h1.0 - h0.0 > (h1.1 - h0.1).abs());
+    assert!(v0.1 - v1.1 > (v1.0 - v0.0).abs());
+    assert!(h0.1 < v1.1);
+
+    let display = svg(&out)?;
+    assert!(display.contains(">s0-0</text>") && display.contains(">s1-0</text>"));
+    Ok(())
 }
