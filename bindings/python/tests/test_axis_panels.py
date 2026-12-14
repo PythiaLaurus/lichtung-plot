@@ -5,8 +5,11 @@ import weakref
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import numpy as np
+
 from lichtung_plot import Canvas, NumericFormat, Text
 from lichtung_plot.coordinates import Axis, AxisRef, TickGeneration, TimeTicks
+from lichtung_plot.data import Duration, DurationUnit, DurationValues
 from lichtung_plot.layout import LayoutRole, PanelPath
 from lichtung_plot.text import TextTarget
 
@@ -23,6 +26,23 @@ def test_axis_captures_rich_tick_pairs_and_exposes_native_report_roles():
     panel, = grid.children
     assert panel.role is LayoutRole.AXIS_PANEL
     assert panel.children[0].role is LayoutRole.AXIS_SPINE
+
+
+def test_axis_values_keep_exact_masked_durations_across_window_override():
+    start = 2**57 + 701
+    raw = np.ma.array(
+        [start + 11, None, start + 1, 0, start], dtype=">m8[ns]",
+        mask=[False, False, False, True, False],
+    )[::-1]
+    auto = Axis.bottom(values=raw)
+    raw[:] = 0
+    assert auto.get_options().window is None
+    values = auto.get_values()
+    assert isinstance(values, DurationValues) and values.unit is DurationUnit.NANOSECOND
+    window = (Duration(start), Duration(start + 1))
+    detail = Axis.top(values=values, window=window)
+    assert detail.get_options().window == window
+    assert tuple(detail.get_values()) == (window[0], None, window[1], None, Duration(start + 11))
 
 
 def test_axis_locator_survives_neighbor_and_reentrant_span_replacement():

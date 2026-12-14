@@ -420,8 +420,33 @@ Its synthetic values and supplied bounds are illustrative, not inferential resul
 ## Independent numeric and temporal axes
 
 Place a ruler in a Canvas without a data plot. Choose `Axis.bottom`, `top`,
-`left` or `right` and supply an increasing pair of the same kind: numbers,
-dates, instants or durations.
+`left` or `right`. Pass `values=` for automatic limits, `window=` for an
+increasing pair of endpoints, or both to override the limits while keeping
+the observations.
+
+```python
+from lichtung_plot.coordinates import Axis
+from lichtung_plot.data import Timestamp, TimeValues
+
+start = 1_800_000_000_000_000_000
+times = TimeValues.unix_ns("arrival", [start, None, start + 1, start + 11])
+clock = Axis.top(values=times)
+assert clock.get_options().window is None
+
+first_ns = (Timestamp.from_unix_ns(start), Timestamp.from_unix_ns(start + 1))
+detail = Axis.bottom(values=times, window=first_ns)
+original = detail.get_values()
+assert isinstance(original, TimeValues) and tuple(original) == tuple(times)
+```
+
+`values` accepts one quantitative column: a native vector, a list or tuple,
+a one-dimensional NumPy array or a pandas or Polars Series. Nulls stay in the
+snapshot but do not set limits. `get_values()` returns the original
+`NumericValues`, `DateValues`, `TimeValues` or `DurationValues`, or `None`
+for a window alone. Even two observations use automatic limits when passed
+as `values`.
+
+For a numeric window with exact labels:
 
 ```python
 from lichtung_plot import Canvas, Text
@@ -469,7 +494,8 @@ out = Canvas.grid(1, 1).panel(0, 0, ruler).render()
 `options.generation` returns the declared `TimeTicks` or `TickGeneration`
 (automatic by default). A `TimeTicks.function` locator receives the exact
 domain and the placement's `canvas_cell` and `span_pixels`. Instants use
-the common endpoint zone or UTC unless you override it with `zone=`.
+the common zone of the observations (or the endpoints for a window alone),
+falling back to UTC unless you override it with `zone=`.
 
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets

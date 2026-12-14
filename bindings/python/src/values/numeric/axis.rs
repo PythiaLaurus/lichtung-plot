@@ -2,7 +2,7 @@
 
 use lichtung_plot::coordinates::{Axis, AxisOptions, MajorTicks};
 use lichtung_plot::layout::PanelContent;
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
@@ -13,11 +13,11 @@ use super::{
     PyTickGeneration, PyTimeTicks,
 };
 use crate::callbacks::{self, CallbackRoots};
-use crate::native_error;
 use crate::values::{
-    data::{axis_value_object, capture_axis_window},
+    data::{access::axis_object, axis_value_object, capture_axis_window},
     object_model::extract_axis_options,
 };
+use crate::{input, native_error};
 
 /// Keep policies separate: reading back a locator must not pin a formatter.
 #[derive(Default)]
@@ -46,7 +46,7 @@ fn policy_roots(py: Python<'_>, roots: &CallbackRoots) -> PyResult<CallbackRoots
     callbacks::clone_roots(py, roots)
 }
 
-/// A numeric or temporal ruler with its own window, for placement in a Canvas grid.
+/// A numeric or temporal ruler with its own domain, for placement in a Canvas grid.
 #[pyclass(name = "Axis", module = "lichtung_plot.coordinates", frozen, weakref)]
 pub(crate) struct PyAxis {
     native: Axis,
@@ -71,14 +71,16 @@ macro_rules! axis_factories {
         #[pymethods]
         impl PyAxis {
             $(
-                /// Capture the explicit window, tick declarations and presentation policies.
+                /// Capture values for automatic limits, an explicit window, or both.
                 #[staticmethod]
-                #[pyo3(signature = (*, window, scale=None, reversed=None, major=None, ticks=None,
+                #[pyo3(signature = (*, window=None, values=None, scale=None, reversed=None, major=None, ticks=None,
                     minor=None, minor_ticks=None, breaks=None, format=None, minor_format=omitted(),
                     title=None, visible=None, result_unit=None))]
                 #[allow(clippy::too_many_arguments, reason = "shared axis_in keywords")]
                 fn $side(
-                    window: &Bound<'_, PyTuple>,
+                    py: Python<'_>,
+                    window: Option<&Bound<'_, PyTuple>>,
+                    values: Option<&Bound<'_, PyAny>>,
                     scale: Option<&Bound<'_, PyAny>>,
                     reversed: Option<bool>,
                     major: Option<&Bound<'_, PyAny>>,
@@ -92,7 +94,18 @@ macro_rules! axis_factories {
                     visible: Option<bool>,
                     result_unit: Option<String>,
                 ) -> PyResult<Self> {
-                    let mut axis = Axis::$side(capture_axis_window(window)?).map_err(native_error)?;
+                    // Values train the native axis; only an additional window is an options edit.
+                    let (axis, limits) = match (values, window) {
+                        (Some(values), window) => (
+                            Axis::$side(input::direct_quantitative_axis(values, "values")?),
+                            window.map(Bound::as_any),
+                        ),
+                        (None, Some(window)) => (Axis::$side(capture_axis_window(window)?), None),
+                        (None, None) => return Err(PyTypeError::new_err(
+                            "Axis requires values or a window",
+                        )),
+                    };
+                    let mut axis = axis.map_err(native_error)?;
                     if major.is_some() && ticks.is_some() {
                         return Err(PyValueError::new_err("pass at most one of `major` or `ticks`"));
                     }
@@ -102,14 +115,14 @@ macro_rules! axis_factories {
                             || value.is_instance_of::<PyTimeTicks>()) => Some(value),
                         Some(value) => {
                             // Unlike axis_in, independent axes retain rich labels.
-                            axis = axis.major(MajorTicks::exact(crate::input::display_ticks(value)?));
+                            axis = axis.major(MajorTicks::exact(input::display_ticks(value)?));
                             None
                         }
                         None => None,
                     };
-                    let minor_format = &minor_format.into_bound(window.py());
+                    let minor_format = &minor_format.into_bound(py);
                     let (options, roots) = extract_axis_options(
-                        None, scale, reversed, policy, None, minor, minor_ticks, breaks,
+                        limits, scale, reversed, policy, None, minor, minor_ticks, breaks,
                         format, false, (!is_omitted(minor_format)).then_some(minor_format),
                         minor_format.is_none(), title, visible, result_unit, false,
                     )?;
@@ -120,6 +133,11 @@ macro_rules! axis_factories {
             #[getter]
             fn side(&self) -> &'static str {
                 self.native.side().as_str()
+            }
+
+            /// Original values, including nulls and source metadata, or None for a window alone.
+            fn get_values(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+                self.native.get_values().map(|v| axis_object(py, v)).transpose()
             }
 
             /// Read the immutable declaration, before tick selection and layout.
@@ -155,12 +173,11 @@ impl PyAxisOptions {
 #[pymethods]
 impl PyAxisOptions {
     #[getter]
-    fn window(&self, py: Python<'_>) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
-        let (lo, hi) = self
-            .native()
+    fn window(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Py<PyAny>)>> {
+        self.native()
             .get_axis_limits()
-            .expect("independent axis window");
-        Ok((axis_value_object(py, &lo)?, axis_value_object(py, &hi)?))
+            .map(|(lo, hi)| Ok((axis_value_object(py, &lo)?, axis_value_object(py, &hi)?)))
+            .transpose()
     }
 
     #[getter]
