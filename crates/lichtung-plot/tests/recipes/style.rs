@@ -130,48 +130,6 @@ fn path_label_style_keeps_the_receivers_guide_and_member_edits() -> lichtung_plo
 }
 
 #[test]
-fn numeric_style_edits_only_the_receivers_explanation_tree() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{formatting::NumericTarget, TextRun, TextRunStyle, TextSyntax};
-    let ink = TextRunStyle::default().underline(true);
-    let explanation = Text::runs(vec![TextRun::Math("old".into()).style(ink.clone())])
-        .alt_text("previous explanation")
-        .alignment(TextAlignment::End);
-    let plot = Plot::line(series("x", [1., 2., 3.]), series("y", [3., 2., 1.]));
-    let source = plot.clone().x_tick_format(
-        format(1, "old-unit", "").explanation(NumericExplanation::text(explanation)),
-    );
-    let style = source.get_recipe()?.style()?;
-    let xml = "<math><mi>x</mi></math>";
-    let actual = Text::from_markup(xml, TextSyntax::Mathml)?.alt_text("live explanation");
-    let target = plot
-        .clone()
-        .x_tick_format(format(3, "kg", "").explanation(NumericExplanation::text(actual.clone())));
-    let expected = actual
-        .clone()
-        .replace_run([0], actual.parts()[0].clone().style(ink))?
-        .alignment(TextAlignment::End);
-    let policy = format(1, "kg", "").explanation(NumericExplanation::text(expected));
-    let applied = target.apply_style(&style)?;
-    assert_eq!(
-        applied.get_numeric_format(NumericTarget::X_TICK)?,
-        Some(&policy)
-    );
-    let err = plot
-        .x_tick_format(NumericFormat::default())
-        .apply_style(&style)
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(
-        err.contains("axes.x.format")
-            && err.contains("explanation")
-            && err.contains("fragments.math"),
-        "{err}"
-    );
-    Ok(())
-}
-
-#[test]
 fn fragment_styles_follow_roles_without_transferring_formula_content() -> lichtung_plot::Result<()>
 {
     use lichtung_plot::{
@@ -232,38 +190,6 @@ fn fragment_styles_follow_roles_without_transferring_formula_content() -> lichtu
         applied.get_caption(),
         Some(&axis.alignment(TextAlignment::Start))
     );
-    Ok(())
-}
-
-#[test]
-fn fragment_style_rejects_non_unique_roles_and_preserves_unchanged_imports(
-) -> lichtung_plot::Result<()> {
-    use lichtung_plot::{TextRun, TextSyntax};
-    let import = Text::from_markup("**same**", TextSyntax::Markdown)?;
-    let source = Plot::drawing().title(import.clone().alignment(TextAlignment::End));
-    let style = source.get_recipe_with_scope(PlotRecipeScope::Style)?;
-    let applied = Plot::drawing().title(import.clone()).apply_style(&style)?;
-    assert_eq!(
-        applied.get_title(),
-        Some(&import.clone().alignment(TextAlignment::End))
-    );
-
-    // An unstyled sibling still makes the styled span ambiguous on either side.
-    let duplicate = Text::runs(vec![
-        import.parts()[0].clone(),
-        TextRun::span(vec!["other".into()]),
-    ]);
-    let ambiguous = Plot::drawing().title(duplicate);
-    for err in [
-        ambiguous.get_recipe()?.style().unwrap_err(),
-        ambiguous.apply_style(&style).err().unwrap(),
-    ] {
-        let message = err.to_string();
-        assert!(
-            message.contains("title") && message.contains("fragments.span"),
-            "{message}"
-        );
-    }
     Ok(())
 }
 

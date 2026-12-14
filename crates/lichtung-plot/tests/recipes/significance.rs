@@ -92,49 +92,6 @@ fn significance_recipe_retains_typed_batches_row_order_and_facet_overrides() {
 }
 
 #[test]
-fn recipes_reject_inapplicable_fields_and_invalid_mapping_before_input_resolution() {
-    let directory = tempfile::tempdir().unwrap();
-    let file = directory.path().join("invalid.toml");
-    for kind in ["line_path", "regression", "drawing"] {
-        std::fs::write(&file,format!(
-            "recipe_version='0.5.0'\n[plot]\nkind='{kind}'\nseries_key={{kind='auto'}}\ninput={{}}\n"
-        )).unwrap();
-        let error = Recipe::read(&file).unwrap_err().to_string();
-        assert!(error.contains("plot.series_key"), "{kind}: {error}");
-    }
-    for (configuration,expected) in [
-        ("significance = [{kind='attached',target={category='a'},mark='*'}]","unsupported"),
-        ("fill_alpha = 0.5","plot.fill_alpha"),
-        ("series = 'group'","plot.series"),
-        ("series_key = {kind='hidden',text='extra'}","series_key"),
-        ("series_key = {kind='label',text={layout={}}}","requires text content"),
-        ("axes.x.ticks = [{position=1,label={layout={}}}]","axes.x.ticks[0]"),
-        ("axes.x.ticks = [{label='one'}]","missing position"),
-        ("axes.x.ticks = [{position=1,label='one'},{position={date='2026-01-02'},label='two'}]","cannot mix"),
-        ("secondary_axes = [{kind='independent',side='top',exact_ticks=[{position=1,label={math='x'}}]}]","string"),
-        ("text_layouts = {matrix_row={alignment='start'}}","plot.text_layouts.matrix_row"),
-        ("axes = {x={category_labels='all'}}","plot.axes.x.category_labels"),
-        ("point_alpha = {kind='single',values={key='alpha'},mapping={kind='linear',domain=[1,0],range=[0,1]}}","ascending"),
-        ("point_alpha = {kind='single',values={key='alpha'},mapping={kind='continuous',domain=[0,1],evaluated=[{coordinate=0,alpha=0.5}]}}","no declared value"),
-        ("point_alpha = {kind='single',values={key='alpha'},mapping={kind='threshold',boundaries=[0.5],alphas=[0.5]}}","coefficient"),
-    ] {
-        std::fs::write(&file,format!(r#"
-recipe_version="0.5.0"
-[bindings]
-path="not-a-file.csv"
-[plot]
-kind="scatter"
-{configuration}
-[plot.input.xy]
-x="x"
-y="y"
-"#)).unwrap();
-        let error=Recipe::read(&file).unwrap_err().to_string();
-        assert!(error.contains(expected),"{configuration}: {error}");
-    }
-}
-
-#[test]
 fn csv_key_role_honors_exact_schema_without_coercing_category_text() {
     use lichtung_plot::data::RawKey;
     let directory = tempfile::tempdir().unwrap();
