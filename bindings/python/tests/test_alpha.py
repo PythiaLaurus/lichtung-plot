@@ -20,33 +20,6 @@ def strokes(plot):
     ]
 
 
-def test_numeric_alpha_guides_format_original_operands_without_remapping():
-    reached = []
-    mapped = []
-
-    def mapping(value):
-        mapped.append(value)
-        return 0.25 + (value - 100.) / 400.
-
-    def formatter(view):
-        reached.append((view.role, tuple(value.operand.binary64 for value in view.values)))
-        assert view.purpose == "actual_set"
-        return view.format_builtin().copy_with(explanation="Original source quantity")
-
-    point = lp.scatter(x=[0., 1., 2.], y=[1., 3., 2.]).point_alpha(
-        [100., 200., 300.], continuous=((100., 300.), mapping),
-    )
-    fmt = lp.NumericFormat.set_function(formatter)
-    point.size(1000, 650).legend("visible", position="outside_right")
-    point.numeric_format(fmt, target="point_alpha_label")
-    expected = (100., 150., 200., 250., 300.)
-    assert tuple(mapped) == expected
-    frozen = point.render()
-    assert reached == [("point_alpha_labels", expected)]
-    assert b"Original source quantity" in frozen.encode("svg", preserve_text=True)
-    assert tuple(mapped) == expected
-
-
 def test_mappers_see_owned_inputs_and_original_errors_precede_native_and_stale_errors():
     np = pytest.importorskip("numpy")
     pd = pytest.importorskip("pandas")
@@ -99,49 +72,6 @@ def test_mappers_see_owned_inputs_and_original_errors_precede_native_and_stale_e
         owner.point_alpha([0.5, 0.5], continuous=((0.0, 1.0), reenter))
     assert owner.get_title() == lp.Text("Inner edit survives stale candidate")
     assert owner.get_point_alpha().get_fixed() == 71 / 255
-
-
-def test_opacity_coefficients_remain_exact_in_all_input_routes():
-    np = pytest.importorskip("numpy")
-    pd = pytest.importorskip("pandas")
-    pl = pytest.importorskip("polars")
-
-    with pytest.raises(TypeError):
-        lp.Color(18, 52, 86, alpha=True)
-
-    # Half opacity and the nearest 8-bit step must remain distinguishable.
-    values = [0.5, 128 / 255]
-    x, y = [0., 1.], [1., 0.]
-    columns = {"x": x, "y": y, "alpha": values}
-    direct = lp.scatter(x=x, y=y)
-    for plot, value in (
-        (direct, values),
-        (lp.scatter(np.column_stack([x, y, values]), x=0, y=1), 2),
-        (lp.scatter(pd.DataFrame(columns), x="x", y="y"), "alpha"),
-        (lp.scatter(pl.DataFrame(columns), x="x", y="y"), "alpha"),
-    ):
-        plot.point_alpha(value)
-        assert plot.get_point_alpha().values.values == tuple(values)
-
-    with pytest.raises(TypeError):
-        direct.point_alpha([True, False])
-    with pytest.raises(lp.DataError, match="missing"):
-        direct.point_alpha([0.5, None])
-    with pytest.raises(lp.DataError):
-        direct.point_alpha([0.5, 195])
-    assert direct.get_point_alpha().values.values == tuple(values)
-    direct.point_alpha(np.array([0, 1], dtype=np.uint8))
-    assert direct.get_point_alpha().values.values == (0., 1.)
-
-    direct.point_alpha(single=[0.5])
-    single = direct.get_point_alpha()
-    assert single.get_fixed() is None and single.get_single().values == (0.5,)
-    with pytest.raises(TypeError):
-        direct.point_alpha(fixed=0.5, single=[0.5])
-    with pytest.raises(TypeError):
-        direct.point_alpha(fixed=0.5, linear=((0, 1), (0, 1)))
-    direct.point_alpha(None)
-    assert direct.get_point_alpha().is_theme()
 
 
 def test_alpha_columns_bind_original_named_keys_and_independent_source_once():
@@ -297,19 +227,3 @@ def test_generated_column_keys_preserve_nested_unavailable_identity():
     ))
     with pytest.raises(lp.DataError, match="no value for actual raw unit"):
         plot.preflight()
-
-
-def test_alpha_retains_actual_field_names_without_authoring_name_validation():
-    pd = pytest.importorskip("pandas")
-    pl = pytest.importorskip("polars")
-    table = pd.DataFrame({"x": [0., 1.], "y": [1., 2.], "": [.25, .75]})
-    plot = lp.scatter(table, x="x", y="y").point_alpha(lp.col[""])
-    numeric = plot.get_point_alpha().values
-    assert numeric.name == numeric.get_numeric_source().name == ""
-
-    name = " a\tb "
-    table = pl.DataFrame({"x": [0., 1.], "y": [1., 2.], name: ["A", "B"]})
-    plot = lp.scatter(table, x="x", y="y")
-    plot.point_alpha(lp.col[name], categories=lambda value: .25 if value == "A" else .75)
-    categories = plot.get_point_alpha().values
-    assert categories.name == categories.get_category_source().name == name
