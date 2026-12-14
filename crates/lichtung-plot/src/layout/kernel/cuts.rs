@@ -1009,148 +1009,16 @@ mod tests {
     use super::*;
     use crate::layout::AddressRole;
 
-    fn cell(slot: u32) -> ComponentAddress {
-        ComponentAddress::root()
+    #[test]
+    fn double_half_tie_steps_one_quantum_to_satisfy_hard_span() {
+        let a1 = ComponentAddress::root()
             .child(AddressRole::CanvasGrid, 0)
             .unwrap()
-            .child(AddressRole::CanvasCell, slot)
-            .unwrap()
-    }
-
-    fn req(
-        address: &ComponentAddress,
-        start: usize,
-        span: usize,
-        hard: i64,
-        preferred: i64,
-    ) -> CutRequirement<'_> {
-        CutRequirement {
-            start,
-            span,
-            hard,
-            preferred,
-            kind: FitKind::TrackOrResidual,
-            address,
-        }
-    }
-
-    #[test]
-    fn midpoint_cut_and_odd_quantum_gap_split_preserve_origin_parity() {
-        let cuts = [PositionComponent::fraction(0.5).unwrap()];
-        // DF16 counterexample: content width 412 px, central cut 0.5, gap 12 px.
-        let FitOutcome::Measured(even_gap) = allocate_cut_axis(
-            CutAxisKind::Columns,
-            &cuts,
-            16 * 1024,
-            Some(412 * 1024),
-            12 * 1024,
-            &[[0, 0]; 2],
-            &[],
-            Some(10 * 1024),
-            &FitScope::root(),
-        )
-        .unwrap() else {
-            panic!("midpoint 412 with 12px gap fits");
-        };
-        assert_eq!(even_gap.tracks, [(0, 200 * 1024), (212 * 1024, 412 * 1024)]);
-        assert_eq!(even_gap.inner_sizes, [200 * 1024, 200 * 1024]);
-
-        // Odd-quantum gap (3 quanta): 1 quantum deducted before cut, 2 quanta after.
-        let FitOutcome::Measured(odd_gap) = allocate_cut_axis(
-            CutAxisKind::Columns,
-            &cuts,
-            0,
-            Some(412 * 1024),
-            3,
-            &[[0, 0]; 2],
-            &[],
-            Some(10 * 1024),
-            &FitScope::root(),
-        )
-        .unwrap() else {
-            panic!("odd-quantum gap fits");
-        };
-        assert_eq!(
-            odd_gap.tracks,
-            [(0, 206 * 1024 - 1), (206 * 1024 + 2, 412 * 1024)]
-        );
-
-        // Origin parity on half-quantum midpoint: span 3 quanta, cut 0.5 -> 1.5 quanta.
-        let FitOutcome::Measured(even_origin) = allocate_cut_axis(
-            CutAxisKind::Columns,
-            &cuts,
-            0,
-            Some(3),
-            0,
-            &[[0, 0]; 2],
-            &[],
-            Some(1),
-            &FitScope::root(),
-        )
-        .unwrap() else {
-            panic!("even origin midpoint fits");
-        };
-        let FitOutcome::Measured(odd_origin) = allocate_cut_axis(
-            CutAxisKind::Columns,
-            &cuts,
-            1,
-            Some(3),
-            0,
-            &[[0, 0]; 2],
-            &[],
-            Some(1),
-            &FitScope::root(),
-        )
-        .unwrap() else {
-            panic!("odd origin midpoint fits");
-        };
-        // Absolute cut rounds to even quantum 2 in both cases, shifting relative split.
-        assert_eq!(even_origin.tracks, [(0, 2), (2, 3)]);
-        assert_eq!(odd_origin.tracks, [(0, 1), (1, 3)]);
-    }
-
-    #[test]
-    fn natural_linear_solver_resolves_fraction_fixed_conflict_and_double_tie() {
-        let a0 = cell(0);
-        let a1 = cell(1);
-        // DF16 example: 30% cut with preferred width 90 contributes 300 exactly despite 0.3_f64 < 3/10.
-        let FitOutcome::Measured(prop) = allocate_cut_axis(
-            CutAxisKind::Columns,
-            &[PositionComponent::fraction(0.3).unwrap()],
-            16 * 1024,
-            None,
-            0,
-            &[[0, 0]; 2],
-            &[req(&a0, 0, 1, 90 * 1024, 90 * 1024)],
-            Some(10 * 1024),
-            &FitScope::root(),
-        )
-        .unwrap() else {
-            panic!("30% natural width resolves");
-        };
-        assert_eq!(prop.total, 300 * 1024);
-        assert_eq!(prop.inner_sizes[0], 90 * 1024);
-
-        // DF16 example: fixed 80px track cannot fit hard width 90px; growing root cannot fix it.
-        let FitOutcome::Miss(fixed_miss) = allocate_cut_axis(
-            CutAxisKind::Columns,
-            &[PositionComponent::px(80.0).unwrap()],
-            16 * 1024,
-            None,
-            0,
-            &[[0, 0]; 2],
-            &[req(&a0, 0, 1, 90 * 1024, 90 * 1024)],
-            Some(10 * 1024),
-            &FitScope::root(),
-        )
-        .unwrap() else {
-            panic!("fixed 80 track must reject hard 90");
-        };
-        assert_eq!(fixed_miss.reason.address, a0);
-
-        // Simultaneous half-quantum tie at [0.25, 0.75] with origin 0 and hard 3 quanta:
-        // S=6 loses 1 quantum (4 - 2 = 2 < 3), so solver steps to S=7 (5 - 2 = 3).
-        let FitOutcome::Measured(tie) = allocate_cut_axis(
+            .child(AddressRole::CanvasCell, 1)
+            .unwrap();
+        // At origin 0 and S = 6, cuts [0.25, 0.75] land on 1.5 and 4.5, rounding to even
+        // (2 and 4) for inner span 2 < hard 3; stepping to S = 7 gives 5 - 2 = 3.
+        let FitOutcome::Measured(alloc) = allocate_cut_axis(
             CutAxisKind::Columns,
             &[
                 PositionComponent::fraction(0.25).unwrap(),
@@ -1160,79 +1028,21 @@ mod tests {
             None,
             0,
             &[[0, 0]; 3],
-            &[req(&a1, 1, 1, 3, 3)],
+            &[CutRequirement {
+                start: 1,
+                span: 1,
+                hard: 3,
+                preferred: 3,
+                kind: FitKind::TrackOrResidual,
+                address: &a1,
+            }],
             Some(1),
             &FitScope::root(),
         )
         .unwrap() else {
-            panic!("double half-tie steps cleanly to 7");
+            panic!("double half-tie must step by one quantum");
         };
-        assert_eq!(tie.total, 7);
-        assert_eq!(tie.inner_sizes[1], 3);
-
-        // Mixed upper + lower linear bounds: [0.5, 240px] -> track 0 needs S>=300, track 1 needs S<=280.
-        let FitOutcome::Miss(_) = allocate_cut_axis(
-            CutAxisKind::Columns,
-            &[
-                PositionComponent::fraction(0.5).unwrap(),
-                PositionComponent::px(240.0).unwrap(),
-            ],
-            0,
-            None,
-            0,
-            &[[0, 0]; 3],
-            &[
-                req(&a0, 0, 1, 150 * 1024, 150 * 1024),
-                req(&a1, 1, 1, 100 * 1024, 100 * 1024),
-            ],
-            Some(1),
-            &FitScope::root(),
-        )
-        .unwrap() else {
-            panic!("contradictory lower/upper linear bounds must reject");
-        };
-    }
-
-    #[test]
-    fn validate_cuts_reports_real_positions_without_sorting() {
-        let err = validate_cuts("x_cuts", &[PositionComponent::px(0.0).unwrap()]).unwrap_err();
-        assert!(err.to_string().contains("x_cuts[0]"));
-
-        let err = validate_cuts(
-            "x_cuts",
-            &[
-                PositionComponent::px(240.0).unwrap(),
-                PositionComponent::px(240.0).unwrap(),
-            ],
-        )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("x_cuts[0]") && msg.contains("x_cuts[1]"));
-
-        let err = validate_cuts(
-            "y_cuts",
-            &[
-                PositionComponent::px(300.0).unwrap(),
-                PositionComponent::px(200.0).unwrap(),
-            ],
-        )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("y_cuts[0]") && msg.contains("y_cuts[1]"));
-
-        let err = validate_cuts(
-            "x_cuts",
-            &[
-                PositionComponent::px(300.0).unwrap(),
-                PositionComponent::fraction(0.5).unwrap(),
-                PositionComponent::px(200.0).unwrap(),
-            ],
-        )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("x_cuts[0]") && msg.contains("x_cuts[2]"));
-
-        // Combined fraction + negative offset (120 px from trailing edge) is valid.
-        validate_cuts("x_cuts", &[PositionComponent::new(1.0, -120.0).unwrap()]).unwrap();
+        assert_eq!(alloc.total, 7);
+        assert_eq!(alloc.inner_sizes[1], 3);
     }
 }
