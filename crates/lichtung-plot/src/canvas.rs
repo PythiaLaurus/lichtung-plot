@@ -346,6 +346,8 @@ pub struct Canvas {
     guide_text_layouts: [Option<crate::text::TextLayout>; 3],
     rows: usize,
     columns: usize,
+    x_cuts: Vec<crate::layout::PositionComponent>,
+    y_cuts: Vec<crate::layout::PositionComponent>,
     placements: Arc<placement::Placements>,
     slot_placements: Arc<Vec<crate::composition::Placement>>,
     theme: Option<Arc<Theme>>,
@@ -392,6 +394,8 @@ impl Canvas {
             rows,
             guide_text_layouts: [None, None, None],
             columns,
+            x_cuts: Vec::new(),
+            y_cuts: Vec::new(),
             placements: Arc::new(placement::Placements::new(rows, columns)?),
             slot_placements: Arc::new(Vec::new()),
             theme: None,
@@ -414,6 +418,66 @@ impl Canvas {
             x_range_shares: Vec::new(),
             scale_groups: Vec::new(),
         })
+    }
+
+    /// Construct a zero-based panel grid partitioned by explicit axis cuts.
+    ///
+    /// Cuts are measured from the parent content box's leading left/top edge in
+    /// CSS pixels (`f64` or [`crate::layout::PositionComponent::px`]) or explicit
+    /// content-box fractions ([`crate::layout::PositionComponent::fraction`]).
+    /// An unsplit axis has one track.
+    pub fn split<C>(
+        x_cuts: impl IntoIterator<Item = C>,
+        y_cuts: impl IntoIterator<Item = C>,
+    ) -> Result<Self, Error>
+    where
+        C: TryInto<crate::layout::PositionComponent>,
+        C::Error: Into<Error>,
+    {
+        fn collect_cuts<C>(
+            axis: &str,
+            iter: impl IntoIterator<Item = C>,
+        ) -> Result<Vec<crate::layout::PositionComponent>, Error>
+        where
+            C: TryInto<crate::layout::PositionComponent>,
+            C::Error: Into<Error>,
+        {
+            let cuts = crate::data::source::collect_source(iter.into_iter().enumerate().map(
+                |(index, item)| {
+                    item.try_into().map_err(Into::into).map_err(|error| {
+                        error.with_prefix(&format!("Canvas::split {axis}[{index}]"))
+                    })
+                },
+            ))?;
+            crate::layout::kernel::validate_cuts(axis, &cuts)?;
+            Ok(cuts)
+        }
+        let x_cuts = collect_cuts("x_cuts", x_cuts)?;
+        let y_cuts = collect_cuts("y_cuts", y_cuts)?;
+        let columns = x_cuts
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| Error::Data("canvas split column count overflowed".into()))?;
+        let rows = y_cuts
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| Error::Data("canvas split row count overflowed".into()))?;
+        let mut canvas = Self::grid(rows, columns)?;
+        canvas.x_cuts = x_cuts;
+        canvas.y_cuts = y_cuts;
+        Ok(canvas)
+    }
+
+    /// Borrow the declared horizontal split cuts in declaration order.
+    #[must_use]
+    pub fn get_x_cuts(&self) -> &[crate::layout::PositionComponent] {
+        &self.x_cuts
+    }
+
+    /// Borrow the declared vertical split cuts in declaration order.
+    #[must_use]
+    pub fn get_y_cuts(&self) -> &[crate::layout::PositionComponent] {
+        &self.y_cuts
     }
 
     /// Whether this cell is a declared slot's own anchor, regardless of content.
@@ -3512,16 +3576,19 @@ impl Canvas {
         let mut canvas_layout = initial_frame.clone();
         let mut full_outer = canvas_layout.panel_box;
         self.coordinate_domains(root, round)?;
-        let natural_grid_height = |width: f64,
+        let natural_grid_height = |grid_rect: PixelRect,
+                                   top_origin: i64,
                                    shared: bool,
                                    round: &crate::layout::kernel::FeedbackRound|
-         -> Result<FitOutcome<f64>, Error> {
+         -> Result<FitOutcome<(f64, bool, Option<f64>)>, Error> {
             // Both height composition and final allocation consume the same
             // root-owned gutters. A probe at a provisional height can choose
             // different ticks and must not replace those scoped inputs locally.
             let gutters = sizing::grid_gutters(self, root, round)?;
             let grid = tracks::allocate(
-                PixelRect::new(0.0, width, 0.0, 0.0),
+                grid_rect,
+                top_origin,
+                (&self.x_cuts, &self.y_cuts),
                 &self.placements,
                 root,
                 Some(round),
@@ -3538,17 +3605,22 @@ impl Canvas {
                     initial_sizing: false,
                     round,
                     measurements: measurements.as_deref(),
-                    shared_allocation: shared.then(|| GuideAllocation::width(width)).transpose()?,
+                    shared_allocation: shared
+                        .then(|| GuideAllocation::width(grid_rect.width()))
+                        .transpose()?,
                     natural_width: false,
                     natural_height: true,
                 }),
             )?;
             Ok(match grid {
-                FitOutcome::Measured(grid) => FitOutcome::Measured(grid.size.1),
+                FitOutcome::Measured(grid) => {
+                    FitOutcome::Measured((grid.size.1, grid.y_upper_clamped, grid.y_upper_max))
+                }
                 FitOutcome::Miss(reason) => FitOutcome::Miss(reason),
             })
         };
         let mut outer = full_outer;
+        let mut y_upper_clamped = false;
         let shared_legend = if let Some(slot) = &root.canvas_topology().shared_guide {
             let descriptor = &slot.descriptor;
             let (edge, compact) = guide_trial.expect("shared guide has an owned trial");
@@ -3558,7 +3630,18 @@ impl Canvas {
                     | crate::guides::LegendPosition::OutsideBottom
             );
             let gap = Legend::shared_gap(descriptor, request)?;
-            let minimum = match tracks::minimum(&self.placements, root, round, request, &scope)? {
+            let minimum = match tracks::minimum(
+                &self.placements,
+                (&self.x_cuts, &self.y_cuts),
+                (
+                    crate::layout::kernel::nearest_spatial_quanta(full_outer.x0)?,
+                    crate::layout::kernel::nearest_spatial_quanta(canvas_layout.insets.top)?,
+                ),
+                root,
+                round,
+                request,
+                &scope,
+            )? {
                 FitOutcome::Measured(minimum) => minimum,
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
             };
@@ -3580,18 +3663,47 @@ impl Canvas {
             let frame = crate::decorations::plan::AssignedGuideFrame::new(edge, minimum, gap);
             let (w, h) = (measured.allocation_width(), measured.allocation_height());
             if content_sizing {
-                let grid_width = full_outer.width() - if horizontal { 0.0 } else { w + gap };
-                let height = match natural_grid_height(grid_width, true, round)? {
-                    FitOutcome::Measured(height) => height,
+                let (grid_rect, top_origin) = match edge {
+                    crate::guides::LegendPosition::OutsideLeft => (
+                        PixelRect::new(full_outer.x0 + w + gap, full_outer.x1, 0.0, 0.0),
+                        canvas_layout.insets.top,
+                    ),
+                    crate::guides::LegendPosition::OutsideRight => (
+                        PixelRect::new(full_outer.x0, full_outer.x1 - (w + gap), 0.0, 0.0),
+                        canvas_layout.insets.top,
+                    ),
+                    crate::guides::LegendPosition::OutsideTop => (
+                        PixelRect::new(full_outer.x0, full_outer.x1, 0.0, 0.0),
+                        canvas_layout.insets.top + h + gap,
+                    ),
+                    _ => (
+                        PixelRect::new(full_outer.x0, full_outer.x1, 0.0, 0.0),
+                        canvas_layout.insets.top,
+                    ),
+                };
+                let (height, clamped, upper_max) = match natural_grid_height(
+                    grid_rect,
+                    crate::layout::kernel::nearest_spatial_quanta(top_origin)?,
+                    true,
+                    round,
+                )? {
+                    FitOutcome::Measured(value) => value,
                     FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
                 };
-                let height = if horizontal {
-                    height + h + gap
+                let (height, upper_height) = if horizontal {
+                    (height + h + gap, upper_max.map(|limit| limit + h + gap))
                 } else {
-                    height.max(h)
+                    (height.max(h), upper_max)
                 };
-                canvas_layout =
-                    sizing::content_frame(self, request, assigned.dimensions()?.0, height)?;
+                let (frame_plan, frame_clamped) = sizing::content_frame(
+                    self,
+                    request,
+                    assigned.dimensions()?.0,
+                    height,
+                    upper_height,
+                )?;
+                y_upper_clamped = clamped || frame_clamped;
+                canvas_layout = frame_plan;
                 full_outer = canvas_layout.panel_box;
             }
             outer = match frame.assign_fit(full_outer, Some((w, h)), [0.0; 4], &scope)? {
@@ -3606,12 +3718,24 @@ impl Canvas {
             })
         } else {
             if content_sizing {
-                let height = match natural_grid_height(full_outer.width(), false, round)? {
-                    FitOutcome::Measured(height) => height,
+                let (height, clamped, upper_max) = match natural_grid_height(
+                    PixelRect::new(full_outer.x0, full_outer.x1, 0.0, 0.0),
+                    crate::layout::kernel::nearest_spatial_quanta(canvas_layout.insets.top)?,
+                    false,
+                    round,
+                )? {
+                    FitOutcome::Measured(value) => value,
                     FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
                 };
-                canvas_layout =
-                    sizing::content_frame(self, request, assigned.dimensions()?.0, height)?;
+                let (frame_plan, frame_clamped) = sizing::content_frame(
+                    self,
+                    request,
+                    assigned.dimensions()?.0,
+                    height,
+                    upper_max,
+                )?;
+                y_upper_clamped = clamped || frame_clamped;
+                canvas_layout = frame_plan;
                 full_outer = canvas_layout.panel_box;
                 outer = full_outer;
             }
@@ -3633,8 +3757,17 @@ impl Canvas {
             canvas: canvas_size,
             output_override: Some(assigned),
         };
+        let root_height_q =
+            crate::layout::kernel::nearest_spatial_quanta(canvas_size.layout_dimensions()?.1)?;
+        let top_origin = i64::try_from(
+            i128::from(root_height_q)
+                - i128::from(crate::layout::kernel::nearest_spatial_quanta(outer.y1)?),
+        )
+        .map_err(|_| Error::Render("Canvas grid top origin overflowed layout quanta".into()))?;
         let provisional = match tracks::allocate(
             outer,
+            top_origin,
+            (&self.x_cuts, &self.y_cuts),
             &self.placements,
             root,
             Some(round),
@@ -3793,6 +3926,8 @@ impl Canvas {
         }
         let grid = match tracks::allocate(
             outer,
+            top_origin,
+            (&self.x_cuts, &self.y_cuts),
             &self.placements,
             root,
             Some(round),
@@ -3872,7 +4007,15 @@ impl Canvas {
                 }
             };
             let owner = &registered.scope.address;
+            let footprint = self.placements.footprint(index).expect("Plot owner");
+            let row_flexible = !y_upper_clamped
+                && crate::layout::kernel::cut_span_positive_slope(
+                    &self.y_cuts,
+                    footprint.row,
+                    footprint.row_span,
+                );
             let fill_content_height = content_sizing
+                && row_flexible
                 && self.legend_policy == CanvasLegendPolicy::PerPlot
                 && !matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm);
             let factory = root.plot_assignment_factory(&measurement, &registered.scope.id)?;

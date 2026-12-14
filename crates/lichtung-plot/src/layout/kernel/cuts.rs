@@ -1,0 +1,1193 @@
+//! Quantized axis cuts and closed-form linear constraint solving for `Canvas::split`.
+
+use std::cmp::Ordering;
+
+use num_bigint::BigInt;
+
+use crate::layout::fit::{FitFailure, FitOutcome, FitScope};
+use crate::layout::kernel::FitKind;
+use crate::layout::{ComponentAddress, PositionComponent};
+use crate::Error;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CutAxisKind {
+    Columns,
+    Rows,
+}
+
+impl CutAxisKind {
+    const fn cuts_name(self) -> &'static str {
+        match self {
+            Self::Columns => "x_cuts",
+            Self::Rows => "y_cuts",
+        }
+    }
+
+    const fn track_name(self) -> &'static str {
+        match self {
+            Self::Columns => "column",
+            Self::Rows => "row",
+        }
+    }
+}
+
+/// One child's raw (pre-interior-inset) requirement on a cut Grid axis.
+pub(crate) struct CutRequirement<'a> {
+    pub start: usize,
+    pub span: usize,
+    pub hard: i64,
+    pub preferred: i64,
+    pub kind: FitKind,
+    pub address: &'a ComponentAddress,
+}
+
+#[derive(Debug)]
+pub(crate) struct CutAxisAllocation {
+    /// Total content span `S_q` of the cut axis in layout quanta.
+    pub total: i64,
+    /// Per-track outer boundaries `(start, end)` relative to the axis origin, in quanta.
+    pub tracks: Vec<(i64, i64)>,
+    /// Per-track inner body sizes (`end - start - lead - trail`), in quanta.
+    pub inner_sizes: Vec<i64>,
+    /// True when natural sizing was capped by an upper linear bound (`a < 0`).
+    pub upper_clamped: bool,
+    /// Maximum feasible content span in quanta when a negative-slope bound exists.
+    pub upper_bound: Option<i64>,
+}
+
+fn admitted<T>(count: usize) -> Result<Vec<T>, Error> {
+    let mut values = Vec::new();
+    crate::operation::check()?;
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| Error::Render("cut track allocation failed".into()))?;
+    Ok(values)
+}
+
+fn checked_i64(value: i128) -> Result<i64, Error> {
+    i64::try_from(value)
+        .map_err(|_| Error::Render("cut track length overflowed layout quanta".into()))
+}
+
+/// Exact signed rational `num / den` with `den > 0`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Rational {
+    num: BigInt,
+    den: BigInt,
+}
+
+impl Rational {
+    fn from_i128(value: i128) -> Self {
+        Self {
+            num: BigInt::from(value),
+            den: BigInt::from(1),
+        }
+    }
+
+    fn zero() -> Self {
+        Self::from_i128(0)
+    }
+
+    fn one() -> Self {
+        Self::from_i128(1)
+    }
+
+    /// Decode a finite IEEE 754 binary64 exactly, multiplying by `2^extra_shift`
+    /// (`extra_shift = 0` for dimensionless fractions/px, `10` for CSS-pixel quanta).
+    fn from_f64_shifted(value: f64, extra_shift: i32) -> Result<Self, Error> {
+        let bits = value.to_bits();
+        let exponent_bits = ((bits >> 52) & 0x7ff) as u16;
+        if exponent_bits == 0x7ff {
+            return Err(Error::Render("cut position input must be finite".into()));
+        }
+        let fraction = bits & 0x000f_ffff_ffff_ffff;
+        if exponent_bits == 0 && fraction == 0 {
+            return Ok(Self::zero());
+        }
+        let negative = bits >> 63 != 0;
+        let mut sig = if exponent_bits == 0 {
+            fraction
+        } else {
+            (1_u64 << 52) | fraction
+        };
+        let tz = sig.trailing_zeros();
+        sig >>= tz;
+        let base_shift = if exponent_bits == 0 {
+            -1074
+        } else {
+            i32::from(exponent_bits) - 1075
+        };
+        let shift = base_shift + tz.cast_signed() + extra_shift;
+        let mut num = BigInt::from(sig);
+        if negative {
+            num = -num;
+        }
+        if shift >= 0 {
+            Ok(Self {
+                num: num << shift.unsigned_abs(),
+                den: BigInt::from(1),
+            })
+        } else {
+            Ok(Self {
+                num,
+                den: BigInt::from(1_u8) << shift.unsigned_abs(),
+            })
+        }
+    }
+
+    fn is_zero(&self) -> bool {
+        self.num == BigInt::ZERO
+    }
+
+    fn is_positive(&self) -> bool {
+        self.num > BigInt::ZERO
+    }
+
+    fn is_negative(&self) -> bool {
+        self.num < BigInt::ZERO
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        if self.den == other.den {
+            Self {
+                num: &self.num + &other.num,
+                den: self.den.clone(),
+            }
+        } else {
+            Self {
+                num: &self.num * &other.den + &other.num * &self.den,
+                den: &self.den * &other.den,
+            }
+        }
+    }
+
+    fn sub(&self, other: &Self) -> Self {
+        if self.den == other.den {
+            Self {
+                num: &self.num - &other.num,
+                den: self.den.clone(),
+            }
+        } else {
+            Self {
+                num: &self.num * &other.den - &other.num * &self.den,
+                den: &self.den * &other.den,
+            }
+        }
+    }
+
+    fn mul_i128(&self, factor: i128) -> Self {
+        Self {
+            num: &self.num * BigInt::from(factor),
+            den: self.den.clone(),
+        }
+    }
+
+    fn div(&self, other: &Self) -> Result<Self, Error> {
+        if other.is_zero() {
+            return Err(Error::Render("cut rational division by zero".into()));
+        }
+        let mut num = &self.num * &other.den;
+        let mut den = &self.den * &other.num;
+        if den < BigInt::ZERO {
+            num = -num;
+            den = -den;
+        }
+        Ok(Self { num, den })
+    }
+
+    fn floor_i128(&self) -> Result<i128, Error> {
+        let q = &self.num / &self.den;
+        let r = &self.num % &self.den;
+        let result = if r < BigInt::ZERO { q - 1_u8 } else { q };
+        i128::try_from(&result)
+            .map_err(|_| Error::Render("cut linear bound overflowed layout quanta".into()))
+    }
+
+    fn ceil_i128(&self) -> Result<i128, Error> {
+        let q = &self.num / &self.den;
+        let r = &self.num % &self.den;
+        let result = if r > BigInt::ZERO { q + 1_u8 } else { q };
+        i128::try_from(&result)
+            .map_err(|_| Error::Render("cut linear bound overflowed layout quanta".into()))
+    }
+
+    fn round_nearest_even_i64(&self) -> Result<i64, Error> {
+        let q = &self.num / &self.den;
+        let r = &self.num % &self.den;
+        let twice_r = r.magnitude() << 1_u8;
+        let d_mag = self.den.magnitude();
+        let away = match twice_r.cmp(d_mag) {
+            Ordering::Less => false,
+            Ordering::Greater => true,
+            Ordering::Equal => q.magnitude().bit(0),
+        };
+        let rounded = if away {
+            if self.num > BigInt::ZERO {
+                q + 1_u8
+            } else {
+                q - 1_u8
+            }
+        } else {
+            q
+        };
+        i64::try_from(&rounded)
+            .map_err(|_| Error::Render("cut position overflowed layout quanta".into()))
+    }
+}
+
+impl Ord for Rational {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (&self.num * &other.den).cmp(&(&other.num * &self.den))
+    }
+}
+
+impl PartialOrd for Rational {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+struct DecodedCut {
+    fraction: Rational,
+    offset_q: Rational,
+}
+
+impl DecodedCut {
+    fn decode(cut: PositionComponent) -> Result<Self, Error> {
+        let (fraction, offset) = cut.components();
+        Ok(Self {
+            fraction: Rational::from_f64_shifted(fraction, 0)?,
+            offset_q: Rational::from_f64_shifted(offset, 10)?,
+        })
+    }
+
+    fn quantize(&self, origin_q: i64, span_q: i64) -> Result<i64, Error> {
+        Rational::from_i128(i128::from(origin_q))
+            .add(&self.fraction.mul_i128(i128::from(span_q)))
+            .add(&self.offset_q)
+            .round_nearest_even_i64()
+    }
+}
+
+fn describe_bound_source(axis_name: &str, source: (usize, Option<usize>)) -> String {
+    match source {
+        (i, None) => format!("{axis_name}[{i}]"),
+        (i, Some(j)) => format!("{axis_name}[{i}] and {axis_name}[{j}]"),
+    }
+}
+
+fn validate_open_interval(axis_name: &str, decoded: &[(Rational, Rational)]) -> Result<(), Error> {
+    // Check whether an open positive content span S > 0 satisfies 0 < c_0 < ... < c_{k-1} < S.
+    let mut lower: Option<(Rational, (usize, Option<usize>))> = None;
+    let mut upper: Option<(Rational, (usize, Option<usize>))> = None;
+    let mut apply_strict_positive =
+        |rate: Rational, constant: Rational, tag: (usize, Option<usize>)| -> Result<(), Error> {
+            // Require rate * S + constant > 0  <=>  rate * S > -constant.
+            if rate.is_positive() {
+                let bound = Rational::zero().sub(&constant).div(&rate)?;
+                if bound.is_positive() && lower.as_ref().is_none_or(|(current, _)| bound > *current)
+                {
+                    lower = Some((bound, tag));
+                }
+            } else if rate.is_negative() {
+                let bound = Rational::zero().sub(&constant).div(&rate)?;
+                if upper.as_ref().is_none_or(|(current, _)| bound < *current) {
+                    upper = Some((bound, tag));
+                }
+            }
+            Ok(())
+        };
+    apply_strict_positive(decoded[0].0.clone(), decoded[0].1.clone(), (0, None))?;
+    for index in 1..decoded.len() {
+        let df = decoded[index].0.sub(&decoded[index - 1].0);
+        let do_ = decoded[index].1.sub(&decoded[index - 1].1);
+        apply_strict_positive(df, do_, (index - 1, Some(index)))?;
+    }
+    let last = decoded.len() - 1;
+    apply_strict_positive(
+        Rational::one().sub(&decoded[last].0),
+        Rational::zero().sub(&decoded[last].1),
+        (last, None),
+    )?;
+    if let Some((hi, hi_tag)) = &upper {
+        if !hi.is_positive() {
+            return Err(Error::Data(
+                format!(
+                    "Canvas::split {} cannot fit inside a positive content span",
+                    describe_bound_source(axis_name, *hi_tag)
+                )
+                .into(),
+            ));
+        }
+        if let Some((lo, lo_tag)) = &lower {
+            if lo >= hi {
+                return Err(Error::Data(
+                    format!(
+                        "Canvas::split {} conflict with {} for every content span",
+                        describe_bound_source(axis_name, *lo_tag),
+                        describe_bound_source(axis_name, *hi_tag),
+                    )
+                    .into(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validate declared cuts on one axis at `Canvas::split` construction.
+///
+/// Preserves declaration order and rejects cuts that are out of bounds,
+/// coincident, inverted, or jointly infeasible for every positive span.
+pub(crate) fn validate_cuts(axis_name: &str, cuts: &[PositionComponent]) -> Result<(), Error> {
+    if cuts.is_empty() {
+        return Ok(());
+    }
+    let mut decoded = admitted(cuts.len())?;
+    for (index, &cut) in cuts.iter().enumerate() {
+        let (f, o) = cut.components();
+        let fraction = Rational::from_f64_shifted(f, 0).map_err(|_| {
+            Error::Data(format!("Canvas::split {axis_name}[{index}] must be finite").into())
+        })?;
+        let offset = Rational::from_f64_shifted(o, 0).map_err(|_| {
+            Error::Data(format!("Canvas::split {axis_name}[{index}] must be finite").into())
+        })?;
+        if !fraction.is_positive() && !offset.is_positive() {
+            return Err(Error::Data(
+                format!(
+                    "Canvas::split {axis_name}[{index}] lies at or before the parent content start"
+                )
+                .into(),
+            ));
+        }
+        let one_minus_f = Rational::one().sub(&fraction);
+        if !one_minus_f.is_positive() && !offset.is_negative() {
+            return Err(Error::Data(
+                format!(
+                    "Canvas::split {axis_name}[{index}] lies at or beyond the parent content end"
+                )
+                .into(),
+            ));
+        }
+        decoded.push((fraction, offset));
+    }
+    for index in 1..decoded.len() {
+        let df = decoded[index].0.sub(&decoded[index - 1].0);
+        let do_ = decoded[index].1.sub(&decoded[index - 1].1);
+        if df.is_zero() && do_.is_zero() {
+            return Err(Error::Data(
+                format!(
+                    "Canvas::split {axis_name}[{}] and {axis_name}[{index}] are coincident",
+                    index - 1
+                )
+                .into(),
+            ));
+        }
+        if !df.is_positive() && !do_.is_positive() {
+            return Err(Error::Data(
+                format!(
+                    "Canvas::split {axis_name}[{}] and {axis_name}[{index}] are inverted",
+                    index - 1
+                )
+                .into(),
+            ));
+        }
+    }
+    validate_open_interval(axis_name, &decoded)
+}
+
+/// Whether growing the cut axis span strictly increases the span covering `start..start+span`.
+pub(crate) fn cut_span_positive_slope(
+    cuts: &[PositionComponent],
+    start: usize,
+    span: usize,
+) -> bool {
+    if cuts.is_empty() {
+        return true;
+    }
+    let end = start + span - 1;
+    let Ok(f_start) = (if start == 0 {
+        Ok(Rational::zero())
+    } else {
+        Rational::from_f64_shifted(cuts[start - 1].get_fraction(), 0)
+    }) else {
+        return false;
+    };
+    let Ok(f_end) = (if end == cuts.len() {
+        Ok(Rational::one())
+    } else {
+        Rational::from_f64_shifted(cuts[end].get_fraction(), 0)
+    }) else {
+        return false;
+    };
+    f_end > f_start
+}
+
+struct AxisConstraint<'a> {
+    start: usize,
+    end: usize,
+    hard_total: i128,
+    pref_total: i128,
+    kind: FitKind,
+    address: &'a ComponentAddress,
+    slope: Rational,
+    constant: Rational,
+    is_track: bool,
+}
+
+struct BoundOwner<'a> {
+    kind: FitKind,
+    address: &'a ComponentAddress,
+    start: usize,
+    end: usize,
+}
+
+fn quantize_ordered_cuts(
+    axis: CutAxisKind,
+    decoded: &[DecodedCut],
+    origin_q: i64,
+    span_q: i64,
+    scope: &FitScope,
+) -> Result<FitOutcome<Vec<i128>>, Error> {
+    let cuts_name = axis.cuts_name();
+    let mut rel_cuts = admitted(decoded.len())?;
+    for (index, cut) in decoded.iter().enumerate() {
+        let abs_q = cut.quantize(origin_q, span_q)?;
+        let rel_q = i128::from(abs_q) - i128::from(origin_q);
+        if rel_q <= 0 || rel_q >= i128::from(span_q) {
+            return Ok(FitOutcome::Miss(scope.failure(
+                FitKind::TrackOrResidual,
+                format!("Canvas {cuts_name}[{index}] lies outside the parent content span"),
+            )));
+        }
+        rel_cuts.push(rel_q);
+    }
+    for index in 1..rel_cuts.len() {
+        match rel_cuts[index].cmp(&rel_cuts[index - 1]) {
+            Ordering::Equal => {
+                return Ok(FitOutcome::Miss(scope.failure(
+                    FitKind::TrackOrResidual,
+                    format!(
+                        "Canvas {cuts_name}[{}] and {cuts_name}[{index}] coincide",
+                        index - 1
+                    ),
+                )));
+            }
+            Ordering::Less => {
+                return Ok(FitOutcome::Miss(scope.failure(
+                    FitKind::TrackOrResidual,
+                    format!(
+                        "Canvas {cuts_name}[{}] and {cuts_name}[{index}] are inverted",
+                        index - 1
+                    ),
+                )));
+            }
+            Ordering::Greater => {}
+        }
+    }
+    Ok(FitOutcome::Measured(rel_cuts))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "evaluation consumes exact axis identity, decoded cuts, origin, span, gap, gutters, and ordered requirements"
+)]
+fn evaluate_at_span(
+    axis: CutAxisKind,
+    decoded: &[DecodedCut],
+    origin_q: i64,
+    span_q: i64,
+    gap_q: i64,
+    insets: &[[i64; 2]],
+    children: &[CutRequirement<'_>],
+    order: &[usize],
+    scope: &FitScope,
+    upper_clamped: bool,
+) -> Result<FitOutcome<CutAxisAllocation>, Error> {
+    if span_q <= 0 {
+        return Ok(FitOutcome::Miss(scope.failure(
+            FitKind::TrackOrResidual,
+            format!("Canvas {} have no positive content span", axis.cuts_name()),
+        )));
+    }
+    let rel_cuts = match quantize_ordered_cuts(axis, decoded, origin_q, span_q, scope)? {
+        FitOutcome::Measured(cuts) => cuts,
+        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+    };
+    let cuts_name = axis.cuts_name();
+    let track_name = axis.track_name();
+    let half_before = gap_q / 2;
+    let half_after = gap_q - half_before;
+    let track_count = decoded.len() + 1;
+    let mut tracks = admitted(track_count)?;
+    let mut inner_sizes = admitted(track_count)?;
+    for track in 0..track_count {
+        let start = if track == 0 {
+            0_i128
+        } else {
+            rel_cuts[track - 1] + i128::from(half_after)
+        };
+        let end = if track == decoded.len() {
+            i128::from(span_q)
+        } else {
+            rel_cuts[track] - i128::from(half_before)
+        };
+        let span = end - start;
+        if span <= 0 {
+            let reason = if track == 0 {
+                format!("Canvas {cuts_name}[0] leaves no space for {track_name} 0 after half-gap")
+            } else if track == decoded.len() {
+                format!(
+                    "Canvas {cuts_name}[{}] leaves no space for {track_name} {track} after half-gap",
+                    track - 1
+                )
+            } else {
+                format!(
+                    "Canvas {cuts_name}[{}] and {cuts_name}[{track}] leave no space for {track_name} {track} after gap",
+                    track - 1
+                )
+            };
+            return Ok(FitOutcome::Miss(
+                scope.failure(FitKind::TrackOrResidual, reason),
+            ));
+        }
+        let inner = span - i128::from(insets[track][0]) - i128::from(insets[track][1]);
+        if inner < 1 {
+            return Ok(FitOutcome::Miss(scope.failure(
+                FitKind::TrackOrResidual,
+                format!(
+                    "Canvas {track_name} {track} has insufficient cut span for its measured gutters"
+                ),
+            )));
+        }
+        tracks.push((checked_i64(start)?, checked_i64(end)?));
+        inner_sizes.push(checked_i64(inner)?);
+    }
+    let mut least_miss = None;
+    for &index in order {
+        let child = &children[index];
+        let end = child.start + child.span - 1;
+        let outer_span = i128::from(tracks[end].1) - i128::from(tracks[child.start].0);
+        let allocated =
+            outer_span - i128::from(insets[child.start][0]) - i128::from(insets[end][1]);
+        if allocated < i128::from(child.hard) {
+            let failure = FitScope::new(child.address, scope.ordinal).failure(
+                child.kind,
+                format!(
+                    "Canvas {track_name} {}..{} cannot satisfy its hard requirement",
+                    child.start,
+                    child.start + child.span
+                ),
+            );
+            FitFailure::retain_least(&mut least_miss, failure);
+        }
+    }
+    if let Some(failure) = least_miss {
+        return Ok(FitOutcome::Miss(failure));
+    }
+    Ok(FitOutcome::Measured(CutAxisAllocation {
+        total: span_q,
+        tracks,
+        inner_sizes,
+        upper_clamped,
+        upper_bound: None,
+    }))
+}
+
+fn satisfies_positive_preferences(
+    alloc: &CutAxisAllocation,
+    constraints: &[AxisConstraint<'_>],
+) -> bool {
+    for c in constraints {
+        if c.slope.is_positive() {
+            let span = i128::from(alloc.tracks[c.end].1) - i128::from(alloc.tracks[c.start].0);
+            if span < c.pref_total {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Allocate one Grid axis partitioned by explicit cuts.
+///
+/// When `total` is `Some(span)`, quantizes every cut with `origin_q` and checks
+/// bounds, declaration order, gaps, gutters, and all hard requirements without
+/// resizing. When `total` is `None`, solves the closed-form linear bounds on the
+/// content span and rechecks all quantized hard constraints with `origin_q`.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "validating cuts, solving exact linear bounds, and verifying quantized hard constraints share one axis model"
+)]
+pub(crate) fn allocate_cut_axis(
+    axis: CutAxisKind,
+    cuts: &[PositionComponent],
+    origin_q: i64,
+    total: Option<i64>,
+    gap_q: i64,
+    insets: &[[i64; 2]],
+    children: &[CutRequirement<'_>],
+    declared_em: Option<i64>,
+    scope: &FitScope,
+) -> Result<FitOutcome<CutAxisAllocation>, Error> {
+    let track_count = cuts
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("Canvas cut track count overflowed".into()))?;
+    if cuts.is_empty()
+        || insets.len() != track_count
+        || gap_q < 0
+        || declared_em.is_some_and(|em| em < 0)
+        || insets.iter().any(|edges| edges[0] < 0 || edges[1] < 0)
+    {
+        return Err(Error::Render(
+            "Canvas cut axis has invalid topology or spacing".into(),
+        ));
+    }
+    let mut order = admitted(children.len())?;
+    for (index, child) in children.iter().enumerate() {
+        if child.span == 0
+            || child
+                .start
+                .checked_add(child.span)
+                .is_none_or(|end| end > track_count)
+            || child.hard < 0
+            || child.preferred < child.hard
+        {
+            return Err(Error::Render(
+                "Canvas cut child has invalid span or requirement".into(),
+            ));
+        }
+        order.push(index);
+    }
+    order.sort_unstable_by(|&left, &right| children[left].address.cmp(children[right].address));
+    if order
+        .windows(2)
+        .any(|pair| children[pair[0]].address == children[pair[1]].address)
+    {
+        return Err(Error::Render(
+            "Canvas cut child address is duplicated".into(),
+        ));
+    }
+    order.sort_unstable_by(|&left, &right| {
+        children[left]
+            .span
+            .cmp(&children[right].span)
+            .then_with(|| children[left].address.cmp(children[right].address))
+    });
+
+    let mut decoded = admitted(cuts.len())?;
+    for &cut in cuts {
+        decoded.push(DecodedCut::decode(cut)?);
+    }
+
+    if let Some(span_q) = total {
+        return evaluate_at_span(
+            axis, &decoded, origin_q, span_q, gap_q, insets, children, &order, scope, false,
+        );
+    }
+
+    let half_before = gap_q / 2;
+    let half_after = gap_q - half_before;
+    let last_track = decoded.len();
+    let linear_span = |start: usize, end: usize| -> (Rational, Rational) {
+        let (f_start, o_start) = if start == 0 {
+            (Rational::zero(), Rational::zero())
+        } else {
+            (
+                decoded[start - 1].fraction.clone(),
+                decoded[start - 1]
+                    .offset_q
+                    .add(&Rational::from_i128(i128::from(half_after))),
+            )
+        };
+        let (f_end, o_end) = if end == last_track {
+            (Rational::one(), Rational::zero())
+        } else {
+            (
+                decoded[end].fraction.clone(),
+                decoded[end]
+                    .offset_q
+                    .sub(&Rational::from_i128(i128::from(half_before))),
+            )
+        };
+        (f_end.sub(&f_start), o_end.sub(&o_start))
+    };
+
+    let constraint_count = track_count
+        .checked_add(children.len())
+        .ok_or_else(|| Error::Render("Canvas cut constraint count overflowed".into()))?;
+    let mut constraints = admitted(constraint_count)?;
+    let track_pref = i128::from(declared_em.unwrap_or(1).max(1));
+    for (track, edges) in insets.iter().enumerate() {
+        let inset_sum = i128::from(edges[0]) + i128::from(edges[1]);
+        let (rate, constant) = linear_span(track, track);
+        constraints.push(AxisConstraint {
+            start: track,
+            end: track,
+            hard_total: 1 + inset_sum,
+            pref_total: track_pref + inset_sum,
+            kind: FitKind::TrackOrResidual,
+            address: &scope.address,
+            slope: rate,
+            constant,
+            is_track: true,
+        });
+    }
+    for &index in &order {
+        let child = &children[index];
+        let end = child.start + child.span - 1;
+        let inset_sum = i128::from(insets[child.start][0]) + i128::from(insets[end][1]);
+        let (rate, constant) = linear_span(child.start, end);
+        constraints.push(AxisConstraint {
+            start: child.start,
+            end,
+            hard_total: i128::from(child.hard) + inset_sum,
+            pref_total: i128::from(child.preferred) + inset_sum,
+            kind: child.kind,
+            address: child.address,
+            slope: rate,
+            constant,
+            is_track: false,
+        });
+    }
+
+    let track_name = axis.track_name();
+    let mut h_lo = Rational::one();
+    let mut h_lo_owner: Option<BoundOwner<'_>> = None;
+    let mut h_hi: Option<(Rational, BoundOwner<'_>)> = None;
+    let mut fixed_miss = None;
+
+    for c in &constraints {
+        let rhs = Rational::from_i128(c.hard_total).sub(&c.constant);
+        if c.slope.is_zero() {
+            let infeasible = if c.start == 0 && c.end < last_track {
+                let end_q = decoded[c.end].quantize(origin_q, 0)?;
+                let span = i128::from(end_q) - i128::from(origin_q) - i128::from(half_before);
+                span < c.hard_total
+            } else if c.start > 0
+                && c.end < last_track
+                && decoded[c.start - 1].fraction.is_zero()
+                && decoded[c.end].fraction.is_zero()
+            {
+                let start_q = decoded[c.start - 1].quantize(origin_q, 0)?;
+                let end_q = decoded[c.end].quantize(origin_q, 0)?;
+                let span = i128::from(end_q) - i128::from(start_q) - i128::from(gap_q);
+                span < c.hard_total
+            } else {
+                // Constant span between equal non-zero fractions: rounded difference can
+                // exceed exact constant by at most 1 quantum.
+                c.constant.add(&Rational::one()) < Rational::from_i128(c.hard_total)
+            };
+            if infeasible {
+                let message = if c.is_track {
+                    format!(
+                        "Canvas fixed {track_name} {} cannot fit its gap and gutters",
+                        c.start
+                    )
+                } else {
+                    format!(
+                        "Canvas fixed {track_name} {}..{} cannot satisfy its hard requirement",
+                        c.start,
+                        c.end + 1
+                    )
+                };
+                FitFailure::retain_least(
+                    &mut fixed_miss,
+                    FitScope::new(c.address, scope.ordinal).failure(c.kind, message),
+                );
+            }
+        } else if c.slope.is_positive() {
+            let bound = rhs.div(&c.slope)?;
+            if bound > h_lo {
+                h_lo = bound;
+                h_lo_owner = Some(BoundOwner {
+                    kind: c.kind,
+                    address: c.address,
+                    start: c.start,
+                    end: c.end,
+                });
+            }
+        } else {
+            let bound = rhs.div(&c.slope)?;
+            if h_hi.as_ref().is_none_or(|(current, _)| bound < *current) {
+                h_hi = Some((
+                    bound,
+                    BoundOwner {
+                        kind: c.kind,
+                        address: c.address,
+                        start: c.start,
+                        end: c.end,
+                    },
+                ));
+            }
+        }
+    }
+    if let Some(failure) = fixed_miss {
+        return Ok(FitOutcome::Miss(failure));
+    }
+    if let Some((hi, hi_owner)) = &h_hi {
+        if h_lo > *hi {
+            let mut least = FitScope::new(hi_owner.address, scope.ordinal).failure(
+                hi_owner.kind,
+                format!(
+                    "Canvas {track_name} {}..{} hard upper bound conflicts with other {track_name} requirements",
+                    hi_owner.start,
+                    hi_owner.end + 1
+                ),
+            );
+            if let Some(lo_owner) = h_lo_owner {
+                let candidate = FitScope::new(lo_owner.address, scope.ordinal).failure(
+                    lo_owner.kind,
+                    format!(
+                        "Canvas {track_name} {}..{} hard lower bound conflicts with {track_name} {}..{} upper bound",
+                        lo_owner.start,
+                        lo_owner.end + 1,
+                        hi_owner.start,
+                        hi_owner.end + 1
+                    ),
+                );
+                let mut pair = Some(least);
+                FitFailure::retain_least(&mut pair, candidate);
+                least = pair.expect("nonempty conflict");
+            }
+            return Ok(FitOutcome::Miss(least));
+        }
+    }
+
+    let mut p_lo = h_lo;
+    for c in &constraints {
+        if c.slope.is_positive() {
+            let rhs = Rational::from_i128(c.pref_total).sub(&c.constant);
+            let bound = rhs.div(&c.slope)?;
+            if bound > p_lo {
+                p_lo = bound;
+            }
+        }
+    }
+
+    let raw_upper = match &h_hi {
+        Some((hi, _)) => Some(checked_i64(hi.floor_i128()?)?),
+        None => None,
+    };
+    let (s_exact, upper_clamped) = match &h_hi {
+        Some((hi, _)) if p_lo > *hi => (hi.clone(), true),
+        _ => (p_lo, false),
+    };
+
+    let s_floor = checked_i64(s_exact.floor_i128()?)?;
+    let s_ceil = checked_i64(s_exact.ceil_i128()?)?;
+    let mut floor_feasible = None;
+
+    if s_floor < s_ceil && s_floor >= 1 {
+        if let FitOutcome::Measured(mut alloc) = evaluate_at_span(
+            axis,
+            &decoded,
+            origin_q,
+            s_floor,
+            gap_q,
+            insets,
+            children,
+            &order,
+            scope,
+            upper_clamped,
+        )? {
+            alloc.upper_bound = raw_upper;
+            if upper_clamped || satisfies_positive_preferences(&alloc, &constraints) {
+                return Ok(FitOutcome::Measured(alloc));
+            }
+            floor_feasible = Some(alloc);
+        }
+    }
+
+    match evaluate_at_span(
+        axis,
+        &decoded,
+        origin_q,
+        s_ceil,
+        gap_q,
+        insets,
+        children,
+        &order,
+        scope,
+        upper_clamped,
+    )? {
+        FitOutcome::Measured(mut alloc) => {
+            alloc.upper_bound = raw_upper;
+            Ok(FitOutcome::Measured(alloc))
+        }
+        FitOutcome::Miss(reason) => {
+            if let Some(mut alloc) = floor_feasible {
+                alloc.upper_clamped = true;
+                alloc.upper_bound = Some(alloc.total);
+                return Ok(FitOutcome::Measured(alloc));
+            }
+            // An exact integer solution can lose 1 quantum on a simultaneous
+            // half-quantum tie at both cut endpoints; stepping by one quantum
+            // makes every strict linear inequality hold after rounding.
+            let adjacent = if !upper_clamped {
+                s_ceil.checked_add(1)
+            } else if s_floor == s_ceil && s_floor > 1 {
+                Some(s_floor - 1)
+            } else {
+                None
+            };
+            if let Some(candidate) = adjacent {
+                if let FitOutcome::Measured(mut alloc) = evaluate_at_span(
+                    axis,
+                    &decoded,
+                    origin_q,
+                    candidate,
+                    gap_q,
+                    insets,
+                    children,
+                    &order,
+                    scope,
+                    upper_clamped,
+                )? {
+                    alloc.upper_bound = if upper_clamped {
+                        Some(alloc.total)
+                    } else {
+                        raw_upper
+                    };
+                    return Ok(FitOutcome::Measured(alloc));
+                }
+            }
+            Ok(FitOutcome::Miss(reason))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::AddressRole;
+
+    fn cell(slot: u32) -> ComponentAddress {
+        ComponentAddress::root()
+            .child(AddressRole::CanvasGrid, 0)
+            .unwrap()
+            .child(AddressRole::CanvasCell, slot)
+            .unwrap()
+    }
+
+    fn req(
+        address: &ComponentAddress,
+        start: usize,
+        span: usize,
+        hard: i64,
+        preferred: i64,
+    ) -> CutRequirement<'_> {
+        CutRequirement {
+            start,
+            span,
+            hard,
+            preferred,
+            kind: FitKind::TrackOrResidual,
+            address,
+        }
+    }
+
+    #[test]
+    fn midpoint_cut_and_odd_quantum_gap_split_preserve_origin_parity() {
+        let cuts = [PositionComponent::fraction(0.5).unwrap()];
+        // DF16 counterexample: content width 412 px, central cut 0.5, gap 12 px.
+        let FitOutcome::Measured(even_gap) = allocate_cut_axis(
+            CutAxisKind::Columns,
+            &cuts,
+            16 * 1024,
+            Some(412 * 1024),
+            12 * 1024,
+            &[[0, 0]; 2],
+            &[],
+            Some(10 * 1024),
+            &FitScope::root(),
+        )
+        .unwrap() else {
+            panic!("midpoint 412 with 12px gap fits");
+        };
+        assert_eq!(even_gap.tracks, [(0, 200 * 1024), (212 * 1024, 412 * 1024)]);
+        assert_eq!(even_gap.inner_sizes, [200 * 1024, 200 * 1024]);
+
+        // Odd-quantum gap (3 quanta): 1 quantum deducted before cut, 2 quanta after.
+        let FitOutcome::Measured(odd_gap) = allocate_cut_axis(
+            CutAxisKind::Columns,
+            &cuts,
+            0,
+            Some(412 * 1024),
+            3,
+            &[[0, 0]; 2],
+            &[],
+            Some(10 * 1024),
+            &FitScope::root(),
+        )
+        .unwrap() else {
+            panic!("odd-quantum gap fits");
+        };
+        assert_eq!(
+            odd_gap.tracks,
+            [(0, 206 * 1024 - 1), (206 * 1024 + 2, 412 * 1024)]
+        );
+
+        // Origin parity on half-quantum midpoint: span 3 quanta, cut 0.5 -> 1.5 quanta.
+        let FitOutcome::Measured(even_origin) = allocate_cut_axis(
+            CutAxisKind::Columns,
+            &cuts,
+            0,
+            Some(3),
+            0,
+            &[[0, 0]; 2],
+            &[],
+            Some(1),
+            &FitScope::root(),
+        )
+        .unwrap() else {
+            panic!("even origin midpoint fits");
+        };
+        let FitOutcome::Measured(odd_origin) = allocate_cut_axis(
+            CutAxisKind::Columns,
+            &cuts,
+            1,
+            Some(3),
+            0,
+            &[[0, 0]; 2],
+            &[],
+            Some(1),
+            &FitScope::root(),
+        )
+        .unwrap() else {
+            panic!("odd origin midpoint fits");
+        };
+        // Absolute cut rounds to even quantum 2 in both cases, shifting relative split.
+        assert_eq!(even_origin.tracks, [(0, 2), (2, 3)]);
+        assert_eq!(odd_origin.tracks, [(0, 1), (1, 3)]);
+    }
+
+    #[test]
+    fn natural_linear_solver_resolves_fraction_fixed_conflict_and_double_tie() {
+        let a0 = cell(0);
+        let a1 = cell(1);
+        // DF16 example: 30% cut with preferred width 90 contributes 300 exactly despite 0.3_f64 < 3/10.
+        let FitOutcome::Measured(prop) = allocate_cut_axis(
+            CutAxisKind::Columns,
+            &[PositionComponent::fraction(0.3).unwrap()],
+            16 * 1024,
+            None,
+            0,
+            &[[0, 0]; 2],
+            &[req(&a0, 0, 1, 90 * 1024, 90 * 1024)],
+            Some(10 * 1024),
+            &FitScope::root(),
+        )
+        .unwrap() else {
+            panic!("30% natural width resolves");
+        };
+        assert_eq!(prop.total, 300 * 1024);
+        assert_eq!(prop.inner_sizes[0], 90 * 1024);
+
+        // DF16 example: fixed 80px track cannot fit hard width 90px; growing root cannot fix it.
+        let FitOutcome::Miss(fixed_miss) = allocate_cut_axis(
+            CutAxisKind::Columns,
+            &[PositionComponent::px(80.0).unwrap()],
+            16 * 1024,
+            None,
+            0,
+            &[[0, 0]; 2],
+            &[req(&a0, 0, 1, 90 * 1024, 90 * 1024)],
+            Some(10 * 1024),
+            &FitScope::root(),
+        )
+        .unwrap() else {
+            panic!("fixed 80 track must reject hard 90");
+        };
+        assert_eq!(fixed_miss.reason.address, a0);
+
+        // Simultaneous half-quantum tie at [0.25, 0.75] with origin 0 and hard 3 quanta:
+        // S=6 loses 1 quantum (4 - 2 = 2 < 3), so solver steps to S=7 (5 - 2 = 3).
+        let FitOutcome::Measured(tie) = allocate_cut_axis(
+            CutAxisKind::Columns,
+            &[
+                PositionComponent::fraction(0.25).unwrap(),
+                PositionComponent::fraction(0.75).unwrap(),
+            ],
+            0,
+            None,
+            0,
+            &[[0, 0]; 3],
+            &[req(&a1, 1, 1, 3, 3)],
+            Some(1),
+            &FitScope::root(),
+        )
+        .unwrap() else {
+            panic!("double half-tie steps cleanly to 7");
+        };
+        assert_eq!(tie.total, 7);
+        assert_eq!(tie.inner_sizes[1], 3);
+
+        // Mixed upper + lower linear bounds: [0.5, 240px] -> track 0 needs S>=300, track 1 needs S<=280.
+        let FitOutcome::Miss(_) = allocate_cut_axis(
+            CutAxisKind::Columns,
+            &[
+                PositionComponent::fraction(0.5).unwrap(),
+                PositionComponent::px(240.0).unwrap(),
+            ],
+            0,
+            None,
+            0,
+            &[[0, 0]; 3],
+            &[
+                req(&a0, 0, 1, 150 * 1024, 150 * 1024),
+                req(&a1, 1, 1, 100 * 1024, 100 * 1024),
+            ],
+            Some(1),
+            &FitScope::root(),
+        )
+        .unwrap() else {
+            panic!("contradictory lower/upper linear bounds must reject");
+        };
+    }
+
+    #[test]
+    fn validate_cuts_reports_real_positions_without_sorting() {
+        let err = validate_cuts("x_cuts", &[PositionComponent::px(0.0).unwrap()]).unwrap_err();
+        assert!(err.to_string().contains("x_cuts[0]"));
+
+        let err = validate_cuts(
+            "x_cuts",
+            &[
+                PositionComponent::px(240.0).unwrap(),
+                PositionComponent::px(240.0).unwrap(),
+            ],
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("x_cuts[0]") && msg.contains("x_cuts[1]"));
+
+        let err = validate_cuts(
+            "y_cuts",
+            &[
+                PositionComponent::px(300.0).unwrap(),
+                PositionComponent::px(200.0).unwrap(),
+            ],
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("y_cuts[0]") && msg.contains("y_cuts[1]"));
+
+        let err = validate_cuts(
+            "x_cuts",
+            &[
+                PositionComponent::px(300.0).unwrap(),
+                PositionComponent::fraction(0.5).unwrap(),
+                PositionComponent::px(200.0).unwrap(),
+            ],
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("x_cuts[0]") && msg.contains("x_cuts[2]"));
+
+        // Combined fraction + negative offset (120 px from trailing edge) is valid.
+        validate_cuts("x_cuts", &[PositionComponent::new(1.0, -120.0).unwrap()]).unwrap();
+    }
+}
