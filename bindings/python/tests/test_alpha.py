@@ -227,3 +227,11 @@ def test_generated_column_keys_preserve_nested_unavailable_identity():
     ))
     with pytest.raises(lp.DataError, match="no value for actual raw unit"):
         plot.preflight()
+
+
+def test_alpha_retains_actual_field_names_without_authoring_name_validation():
+    pd = pytest.importorskip("pandas")
+    table = pd.DataFrame({"x": [0., 1.], "y": [1., 2.], "": [.25, .75]})
+    plot = lp.scatter(table, x="x", y="y").point_alpha(lp.col[""])
+    numeric = plot.get_point_alpha().values
+    assert numeric.name == numeric.get_numeric_source().name == ""
