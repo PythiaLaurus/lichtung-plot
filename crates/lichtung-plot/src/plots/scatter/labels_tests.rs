@@ -82,6 +82,29 @@ fn binding_keeps_original_strings_and_typed_declarations() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn invalid_labels_report_the_original_record_and_span() -> Result<()> {
+    let raw_keys = crate::data::RawKeyValues::new(
+        "key",
+        [
+            crate::data::RawKey::from("x_0"),
+            crate::data::RawKey::from(7),
+            crate::data::RawKey::from("x_2"),
+        ],
+    )?;
+    let projection = CategoryValues::new("projection", ["first", "second", "third"])?
+        .with_key_values(KeyValues::Raw(raw_keys))?;
+    let err = base()?
+        .labels_at(projection, PointLabels::default())
+        .err()
+        .unwrap();
+    assert_eq!(
+        err.diagnostic().unwrap().context().member(),
+        Some(&MemberAddress::RowId(93))
+    );
+    Ok(())
+}
+
 fn svg(out: &crate::Output) -> Result<String> {
     Ok(String::from_utf8(
         out.encode(crate::output::Format::svg().preserve_text(true))?
