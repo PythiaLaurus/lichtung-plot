@@ -1924,6 +1924,11 @@ fn capture_element(
     mut capture: Option<&mut Capture>,
     path: &str,
 ) -> Result<Value> {
+    if el.has_component_layout_in_tree() {
+        return Err(invalid(format!(
+            "{path}: non-portable responsive Element group layout cannot be exported in a portable recipe"
+        )));
+    }
     let mut t = InlineTable::new();
     match &el.kind {
         ElementKind::Point { x, y } => {

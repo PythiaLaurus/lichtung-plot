@@ -28,6 +28,7 @@ struct PreparedColor {
     scale: crate::theme::ContinuousColors,
     colorbar: crate::theme::ColorbarPaint,
     values: Option<std::sync::Arc<crate::decorations::legend::descriptor::ContinuousTicks>>,
+    pending: Option<std::sync::Arc<crate::decorations::legend::descriptor::PendingContinuous>>,
     format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
     color_label: crate::Text,
 }
@@ -268,28 +269,37 @@ pub(crate) fn prepare(
             .cloned()
             .or_else(|| chart.color_label_format_spec().cloned());
         numeric.check_data(data)?;
+        let content = chart.legend_content_spec();
+        let defer_colorbar = materialization
+            == crate::orchestrator::registration::ContinuousMaterialization::Local
+            && content.is_replace()
+            && content.has_native_refs();
+        let origin = if selection.get_domain().is_some() {
+            crate::formatting::NumericRangeOrigin::Explicit
+        } else {
+            crate::formatting::NumericRangeOrigin::Automatic
+        };
+        let pending = defer_colorbar
+            .then(|| {
+                crate::decorations::legend::descriptor::PendingContinuous::local(numeric, origin)
+                    .map(std::sync::Arc::new)
+            })
+            .transpose()?;
         let values = if materialization
             == crate::orchestrator::registration::ContinuousMaterialization::Local
-            && !chart.legend_content_spec().is_replace()
         {
-            Some(
-                crate::decorations::legend::descriptor::domain_presentation_for_selection(
-                    color_range,
-                    selection.get_center(),
-                    Some(&selection),
-                    format.as_deref().map(|format| {
-                        (
-                            format,
-                            numeric,
-                            if selection.get_domain().is_some() {
-                                crate::formatting::NumericRangeOrigin::Explicit
-                            } else {
-                                crate::formatting::NumericRangeOrigin::Automatic
-                            },
-                        )
-                    }),
-                )?,
-            )
+            if content.is_replace() {
+                pending.as_ref().map(|_| std::sync::Arc::default())
+            } else {
+                Some(
+                    crate::decorations::legend::descriptor::domain_presentation_for_selection(
+                        color_range,
+                        selection.get_center(),
+                        Some(&selection),
+                        format.as_deref().map(|format| (format, numeric, origin)),
+                    )?,
+                )
+            }
         } else {
             None
         };
@@ -305,6 +315,7 @@ pub(crate) fn prepare(
         Some(PreparedColor {
             colors,
             values,
+            pending,
             format,
             scale,
             selection,
@@ -358,6 +369,7 @@ impl PreparedBeeswarm {
         let scale =
             crate::theme::ContinuousColors::selected(descriptor.domain, &descriptor.selection)?;
         mapped.values = values;
+        mapped.pending.clone_from(&descriptor.pending);
         mapped.selection = descriptor.selection.clone();
         mapped.scale = scale;
         mapped.colorbar = descriptor.paint.clone();
@@ -428,6 +440,8 @@ impl PreparedBeeswarm {
                 exact: mapped.selection.get_domain().is_some(),
                 format: mapped.format.clone(),
                 ticks: values.clone(),
+                channel: Some(crate::scales::ScaleChannel::PointColor),
+                pending: mapped.pending.clone(),
             },
         ))
     }

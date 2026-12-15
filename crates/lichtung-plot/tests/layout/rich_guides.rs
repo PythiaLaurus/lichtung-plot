@@ -1152,3 +1152,117 @@ fn image_key_reserves_explicit_and_intrinsic_dimensions() -> Result<()> {
         .is_err());
     Ok(())
 }
+
+#[test]
+fn build_symbol_runs_once_before_measurement_and_freezes() -> Result<()> {
+    use lichtung_plot::style::Paint;
+    use lichtung_plot::Element;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let symbol = LegendSymbol::build(move || {
+        seen.fetch_add(1, Ordering::SeqCst);
+        Ok(Element::rect(-4., -3., 8., 6.)?.fill(Paint::solid(Color::rgb(20, 40, 60))))
+    })
+    .key_size((24., 16.))?;
+    let clone = symbol.clone();
+    assert!(symbol == clone && calls.load(Ordering::SeqCst) == 0);
+    let group =
+        LegendGroup::entries([LegendEntry::new("a", symbol), LegendEntry::new("b", clone)])?;
+    let frame = Canvas::grid(1, 1)?
+        .panel(0, 0, group)?
+        .render_for_picking()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let out = frame.output();
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let png = out.encode(Format::png())?;
+    assert!(!svg.is_empty() && !png.is_empty());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn build_symbol_clips_visible_ink_and_passes_through_transparency() -> Result<()> {
+    use lichtung_plot::layout::RectRef;
+    use lichtung_plot::style::Paint;
+    use lichtung_plot::Element;
+    let opaque = Element::rect(-10., -5., 10., 10.)?.fill(Paint::solid(Color::rgb(32, 96, 160)));
+    let clear = Element::rect(0., -5., 10., 10.)?.fill(Paint::solid(Color::rgba(0, 0, 0, 0.)?));
+    let element = Element::group([opaque, clear])
+        .viewport(lichtung_plot::layout::Rect::new(-10., -5., 20., 10.)?);
+    let key = LegendSymbol::build(move || Ok(element.clone())).key_size((40., 20.))?;
+    let symbol = LegendSymbol::combine([LegendSymbol::fill(Color::rgb(200, 40, 20)), key])?;
+    let frame = Canvas::grid(1, 1)?
+        .panel(0, 0, symbol)?
+        .render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let panel = report.rect(&RectRef::panel(PanelPath::from((0, 0))))?;
+    assert_eq!((panel.width(), panel.height()), (40., 20.));
+    let (left, top) = (panel.left(), panel.top());
+    let front = frame.hit_test((left + 10., top + 10.))?;
+    assert!(front.iter().any(|hit| matches!(
+        hit.guide(),
+        Some(GuideHit::Custom {
+            section: 0,
+            index: 0,
+            part: 1
+        })
+    )));
+    let through = frame.hit_test((left + 22., top + 10.))?;
+    assert!(through.iter().any(|hit| matches!(
+        hit.guide(),
+        Some(GuideHit::Symbol {
+            section: 0,
+            index: 0,
+            part: 0,
+            ..
+        })
+    )));
+    Ok(())
+}
+
+#[test]
+fn build_symbol_frames_nonuniform_screen_stroke_and_picking() -> Result<()> {
+    use lichtung_plot::composition::ObjectFit;
+    use lichtung_plot::layout::{Rect, RectRef};
+    use lichtung_plot::output::PixelOptions;
+    use lichtung_plot::style::{LineCap, Stroke};
+    use lichtung_plot::Element;
+    let element = Element::group([Element::segment(-10., 0., 10., 0.)?
+        .stroke(Stroke::new(Color::rgb(255, 0, 0), 2.)?.cap(LineCap::Butt))])
+    .viewport(Rect::new(-10., -10., 20., 20.)?);
+    let key = LegendSymbol::build(move || Ok(element.clone()))
+        .key_size((60., 20.))?
+        .fit(ObjectFit::Fill)?;
+    let frame = Canvas::grid(1, 1)?.panel(0, 0, key)?.render_for_picking()?;
+    let panel = frame
+        .output()
+        .layout_report()?
+        .rect(&RectRef::panel(PanelPath::from((0, 0))))?;
+    let pixels = frame
+        .output()
+        .pixels_with_options(PixelOptions::default().transparent(true))?;
+    assert_eq!(
+        pixels
+            .as_bytes()
+            .chunks_exact(4)
+            .filter(|p| p[3] > 0)
+            .count(),
+        120
+    );
+    let (left, top) = (panel.left(), panel.top());
+    assert!(frame.hit_test((left + 30., top + 10.))?.iter().any(|hit| {
+        matches!(
+            hit.guide(),
+            Some(GuideHit::Custom {
+                section: 0,
+                index: 0,
+                part: 0
+            })
+        )
+    }));
+    assert!(frame.hit_test((left + 30., top + 12.2))?.is_empty());
+    Ok(())
+}

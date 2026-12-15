@@ -1,6 +1,16 @@
 //! Private plot and canvas layout modules.
 
 pub(crate) mod canvas;
+mod component;
+pub use component::{
+    BadgeLayout, ComponentFitMiss, ComponentIntrinsicContext, ComponentLayout,
+    ComponentMeasureContext, ComponentOutcome, ComponentPlacement, ComponentPlan, Constraints,
+    Requirements,
+};
+pub(crate) use component::{
+    ChildMeasureResult, ComponentMeasureBackend, ConstraintKey, LeafChildPlan,
+    SharedComponentLayout,
+};
 mod facet_binding;
 pub(crate) mod fit;
 pub(crate) mod interior;

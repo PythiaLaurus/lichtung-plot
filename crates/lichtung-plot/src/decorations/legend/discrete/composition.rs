@@ -269,13 +269,19 @@ impl PreparedGuide {
                     continue;
                 }
                 if let GuideSectionBody::ContinuousColor(color) = &section.body {
-                    if continuous
-                        .as_ref()
-                        .is_some_and(|existing| existing != color)
-                    {
-                        return Err(incompatible(context));
+                    match &mut continuous {
+                        Some(existing) => {
+                            if existing.as_ref() != color.as_ref() {
+                                return Err(incompatible(context));
+                            }
+                            if existing.channel != color.channel && existing.channel.is_some() {
+                                let mut merged = color.as_ref().clone();
+                                merged.channel = None;
+                                *existing = Arc::new(merged);
+                            }
+                        }
+                        None => continuous = Some(Arc::clone(color)),
                     }
-                    continuous = Some(Arc::clone(color));
                     continue;
                 }
                 let title = section

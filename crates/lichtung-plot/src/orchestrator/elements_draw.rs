@@ -865,23 +865,30 @@ fn path_effect_is_local_only(effect: &PathEffect) -> bool {
 
 /// True when `el` is an unhosted standalone local geometry declaration (no
 /// `read_element` environment, no scientific/host coordinate spaces, no data
-/// callbacks, no `Markers` or `PixelImage`, and no default/host-bound `PathText`).
-pub(crate) fn element_is_standalone_local(el: &Element) -> bool {
-    if el.closed_env.is_some()
-        || el.transform.as_ref().is_some_and(|t| !t.is_local_only())
-        || el.at.as_ref().is_some_and(|(_, t)| !t.is_local_only())
-        || match &el.clip {
-            Some(DataClip::Panel) => true,
+/// True when one element's own non-kind fields have no host or data dependency.
+pub(crate) fn element_local_fields_valid(el: &Element) -> bool {
+    el.closed_env.is_none()
+        && el.transform.as_ref().is_none_or(Transform2D::is_local_only)
+        && el.at.as_ref().is_none_or(|(_, t)| t.is_local_only())
+        && !matches!(&el.clip, Some(DataClip::Panel))
+        && !matches!(
+            &el.clip,
             Some(DataClip::Path {
-                transform: Some(t), ..
-            }) => !t.is_local_only(),
-            _ => false,
-        }
-        || matches!(&el.fill, StyleOverride::Set(p) if !paint_is_local_only(p))
-        || matches!(&el.stroke, StyleOverride::Set(s) if !stroke_is_local_only(s))
-        || matches!(&el.point_outline, StyleOverride::Set(s) if !stroke_is_local_only(s))
-        || !el.path_effects.iter().all(path_effect_is_local_only)
-    {
+                transform: Some(t),
+                ..
+            }) if !t.is_local_only()
+        )
+        && !matches!(&el.fill, StyleOverride::Set(p) if !paint_is_local_only(p))
+        && !matches!(&el.stroke, StyleOverride::Set(s) if !stroke_is_local_only(s))
+        && !matches!(&el.point_outline, StyleOverride::Set(s) if !stroke_is_local_only(s))
+        && el.path_effects.iter().all(path_effect_is_local_only)
+}
+
+/// True when an element is an unhosted standalone local geometry declaration
+/// without host/data coordinate spaces, data callbacks, markers, pixel images
+/// or default/host-bound path text.
+pub(crate) fn element_is_standalone_local(el: &Element) -> bool {
+    if !element_local_fields_valid(el) {
         return false;
     }
     match &el.kind {
@@ -1007,6 +1014,60 @@ fn fit_layer_viewport(
     Ok(Some((fitted, clip)))
 }
 
+fn component_group_plan<'a>(
+    el: &Element,
+    frame: &FrameContext<'a>,
+) -> Result<Option<&'a crate::layout::ComponentPlan>> {
+    if !el.has_component_layout() {
+        return Ok(None);
+    }
+    let plan = frame.component_plan.ok_or_else(|| {
+        Error::Render(
+            "responsive Element group layout requires a native Canvas local Element plan".into(),
+        )
+    })?;
+    if !plan.is_finished_group() {
+        return Err(Error::Render(
+            "responsive Element group requires a finished group component plan".into(),
+        ));
+    }
+    Ok(Some(plan))
+}
+
+fn push_layout_child_viewport_clip(
+    child: &Element,
+    parent_tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    panel_clip: PixelRect,
+    ops: &mut Vec<DrawOp>,
+) -> Result<usize> {
+    let Some(viewport) = child.viewport else {
+        return Ok(0);
+    };
+    if !(viewport.left().is_finite()
+        && viewport.top().is_finite()
+        && viewport.width().is_finite()
+        && viewport.height().is_finite()
+        && viewport.width() > 0.0
+        && viewport.height() > 0.0)
+    {
+        return Ok(0);
+    }
+    let shape = Path2D::rect(
+        viewport.left(),
+        viewport.top(),
+        viewport.width(),
+        viewport.height(),
+    )?;
+    Ok(push_clip(
+        &DataClip::path(shape)?,
+        parent_tf,
+        frame,
+        panel_clip,
+        ops,
+    ))
+}
+
 fn group_child_frame<'a>(
     group: &Element,
     frame: &FrameContext<'a>,
@@ -1016,7 +1077,8 @@ fn group_child_frame<'a>(
         return *frame;
     };
     let origin = || {
-        let Some((ax, ay)) = at_tf.resolve_css(*pt, &frame.without_local_shift()) else {
+        let raw = frame.without_post_affine().without_local_shift();
+        let Some((ax, ay)) = at_tf.resolve_css(*pt, &raw) else {
             return frame.local_origin;
         };
         let (ox, oy) = group.offset.unwrap_or_default();
@@ -1706,7 +1768,8 @@ fn collect_element_text_requirements(
                     else {
                         continue;
                     };
-                    let Some(origin) = eff_tf.resolve_css((xv, yv), f) else {
+                    let Some(origin) = eff_tf.resolve_css((xv, yv), &f.without_post_affine())
+                    else {
                         continue;
                     };
                     let sym_frame = f.with_local_origin(origin);
@@ -2629,6 +2692,7 @@ fn emit_element_captured(
     }
     let invisible_opacity = el.opacity.is_some_and(|o| o <= 0.0);
     if let ElementKind::Group { children } = &el.kind {
+        let layout_plan = component_group_plan(el, frame)?;
         let group_start = ops.len();
         let opacity = el.opacity.unwrap_or(1.0);
         let blend = el.blend.unwrap_or(BlendMode::Normal);
@@ -2669,10 +2733,48 @@ fn emit_element_captured(
             BlendMode,
         )> = Vec::with_capacity(children.len());
         for (child_idx, child) in children.iter().enumerate() {
+            let mut placement_frame = child_frame;
+            placement_frame.component_plan = None;
+            if let Some(plan) = layout_plan {
+                let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
+                    continue;
+                };
+                placement_frame.local_origin.0 += shift.0;
+                placement_frame.local_origin.1 += shift.1;
+                if child.has_component_layout() {
+                    placement_frame.component_plan = Some(child_plan);
+                }
+            }
             let mut child_path = el_path.to_vec();
             child_path.push(child_idx);
             let span_start = child_drawn.len();
             let op_start = ops.len();
+            let viewport_clips = if layout_plan.is_some() {
+                push_layout_child_viewport_clip(child, &eff_tf, &placement_frame, panel_clip, ops)?
+            } else {
+                0
+            };
+            let mut viewport_scoped_ops = Vec::new();
+            let mut viewport_scoped_rects = Vec::new();
+            if viewport_clips > 0 {
+                viewport_scoped_ops.extend(next_scopes.iter().cloned());
+                viewport_scoped_rects.extend(next_clip_rects.iter().copied());
+                for op in &ops[op_start..] {
+                    viewport_scoped_ops.push(op.clone());
+                    if let Some(rect) = crate::elements::drawn::clip_op_rect(op, root_h) {
+                        viewport_scoped_rects.push(rect);
+                    }
+                }
+            }
+            let (child_scopes, child_clip_rects): (&[DrawOp], &[crate::layout::Rect]) =
+                if viewport_clips > 0 {
+                    (
+                        viewport_scoped_ops.as_slice(),
+                        viewport_scoped_rects.as_slice(),
+                    )
+                } else {
+                    (next_scopes.as_slice(), next_clip_rects.as_slice())
+                };
             emit_element_captured(
                 slot,
                 &el.id,
@@ -2682,9 +2784,9 @@ fn emit_element_captured(
                 layer_scales,
                 row_mask,
                 &eff_tf,
-                &next_scopes,
-                &next_clip_rects,
-                &child_frame,
+                child_scopes,
+                child_clip_rects,
+                &placement_frame,
                 panel_clip,
                 root_h,
                 theme,
@@ -2701,6 +2803,9 @@ fn emit_element_captured(
                 &mut child_drawn,
                 ops,
             )?;
+            for _ in 0..viewport_clips {
+                ops.push(DrawOp::EndClip);
+            }
             let span_end = child_drawn.len();
             let child_ink = crate::elements::drawn::compute_group_child_ink_bounds(
                 &ops[op_start..],
@@ -4025,10 +4130,11 @@ fn emit_element(
         } => {
             let (w, h) = resolve_asset_dimensions(asset, *width, *height);
             if w > 0.0 && h > 0.0 {
+                let frame_without_post = frame.without_post_affine();
                 let anchor_css = if let Some((pt, at_tf)) = &el.at {
-                    at_tf.resolve_css(*pt, frame)
+                    at_tf.resolve_css(*pt, &frame_without_post)
                 } else {
-                    eff_tf.resolve_css((0.0, 0.0), frame)
+                    eff_tf.resolve_css((0.0, 0.0), &frame_without_post)
                 };
                 if let Some((mut ax, mut ay)) = anchor_css {
                     if let Some((dx, dy)) = el.offset {
@@ -4040,14 +4146,20 @@ fn emit_element(
                     let local_rect = crate::layout::Rect::new(0.0, 0.0, w, h)?;
                     let (ox, oy) = el.anchor.unwrap_or(Anchor::TopLeft).point(local_rect)?;
                     let uri = asset.inline_data_uri((w, h))?;
+                    let (x, y, transform) = if let Some(post) = frame.post_affine {
+                        let map = Affine2D::translate(ax - ox, ay - oy)?.then(post)?;
+                        (0.0, 0.0, Some(map))
+                    } else {
+                        (ax - ox, ay - oy, None)
+                    };
                     ops.push(DrawOp::Image(CanonicalInlineImage {
                         data_uri: uri,
-                        x: ax - ox,
-                        y: ay - oy,
+                        x,
+                        y,
                         width: w,
                         height: h,
                         pixelated: *rendering == crate::composition::ImageRendering::CrispEdges,
-                        transform: None,
+                        transform,
                         deferred: None,
                     }));
                 }
@@ -4068,6 +4180,7 @@ fn emit_element(
             }
         }
         ElementKind::Group { children } => {
+            let layout_plan = component_group_plan(el, frame)?;
             let child_frame = group_child_frame(
                 el,
                 frame,
@@ -4076,14 +4189,37 @@ fn emit_element(
                     .and_then(|(ctx, l)| ctx.lines.carriers.get(l)),
             );
             let child_in_local = in_local_symbol || el.at.is_some();
-            for child in children {
+            for (child_idx, child) in children.iter().enumerate() {
+                let mut placement_frame = child_frame;
+                placement_frame.component_plan = None;
+                if let Some(plan) = layout_plan {
+                    let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
+                        continue;
+                    };
+                    placement_frame.local_origin.0 += shift.0;
+                    placement_frame.local_origin.1 += shift.1;
+                    if child.has_component_layout() {
+                        placement_frame.component_plan = Some(child_plan);
+                    }
+                }
+                let viewport_clips = if layout_plan.is_some() {
+                    push_layout_child_viewport_clip(
+                        child,
+                        &eff_tf,
+                        &placement_frame,
+                        panel_clip,
+                        ops,
+                    )?
+                } else {
+                    0
+                };
                 emit_element(
                     child,
                     layer,
                     layer_scales,
                     row_mask,
                     &eff_tf,
-                    &child_frame,
+                    &placement_frame,
                     panel_clip,
                     theme,
                     request,
@@ -4096,6 +4232,9 @@ fn emit_element(
                     None,
                     ops,
                 )?;
+                for _ in 0..viewport_clips {
+                    ops.push(DrawOp::EndClip);
+                }
             }
         }
         ElementKind::Markers {
@@ -4115,7 +4254,8 @@ fn emit_element(
                 ) else {
                     continue;
                 };
-                let Some(origin) = eff_tf.resolve_css((xv, yv), frame) else {
+                let Some(origin) = eff_tf.resolve_css((xv, yv), &frame.without_post_affine())
+                else {
                     continue;
                 };
                 let sym_frame = frame.with_local_origin(origin);
@@ -4938,8 +5078,25 @@ fn resolve_stroke(
             tf.resolve_css((1.0, 0.0), frame),
             tf.resolve_css((0.0, 1.0), frame),
         ) {
-            let sx = (ux.0 - o.0).hypot(ux.1 - o.1);
-            let sy = (uy.0 - o.0).hypot(uy.1 - o.1);
+            let vx = (ux.0 - o.0, ux.1 - o.1);
+            let vy = (uy.0 - o.0, uy.1 - o.1);
+            let sx = vx.0.hypot(vx.1);
+            let sy = vy.0.hypot(vy.1);
+            if frame.post_affine.is_some() {
+                let scale = sx.max(sy);
+                let tolerance = 1e-12 * scale.max(1.0);
+                let dot = vx.0 * vy.0 + vx.1 * vy.1;
+                if !scale.is_finite()
+                    || scale <= 0.0
+                    || (sx - sy).abs() > tolerance
+                    || dot.abs() > tolerance * scale.max(1.0)
+                {
+                    return Err(Error::Data(
+                        "legend build key framing cannot exactly preserve a non-uniformly scaled StrokeSpace::Local stroke; use StrokeSpace::Screen or a uniform fit"
+                            .into(),
+                    ));
+                }
+            }
             let s = sx.max(sy);
             if s.is_finite() && s > 0.0 {
                 width *= s;
@@ -4967,21 +5124,35 @@ fn resolve_stroke(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "resolves solid, coordinate and object gradients, hatch and tile paints under the outer framing affine"
+)]
 fn resolve_paint(
     paint: &Paint,
     _tf: &Transform2D,
     frame: &FrameContext<'_>,
     theme: &ResolvedTheme,
 ) -> Result<CanonicalSvgPaint> {
+    let post = frame.post_affine;
+    let raw_frame = frame.without_post_affine();
+    let coordinate_transform = |existing: Option<Affine2D>| -> Result<Option<Affine2D>> {
+        match (existing, post) {
+            (Some(tf), Some(affine)) => Ok(Some(tf.then(affine)?)),
+            (None, Some(affine)) => Ok(Some(affine)),
+            (existing, None) => Ok(existing),
+        }
+    };
     match paint {
         Paint::Solid(c) => Ok(CanonicalSvgPaint::Solid(*c)),
         Paint::Linear(g) => {
-            let (p1, p2, user_space) = match &g.space {
-                PaintSpace::ObjectBoundingBox => (g.start, g.end, false),
+            let (p1, p2, user_space, transform) = match &g.space {
+                PaintSpace::ObjectBoundingBox => (g.start, g.end, false, g.transform),
                 PaintSpace::Coordinates(ptf) => (
-                    ptf.resolve_css(g.start, frame).unwrap_or(g.start),
-                    ptf.resolve_css(g.end, frame).unwrap_or(g.end),
+                    ptf.resolve_css(g.start, &raw_frame).unwrap_or(g.start),
+                    ptf.resolve_css(g.end, &raw_frame).unwrap_or(g.end),
                     true,
+                    coordinate_transform(g.transform)?,
                 ),
             };
             Ok(CanonicalSvgPaint::Linear {
@@ -4992,19 +5163,27 @@ fn resolve_paint(
                 user_space,
                 spread: g.spread,
                 stops: g.stops.clone(),
-                transform: g.transform,
+                transform,
             })
         }
         Paint::Radial(g) => {
-            let (center, r, focal, user_space) = match &g.space {
-                PaintSpace::ObjectBoundingBox => (g.center, g.radius, g.focal, false),
+            let (center, r, focal, user_space, transform) = match &g.space {
+                PaintSpace::ObjectBoundingBox => (g.center, g.radius, g.focal, false, g.transform),
                 PaintSpace::Coordinates(ptf) => {
-                    let c = ptf.resolve_css(g.center, frame).unwrap_or(g.center);
+                    let c = ptf.resolve_css(g.center, &raw_frame).unwrap_or(g.center);
                     let edge = ptf
-                        .resolve_css((g.center.0 + g.radius, g.center.1), frame)
+                        .resolve_css((g.center.0 + g.radius, g.center.1), &raw_frame)
                         .unwrap_or((c.0 + g.radius, c.1));
-                    let f = g.focal.map(|fp| ptf.resolve_css(fp, frame).unwrap_or(fp));
-                    (c, (edge.0 - c.0).hypot(edge.1 - c.1).max(1e-6), f, true)
+                    let f = g
+                        .focal
+                        .map(|fp| ptf.resolve_css(fp, &raw_frame).unwrap_or(fp));
+                    (
+                        c,
+                        (edge.0 - c.0).hypot(edge.1 - c.1).max(1e-6),
+                        f,
+                        true,
+                        coordinate_transform(g.transform)?,
+                    )
                 }
             };
             Ok(CanonicalSvgPaint::Radial {
@@ -5016,7 +5195,7 @@ fn resolve_paint(
                 user_space,
                 spread: g.spread,
                 stops: g.stops.clone(),
-                transform: g.transform,
+                transform,
             })
         }
         Paint::Hatch(h) => Ok(CanonicalSvgPaint::Hatch {
@@ -5026,36 +5205,48 @@ fn resolve_paint(
             color: h.color,
             background: h.background,
             origin: h.origin,
+            transform: post,
         }),
-        Paint::Tile(t) => match &t.source {
-            TileSource::Image(asset) => Ok(CanonicalSvgPaint::Tile {
-                width: t.size.0,
-                height: t.size.1,
-                origin: t.origin,
-                transform: t.transform,
-                image_uri: Some(asset.inline_data_uri(t.size)?),
-                paths: Vec::new(),
-            }),
-            TileSource::Element(tile_el) => {
-                let tile_frame = FrameContext::local_only(t.size.0, t.size.1);
-                let mut child_paths = Vec::new();
-                collect_tile_paths(
-                    tile_el,
-                    &tile_frame,
-                    &Transform2D::local(),
-                    theme,
-                    &mut child_paths,
-                )?;
-                Ok(CanonicalSvgPaint::Tile {
+        Paint::Tile(t) => {
+            let (origin, transform) = if let Some(affine) = post {
+                let mut fwd = t.transform.unwrap_or_else(Affine2D::identity);
+                if let Ok(translate) = Affine2D::translate(t.origin.0, t.origin.1) {
+                    fwd = fwd.then(translate)?;
+                }
+                ((0.0, 0.0), Some(fwd.then(affine)?))
+            } else {
+                (t.origin, t.transform)
+            };
+            match &t.source {
+                TileSource::Image(asset) => Ok(CanonicalSvgPaint::Tile {
                     width: t.size.0,
                     height: t.size.1,
-                    origin: t.origin,
-                    transform: t.transform,
-                    image_uri: None,
-                    paths: child_paths,
-                })
+                    origin,
+                    transform,
+                    image_uri: Some(asset.inline_data_uri(t.size)?),
+                    paths: Vec::new(),
+                }),
+                TileSource::Element(tile_el) => {
+                    let tile_frame = FrameContext::local_only(t.size.0, t.size.1);
+                    let mut child_paths = Vec::new();
+                    collect_tile_paths(
+                        tile_el,
+                        &tile_frame,
+                        &Transform2D::local(),
+                        theme,
+                        &mut child_paths,
+                    )?;
+                    Ok(CanonicalSvgPaint::Tile {
+                        width: t.size.0,
+                        height: t.size.1,
+                        origin,
+                        transform,
+                        image_uri: None,
+                        paths: child_paths,
+                    })
+                }
             }
-        },
+        }
     }
 }
 
@@ -5368,11 +5559,105 @@ fn translate_canonical_paint(paint: &mut CanonicalSvgPaint, dx: f64, dy: f64) {
                 }
             }
         }
-        CanonicalSvgPaint::Hatch { origin, .. } | CanonicalSvgPaint::Tile { origin, .. } => {
+        CanonicalSvgPaint::Hatch {
+            origin, transform, ..
+        } => {
+            if let Some(tf) = transform.as_mut() {
+                let [a, b, c, d, tx, ty] = tf.coeffs();
+                if let Ok(shifted) = Affine2D::matrix(a, b, c, d, tx + dx, ty + dy) {
+                    *tf = shifted;
+                }
+            } else {
+                origin.0 += dx;
+                origin.1 += dy;
+            }
+        }
+        CanonicalSvgPaint::Tile { origin, .. } => {
             origin.0 += dx;
             origin.1 += dy;
         }
     }
+}
+
+/// Translate canonical legend draw ops without changing geometry scale, stroke width, or paint transforms.
+pub(crate) fn translate_legend_draw_ops(ops: &[DrawOp], dx: f64, dy: f64) -> Result<Vec<DrawOp>> {
+    if ![dx, dy].into_iter().all(f64::is_finite) {
+        return Err(Error::Render(
+            "legend draw operand translation must be finite".into(),
+        ));
+    }
+    let translation = Affine2D::translate(dx, dy)?;
+    let mut out = Vec::new();
+    crate::data::source::reserve_source(&mut out, ops.len())?;
+    for op in ops {
+        crate::operation::check()?;
+        match op {
+            DrawOp::BeginGroup {
+                opacity,
+                blend,
+                isolation,
+            } => out.push(DrawOp::BeginGroup {
+                opacity: *opacity,
+                blend: *blend,
+                isolation: *isolation,
+            }),
+            DrawOp::EndGroup => out.push(DrawOp::EndGroup),
+            DrawOp::BeginPathClip { svg_d, fill_rule } => {
+                let shifted = if dx == 0.0 && dy == 0.0 {
+                    svg_d.clone()
+                } else {
+                    let path = Path2D::from_svg_d(svg_d, *fill_rule).ok_or_else(|| {
+                        Error::Render("legend draw op has invalid canonical path data".into())
+                    })?;
+                    path.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d()
+                };
+                out.push(DrawOp::BeginPathClip {
+                    svg_d: shifted,
+                    fill_rule: *fill_rule,
+                });
+            }
+            DrawOp::EndClip => out.push(DrawOp::EndClip),
+            DrawOp::Path(path) => {
+                let mut next = path.clone();
+                if dx != 0.0 || dy != 0.0 {
+                    let source =
+                        Path2D::from_svg_d(&path.svg_d, path.fill_rule).ok_or_else(|| {
+                            Error::Render("legend draw op has invalid canonical path data".into())
+                        })?;
+                    next.svg_d = source.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
+                    if let Some(fill) = next.fill.as_mut() {
+                        translate_canonical_paint(fill, dx, dy);
+                    }
+                    if let Some(stroke) = next.stroke.as_mut() {
+                        translate_canonical_paint(&mut stroke.paint, dx, dy);
+                        if let Some(gap) = stroke.gap_paint.as_mut() {
+                            translate_canonical_paint(gap, dx, dy);
+                        }
+                    }
+                }
+                out.push(DrawOp::Path(next));
+            }
+            DrawOp::Image(image) => {
+                let mut next = image.clone();
+                if dx != 0.0 || dy != 0.0 {
+                    if let Some(mat) = next.transform {
+                        next.transform = Some(mat.then(translation)?);
+                    } else {
+                        next.x += dx;
+                        next.y += dy;
+                    }
+                }
+                out.push(DrawOp::Image(next));
+            }
+            DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
+            DrawOp::BeginRectClip(_) | DrawOp::Text { .. } => {
+                return Err(Error::Render(
+                    "legend build draw ops do not support this recorded operation".into(),
+                ))
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[allow(

@@ -741,6 +741,7 @@ pub(crate) fn unify_canvas_temporal_axes(
         match slots.get(grid_idx)?.as_ref()? {
             CanvasAnchor::Plot(id) => Some(id.slot),
             CanvasAnchor::Axis(_)
+            | CanvasAnchor::DormantLegend
             | CanvasAnchor::Text
             | CanvasAnchor::Guide(_)
             | CanvasAnchor::Element
