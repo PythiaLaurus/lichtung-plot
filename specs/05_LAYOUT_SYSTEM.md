@@ -3042,8 +3042,8 @@ Unknown support requires a proof only if it could change the resulting
 extent. The original native layout report and frozen scientific panel projections remain
 in that first base coordinate frame across frozen outputs, `PickFrame` outputs,
 and native-base `Composite` chains; Python bindings retain only the base's
-projection callback roots and propagate original callback exceptions without
-swallowing or cross-frame overwriting. A Composite used as content elsewhere has
+effective projection callback roots (superseded axis overrides are released) and
+propagate original callback exceptions without swallowing or cross-frame overwriting. A Composite used as content elsewhere has
 its complete final viewport.
 
 An editable Canvas may borrow an actual reserved anchor using
