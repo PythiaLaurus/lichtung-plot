@@ -5,7 +5,9 @@ use std::sync::Arc;
 use crate::operation::{self, PyCancelToken};
 use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{
-    layout::{PanelContent, PositionComponent, ReservedSlot},
+    layout::{
+        FreePanelTarget, LayoutRect, PanelContent, PanelPath, PositionComponent, ReservedSlot,
+    },
     scales::{RangeShare, ScaleShare},
     Canvas, Text,
 };
@@ -17,10 +19,18 @@ use pyo3::{PyTraverseError, PyVisit};
 use super::{cleared_owner, native_snapshot, policy, NativePlot, PyPlotOwner};
 use crate::callbacks::{self, clone_roots, CallbackRoots};
 use crate::output::PyOutput;
+use crate::values::data::access::panel_selector;
+use crate::values::layout_report::{parse_layout_rect, PyFreePanel, PyLayoutRect};
 use crate::values::{self, PyLabels, PyTextLayout, PyTheme, TextIntent};
 
+#[derive(Clone)]
+enum PanelAnchor {
+    Grid(usize, usize),
+    Free(PanelPath),
+}
+
 struct PanelRoots {
-    anchor: (usize, usize),
+    anchor: PanelAnchor,
     roots: CallbackRoots,
     projection_roots: CallbackRoots,
 }
@@ -33,6 +43,10 @@ enum PanelTarget {
         column_span: usize,
     },
     Named(String),
+    Free {
+        name: Option<String>,
+        rect: LayoutRect,
+    },
 }
 
 impl PanelTarget {
@@ -57,12 +71,27 @@ impl PanelTarget {
         })
     }
 
+    fn free(rect: &Bound<'_, PyAny>, name: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let rect = parse_layout_rect(rect)?;
+        let name = match name {
+            None => None,
+            Some(value) if value.is_none() => None,
+            Some(value) => {
+                let Some(text) = value.cast::<PyString>().ok() else {
+                    return Err(PyTypeError::new_err("panel name must be a string or None"));
+                };
+                Some(text.to_str()?.to_owned())
+            }
+        };
+        Ok(Self::Free { name, rect })
+    }
+
     fn place(
         self,
         canvas: &mut Canvas,
         content: PanelContent,
         overwrite: bool,
-    ) -> lichtung_plot::Result<(usize, usize)> {
+    ) -> lichtung_plot::Result<PanelAnchor> {
         match self {
             Self::Grid {
                 row,
@@ -71,10 +100,78 @@ impl PanelTarget {
                 column_span,
             } => {
                 canvas.place_panel(row, column, row_span, column_span, content, overwrite)?;
-                Ok((row, column))
+                Ok(PanelAnchor::Grid(row, column))
             }
-            Self::Named(name) => canvas.place_panel_named(&name, content, overwrite),
+            Self::Named(name) => {
+                let (row, column) = canvas.place_panel_named(&name, content, overwrite)?;
+                Ok(PanelAnchor::Grid(row, column))
+            }
+            Self::Free { name, rect } => {
+                if overwrite {
+                    return Err(lichtung_plot::Error::Data(
+                        "free panels do not support overwrite".into(),
+                    ));
+                }
+                let target = match name {
+                    Some(name) => FreePanelTarget::named(name, rect)?,
+                    None => FreePanelTarget::new(rect),
+                };
+                let path = canvas.place_panel_at(content, target)?;
+                Ok(PanelAnchor::Free(path))
+            }
         }
+    }
+}
+
+fn native_panel_content(
+    py: Python<'_>,
+    content: &Bound<'_, PyAny>,
+) -> PyResult<(PanelContent, CallbackRoots)> {
+    if let Ok(drawn) = content.extract::<PyRef<'_, values::object_model::PyDrawnElement>>() {
+        Ok((
+            PanelContent::try_from(&drawn.native).map_err(crate::native_error)?,
+            Vec::new(),
+        ))
+    } else if let Ok(text) = content.extract::<PyRef<'_, values::PyText>>() {
+        Ok((
+            PanelContent::try_from(&text.native).map_err(crate::native_error)?,
+            Vec::new(),
+        ))
+    } else if let Ok(panel) = content.extract::<PyRef<'_, values::text_owners::PyTextPanel>>() {
+        Ok((panel.native.clone().into(), Vec::new()))
+    } else if let Ok(axis) = content.cast::<values::numeric::PyAxis>() {
+        axis.get().panel_content(py)
+    } else if let Ok(ticks) = content.cast::<values::numeric::PyTicks>() {
+        ticks.try_borrow()?.panel_content(py)
+    } else if let Ok(legend) = content.cast::<values::PyLegend>() {
+        legend.get().panel_content(py)
+    } else if let Ok(group) = content.cast::<values::PyLegendGroup>() {
+        group.get().panel_content(py)
+    } else if let Ok(entry) = content.cast::<values::PyLegendEntry>() {
+        Ok((entry.get().panel_content()?, Vec::new()))
+    } else if let Ok(symbol) = content.cast::<values::PyLegendSymbol>() {
+        Ok((symbol.get().panel_content()?, Vec::new()))
+    } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
+        let (native, roots) = layer.snapshot_parts(py)?;
+        Ok((
+            PanelContent::try_from(native).map_err(crate::native_error)?,
+            roots,
+        ))
+    } else if let Ok(el) = content.extract::<PyRef<'_, values::elements::PyElement>>() {
+        let (native, roots) = el.snapshot(py)?;
+        Ok((
+            PanelContent::try_from(native).map_err(crate::native_error)?,
+            roots,
+        ))
+    } else if let Ok(geom) = values::elements::extract_geometry(content) {
+        Ok((
+            PanelContent::try_from(geom).map_err(crate::native_error)?,
+            Vec::new(),
+        ))
+    } else {
+        Err(PyTypeError::new_err(
+            "panel content expects Text, TextPanel, Axis, Ticks, Legend, LegendGroup, LegendEntry, LegendSymbol, Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
+        ))
     }
 }
 
@@ -162,8 +259,29 @@ impl PyCanvasOwner {
             .unbind())
     }
 
+    fn current_native(slf: &Bound<'_, Self>) -> PyResult<Arc<Canvas>> {
+        let owner = slf.try_borrow()?;
+        native_snapshot(owner.native.as_ref())
+    }
+
+    fn panel_anchor(canvas: &Canvas, panel: &PanelPath) -> Option<PanelAnchor> {
+        if let Some((row, column)) = canvas.plot_anchor(panel) {
+            return Some(PanelAnchor::Grid(row, column));
+        }
+        if canvas.get_rect(panel).is_some() {
+            let path = canvas
+                .free_panels()
+                .into_iter()
+                .find(|free| free.path() == panel)
+                .map_or_else(|| panel.clone(), |free| free.path().clone());
+            return Some(PanelAnchor::Free(path));
+        }
+        None
+    }
+
     fn place_content(
         slf: &Bound<'_, Self>,
+        expected: Arc<Canvas>,
         target: PanelTarget,
         content: PanelContent,
         mut incoming_roots: CallbackRoots,
@@ -173,6 +291,15 @@ impl PyCanvasOwner {
         let mut retired = Vec::new();
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;
+            {
+                let current = owner.native.as_ref().ok_or_else(cleared_owner)?;
+                if !Arc::ptr_eq(current, &expected) {
+                    return Err(PyRuntimeError::new_err(
+                        "canvas changed during configuration preparation; the stale edit was not committed",
+                    ));
+                }
+            }
+            drop(expected);
             let Self { native, roots, .. } = &mut *owner;
             let native = native.as_mut().ok_or_else(cleared_owner)?;
             // Prepare every binding-owned allocation before core commits placement.
@@ -188,12 +315,24 @@ impl PyCanvasOwner {
                 .place(canvas, content, overwrite)
                 .map_err(crate::native_error)?;
             // A grid overwrite can also evict a span whose anchor lies outside it.
+            // Free-panel roots carry their actual canonical path and are never
+            // retired by an unrelated grid replacement.
             let mut index = 0;
             while index < roots.len() {
-                let anchor = roots[index].anchor;
-                if anchor == placed
-                    || (replaces_region && !canvas.contains_slot_anchor(anchor.0, anchor.1))
-                {
+                let retire = match (&roots[index].anchor, &placed) {
+                    (
+                        PanelAnchor::Grid(row, column),
+                        PanelAnchor::Grid(placed_row, placed_column),
+                    ) => {
+                        (row == placed_row && column == placed_column)
+                            || (replaces_region && !canvas.contains_slot_anchor(*row, *column))
+                    }
+                    (PanelAnchor::Free(existing), PanelAnchor::Free(placed_path)) => {
+                        existing == placed_path
+                    }
+                    _ => false,
+                };
+                if retire {
                     retired.push(roots.swap_remove(index));
                 } else {
                     index += 1;
@@ -398,6 +537,18 @@ impl PyCanvasOwner {
         })
     }
 
+    #[staticmethod]
+    fn free(py: Python<'_>) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        Ok(Self {
+            native: Some(Arc::new(Canvas::free().default_theme(default_theme))),
+            roots: Vec::new(),
+            slot_roots: Vec::new(),
+            recipe_projection_roots: Vec::new(),
+            legend_content_roots: values::LegendContentRoots::default(),
+        })
+    }
+
     fn get_x_cuts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let native = native_snapshot(self.native.as_ref())?;
         PyTuple::new(
@@ -497,7 +648,7 @@ impl PyCanvasOwner {
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             for panel in &owner.roots {
                 roots.push(PanelRoots {
-                    anchor: panel.anchor,
+                    anchor: panel.anchor.clone(),
                     roots: clone_roots(slf.py(), &panel.roots)?,
                     projection_roots: clone_roots(slf.py(), &panel.projection_roots)?,
                 });
@@ -527,10 +678,11 @@ impl PyCanvasOwner {
         #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
         overwrite: bool,
     ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
         let target = PanelTarget::parse(target, row_span, column_span)?;
         let (plot, roots, proj) = plot.try_borrow()?.snapshot_split(slf.py())?;
         let content = all_families!(call_configs, plot.as_ref(), config => PanelContent::from(&config.native));
-        Self::place_content(slf, target, content, roots, proj, overwrite)
+        Self::place_content(slf, expected, target, content, roots, proj, overwrite)
     }
 
     #[pyo3(signature = (target, title, body, unset, *, row_span=1, column_span=1, overwrite=false))]
@@ -548,12 +700,21 @@ impl PyCanvasOwner {
         #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
         overwrite: bool,
     ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
         let target = PanelTarget::parse(target, row_span, column_span)?;
         let title = values::text_intent(title, unset, unset, unset)?.native;
         let body = values::text_intent(body, unset, unset, unset)?.native;
         let panel =
             lichtung_plot::layout::TextPanel::new(title, body).map_err(crate::native_error)?;
-        Self::place_content(slf, target, panel.into(), Vec::new(), Vec::new(), overwrite)
+        Self::place_content(
+            slf,
+            expected,
+            target,
+            panel.into(),
+            Vec::new(),
+            Vec::new(),
+            overwrite,
+        )
     }
 
     #[pyo3(signature = (target, content, *, row_span=1, column_span=1, overwrite=false))]
@@ -565,57 +726,18 @@ impl PyCanvasOwner {
         #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
         overwrite: bool,
     ) -> PyResult<()> {
-        let py = slf.py();
+        let expected = Self::current_native(slf)?;
         let target = PanelTarget::parse(target, row_span, column_span)?;
-        let (panel_content, roots): (PanelContent, CallbackRoots) = if let Ok(drawn) =
-            content.extract::<PyRef<'_, values::object_model::PyDrawnElement>>()
-        {
-            (
-                PanelContent::try_from(&drawn.native).map_err(crate::native_error)?,
-                Vec::new(),
-            )
-        } else if let Ok(text) = content.extract::<PyRef<'_, values::PyText>>() {
-            (
-                PanelContent::try_from(&text.native).map_err(crate::native_error)?,
-                Vec::new(),
-            )
-        } else if let Ok(panel) = content.extract::<PyRef<'_, values::text_owners::PyTextPanel>>() {
-            (panel.native.clone().into(), Vec::new())
-        } else if let Ok(axis) = content.cast::<values::numeric::PyAxis>() {
-            axis.get().panel_content(py)?
-        } else if let Ok(ticks) = content.cast::<values::numeric::PyTicks>() {
-            ticks.try_borrow()?.panel_content(py)?
-        } else if let Ok(legend) = content.cast::<values::PyLegend>() {
-            legend.get().panel_content(py)?
-        } else if let Ok(group) = content.cast::<values::PyLegendGroup>() {
-            group.get().panel_content(py)?
-        } else if let Ok(entry) = content.cast::<values::PyLegendEntry>() {
-            (entry.get().panel_content()?, Vec::new())
-        } else if let Ok(symbol) = content.cast::<values::PyLegendSymbol>() {
-            (symbol.get().panel_content()?, Vec::new())
-        } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
-            let (native, r) = layer.snapshot_parts(py)?;
-            (
-                PanelContent::try_from(native).map_err(crate::native_error)?,
-                r,
-            )
-        } else if let Ok(el) = content.extract::<PyRef<'_, values::elements::PyElement>>() {
-            let (native, r) = el.snapshot(py)?;
-            (
-                PanelContent::try_from(native).map_err(crate::native_error)?,
-                r,
-            )
-        } else if let Ok(geom) = values::elements::extract_geometry(content) {
-            (
-                PanelContent::try_from(geom).map_err(crate::native_error)?,
-                Vec::new(),
-            )
-        } else {
-            return Err(PyTypeError::new_err(
-                "panel content expects Text, TextPanel, Axis, Ticks, Legend, LegendGroup, LegendEntry, LegendSymbol, Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
-            ));
-        };
-        Self::place_content(slf, target, panel_content, roots, Vec::new(), overwrite)
+        let (panel_content, roots) = native_panel_content(slf.py(), content)?;
+        Self::place_content(
+            slf,
+            expected,
+            target,
+            panel_content,
+            roots,
+            Vec::new(),
+            overwrite,
+        )
     }
 
     #[pyo3(signature=(target, source, *, width=None, height=None, fit, position, image_rendering, row_span=1, column_span=1, overwrite=false))]
@@ -636,6 +758,7 @@ impl PyCanvasOwner {
         #[pyo3(from_py_with=crate::input::numeric_argument)] column_span: usize,
         overwrite: bool,
     ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
         let target = PanelTarget::parse(target, row_span, column_span)?;
         let image = values::composition::panel_image(
             source,
@@ -646,7 +769,96 @@ impl PyCanvasOwner {
             image_rendering,
         )?;
         let content = PanelContent::try_from(image).map_err(crate::native_error)?;
-        Self::place_content(slf, target, content, Vec::new(), Vec::new(), overwrite)
+        Self::place_content(
+            slf,
+            expected,
+            target,
+            content,
+            Vec::new(),
+            Vec::new(),
+            overwrite,
+        )
+    }
+
+    #[pyo3(signature=(plot, rect, name=None))]
+    fn panel_free(
+        slf: &Bound<'_, Self>,
+        plot: &Bound<'_, PyPlotOwner>,
+        rect: &Bound<'_, PyAny>,
+        name: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let target = PanelTarget::free(rect, name)?;
+        let (plot, roots, projection_roots) = plot.try_borrow()?.snapshot_split(slf.py())?;
+        let content = all_families!(call_configs, plot.as_ref(), config => PanelContent::from(&config.native));
+        Self::place_content(
+            slf,
+            expected,
+            target,
+            content,
+            roots,
+            projection_roots,
+            false,
+        )
+    }
+
+    #[pyo3(signature=(content, rect, name=None))]
+    fn panel_free_native_content(
+        slf: &Bound<'_, Self>,
+        content: &Bound<'_, PyAny>,
+        rect: &Bound<'_, PyAny>,
+        name: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let target = PanelTarget::free(rect, name)?;
+        let (panel_content, roots) = native_panel_content(slf.py(), content)?;
+        Self::place_content(
+            slf,
+            expected,
+            target,
+            panel_content,
+            roots,
+            Vec::new(),
+            false,
+        )
+    }
+
+    #[pyo3(signature=(source, *, width=None, height=None, fit, position, image_rendering, rect, name=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "fixed content and its independent sizing and free-panel options"
+    )]
+    fn panel_free_fixed(
+        slf: &Bound<'_, Self>,
+        source: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: Option<f64>,
+        fit: &str,
+        position: &Bound<'_, PyAny>,
+        image_rendering: &str,
+        rect: &Bound<'_, PyAny>,
+        name: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let target = PanelTarget::free(rect, name)?;
+        let image = values::composition::panel_image(
+            source,
+            width,
+            height,
+            fit,
+            position,
+            image_rendering,
+        )?;
+        let content = PanelContent::try_from(image).map_err(crate::native_error)?;
+        Self::place_content(
+            slf,
+            expected,
+            target,
+            content,
+            Vec::new(),
+            Vec::new(),
+            false,
+        )
     }
 
     fn panel_placement(
@@ -687,6 +899,48 @@ impl PyCanvasOwner {
             .into_iter()
             .map(|native| values::data::access::PyPanelSlot { native })
             .collect())
+    }
+
+    fn free_panels(&self) -> PyResult<Vec<PyFreePanel>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(native
+            .free_panels()
+            .into_iter()
+            .map(|native| PyFreePanel { native })
+            .collect())
+    }
+
+    fn get_rect(&self, path: &Bound<'_, PyAny>) -> PyResult<Option<PyLayoutRect>> {
+        let path = panel_selector(path)?;
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(native.get_rect(path).map(|native| PyLayoutRect { native }))
+    }
+
+    fn set_rect(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        new_rect: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let path = panel_selector(path)?;
+        let rect = parse_layout_rect(new_rect)?;
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .set_rect(path, rect)
+            .map_err(crate::native_error)?;
+        let retired = {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = owner.native.as_ref().ok_or_else(cleared_owner)?;
+            if !Arc::ptr_eq(current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "canvas changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            owner.native.replace(Arc::new(candidate))
+        };
+        drop(retired);
+        Ok(())
     }
 
     #[pyo3(signature = (row, column, *, min_width, min_height, row_span=1, column_span=1))]
@@ -955,8 +1209,7 @@ impl PyCanvasOwner {
             .map_err(crate::native_error)?;
         let target_anchor = first_panel
             .as_ref()
-            .and_then(|p| candidate.plot_anchor(p))
-            .unwrap_or((0, 0));
+            .and_then(|p| Self::panel_anchor(&candidate, p));
         let mut stale_roots = Some(pc_roots);
         let retired = {
             let mut owner = slf.try_borrow_mut()?;
@@ -969,8 +1222,13 @@ impl PyCanvasOwner {
                 ));
             }
             if let Some(new_roots) = stale_roots.take().filter(|r| !r.is_empty()) {
+                let Some(anchor) = target_anchor else {
+                    return Err(PyRuntimeError::new_err(
+                        "canvas panel identity could not be resolved for element roots",
+                    ));
+                };
                 owner.roots.push(PanelRoots {
-                    anchor: target_anchor,
+                    anchor,
                     roots: new_roots,
                     projection_roots: Vec::new(),
                 });
@@ -998,7 +1256,7 @@ impl PyCanvasOwner {
             .clone()
             .replace_element(&target, snap)
             .map_err(crate::native_error)?;
-        let target_anchor = candidate.plot_anchor(target.panel()).unwrap_or((0, 0));
+        let target_anchor = Self::panel_anchor(&candidate, target.panel());
         let mut stale_roots = Some(roots);
         let retired = {
             let mut owner = slf.try_borrow_mut()?;
@@ -1011,8 +1269,13 @@ impl PyCanvasOwner {
                 ));
             }
             if let Some(new_roots) = stale_roots.take().filter(|r| !r.is_empty()) {
+                let Some(anchor) = target_anchor else {
+                    return Err(PyRuntimeError::new_err(
+                        "canvas panel identity could not be resolved for element roots",
+                    ));
+                };
                 owner.roots.push(PanelRoots {
-                    anchor: target_anchor,
+                    anchor,
                     roots: new_roots,
                     projection_roots: Vec::new(),
                 });
