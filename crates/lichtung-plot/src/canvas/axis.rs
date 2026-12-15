@@ -647,6 +647,7 @@ impl AxisSource {
             source_capture,
             &root.request(),
             &root.operation,
+            cell,
             scope,
         ))
         .map_err(|error| error.with_prefix(&format!("Canvas {cell:?} {} axis", self.side.as_str())))
@@ -761,14 +762,11 @@ impl Canvas {
         if axes.categories(side).is_some() {
             return Err(fail("categorical source axes are not yet supported"));
         }
-        if axes.sources()[side].temporal.is_some() {
-            return Err(fail("temporal source axes are not yet supported"));
-        }
         if let Some(minor_label) = minor_label {
             let (spec, _) = registered.effective_ticks(side);
-            if !spec.minor_ticks.is_enabled() {
+            if axes.sources()[side].temporal.is_some() || !spec.minor_ticks.is_enabled() {
                 return Err(fail(&format!(
-                    "{minor_label} requires enabled minor ticks on the source axis"
+                    "{minor_label} requires enabled minor ticks on a numeric source axis"
                 )));
             }
         }
