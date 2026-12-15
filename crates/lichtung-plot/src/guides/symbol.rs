@@ -4,6 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::composition::{ImageAsset, ObjectFit, ObjectPosition};
+use crate::data::InstanceId;
 use crate::style::{LinePattern, PointShape, StyleOverride};
 use crate::theme::{OutlineTheme, PointOutlineTheme};
 use crate::{Color, Element, Error, Result};
@@ -96,26 +97,32 @@ type BuildFn = dyn Fn() -> Result<Element> + Send + Sync + 'static;
 
 /// Opaque callback backing one LegendSymbol::build declaration.
 #[derive(Clone)]
-pub(crate) struct BuildCallback(Arc<BuildFn>);
+pub(crate) struct BuildCallback {
+    func: Arc<BuildFn>,
+    identity: InstanceId,
+}
 
 impl BuildCallback {
     fn new(func: impl Fn() -> Result<Element> + Send + Sync + 'static) -> Self {
         let func: Arc<BuildFn> = Arc::new(func);
-        Self(func)
+        Self {
+            func,
+            identity: InstanceId::new(),
+        }
     }
 
     pub(crate) fn call(&self) -> Result<Element> {
-        (self.0)()
+        (self.func)()
     }
 
-    pub(crate) fn identity(&self) -> usize {
-        Arc::as_ptr(&self.0).cast::<()>() as usize
+    pub(crate) fn identity(&self) -> &InstanceId {
+        &self.identity
     }
 }
 
 impl PartialEq for BuildCallback {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        self.identity == other.identity
     }
 }
 impl Eq for BuildCallback {}

@@ -6,6 +6,7 @@ use crate::coordinates::space::FrameContext;
 use crate::coordinates::{DataClip, Transform2D};
 use crate::elements::drawn::compute_clipped_ink_bounds;
 use crate::elements::scene::{AuthoredLayer, Element, ElementKind};
+use crate::data::InstanceId;
 use crate::font::canonical::OperationContext;
 use crate::guides::symbol::BuildCallback;
 use crate::layout::fit::FitScope;
@@ -20,7 +21,14 @@ use crate::{Error, Result};
 /// Fixed wide local measure span so standalone local elements are not clipped.
 pub(crate) const LOCAL_MEASURE_SPAN: f64 = 16_384.0;
 
-/// Validated local DrawOps and natural box of one callback-built key.
+/// One validated callback return, retained for the operation's declaration identity.
+#[derive(Debug)]
+pub(crate) struct BuildSource {
+    pub(crate) element: Element,
+    pub(crate) viewport: Option<Rect>,
+}
+
+/// Theme-prepared local DrawOps and natural box of one callback-built key.
 #[derive(Debug)]
 pub(crate) struct BuildContent {
     pub(crate) ops: Arc<[DrawOp]>,
@@ -29,7 +37,7 @@ pub(crate) struct BuildContent {
     pub(crate) clip_to_viewport: bool,
 }
 
-pub(crate) type BuildCache = std::collections::HashMap<usize, (BuildCallback, Arc<BuildContent>)>;
+pub(crate) type BuildCache = std::collections::HashMap<InstanceId, Arc<BuildSource>>;
 
 fn unsupported(message: &str) -> Error {
     Error::Data(format!("legend build callback {message}").into())
@@ -134,25 +142,13 @@ fn validate_build_element(root: &Element) -> Result<()> {
     Ok(())
 }
 
-fn build_content(
-    element: Element,
-    viewport: Option<Rect>,
+fn emit_build_ops(
+    element: &Element,
     theme: &ResolvedTheme,
     operation: Option<&OperationContext>,
-) -> Result<BuildContent> {
-    if let Some(viewport) = viewport {
-        if !viewport.width().is_finite()
-            || !viewport.height().is_finite()
-            || viewport.width() <= 0.0
-            || viewport.height() <= 0.0
-        {
-            return Err(unsupported(
-                "viewport dimensions must be finite and positive",
-            ));
-        }
-    }
+) -> Result<Vec<DrawOp>> {
     let name = element.get_name().map(str::to_owned);
-    let mut layer = AuthoredLayer::new(vec![element]);
+    let mut layer = AuthoredLayer::new(vec![element.clone()]);
     layer.name = name;
     layer.transform = Some(Transform2D::local());
     layer.clip = DataClip::Visible;
@@ -170,14 +166,43 @@ fn build_content(
         operation,
         &mut ops,
     )?;
-    let (intrinsic, clip_to_viewport, ops) = if let Some(viewport) = viewport {
-        (Some(viewport), true, ops)
+    Ok(ops)
+}
+
+fn validate_viewport(viewport: Option<Rect>) -> Result<()> {
+    if let Some(viewport) = viewport {
+        if !viewport.width().is_finite()
+            || !viewport.height().is_finite()
+            || viewport.width() <= 0.0
+            || viewport.height() <= 0.0
+        {
+            return Err(unsupported(
+                "viewport dimensions must be finite and positive",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare_build(
+    source: Arc<BuildSource>,
+    theme: &ResolvedTheme,
+    operation: Option<&OperationContext>,
+) -> Result<BuildContent> {
+    let (intrinsic, clip_to_viewport, ops) = if let Some(viewport) = source.viewport {
+        (
+            Some(viewport),
+            true,
+            emit_build_ops(&source.element, theme, operation)?,
+        )
     } else {
+        let ops = emit_build_ops(&source.element, theme, operation)?;
         let ink = compute_clipped_ink_bounds(&ops, &[], LOCAL_MEASURE_SPAN, None)?;
         if ink.is_none() {
-            ops.clear();
+            (None, false, Vec::new())
+        } else {
+            (ink, false, ops)
         }
-        (ink, false, ops)
     };
     Ok(BuildContent {
         ops: ops.into(),
@@ -188,25 +213,25 @@ fn build_content(
 
 pub(crate) fn evaluate_build(
     callback: &BuildCallback,
-    theme: &ResolvedTheme,
     operation: Option<&OperationContext>,
-) -> Result<Arc<BuildContent>> {
+) -> Result<Arc<BuildSource>> {
     let identity = callback.identity();
     if let Some(operation) = operation {
         let cache = operation
             .legend_builds
             .lock()
             .map_err(|_| Error::Render("legend build cache synchronization failed".into()))?;
-        if let Some((_, content)) = cache.get(&identity) {
-            return Ok(Arc::clone(content));
+        if let Some(source) = cache.get(identity) {
+            return Ok(Arc::clone(source));
         }
     }
     crate::operation::check()?;
     let element = callback.call()?;
     crate::operation::checkpoint()?;
-    let viewport = element.get_viewport();
     validate_build_element(&element)?;
-    let content = Arc::new(build_content(element, viewport, theme, operation)?);
+    let viewport = element.get_viewport();
+    validate_viewport(viewport)?;
+    let source = Arc::new(BuildSource { element, viewport });
     if let Some(operation) = operation {
         let mut cache: std::sync::MutexGuard<'_, BuildCache> = operation
             .legend_builds
@@ -216,9 +241,9 @@ pub(crate) fn evaluate_build(
             .try_reserve(1)
             .map_err(|error| Error::Render(format!("legend build cache growth: {error}").into()))?;
         let entry = cache
-            .entry(identity)
-            .or_insert_with(|| (callback.clone(), Arc::clone(&content)));
-        return Ok(Arc::clone(&entry.1));
+            .entry(identity.clone())
+            .or_insert_with(|| Arc::clone(&source));
+        return Ok(Arc::clone(entry));
     }
-    Ok(content)
+    Ok(source)
 }

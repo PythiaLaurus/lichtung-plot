@@ -279,11 +279,15 @@ impl Glyph {
             }
             SymbolPart::Image(image) => Self::Image(image.clone()),
             SymbolPart::Build(build) => {
-                let content = crate::decorations::legend::build::evaluate_build(
+                let source = crate::decorations::legend::build::evaluate_build(
                     &build.callback,
-                    theme,
                     operation,
                 )?;
+                let content = Arc::new(crate::decorations::legend::build::prepare_build(
+                    source,
+                    theme,
+                    operation,
+                )?);
                 if matches!(build.key.key_size, KeySize::Intrinsic) && content.intrinsic.is_none() {
                     return Err(Error::Data(
                         "intrinsic legend build key_size requires visible local ink or an explicit viewport"
