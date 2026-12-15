@@ -41,6 +41,28 @@ pub(crate) fn ensure_live(py: Python<'_>, roots: &[Py<CallbackHolder>]) -> PyRes
     Ok(())
 }
 
+/// Snapshot every source once, handing off owned natives and cloned roots separately.
+pub(crate) fn snapshot_many<Source, T>(
+    py: Python<'_>,
+    sources: &[Source],
+    mut snapshot: impl FnMut(&Source, Python<'_>) -> PyResult<(T, CallbackRoots)>,
+) -> PyResult<(Vec<T>, CallbackRoots)> {
+    let mut natives = Vec::new();
+    natives
+        .try_reserve(sources.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    let mut roots = Vec::new();
+    for source in sources {
+        let (native, incoming) = snapshot(source, py)?;
+        roots
+            .try_reserve(incoming.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        roots.extend(incoming);
+        natives.push(native);
+    }
+    Ok((natives, roots))
+}
+
 /// Associate every root of one custom projection transform with its opaque identity.
 pub(crate) fn bind_projection_identity(
     py: Python<'_>,

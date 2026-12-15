@@ -829,28 +829,9 @@ impl PyLegendSymbol {
             "legend symbols must not be str",
             "legend symbols must be an indexable sequence, not a mapping or iterator-only input",
         )?;
-        let mut snapshots = Vec::new();
-        snapshots
-            .try_reserve(parts.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        let mut root_count = 0_usize;
-        for part in &parts {
-            let part = part.bind(py).get();
-            let (native, roots) = part.snapshot(py)?;
-            root_count = root_count
-                .checked_add(roots.len())
-                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
-            snapshots.push((native, roots));
-        }
-        let native = LegendSymbol::combine(snapshots.iter().map(|(part, _)| part.clone()))
-            .map_err(native_error)?;
-        let mut roots = Vec::new();
-        roots
-            .try_reserve(root_count)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (_, mut part_roots) in snapshots {
-            roots.append(&mut part_roots);
-        }
+        let (natives, roots) =
+            callbacks::snapshot_many(py, &parts, |part, py| part.bind(py).get().snapshot(py))?;
+        let native = LegendSymbol::combine(natives).map_err(native_error)?;
         Ok(Self { native, roots })
     }
 
@@ -979,28 +960,9 @@ impl PyLegendGroup {
             "legend entries must not be str",
             "legend entries must be an indexable sequence, not a mapping or iterator-only input",
         )?;
-        let mut prepared = Vec::new();
-        prepared
-            .try_reserve(entries.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        let mut root_count = 0_usize;
-        for entry in &entries {
-            let entry = entry.bind(py).get();
-            let (native, roots) = entry.snapshot(py)?;
-            root_count = root_count
-                .checked_add(roots.len())
-                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
-            prepared.push((native, roots));
-        }
-        let native = LegendGroup::entries(prepared.iter().map(|(entry, _)| entry.clone()))
-            .map_err(crate::native_error)?;
-        let mut roots = Vec::new();
-        roots
-            .try_reserve(root_count)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (_, mut entry_roots) in prepared {
-            roots.append(&mut entry_roots);
-        }
+        let (natives, roots) =
+            callbacks::snapshot_many(py, &entries, |entry, py| entry.bind(py).get().snapshot(py))?;
+        let native = LegendGroup::entries(natives).map_err(crate::native_error)?;
         Self::new(native, title, roots)
     }
 
