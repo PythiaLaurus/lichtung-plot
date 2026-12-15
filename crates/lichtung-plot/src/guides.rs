@@ -105,13 +105,16 @@ impl Legend {
     }
 }
 
+mod tick;
+pub use tick::AxisTickHit;
+
 /// Explanatory ink returned by [`Hit::guide`](crate::elements::Hit::guide).
 ///
 /// [`Hit::panel`](crate::elements::Hit::panel) identifies the Canvas destination.
 /// Section and member indices refer to the complete prepared guide, before text
 /// visibility or clipping, including when routed by [`Legend::from_panel`] or
 /// [`Legend::shared`]. No observation or layer is implied.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum GuideHit {
     /// Visible ink of a numeric colorbar label, independent of its formatting.
@@ -160,6 +163,8 @@ pub enum GuideHit {
         /// Original RGBA paint, before compositing.
         color: Color,
     },
+    /// A visible major or minor tick mark or label on an independent axis.
+    AxisTick(AxisTickHit),
 }
 
 /// One authored label and its explanatory key.

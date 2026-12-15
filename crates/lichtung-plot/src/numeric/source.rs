@@ -182,6 +182,7 @@ pub(crate) enum AxisNumericPhase {
     /// Locate a lattice for marks or subdivisions without materializing text.
     Positions {
         parallel_span: f64,
+        capture_operands: bool,
     },
 }
 
@@ -405,19 +406,7 @@ impl<'v> AxisRequest<'v> {
             Some(self.domain.clone()),
         )?;
         info.owner.matrix_variable = self.matrix_variable.cloned();
-        if let Some(indices) = source_indices {
-            if indices.len() != info.values.len() {
-                return Err(Error::Render(
-                    "numeric source occurrence count mismatch".into(),
-                ));
-            }
-            for (value, &index) in info.values.iter_mut().zip(indices) {
-                let Identity::Tick(ref axis, _) = value.identity else {
-                    return Err(Error::Render("indexed axis identity missing".into()));
-                };
-                value.identity = Identity::Tick(axis.clone(), index);
-            }
-        }
+        apply_source_indices(&mut info, source_indices)?;
         info.generation = Some(self.generation.clone());
         Ok(info)
     }
@@ -425,7 +414,7 @@ impl<'v> AxisRequest<'v> {
     pub(crate) fn position_view(&self) -> Result<crate::spec::ticks::function::View> {
         let parallel_span = match self.phase {
             AxisNumericPhase::Actual { parallel_span }
-            | AxisNumericPhase::Positions { parallel_span } => parallel_span,
+            | AxisNumericPhase::Positions { parallel_span, .. } => parallel_span,
             AxisNumericPhase::Base => {
                 unreachable!("position functions consume an actual axis view")
             }
@@ -542,9 +531,31 @@ pub(crate) fn operands_for_axis_scale(
     }))
 }
 
+fn apply_source_indices(info: &mut ContextInfo, source_indices: Option<&[usize]>) -> Result<()> {
+    let Some(indices) = source_indices else {
+        return Ok(());
+    };
+    if indices.len() != info.values.len() {
+        return Err(Error::Render(
+            "numeric source occurrence count mismatch".into(),
+        ));
+    }
+    for (value, &index) in info.values.iter_mut().zip(indices) {
+        let Identity::Tick(ref axis, _) = value.identity else {
+            return Err(Error::Render("indexed axis identity missing".into()));
+        };
+        value.identity = Identity::Tick(axis.clone(), index);
+    }
+    Ok(())
+}
+
 /// Format an axis or channel guide value set through the full `NumericFormat` engine,
-/// retaining its exact [`NumericRole`], [`AxisRef`], [`NumericRangeOrigin`], exact operands,
+/// retaining its exact [`NumericRole`], [`AxisRef`], [`DomainInfo`], exact operands,
 /// distinctness policy, and optional shared unit/factor explanation.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "explicit axis/guide owner, domain, format, values, optional declared slots, and distinctness policy"
+)]
 pub(crate) fn format_axis_tick_set(
     binding: NumericBinding<'_>,
     role: NumericRole,
@@ -552,19 +563,21 @@ pub(crate) fn format_axis_tick_set(
     domain: DomainInfo,
     format: &super::format::NumericFormat,
     values: &[f64],
+    source_indices: Option<&[usize]>,
     require_distinct: bool,
 ) -> Result<super::set::FormattedSet> {
     if values.is_empty() {
         return Ok(super::set::FormattedSet::default());
     }
     let operands = operands_for_axis_scale(&domain.scale, values)?;
-    let info = binding.indexed_for_axis(
+    let mut info = binding.indexed_for_axis(
         &operands,
         role,
         axis,
         crate::formatting::NumericPurpose::ActualSet,
         Some(domain),
     )?;
+    apply_source_indices(&mut info, source_indices)?;
     format
         .materialize(binding.operation, info, require_distinct)?
         .ok_or_else(|| Error::Data("axis tick labels could not be formatted".into()))
@@ -578,6 +591,7 @@ pub(crate) fn format_minor_axis_ticks(
     domain: DomainInfo,
     format: &super::format::NumericFormat,
     values: &[f64],
+    source_indices: Option<&[usize]>,
 ) -> Result<super::set::FormattedSet> {
     let role = match axis {
         AxisRef::X => NumericRole::XMinorAxis,
@@ -585,7 +599,16 @@ pub(crate) fn format_minor_axis_ticks(
         AxisRef::Secondary { .. } => NumericRole::SecondaryMinorAxis,
         AxisRef::Floating(_) => NumericRole::FloatingMinorAxis,
     };
-    format_axis_tick_set(binding, role, Some(axis), domain, format, values, false)
+    format_axis_tick_set(
+        binding,
+        role,
+        Some(axis),
+        domain,
+        format,
+        values,
+        source_indices,
+        false,
+    )
 }
 
 pub(crate) fn collect_values(

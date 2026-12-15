@@ -79,11 +79,13 @@ pub(super) struct PyGuideHit(pub(super) GuideHit);
 
 impl PyGuideHit {
     fn identity(&self) -> PyResult<(&'static str, usize, usize)> {
-        match self.0 {
-            GuideHit::Swatch { section, index, .. } => Ok(("swatch", section, index)),
-            GuideHit::Symbol { section, index, .. } => Ok(("symbol", section, index)),
-            GuideHit::ColorbarTick { section, index, .. } => Ok(("colorbar_tick", section, index)),
-            GuideHit::ColorbarBin { section, index, .. } => Ok(("colorbar_bin", section, index)),
+        match &self.0 {
+            GuideHit::Swatch { section, index, .. } => Ok(("swatch", *section, *index)),
+            GuideHit::Symbol { section, index, .. } => Ok(("symbol", *section, *index)),
+            GuideHit::ColorbarTick { section, index, .. } => {
+                Ok(("colorbar_tick", *section, *index))
+            }
+            GuideHit::ColorbarBin { section, index, .. } => Ok(("colorbar_bin", *section, *index)),
             _ => Err(pyo3::exceptions::PyTypeError::new_err(
                 "unsupported native guide hit",
             )),
@@ -111,8 +113,8 @@ impl PyGuideHit {
     /// Zero-based position in the flattened key, counted back to front.
     #[getter]
     fn part(&self) -> Option<usize> {
-        match self.0 {
-            GuideHit::Symbol { part, .. } => Some(part),
+        match &self.0 {
+            GuideHit::Symbol { part, .. } => Some(*part),
             _ => None,
         }
     }
@@ -120,7 +122,7 @@ impl PyGuideHit {
     /// Original outline RGBA, including a declared transparent outline.
     #[getter]
     fn outline(&self) -> Option<PyColor> {
-        match self.0 {
+        match &self.0 {
             GuideHit::Symbol { outline, .. } => outline.map(|native| PyColor { native }),
             _ => None,
         }
@@ -129,24 +131,24 @@ impl PyGuideHit {
     /// Original tick value before formatting.
     #[getter]
     fn value(&self) -> Option<f64> {
-        match self.0 {
-            GuideHit::ColorbarTick { value, .. } => Some(value),
+        match &self.0 {
+            GuideHit::ColorbarTick { value, .. } => Some(*value),
             _ => None,
         }
     }
 
     #[getter]
     fn lower(&self) -> Option<f64> {
-        match self.0 {
-            GuideHit::ColorbarBin { lower, .. } => Some(lower),
+        match &self.0 {
+            GuideHit::ColorbarBin { lower, .. } => Some(*lower),
             _ => None,
         }
     }
 
     #[getter]
     fn upper(&self) -> Option<f64> {
-        match self.0 {
-            GuideHit::ColorbarBin { upper, .. } => Some(upper),
+        match &self.0 {
+            GuideHit::ColorbarBin { upper, .. } => Some(*upper),
             _ => None,
         }
     }
@@ -154,8 +156,10 @@ impl PyGuideHit {
     /// Included bin endpoints, using the spelling of IntervalKey.closed.
     #[getter]
     fn closed(&self) -> Option<&'static str> {
-        match self.0 {
-            GuideHit::ColorbarBin { closed, .. } => Some(super::data::interval_closed_name(closed)),
+        match &self.0 {
+            GuideHit::ColorbarBin { closed, .. } => {
+                Some(super::data::interval_closed_name(*closed))
+            }
             _ => None,
         }
     }
@@ -163,10 +167,10 @@ impl PyGuideHit {
     /// Original RGBA paint before compositing.
     #[getter]
     fn color(&self) -> Option<PyColor> {
-        match self.0 {
+        match &self.0 {
             GuideHit::Swatch { color, .. }
             | GuideHit::Symbol { color, .. }
-            | GuideHit::ColorbarBin { color, .. } => Some(PyColor { native: color }),
+            | GuideHit::ColorbarBin { color, .. } => Some(PyColor { native: *color }),
             _ => None,
         }
     }

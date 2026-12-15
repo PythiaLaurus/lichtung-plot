@@ -2890,7 +2890,7 @@ impl PyHit {
     /// Guide ink from this frame, or None for an element hit.
     #[getter]
     fn guide(&self) -> Option<PyGuideHit> {
-        self.native.guide().copied().map(PyGuideHit)
+        self.native.guide().cloned().map(PyGuideHit)
     }
 
     #[getter]

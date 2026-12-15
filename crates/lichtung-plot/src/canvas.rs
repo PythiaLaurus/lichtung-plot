@@ -4460,7 +4460,7 @@ impl Canvas {
                 let owner = PanelPath::root()
                     .panel(panel.anchor / self.columns, panel.anchor % self.columns);
                 with_paint(backend, &owner, PaintRole::Axes, None, |backend| {
-                    plan.draw(backend)
+                    plan.draw_panel(backend, &owner, picking)
                 })?;
             }
         }

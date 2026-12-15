@@ -77,7 +77,8 @@ fn selected(
     if view.positions_only {
         return Ok(Some(view.unlabelled(
             &positions.coordinates,
-            &positions.operands,
+            positions.operands,
+            None,
             source,
         )?));
     }
@@ -138,6 +139,7 @@ pub(super) fn plan(
             ticks: Vec::new(),
             source,
             numeric: None,
+            unlabelled: None,
             temporal_context: None,
         });
     }

@@ -415,27 +415,85 @@ impl FrozenAxisPlan {
     }
 
     fn draw(&self, reference: &AxisRef, backend: &mut dyn Backend) -> Result<(), Error> {
+        self.draw_with_ticks(reference, backend, None)
+    }
+
+    fn draw_with_ticks(
+        &self,
+        reference: &AxisRef,
+        backend: &mut dyn Backend,
+        mut tick_owner: Option<&mut independent::TickOwnerEmitter<'_>>,
+    ) -> Result<(), Error> {
         let slot = |role| LayoutTextSlot::Axis(reference.clone(), role);
         for &(role, size) in &self.hidden {
             backend.hidden_layout_text(slot(role), size)?;
         }
         for (index, tick) in self.ticks.iter().enumerate() {
-            if let Some(style) = &self.tick_style {
-                backend.draw_line(&tick.segment, style)?;
+            crate::operation::check()?;
+            let has_visible_label = tick
+                .label
+                .as_ref()
+                .is_some_and(|(plan, _)| !plan.lines.is_empty());
+            let owner = if self.tick_style.is_some() || has_visible_label {
+                match tick_owner.as_deref_mut() {
+                    Some(emitter) => Some(emitter.register_major(self, index)?),
+                    None => None,
+                }
+            } else {
+                None
+            };
+            if let Some(id) = owner {
+                backend.begin_pick_owner(id);
             }
-            if let Some((plan, placement)) = &tick.label {
-                backend.draw_layout_text(slot(AxisText::Tick(index)), *placement, plan)?;
-            } else if let Some(size) = tick.label_size {
-                backend.hidden_layout_text(slot(AxisText::Tick(index)), size)?;
+            let result = (|| -> Result<(), Error> {
+                if let Some(style) = &self.tick_style {
+                    backend.draw_line(&tick.segment, style)?;
+                }
+                if let Some((plan, placement)) = &tick.label {
+                    backend.draw_layout_text(slot(AxisText::Tick(index)), *placement, plan)?;
+                } else if let Some(size) = tick.label_size {
+                    backend.hidden_layout_text(slot(AxisText::Tick(index)), size)?;
+                }
+                Ok(())
+            })();
+            if owner.is_some() {
+                backend.end_pick_owner();
             }
+            result?;
         }
         for (index, seg, label) in &self.minor_ticks {
-            if let Some(style) = &self.tick_style {
-                backend.draw_line(seg, style)?;
+            crate::operation::check()?;
+            let has_visible_label = label
+                .as_ref()
+                .is_some_and(|(plan, _)| !plan.lines.is_empty());
+            let owner = if self.tick_style.is_some() || has_visible_label {
+                match tick_owner.as_deref_mut() {
+                    Some(emitter) => Some(emitter.register_minor(self, *index)?),
+                    None => None,
+                }
+            } else {
+                None
+            };
+            if let Some(id) = owner {
+                backend.begin_pick_owner(id);
             }
-            if let Some((plan, placement)) = label {
-                backend.draw_layout_text(slot(AxisText::MinorTick(*index)), *placement, plan)?;
+            let result = (|| -> Result<(), Error> {
+                if let Some(style) = &self.tick_style {
+                    backend.draw_line(seg, style)?;
+                }
+                if let Some((plan, placement)) = label {
+                    backend.draw_layout_text(
+                        slot(AxisText::MinorTick(*index)),
+                        *placement,
+                        plan,
+                    )?;
+                }
+                Ok(())
+            })();
+            if owner.is_some() {
+                backend.end_pick_owner();
             }
+            result?;
         }
         if let Some(style) = &self.break_style {
             for mark in &self.break_marks {

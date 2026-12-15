@@ -32,6 +32,19 @@ impl Operand {
             Self::Binary64(value.to_bits())
         }
     }
+    pub(crate) fn view(&self) -> super::context::NumericOperand<'_> {
+        match self {
+            Self::Binary64(bits) => super::context::NumericOperand::Binary64(f64::from_bits(*bits)),
+            Self::PowerOfTen(bits) => super::context::NumericOperand::PowerOfTen {
+                exponent: f64::from_bits(*bits),
+            },
+            Self::Multiplicative(value) => super::context::NumericOperand::Multiplicative {
+                anchor: f64::from_bits(value.anchor_bits),
+                ratio: f64::from_bits(value.ratio_bits),
+                index: &value.index_text,
+            },
+        }
+    }
     pub(crate) fn validate(&self) -> Result<()> {
         match self {
             Self::Binary64(bits) | Self::PowerOfTen(bits) if !f64::from_bits(*bits).is_finite() => {

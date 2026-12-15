@@ -72,6 +72,7 @@ pub(crate) fn layout_axis_ticks<'a>(
             ticks: retained,
             source: TickSource::EXACT,
             numeric: None,
+            unlabelled: None,
             temporal_context: None,
         });
     }
@@ -92,9 +93,16 @@ pub(crate) fn layout_axis_ticks<'a>(
             ticks: supplied,
             source: TickSource::SUPPLIED,
             numeric: None,
+            unlabelled: None,
             temporal_context: None,
         })
     }
+}
+
+pub(crate) struct MinorRecords {
+    pub(crate) ticks: Vec<super::AxisTick>,
+    pub(crate) numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    pub(crate) source_indices: Option<Vec<usize>>,
 }
 
 impl Axis {
@@ -112,11 +120,9 @@ impl Axis {
         tick_labels_visible: bool,
         request: &crate::text::TextRequestContext<'_, '_>,
         binding: impl FnOnce() -> crate::Result<crate::numeric::source::NumericBinding<'a>>,
-    ) -> crate::Result<(
-        Vec<super::AxisTick>,
-        Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
-    )> {
+    ) -> crate::Result<MinorRecords> {
         let mut minor_numeric = None;
+        let mut source_indices = None;
         let minor_ticks = if enabled && authored.minor_ticks.is_enabled() {
             let (axis_range, edge, reference) = if side == 0 {
                 (
@@ -132,13 +138,16 @@ impl Axis {
                 )
             };
             let mapping = projection.axis_mapping(edge);
-            let major_pos: Vec<f64> = major.iter().map(|t| t.position).collect();
-            let positions = authored.minor_ticks.generate(
+            let major_pos =
+                crate::data::source::collect_source(major.iter().map(|t| Ok(t.position)))?;
+            let generated = authored.minor_ticks.generate(
                 &major_pos,
                 axis_range,
                 mapping.scale,
                 mapping.breaks,
             )?;
+            let positions = generated.positions;
+            source_indices = generated.source_indices;
             let labels: Vec<String> =
                 if tick_labels_visible && authored.minor_ticks.labels_visible() {
                     if let Some(fmt) = authored.minor_ticks.get_format() {
@@ -154,30 +163,39 @@ impl Axis {
                             ),
                             fmt,
                             &positions,
+                            source_indices.as_deref(),
                         )?;
                         set.admit_explanation(request, &request.typography.axes.tick_label)?;
                         let labels = set.copy_labels()?;
                         minor_numeric = Some(crate::data::source::source_arc(set)?);
                         labels
                     } else {
-                        positions
-                            .iter()
-                            .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
-                            .collect::<Result<Vec<_>, _>>()?
+                        crate::data::source::collect_source(
+                            positions
+                                .iter()
+                                .map(|&v| crate::layout::panel::format_label(v, false, false, 0)),
+                        )?
                     }
                 } else {
-                    vec![String::new(); positions.len()]
+                    crate::data::source::collect_source(
+                        (0..positions.len()).map(|_| Ok(String::new())),
+                    )?
                 };
-            positions
-                .into_iter()
-                .zip(labels)
-                .map(|(position, label)| crate::layout::AxisTick::new(position, label))
-                .collect()
+            crate::data::source::collect_source(
+                positions
+                    .into_iter()
+                    .zip(labels)
+                    .map(|(position, label)| Ok(crate::layout::AxisTick::new(position, label))),
+            )?
         } else {
             Vec::new()
         };
 
-        Ok((minor_ticks, minor_numeric))
+        Ok(MinorRecords {
+            ticks: minor_ticks,
+            numeric: minor_numeric,
+            source_indices,
+        })
     }
 }
 
@@ -192,6 +210,33 @@ impl crate::coordinates::time::PreparedTemporalAxis {
         binding: crate::numeric::source::NumericBinding<'_>,
         tick_labels_visible: bool,
     ) -> crate::Result<NumericTickPlan> {
+        self.layout_ticks_with_values(
+            authored,
+            projection,
+            side,
+            theme,
+            binding,
+            tick_labels_visible,
+            false,
+        )
+        .map(|(plan, _)| plan)
+    }
+
+    /// Select temporal ticks and optionally retain exact original `AxisValue`s for picking.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shares temporal layout selection with optional lossless value capture"
+    )]
+    pub(crate) fn layout_ticks_with_values(
+        &self,
+        authored: &super::AuthoredAxisSpec,
+        projection: &Projection,
+        side: AxisSide,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        binding: crate::numeric::source::NumericBinding<'_>,
+        tick_labels_visible: bool,
+        capture_values: bool,
+    ) -> crate::Result<(NumericTickPlan, Vec<crate::coordinates::AxisValue>)> {
         let (range, axis_ref, axis_name, span_pixels) = match side {
             AxisSide::Bottom => (
                 projection.x_range(),
@@ -209,12 +254,23 @@ impl crate::coordinates::time::PreparedTemporalAxis {
         let bounds = self.effective_bounds(range);
         if let Some(exact) = authored.temporal_exact_ticks.as_deref() {
             let ticks = self.validate_exact_ticks(exact, bounds, axis_name)?;
-            return Ok(NumericTickPlan {
-                ticks,
-                source: TickSource::EXACT,
-                numeric: None,
-                temporal_context: None,
-            });
+            let values = if capture_values {
+                crate::data::source::collect_source(
+                    exact.iter().map(|tick| Ok(tick.position.clone())),
+                )?
+            } else {
+                Vec::new()
+            };
+            return Ok((
+                NumericTickPlan {
+                    ticks,
+                    source: TickSource::EXACT,
+                    numeric: None,
+                    unlabelled: None,
+                    temporal_context: None,
+                },
+                values,
+            ));
         }
         if let Some(policy) = &authored.time_generation {
             policy.validate_for(self.kind, axis_name)?;
@@ -225,12 +281,13 @@ impl crate::coordinates::time::PreparedTemporalAxis {
                 .as_ref()
                 .is_none_or(crate::coordinates::TimeTicks::automatic_locator),
         );
-        let generated = self.generate_ticks(
+        let (generated, values) = self.generate_ticks_with_values(
             axis_ref,
             binding,
             span_pixels,
             range,
             authored.time_generation.as_ref(),
+            capture_values,
             tick_labels_visible.then_some(
                 |candidate: &crate::coordinates::time::GeneratedTemporalTicks| {
                     crate::layout::panel::labels_fit_for_source(
@@ -246,11 +303,15 @@ impl crate::coordinates::time::PreparedTemporalAxis {
         if tick_labels_visible {
             generated.admit(theme, theme.tick_text_appearance(side), axis_name)?;
         }
-        Ok(NumericTickPlan {
-            ticks: generated.ticks,
-            source,
-            numeric: None,
-            temporal_context: generated.context_note,
-        })
+        Ok((
+            NumericTickPlan {
+                ticks: generated.ticks,
+                source,
+                numeric: None,
+                unlabelled: None,
+                temporal_context: generated.context_note,
+            },
+            values,
+        ))
     }
 }

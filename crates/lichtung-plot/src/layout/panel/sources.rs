@@ -68,11 +68,20 @@ impl TickSource {
     };
 }
 
+/// Exact operands and optional declared source slots retained for unlabelled
+/// pickable ticks without running a numeric formatter.
+#[derive(Debug, Clone)]
+pub(crate) struct UnlabelledOperands {
+    pub(crate) operands: Vec<Operand>,
+    pub(crate) source_indices: Option<Vec<usize>>,
+}
+
 #[derive(Debug)]
 pub(crate) struct NumericTickPlan {
     pub(crate) ticks: Vec<DisplayTick>,
     pub(crate) source: TickSource,
     pub(crate) numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    pub(crate) unlabelled: Option<UnlabelledOperands>,
     pub(crate) temporal_context: Option<crate::Text>,
 }
 
@@ -266,6 +275,7 @@ pub(crate) enum TickCoordinates {
 #[derive(Clone, Copy)]
 struct LocatorView<'a> {
     positions_only: bool,
+    capture_unlabelled: bool,
     mapping: AxisMapping<'a>,
     range: (f64, f64),
     raw: Option<(f64, f64)>,
@@ -279,11 +289,13 @@ impl<'a> LocatorView<'a> {
         coordinates: TickCoordinates,
         automatic: bool,
         positions_only: bool,
+        capture_unlabelled: bool,
     ) -> Self {
         match coordinates {
             TickCoordinates::Exponents { raw } => Self {
                 mapping,
                 positions_only,
+                capture_unlabelled,
                 range,
                 raw,
                 log: true,
@@ -291,6 +303,7 @@ impl<'a> LocatorView<'a> {
             TickCoordinates::Data if mapping.scale.is_log10() && !automatic => Self {
                 mapping,
                 positions_only,
+                capture_unlabelled,
                 range: mapping.scaled_range,
                 raw: Some(range),
                 log: true,
@@ -298,6 +311,7 @@ impl<'a> LocatorView<'a> {
             TickCoordinates::Data => Self {
                 mapping,
                 positions_only,
+                capture_unlabelled,
                 range,
                 raw: None,
                 log: false,
@@ -308,7 +322,8 @@ impl<'a> LocatorView<'a> {
     fn unlabelled(
         self,
         positions: &[f64],
-        operands: &[Operand],
+        operands: Vec<Operand>,
+        source_indices: Option<Vec<usize>>,
         source: TickSource,
     ) -> crate::Result<NumericTickPlan> {
         let mut ticks = crate::data::source::collect_source(
@@ -316,11 +331,17 @@ impl<'a> LocatorView<'a> {
                 .iter()
                 .map(|&position| Ok(DisplayTick::new(position, ""))),
         )?;
-        self.physical_ticks(&mut ticks, operands)?;
+        self.physical_ticks(&mut ticks, &operands)?;
+        let unlabelled =
+            (self.capture_unlabelled && !operands.is_empty()).then_some(UnlabelledOperands {
+                operands,
+                source_indices,
+            });
         Ok(NumericTickPlan {
             ticks,
             source,
             numeric: None,
+            unlabelled,
             temporal_context: None,
         })
     }
@@ -824,6 +845,7 @@ impl NumericTickPlan {
                     ticks,
                     source,
                     numeric: Some(crate::data::source::source_arc(set)?),
+                    unlabelled: None,
                     temporal_context: None,
                 }));
             }
@@ -861,6 +883,7 @@ impl NumericTickPlan {
             ticks,
             source,
             numeric: Some(crate::data::source::source_arc(set)?),
+            unlabelled: None,
             temporal_context: None,
         }))
     }
@@ -877,17 +900,19 @@ impl NumericTickPlan {
         scope: &crate::layout::fit::FitScope,
         corner_frame: Option<&FrameTheme>,
     ) -> Result<Self, crate::layout::fit::PlanError> {
+        let (positions_only, capture_unlabelled) = match format.map(|request| request.phase) {
+            Some(crate::numeric::source::AxisNumericPhase::Positions {
+                capture_operands, ..
+            }) => (true, capture_operands),
+            _ => (false, false),
+        };
         let view = LocatorView::new(
             projection.axis_mapping(side),
             range,
             coordinates,
             generation.is_automatic(),
-            format.is_some_and(|request| {
-                matches!(
-                    request.phase,
-                    crate::numeric::source::AxisNumericPhase::Positions { .. }
-                )
-            }),
+            positions_only,
+            capture_unlabelled,
         );
         if generation.position_function().is_some() {
             return function::plan(view, projection, side, theme, format, scope);
@@ -918,6 +943,7 @@ impl NumericTickPlan {
                         ticks: Vec::new(),
                         source,
                         numeric: None,
+                        unlabelled: None,
                         temporal_context: None,
                     });
                 }
@@ -931,7 +957,7 @@ impl NumericTickPlan {
                     }))?
                 };
                 if view.positions_only {
-                    return Ok(view.unlabelled(&positions, &operands, source)?);
+                    return Ok(view.unlabelled(&positions, operands, None, source)?);
                 }
                 let plan = if let Some(format) = format {
                     Self::formatted(&positions, &operands, format, theme, source, None)?

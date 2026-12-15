@@ -42,6 +42,7 @@ pub(super) fn plan(
     let coordinate = |value| coordinate(value, view, power, request.binding.owner);
     let mut count = 0_usize;
     for &value in values {
+        crate::operation::check()?;
         if coordinate(value)?.is_some() {
             count = count
                 .checked_add(1)
@@ -71,6 +72,7 @@ pub(super) fn plan(
     super::reserve(&mut operands, count)?;
     super::reserve(&mut indices, count)?;
     for (index, &value) in values.iter().enumerate() {
+        crate::operation::check()?;
         if let Some(position) = coordinate(value)? {
             positions.push(position);
             operands.push(Operand::number(value, power));
@@ -78,7 +80,7 @@ pub(super) fn plan(
         }
     }
     if count == 0 || view.positions_only {
-        return Ok(view.unlabelled(&positions, &operands, source)?);
+        return Ok(view.unlabelled(&positions, operands, Some(indices), source)?);
     }
     let selected = if request.format.is_some() {
         NumericTickPlan::formatted(

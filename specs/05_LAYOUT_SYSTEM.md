@@ -2755,6 +2755,35 @@ extent. A suppressed spine retains this projection reference with empty ink.
 This slot has no Plot area. A single `Axes` paint batch at the actual anchor
 captures native lines and addressed text. Frozen metrics, outlines and
 publication use this selection without another locator or formatter call.
+In a Rust `PickFrame`, visible drawn major and minor numeric tick marks and
+labels, temporal major tick marks and labels, and categorical tick marks and
+labels on independent `Axis` panels and standalone `Ticks::major` /
+`Ticks::minor` bands—including visible tick marks when labels are hidden and
+visible labels when tick strokes are hidden—return the canonical Canvas
+anchor from `Hit::panel()` and `guides::GuideHit::AxisTick(AxisTickHit)` from
+`Hit::guide()` through that same frozen paint batch, without indexing during
+ordinary publication or width/height sizing, without calling formatters for
+hidden labels, and without re-running locators.
+`AxisTickHit` exposes `axis()`, `is_minor()`, `source_index()` (preserving
+source order across reversal, original callback indices for
+`TickGeneration::function`, original declared slots for
+`MinorTicks::positions` across window, open-break, major-tick, sort and
+deduplication filtering matching `NumericIdentity::Tick` while generated
+subdivisions keep `0..n`, and final explicit-order band indices `0..n` for
+categorical ticks including sparse unlabeled tick marks), `value()` for finite
+numeric and exact temporal (`Date`, `Timestamp` with original nanoseconds and
+timezone metadata, `Duration`) ticks, `numeric_operand()` for lossless
+`Binary64`, `PowerOfTen` and `Multiplicative` exposure (returning `None` from
+`value()` for mathematical operands rather than rounding via `powf`), and
+`category_key()` -> `Option<&RawKey>` for categorical ticks (returning the final
+explicit-order original `RawKey` before display aliasing, mutually exclusive
+with `value()` and `numeric_operand()` which are both `None`). A tick's mark
+and label share one
+pick owner and obey ordinary clipping, hit radius and occlusion; tick hits keep
+element, layer slot, source rows and data position `None` and do not enter
+`PickFrame::elements()`. Spines, break marks, titles and numeric explanations
+remain non-pickable chrome, while any temporal context note retains its text
+element hit. Plot's ordinary axes are unaffected.
 Panel-derived domains, Plot attachment and grid components are outside this
 declaration. Canvas recipe capture with an independent axis or tick band
 returns an explicit unsupported error until the component has a restorable
