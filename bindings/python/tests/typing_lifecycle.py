@@ -274,6 +274,15 @@ def guide_panel_contract(guide: GuideHit) -> None:
     )
     assert_type(AlphaMapping.continuous((0., 1.), lambda value: value, samples=[0.5]), AlphaMapping)
     assert_type(LegendGroup.alpha(mapping, symbol, component=0, examples=[0.5]), LegendGroup)
+    image_asset = ImageAsset.from_svg_bytes(b"<svg/>")
+    image_symbol = LegendSymbol.image(
+        image_asset, fit="cover", position="center", key_size=(20.0, 12.0),
+    )
+    assert_type(image_symbol, LegendSymbol)
+    LegendSymbol.image(image_asset, key_size="intrinsic")
+    LegendSymbol.image(image_asset, key_size="bad")  # type: ignore[arg-type]
+    LegendSymbol.image(image_asset, fit="stretch")  # type: ignore[arg-type]
+    LegendSymbol.image("path")  # type: ignore[arg-type]
     scale = ContinuousColorScale.sequential()
     assert_type(
         LegendGroup.colorbar(scale, domain=ColorDomain(0, 1), orientation="horizontal"),
@@ -282,7 +291,7 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(legend.source, Literal["shared"] | PanelPath | tuple[LegendGroup, ...])
     assert_type(
         guide.kind,
-        Literal["swatch", "symbol", "colorbar_tick", "colorbar_bin", "axis_tick"],
+        Literal["swatch", "symbol", "image", "colorbar_tick", "colorbar_bin", "axis_tick"],
     )
     assert_type(guide.section, int | None)
     assert_type(guide.index, int)

@@ -79,6 +79,14 @@ callbacks stay at their original anchor and frozen outputs remain unchanged.
 panel. `Canvas.panel` also accepts a standalone `guides.LegendEntry` or bare
 `guides.LegendSymbol` directly through the native entry/symbol guide path,
 without a synthetic group or implicit label, and rejects image options.
+`guides.LegendSymbol.image(asset, *, fit="contain", position="center", key_size="native")` wraps a `composition.ImageAsset` directly without creating
+an intermediate image or reading a path. `fit` and `position` follow the fixed
+image `ObjectFit` and `PositionInput` rules; `key_size` accepts "native",
+"intrinsic" (requiring complete intrinsic CSS dimensions) or a positive
+finite CSS-pixel (width, height) pair, rejecting bool, non-finite, wrong-shape
+and string-as-sequence values. Visible image ink reports a `GuideHit` with
+kind == "image", real `section`, `index` and `part`, and `None` for color,
+outline and other inapplicable fields.
 `guides.LegendGroup.colorbar(scale, *, domain=None, title=None,
 format=None, orientation="vertical")` can supply `domain=ColorDomain(...)` for
 an automatic scale without data; the original scale stays unchanged. An

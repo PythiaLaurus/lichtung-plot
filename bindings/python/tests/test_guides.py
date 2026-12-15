@@ -195,3 +195,45 @@ def test_legend_groups_propagates_length_errors():
     with pytest.raises(LookupError) as caught:
         Legend.groups(BadLength([group]))
     assert caught.value is failure
+
+
+def test_legend_image_key_validates_and_exports_visible_image_hits():
+    from lichtung_plot.composition import ImageAsset, ObjectPosition
+    from lichtung_plot.layout import PositionComponent
+    from lichtung_plot.guides import GuideHit
+
+    asset = ImageAsset.from_svg_bytes(
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'
+        b'<rect width="20" height="20" fill="#102030"/></svg>'
+    )
+    symbol = LegendSymbol.image(
+        asset,
+        fit="cover",
+        position=ObjectPosition(PositionComponent.percent(50), PositionComponent.percent(50)),
+        key_size=(20, 20),
+    )
+    with pytest.raises(TypeError):
+        LegendSymbol.image("missing.png")
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        LegendSymbol.image(asset, key_size=(True, 1))
+    for invalid in ("20x20", [20, 10], (20, 10, 5)):
+        with pytest.raises((TypeError, ValueError)):
+            LegendSymbol.image(asset, key_size=invalid)
+    for invalid in ((float("inf"), 10), (0, 10), (float("nan"), 10)):
+        with pytest.raises(DataError):
+            LegendSymbol.image(asset, key_size=invalid)
+    with pytest.raises(DataError):
+        LegendSymbol.image(asset, fit="stretch")
+    with pytest.raises((TypeError, ValueError)):
+        LegendSymbol.image(asset, position="nowhere")
+    frame = Canvas.grid(1, 1).panel(0, 0, symbol).render_for_picking()
+    root = ElementTree.fromstring(frame.output.encode("svg", preserve_text=True))
+    fixed = next(node for node in root.iter() if node.tag.endswith("svg") and "x" in node.attrib)
+    x = float(fixed.attrib["x"]) + float(fixed.attrib["width"]) / 2
+    y = float(fixed.attrib["y"]) + float(fixed.attrib["height"]) / 2
+    (hit,) = frame.hit_test(x, y)
+    guide = hit.guide
+    assert isinstance(guide, GuideHit)
+    assert guide.kind == "image"
+    assert (guide.section, guide.index, guide.part) == (0, 0, 0)
+    assert guide.color is None and guide.outline is None and guide.value is None

@@ -415,6 +415,7 @@ _Wrapping = Literal["legal", "no_soft_wrap"]
 _Overlap = Literal["require_non_overlap", "allow"]
 _LinePattern = Literal["solid", "short_dash", "medium_dash", "dashed"]
 _PointShape = Literal["circle", "triangle_up"]
+_KeySize = Literal["native", "intrinsic"] | tuple[float, float]
 _PaletteCapacity = Literal["fixed", "extendable"]
 _FitGrouping = Literal["independent", "uniform"]
 _Elision = Literal["start", "middle", "end", "left", "right"]
@@ -4615,7 +4616,7 @@ class GuideHit:
     @property
     def kind(
         self,
-    ) -> Literal["swatch", "symbol", "colorbar_tick", "colorbar_bin", "axis_tick"]: ...
+    ) -> Literal["swatch", "symbol", "image", "colorbar_tick", "colorbar_bin", "axis_tick"]: ...
     @property
     def section(self) -> int | None: ...
     @property
@@ -4670,6 +4671,11 @@ class LegendSymbol:
     ) -> LegendSymbol: ...
     @staticmethod
     def fill(color: Color | None = None, *, outline: OutlineTheme | None = ...) -> LegendSymbol: ...
+    @staticmethod
+    def image(
+        asset: ImageAsset, *, fit: ObjectFit = "contain",
+        position: PositionInput = "center", key_size: _KeySize = "native",
+    ) -> LegendSymbol: ...
     @staticmethod
     def combine(parts: Sequence[LegendSymbol]) -> LegendSymbol: ...
 

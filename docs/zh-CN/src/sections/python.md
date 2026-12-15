@@ -64,7 +64,15 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 `guides.Legend.groups([...])`
 将多个独立 `LegendGroup` 区段叠放在同一面板。`Canvas.panel` 也可直接接受单个
 `guides.LegendEntry` 或裸 `guides.LegendSymbol`，沿原生单条目／无标签符号指南面板
-放置，不构造伪组或隐式标签，并拒绝图片选项。`guides.LegendGroup.colorbar(scale, *,
+放置，不构造伪组或隐式标签，并拒绝图片选项。
+`guides.LegendSymbol.image(asset, *, fit="contain", position="center",
+key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图也不隐式读取路径。
+`fit` 与 `position` 沿用固定图片的 `ObjectFit`／`PositionInput` 规则；`key_size`
+可为 "native"、"intrinsic"（要求完整固有 CSS 尺寸）或正有限 CSS 像素
+(width, height) 二元组，拒绝布尔值、非有限值、错误维数及字符串冒充序列。
+图片可见墨迹返回 kind == "image" 的 `GuideHit`，带真实 `section`、`index`、`part`，
+颜色、轮廓及其他不适用字段为 None。
+`guides.LegendGroup.colorbar(scale, *,
 domain=None, title=None, format=None, orientation="vertical")` 可为无数据的自动
 色标传入 `domain=ColorDomain(...)`；原 scale 保持不变。已有域只能省略或传入完全
 相等的 `ColorDomain`（仅核对并复用，不重复执行归一化回调），矛盾时立即抛出

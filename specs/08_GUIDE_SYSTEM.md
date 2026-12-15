@@ -253,6 +253,16 @@ literal RGBA.
   `LegendSymbol` values. A `"symbol"` hit exposes `section`, `index`,
   `part`, `color` and optional `outline` on `hit.guide`. Other kinds have
   `part` and `outline` set to `None`.
+- `LegendSymbol.image(asset, *, fit="contain", position="center",
+  key_size="native")` takes a `composition.ImageAsset` directly, with no
+  intermediate image or implicit path read. `fit` follows `ObjectFit` and
+  `position` follows `PositionInput` including their strict validation.
+  `key_size` accepts "native", "intrinsic" (requiring complete intrinsic
+  CSS dimensions), or a positive finite CSS-pixel (width, height) pair;
+  bool, non-finite, string-as-sequence and wrong-shape inputs are rejected.
+  A visible "image" hit exposes the real zero-based `section`, `index` and
+  `part`, with `color`, `outline`, `value` and other inapplicable fields
+  `None`. Image parts remain invalid alpha coefficient targets.
 
 Use the [Canvas grid anchor](05_LAYOUT_SYSTEM.md) as the owner.
 
@@ -574,8 +584,11 @@ Python `hit.guide` returns the same read-only `GuideHit` as for swatches.
 `"colorbar_tick"` exposes the unformatted `value` as a Python `float`. A
 `"colorbar_bin"` exposes `lower`, `upper`, `closed` (using `IntervalKey.closed`
 spellings) and `color`. Both bins and `"swatch"` hits retain the original RGBA
-`Color`. Fields that do not apply to the current kind—including `axis`,
-`is_minor`, `numeric_operand` and `category_key` on legend hits—return `None`.
+`Color`. A `"symbol"` hit preserves `part`, `color` and optional `outline`; an
+`"image"` hit preserves the real `section`, `index` and `part` and has no
+fabricated paint, so `color` and `outline` are `None`. Fields that do not apply
+to the current kind—including `axis`, `is_minor`, `numeric_operand` and
+`category_key` on legend hits—return `None`.
 
 ## Typed Identities And Provenance
 
