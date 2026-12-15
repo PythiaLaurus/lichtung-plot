@@ -6,7 +6,7 @@ use std::sync::Arc;
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::coordinates::{
-    AxisInterval, AxisOptions, AxisRef, AxisTick, MinorTicks, TickGeneration,
+    AxisInterval, AxisOptions, AxisRef, AxisTick, MinorTicks, ProjectionTransformId, TickGeneration,
 };
 use crate::numeric::format::NumericFormat;
 use crate::recipe::codec::{field, invalid, table, Codec};
@@ -768,7 +768,7 @@ enum CoordinatesInner {
     Triangulated(Arc<TriangulatedMesh>),
     Custom {
         projection: Arc<dyn CustomProjection>,
-        callback_tokens: [u64; 2],
+        identity: ProjectionTransformId,
     },
 }
 
@@ -859,25 +859,12 @@ impl Coordinates {
         matches!(self.inner, CoordinatesInner::Custom { .. })
     }
 
-    /// Attach binding-owned callback identity tokens to a custom coordinate projection.
-    #[doc(hidden)]
+    /// Opaque identity of this custom coordinate transform, if it carries user callbacks.
     #[must_use]
-    pub fn with_callback_tokens(mut self, tokens: [u64; 2]) -> Self {
-        if let CoordinatesInner::Custom {
-            callback_tokens, ..
-        } = &mut self.inner
-        {
-            *callback_tokens = tokens;
-        }
-        self
-    }
-
-    pub(crate) const fn callback_tokens(&self) -> [u64; 2] {
+    pub fn transform_identity(&self) -> Option<&ProjectionTransformId> {
         match &self.inner {
-            CoordinatesInner::Custom {
-                callback_tokens, ..
-            } => *callback_tokens,
-            _ => [0, 0],
+            CoordinatesInner::Custom { identity, .. } => Some(identity),
+            _ => None,
         }
     }
 
@@ -935,7 +922,7 @@ impl Coordinates {
                     forward: Arc::new(forward),
                     inverse: Some(Arc::new(inverse)),
                 }),
-                callback_tokens: [0, 0],
+                identity: ProjectionTransformId::new(),
             },
             frame: CoordinateFrame::Panel,
             projected_window: None,
@@ -954,7 +941,7 @@ impl Coordinates {
                     forward: Arc::new(forward),
                     inverse: None,
                 }),
-                callback_tokens: [0, 0],
+                identity: ProjectionTransformId::new(),
             },
             frame: CoordinateFrame::Panel,
             projected_window: None,
@@ -967,7 +954,7 @@ impl Coordinates {
         Self {
             inner: CoordinatesInner::Custom {
                 projection: Arc::new(projection),
-                callback_tokens: [0, 0],
+                identity: ProjectionTransformId::new(),
             },
             frame: CoordinateFrame::Panel,
             projected_window: None,

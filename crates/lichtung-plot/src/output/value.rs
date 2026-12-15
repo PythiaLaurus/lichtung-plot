@@ -80,19 +80,18 @@ impl Output {
         self.scene.layout_report()
     }
 
-    /// Return callback tokens referenced by the captured winning panel projections.
-    #[doc(hidden)]
-    pub fn projection_callback_tokens(&self) -> Vec<u64> {
-        let Some(registry) = self.scene.drawn_registry() else {
-            return Vec::new();
-        };
-        let mut tokens = Vec::new();
-        for panel in registry.panels() {
-            panel.projection.0.callback_tokens(&mut tokens);
-        }
-        tokens.sort_unstable();
-        tokens.dedup();
-        tokens
+    /// Lazily yield custom projection transform identities referenced by captured winning panels.
+    ///
+    /// The iterator allocates nothing, preserves panel order, may repeat an identity used by
+    /// multiple panels, and can be invoked repeatedly for the same frozen output.
+    pub fn projection_transform_ids(
+        &self,
+    ) -> impl Iterator<Item = &crate::coordinates::ProjectionTransformId> + '_ {
+        self.scene
+            .drawn_registry()
+            .into_iter()
+            .flat_map(|registry| registry.panels())
+            .flat_map(|panel| panel.projection.0.custom_transform_ids())
     }
 
     /// Read the selected local metrics and page geometry of a native root

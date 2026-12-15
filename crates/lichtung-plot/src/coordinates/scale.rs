@@ -3,6 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use super::ProjectionTransformId;
 use crate::numeric::binary::{units, SegmentParameter};
 use crate::numeric::format::NumericFormat;
 use crate::{Error, Result};
@@ -14,7 +15,7 @@ type ScaleFn = dyn Fn(f64) -> Result<f64> + Send + Sync + 'static;
 pub struct ScaleFunction {
     forward: Arc<ScaleFn>,
     inverse: Arc<ScaleFn>,
-    callback_tokens: Option<[u64; 2]>,
+    identity: ProjectionTransformId,
 }
 
 impl ScaleFunction {
@@ -27,24 +28,14 @@ impl ScaleFunction {
         Self {
             forward: Arc::new(forward),
             inverse: Arc::new(inverse),
-            callback_tokens: None,
+            identity: ProjectionTransformId::new(),
         }
     }
 
-    /// Construct a callback pair with binding-owned identity tokens.
-    #[doc(hidden)]
-    pub fn new_with_callback_tokens<F, I>(forward: F, inverse: I, tokens: [u64; 2]) -> Self
-    where
-        F: Fn(f64) -> Result<f64> + Send + Sync + 'static,
-        I: Fn(f64) -> Result<f64> + Send + Sync + 'static,
-    {
-        let mut value = Self::new(forward, inverse);
-        value.callback_tokens = Some(tokens);
-        value
-    }
-
-    pub(crate) fn callback_tokens(&self) -> Option<[u64; 2]> {
-        self.callback_tokens
+    /// Opaque identity of this custom transform, preserved across clones.
+    #[must_use]
+    pub fn transform_identity(&self) -> &ProjectionTransformId {
+        &self.identity
     }
 
     /// Evaluate the forward transform `data -> scale`.
@@ -243,21 +234,11 @@ impl AxisScale {
         Self::Function(ScaleFunction::new(forward, inverse))
     }
 
-    /// Construct a custom scale carrying binding-owned callback identity tokens.
-    #[doc(hidden)]
-    pub fn function_with_callback_tokens<F, I>(forward: F, inverse: I, tokens: [u64; 2]) -> Self
-    where
-        F: Fn(f64) -> Result<f64> + Send + Sync + 'static,
-        I: Fn(f64) -> Result<f64> + Send + Sync + 'static,
-    {
-        Self::Function(ScaleFunction::new_with_callback_tokens(
-            forward, inverse, tokens,
-        ))
-    }
-
-    pub(crate) fn callback_tokens(&self) -> Option<[u64; 2]> {
+    /// Opaque identity of this custom transform, if it carries user callbacks.
+    #[must_use]
+    pub fn transform_identity(&self) -> Option<&ProjectionTransformId> {
         match self {
-            Self::Function(function) => function.callback_tokens(),
+            Self::Function(function) => Some(function.transform_identity()),
             _ => None,
         }
     }

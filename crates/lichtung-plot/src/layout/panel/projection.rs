@@ -278,27 +278,22 @@ impl Projection {
             .and_then(|t| t.coord_projected_ranges)
     }
 
-    /// Append binding-owned callback tokens referenced by this frozen projection.
-    pub(crate) fn callback_tokens(&self, target: &mut Vec<u64>) {
-        let Some(transforms) = &self.transforms else {
-            return;
-        };
-        for scale in [&transforms.x_scale, &transforms.y_scale] {
-            if let Some(tokens) = scale.callback_tokens() {
-                for token in tokens {
-                    if token != 0 {
-                        target.push(token);
-                    }
-                }
-            }
-        }
-        if let Some(coordinates) = &transforms.coordinates {
-            for token in coordinates.callback_tokens() {
-                if token != 0 {
-                    target.push(token);
-                }
-            }
-        }
+    /// Lazily yield the custom transform identities referenced by this frozen projection.
+    pub(crate) fn custom_transform_ids(
+        &self,
+    ) -> impl Iterator<Item = &crate::coordinates::ProjectionTransformId> + '_ {
+        self.transforms
+            .as_deref()
+            .into_iter()
+            .flat_map(|transforms| {
+                let x = transforms.x_scale.transform_identity();
+                let y = transforms.y_scale.transform_identity();
+                let coordinates = transforms
+                    .coordinates
+                    .as_deref()
+                    .and_then(|coordinates| coordinates.transform_identity());
+                [x, y, coordinates].into_iter().flatten()
+            })
     }
 
     /// Map a point already in the joint 2D coordinate projected plane into canvas math-style pixels.
