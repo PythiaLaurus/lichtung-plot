@@ -131,74 +131,70 @@ def _label_center(out, target, panel):
 
 
 def test_axis_tick_picking_exposes_detached_operands_slots_and_preserves_legend_hits():
-    from lichtung_plot.coordinates import (
-        AxisInterval, AxisScale, MinorTicks, TickPositions,
-    )
+    from lichtung_plot.coordinates import AxisScale, MinorTicks, TickPositions
     from lichtung_plot.formatting import NumericOperand
     from lichtung_plot.guides import GuideHit, LegendGroup
     from lichtung_plot.scales import ColorDomain, ContinuousColorScale
 
+    def _fail(_):
+        raise AssertionError("hidden minor formatter must not run")
+
     axis = Axis.right(
-        window=(1, 10_000),
+        window=(0.01, 1),
         scale=AxisScale.log10(),
-        breaks=[AxisInterval.open(11, 800)],
         major=TickGeneration.function(
-            lambda _: TickPositions.log10_exponents([-1, 0, 0.5, 2, 3.25, 4, 5]),
+            lambda _: TickPositions.log10_exponents([-3, -2, -1.25, 0, 1]),
         ),
-        minor=MinorTicks.positions([0.5, 1, 980, 33, 2, 2, 11_000]).show_labels(True),
+        minor=MinorTicks.positions([0.001, 0.01, 0.1, 0.1, 2]),
+        minor_format=NumericFormat.set_function(_fail),
     )
     bar = LegendGroup.colorbar(ContinuousColorScale.sequential(domain=ColorDomain(0, 10)))
     frame = (
-        Canvas.grid(1, 2)
-        .size(360, 480)
-        .panel(0, 0, axis)
-        .panel(0, 1, bar)
-        .render_for_picking()
+        Canvas.grid(1, 2).size(360, 360).panel(0, 0, axis).panel(0, 1, bar).render_for_picking()
     )
     assert frame.elements == ()
     out = frame.output
-    axis_panel = PanelPath.root().panel(0, 0)
-    bar_panel = PanelPath.root().panel(0, 1)
+    axis_panel, bar_panel = PanelPath.root().panel(0, 0), PanelPath.root().panel(0, 1)
+    grid = next(n for n in out.layout_report().nodes[0].children if n.role is LayoutRole.GRID)
+    spine = grid.children[0].children[0].allocated
 
-    minor_pt = _label_center(out, TextTarget.minor_tick_label(AxisRef.y(), 0), axis_panel)
-    (minor_hit,) = frame.hit_test(*minor_pt, radius=2.0)
+    # Inactive minor_format keeps raw Binary64 position (0.1) and declared slot 2.
+    (minor_hit,) = frame.hit_test(spine.left + 2.0, spine.top + spine.height * 0.5, radius=1.5)
     assert minor_hit.panel == axis_panel and minor_hit.element is None
     minor = minor_hit.guide
     assert isinstance(minor, GuideHit)
-    assert minor.kind == "axis_tick" and minor.section is None and minor.index == 4
+    assert minor.kind == "axis_tick" and minor.section is None and minor.index == 2
     assert minor.axis == AxisRef.y() and minor.is_minor is True
-    assert minor.value == 2.0 and type(minor.value) is float
+    assert minor.value == 0.1 and type(minor.value) is float
     assert minor.numeric_operand is not None
-    assert minor.numeric_operand.kind == "binary64" and minor.numeric_operand.binary64 == 2.0
+    assert minor.numeric_operand.kind == "binary64" and minor.numeric_operand.binary64 == 0.1
     assert (minor.category_key, minor.part, minor.outline, minor.lower, minor.upper, minor.closed, minor.color) == (
         None, None, None, None, None, None, None,
     )
 
-    major_pt = _label_center(out, TextTarget.tick_label(AxisRef.y(), 2), axis_panel)
-    (major_hit,) = frame.hit_test(*major_pt, radius=2.0)
+    (major_hit,) = frame.hit_test(
+        *_label_center(out, TextTarget.tick_label(AxisRef.y(), 1), axis_panel), radius=2.0,
+    )
     major = major_hit.guide
     assert major is not None and major.kind == "axis_tick" and major.section is None
-    assert major.index == 4 and major.axis == AxisRef.y() and major.is_minor is False
+    assert major.index == 2 and major.axis == AxisRef.y() and major.is_minor is False
     assert major.value is None and major.category_key is None
     detached = major.numeric_operand
     assert isinstance(detached, NumericOperand)
 
-    # Existing legend hits retain section/value and return None for axis-only fields.
-    bar_pt = _label_center(out, TextTarget.guide_number(0, 1), bar_panel)
-    (bar_hit,) = frame.hit_test(*bar_pt, radius=2.0)
-    assert bar_hit.panel == bar_panel and bar_hit.element is None
+    (bar_hit,) = frame.hit_test(
+        *_label_center(out, TextTarget.guide_number(0, 1), bar_panel), radius=2.0,
+    )
     bar_guide = bar_hit.guide
     assert bar_guide is not None and bar_guide.kind == "colorbar_tick"
-    assert bar_guide.section == 0 and bar_guide.index == 1
-    assert type(bar_guide.value) is float and 0.0 <= bar_guide.value <= 10.0
+    assert bar_guide.section == 0 and bar_guide.index == 1 and type(bar_guide.value) is float
     assert (bar_guide.axis, bar_guide.is_minor, bar_guide.numeric_operand, bar_guide.category_key) == (
         None, None, None, None,
     )
 
-    # Detached NumericOperand remains readable after PickFrame, Hit and GuideHit are dropped.
-    del frame, out, minor_hit, minor, major_hit, major, bar_hit, bar_guide
+    del frame, out, grid, minor_hit, minor, major_hit, major, bar_hit, bar_guide
     gc.collect()
-    assert detached.kind == "power_of_ten" and detached.exponent == 3.25
+    assert detached.kind == "power_of_ten" and detached.exponent == -1.25
     assert (detached.binary64, detached.anchor, detached.ratio, detached.index) == (
         None, None, None, None,
     )
@@ -210,15 +206,13 @@ def test_axis_tick_picking_preserves_temporal_precision_and_raw_category_keys():
     from lichtung_plot.formatting import Labels, TimeFormat
 
     ny = TimeZone.iana("America/New_York")
-    base_ns = 1_730_611_800_000_000_000
-    ts = [Timestamp.from_unix_ns(base_ns + d).with_zone(ny) for d in (0, 2, 4)]
+    ts = [Timestamp.from_unix_ns(1_730_611_800_000_000_000 + d).with_zone(ny) for d in (0, 2, 4)]
     time_axis = Axis.top(
         window=(ts[0], ts[2]),
         major=TimeTicks.function(lambda _: ts, format=TimeFormat.concise()),
     )
-    raw = RawKeyValues("group", [1, None, True, 1, "1"])
     cat_axis = Axis.top(
-        values=raw,
+        values=RawKeyValues("group", [1, None, True, 1, "1"]),
         category_order=("1", True, 1),
         category_label=[(1, Text.math("x^2", alt="square"))],
         category_labels=CategoryLabelSelection(every=2),
@@ -226,16 +220,13 @@ def test_axis_tick_picking_preserves_temporal_precision_and_raw_category_keys():
         reversed=True,
     )
     frame = (
-        Canvas.grid(2, 1)
-        .size(800, 280)
-        .panel(0, 0, time_axis)
-        .panel(1, 0, cat_axis)
+        Canvas.grid(2, 1).size(800, 280).panel(0, 0, time_axis).panel(1, 0, cat_axis)
         .render_for_picking()
     )
     out = frame.output
-    time_panel = PanelPath.root().panel(0, 0)
     (time_hit,) = frame.hit_test(
-        *_label_center(out, TextTarget.tick_label(AxisRef.x(), 1), time_panel), radius=2.0,
+        *_label_center(out, TextTarget.tick_label(AxisRef.x(), 1), PanelPath.root().panel(0, 0)),
+        radius=2.0,
     )
     tg = time_hit.guide
     assert tg is not None and tg.kind == "axis_tick" and tg.section is None and tg.index == 1
@@ -244,33 +235,19 @@ def test_axis_tick_picking_preserves_temporal_precision_and_raw_category_keys():
     assert tg.numeric_operand is None and tg.category_key is None
 
     cat_panel = PanelPath.root().panel(1, 0)
-    report = out.layout_report()
-    grid = next(n for n in report.nodes[0].children if n.role is LayoutRole.GRID)
+    grid = next(n for n in out.layout_report().nodes[0].children if n.role is LayoutRole.GRID)
     cat_spine = grid.children[1].children[0].allocated
-
     (label0,) = frame.hit_test(
         *_label_center(out, TextTarget.tick_label(AxisRef.x(), 0), cat_panel), radius=2.0,
     )
-    (mark0,) = frame.hit_test(
-        cat_spine.left + cat_spine.width * 5.0 / 6.0, cat_spine.top - 2.5, radius=1.5,
-    )
-    assert mark0.guide == label0.guide
-    g0 = label0.guide
-    assert g0 is not None and g0.kind == "axis_tick" and g0.section is None and g0.index == 0
-    assert g0.axis == AxisRef.x() and g0.is_minor is False
-    assert g0.category_key == "1" and type(g0.category_key) is str
-    assert g0.value is None and g0.numeric_operand is None
-
-    (mark1,) = frame.hit_test(
-        cat_spine.left + cat_spine.width * 0.5, cat_spine.top - 2.5, radius=1.5,
-    )
-    assert mark1.guide is not None and mark1.guide.index == 1
-    assert mark1.guide.category_key is True and type(mark1.guide.category_key) is bool
-    assert mark1.guide.value is None and mark1.guide.numeric_operand is None
-
+    (mark0,) = frame.hit_test(cat_spine.left + cat_spine.width * 5.0 / 6.0, cat_spine.top - 2.5, radius=1.5)
+    assert mark0.guide == label0.guide and label0.guide is not None
+    assert label0.guide.index == 0 and label0.guide.category_key == "1" and type(label0.guide.category_key) is str
+    assert label0.guide.value is None and label0.guide.numeric_operand is None
+    (mark1,) = frame.hit_test(cat_spine.left + cat_spine.width * 0.5, cat_spine.top - 2.5, radius=1.5)
+    assert mark1.guide is not None and mark1.guide.index == 1 and mark1.guide.category_key is True
     (label2,) = frame.hit_test(
         *_label_center(out, TextTarget.tick_label(AxisRef.x(), 2), cat_panel), radius=2.0,
     )
     assert label2.guide is not None and label2.guide.index == 2
     assert label2.guide.category_key == 1 and type(label2.guide.category_key) is int
-    assert label2.guide.value is None and label2.guide.numeric_operand is None

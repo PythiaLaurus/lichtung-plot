@@ -243,8 +243,6 @@ impl AxisSource {
             &minor.ticks,
             minor.numeric.as_deref(),
             minor.source_indices,
-            &spec.scale,
-            spec.minor_ticks.get_format().is_some(),
         )?;
         let axis = Axis {
             label: self.title.clone(),

@@ -917,7 +917,7 @@ impl NumericTickPlan {
         if generation.position_function().is_some() {
             return function::plan(view, projection, side, theme, format, scope);
         }
-        let format = format.filter(|request| request.format.is_some());
+        let format = format.filter(|request| !view.positions_only && request.format.is_some());
         if let Some(parameters) = generation.exact_parameters() {
             return count::plan(view, parameters, projection, side, theme, format, scope);
         }

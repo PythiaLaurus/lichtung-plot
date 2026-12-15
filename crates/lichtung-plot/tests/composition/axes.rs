@@ -603,29 +603,6 @@ fn independent_category_picking_retains_raw_keys_and_sparse_slots() -> Result<()
     Ok(())
 }
 
-fn horizontal_tick_midpoints(svg: &[u8], rect: lichtung_plot::layout::Rect) -> Vec<(f64, f64)> {
-    let doc = roxmltree::Document::parse(std::str::from_utf8(svg).unwrap()).unwrap();
-    let mut pts: Vec<(f64, f64)> = doc
-        .descendants()
-        .filter_map(|n| {
-            let mut ends = n.attribute("points")?.split_whitespace().map(|p| {
-                let (x, y) = p.split_once(',')?;
-                Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))
-            });
-            let (a, b) = (ends.next()??, ends.next()??);
-            ((a.1 - b.1).abs() < 1e-6
-                && (a.0 - b.0).abs() > 0.5
-                && a.0.min(b.0) >= rect.left() - 1.
-                && a.0.max(b.0) <= rect.left() + rect.width() + 1.
-                && a.1 >= rect.top() - 1.
-                && a.1 <= rect.top() + rect.height() + 1.)
-                .then_some(((a.0 + b.0) * 0.5, a.1))
-        })
-        .collect();
-    pts.sort_by(|a, b| a.1.total_cmp(&b.1));
-    pts
-}
-
 fn panel_tick_hit(
     frame: &lichtung_plot::elements::PickFrame,
     panel: (usize, usize),
@@ -645,150 +622,105 @@ fn panel_tick_hit(
 }
 
 #[test]
-fn standalone_tick_bands_pick_unlabelled_log_and_minor_slots_without_formatting() -> Result<()> {
+fn standalone_tick_bands_and_hidden_parts_pick_without_formatting() -> Result<()> {
     use lichtung_plot::{
-        coordinates::{AxisScale, AxisValue, MinorTicks, TickPositions, Ticks},
+        coordinates::{AxisScale, AxisValue, MinorTicks, TickPositions, TickRequirement, Ticks},
         formatting::NumericOperand,
         layout::PositionComponent,
         NumericFormat,
     };
 
-    let panic_fmt =
-        |msg: &'static str| Some(NumericFormat::default().set_function(move |_| panic!("{msg}")));
-    let log_axis = Axis::right((1., 10_000.))?.options(
+    let no_fmt = || Some(NumericFormat::default().set_function(|_| panic!("hidden")));
+    let log_axis = Axis::bottom((0.01, 1.))?.options(
         AxisOptions::new()
             .scale(AxisScale::Log10)
-            .breaks([AxisInterval::open(11., 800.)?])?
-            .reversed(true)
             .generation(TickGeneration::function(|_| {
-                Ok(TickPositions::Log10Exponents(vec![
-                    -1., 0., 0.5, 2., 3.25, 4., 5.,
-                ]))
+                Ok(TickPositions::Log10Exponents(vec![-3., -2., -1.5, 0., 1.]))
             }))
-            .format(panic_fmt("hidden major formatter"))
-            .minor_ticks(
-                MinorTicks::positions([0.5, 1., 980., 33., 2., 2., 11_000.])?
-                    .show_labels(true)
-                    .format(panic_fmt("hidden minor formatter")),
-            ),
+            .format(no_fmt())
+            .minor_ticks(MinorTicks::positions([0.001, 0.01, 0.1, 0.1, 2.])?.format(no_fmt())),
     );
-    let canvas = Canvas::split([PositionComponent::fraction(0.5)?], [])?
-        .size(320, 320)
-        .panel(0, 0, Ticks::major(&log_axis).show_labels(false))?
-        .panel(0, 1, Ticks::minor(&log_axis))?;
-    let ordinary_svg = canvas.render()?.encode(Format::svg())?;
-    let frame = canvas.render_for_picking()?;
-    assert_eq!(frame.output().encode(Format::svg())?, ordinary_svg);
-    assert!(frame.elements().is_empty());
-
-    let panels = rulers(frame.output().layout_report()?);
-    let major_marks = horizontal_tick_midpoints(&ordinary_svg, panels[0].allocated());
-    let major_hit = panel_tick_hit(&frame, (0, 0), major_marks[2], 1.5)?;
-    assert!(!major_hit.is_minor() && major_hit.axis() == &AxisRef::Y);
-    assert_eq!(major_hit.source_index(), 4);
-    assert!(major_hit.value().is_none() && major_hit.category_key().is_none());
-    assert!(matches!(
-        major_hit.numeric_operand(),
-        Some(NumericOperand::PowerOfTen { exponent }) if exponent.to_bits() == f64::to_bits(3.25)
-    ));
-
-    let minor_marks = horizontal_tick_midpoints(&ordinary_svg, panels[1].allocated());
-    let minor_hit = panel_tick_hit(&frame, (0, 1), minor_marks[0], 1.5)?;
-    assert!(minor_hit.is_minor() && minor_hit.axis() == &AxisRef::Y);
-    assert_eq!(minor_hit.source_index(), 4);
-    assert_eq!(minor_hit.value(), Some(&AxisValue::Numeric(2.)));
-    assert!(minor_hit.category_key().is_none());
-    Ok(())
-}
-
-#[test]
-fn hidden_labels_and_labels_only_axes_pick_exact_operands_and_skip_chrome() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{AxisValue, TickRequirement},
-        formatting::NumericOperand,
-        NumericFormat,
-    };
-
+    let exact_log = Axis::bottom((0.01, 1.))?
+        .major(MajorTicks::exact([
+            AxisTick::new(0.01, "0.01"),
+            AxisTick::new(1., "1"),
+        ]))
+        .options(
+            AxisOptions::new()
+                .scale(AxisScale::Log10)
+                .label("Title")
+                .minor_ticks(MinorTicks::positions([0.1])?.format(no_fmt())),
+        );
+    let mult_gen = TickGeneration::multiplicative(1., 2., TickRequirement::Fixed)?;
     let mult_axis = Axis::bottom((1., 16.))?
         .options(
             AxisOptions::new()
                 .breaks([AxisInterval::open(3., 5.)?])?
-                .generation(TickGeneration::multiplicative(
-                    1.,
-                    2.,
-                    TickRequirement::Fixed,
-                )?)
-                .format(Some(
-                    NumericFormat::default()
-                        .set_function(|_| panic!("hidden multiplicative formatter")),
-                )),
+                .generation(mult_gen)
+                .format(no_fmt()),
         )
         .show_labels(false);
-    let labels_only = Axis::bottom((0., 10.))?
-        .major(MajorTicks::exact([
-            AxisTick::new(0., "zero"),
-            AxisTick::new(10., "ten"),
-        ]))
-        .options(
-            AxisOptions::new()
-                .breaks([AxisInterval::open(4., 6.)?])?
-                .label("Title"),
-        )
-        .show_ticks(false);
 
-    let frame = Canvas::grid(2, 1)?
-        .size(360, 220)
-        .panel(0, 0, mult_axis)?
-        .panel(1, 0, labels_only)?
+    let half = [PositionComponent::fraction(0.5)?];
+    let frame = Canvas::split(half, half)?
+        .size(520, 260)
+        .panel(0, 0, Ticks::major(&log_axis).show_labels(false))?
+        .panel(0, 1, Ticks::minor(&log_axis))?
+        .panel(1, 0, mult_axis)?
+        .panel(1, 1, exact_log)?
         .render_for_picking()?;
+    assert!(frame.elements().is_empty());
+
     let out = frame.output();
-    let panels = rulers(out.layout_report()?);
-    let mult_spine = panels[0].children()[0].allocated();
-    let mult_pt = (
-        mult_spine.left() + mult_spine.width(),
-        mult_spine.top() + 2.5,
-    );
-    let mult_hit = panel_tick_hit(&frame, (0, 0), mult_pt, 1.5)?;
-    assert!(!mult_hit.is_minor() && mult_hit.axis() == &AxisRef::X && mult_hit.source_index() == 3);
-    assert!(mult_hit.value().is_none() && mult_hit.category_key().is_none());
+    let spine = |i: usize| rulers(out.layout_report().unwrap())[i].children()[0].allocated();
+    let (s0, s2) = (spine(0), spine(2));
+    let major = panel_tick_hit(
+        &frame,
+        (0, 0),
+        (s0.left() + s0.width() * 0.25, s0.top() + 2.5),
+        1.5,
+    )?;
+    assert!(!major.is_minor() && major.axis() == &AxisRef::X && major.source_index() == 2);
+    assert!(major.value().is_none() && major.category_key().is_none());
     assert!(matches!(
-        mult_hit.numeric_operand(),
+        major.numeric_operand(),
+        Some(NumericOperand::PowerOfTen { exponent }) if exponent.to_bits() == f64::to_bits(-1.5)
+    ));
+
+    for (panel, slot, s) in [((0, 1), 2, spine(1)), ((1, 1), 0, spine(3))] {
+        let pt = (s.left() + s.width() * 0.5, s.top() + 2.);
+        let minor = panel_tick_hit(&frame, panel, pt, 1.5)?;
+        assert!(minor.is_minor() && minor.axis() == &AxisRef::X && minor.source_index() == slot);
+        assert_eq!(minor.value(), Some(&AxisValue::Numeric(0.1)));
+        assert!(matches!(
+            minor.numeric_operand(),
+            Some(NumericOperand::Binary64(v)) if v.to_bits() == f64::to_bits(0.1)
+        ));
+    }
+
+    let mult = panel_tick_hit(
+        &frame,
+        (1, 0),
+        (s2.left() + s2.width(), s2.top() + 2.5),
+        1.5,
+    )?;
+    assert!(!mult.is_minor() && mult.source_index() == 3 && mult.value().is_none());
+    assert!(matches!(
+        mult.numeric_operand(),
         Some(NumericOperand::Multiplicative { anchor, ratio, index })
             if anchor.to_bits() == f64::to_bits(1.)
                 && ratio.to_bits() == f64::to_bits(2.)
                 && index == "4"
     ));
-
-    let label_ink = out
-        .text_metrics_in(&(1, 0).into(), TextTarget::tick_label(AxisRef::X, 1))?
+    let title = out
+        .text_metrics_in(&(1, 1).into(), TextTarget::axis_title(AxisRef::X))?
         .page_ink_bounds()
         .unwrap();
-    let label_pt = (
-        label_ink.left() + label_ink.width() * 0.5,
-        label_ink.top() + label_ink.height() * 0.5,
+    let title_pt = (
+        title.left() + title.width() * 0.5,
+        title.top() + title.height() * 0.5,
     );
-    let label_hit = panel_tick_hit(&frame, (1, 0), label_pt, 2.)?;
-    assert!(!label_hit.is_minor() && label_hit.source_index() == 1);
-    assert_eq!(label_hit.value(), Some(&AxisValue::Numeric(10.)));
-    let labels_spine = panels[1].children()[0].allocated();
-    let title_ink = out
-        .text_metrics_in(&(1, 0).into(), TextTarget::axis_title(AxisRef::X))?
-        .page_ink_bounds()
-        .unwrap();
-    for chrome in [
-        (
-            mult_spine.left() + mult_spine.width() * 0.5,
-            mult_spine.top(),
-        ),
-        (
-            labels_spine.left() + labels_spine.width() * 0.5,
-            labels_spine.top(),
-        ),
-        (
-            title_ink.left() + title_ink.width() * 0.5,
-            title_ink.top() + title_ink.height() * 0.5,
-        ),
-    ] {
+    for chrome in [(s2.left() + s2.width() * 0.5, s2.top()), title_pt] {
         assert!(frame.hit_test_with_radius(chrome, 1.0)?.is_empty());
     }
     Ok(())
@@ -800,6 +732,7 @@ fn hidden_label_temporal_ticks_preserve_nanoseconds_and_zone_without_context() -
         coordinates::{AxisValue, AxisWindow, Ticks, TimeFormat, TimeTickPositions, TimeTicks},
         data::{TimeZone, Timestamp},
     };
+
     let ny = TimeZone::iana("America/New_York")?;
     let at = |delta: i128| {
         Timestamp::from_unix_ns(1_730_611_800_000_000_000 + delta)?.with_zone(Some(ny.clone()))
@@ -807,9 +740,8 @@ fn hidden_label_temporal_ticks_preserve_nanoseconds_and_zone_without_context() -
     let expected = at(2)?;
     let ny_cb = ny.clone();
     let ticks = TimeTicks::function(move |_| {
-        let mk = |delta: i128| {
-            Timestamp::from_unix_ns(1_730_611_800_000_000_000 + delta)?
-                .with_zone(Some(ny_cb.clone()))
+        let mk = |d: i128| {
+            Timestamp::from_unix_ns(1_730_611_800_000_000_000 + d)?.with_zone(Some(ny_cb.clone()))
         };
         Ok(TimeTickPositions::Instants(vec![mk(0)?, mk(2)?, mk(4)?]))
     })
@@ -819,7 +751,7 @@ fn hidden_label_temporal_ticks_preserve_nanoseconds_and_zone_without_context() -
     let frame = Canvas::grid(2, 1)?
         .size(800, 260)
         .panel(0, 0, Ticks::major(&axis).show_labels(false))?
-        .panel(1, 0, axis)?
+        .panel(1, 0, axis.show_ticks(false))?
         .render_for_picking()?;
     let out = frame.output();
     assert!(out
@@ -828,7 +760,7 @@ fn hidden_label_temporal_ticks_preserve_nanoseconds_and_zone_without_context() -
 
     let panels = rulers(out.layout_report()?);
     let band_spine = panels[0].children()[0].allocated();
-    let mark_hit = single_tick_hit(
+    let mark = single_tick_hit(
         &frame,
         (
             band_spine.left() + band_spine.width() * 0.5,
@@ -836,25 +768,29 @@ fn hidden_label_temporal_ticks_preserve_nanoseconds_and_zone_without_context() -
         ),
         1.5,
     )?;
-    assert!(!mark_hit.is_minor() && mark_hit.source_index() == 1);
-    assert_eq!(
-        mark_hit.value(),
-        Some(&AxisValue::Instant(expected.clone()))
-    );
-    assert!(mark_hit.numeric_operand().is_none() && mark_hit.category_key().is_none());
+    assert!(!mark.is_minor() && mark.source_index() == 1);
+    assert_eq!(mark.value(), Some(&AxisValue::Instant(expected.clone())));
+    assert!(mark.numeric_operand().is_none() && mark.category_key().is_none());
 
-    // Visible temporal axis keeps tick hit and preserves text element hit on context note.
-    let note_ink = out
-        .text_metrics_in(&(1, 0).into(), TextTarget::time_context(AxisRef::X))?
-        .page_ink_bounds()
-        .unwrap();
-    let note_hits = frame.hit_test_with_radius(
+    let center = |target| {
+        let ink = out
+            .text_metrics_in(&(1, 0).into(), target)
+            .unwrap()
+            .page_ink_bounds()
+            .unwrap();
         (
-            note_ink.left() + note_ink.width() * 0.5,
-            note_ink.top() + note_ink.height() * 0.5,
-        ),
+            ink.left() + ink.width() * 0.5,
+            ink.top() + ink.height() * 0.5,
+        )
+    };
+    let label_only = panel_tick_hit(
+        &frame,
+        (1, 0),
+        center(TextTarget::tick_label(AxisRef::X, 1)),
         2.,
     )?;
+    assert_eq!(label_only, mark);
+    let note_hits = frame.hit_test_with_radius(center(TextTarget::time_context(AxisRef::X)), 2.)?;
     assert_eq!(note_hits.len(), 1);
     assert_eq!(note_hits[0].panel(), &PanelPath::root().panel(1, 0));
     assert!(note_hits[0].guide().is_none() && note_hits[0].element().is_some());

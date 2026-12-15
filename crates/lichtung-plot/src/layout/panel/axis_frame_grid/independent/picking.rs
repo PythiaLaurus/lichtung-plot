@@ -2,14 +2,13 @@
 
 use std::sync::Mutex;
 
-use crate::coordinates::{AxisRef, AxisScale, AxisValue};
+use crate::coordinates::{AxisRef, AxisValue};
 use crate::data::RawKey;
 use crate::elements::picking::PickCollector;
 use crate::guides::{AxisTickHit, GuideHit};
 use crate::layout::panel::UnlabelledOperands;
 use crate::layout::PanelPath;
 use crate::numeric::context::Identity;
-use crate::numeric::operand::Operand;
 use crate::numeric::set::FormattedSet;
 use crate::{Error, Result};
 
@@ -25,17 +24,13 @@ pub(super) struct AxisTickPickData {
     category_keys: Option<Vec<RawKey>>,
     /// Exact major numeric operands and optional callback slots when major labels are hidden.
     unlabelled_major: Option<UnlabelledOperands>,
-    /// Exact numeric minor tick operands when `FrozenAxisPlan::numeric[1]` is absent.
-    minor_operands: Vec<Operand>,
+    /// Exact numeric minor tick positions when `FrozenAxisPlan::numeric[1]` is absent.
+    minor_positions: Vec<f64>,
     /// Original declared minor slots for `MinorTicks::positions` when `numeric[1]` is absent.
     minor_source_indices: Option<Vec<usize>>,
 }
 
 impl AxisTickPickData {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "captures exact scientific metadata for all independent axis and tick-band kinds"
-    )]
     pub(super) fn capture(
         capture: bool,
         temporal_major: Option<Vec<AxisValue>>,
@@ -44,8 +39,6 @@ impl AxisTickPickData {
         minor_ticks: &[crate::layout::AxisTick],
         minor_numeric: Option<&FormattedSet>,
         minor_source_indices: Option<Vec<usize>>,
-        minor_scale: &AxisScale,
-        minor_has_format: bool,
     ) -> Result<Option<Self>> {
         if !capture {
             return Ok(None);
@@ -53,29 +46,21 @@ impl AxisTickPickData {
         let category_keys = category_keys
             .map(|keys| crate::data::source::collect_source(keys.iter().map(|k| Ok(k.clone()))))
             .transpose()?;
-        let (minor_operands, minor_source_indices) =
-            if category_keys.is_none() && minor_numeric.is_none() && !minor_ticks.is_empty() {
-                let positions = crate::data::source::collect_source(
-                    minor_ticks.iter().map(|t| Ok(t.position)),
-                )?;
-                let operands = if minor_has_format {
-                    crate::numeric::source::operands_for_axis_scale(minor_scale, &positions)?
-                } else {
-                    crate::data::source::collect_source(
-                        positions
-                            .into_iter()
-                            .map(|value| Ok(Operand::number(value, false))),
-                    )?
-                };
-                (operands, minor_source_indices)
-            } else {
-                (Vec::new(), None)
-            };
+        let (minor_positions, minor_source_indices) = if category_keys.is_none()
+            && minor_numeric.is_none()
+        {
+            (
+                crate::data::source::collect_source(minor_ticks.iter().map(|t| Ok(t.position)))?,
+                minor_source_indices,
+            )
+        } else {
+            (Vec::new(), None)
+        };
         Ok(Some(Self {
             temporal_major,
             category_keys,
             unlabelled_major,
-            minor_operands,
+            minor_positions,
             minor_source_indices,
         }))
     }
@@ -168,21 +153,21 @@ impl<'a> TickOwnerEmitter<'a> {
             let source_index = source_index_from_set(set, index);
             AxisTickHit::from_operand(self.axis.clone(), true, source_index, operand)?
         } else {
-            let operand = self
-                .data
-                .minor_operands
-                .get(index)
-                .cloned()
-                .ok_or_else(|| {
-                    Error::Render("independent minor tick operand metadata mismatch".into())
-                })?;
+            let position = *self.data.minor_positions.get(index).ok_or_else(|| {
+                Error::Render("independent minor tick position metadata mismatch".into())
+            })?;
             let source_index = match self.data.minor_source_indices.as_deref() {
                 Some(indices) => *indices.get(index).ok_or_else(|| {
                     Error::Render("independent minor tick source index metadata mismatch".into())
                 })?,
                 None => index,
             };
-            AxisTickHit::from_operand(self.axis.clone(), true, source_index, operand)?
+            AxisTickHit::from_axis_value(
+                self.axis.clone(),
+                true,
+                source_index,
+                AxisValue::Numeric(position),
+            )?
         };
         self.register(hit)
     }
