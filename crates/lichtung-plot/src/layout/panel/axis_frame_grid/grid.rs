@@ -654,12 +654,8 @@ pub(crate) fn validate_standalone_plot_grid_lines(
                         index
                     ))
                 })?;
-            let effective = source.effective_secondary_axis(
-                decl,
-                index,
-                None,
-                &registered.scope.panel_path(),
-            )?;
+            let panel_path = registered.scope.panel_path();
+            let effective = source.effective_secondary_axis_cow(decl, index, None, &panel_path)?;
             let options = effective.get_options();
             if coord_axes.sources()[side].temporal.is_some()
                 || registered.secondary_temporal.contains_key(&reference)

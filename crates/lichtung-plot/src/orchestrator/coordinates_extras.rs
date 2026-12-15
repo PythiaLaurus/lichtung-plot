@@ -66,7 +66,7 @@ fn extra_gutters_for_panel(
         let axis_idx = decl_counts[slot];
         decl_counts[slot] += 1;
         let visible = source
-            .effective_secondary_axis(sec, axis_idx, original_facet, eff_path)
+            .effective_secondary_axis_cow(sec, axis_idx, original_facet, eff_path)
             .map_or(sec.get_options().visible, |s| s.get_options().visible);
         if !visible {
             continue;
@@ -1042,10 +1042,10 @@ impl CoordinateExtrasSnapshot {
             let axis_index = decl_counts[slot];
             decl_counts[slot] += 1;
             let eff_sec =
-                source.effective_secondary_axis(sec, axis_index, original_facet, panel_path)?;
+                source.effective_secondary_axis_cow(sec, axis_index, original_facet, panel_path)?;
             let start = snap.texts.len();
             let opts = eff_sec.get_options();
-            let generated_time = titles::generated_time(registered, &eff_sec, axis_index);
+            let generated_time = titles::generated_time(registered, eff_sec.as_ref(), axis_index);
             snap.retain_hidden_title(
                 &AxisRef::secondary(sec.side(), axis_index),
                 opts,
@@ -1068,7 +1068,7 @@ impl CoordinateExtrasSnapshot {
             let (stride, reserve_from) = emit_secondary_axis(
                 source,
                 registered,
-                &eff_sec,
+                eff_sec.as_ref(),
                 axis_index,
                 offsets[slot],
                 generated_time,

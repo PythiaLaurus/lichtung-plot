@@ -95,18 +95,18 @@ impl AxisSource {
             .or_else(|| supplier.axes.label(side))
     }
 
-    fn borrowed_secondary(
+    fn borrowed_secondary<'src>(
         &self,
-        supplier: &PlotRegistration<'_>,
-    ) -> Result<Option<(AxisRef, crate::coordinates::SecondaryAxis)>> {
+        supplier: &PlotRegistration<'src>,
+    ) -> Result<Option<std::borrow::Cow<'src, crate::coordinates::SecondaryAxis>>> {
         let Some(reference) = self.borrowed_ref() else {
             return Ok(None);
         };
         let AxisRef::Secondary { side, index } = &reference.axis else {
             return Ok(None);
         };
-        let declaration = supplier
-            .source
+        let source = supplier.source;
+        let declaration = source
             .secondary_axes_spec()
             .iter()
             .filter(|axis| axis.side() == *side)
@@ -121,13 +121,10 @@ impl AxisSource {
                     .into(),
                 )
             })?;
-        let effective = supplier.source.effective_secondary_axis(
-            declaration,
-            *index,
-            None,
-            &supplier.scope.panel_path(),
-        )?;
-        Ok(Some((reference.axis.clone(), effective)))
+        let panel_path = supplier.scope.panel_path();
+        source
+            .effective_secondary_axis_cow(declaration, *index, None, &panel_path)
+            .map(Some)
     }
 
     fn borrowed_secondary_title<'a>(
@@ -209,7 +206,7 @@ impl AxisSource {
             return Ok(());
         }
         let owner = self.address(cell)?;
-        if let Some((_, secondary)) = self.borrowed_secondary(supplier)? {
+        if let Some(secondary) = self.borrowed_secondary(supplier)? {
             let options = secondary.get_options();
             if !options.visible {
                 return Ok(());
@@ -406,8 +403,8 @@ impl AxisSource {
         if !self.visible {
             return Ok(intrinsic);
         }
-        if let Some((_, secondary)) = self.borrowed_secondary(supplier)? {
-            return self.borrowed_secondary_intrinsics(theme, &secondary, root_request);
+        if let Some(secondary) = self.borrowed_secondary(supplier)? {
+            return self.borrowed_secondary_intrinsics(theme, secondary.as_ref(), root_request);
         }
         let vertical = !self.side.is_horizontal();
         let role = theme.tick_text_appearance(self.orientation());
@@ -1013,8 +1010,8 @@ impl Canvas {
                         index
                     ))
                 })?;
-            let effective =
-                plot.effective_secondary_axis(decl, index, None, &registered.scope.panel_path())?;
+            let panel_path = registered.scope.panel_path();
+            let effective = plot.effective_secondary_axis_cow(decl, index, None, &panel_path)?;
             let options = effective.get_options();
             if axes.sources()[side].temporal.is_some()
                 || registered.secondary_temporal.contains_key(&reference)
