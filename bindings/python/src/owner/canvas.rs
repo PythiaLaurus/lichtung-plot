@@ -11,7 +11,7 @@ use lichtung_plot::{
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyByteArray, PyBytes, PyString, PyTuple};
+use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{cleared_owner, native_snapshot, policy, NativePlot, PyPlotOwner};
@@ -78,15 +78,6 @@ impl PanelTarget {
     }
 }
 
-fn default_cuts() -> Py<PyAny> {
-    Python::attach(|py| {
-        PyTuple::new(py, Vec::<Py<PyAny>>::new())
-            .expect("empty tuple allocation")
-            .into_any()
-            .unbind()
-    })
-}
-
 struct SplitCut(Result<PositionComponent, lichtung_plot::Error>);
 
 impl TryInto<PositionComponent> for SplitCut {
@@ -98,26 +89,28 @@ impl TryInto<PositionComponent> for SplitCut {
 }
 
 fn parse_cuts(cuts: &Bound<'_, PyAny>) -> PyResult<Vec<SplitCut>> {
-    if cuts.is_instance_of::<PyString>()
-        || cuts.is_instance_of::<PyBytes>()
-        || cuts.is_instance_of::<PyByteArray>()
-    {
-        return Err(PyTypeError::new_err(
-            "split cuts require an ordered sequence, not a string or bytes",
-        ));
-    }
-    cuts.try_iter()?
-        .map(|item| {
-            let item = item?;
-            if let Ok(component) =
-                item.extract::<PyRef<'_, values::composition::PyPositionComponent>>()
-            {
-                return Ok(SplitCut(Ok(component.native)));
-            }
+    let cuts = values::ordered_sequence(cuts)?;
+    let length = cuts.len()?;
+    let mut parsed = Vec::new();
+    parsed
+        .try_reserve(length)
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for item in cuts.try_iter()? {
+        let item = item?;
+        let cut = if let Ok(component) =
+            item.extract::<PyRef<'_, values::composition::PyPositionComponent>>()
+        {
+            Ok(component.native)
+        } else {
             let px = crate::input::numeric_argument::<f64>(&item)?;
-            Ok(SplitCut(PositionComponent::px(px)))
-        })
-        .collect()
+            PositionComponent::px(px)
+        };
+        parsed
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        parsed.push(SplitCut(cut));
+    }
+    Ok(parsed)
 }
 
 #[pyclass(name = "_CanvasOwner", module = "lichtung_plot._native")]
@@ -372,7 +365,7 @@ impl PyCanvasOwner {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (*, x_cuts = default_cuts(), y_cuts = default_cuts()))]
+    #[pyo3(signature = (*, x_cuts, y_cuts))]
     fn split(py: Python<'_>, x_cuts: Py<PyAny>, y_cuts: Py<PyAny>) -> PyResult<Self> {
         let default_theme = PyTheme::capture_default(py)?;
         let x_cuts = x_cuts.into_bound(py);

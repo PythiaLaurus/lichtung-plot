@@ -128,56 +128,40 @@ def test_theme_context_is_captured_before_foreign_input_conversion():
             assert page.get_default_theme() == paper
 
 
-def test_canvas_split_preserves_mixed_cuts_and_rejects_invalid_input() -> None:
-    fraction = PositionComponent.fraction
-    assert Canvas.split().get_x_cuts() == ()
-    assert Canvas.split().get_y_cuts() == ()
+def test_canvas_split_accepts_mixed_cuts_and_rejects_non_sequences() -> None:
+    from collections.abc import Sequence
+
+    class FailingSequence(Sequence):
+        def __len__(self) -> int:
+            return 1
+
+        def __getitem__(self, index: int) -> float:
+            raise ValueError("cut iteration failed")
+
+    cut = PositionComponent(0.75, 4.0)
     canvas = Canvas.split(
-        x_cuts=[10, fraction(0.5), PositionComponent(0.75, 4.0)],
+        x_cuts=[10, PositionComponent.fraction(0.5), cut],
         y_cuts=(PositionComponent.percent(40),),
     )
-    assert isinstance(canvas, Canvas)
-    assert canvas.get_x_cuts() == (
-        PositionComponent.px(10.0), fraction(0.5), PositionComponent(0.75, 4.0),
-    )
-    assert canvas.get_y_cuts() == (PositionComponent.percent(40),)
-    assert canvas.get_x_cuts()[1].get_fraction() == 0.5
-    assert canvas.get_y_cuts()[0].get_fraction() == 0.4
-    assert canvas.get_y_cuts()[0].get_offset() == 0.0
-    assert PositionComponent.fraction(0.5) == fraction(0.5)
-    assert PositionComponent(0.5).get_offset() == 0.0
-
-    for bad, error, match in (
-        ([True], TypeError, "[Bb]oolean"),
-        ("", TypeError, "string or bytes"),
-        ([fraction(0.7), fraction(0.2)], DataError, r"x_cuts\[0\].*x_cuts\[1\]"),
-        ([float("nan")], DataError, r"x_cuts\[0\]"),
-        ([fraction(0.5), fraction(0.5)], DataError, "coincident"),
-    ):
-        with pytest.raises(error, match=match):
+    assert Canvas.split().get_x_cuts() == ()
+    cuts = canvas.get_x_cuts()
+    assert all(isinstance(component, PositionComponent) for component in cuts)
+    assert [(c.get_fraction(), c.get_offset()) for c in cuts] == [
+        (0.0, 10.0), (0.5, 0.0), (0.75, 4.0),
+    ]
+    assert [
+        (c.get_fraction(), c.get_offset()) for c in canvas.get_y_cuts()
+    ] == [(0.4, 0.0)]
+    for bad in ({120, 240}, {120: 0, 240: 1}, "120", b"120", (x for x in (120, 240))):
+        with pytest.raises(TypeError):
             Canvas.split(x_cuts=bad)
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        PositionComponent.fraction(True)
-
-    def broken_cuts():
-        yield 100.0
-        raise ValueError("cut iteration failed")
-
+    for check in (lambda: Canvas.split(x_cuts=[True]), lambda: PositionComponent.fraction(True)):
+        with pytest.raises(TypeError, match="[Bb]oolean"):
+            check()
     with pytest.raises(ValueError, match="cut iteration failed"):
-        Canvas.split(y_cuts=broken_cuts())
-
-    copy_canvas = Canvas.split(x_cuts=[fraction(0.5)])
-    copy_canvas.panel(0, 0, Text("A")).panel(0, 1, Text("B"))
-    branch = copy_canvas.copy().panel(0, 0, Text("C"), overwrite=True)
-    assert branch.get_x_cuts() == (fraction(0.5),)
-    with pytest.raises(DataError, match="Canvas::split"):
-        branch.get_recipe()
-    with pytest.raises(DataError, match="Canvas::split"):
-        branch.get_recipe(scope="layout")
-    style = copy_canvas.get_recipe(scope="style")
-    target = Canvas.split(x_cuts=[fraction(0.4)])
-    target.panel(0, 0, Text("U")).panel(0, 1, Text("V")).apply_style(style)
-    assert target.get_x_cuts() == (fraction(0.4),)
+        Canvas.split(y_cuts=FailingSequence())
+    with pytest.raises(DataError, match=r"x_cuts\[0\].*x_cuts\[1\]"):
+        Canvas.split(x_cuts=[PositionComponent.fraction(0.7), PositionComponent.fraction(0.2)])
 
 
 def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tmp_path):

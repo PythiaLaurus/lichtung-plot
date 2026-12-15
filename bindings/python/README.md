@@ -109,8 +109,9 @@ keyword-only `row_span`, `column_span` and `overwrite`; overwrite removes entire
 intersecting owners, not just the covered cells.
 
 `Canvas.split(*, x_cuts=(), y_cuts=())` returns an ordinary `Canvas` grid cut at
-ordered CSS-pixel numbers (excluding bool) or `layout.PositionComponent` values
-(`fraction(f)`, `percent(v)`, `px(v)` or the two-argument constructor). Cuts keep
+an ordered `Sequence` of CSS-pixel numbers (excluding bool) or
+`layout.PositionComponent` values (`fraction(f)`, `percent(v)`, `px(v)` or the
+two-argument constructor). Cuts keep
 declaration order and the same default-theme, panel, copy, overwrite and native
 recipe rules as `Canvas.grid`; `get_x_cuts()` and `get_y_cuts()` return
 `PositionComponent` tuples, whose `get_fraction()` and `get_offset()` read the

@@ -2554,9 +2554,9 @@ CSS pixels (`f64` or `PositionComponent::px`), an explicit content-box fraction
 `PositionComponent::get_fraction()` and `get_offset()` read the declaration.
 `ObjectPosition` keeps its spare-space semantics unchanged.
 
-Python exposes `Canvas.split(*, x_cuts=(), y_cuts=())`, which maps an ordered
-mix of CSS-pixel numbers (excluding bool) and `layout.PositionComponent` values
-to the same native constructor. `get_x_cuts()` and `get_y_cuts()` return
+Python exposes `Canvas.split(*, x_cuts=(), y_cuts=())`, which maps a public
+`Sequence` of ordered CSS-pixel numbers (excluding bool) and
+`layout.PositionComponent` values to the same native constructor. `get_x_cuts()` and `get_y_cuts()` return
 `PositionComponent` tuples in declaration order. `PositionComponent.fraction(f)`
 mirrors the fraction constructor, while `get_fraction()` and `get_offset()`
 read either component. Python applies the same default-theme, panel, copy,

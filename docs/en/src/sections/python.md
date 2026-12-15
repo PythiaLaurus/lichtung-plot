@@ -56,8 +56,8 @@ roots without keeping the external Python Plot alive. Later edits of that Plot
 do not change the inserted panel.
 
 `Canvas.split(*, x_cuts=(), y_cuts=())` creates an ordinary `Canvas` grid with
-explicit axis cuts. Mix ordered CSS-pixel numbers (not bool) with
-`layout.PositionComponent` values; `fraction(f)`, `percent(v)`, `px(v)` and
+explicit axis cuts. Pass an ordered `Sequence` mixing CSS-pixel numbers (not
+bool) and `layout.PositionComponent` values; `fraction(f)`, `percent(v)`, `px(v)` and
 `PositionComponent(fraction, offset)` are retained by `get_x_cuts()` and
 `get_y_cuts()` in declaration order. Read a cut with `get_fraction()` and
 `get_offset()`. Split canvases follow the same default-theme, panel, copy,
