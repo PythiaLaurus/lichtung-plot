@@ -419,6 +419,17 @@ pub trait Backend {
         ))
     }
 
+    /// Draw fixed content whose stored frame uses the legend's y-up flip around zero.
+    #[doc(hidden)]
+    fn draw_fixed_content_math(
+        &mut self,
+        _content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        Err(Error::Render(
+            "backend does not support fixed image content".into(),
+        ))
+    }
+
     /// Begin a compositing `<g>` scope with opacity, W3C blend mode, and isolation (`03`).
     #[doc(hidden)]
     fn begin_composite_group(
