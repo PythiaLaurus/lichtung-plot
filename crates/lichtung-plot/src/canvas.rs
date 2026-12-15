@@ -4425,7 +4425,9 @@ impl Canvas {
             content_sizing,
         )?;
         let (width, height) = size.layout_dimensions()?;
+        let element_count = self.placements.elements().flatten().count();
         let mut element_panels = Vec::new();
+        fit::reserve(&mut element_panels, element_count, "Canvas element panels")?;
         for (index, element) in self.placements.elements().enumerate() {
             let Some(element) = element else {
                 continue;
@@ -4439,7 +4441,6 @@ impl Canvas {
                 .owner_identity(index)
                 .expect("element owner identity");
             let panel_path = PanelPath::root().panel(index / self.columns, index % self.columns);
-            fit::reserve(&mut element_panels, 1, "Canvas element panels")?;
             match element_panel::ElementPanelPlan::select(
                 index,
                 element,

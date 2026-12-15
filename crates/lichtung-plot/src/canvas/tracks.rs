@@ -656,8 +656,28 @@ fn measure(
     let mut heights = Vec::new();
     let mut cut_widths = Vec::new();
     let mut cut_heights = Vec::new();
+    let local_element_count = root
+        .canvas_panels()
+        .iter()
+        .filter(|panel| {
+            matches!(
+                panel,
+                Some(super::PanelIntrinsics::Element(element)) if element.size().is_some()
+            )
+        })
+        .count();
     let mut local_columns = Vec::new();
     let mut local_rows = Vec::new();
+    fit::reserve(
+        &mut local_columns,
+        local_element_count,
+        "Canvas local element column tracks",
+    )?;
+    fit::reserve(
+        &mut local_rows,
+        local_element_count,
+        "Canvas local element row tracks",
+    )?;
     let mut owner_minima = Vec::new();
     fit::reserve(&mut owner_minima, count, "Canvas owner minima")?;
     owner_minima.resize(count, None);
@@ -799,9 +819,7 @@ fn measure(
             root.canvas_panels()[index],
             Some(super::PanelIntrinsics::Element(_))
         ) {
-            fit::reserve(&mut local_columns, 1, "Canvas local element column tracks")?;
             local_columns.push((footprint.column, footprint.column + footprint.column_span));
-            fit::reserve(&mut local_rows, 1, "Canvas local element row tracks")?;
             local_rows.push((footprint.row, footprint.row + footprint.row_span));
         }
         let horizontal = interior_insets(
