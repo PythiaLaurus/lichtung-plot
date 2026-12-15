@@ -759,12 +759,12 @@ impl Canvas {
             .axes
             .coordinate()
             .ok_or_else(|| fail("target Plot has no primary coordinate axes"))?;
-        if axes.categories(side).is_some() {
-            return Err(fail("categorical source axes are not yet supported"));
-        }
         if let Some(minor_label) = minor_label {
             let (spec, _) = registered.effective_ticks(side);
-            if axes.sources()[side].temporal.is_some() || !spec.minor_ticks.is_enabled() {
+            if axes.sources()[side].temporal.is_some()
+                || axes.categories(side).is_some()
+                || !spec.minor_ticks.is_enabled()
+            {
                 return Err(fail(&format!(
                     "{minor_label} requires enabled minor ticks on a numeric source axis"
                 )));
