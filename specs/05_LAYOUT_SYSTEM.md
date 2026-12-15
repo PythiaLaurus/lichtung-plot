@@ -492,7 +492,9 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   follow the route. An independent authored legend (`LegendGroup`,
   `Legend::groups` or a standalone `LegendEntry`) uses its own panel, indexing
   sections zero-based in declaration order. A standalone `LegendSymbol` panel
-  owns no text target.
+  owns no text target. Plot and Canvas `LegendContent` sections live in the
+  same owning track or routed legend slot, never as extra panels or a parallel
+  legend.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
   and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
@@ -2836,13 +2838,18 @@ frozen `Output`s. Resolution rejects root or multi-step subpaths, dangling
 anchors, covered cells of spanning panels, non-Plot targets, and unsupported
 sources with explicit errors rather than silent degradation or placeholders.
 
-Borrowed panel axes support primary continuous numeric axes (`AxisRef::X` or
-`AxisRef::Y`) on single-panel ordinary Cartesian coordinate `Plot`s inside
-`Canvas::grid`, `Canvas::split`, or free-panel placements (including automatic ticks, explicit/rich
-`exact` ticks, function and multiplicative locators, major and minor tick bands,
-logarithmic and custom scales, reversed direction, axis breaks, numeric units
-and explanations, and Canvas `range_group` domains). Temporal and categorical
-source axes, secondary and floating axes, `Matrix`, `Marginal`, faceted plots,
+Borrowed panel axes support primary continuous numeric and temporal axes
+(`AxisRef::X` or `AxisRef::Y`) on single-panel ordinary Cartesian coordinate
+`Plot`s inside `Canvas::grid`, `Canvas::split`, or free-panel placements.
+Numeric axes retain automatic ticks, explicit/rich `exact` ticks, function and
+multiplicative locators, major and minor tick bands, logarithmic and custom
+scales, reversed direction, axis breaks, numeric units and explanations, and
+Canvas `range_group` domains. Temporal axes retain the supplier's Date,
+Timestamp, or Duration kind, exact origin-relative projection before any
+floating-point conversion, timezone/DST and nanosecond metadata, reversed
+direction, exact or generated ticks, frozen labels, title, and temporal context
+note, without re-running time locators or formatting. Categorical source axes,
+secondary and floating axes, `Matrix`, `Marginal`, faceted plots,
 non-Cartesian coordinate systems, and specialized grid families are rejected
 with explicit errors.
 
@@ -2851,8 +2858,9 @@ category mutators, and any `AxisOptions` setting or reset other than
 presentation-only `visible(...)` and title `label(...)`. The four independent
 part switches (`show_labels`, `show_ticks`, `show_spine`, `show_title`) and
 standalone `Ticks::major(&axis)` / `Ticks::minor(&axis)` bands work on borrowed
-axes; `Ticks::minor` requires enabled `MinorTicks` on the resolved source axis,
-even when hidden. Omitting labels omits borrowed major/minor explanations too.
+axes; `Ticks::minor` requires enabled `MinorTicks` on the resolved numeric source
+axis, even when hidden. Omitting labels omits borrowed major/minor explanations
+and temporal context too.
 
 Borrowing consumes the supplier Plot's already-measured domain, scale
 evaluations, direction, breaks, title, units, major/minor ticks, frozen
@@ -2864,7 +2872,8 @@ callbacks, adds extra layout feedback rounds, or allocates supplier capture
 state when no borrowed axis references that channel. Ordinary `render()` builds
 no pick index; `render_for_picking()` emits `GuideHit::AxisTick(AxisTickHit)`
 at the destination panel's canonical anchor with the borrowed axis's scientific
-tick identity, lossless mathematical operands, and original pre-filter
+tick identity, lossless mathematical operands or exact temporal `AxisValue`s
+(including original nanoseconds and timezone metadata), and original pre-filter
 major/minor source slots.
 
 ##### Plot gridlines (Rust)
@@ -2894,7 +2903,7 @@ built-in default major gridlines. Distinct explicit `GridLines` declarations are
 retained and emitted in declaration order without merging.
 
 Supported sources are standalone continuous numeric `Axis` declarations and
-borrowed primary continuous numeric panel axes (`Axis::from_panel(path,
+borrowed primary continuous numeric or temporal panel axes (`Axis::from_panel(path,
 AxisRef::X | AxisRef::Y)`), on both standalone `Plot`s and `Plot`s inside
 `Canvas::grid`, `Canvas::split`, or free-panel placements. Same-panel
 self-reference accepts `PanelPath::root()` (standalone or inside `Canvas`) as
@@ -2903,8 +2912,8 @@ well as the panel's own `(row, col)`, panel name, or free-panel path inside
 Cross-panel references inside `Canvas` support named grid and free panels,
 `(row, col)`, free-panel paths, spanning anchors, and forward placement order,
 consuming the supplier Plot's already-measured domain, scale evaluations,
-direction, breaks, and major/minor ticks from the same layout round and
-re-projecting onto the target `plot_area`'s physical span (coinciding with
+direction, breaks, and major/minor or temporal ticks from the same layout round
+and re-projecting onto the target `plot_area`'s physical span (coinciding with
 source tick marks under matching span, direction, and transform, and
 re-projecting proportionally under different spans rather than copying pixels).
 Free-panel targets and sources retain canonical free-panel owners and fit-miss
@@ -2916,9 +2925,10 @@ combining `GridLines::major(&axis)` and `GridLines::minor(&axis)` from one
 standalone axis, self-reference, or borrowed panel axes). Hidden source axes
 (`AxisOptions::visible(false)`) still validate scientific and path contracts and
 suppress default major gridlines when declared as major, while drawing nothing
-and invoking no callbacks. Explicit diagnostics reject temporal or categorical
-sources, `GridLines::minor` without enabled `MinorTicks` (even when hidden),
-secondary or floating axes, faceted or non-Cartesian target Plots, specialized
+and invoking no callbacks. Explicit diagnostics reject categorical sources,
+temporal `GridLines::minor`, `GridLines::minor` without enabled numeric
+`MinorTicks` (even when hidden), secondary or floating axes, faceted or
+non-Cartesian target Plots, specialized
 grid families (`Heatmap`, `Matrix`, `Marginal`, `Beeswarm`, `Waterfall`,
 `Drawing`), non-root `PanelPath` on a standalone `Plot`, multi-step subpaths,
 covered cells, dangling anchors, and non-Plot targets.
@@ -2966,6 +2976,23 @@ declaration with the same generic type. Both axis panels and tick bands use
 the ordinary panel and named replacement operations, keeping bound callbacks
 pinned at the actual anchor and retiring them with replacement.
 
+Python mirrors Plot gridlines through `coordinates.GridLines.major(axis)` and
+`GridLines.minor(axis)`, capturing the original independent or borrowed axis and
+its callbacks; `get_axis()` returns that declaration with the same generic type,
+and `is_minor` is read-only. Gridlines expose no label or part controls and are
+not Canvas panel content. Attach one with `plot.component(item)` (returning the
+same plot receiver) on supported coordinate families and read the attached
+declarations in native declaration order as a tuple from
+`plot.get_grid_lines()`. Attachment and rendering use the native
+`Plot::component` gridline path without a Python layout implementation:
+unsupported types, sources, positions, families, facets, coordinate systems or
+minor ticks report the shared explicit errors, and a failed attachment leaves
+existing declarations and callbacks unchanged. Gridlines never invoke tick
+formatters, and major/minor gridlines from one axis retain its native identity
+so the shared standalone projection cache is reused. Callback roots are owned
+by the real Plot and Canvas owners, plot/canvas copies and readback wrappers
+(including `get_axis()`), and retire with replacement or GC.
+
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
 selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`, and the
@@ -2973,8 +3000,9 @@ returned declaration is typed `Axis[None, float, TickGeneration]`.
 `get_source()` returns the exact `(PanelPath, AxisRef)` pair, or `None` for a
 standalone axis. The declaration binds no supplier arrays or callbacks and does
 not guess a Plot type; `get_values()` remains `None`, while `get_options()`,
-the part switches, `Ticks.major` / `Ticks.minor` and `get_axis()` preserve the
-source declaration and generic type. Canvas preparation and failure follow the
+the part switches, `Ticks.major` / `Ticks.minor`, `GridLines.major` /
+`GridLines.minor` and `get_axis()` preserve the source declaration and generic
+type. Canvas preparation and failure follow the
 shared borrowed-panel contract above with no separate Python path: supplier
 callbacks are kept alive only by the original Plot anchor, rejected panel
 placement leaves the previous owner and its callbacks intact, replacing the

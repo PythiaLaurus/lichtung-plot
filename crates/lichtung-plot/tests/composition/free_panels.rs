@@ -158,3 +158,54 @@ fn free_panels_stack_clip_pick_and_resolve_named_projection_on_split() {
         Inverse2D::Unique(_)
     ));
 }
+
+#[test]
+fn free_temporal_axes_keep_canonical_owner_and_context() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{Axis as CoordAxis, AxisOptions, AxisRef, TimeFormat, TimeTicks},
+        data::{Date, DateValues},
+        text::TextTarget,
+    };
+    let lo = Date::new(2026, 12, 1)?;
+    let hi = Date::new(2026, 12, 4)?;
+    let generation = TimeTicks::automatic().format(TimeFormat::concise());
+    let standalone = CoordAxis::bottom((lo, hi))?
+        .options(AxisOptions::new().time_generation(generation.clone()));
+    let plot = Plot::line(
+        DateValues::new("day", [lo, hi])?,
+        NumericValues::new("value", [1.0, 2.0]),
+    )
+    .x_limits(lo, hi)
+    .x_tick_generation(generation);
+    let mut canvas = Canvas::free().size(760, 420);
+    let source = canvas.place_panel_at(
+        plot,
+        ("clock", LayoutRect::fraction(0.0, 0.0, 0.45, 0.45).unwrap()),
+    )?;
+    let standalone_path = canvas.place_panel_at(
+        standalone,
+        ("dates", LayoutRect::fraction(0.5, 0.0, 0.45, 0.3).unwrap()),
+    )?;
+    let borrowed_path = canvas.place_panel_at(
+        CoordAxis::from_panel(&source, AxisRef::X),
+        (
+            "borrowed",
+            LayoutRect::fraction(0.0, 0.55, 0.45, 0.35).unwrap(),
+        ),
+    )?;
+    let frame = canvas.render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    for path in [&standalone_path, &borrowed_path] {
+        assert!(report.rect(&RectRef::panel(path)).is_ok());
+        assert!(out
+            .text_metrics_in(path, TextTarget::time_context(AxisRef::X))?
+            .page_ink_bounds()
+            .is_some());
+        assert!(report
+            .paint_order()
+            .iter()
+            .any(|batch| batch.owner() == path));
+    }
+    Ok(())
+}

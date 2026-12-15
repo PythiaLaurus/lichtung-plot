@@ -607,10 +607,15 @@ impl AxisSource {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "axis planning carries the canonical owner path alongside geometry, binding and style inputs"
+    )]
     fn plan(
         &self,
         root: &Root<'_>,
         (origin, label): (crate::numeric::context::CanvasPanelOrigin, &str),
+        owner_path: &crate::layout::PanelPath,
         panel: PixelRect,
         range: (f64, f64),
         categories: &[DisplayTick],
@@ -622,16 +627,27 @@ impl AxisSource {
             owner: &owner,
             plot_id: None,
         };
-        fit::outcome(self.measure(panel, range, categories, &root.request(), binding, scope))
-            .map_err(|error| {
-                error.with_prefix(&format!("Canvas {label} {} axis", self.side.as_str()))
-            })
+        fit::outcome(self.measure(
+            panel,
+            range,
+            categories,
+            &root.request(),
+            binding,
+            owner_path,
+            scope,
+        ))
+        .map_err(|error| error.with_prefix(&format!("Canvas {label} {} axis", self.side.as_str())))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "borrowed axis planning carries the destination owner path and supplier measurement together"
+    )]
     fn plan_borrowed(
         &self,
         root: &Root<'_>,
         label: &str,
+        owner_path: &crate::layout::PanelPath,
         panel: PixelRect,
         supplier: &crate::spec::PlotRenderResult,
         source_side: usize,
@@ -648,6 +664,7 @@ impl AxisSource {
             source_capture,
             &root.request(),
             &root.operation,
+            owner_path,
             scope,
         ))
         .map_err(|error| error.with_prefix(&format!("Canvas {label} {} axis", self.side.as_str())))
@@ -762,14 +779,11 @@ impl Canvas {
         if axes.categories(side).is_some() {
             return Err(fail("categorical source axes are not yet supported"));
         }
-        if axes.sources()[side].temporal.is_some() {
-            return Err(fail("temporal source axes are not yet supported"));
-        }
         if let Some(minor_label) = minor_label {
             let (spec, _) = registered.effective_ticks(side);
-            if !spec.minor_ticks.is_enabled() {
+            if axes.sources()[side].temporal.is_some() || !spec.minor_ticks.is_enabled() {
                 return Err(fail(&format!(
-                    "{minor_label} requires enabled minor ticks on the source axis"
+                    "{minor_label} requires enabled minor ticks on a numeric source axis"
                 )));
             }
         }
@@ -1037,11 +1051,13 @@ impl Canvas {
                 unreachable!("independent axis source prepared before allocation")
             };
             let origin = self.placements.owner_origin(index);
+            let owner_path = self.placements.owner_path(index);
             let label = self.placements.owner_label(index);
             let outcome = match anchor {
                 PreparedAxisAnchor::Standalone(categories) => source.plan(
                     root,
                     (origin, &label),
+                    &owner_path,
                     inset,
                     intrinsic.range,
                     categories,
@@ -1051,7 +1067,15 @@ impl Canvas {
                     let measured = supplier(target.source_index).ok_or_else(|| {
                         Error::Render("borrowed axis source Plot was not measured".into())
                     })?;
-                    source.plan_borrowed(root, &label, inset, measured, target.side, &scope)?
+                    source.plan_borrowed(
+                        root,
+                        &label,
+                        &owner_path,
+                        inset,
+                        measured,
+                        target.side,
+                        &scope,
+                    )?
                 }
             };
             let plan = match outcome {

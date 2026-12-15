@@ -244,10 +244,52 @@ fn raise_span(
     Ok(deficit == 0)
 }
 
-fn in_local_tracks(ranges: &[(usize, usize)], track: usize) -> bool {
-    ranges
-        .iter()
-        .any(|&(start, end)| start <= track && track < end)
+/// Normalize half-open local track ranges in place into sorted disjoint spans.
+/// Empty input returns without allocating or sorting.
+pub(crate) fn normalize_local_tracks(ranges: &mut Vec<(usize, usize)>) -> Result<(), Error> {
+    if ranges.is_empty() {
+        return Ok(());
+    }
+    if ranges.len() > 1 {
+        ranges.sort_unstable();
+    }
+    let mut write = 0usize;
+    for read in 0..ranges.len() {
+        if read.is_multiple_of(256) {
+            crate::operation::check()?;
+        }
+        let (start, end) = ranges[read];
+        if start >= end {
+            continue;
+        }
+        if write > 0 && start <= ranges[write - 1].1 {
+            ranges[write - 1].1 = ranges[write - 1].1.max(end);
+        } else {
+            ranges[write] = (start, end);
+            write += 1;
+        }
+    }
+    ranges.truncate(write);
+    Ok(())
+}
+
+/// Sequential membership consumer for normalized local track ranges.
+pub(crate) struct LocalTrackCursor<'a> {
+    ranges: &'a [(usize, usize)],
+    next: usize,
+}
+
+impl<'a> LocalTrackCursor<'a> {
+    pub(crate) fn new(ranges: &'a [(usize, usize)]) -> Self {
+        Self { ranges, next: 0 }
+    }
+
+    pub(crate) fn contains(&mut self, track: usize) -> bool {
+        while self.next < self.ranges.len() && self.ranges[self.next].1 <= track {
+            self.next += 1;
+        }
+        self.next < self.ranges.len() && self.ranges[self.next].0 <= track
+    }
 }
 
 /// One Grid dimension. Call columns before rows after measuring the children at
@@ -326,12 +368,9 @@ pub(crate) fn allocate_grid_axis(
                 track.flexible = true;
             }
         } else {
+            let mut local = LocalTrackCursor::new(local_tracks);
             for (index, track) in tracks.iter_mut().enumerate() {
-                let floor = if in_local_tracks(local_tracks, index) {
-                    1
-                } else {
-                    em
-                };
+                let floor = if local.contains(index) { 1 } else { em };
                 track.min = track.min.max(1);
                 track.preferred = track.preferred.max(track.min).max(floor);
                 track.flexible = true;

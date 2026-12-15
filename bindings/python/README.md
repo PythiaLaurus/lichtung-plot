@@ -580,6 +580,16 @@ exact `(PanelPath, AxisRef)` pair, or `None` for a standalone axis. Canvas
 resolves the source on each layout, keeping supplier callbacks alive only at
 the original Plot anchor and leaving previously rendered outputs frozen.
 
+`coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture native
+plot gridline components from independent or borrowed axes; `get_axis()` returns
+the original axis declaration with the same generic type and `is_minor` is
+read-only. Attach one with `plot.component(component)`, which returns the same
+plot, and read the live declarations in declaration order as a tuple through
+`plot.get_grid_lines()`. Unsupported types, sources, families and faceted or
+non-Cartesian plots report explicit errors; callbacks follow the real plot,
+copy, Canvas placement and readback roots, and gridlines never call tick
+formatters.
+
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets
 and `AxisRef.y()` for vertical ones. In `Canvas.render_for_picking()`, visible
@@ -745,6 +755,26 @@ The read-only `legend.source` property returns `"shared"` for
 tuple of `LegendGroup` values in declaration order, including duplicates,
 for `Legend.groups(...)`. Each returned group keeps its own callbacks alive
 independently of the `Legend` and `Canvas`.
+
+### Add or replace automatic legend content
+
+Use `plot.legend_content(prepend=..., append=...)` or
+`canvas.legend_content(...)` to add ordered `LegendGroup` sections before or
+after the automatic legend. Each keyword accepts one group or an ordered
+sequence of groups. `replace=` takes a nonempty group or sequence, suppresses
+automatic sections, and is mutually exclusive with explicit `prepend=` or
+`append=`. No arguments restore automatic generation; every call replaces the
+previous plan and returns the owner. Canvas content applies to the `shared`
+legend and stays stored, without preparing or formatting, while the policy is
+`per_plot` or `hidden`.
+
+`plot.get_legend_content()` and `canvas.get_legend_content()` return an
+immutable `guides.LegendContent` with read-only `is_auto`, `is_replace`,
+`prepend_groups`, `append_groups` and `replace_groups` (`None` unless the plan
+replaces the legend). Returned groups are real `LegendGroup` values that keep
+their own formatter callbacks alive independently of the owner or other
+groups. Group inputs reject strings, mappings and iterator-only inputs such as
+generators and sets, and preserve errors raised by sequence protocols.
 
 ### Read guide hits
 

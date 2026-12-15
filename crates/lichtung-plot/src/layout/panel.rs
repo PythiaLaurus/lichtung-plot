@@ -292,6 +292,7 @@ pub struct Projection {
 pub(crate) struct BorrowedAxisSource {
     pub(crate) major_scaled: Option<Vec<f64>>,
     pub(crate) minor_scaled: Option<Vec<f64>>,
+    pub(crate) temporal_major: Option<Vec<crate::coordinates::AxisValue>>,
     pub(crate) unlabelled_major: Option<UnlabelledOperands>,
     pub(crate) minor_source_indices: Option<Vec<usize>>,
 }

@@ -120,6 +120,7 @@ pub(crate) struct PyCanvasOwner {
     roots: Vec<PanelRoots>,
     slot_roots: CallbackRoots,
     slot_projection_roots: CallbackRoots,
+    legend_content_roots: values::LegendContentRoots,
 }
 
 #[derive(Clone, Copy)]
@@ -147,6 +148,7 @@ impl PyCanvasOwner {
             roots: Vec::new(),
             slot_roots: Vec::new(),
             slot_projection_roots: Vec::new(),
+            legend_content_roots: values::LegendContentRoots::default(),
         };
         Ok(py
             .import("lichtung_plot._owners")?
@@ -330,6 +332,11 @@ impl PyCanvasOwner {
                     .checked_add(panel.roots.len())
                     .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
             })?;
+        let count = self
+            .legend_content_roots
+            .checked_len()?
+            .checked_add(count)
+            .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
         let mut pins = Vec::new();
         pins.try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
@@ -338,6 +345,7 @@ impl PyCanvasOwner {
                 .iter()
                 .flat_map(|panel| panel.roots.iter())
                 .chain(self.slot_roots.iter())
+                .chain(self.legend_content_roots.iter().flatten())
                 .map(|root| root.clone_ref(py)),
         );
         let proj = self.projection_pins(py)?;
@@ -361,6 +369,7 @@ impl PyCanvasOwner {
             roots: Vec::new(),
             slot_roots: Vec::new(),
             slot_projection_roots: Vec::new(),
+            legend_content_roots: values::LegendContentRoots::default(),
         })
     }
 
@@ -380,6 +389,7 @@ impl PyCanvasOwner {
             roots: Vec::new(),
             slot_roots: Vec::new(),
             slot_projection_roots: Vec::new(),
+            legend_content_roots: values::LegendContentRoots::default(),
         })
     }
 
@@ -474,7 +484,7 @@ impl PyCanvasOwner {
 
     fn copy(slf: &Bound<'_, Self>) -> PyResult<Self> {
         let mut roots = Vec::new();
-        let (native, slot_roots, slot_projection_roots) = {
+        let (native, slot_roots, slot_projection_roots, legend_content_roots) = {
             let owner = slf.try_borrow()?;
             let native = native_snapshot(owner.native.as_ref())?;
             roots
@@ -491,6 +501,7 @@ impl PyCanvasOwner {
                 native,
                 clone_roots(slf.py(), &owner.slot_roots)?,
                 clone_roots(slf.py(), &owner.slot_projection_roots)?,
+                owner.legend_content_roots.clone_roots(slf.py())?,
             )
         };
         Ok(Self {
@@ -498,6 +509,7 @@ impl PyCanvasOwner {
             roots,
             slot_roots,
             slot_projection_roots,
+            legend_content_roots,
         })
     }
 
@@ -1150,6 +1162,51 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.legend_composition(composition)))
     }
 
+    fn legend_content(
+        slf: &Bound<'_, Self>,
+        prepend: &Bound<'_, PyAny>,
+        append: &Bound<'_, PyAny>,
+        replace: &Bound<'_, PyAny>,
+        unset: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let (content, roots) =
+            values::parse_legend_content(slf.py(), prepend, append, replace, unset)?;
+        let candidate = Arc::new(expected.as_ref().clone().legend_content(content));
+        let mut incoming_roots = Some(roots);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "canvas changed during legend content preparation; the stale edit was not committed",
+                ));
+            }
+            let old_roots = std::mem::replace(
+                &mut owner.legend_content_roots,
+                incoming_roots
+                    .take()
+                    .expect("prepared legend content roots are committed once"),
+            );
+            retired = Some((owner.native.replace(candidate), old_roots));
+            Ok(())
+        })();
+        drop(retired);
+        drop(incoming_roots);
+        result
+    }
+
+    fn get_legend_content(&self, py: Python<'_>) -> PyResult<values::PyLegendContent> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let content = native.get_legend_content().clone();
+        let roots = self.legend_content_roots.clone_roots(py)?;
+        Ok(values::PyLegendContent::new(content, roots))
+    }
+
     fn guide_text_layout(
         slf: &Bound<'_, Self>,
         role: &str,
@@ -1454,6 +1511,7 @@ impl PyCanvasOwner {
             .flat_map(|panel| panel.roots.iter().chain(panel.projection_roots.iter()))
             .chain(self.slot_roots.iter())
             .chain(self.slot_projection_roots.iter())
+            .chain(self.legend_content_roots.iter().flatten())
         {
             visit.call(root)?;
         }
@@ -1468,6 +1526,7 @@ impl PyCanvasOwner {
                 std::mem::take(&mut owner.roots),
                 std::mem::take(&mut owner.slot_roots),
                 std::mem::take(&mut owner.slot_projection_roots),
+                std::mem::take(&mut owner.legend_content_roots),
             )
         };
         drop(retired);

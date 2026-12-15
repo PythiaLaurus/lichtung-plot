@@ -6,8 +6,9 @@ use crate::decorations::legend::discrete::scoped::{GuideAllocation, GuideUse};
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
-    allocate_cut_axis, allocate_free_axis, allocate_grid_axis, nearest_spatial_quanta, CutAxisKind,
-    CutRequirement, FeedbackKind, FitKind, FreeAxisRequirement, GridRequirement, TrackSpec,
+    allocate_cut_axis, allocate_free_axis, allocate_grid_axis, nearest_spatial_quanta,
+    normalize_local_tracks, CutAxisKind, CutRequirement, FeedbackKind, FitKind,
+    FreeAxisRequirement, GridRequirement, TrackSpec,
 };
 use crate::layout::text::placement;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect, PositionComponent};
@@ -1524,6 +1525,8 @@ fn measure(
             });
         }
     }
+    normalize_local_tracks(&mut local_columns)?;
+    normalize_local_tracks(&mut local_rows)?;
     let mut row_header_owners = Vec::new();
     crate::layout::fit::reserve(
         &mut row_header_owners,

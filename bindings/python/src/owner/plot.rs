@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::operation::{self, PyCancelToken};
 use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{self as core, kind};
-use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
@@ -20,7 +20,8 @@ use crate::input::{
 use crate::output::PyOutput;
 use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
 use crate::values::numeric::{
-    PyAxisInterval, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks,
+    AxisRoots, PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration,
+    PyTimeTicks,
 };
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
@@ -521,6 +522,37 @@ impl PyPlotOwner {
             Ok(())
         })();
         // A released callable may run a finalizer which reenters this owner.
+        drop(retired);
+        drop(incoming_roots);
+        result
+    }
+
+    fn commit_grid_line(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<NativePlot>,
+        incoming: Arc<NativePlot>,
+        roots: AxisRoots,
+    ) -> PyResult<()> {
+        let mut incoming_roots = Some(roots);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            owner.roots.prepare_grid_line()?;
+            let native = owner.native.replace(incoming);
+            owner.roots.push_grid_line(
+                incoming_roots
+                    .take()
+                    .expect("prepared gridline roots are committed once"),
+            );
+            retired = Some(native);
+            Ok(())
+        })();
         drop(retired);
         drop(incoming_roots);
         result
@@ -2746,6 +2778,56 @@ owner_api! {
         })
     }
 
+    fn legend_content(
+        slf: &Bound<'_, Self>,
+        prepend: &Bound<'_, PyAny>,
+        append: &Bound<'_, PyAny>,
+        replace: &Bound<'_, PyAny>,
+        unset: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let (content, roots) =
+            values::parse_legend_content(slf.py(), prepend, append, replace, unset)?;
+        let incoming: Arc<NativePlot> = Arc::new(map_capability!(
+            Legend,
+            expected.as_ref().clone(),
+            plot => plot.legend_content(content)
+        )?);
+        let mut incoming_roots = Some(roots);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during legend content preparation; the stale edit was not committed",
+                ));
+            }
+            let old_roots = std::mem::replace(
+                &mut owner.roots.legend_content,
+                incoming_roots
+                    .take()
+                    .expect("prepared legend content roots are committed once"),
+            );
+            let old_native = owner.native.replace(incoming);
+            retired = Some((old_native, old_roots));
+            Ok(())
+        })();
+        drop(retired);
+        drop(incoming_roots);
+        result
+    }
+
+    fn get_legend_content(&self, py: Python<'_>) -> PyResult<values::PyLegendContent> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let content = native.legend_content().clone();
+        let roots = self.roots.legend_content.clone_roots(py)?;
+        Ok(values::PyLegendContent::new(content, roots))
+    }
+
     fn category_order(slf: &Bound<'_, Self>, order: &Bound<'_, PyAny>) -> PyResult<()> {
         let order = policy::category_order(order)?;
         Self::update(slf, |native| {
@@ -3052,6 +3134,51 @@ owner_api! {
             coords,
             callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::Coordinates))?,
         ))
+    }
+
+    fn component(slf: &Bound<'_, Self>, item: &Bound<'_, PyAny>) -> PyResult<()> {
+        let Ok(grid) = item.extract::<PyRef<'_, PyGridLines>>() else {
+            return Err(PyTypeError::new_err(
+                "Plot.component expects a coordinates.GridLines component",
+            ));
+        };
+        let (grid_native, grid_roots) = grid.snapshot(slf.py())?;
+        drop(grid);
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let incoming = all_families!(map_configs, expected.as_ref().clone(), config => {
+            let mut config = config;
+            config.native = config
+                .native
+                .component(grid_native)
+                .map_err(crate::native_error)?;
+            config
+        });
+        Self::commit_grid_line(slf, &expected, Arc::new(incoming), grid_roots)
+    }
+
+    fn get_grid_lines<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let declarations = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_grid_lines());
+        if declarations.len() != self.roots.grid_lines.len() {
+            return Err(PyRuntimeError::new_err(
+                "plot gridline declarations do not match retained callback roots",
+            ));
+        }
+        let mut items = Vec::new();
+        items
+            .try_reserve(declarations.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (declaration, roots) in declarations.iter().zip(&self.roots.grid_lines) {
+            items.push(PyGridLines::from_parts(
+                declaration.clone(),
+                roots.snapshot(py)?,
+            ));
+        }
+        PyTuple::new(py, items)
     }
 
     #[allow(clippy::too_many_arguments, reason = "overlay coordinate grid parameters")]
