@@ -372,7 +372,49 @@ impl MeasuredSection {
         }
     }
 
-    fn track(&self, metrics: &LegendMetrics) -> Result<TrackSpec, Error> {
+    fn horizontal_track(
+        &self,
+        inner_width: i64,
+        metrics: &LegendMetrics,
+    ) -> Result<TrackSpec, Error> {
+        let mut x = length(0)?;
+        let mut y = length(0)?;
+        let mut row_entries = 0_usize;
+        let mut row_ascent = 0_i64;
+        let mut row_descent = 0_i64;
+        for entry in &self.entries {
+            if row_entries > 0 && hard(&x.add_length(&entry.width))? > inner_width {
+                y = y
+                    .add_length(&length(add(row_ascent, row_descent)?)?)
+                    .add_length(&metrics.exact.row_gap);
+                row_entries = 0;
+                row_ascent = 0;
+                row_descent = 0;
+                x = length(0)?;
+            }
+            row_entries += 1;
+            row_ascent = row_ascent.max(entry.ascent);
+            row_descent = row_descent.max(entry.descent);
+            x = x
+                .add_length(&entry.width)
+                .add_length(&metrics.exact.column_gap);
+        }
+        let body = y.add_length(&length(add(row_ascent, row_descent)?)?);
+        let height = hard(
+            &self
+                .title_occupancy
+                .add_length(&body)
+                .add_length(&self.explanation_height),
+        )?;
+        Ok(TrackSpec {
+            min: height,
+            preferred: height,
+            max: Some(height),
+            flexible: false,
+        })
+    }
+
+    fn track(&self, inner_width: i64, metrics: &LegendMetrics) -> Result<TrackSpec, Error> {
         if let Some(strip) = &self.swatches {
             let height = hard(&self.title_occupancy.add_length(&strip.height))?;
             return Ok(TrackSpec {
@@ -393,6 +435,9 @@ impl MeasuredSection {
                 max: Some(height),
                 flexible: false,
             });
+        }
+        if self.horizontal {
+            return self.horizontal_track(inner_width, metrics);
         }
         let mut maximum = 0;
         let mut preferred = self
@@ -781,15 +826,21 @@ fn measure_section(
 /// a failed section never receives another section's unused capacity.
 fn section_capacities(
     sections: &[MeasuredSection],
-    height: i64,
+    assignment: &Assignment,
     metrics: &LegendMetrics,
     scope: &FitScope,
-) -> Result<Vec<i64>, PlanError> {
+) -> Result<Option<Vec<i64>>, PlanError> {
+    if sections.iter().all(|section| section.horizontal) {
+        return Ok(None);
+    }
+    let Some(height) = assignment.inner_height else {
+        return Ok(None);
+    };
     let mut tracks = Vec::new();
     fit::reserve(&mut tracks, sections.len(), "guide section capacities")?;
     let mut minimum = 0_i128;
     for section in sections {
-        let track = section.track(metrics)?;
+        let track = section.track(assignment.inner_width, metrics)?;
         minimum = minimum
             .checked_add(i128::from(track.min))
             .ok_or_else(|| Error::Render("guide section minima overflow".into()))?;
@@ -819,7 +870,9 @@ fn section_capacities(
             )
             .into());
     }
-    Ok(fit::measured(allocate_tracks(&tracks, available, [0, 0], 0, false, scope))?.sizes)
+    Ok(Some(
+        fit::measured(allocate_tracks(&tracks, available, [0, 0], 0, false, scope))?.sizes,
+    ))
 }
 
 fn stack_sections(
@@ -829,14 +882,7 @@ fn stack_sections(
     frame_minimum: (f64, f64),
     scope: &FitScope,
 ) -> Result<LegendLayout, PlanError> {
-    let capacities = if measured.iter().all(|section| section.horizontal) {
-        None
-    } else {
-        assignment
-            .inner_height
-            .map(|height| section_capacities(&measured, height, metrics, scope))
-            .transpose()?
-    };
+    let capacities = section_capacities(&measured, assignment, metrics, scope)?;
     let mut sections = Vec::new();
     fit::reserve(&mut sections, measured.len(), "measured guide sections")?;
     let mut top = length(0)?;
@@ -1125,13 +1171,69 @@ fn measure_layout(
     Ok(layout)
 }
 
+fn refine_horizontal_color_widths(
+    descriptor: &PreparedGuide,
+    placement: GuidePlacement,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    metrics: &LegendMetrics,
+    intrinsics: &mut [SectionIntrinsics],
+) -> Result<(), Error> {
+    if !descriptor.sections.iter().any(|section| {
+        matches!(section.body, GuideSectionBody::ContinuousColor(_))
+            && section.is_horizontal(placement)
+    }) {
+        return Ok(());
+    }
+    let mut width = preferred_content_width(intrinsics)?;
+    let mut explanations = Vec::new();
+    fit::reserve(
+        &mut explanations,
+        descriptor.sections.len(),
+        "guide horizontal explanation widths",
+    )?;
+    for section in descriptor.sections.iter() {
+        crate::operation::check()?;
+        let explanation = match &section.body {
+            GuideSectionBody::ContinuousColor(color) if section.is_horizontal(placement) => {
+                explanation_widths(color.ticks.numeric.explanation.as_ref(), theme)?
+            }
+            _ => None,
+        };
+        if let Some((_, preferred)) = &explanation {
+            if width.compare(preferred).is_lt() {
+                width = preferred.times(1);
+            }
+        }
+        explanations.push(explanation);
+    }
+    let probe = add(hard(&width)?, 1)?;
+    let root = FitScope::root();
+    for (ordinal, section) in descriptor.sections.iter().enumerate() {
+        crate::operation::check()?;
+        let GuideSectionBody::ContinuousColor(color) = &section.body else {
+            continue;
+        };
+        if !section.is_horizontal(placement) {
+            continue;
+        }
+        let scope = root.child(AddressRole::LegendSection, ordinal)?;
+        let body = ColorContent::prepare(color, probe, true, theme, metrics, &scope)
+            .map_err(PlanError::into_error)?;
+        let target = &mut intrinsics[ordinal];
+        target.strip_widths = Some(body.horizontal_widths(metrics)?);
+        target.explanation = explanations[ordinal].take();
+    }
+    Ok(())
+}
+
 pub(super) fn natural_preference(
     descriptor: &PreparedGuide,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
     let placement = GuidePlacement::Outside { horizontal: false };
     let (mut metrics, frame_minimum) = Legend::allocation_metrics(descriptor, theme, placement)?;
-    let intrinsic = guide_intrinsics(descriptor, placement, theme, &metrics)?;
+    let mut intrinsic = guide_intrinsics(descriptor, placement, theme, &metrics)?;
+    refine_horizontal_color_widths(descriptor, placement, theme, &metrics, &mut intrinsic)?;
     // The text planner's conservative advance guard is a quantum, not a new
     // layout alternative. Include it once in the complete natural requirement.
     let width = metrics
@@ -1162,7 +1264,8 @@ pub(super) fn width_requirements(
 ) -> Result<super::GuideWidths, Error> {
     let placement = GuidePlacement::Outside { horizontal: false };
     let (metrics, frame_minimum) = Legend::allocation_metrics(descriptor, theme, placement)?;
-    let intrinsics = guide_intrinsics(descriptor, placement, theme, &metrics)?;
+    let mut intrinsics = guide_intrinsics(descriptor, placement, theme, &metrics)?;
+    refine_horizontal_color_widths(descriptor, placement, theme, &metrics, &mut intrinsics)?;
     section_widths(intrinsics, &metrics, frame_minimum.0)
 }
 

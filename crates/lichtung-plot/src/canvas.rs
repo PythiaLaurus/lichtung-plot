@@ -1876,6 +1876,7 @@ impl Canvas {
             &operation.root_identity(),
             operation,
             contributors,
+            self.legend_content.is_replace(),
         )
     }
 
@@ -2016,6 +2017,7 @@ impl Canvas {
         &self,
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        root_theme: &ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
         let mut contributions = Vec::new();
@@ -2042,8 +2044,72 @@ impl Canvas {
                 }
             }
         }
-        PreparedGuide::finalize_shared_alpha(
-            PreparedGuide::merge(&contributions, &[], "shared canvas legend")?,
+        if self.legend_policy != CanvasLegendPolicy::Shared {
+            return Ok(None);
+        }
+        let merged = PreparedGuide::merge(&contributions, &[], "shared canvas legend")?;
+        if self.legend_content.is_replace() {
+            return PreparedGuide::compose_shared(
+                None,
+                &self.legend_content,
+                &[],
+                &[],
+                self.legend_composition,
+                root_theme,
+                self.labels.as_ref(),
+                resources,
+            );
+        }
+        let mut plot_prepend = Vec::new();
+        let mut plot_append = Vec::new();
+        for (index, plot) in self.placements.plots().enumerate() {
+            let Some(source) = plot else {
+                continue;
+            };
+            if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+                continue;
+            }
+            let content = source.legend_content_spec();
+            if content.is_auto() {
+                continue;
+            }
+            let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
+                return Err(Error::Render(
+                    "Canvas shared legend contributor is missing prepared semantics".into(),
+                ));
+            };
+            let registered = &registry.panels[id.slot];
+            let prepend = content.prepend_groups();
+            if !prepend.is_empty() {
+                crate::data::source::reserve_source(&mut plot_prepend, 1)?;
+                plot_prepend.push(
+                    crate::decorations::legend::discrete::SharedPlotLegendGroups {
+                        groups: prepend,
+                        theme: &registered.appearance,
+                        labels: &registered.policy.labels,
+                    },
+                );
+            }
+            let append = content.append_groups();
+            if !append.is_empty() {
+                crate::data::source::reserve_source(&mut plot_append, 1)?;
+                plot_append.push(
+                    crate::decorations::legend::discrete::SharedPlotLegendGroups {
+                        groups: append,
+                        theme: &registered.appearance,
+                        labels: &registered.policy.labels,
+                    },
+                );
+            }
+        }
+        PreparedGuide::compose_shared(
+            merged,
+            &self.legend_content,
+            &plot_prepend,
+            &plot_append,
+            self.legend_composition,
+            root_theme,
+            self.labels.as_ref(),
             resources,
         )
     }
@@ -2801,7 +2867,9 @@ impl Canvas {
         if let Some(descriptor) = &continuous {
             self.install_shared_continuous_domain(&mut registry, slots, descriptor)?;
         }
-        if let Some(descriptor) = self.prepare_discrete_guides(&mut registry, slots, &operation)? {
+        if let Some(descriptor) =
+            self.prepare_discrete_guides(&mut registry, slots, root, &operation)?
+        {
             topology.shared_guide = Some(GuideSlot {
                 descriptor,
                 owner: crate::layout::ComponentAddress::root()

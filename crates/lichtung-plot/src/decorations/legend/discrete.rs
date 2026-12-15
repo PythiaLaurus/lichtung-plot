@@ -157,7 +157,247 @@ pub(crate) fn shared_slice<T>(values: Vec<T>) -> Result<Arc<[T]>> {
     Ok(values.into())
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct AuthoredGuideOwner<'a> {
+    kind: Option<crate::plots::PlotKind>,
+    canvas: Option<(usize, usize)>,
+    facet: Option<&'a crate::layout::FacetCell>,
+    original_facet: Option<&'a crate::layout::FacetCell>,
+    shared: bool,
+    plot_id: Option<&'a crate::orchestrator::registration::PlotOccurrenceId>,
+    scope_prefix: &'static str,
+}
+
+impl<'a> AuthoredGuideOwner<'a> {
+    pub(crate) const fn standalone(cell: (usize, usize)) -> Self {
+        Self {
+            kind: None,
+            canvas: Some(cell),
+            facet: None,
+            original_facet: None,
+            shared: false,
+            plot_id: None,
+            scope_prefix: "standalone",
+        }
+    }
+
+    pub(crate) fn for_panel(scope: &'a crate::orchestrator::registration::Scope) -> Self {
+        Self {
+            kind: scope.numeric_owner.kind,
+            canvas: scope.numeric_owner.canvas,
+            facet: scope.numeric_owner.facet.as_ref(),
+            original_facet: scope.numeric_owner.original_facet.as_ref(),
+            shared: false,
+            plot_id: Some(&scope.id),
+            scope_prefix: "legend",
+        }
+    }
+
+    pub(crate) const fn faceted_plot(kind: crate::plots::PlotKind) -> Self {
+        Self {
+            kind: Some(kind),
+            canvas: None,
+            facet: None,
+            original_facet: None,
+            shared: true,
+            plot_id: None,
+            scope_prefix: "legend",
+        }
+    }
+
+    pub(crate) const fn shared() -> Self {
+        Self {
+            kind: None,
+            canvas: None,
+            facet: None,
+            original_facet: None,
+            shared: true,
+            plot_id: None,
+            scope_prefix: "shared legend",
+        }
+    }
+
+    pub(super) fn numeric_owner(
+        &self,
+        kind_label: &str,
+        section: usize,
+    ) -> Result<crate::numeric::context::OwnerInfo> {
+        use std::fmt::Write as _;
+
+        let mut scope = String::new();
+        let capacity = self
+            .scope_prefix
+            .len()
+            .checked_add(kind_label.len())
+            .and_then(|n| n.checked_add(32))
+            .ok_or_else(|| Error::Render("authored guide numeric scope overflow".into()))?;
+        crate::data::source::reserve_source_string(&mut scope, capacity)?;
+        write!(
+            scope,
+            "{} {kind_label} section {section}",
+            self.scope_prefix
+        )
+        .expect("admitted authored guide numeric scope");
+        Ok(crate::numeric::context::OwnerInfo {
+            kind: self.kind,
+            layer_slot: crate::elements::LayerSlot::Primary,
+            canvas: self.canvas,
+            facet: self
+                .facet
+                .map(crate::layout::FacetCell::try_copy)
+                .transpose()?,
+            original_facet: self
+                .original_facet
+                .map(crate::layout::FacetCell::try_copy)
+                .transpose()?,
+            shared: self.shared,
+            scope: Some(scope),
+            alpha_guide: None,
+            matrix_variable: None,
+        })
+    }
+
+    pub(super) const fn numeric_binding<'v>(
+        &self,
+        operation: &'v crate::font::canonical::OperationContext,
+        owner: &'v crate::numeric::context::OwnerInfo,
+    ) -> crate::numeric::source::NumericBinding<'v>
+    where
+        'a: 'v,
+    {
+        crate::numeric::source::NumericBinding {
+            operation,
+            owner,
+            plot_id: self.plot_id,
+        }
+    }
+}
+
+pub(crate) struct SharedPlotLegendGroups<'a> {
+    pub(crate) groups: &'a [crate::guides::LegendGroup],
+    pub(crate) theme: &'a crate::theme::ResolvedTheme,
+    pub(crate) labels: &'a crate::formatting::Labels,
+}
+
+fn add_counts(target: &mut GuideCounts, source: GuideCounts) -> Result<()> {
+    add(&mut target.sections, source.sections)?;
+    add(&mut target.entries, source.entries)?;
+    add(&mut target.points, source.points)?;
+    add(&mut target.lines, source.lines)?;
+    add(&mut target.fills, source.fills)?;
+    add(&mut target.primary_source_keys, source.primary_source_keys)?;
+    add(
+        &mut target.observed_pair_source_keys,
+        source.observed_pair_source_keys,
+    )?;
+    add(
+        &mut target.labeled_layer_source_keys,
+        source.labeled_layer_source_keys,
+    )?;
+    add(&mut target.source_occurrences, source.source_occurrences)?;
+    Ok(())
+}
+
 impl PreparedGuide {
+    fn push_authored_group(
+        sections: &mut Vec<PreparedGuideSection>,
+        counts: &mut GuideCounts,
+        group: &crate::guides::LegendGroup,
+        owner: AuthoredGuideOwner<'_>,
+        theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<()> {
+        use crate::guides::LegendBody;
+
+        crate::operation::check()?;
+        let ordinal = sections.len();
+        let section_ordinal = count(ordinal)?;
+        let mut next_sections = counts.sections;
+        add(&mut next_sections, 1)?;
+        let (body, orientation) = match &group.body {
+            LegendBody::Swatches(strip) => {
+                add(&mut counts.fills, count(strip.colors.len())?)?;
+                (
+                    GuideSectionBody::Swatches(strip.clone()),
+                    Some(group.orientation),
+                )
+            }
+            LegendBody::Entries(entries) => (Self::authored_symbols(entries, theme, counts)?, None),
+            LegendBody::Colorbar(scale) => (
+                GuideSectionBody::ContinuousColor(crate::data::source::source_arc(
+                    super::descriptor::ContinuousDescriptor::authored(
+                        scale,
+                        group.format.clone(),
+                        owner,
+                        ordinal,
+                        theme,
+                        operation,
+                    )?,
+                )?),
+                Some(group.orientation),
+            ),
+            LegendBody::Alpha(alpha) => (
+                GuideSectionBody::AuthoredAlpha(
+                    super::alpha::PreparedAuthoredAlphaSection::prepare(
+                        alpha,
+                        super::alpha::AuthoredAlphaContext {
+                            owner,
+                            section: ordinal,
+                            format: group.format.as_ref(),
+                            theme,
+                            labels,
+                            operation,
+                        },
+                        counts,
+                    )?,
+                ),
+                None,
+            ),
+        };
+        let section = PreparedGuideSection {
+            identity: GuideSectionIdentity::Authored(section_ordinal),
+            display_title: group.title.clone(),
+            orientation,
+            body,
+        };
+        let entries = count(section.labels().count())?;
+        add(&mut counts.sections, 1)?;
+        add(&mut counts.entries, entries)?;
+        crate::data::source::reserve_source(sections, 1)?;
+        sections.push(section);
+        Ok(())
+    }
+
+    fn authored_sections(
+        groups: &[crate::guides::LegendGroup],
+        composition: LegendComposition,
+        owner: AuthoredGuideOwner<'_>,
+        theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Arc<Self>> {
+        let mut sections = Vec::new();
+        crate::data::source::reserve_source(&mut sections, groups.len())?;
+        let mut counts = GuideCounts::default();
+        for group in groups {
+            Self::push_authored_group(
+                &mut sections,
+                &mut counts,
+                group,
+                owner,
+                theme,
+                labels,
+                operation,
+            )?;
+        }
+        crate::data::source::source_arc(Self {
+            composition,
+            counts,
+            sections: shared_slice(sections)?,
+        })
+    }
+
     pub(crate) fn authored(
         groups: &[crate::guides::LegendGroup],
         cell: (usize, usize),
@@ -165,69 +405,189 @@ impl PreparedGuide {
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<Self>> {
-        use crate::guides::LegendBody;
         if groups.is_empty() {
             return Err(Error::Render(
                 "authored guide requires at least one group".into(),
             ));
         }
+        Self::authored_sections(
+            groups,
+            LegendComposition::Separate,
+            AuthoredGuideOwner::standalone(cell),
+            theme,
+            labels,
+            operation,
+        )
+    }
+
+    /// Apply a Plot's declarative [`LegendContent`](crate::guides::LegendContent)
+    /// around an optional automatic baseline, preserving the zero-cost path when
+    /// `Auto`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one preparation boundary owns baseline finalization, theme, labels and owner identity"
+    )]
+    pub(crate) fn apply_content(
+        baseline: Option<Arc<Self>>,
+        content: &crate::guides::LegendContent,
+        composition: LegendComposition,
+        owner: AuthoredGuideOwner<'_>,
+        theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
+        operation: &crate::font::canonical::OperationContext,
+        finalize_alpha: bool,
+    ) -> Result<Option<Arc<Self>>> {
+        if content.is_auto() {
+            return if finalize_alpha {
+                Self::finalize_shared_alpha(baseline, operation)
+            } else {
+                Ok(baseline)
+            };
+        }
+        if let Some(groups) = content.replace_groups() {
+            return Self::authored_sections(groups, composition, owner, theme, labels, operation)
+                .map(Some);
+        }
+        let prepend = content.prepend_groups();
+        let append = content.append_groups();
         let mut sections = Vec::new();
-        crate::data::source::reserve_source(&mut sections, groups.len())?;
         let mut counts = GuideCounts::default();
-        for (ordinal, group) in groups.iter().enumerate() {
-            crate::operation::check()?;
-            let section_ordinal = count(ordinal)?;
-            let body = match &group.body {
-                LegendBody::Swatches(strip) => {
-                    add(&mut counts.fills, count(strip.colors.len())?)?;
-                    GuideSectionBody::Swatches(strip.clone())
-                }
-                LegendBody::Entries(entries) => {
-                    Self::authored_symbols(entries, theme, &mut counts)?
-                }
-                LegendBody::Colorbar(scale) => {
-                    GuideSectionBody::ContinuousColor(crate::data::source::source_arc(
-                        super::descriptor::ContinuousDescriptor::authored(
-                            scale,
-                            group.format.clone(),
-                            cell,
-                            ordinal,
-                            theme,
-                            operation,
-                        )?,
-                    )?)
-                }
-                LegendBody::Alpha(alpha) => GuideSectionBody::AuthoredAlpha(
-                    super::alpha::PreparedAuthoredAlphaSection::prepare(
-                        alpha,
-                        super::alpha::AuthoredAlphaContext {
-                            cell,
-                            section: ordinal,
-                            format: group.format.as_ref(),
-                            theme,
-                            labels,
-                            operation,
-                        },
-                        &mut counts,
-                    )?,
-                ),
+        for group in prepend {
+            Self::push_authored_group(
+                &mut sections,
+                &mut counts,
+                group,
+                owner,
+                theme,
+                labels,
+                operation,
+            )?;
+        }
+        if let Some(base) = baseline {
+            add_counts(&mut counts, base.counts)?;
+            let base = if finalize_alpha {
+                Self::finalize_shared_alpha(Some(base), operation)?
+                    .expect("nonempty baseline guide")
+            } else {
+                base
             };
-            let section = PreparedGuideSection {
-                identity: GuideSectionIdentity::Authored(section_ordinal),
-                display_title: group.title.clone(),
-                orientation: Some(group.orientation),
-                body,
-            };
-            let entries = count(section.labels().count())?;
-            add(&mut counts.sections, 1)?;
-            add(&mut counts.entries, entries)?;
-            sections.push(section);
+            crate::data::source::reserve_source(&mut sections, base.sections.len())?;
+            sections.extend(base.sections.iter().cloned());
+        }
+        for group in append {
+            Self::push_authored_group(
+                &mut sections,
+                &mut counts,
+                group,
+                owner,
+                theme,
+                labels,
+                operation,
+            )?;
         }
         crate::data::source::source_arc(Self {
-            composition: LegendComposition::Separate,
+            composition,
             counts,
             sections: shared_slice(sections)?,
         })
+        .map(Some)
+    }
+
+    /// Compose a Canvas Shared guide from Canvas-level and participating Plot-level
+    /// [`LegendContent`](crate::guides::LegendContent) declarations around the
+    /// merged automatic baseline in canonical order.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Shared composition keeps Canvas and per-Plot owners, themes, labels and baseline together"
+    )]
+    pub(crate) fn compose_shared(
+        merged: Option<Arc<Self>>,
+        canvas_content: &crate::guides::LegendContent,
+        plot_prepend: &[SharedPlotLegendGroups<'_>],
+        plot_append: &[SharedPlotLegendGroups<'_>],
+        composition: LegendComposition,
+        canvas_theme: &crate::theme::ResolvedTheme,
+        canvas_labels: Option<&crate::formatting::Labels>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Option<Arc<Self>>> {
+        let owner = AuthoredGuideOwner::shared();
+        if let Some(groups) = canvas_content.replace_groups() {
+            return Self::authored_sections(
+                groups,
+                composition,
+                owner,
+                canvas_theme,
+                canvas_labels,
+                operation,
+            )
+            .map(Some);
+        }
+        if canvas_content.is_auto() && plot_prepend.is_empty() && plot_append.is_empty() {
+            return Self::finalize_shared_alpha(merged, operation);
+        }
+        let mut sections = Vec::new();
+        let mut counts = GuideCounts::default();
+        for group in canvas_content.prepend_groups() {
+            Self::push_authored_group(
+                &mut sections,
+                &mut counts,
+                group,
+                owner,
+                canvas_theme,
+                canvas_labels,
+                operation,
+            )?;
+        }
+        for plot in plot_prepend {
+            for group in plot.groups {
+                Self::push_authored_group(
+                    &mut sections,
+                    &mut counts,
+                    group,
+                    owner,
+                    plot.theme,
+                    Some(plot.labels),
+                    operation,
+                )?;
+            }
+        }
+        if let Some(base) = merged {
+            add_counts(&mut counts, base.counts)?;
+            let base =
+                Self::finalize_shared_alpha(Some(base), operation)?.expect("nonempty merged guide");
+            crate::data::source::reserve_source(&mut sections, base.sections.len())?;
+            sections.extend(base.sections.iter().cloned());
+        }
+        for plot in plot_append {
+            for group in plot.groups {
+                Self::push_authored_group(
+                    &mut sections,
+                    &mut counts,
+                    group,
+                    owner,
+                    plot.theme,
+                    Some(plot.labels),
+                    operation,
+                )?;
+            }
+        }
+        for group in canvas_content.append_groups() {
+            Self::push_authored_group(
+                &mut sections,
+                &mut counts,
+                group,
+                owner,
+                canvas_theme,
+                canvas_labels,
+                operation,
+            )?;
+        }
+        crate::data::source::source_arc(Self {
+            composition,
+            counts,
+            sections: shared_slice(sections)?,
+        })
+        .map(Some)
     }
 
     /// A single standalone authored symbol without frame chrome, title or label text.
