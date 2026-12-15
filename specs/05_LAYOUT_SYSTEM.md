@@ -2421,6 +2421,13 @@ key, entry and panel sizes before placement, while `fit` and `position` size and
 align the object inside that box and clip it there. Image keys reuse fixed-image
 inline publication, outline/preserve-text handling and visible-alpha picking
 without enlarging a frozen base canvas or adding label placeholders.
+Callback-built symbols share the same native key box, fit/position sizing,
+clipping and part counting: their callback runs once per declaration in the
+active operation before measurement, returns validated standalone local DrawOps,
+and larger explicit/intrinsic key boxes participate in key, entry and panel
+measurement before placement while remaining clipped to the key frame and never
+enlarging a frozen base canvas. Actual visible ink keeps vector fidelity and
+transparent holes or regions pass through picking.
 Python `canvas.panel` accepts the whole `LegendGroup`, a standalone
 `LegendEntry` or a bare `LegendSymbol` through the same native `PanelContent`
 path. As with prose, image options are invalid. Each anchor has its own grid

@@ -229,13 +229,14 @@ impl GuidePanel {
         index: usize,
         symbol: &crate::guides::LegendSymbol,
         theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
     ) -> Result<Self> {
         let owner = FitScope::root()
             .child(AddressRole::CanvasGrid, 0)?
             .child(AddressRole::CanvasCell, index)?
             .address;
         let slot = GuideSlot {
-            descriptor: PreparedGuide::authored_symbol(symbol, theme)?,
+            descriptor: PreparedGuide::authored_symbol(symbol, theme, operation)?,
             owner,
         };
         Ok(Self::from_slot(slot, Orientation::Vertical, None))

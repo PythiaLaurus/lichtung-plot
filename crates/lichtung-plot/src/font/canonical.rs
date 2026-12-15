@@ -1442,6 +1442,7 @@ pub(crate) struct OperationContext {
     pub(crate) custom_elements: Arc<
         Mutex<std::collections::HashMap<CustomElementCacheKey, Arc<[CachedCustomElementUnit]>>>,
     >,
+    pub(crate) legend_builds: Arc<Mutex<crate::decorations::legend::build::BuildCache>>,
     pub(crate) pick_collector: Option<Arc<Mutex<crate::elements::picking::PickCollector>>>,
     pub(crate) drawn_collector: Arc<Mutex<crate::elements::drawn::DrawnCollector>>,
 }
@@ -1521,6 +1522,7 @@ impl OperationContext {
             numeric_presentations: Arc::default(),
             tick_positions: Arc::default(),
             custom_elements: Arc::default(),
+            legend_builds: Arc::default(),
             pick_collector: capture_picking
                 .then(|| Arc::new(Mutex::new(crate::elements::picking::PickCollector::new()))),
             drawn_collector: Arc::new(Mutex::new(crate::elements::drawn::DrawnCollector::new())),

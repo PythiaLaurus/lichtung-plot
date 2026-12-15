@@ -865,23 +865,30 @@ fn path_effect_is_local_only(effect: &PathEffect) -> bool {
 
 /// True when `el` is an unhosted standalone local geometry declaration (no
 /// `read_element` environment, no scientific/host coordinate spaces, no data
-/// callbacks, no `Markers` or `PixelImage`, and no default/host-bound `PathText`).
-pub(crate) fn element_is_standalone_local(el: &Element) -> bool {
-    if el.closed_env.is_some()
-        || el.transform.as_ref().is_some_and(|t| !t.is_local_only())
-        || el.at.as_ref().is_some_and(|(_, t)| !t.is_local_only())
-        || match &el.clip {
-            Some(DataClip::Panel) => true,
+/// True when one element's own non-kind fields have no host or data dependency.
+pub(crate) fn element_local_fields_valid(el: &Element) -> bool {
+    el.closed_env.is_none()
+        && el.transform.as_ref().is_none_or(Transform2D::is_local_only)
+        && el.at.as_ref().is_none_or(|(_, t)| t.is_local_only())
+        && !matches!(&el.clip, Some(DataClip::Panel))
+        && !matches!(
+            &el.clip,
             Some(DataClip::Path {
-                transform: Some(t), ..
-            }) => !t.is_local_only(),
-            _ => false,
-        }
-        || matches!(&el.fill, StyleOverride::Set(p) if !paint_is_local_only(p))
-        || matches!(&el.stroke, StyleOverride::Set(s) if !stroke_is_local_only(s))
-        || matches!(&el.point_outline, StyleOverride::Set(s) if !stroke_is_local_only(s))
-        || !el.path_effects.iter().all(path_effect_is_local_only)
-    {
+                transform: Some(t),
+                ..
+            }) if !t.is_local_only()
+        )
+        && !matches!(&el.fill, StyleOverride::Set(p) if !paint_is_local_only(p))
+        && !matches!(&el.stroke, StyleOverride::Set(s) if !stroke_is_local_only(s))
+        && !matches!(&el.point_outline, StyleOverride::Set(s) if !stroke_is_local_only(s))
+        && el.path_effects.iter().all(path_effect_is_local_only)
+}
+
+/// True when an element is an unhosted standalone local geometry declaration
+/// without host/data coordinate spaces, data callbacks, markers, pixel images
+/// or default/host-bound path text.
+pub(crate) fn element_is_standalone_local(el: &Element) -> bool {
+    if !element_local_fields_valid(el) {
         return false;
     }
     match &el.kind {
@@ -5313,6 +5320,225 @@ fn collect_tile_paths(
         _ => {}
     }
     Ok(())
+}
+
+fn transform_legend_path(
+    svg_d: &str,
+    fill_rule: FillRule,
+    sx: f64,
+    sy: f64,
+    tx: f64,
+    ty: f64,
+) -> Result<String> {
+    let path = Path2D::from_svg_d(svg_d, fill_rule).ok_or_else(|| {
+        Error::Render("legend build draw op has invalid canonical path data".into())
+    })?;
+    let mapped = path.try_map_affine(
+        |(x, y)| -> Result<(f64, f64)> { Ok((sx * x + tx, sy * y + ty)) },
+        |range| -> Result<()> {
+            if range.start.is_multiple_of(1024) {
+                crate::operation::check()?;
+            }
+            Ok(())
+        },
+    )?;
+    Ok(mapped.to_svg_d())
+}
+
+fn scale_legend_dasharray(value: &str, scale: f64) -> String {
+    let mut out = String::new();
+    for token in value.split(|c: char| c.is_ascii_whitespace() || c == ',') {
+        if token.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        if let Ok(number) = token.parse::<f64>() {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{}", number * scale);
+        } else {
+            out.push_str(token);
+        }
+    }
+    out
+}
+
+fn transform_legend_paint(
+    paint: &mut CanonicalSvgPaint,
+    affine: Affine2D,
+    sx: f64,
+    sy: f64,
+    tx: f64,
+    ty: f64,
+    scale: f64,
+) -> Result<()> {
+    match paint {
+        CanonicalSvgPaint::Solid(_) => {}
+        CanonicalSvgPaint::Linear {
+            x1,
+            y1,
+            x2,
+            y2,
+            user_space,
+            transform,
+            ..
+        } => {
+            if *user_space {
+                if let Some(tf) = transform.as_mut() {
+                    *tf = tf.then(affine)?;
+                } else {
+                    *x1 = sx * *x1 + tx;
+                    *y1 = sy * *y1 + ty;
+                    *x2 = sx * *x2 + tx;
+                    *y2 = sy * *y2 + ty;
+                }
+            }
+        }
+        CanonicalSvgPaint::Radial {
+            cx,
+            cy,
+            r,
+            fx,
+            fy,
+            user_space,
+            transform,
+            ..
+        } => {
+            if *user_space {
+                if let Some(tf) = transform.as_mut() {
+                    *tf = tf.then(affine)?;
+                } else {
+                    *cx = sx * *cx + tx;
+                    *cy = sy * *cy + ty;
+                    *r *= scale;
+                    if let Some(value) = fx.as_mut() {
+                        *value = sx * *value + tx;
+                    }
+                    if let Some(value) = fy.as_mut() {
+                        *value = sy * *value + ty;
+                    }
+                }
+            }
+        }
+        CanonicalSvgPaint::Hatch {
+            spacing,
+            width,
+            origin,
+            ..
+        } => {
+            *spacing *= scale;
+            *width *= scale;
+            origin.0 = sx * origin.0 + tx;
+            origin.1 = sy * origin.1 + ty;
+        }
+        CanonicalSvgPaint::Tile {
+            width,
+            height,
+            origin,
+            transform,
+            ..
+        } => {
+            *width *= sx;
+            *height *= sy;
+            origin.0 = sx * origin.0 + tx;
+            origin.1 = sy * origin.1 + ty;
+            if let Some(tf) = transform.as_mut() {
+                *tf = tf.then(affine)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn transform_legend_vector_path(
+    path: &mut CanonicalVectorPath,
+    affine: Affine2D,
+    sx: f64,
+    sy: f64,
+    tx: f64,
+    ty: f64,
+    scale: f64,
+) -> Result<()> {
+    path.svg_d = transform_legend_path(&path.svg_d, path.fill_rule, sx, sy, tx, ty)?;
+    if let Some(fill) = path.fill.as_mut() {
+        transform_legend_paint(fill, affine, sx, sy, tx, ty, scale)?;
+    }
+    if let Some(stroke) = path.stroke.as_mut() {
+        transform_legend_paint(&mut stroke.paint, affine, sx, sy, tx, ty, scale)?;
+        if let Some(gap) = stroke.gap_paint.as_mut() {
+            transform_legend_paint(gap, affine, sx, sy, tx, ty, scale)?;
+        }
+        stroke.width *= scale;
+        stroke.dashoffset *= scale;
+        if let Some(dasharray) = stroke.dasharray.as_mut() {
+            *dasharray = scale_legend_dasharray(dasharray, scale);
+        }
+    }
+    Ok(())
+}
+
+/// Transform canonical local draw ops by axis-aligned scale and translation.
+pub(crate) fn transform_legend_draw_ops(
+    ops: &[DrawOp],
+    sx: f64,
+    sy: f64,
+    tx: f64,
+    ty: f64,
+) -> Result<Vec<DrawOp>> {
+    if ![sx, sy, tx, ty].into_iter().all(f64::is_finite) || sx <= 0.0 || sy <= 0.0 {
+        return Err(Error::Render(
+            "legend draw operand transform must be finite with positive scale".into(),
+        ));
+    }
+    let affine = Affine2D::matrix(sx, 0.0, 0.0, sy, tx, ty)?;
+    let scale = sx.max(sy);
+    let mut out = Vec::new();
+    crate::data::source::reserve_source(&mut out, ops.len())?;
+    for op in ops {
+        crate::operation::check()?;
+        match op {
+            DrawOp::BeginGroup {
+                opacity,
+                blend,
+                isolation,
+            } => out.push(DrawOp::BeginGroup {
+                opacity: *opacity,
+                blend: *blend,
+                isolation: *isolation,
+            }),
+            DrawOp::EndGroup => out.push(DrawOp::EndGroup),
+            DrawOp::BeginPathClip { svg_d, fill_rule } => out.push(DrawOp::BeginPathClip {
+                svg_d: transform_legend_path(svg_d, *fill_rule, sx, sy, tx, ty)?,
+                fill_rule: *fill_rule,
+            }),
+            DrawOp::EndClip => out.push(DrawOp::EndClip),
+            DrawOp::Path(path) => {
+                let mut next = path.clone();
+                transform_legend_vector_path(&mut next, affine, sx, sy, tx, ty, scale)?;
+                out.push(DrawOp::Path(next));
+            }
+            DrawOp::Image(image) => {
+                let mut next = image.clone();
+                if let Some(mat) = next.transform.as_mut() {
+                    *mat = mat.then(affine)?;
+                } else {
+                    next.x = sx * next.x + tx;
+                    next.y = sy * next.y + ty;
+                    next.width *= sx;
+                    next.height *= sy;
+                }
+                out.push(DrawOp::Image(next));
+            }
+            DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
+            DrawOp::BeginRectClip(_) | DrawOp::Text { .. } => {
+                return Err(Error::Render(
+                    "legend build draw ops do not support this recorded operation".into(),
+                ))
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn translate_canonical_paint(paint: &mut CanonicalSvgPaint, dx: f64, dy: f64) {

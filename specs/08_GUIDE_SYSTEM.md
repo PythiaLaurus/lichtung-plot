@@ -238,12 +238,48 @@ without fabricating RGBA. An image part cannot be the coefficient target of
 changing other parts of a combined key. Image symbols remain unavailable in
 Canvas recipes like the other `LegendSymbol` declarations.
 
+`LegendSymbol::build(callback)` accepts `Fn() -> Result<Element> + Send + Sync + 'static`
+and adds one callback-built local key without executing the callback at declaration,
+cloning, equality, inspection or recipe capture. The callback returns a standalone
+local Element and never receives a backend, mutable scene or Output handle. When
+the key is effective, the callback runs once per declaration identity in the
+current operation before measurement and its validated local DrawOps are cached
+only in that operation; clones, repeated key references, layout feedback,
+preflight retries, picking and later exports reuse the same frozen geometry.
+Hidden, suppressed or replaced declarations are not invoked. Callback errors are
+returned unchanged and remain retryable; no internal lock is held while invoking
+the callback.
+
+Returned local geometry may contain paths (including holes and fill rules),
+polygons, rectangles, inline points/lines/segments/arcs/curves/ribbons, image
+assets and nested groups with local transforms, relative group placement,
+offsets, clips, opacity/compositing and local path effects. Host/read-element
+environments, data-bound templates or markers, non-local data/panel/figure
+coordinate spaces, text/path text, PixelImage, pre-rendered frozen fragments and
+nested Element::custom callbacks (recursive callbacks) are rejected explicitly.
+The callback key shares the image key box rules: `KeySize::Native`,
+positive finite explicit CSS dimensions, or `KeySize::Intrinsic` from an
+explicit local viewport or the measured clipped local ink (requiring visible ink
+or a viewport); `.fit(ObjectFit)` and `.position(ObjectPosition)` use the
+same sizing-before-positioning and clipping semantics without pre-rasterizing.
+Explicit or intrinsic larger boxes reserve real key and legend space before
+placement; viewport or frame clipping, negative origins, holes, transparent
+regions and vector publication remain exact. Visible callback-built ink returns
+`GuideHit::Custom { section, index, part }` with the real flattened part
+ordinal and no fabricated RGBA; transparent regions pass through to underlying
+keys. Callback parts are invalid alpha coefficient targets (explicit error),
+while selecting another component of a combined key preserves the callback part.
+Callback keys are unavailable in Canvas recipes like other LegendSymbol
+declarations; callback declarations are never serialized into TOML.
+
 In a Rust `PickFrame`, a point, line, outlined fill or part of an overlay
-returns `GuideHit::Symbol { section, index, part, color, outline }`. These
-are the source section, key ordinal and flattened part ordinal (zero-based),
-and the original body or line RGBA and optional outline RGBA. Body and
-outline are one pick owner. Only visible parts contribute hits, front to
-back. The panel is the actual Canvas anchor. A lone outline-free fill
+returns `GuideHit::Symbol { section, index, part, color, outline }` with the
+original body or line RGBA and optional outline RGBA. A callback key or image
+key returns `GuideHit::Custom { section, index, part }` or
+`GuideHit::Image { section, index, part }` without fabricating a color. Hits
+report the source section, key ordinal and flattened part ordinal (zero-based).
+Body and outline are one pick owner. Only visible parts contribute hits, front
+to back. The panel is the actual Canvas anchor. A lone outline-free fill
 retains the swatch contract below.
 
 In Python, import `LegendGroup`, `LegendEntry` and `LegendSymbol` from

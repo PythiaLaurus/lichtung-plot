@@ -225,10 +225,10 @@ fn reserve_authored_counts(
     }
     if matches!(
         declaration.symbol.0.get(component),
-        Some(SymbolPart::Image(_))
+        Some(SymbolPart::Image(_) | SymbolPart::Build(_))
     ) {
         return Err(Error::Data(
-            "alpha legend cannot target an image symbol part".into(),
+            "alpha legend cannot target an image or callback symbol part".into(),
         ));
     }
     let (entry_count, default_samples) = match declaration.mapping.as_ref() {
@@ -269,7 +269,8 @@ fn reserve_authored_counts(
         }
     };
 
-    let (mut points, mut lines, mut fills, mut images) = (0usize, 0usize, 0usize, 0usize);
+    let (mut points, mut lines, mut fills, mut images, mut builds) =
+        (0usize, 0usize, 0usize, 0usize, 0usize);
     for part in &declaration.symbol.0 {
         crate::operation::check()?;
         match part {
@@ -277,6 +278,7 @@ fn reserve_authored_counts(
             SymbolPart::Line { .. } => lines += 1,
             SymbolPart::Fill { .. } => fills += 1,
             SymbolPart::Image(_) => images += 1,
+            SymbolPart::Build(_) => builds += 1,
         }
     }
     let add_product = |target: &mut u32, parts: usize| -> Result<()> {
@@ -294,6 +296,7 @@ fn reserve_authored_counts(
     add_product(&mut next.lines, lines)?;
     add_product(&mut next.fills, fills)?;
     add_product(&mut next.images, images)?;
+    add_product(&mut next.builds, builds)?;
     *counts = next;
     Ok((component, default_samples))
 }
@@ -311,9 +314,9 @@ fn format_authored_numeric(
         super::Glyph::Point(_) => crate::formatting::NumericRole::PointAlphaLabels,
         super::Glyph::Line(_) => crate::formatting::NumericRole::LineAlphaLabels,
         super::Glyph::Fill(_) => crate::formatting::NumericRole::FillAlphaLabels,
-        super::Glyph::Image(_) => {
+        super::Glyph::Image(_) | super::Glyph::Build(_) => {
             return Err(Error::Data(
-                "alpha legend cannot target an image symbol part".into(),
+                "alpha legend cannot target an image or callback symbol part".into(),
             ))
         }
     };
@@ -347,9 +350,9 @@ fn build_authored_entry(
         Glyph::Point(style) => style.color = style.color.with_alpha(alpha),
         Glyph::Line(style) => style.color = style.color.with_alpha(alpha),
         Glyph::Fill(style) => style.color = style.color.with_alpha(alpha),
-        Glyph::Image(_) => {
+        Glyph::Image(_) | Glyph::Build(_) => {
             return Err(Error::Data(
-                "alpha legend cannot target an image symbol part".into(),
+                "alpha legend cannot target an image or callback symbol part".into(),
             ))
         }
     }
@@ -437,7 +440,7 @@ impl PreparedAuthoredAlphaSection {
                 .symbol
                 .0
                 .iter()
-                .map(|part| Glyph::resolve(part, context.theme)),
+                .map(|part| Glyph::resolve(part, context.theme, Some(context.operation))),
         )?;
         let (entries, numeric) = match declaration.mapping.as_ref() {
             AlphaMapping::Linear { .. }

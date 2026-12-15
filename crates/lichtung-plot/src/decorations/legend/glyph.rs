@@ -1,12 +1,20 @@
 //! A glyph is a single native paint operation. Scientific keys project their
 //! role slots; literal keys retain the author's complete back-to-front sequence.
 
+use std::sync::Arc;
+
 use super::{
     FillStyle, LegendCall, LegendMetrics, LineStyle, Point2D, PointStyle, ResolvedGuideKey,
 };
-use crate::composition::{FixedSource, ImageRendering, PlacedContent};
-use crate::guides::symbol::{check_pattern, check_shape, ImagePart, KeySize, SymbolPart};
-use crate::style::StyleOverride;
+use crate::composition::{fitted_object_size, FixedSource, ImageRendering, PlacedContent};
+use crate::font::canonical::OperationContext;
+use crate::guides::symbol::{
+    check_pattern, check_shape, BuildCallback, ImagePart, KeySize, KeySpec, SymbolPart,
+};
+use crate::layout::Rect;
+use crate::orchestrator::elements_draw::{transform_legend_draw_ops, DrawOp};
+use crate::render::backend::Backend;
+use crate::style::{FillRule, StyleOverride};
 use crate::theme::ResolvedTheme;
 use crate::{Color, Error, Result};
 
@@ -16,21 +24,35 @@ pub(super) enum Glyph {
     Line(LineStyle),
     Point(PointStyle),
     Image(ImagePart),
+    Build(BuildGlyph),
 }
 
-impl ImagePart {
-    fn frame_size(&self, metrics: &LegendMetrics) -> Result<(f64, f64)> {
+#[derive(Debug, Clone)]
+pub(super) struct BuildGlyph {
+    callback: BuildCallback,
+    content: Arc<crate::decorations::legend::build::BuildContent>,
+    key: KeySpec,
+}
+
+impl PartialEq for BuildGlyph {
+    fn eq(&self, other: &Self) -> bool {
+        self.callback == other.callback && self.key == other.key
+    }
+}
+
+impl KeySpec {
+    fn frame_size(
+        &self,
+        metrics: &LegendMetrics,
+        intrinsic: Option<(f64, f64)>,
+        missing: &'static str,
+    ) -> Result<(f64, f64)> {
         let size = match self.key_size {
             KeySize::Native => {
                 let half_height = metrics.font_size * 0.32;
                 (metrics.handle_w, half_height * 2.0)
             }
-            KeySize::Intrinsic => self.asset.complete_intrinsic_size().ok_or_else(|| {
-                Error::Data(
-                    "intrinsic legend image key_size requires an image with intrinsic CSS width and height"
-                        .into(),
-                )
-            })?,
+            KeySize::Intrinsic => intrinsic.ok_or_else(|| Error::Data(missing.into()))?,
             KeySize::Explicit { width, height } => (width, height),
         };
         if ![size.0, size.1]
@@ -38,17 +60,57 @@ impl ImagePart {
             .all(|value| value.is_finite() && value > 0.)
         {
             return Err(Error::Data(
-                "legend image key_size dimensions must be finite and positive".into(),
+                "legend key_size dimensions must be finite and positive".into(),
             ));
         }
         Ok(size)
     }
 
+    fn placement(
+        &self,
+        metrics: &LegendMetrics,
+        center: Point2D,
+        intrinsic: Option<(f64, f64)>,
+        missing: &'static str,
+    ) -> Result<(Rect, Option<Rect>)> {
+        let (width, height) = self.frame_size(metrics, intrinsic, missing)?;
+        let frame = Rect::new(
+            center.x - width / 2.,
+            -(center.y + height / 2.),
+            width,
+            height,
+        )?;
+        let object = match intrinsic {
+            Some(natural) => {
+                let (object_width, object_height) =
+                    fitted_object_size(natural, natural.0 / natural.1, (width, height), self.fit)?;
+                let (dx, dy) = self
+                    .position
+                    .offset((width - object_width, height - object_height));
+                Some(Rect::new(
+                    frame.left() + dx,
+                    frame.top() + dy,
+                    object_width,
+                    object_height,
+                )?)
+            }
+            None => None,
+        };
+        Ok((frame, object))
+    }
+}
+
+impl ImagePart {
     fn content(&self, metrics: &LegendMetrics, center: Point2D) -> Result<PlacedContent> {
-        let (width, height) = self.frame_size(metrics)?;
+        let natural = self.asset.complete_intrinsic_size();
+        let (width, height) = self.key.frame_size(
+            metrics,
+            natural,
+            "intrinsic legend image key_size requires an image with intrinsic CSS width and height",
+        )?;
         // Legend coordinates are y-up; this stored frame is top-down around
         // zero, ready for the backend's root-height translation at draw time.
-        let frame = crate::layout::Rect::new(
+        let frame = Rect::new(
             center.x - width / 2.,
             -(center.y + height / 2.),
             width,
@@ -57,10 +119,89 @@ impl ImagePart {
         PlacedContent::boxed(
             FixedSource::Image(self.asset.clone()),
             frame,
-            self.fit,
-            self.position,
+            self.key.fit,
+            self.key.position,
             ImageRendering::Auto,
         )
+    }
+}
+
+impl BuildGlyph {
+    fn call(&self, metrics: &LegendMetrics, center: Point2D) -> Result<BuildCall> {
+        let intrinsic = self.content.intrinsic;
+        let natural = intrinsic.map(|bounds| (bounds.width(), bounds.height()));
+        let (frame, object) = self.key.placement(
+            metrics,
+            center,
+            natural,
+            "intrinsic legend build key_size requires visible local ink or an explicit viewport",
+        )?;
+        let object = (!self.content.ops.is_empty()).then_some(object).flatten();
+        Ok(BuildCall {
+            content: Arc::clone(&self.content),
+            frame,
+            object,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct BuildCall {
+    content: Arc<crate::decorations::legend::build::BuildContent>,
+    frame: Rect,
+    object: Option<Rect>,
+}
+
+impl BuildCall {
+    pub(crate) fn frame(&self) -> Rect {
+        self.frame
+    }
+
+    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<()> {
+        let Some(object) = self.object else {
+            return Ok(());
+        };
+        let Some(intrinsic) = self.content.intrinsic else {
+            return Ok(());
+        };
+        if self.content.ops.is_empty() || intrinsic.width() <= 0.0 || intrinsic.height() <= 0.0 {
+            return Ok(());
+        }
+        let sx = object.width() / intrinsic.width();
+        let sy = object.height() / intrinsic.height();
+        let tx = object.left() - intrinsic.left() * sx;
+        let ty = object.top() - intrinsic.top() * sy;
+        let ops = transform_legend_draw_ops(&self.content.ops, sx, sy, tx, ty)?;
+        let frame_path = crate::elements::Path2D::rect(
+            self.frame.left(),
+            self.frame.top(),
+            self.frame.width(),
+            self.frame.height(),
+        )?;
+        let mut wrapped = Vec::new();
+        crate::data::source::reserve_source(&mut wrapped, ops.len() + 4)?;
+        wrapped.push(DrawOp::BeginPathClip {
+            svg_d: frame_path.to_svg_d(),
+            fill_rule: FillRule::NonZero,
+        });
+        if self.content.clip_to_viewport {
+            let object_path = crate::elements::Path2D::rect(
+                object.left(),
+                object.top(),
+                object.width(),
+                object.height(),
+            )?;
+            wrapped.push(DrawOp::BeginPathClip {
+                svg_d: object_path.to_svg_d(),
+                fill_rule: FillRule::NonZero,
+            });
+        }
+        wrapped.extend(ops);
+        if self.content.clip_to_viewport {
+            wrapped.push(DrawOp::EndClip);
+        }
+        wrapped.push(DrawOp::EndClip);
+        backend.draw_legend_ops_math(&wrapped)
     }
 }
 
@@ -71,13 +212,18 @@ impl PartialEq for Glyph {
             (Self::Line(a), Self::Line(b)) => super::optional_line_style_eq(Some(a), Some(b)),
             (Self::Point(a), Self::Point(b)) => super::optional_point_style_eq(Some(a), Some(b)),
             (Self::Image(a), Self::Image(b)) => a == b,
+            (Self::Build(a), Self::Build(b)) => a == b,
             _ => false,
         }
     }
 }
 
 impl Glyph {
-    pub(super) fn resolve(part: &SymbolPart, theme: &ResolvedTheme) -> Result<Self> {
+    pub(super) fn resolve(
+        part: &SymbolPart,
+        theme: &ResolvedTheme,
+        operation: Option<&OperationContext>,
+    ) -> Result<Self> {
         let marks = &theme.marks;
         let paint = |color: Option<Color>, alpha| {
             color.unwrap_or_else(|| Color::from(marks.get_accents().seeds()[0]).with_alpha(alpha))
@@ -132,6 +278,24 @@ impl Glyph {
                 })
             }
             SymbolPart::Image(image) => Self::Image(image.clone()),
+            SymbolPart::Build(build) => {
+                let content = crate::decorations::legend::build::evaluate_build(
+                    &build.callback,
+                    theme,
+                    operation,
+                )?;
+                if matches!(build.key.key_size, KeySize::Intrinsic) && content.intrinsic.is_none() {
+                    return Err(Error::Data(
+                        "intrinsic legend build key_size requires visible local ink or an explicit viewport"
+                            .into(),
+                    ));
+                }
+                Self::Build(BuildGlyph {
+                    callback: build.callback.clone(),
+                    content,
+                    key: build.key.clone(),
+                })
+            }
         })
     }
 
@@ -149,7 +313,7 @@ impl Glyph {
                     outline.color = outline.color.with_alpha(1.);
                 }
             }
-            Self::Image(_) => {}
+            Self::Image(_) | Self::Build(_) => {}
         }
     }
 
@@ -182,6 +346,7 @@ impl Glyph {
             ),
             Self::Point(style) => LegendCall::Point([center], style, address),
             Self::Image(image) => LegendCall::Image(image.content(metrics, center)?, address),
+            Self::Build(build) => LegendCall::Build(build.call(metrics, center)?, address),
         })
     }
 }
@@ -221,6 +386,19 @@ impl KeyAddress {
             part,
         }
     }
+
+    pub(super) fn custom_hit(self) -> super::GuideHit {
+        let Self {
+            section,
+            index,
+            part,
+        } = self;
+        super::GuideHit::Custom {
+            section,
+            index,
+            part,
+        }
+    }
 }
 
 impl ResolvedGuideKey {
@@ -247,7 +425,9 @@ impl ResolvedGuideKey {
                 Glyph::Fill(style) => round.observe_legend_glyph(None, None, Some(style))?,
                 Glyph::Line(style) => round.observe_legend_glyph(None, Some(style), None)?,
                 Glyph::Point(style) => round.observe_legend_glyph(Some(style), None, None)?,
-                Glyph::Image(_) => round.observe_legend_glyph(None, None, None)?,
+                Glyph::Image(_) | Glyph::Build(_) => {
+                    round.observe_legend_glyph(None, None, None)?;
+                }
             }
         }
         Ok(())

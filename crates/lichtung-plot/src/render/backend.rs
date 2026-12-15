@@ -430,6 +430,17 @@ pub trait Backend {
         ))
     }
 
+    /// Replay callback-built legend draw ops stored top-down around zero.
+    #[doc(hidden)]
+    fn draw_legend_ops_math(
+        &mut self,
+        _ops: &[crate::orchestrator::elements_draw::DrawOp],
+    ) -> Result<(), Error> {
+        Err(Error::Render(
+            "backend does not support legend build draw ops".into(),
+        ))
+    }
+
     /// Begin a compositing `<g>` scope with opacity, W3C blend mode, and isolation (`03`).
     #[doc(hidden)]
     fn begin_composite_group(

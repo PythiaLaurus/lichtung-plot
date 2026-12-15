@@ -163,6 +163,15 @@ pub enum GuideHit {
         /// Zero-based paint order within the flattened key, including transparent parts.
         part: usize,
     },
+    /// One visible part of a callback-built key. No single RGBA paint exists.
+    Custom {
+        /// Zero-based section in the guide panel.
+        section: usize,
+        /// Zero-based key ordinal in the section.
+        index: usize,
+        /// Zero-based paint order within the flattened key, including transparent parts.
+        part: usize,
+    },
     /// A standalone outline-free fill in [`LegendGroup::entries`], [`LegendGroup::swatches`],
     /// [`LegendGroup::alpha`] or a standalone [`LegendEntry`] / [`LegendSymbol`].
     Swatch {
@@ -389,10 +398,13 @@ impl LegendGroup {
         if let Some(part) = component {
             if matches!(
                 symbol.0.get(part),
-                Some(crate::guides::symbol::SymbolPart::Image(_))
+                Some(
+                    crate::guides::symbol::SymbolPart::Image(_)
+                        | crate::guides::symbol::SymbolPart::Build(_)
+                )
             ) {
                 return Err(Error::Data(
-                    "alpha legend cannot target an image symbol part".into(),
+                    "alpha legend cannot target an image or callback symbol part".into(),
                 ));
             }
         }
@@ -425,10 +437,13 @@ impl LegendGroup {
         }
         if matches!(
             alpha.symbol.0.get(part),
-            Some(crate::guides::symbol::SymbolPart::Image(_))
+            Some(
+                crate::guides::symbol::SymbolPart::Image(_)
+                    | crate::guides::symbol::SymbolPart::Build(_)
+            )
         ) {
             return Err(Error::Data(
-                "alpha legend cannot target an image symbol part".into(),
+                "alpha legend cannot target an image or callback symbol part".into(),
             ));
         }
         if alpha.component != Some(part) {

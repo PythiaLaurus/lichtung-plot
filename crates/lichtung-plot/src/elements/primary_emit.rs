@@ -1804,6 +1804,12 @@ impl Backend for PrimaryOverrideBackend<'_> {
     ) -> Result<()> {
         self.inner.draw_fixed_content_math(content)
     }
+    fn draw_legend_ops_math(
+        &mut self,
+        ops: &[crate::orchestrator::elements_draw::DrawOp],
+    ) -> Result<()> {
+        self.inner.draw_legend_ops_math(ops)
+    }
 
     fn begin_composite_group(
         &mut self,

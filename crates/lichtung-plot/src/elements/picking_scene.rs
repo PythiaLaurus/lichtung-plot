@@ -2879,6 +2879,19 @@ impl Backend for PickSceneBuilder {
         let content = content.shifted_y(self.height)?;
         self.draw_fixed_content(&content)
     }
+    fn draw_legend_ops_math(
+        &mut self,
+        ops: &[crate::orchestrator::elements_draw::DrawOp],
+    ) -> Result<()> {
+        let shifted = crate::orchestrator::elements_draw::transform_legend_draw_ops(
+            ops,
+            1.0,
+            1.0,
+            0.0,
+            self.height,
+        )?;
+        crate::orchestrator::elements_draw::replay_draw_ops(&shifted, self)
+    }
 }
 
 fn canonical_box_to_krect(b: CanonicalBox) -> KRect {
