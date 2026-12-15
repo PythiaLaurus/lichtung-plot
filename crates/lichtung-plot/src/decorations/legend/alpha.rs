@@ -199,7 +199,7 @@ pub(crate) struct PreparedAuthoredAlphaSection {
 
 #[derive(Clone, Copy)]
 pub(super) struct AuthoredAlphaContext<'a> {
-    pub(super) cell: (usize, usize),
+    pub(super) owner: super::discrete::AuthoredGuideOwner<'a>,
     pub(super) section: usize,
     pub(super) format: Option<&'a Arc<crate::NumericFormat>>,
     pub(super) theme: &'a crate::theme::ResolvedTheme,
@@ -304,8 +304,6 @@ fn format_authored_numeric(
     target: &super::Glyph,
     context: AuthoredAlphaContext<'_>,
 ) -> Result<crate::numeric::set::FormattedSet> {
-    use std::fmt::Write as _;
-
     let Some(format) = context.format else {
         return crate::numeric::set::guide_presentation(values, None);
     };
@@ -319,26 +317,8 @@ fn format_authored_numeric(
             ))
         }
     };
-    let mut scope = String::new();
-    reserve_source_string(&mut scope, 48)?;
-    write!(scope, "standalone alpha section {}", context.section)
-        .expect("admitted standalone alpha scope");
-    let owner = crate::numeric::context::OwnerInfo {
-        kind: None,
-        layer_slot: crate::elements::LayerSlot::Primary,
-        canvas: Some(context.cell),
-        facet: None,
-        original_facet: None,
-        shared: false,
-        scope: Some(scope),
-        alpha_guide: None,
-        matrix_variable: None,
-    };
-    let binding = crate::numeric::source::NumericBinding {
-        operation: context.operation,
-        owner: &owner,
-        plot_id: None,
-    };
+    let owner = context.owner.numeric_owner("alpha", context.section)?;
+    let binding = context.owner.numeric_binding(context.operation, &owner);
     crate::numeric::set::guide_presentation_with_domain(
         values,
         Some((
@@ -1137,7 +1117,7 @@ mod tests {
         let result = PreparedAuthoredAlphaSection::prepare(
             declaration,
             AuthoredAlphaContext {
-                cell: (0, 0),
+                owner: super::super::discrete::AuthoredGuideOwner::standalone((0, 0)),
                 section: 1,
                 format: Some(&format),
                 theme: &theme,

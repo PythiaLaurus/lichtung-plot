@@ -2264,6 +2264,10 @@ impl PlotDescription {
         self.payload.legend_policy
     }
 
+    pub(crate) fn legend_content_spec(&self) -> &crate::guides::LegendContent {
+        &self.payload.legend_content
+    }
+
     pub(crate) fn legend_position_spec(&self) -> LegendPosition {
         self.payload.legend_policy.position()
     }

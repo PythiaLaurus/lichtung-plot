@@ -1091,6 +1091,54 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
+    /// Replace this Plot's declarative legend content plan.
+    ///
+    /// Pass [`LegendContent::default()`](crate::guides::LegendContent::default)
+    /// to restore automatic legend generation. Incremental additions and
+    /// whole-legend replacement are mutually exclusive; a new call replaces
+    /// the previous plan. Under [`CanvasLegendPolicy::Shared`](crate::guides::CanvasLegendPolicy::Shared),
+    /// participating Plots may prepend or append groups, while Plot-level
+    /// replacement is rejected.
+    /// ```
+    /// use lichtung_plot::{
+    ///     Color, NumericValues, Plot,
+    ///     guides::{LegendContent, LegendEntry, LegendGroup, LegendSymbol},
+    /// };
+    /// let note = LegendGroup::entries([LegendEntry::new(
+    ///     "threshold",
+    ///     LegendSymbol::line(Color::rgb(20, 40, 80)),
+    /// )])?;
+    /// let plot = Plot::scatter(
+    ///     NumericValues::new("x", [0.0, 1.0]),
+    ///     NumericValues::new("y", [1.0, 0.0]),
+    /// )
+    /// .legend_content(LegendContent::append(note)?);
+    /// assert_eq!(plot.get_legend_content().append_groups().len(), 1);
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    /// Erased plots do not expose this setter:
+    /// ```compile_fail
+    /// use lichtung_plot::{Plot, guides::LegendContent};
+    /// fn erased(plot: Plot) { let _ = plot.legend_content(LegendContent::default()); }
+    /// ```
+    #[must_use]
+    pub fn legend_content(mut self, content: crate::guides::LegendContent) -> Self
+    where
+        K: crate::kind::Legend,
+    {
+        self.description.payload_mut().legend_content = content;
+        self
+    }
+
+    /// Borrow this Plot's declared [`LegendContent`](crate::guides::LegendContent) plan.
+    #[must_use]
+    pub fn get_legend_content(&self) -> &crate::guides::LegendContent
+    where
+        K: crate::kind::Legend,
+    {
+        self.description.legend_content_spec()
+    }
+
     /// Select a centered or deterministic source-row-displaced raw-observation
     /// overlay for a boxplot or violin plot.
     #[must_use]

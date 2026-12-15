@@ -18,6 +18,7 @@ impl PlotDescription {
     )]
     pub(crate) fn validate_configuration(&self, kind: PlotKind) -> Result<(), Error> {
         self.validate_display_text()?;
+        self.legend_content_spec().validate()?;
         self.x_axis_spec().validate("x-axis")?;
         self.y_axis_spec().validate("y-axis")?;
         self.x_axis_spec().scale.validate()?;
