@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use num_bigint::BigInt;
 
 use crate::layout::fit::{FitFailure, FitOutcome, FitScope};
-use crate::layout::kernel::FitKind;
+use crate::layout::kernel::{FitKind, LocalTrackCursor};
 use crate::layout::{ComponentAddress, PositionComponent};
 use crate::Error;
 
@@ -760,16 +760,17 @@ pub(crate) fn allocate_cut_axis(
         .ok_or_else(|| Error::Render("Canvas cut constraint count overflowed".into()))?;
     let mut constraints = admitted(constraint_count)?;
     let track_pref = i128::from(declared_em.unwrap_or(1).max(1));
-    let local_track = |track: usize| {
-        local_tracks
-            .iter()
-            .any(|&(start, end)| start <= track && track < end)
-    };
+    let local_active = !local_tracks.is_empty();
+    let mut local = LocalTrackCursor::new(local_tracks);
     for (track, edges) in insets.iter().enumerate() {
         crate::operation::check()?;
         let inset_sum = i128::from(edges[0]) + i128::from(edges[1]);
         let (rate, constant) = linear_span(track, track);
-        let pref = if local_track(track) { 1 } else { track_pref };
+        let pref = if local_active && local.contains(track) {
+            1
+        } else {
+            track_pref
+        };
         constraints.push(AxisConstraint {
             start: track,
             end: track,
