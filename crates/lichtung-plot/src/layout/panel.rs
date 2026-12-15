@@ -284,11 +284,20 @@ pub struct Projection {
     transforms: Option<std::sync::Arc<ProjectionTransforms>>,
 }
 
-/// Extra scientific tick pick metadata retained on a supplier Plot only during `render_for_picking()`.
+/// Supplier-side state retained only for primary Plot axes actively borrowed by `Axis::from_panel`.
 #[derive(Debug, Default)]
-pub(crate) struct AxisPickSource {
+pub(crate) struct BorrowedAxisSource {
+    pub(crate) major_scaled: Option<Vec<f64>>,
+    pub(crate) minor_scaled: Option<Vec<f64>>,
     pub(crate) unlabelled_major: Option<UnlabelledOperands>,
     pub(crate) minor_source_indices: Option<Vec<usize>>,
+}
+
+/// Unquantized scalar forward results captured during a borrowed supplier axis measurement.
+#[derive(Debug, Default)]
+pub(crate) struct AxisScaledCapture {
+    pub(crate) major: Vec<f64>,
+    pub(crate) minor: Vec<f64>,
 }
 
 /// A complete plot layout: scales, projection, frame, grid, axes.

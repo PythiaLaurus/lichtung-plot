@@ -453,8 +453,10 @@ impl InteriorRoute {
         let assigned = context
             .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
             .axes;
+        let borrowed_channels = context.registered.policy.borrowed_axes;
         let capture_picking = context.operation.pick_collector.is_some();
-        let mut pick_sources: [crate::layout::panel::AxisPickSource; 2] = Default::default();
+        let mut borrowed_sources: [Option<crate::layout::panel::BorrowedAxisSource>; 2] =
+            [None, None];
         let mut axes = fit::collect(
             "native coordinate axes",
             (0..2).map(|side| {
@@ -540,7 +542,7 @@ impl InteriorRoute {
                 } else {
                     Vec::new()
                 };
-                if capture_picking && eff_visible[side] {
+                if borrowed_channels[side] && capture_picking && eff_visible[side] {
                     let unlabelled_major = if ticks.unlabelled.is_some() {
                         ticks.unlabelled
                     } else if side == 0 && inputs.logarithmic() && has_exact_ticks {
@@ -564,10 +566,14 @@ impl InteriorRoute {
                     } else {
                         None
                     };
-                    pick_sources[side] = crate::layout::panel::AxisPickSource {
-                        unlabelled_major,
-                        minor_source_indices: minor.source_indices,
-                    };
+                    if unlabelled_major.is_some() || minor.source_indices.is_some() {
+                        borrowed_sources[side] = Some(crate::layout::panel::BorrowedAxisSource {
+                            major_scaled: None,
+                            minor_scaled: None,
+                            unlabelled_major,
+                            minor_source_indices: minor.source_indices,
+                        });
+                    }
                 }
                 Ok(Axis {
                     label: inputs.copy_label(side)?,
@@ -592,7 +598,16 @@ impl InteriorRoute {
             x_axis,
             y_axis,
         };
-        let frozen = layout.measure_axes_with_inputs(
+        let mut scaled_captures: [Option<crate::layout::panel::AxisScaledCapture>; 2] =
+            [AxisSide::Bottom, AxisSide::Left].map(|axis_side| {
+                let side = usize::from(axis_side == AxisSide::Left);
+                (borrowed_channels[side]
+                    && eff_visible[side]
+                    && !layout.projection.axis_mapping(axis_side).scale.is_linear())
+                .then(Default::default)
+            });
+        let [x_capture, y_capture] = &mut scaled_captures;
+        let frozen = layout.measure_axes_with_capture(
             &request.with_text_projection(
                 context.registered,
                 &layout,
@@ -606,8 +621,20 @@ impl InteriorRoute {
                     .clone_from(&request.text_layouts.ticks[side]);
                 input
             }),
+            [x_capture.as_mut(), y_capture.as_mut()],
             || CoordinateLayoutInputs::new(request),
         )?;
+        for (slot, capture) in borrowed_sources.iter_mut().zip(scaled_captures) {
+            if let Some(capture) = capture {
+                let major = (!capture.major.is_empty()).then_some(capture.major);
+                let minor = (!capture.minor.is_empty()).then_some(capture.minor);
+                if major.is_some() || minor.is_some() {
+                    let entry = slot.get_or_insert_with(Default::default);
+                    entry.major_scaled = major;
+                    entry.minor_scaled = minor;
+                }
+            }
+        }
         let marks = super::measure_selected_interior(context, &layout, request)?;
         let mut result = PlotRenderResult::new(
             layout,
@@ -621,8 +648,8 @@ impl InteriorRoute {
         [result.x_tick_keys, result.y_tick_keys] = keys;
         result.x_domain = domains[0];
         result.y_domain = domains[1];
-        if capture_picking {
-            result.axis_picking = Some(Box::new(pick_sources));
+        if borrowed_sources[0].is_some() || borrowed_sources[1].is_some() {
+            result.borrowed_axes = Some(Box::new(borrowed_sources));
         }
         Ok(result)
     }

@@ -268,6 +268,7 @@ impl AxisSource {
             side,
             reference,
             &axis,
+            None,
             tick_picking,
             theme,
             Some(binding),
@@ -277,14 +278,14 @@ impl AxisSource {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "consumes the supplier Plot's selected layout and optional picking metadata on the target panel span"
+        reason = "consumes the supplier Plot's selected layout and optional borrowed-axis capture on the target panel span"
     )]
     pub(crate) fn measure_borrowed(
         &self,
         panel: PixelRect,
         source_layout: &Layout,
         source_side: usize,
-        source_picking: Option<&crate::layout::panel::AxisPickSource>,
+        source_capture: Option<&crate::layout::panel::BorrowedAxisSource>,
         theme: &TextRequestContext<'_, '_>,
         operation: &crate::font::canonical::OperationContext,
         scope: &FitScope,
@@ -305,6 +306,11 @@ impl AxisSource {
         } else {
             AxisSide::Left
         };
+        let source_nonlinear = !source_layout
+            .projection
+            .axis_mapping(source_axis_side)
+            .scale
+            .is_linear();
         let projection =
             source_layout
                 .projection
@@ -314,13 +320,53 @@ impl AxisSource {
         } else {
             &source_layout.y_axis
         };
+        let built = self.build_borrowed_axis(
+            source_axis,
+            source_capture,
+            source_nonlinear,
+            side,
+            theme,
+            operation.pick_collector.is_some(),
+        )?;
+        self.freeze_panel_plan(
+            panel,
+            &projection,
+            side,
+            reference,
+            &built.axis,
+            built.minor_scaled,
+            built.tick_picking,
+            theme,
+            None,
+            scope,
+        )
+    }
+
+    fn build_borrowed_axis<'a>(
+        &self,
+        source_axis: &Axis,
+        source_capture: Option<&'a crate::layout::panel::BorrowedAxisSource>,
+        source_nonlinear: bool,
+        side: AxisSide,
+        theme: &TextRequestContext<'_, '_>,
+        capture_picking: bool,
+    ) -> Result<BuiltBorrowedAxis<'a>> {
         let labels = self.parts.labels && !theme.tick_text_appearance(side).hidden();
         let major_labels = self.major_labels(theme);
-        let capture_picking = operation.pick_collector.is_some();
-
+        let major_scaled = if self.minor_only {
+            None
+        } else {
+            validated_scaled(
+                source_capture.and_then(|capture| capture.major_scaled.as_deref()),
+                source_axis.ticks.len(),
+                source_nonlinear,
+                "major",
+            )?
+        };
         let (ticks, numeric, unlabelled_major) = borrowed_major_payload(
             source_axis,
-            source_picking,
+            source_capture,
+            major_scaled,
             self.minor_only,
             major_labels,
             capture_picking,
@@ -328,12 +374,17 @@ impl AxisSource {
         let (minor_ticks, minor_numeric, unlabelled_minor, minor_source_indices) =
             borrowed_minor_payload(
                 source_axis,
-                source_picking,
+                source_capture,
                 self.borrowed_major_only(),
                 labels,
                 capture_picking,
             )?;
-
+        let minor_scaled = validated_scaled(
+            source_capture.and_then(|capture| capture.minor_scaled.as_deref()),
+            minor_ticks.len(),
+            source_nonlinear,
+            "minor",
+        )?;
         admit_borrowed_text(
             theme,
             side,
@@ -345,7 +396,6 @@ impl AxisSource {
             &minor_ticks,
             minor_numeric.as_deref(),
         )?;
-
         let title = if self.parts.title {
             self.borrowed_title_override()
                 .or(source_axis.label.as_ref())
@@ -354,7 +404,6 @@ impl AxisSource {
         } else {
             None
         };
-
         let tick_picking = picking::AxisTickPickData::capture(
             capture_picking,
             None,
@@ -379,17 +428,11 @@ impl AxisSource {
             numeric,
             temporal_context: None,
         };
-        self.freeze_panel_plan(
-            panel,
-            &projection,
-            side,
-            reference,
-            &axis,
+        Ok(BuiltBorrowedAxis {
+            axis,
+            minor_scaled,
             tick_picking,
-            theme,
-            None,
-            scope,
-        )
+        })
     }
 
     #[expect(
@@ -403,6 +446,7 @@ impl AxisSource {
         side: AxisSide,
         reference: AxisRef,
         axis: &Axis,
+        minor_scaled: Option<&[f64]>,
         tick_picking: Option<picking::AxisTickPickData>,
         theme: &TextRequestContext<'_, '_>,
         temporal_binding: Option<NumericBinding<'_>>,
@@ -415,7 +459,15 @@ impl AxisSource {
             .get_frame()
             .map(|frame| crate::theme::axis::stroke_style(frame.get_stroke()))
             .transpose()?;
-        let mut axis = axis.measure(projection, side, theme, &standard, scope)?;
+        let mut axis = axis.measure_with_scaled(
+            projection,
+            side,
+            theme,
+            &standard,
+            scope,
+            minor_scaled,
+            None,
+        )?;
         // Discontinuities belong to this spine, even with tick strokes off.
         axis.break_style.clone_from(&style);
         if matches!(self.side, Edge::Top | Edge::Right) {
@@ -433,6 +485,12 @@ impl AxisSource {
     }
 }
 
+struct BuiltBorrowedAxis<'a> {
+    axis: Axis,
+    minor_scaled: Option<&'a [f64]>,
+    tick_picking: Option<picking::AxisTickPickData>,
+}
+
 type BorrowedMajorPayload = (
     Vec<crate::layout::DisplayTick>,
     Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
@@ -446,9 +504,27 @@ type BorrowedMinorPayload = (
     Option<Vec<usize>>,
 );
 
+fn validated_scaled<'a>(
+    values: Option<&'a [f64]>,
+    expected_len: usize,
+    nonlinear: bool,
+    kind: &str,
+) -> Result<Option<&'a [f64]>> {
+    if expected_len == 0 {
+        return Ok(None);
+    }
+    if nonlinear && values.is_none_or(|scaled| scaled.len() != expected_len) {
+        return Err(Error::Render(
+            format!("borrowed nonlinear axis missing supplier scaled {kind} coordinates").into(),
+        ));
+    }
+    Ok(values)
+}
+
 fn borrowed_major_payload(
     source_axis: &Axis,
-    source_picking: Option<&crate::layout::panel::AxisPickSource>,
+    source_capture: Option<&crate::layout::panel::BorrowedAxisSource>,
+    major_scaled: Option<&[f64]>,
     minor_only: bool,
     major_labels: bool,
     capture_picking: bool,
@@ -456,17 +532,28 @@ fn borrowed_major_payload(
     if minor_only {
         return Ok((Vec::new(), None, None));
     }
-    let ticks = crate::data::source::collect_source(
-        source_axis
-            .ticks
-            .iter()
-            .map(crate::layout::DisplayTick::try_copy),
-    )?;
+    let ticks = crate::data::source::collect_source(source_axis.ticks.iter().enumerate().map(
+        |(index, tick)| {
+            let scaled = major_scaled.map(|values| values[index]).or(tick.scaled);
+            let label = if major_labels {
+                tick.label.try_copy()?
+            } else if tick.suppressed() {
+                crate::Text::new("")
+            } else {
+                tick.label.appearance_only()
+            };
+            Ok(crate::layout::DisplayTick {
+                position: tick.position,
+                scaled,
+                label,
+            })
+        },
+    ))?;
     let has_major = !ticks.is_empty();
     if major_labels && has_major {
         let numeric = source_axis.numeric.clone();
         let unlabelled = if capture_picking && numeric.is_none() {
-            source_picking
+            source_capture
                 .and_then(|pick| pick.unlabelled_major.as_ref())
                 .map(picking::try_copy_unlabelled)
                 .transpose()?
@@ -478,7 +565,7 @@ fn borrowed_major_payload(
     let unlabelled = if capture_picking && has_major {
         match source_axis.numeric.as_deref() {
             Some(set) => Some(picking::unlabelled_from_set(set)?),
-            None => source_picking
+            None => source_capture
                 .and_then(|pick| pick.unlabelled_major.as_ref())
                 .map(picking::try_copy_unlabelled)
                 .transpose()?,
@@ -491,7 +578,7 @@ fn borrowed_major_payload(
 
 fn borrowed_minor_payload(
     source_axis: &Axis,
-    source_picking: Option<&crate::layout::panel::AxisPickSource>,
+    source_capture: Option<&crate::layout::panel::BorrowedAxisSource>,
     major_only: bool,
     labels: bool,
     capture_picking: bool,
@@ -501,14 +588,16 @@ fn borrowed_minor_payload(
     }
     let minor_ticks =
         crate::data::source::collect_source(source_axis.minor_ticks.iter().map(|tick| {
-            Ok(crate::layout::AxisTick::new(
-                tick.position,
-                crate::data::source::copy_source_string(&tick.label)?,
-            ))
+            let label = if labels {
+                crate::data::source::copy_source_string(&tick.label)?
+            } else {
+                String::new()
+            };
+            Ok(crate::layout::AxisTick::new(tick.position, label))
         }))?;
     let has_minor = !minor_ticks.is_empty();
     let copy_slots = || {
-        source_picking
+        source_capture
             .and_then(|pick| pick.minor_source_indices.as_deref())
             .map(|indices| crate::data::source::collect_source(indices.iter().copied().map(Ok)))
             .transpose()

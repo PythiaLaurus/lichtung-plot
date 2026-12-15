@@ -633,15 +633,15 @@ impl AxisSource {
         source_side: usize,
         scope: &FitScope,
     ) -> Result<FitOutcome<Option<AxisPanelPlan>>> {
-        let source_picking = supplier
-            .axis_picking
+        let source_capture = supplier
+            .borrowed_axes
             .as_deref()
-            .map(|pair| &pair[source_side]);
+            .and_then(|pair| pair[source_side].as_ref());
         fit::outcome(self.measure_borrowed(
             panel,
             &supplier.layout,
             source_side,
-            source_picking,
+            source_capture,
             &root.request(),
             &root.operation,
             scope,
@@ -688,22 +688,24 @@ impl Canvas {
     /// declaration against the current Canvas topology and prepared Plots.
     pub(super) fn resolve_borrowed_axes(
         &self,
-        plots: &[PlotRegistration<'_>],
+        plots: &mut [PlotRegistration<'_>],
         slots: &mut [Option<CanvasAnchor>],
+        destinations: &[usize],
     ) -> Result<()> {
         let location = |index| {
             let slot = self.placements.slot(index).expect("declared axis anchor");
             let name = slot.name().map_or_else(String::new, |s| format!(" {s:?}"));
             format!("({}, {}){name}", slot.row(), slot.column())
         };
-        for destination in 0..self.placements.len() {
+        for &destination in destinations {
             crate::operation::check()?;
-            let Some(axis_source) = self.placements.axis(destination) else {
-                continue;
-            };
-            let Some(reference) = axis_source.borrowed_ref() else {
-                continue;
-            };
+            let axis_source = self
+                .placements
+                .axis(destination)
+                .expect("collected borrowed axis destination");
+            let reference = axis_source
+                .borrowed_ref()
+                .expect("collected borrowed axis source");
             let prefix = format!(
                 "Axis::from_panel({:?}, {:?}) at {}",
                 reference.path,
@@ -756,7 +758,12 @@ impl Canvas {
                     plot.kind()
                 )));
             }
-            let registered = super::plot_at(plots, slots, source_index)
+            let source_slot = match &slots[source_index] {
+                Some(CanvasAnchor::Plot(id)) => id.slot,
+                _ => return Err(fail("target Plot has no prepared registration".into())),
+            };
+            let registered = plots
+                .get(source_slot)
                 .ok_or_else(|| fail("target Plot has no prepared registration".into()))?;
             let axes = registered
                 .axes
@@ -775,6 +782,9 @@ impl Canvas {
                         "Ticks::minor requires enabled minor ticks on the source axis".into(),
                     ));
                 }
+            }
+            if axis_source.visible {
+                plots[source_slot].policy.borrowed_axes[side] = true;
             }
             slots[destination] = Some(CanvasAnchor::Axis(PreparedAxisAnchor::Borrowed(
                 BorrowedAxisTarget { source_index, side },

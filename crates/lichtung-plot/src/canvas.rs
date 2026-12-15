@@ -2047,6 +2047,7 @@ impl Canvas {
         (
             crate::orchestrator::registration::PlotRegistryBuilder<'_>,
             PreparedCanvasTopology,
+            Vec<usize>,
         ),
         Error,
     > {
@@ -2060,11 +2061,18 @@ impl Canvas {
         )?;
         let mut slots = Vec::new();
         stage.reserve_prepared(&mut slots, self.placements.len(), "Canvas plot occurrences")?;
+        let mut borrowed_axes = Vec::new();
         for (index, (plot, appearance)) in self.placements.plots().zip(appearances).enumerate() {
             let Some(source) = plot else {
                 slots.push(match self.placements.payload(index) {
                     Some(placement::Payload::Axis(axis)) => {
                         if axis.is_borrowed() {
+                            stage.reserve_prepared(
+                                &mut borrowed_axes,
+                                1,
+                                "Canvas borrowed axes",
+                            )?;
+                            borrowed_axes.push(index);
                             None
                         } else {
                             Some(CanvasAnchor::Axis(
@@ -2698,7 +2706,7 @@ impl Canvas {
         topology.y_tick_groups = y_tick_groups_out;
         topology.secondary_tick_groups = secondary_tick_groups_out;
         topology.secondary_ranges = secondary_ranges_out;
-        Ok((registry, topology))
+        Ok((registry, topology, borrowed_axes))
     }
 
     fn preflight_plan(
@@ -2724,10 +2732,12 @@ impl Canvas {
         (
             crate::orchestrator::registration::PlotRegistryBuilder<'src>,
             PreparedCanvasTopology,
+            Vec<usize>,
         ),
         Error,
     > {
-        let (mut registry, mut topology) = self.prepare_interiors(stage, root, appearances)?;
+        let (mut registry, mut topology, borrowed_axes) =
+            self.prepare_interiors(stage, root, appearances)?;
         let slots = &topology.slots;
         self.prepare_color_domains(&mut registry, slots)?;
         let operation = stage.operation();
@@ -2742,7 +2752,7 @@ impl Canvas {
                     .child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
             });
         }
-        Ok((registry, topology))
+        Ok((registry, topology, borrowed_axes))
     }
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
@@ -2755,10 +2765,12 @@ impl Canvas {
         if self.placements.slots().next().is_some() {
             self.validate_structure()?;
             crate::layout::kernel::prepare_only(|stage| {
-                let (registry, mut topology) =
+                let (registry, mut topology, borrowed_axes) =
                     self.prepare_registrations(stage, &root, appearances)?;
-                let plots = registry.finish()?;
-                self.resolve_borrowed_axes(&plots, &mut topology.slots)?;
+                let mut plots = registry.finish()?;
+                if !borrowed_axes.is_empty() {
+                    self.resolve_borrowed_axes(&mut plots, &mut topology.slots, &borrowed_axes)?;
+                }
                 Ok(())
             })?;
         }
@@ -2796,11 +2808,13 @@ impl Canvas {
         let request = crate::text::TextRequestContext::new(&root_appearance, &text);
         let bands = self.validate_structure()?;
         let routes = self.legend_routes()?;
-        let (registry, mut topology) =
+        let (registry, mut topology, borrowed_axes) =
             self.prepare_registrations(stage, &root_appearance, appearances)?;
         let operation = stage.operation();
-        let plots = registry.finish()?;
-        self.resolve_borrowed_axes(&plots, &mut topology.slots)?;
+        let mut plots = registry.finish()?;
+        if !borrowed_axes.is_empty() {
+            self.resolve_borrowed_axes(&mut plots, &mut topology.slots, &borrowed_axes)?;
+        }
         let slots = &topology.slots;
         let scientific_results =
             crate::orchestrator::science::collect(RootSource::Canvas(self), &plots, &operation)?;
@@ -4267,14 +4281,15 @@ impl Canvas {
             }
         }
 
+        debug_assert!(measured.windows(2).all(|pair| pair[0].0 < pair[1].0));
         let axes = match self.measure_axes(
             root,
             cells,
             |source_index| {
                 measured
-                    .iter()
-                    .find(|(idx, _, _)| *idx == source_index)
-                    .map(|(_, plan, _)| &plan.result)
+                    .binary_search_by_key(&source_index, |(idx, _, _)| *idx)
+                    .ok()
+                    .map(|pos| &measured[pos].1.result)
             },
             &grid_address,
             round,
