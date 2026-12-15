@@ -4653,7 +4653,7 @@ class GuideHit:
     @property
     def kind(
         self,
-    ) -> Literal["swatch", "symbol", "image", "colorbar_tick", "colorbar_bin", "axis_tick"]: ...
+    ) -> Literal["swatch", "symbol", "image", "custom", "colorbar_tick", "colorbar_bin", "axis_tick"]: ...
     @property
     def section(self) -> int | None: ...
     @property
@@ -4741,6 +4741,11 @@ class LegendSymbol:
     @staticmethod
     def image(
         asset: ImageAsset, *, fit: ObjectFit = "contain",
+        position: PositionInput = "center", key_size: _KeySize = "native",
+    ) -> LegendSymbol: ...
+    @staticmethod
+    def build(
+        callback: Callable[[], Element], *, fit: ObjectFit = "contain",
         position: PositionInput = "center", key_size: _KeySize = "native",
     ) -> LegendSymbol: ...
     @staticmethod

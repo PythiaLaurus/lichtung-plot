@@ -33,6 +33,7 @@ pub(super) enum CallbackKind {
     Scale,
     Coordinate,
     CustomElement,
+    LegendBuild,
     Normalization,
 }
 
@@ -80,6 +81,10 @@ impl CallbackSite {
 
     pub(super) fn custom_element(scope: core::elements::CustomElementScope) -> Self {
         Self(format!("Element.custom(per={:?})", scope.as_str()))
+    }
+
+    pub(super) fn legend_build() -> Self {
+        Self("LegendSymbol.build callback".into())
     }
 
     pub(super) fn normalization(direction: &'static str) -> Self {

@@ -132,6 +132,12 @@ finite CSS-pixel (width, height) pair, rejecting bool, non-finite, wrong-shape
 and string-as-sequence values. Visible image ink reports a `GuideHit` with
 kind == "image", real `section`, `index` and `part`, and `None` for color,
 outline and other inapplicable fields.
+`guides.LegendSymbol.build(callback, *, fit="contain", position="center",
+key_size="native")` builds one local key from a no-argument callback returning
+an `Element`; each effective operation invokes the callback once per declaration
+identity, preserves original Python exceptions and permits retry, and visible
+ink reports `kind == "custom"` with real `section`, `index` and `part` and
+`None` color/outline.
 `guides.LegendGroup.colorbar(scale, *, domain=None, title=None,
 format=None, orientation="vertical")` can supply `domain=ColorDomain(...)` for
 an automatic scale without data; the original scale stays unchanged. An

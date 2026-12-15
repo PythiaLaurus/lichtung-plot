@@ -104,6 +104,10 @@ key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图�
 (width, height) 二元组，拒绝布尔值、非有限值、错误维数及字符串冒充序列。
 图片可见墨迹返回 kind == "image" 的 `GuideHit`，带真实 `section`、`index`、`part`，
 颜色、轮廓及其他不适用字段为 None。
+`guides.LegendSymbol.build(callback, *, fit="contain", position="center",
+key_size="native")` 由无参数且返回 `Element` 的回调构造单个本地键；每次有效操作按声明身份
+只调用一次，保留原 Python 异常并允许重试，可见墨迹报告 kind == "custom" 及真实
+`section`、`index`、`part`，颜色与轮廓为 None。
 `guides.LegendGroup.colorbar(scale, *,
 domain=None, title=None, format=None, orientation="vertical")` 可为无数据的自动
 色标传入 `domain=ColorDomain(...)`；原 scale 保持不变。已有域只能省略或传入完全
