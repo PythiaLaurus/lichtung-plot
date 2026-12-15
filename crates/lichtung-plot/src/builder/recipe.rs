@@ -1445,6 +1445,14 @@ impl PlotDescription {
         }
         context.begin_plot();
         let payload = &self.payload;
+        if payload.grid_lines.is_some() {
+            return Err(Error::Data(
+                format!(
+                    "{path}: Plot GridLines components cannot be exported in a portable recipe"
+                )
+                .into(),
+            ));
+        }
         let mut fields = InlineTable::new();
         fields.insert("kind", Value::from(self.kind.name()));
         fields.insert("input", plot_input::capture(&payload.input, context, path)?);

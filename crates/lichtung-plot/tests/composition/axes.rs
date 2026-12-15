@@ -1008,3 +1008,129 @@ fn borrowed_axis_rejects_conflicts_covered_cells_and_categorical_sources() -> Re
         .render()?;
     Ok(())
 }
+
+fn grid_canvas(
+    attach: bool,
+    counts: &std::sync::Arc<[std::sync::atomic::AtomicUsize; 3]>,
+) -> Result<Canvas> {
+    use lichtung_plot::{
+        coordinates::{AxisScale, GridLines, MinorTicks, TickPositions},
+        layout::PositionComponent as P,
+        NumericFormat, NumericValues as N, Plot,
+    };
+    use std::sync::atomic::Ordering::Relaxed;
+    let no_fmt = || NumericFormat::default().set_function(|_| panic!("grid formatter called"));
+    let c0 = counts.clone();
+    let c1 = counts.clone();
+    let c2 = counts.clone();
+    let mut src = Plot::scatter(N::new("x", [0., 10.]), N::new("y", [0., 10.]))
+        .x_limits(0., 10.)
+        .x_scale(AxisScale::function(
+            move |x| {
+                c0[0].fetch_add(1, Relaxed);
+                Ok(x * x)
+            },
+            |s| Ok(s.sqrt()),
+        ))
+        .x_reversed(true)
+        .x_tick_generation(TickGeneration::function(move |_| {
+            c1[1].fetch_add(1, Relaxed);
+            Ok(TickPositions::Data(vec![1., 5.]))
+        }))
+        .x_minor_ticks(MinorTicks::positions([3., 9.])?.format(Some(no_fmt())));
+    let ind = Axis::bottom((0., 20.))?.options(
+        AxisOptions::new()
+            .generation(TickGeneration::function(move |_| {
+                c2[2].fetch_add(1, Relaxed);
+                Ok(TickPositions::Data(vec![10., 12., 14.]))
+            }))
+            .format(Some(no_fmt()))
+            .minor_ticks(MinorTicks::positions([11., 13.])?.format(Some(no_fmt()))),
+    );
+    let mut dst = Plot::scatter(N::new("a", [0., 10.]), N::new("b", [0., 10.]))
+        .x_limits(0., 10.)
+        .y_limits(0., 10.);
+    if attach {
+        let hidden_y = Axis::left((0., 10.))?.options(AxisOptions::new().visible(false));
+        let sx = Axis::from_panel("src", AxisRef::X);
+        dst = dst
+            .component(GridLines::major(&hidden_y))?
+            .component(GridLines::major(&sx))?
+            .component(GridLines::minor(&sx))?;
+        src = src
+            .component(GridLines::major(&hidden_y))?
+            .component(GridLines::minor(&Axis::from_panel("src", AxisRef::X)))?
+            .component(GridLines::major(&ind))?
+            .component(GridLines::minor(&ind))?
+            .component(GridLines::major(&ind))?;
+    }
+    Canvas::split([P::fraction(0.35)?], [])?
+        .size(900, 320)
+        .panel(0, 0, dst)?
+        .panel(0, 1, src)?
+        .name_panel(0, 1, "src")
+}
+
+#[test]
+fn canvas_grid_lines_reuse_callbacks_and_self_borrow() -> Result<()> {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    };
+    let counts = Arc::new([0; 3].map(|_| AtomicUsize::new(0)));
+    grid_canvas(false, &counts)?.render()?;
+    let base = counts.each_ref().map(|a| a.swap(0, Relaxed));
+    assert!(base[0] > 0 && base[1] > 0 && base[2] == 0);
+    grid_canvas(true, &counts)?
+        .render_for_picking()?
+        .output()
+        .layout_report()?;
+    let after = counts.each_ref().map(|a| a.load(Relaxed));
+    assert_eq!(after[..2], base[..2]);
+    assert_eq!(after[2], 1);
+    Ok(())
+}
+
+#[test]
+fn canvas_grid_lines_borrow_reprojects_and_clips() -> Result<()> {
+    use lichtung_plot::layout::{InkExtent, PaintRole, Rect, RectRef};
+    use std::sync::{atomic::AtomicUsize, Arc};
+    let counts = Arc::new([0; 3].map(|_| AtomicUsize::new(0)));
+    let frame = grid_canvas(true, &counts)?.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let area = report.rect(&RectRef::plot_area((0, 0)))?;
+    let order = report.paint_order();
+    let owner = PanelPath::from((0, 0));
+    let pos = |role| {
+        order
+            .iter()
+            .position(|b| b.role() == role && b.owner() == &owner)
+            .unwrap()
+    };
+    assert!(pos(PaintRole::PanelSurface) < pos(PaintRole::Grid));
+    assert!(pos(PaintRole::Grid) < pos(PaintRole::Primary));
+    let batch = &order[pos(PaintRole::Grid)];
+    assert!(batch.clips().contains(&area));
+    let InkExtent::Bounds(ink) = batch.ink() else {
+        panic!("grid ink must be bounded")
+    };
+    let at = |area: Rect, value: f64| area.left() + (1. - value * value / 100.) * area.width();
+    assert!((ink.left() - at(area, 9.)).abs() <= 1.);
+    assert!((ink.left() + ink.width() - at(area, 1.)).abs() <= 1.);
+    let src_area = report.rect(&RectRef::plot_area((0, 1)))?;
+    let src_batch = order
+        .iter()
+        .find(|b| b.role() == PaintRole::Grid && b.owner() == &PanelPath::from((0, 1)))
+        .unwrap();
+    let InkExtent::Bounds(src_ink) = src_batch.ink() else {
+        panic!("source grid ink must be bounded")
+    };
+    assert!((src_ink.left() - at(src_area, 9.)).abs() <= 1.);
+    assert!((src_ink.left() + src_ink.width() - at(src_area, 3.)).abs() <= 1.);
+    let mid = (
+        area.left() + area.width() / 2.,
+        area.top() + area.height() / 2.,
+    );
+    assert!(frame.hit_test_with_radius(mid, 1.5)?.is_empty());
+    Ok(())
+}

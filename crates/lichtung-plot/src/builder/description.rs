@@ -118,6 +118,7 @@ impl ScientificLayer {
             });
             p.primary_present = true;
             p.primary_visible = vis_override;
+            p.grid_lines = None;
         }
         // The attachment operation mints the whole subtree together.
         Self {
@@ -309,6 +310,46 @@ impl AddedLayerEntry {
     }
 }
 
+/// Component attachable to a [`crate::Plot`] via [`crate::Plot::component`].
+///
+/// Gridlines from [`crate::coordinates::GridLines`] can be passed directly.
+#[derive(Clone)]
+pub struct PlotComponent {
+    pub(crate) declaration: crate::coordinates::GridLines,
+    pub(crate) normalized_breaks: Vec<crate::coordinates::AxisInterval>,
+}
+
+impl TryFrom<crate::coordinates::GridLines> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::coordinates::GridLines) -> crate::Result<Self> {
+        let normalized_breaks = value.validate_component()?;
+        Ok(Self {
+            declaration: value,
+            normalized_breaks,
+        })
+    }
+}
+
+impl TryFrom<&crate::coordinates::GridLines> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::coordinates::GridLines) -> crate::Result<Self> {
+        let normalized_breaks = value.validate_component()?;
+        Ok(Self {
+            declaration: value.clone(),
+            normalized_breaks,
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct PlotGridLines {
+    pub(crate) declarations: Vec<crate::coordinates::GridLines>,
+    /// Sparse normalized breaks `(declaration_index, breaks)` for standalone axes with breaks.
+    pub(crate) breaks: Vec<(usize, Vec<crate::coordinates::AxisInterval>)>,
+}
+
 #[derive(Clone)]
 pub(crate) struct PlotDescription {
     pub(crate) identity: crate::data::InstanceId,
@@ -387,6 +428,7 @@ pub(crate) struct SharedPayload {
     pub(super) coordinates: crate::coordinates::Coordinates,
     pub(super) coordinate_grids: Vec<crate::coordinates::CoordinateGrid>,
     pub(super) floating_axes: Vec<crate::coordinates::FloatingAxis>,
+    pub(crate) grid_lines: Option<Box<PlotGridLines>>,
     pub(crate) point_size: Option<PointSizeDeclaration>,
     pub(super) point_size_legend: bool,
     pub(super) point_size_label: crate::Text,
@@ -512,6 +554,7 @@ impl PlotDescription {
                 coordinates: crate::coordinates::Coordinates::cartesian(),
                 coordinate_grids: Vec::new(),
                 floating_axes: Vec::new(),
+                grid_lines: None,
                 point_size: None,
                 point_size_legend: true,
                 point_size_label: crate::Text::UNSET,
@@ -1269,6 +1312,25 @@ impl PlotDescription {
 
     pub(crate) fn primary_path_effects_spec(&self) -> &[crate::style::PathEffect] {
         &self.payload.primary_path_effects
+    }
+
+    pub(crate) fn grid_lines_spec(&self) -> &[crate::coordinates::GridLines] {
+        self.payload
+            .grid_lines
+            .as_deref()
+            .map_or(&[], |grid| &grid.declarations)
+    }
+
+    pub(crate) fn grid_line_breaks(&self, index: usize) -> &[crate::coordinates::AxisInterval] {
+        let Some(grid) = self.payload.grid_lines.as_deref() else {
+            return &[];
+        };
+        if grid.breaks.is_empty() {
+            return &[];
+        }
+        grid.breaks
+            .binary_search_by_key(&index, |(entry_index, _)| *entry_index)
+            .map_or(&[], |slot| &grid.breaks[slot].1)
     }
 
     pub(crate) fn input_ref(&self) -> &PlotInput {

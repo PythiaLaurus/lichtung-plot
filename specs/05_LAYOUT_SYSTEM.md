@@ -2741,8 +2741,8 @@ Borrowed panel axes support primary continuous numeric axes (`AxisRef::X` or
 logarithmic and custom scales, reversed direction, axis breaks, numeric units
 and explanations, and Canvas `range_group` domains). Temporal and categorical
 source axes, secondary and floating axes, `Matrix`, `Marginal`, faceted plots,
-non-Cartesian coordinate systems, specialized grid families, Plot attachment,
-and grid components are rejected with explicit errors.
+non-Cartesian coordinate systems, and specialized grid families are rejected
+with explicit errors.
 
 Admission rejects conflicting declarations on a borrowed axis: `major(...)`,
 category mutators, and any `AxisOptions` setting or reset other than
@@ -2764,6 +2764,59 @@ no pick index; `render_for_picking()` emits `GuideHit::AxisTick(AxisTickHit)`
 at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, and original pre-filter
 major/minor source slots.
+
+##### Plot gridlines (Rust)
+
+`coordinates::GridLines::major(&axis)` and `coordinates::GridLines::minor(&axis)`
+capture an independent or panel-borrowed `Axis` (inspected via `get_axis()` and
+`is_minor()`). Attach them to a single-panel ordinary Cartesian coordinate
+`Plot` via `Plot::component(item)?` (accepting `GridLines` or `&GridLines`
+through `layout::PlotComponent`, inspected in declaration order via
+`Plot::get_grid_lines()` and forwarded in place by the ndarray and Polars
+adapters).
+
+Gridlines default to the target Plot's data area (`plot_area`), drawing above
+the panel surface and below data marks inside standard `PaintRole::Grid` /
+`LayerRole::Grid`, clipped to the target's real `plot_area` while preserving the
+panel anchor and ancestor clip scopes. They consume no outside axis slot, add no
+layout pre-pass or feedback rounds, and create no data pick hits. Strokes come
+from the target Plot's resolved `AxisTheme.grid`; `None` draws nothing without
+fabricating a stroke. When no `GridLines` are attached, built-in axes, grid,
+default appearance, and overhead remain unchanged.
+
+An explicit `GridLines::major` replaces the built-in default major gridlines in
+its matching direction (`Bottom`, `Top`, or `AxisRef::X` for vertical X
+gridlines; `Left`, `Right`, or `AxisRef::Y` for horizontal Y gridlines) without
+affecting the perpendicular axis. Attaching only `GridLines::minor` preserves
+built-in default major gridlines. Distinct explicit `GridLines` declarations are
+retained and emitted in declaration order without merging.
+
+Supported sources are standalone continuous numeric `Axis` declarations and
+borrowed primary continuous numeric panel axes (`Axis::from_panel(path,
+AxisRef::X | AxisRef::Y)`), on both standalone `Plot`s and `Plot`s inside
+`Canvas::grid` or `Canvas::split`. Same-panel self-reference accepts
+`PanelPath::root()` (standalone or inside `Canvas`) as well as the panel's own
+`(row, col)` or panel name inside `Canvas`, reusing that panel's accepted major
+or minor ticks directly. Cross-panel references inside `Canvas` support named
+panels, `(row, col)`, spanning anchors, and forward placement order, consuming
+the supplier Plot's already-measured domain, scale evaluations, direction,
+breaks, and major/minor ticks from the same layout round and re-projecting onto
+the target `plot_area`'s physical span (coinciding with source tick marks under
+matching span, direction, and transform, and re-projecting proportionally under
+different spans rather than copying pixels).
+
+Gridline resolution never invokes major or minor tick formatters and never
+re-runs the locator for the same source axis in the same context (including
+combining `GridLines::major(&axis)` and `GridLines::minor(&axis)` from one
+standalone axis, self-reference, or borrowed panel axes). Hidden source axes
+(`AxisOptions::visible(false)`) still validate scientific and path contracts and
+suppress default major gridlines when declared as major, while drawing nothing
+and invoking no callbacks. Explicit diagnostics reject temporal or categorical
+sources, `GridLines::minor` without enabled `MinorTicks` (even when hidden),
+secondary or floating axes, faceted or non-Cartesian target Plots, specialized
+grid families (`Heatmap`, `Matrix`, `Marginal`, `Beeswarm`, `Waterfall`,
+`Drawing`), non-root `PanelPath` on a standalone `Plot`, multi-step subpaths,
+covered cells, dangling anchors, and non-Plot targets.
 
 ##### Python axis windows
 
@@ -2894,10 +2947,10 @@ original Python `RawKey` (or `None`), and inapplicable legend fields (`part`,
 `outline`, `lower`, `upper`, `closed`, `color`) are `None`. Legend hits retain
 their existing fields with `axis`, `is_minor`, `numeric_operand` and
 `category_key` set to `None`.
-Plot attachment and grid components are outside this declaration. Canvas recipe
-capture (`Full`, `Layout`, and `Style`) with an independent, borrowed, or tick-band
-axis returns an explicit unsupported error until the component has a restorable
-recipe representation.
+Recipe capture (`Full`, `Style`, and `CanvasRecipeScope::Layout`) returns an
+explicit unsupported error for any `Plot` carrying attached `GridLines`
+components and any `Canvas` containing independent, borrowed, or tick-band
+axes or Plot-attached `GridLines`.
 
 ### Fixed grid content
 

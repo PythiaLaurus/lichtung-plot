@@ -1510,6 +1510,44 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.coordinate_grids_spec()
     }
 
+    /// Attach a plot component, such as [`crate::coordinates::GridLines`], to
+    /// its default destination (the data area for gridlines).
+    ///
+    /// Distinct declarations are preserved in declaration order rather than
+    /// merged. Explicit major gridlines replace the default major gridlines in
+    /// the matching direction without affecting the perpendicular axis.
+    pub fn component(
+        mut self,
+        item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
+    ) -> crate::Result<Self> {
+        let component = item.try_into().map_err(Into::into)?;
+        let grid_lines = self
+            .description
+            .payload_mut()
+            .grid_lines
+            .get_or_insert_with(|| Box::new(super::description::PlotGridLines::default()));
+        if grid_lines.declarations.len() == grid_lines.declarations.capacity() {
+            let additional = grid_lines.declarations.capacity().max(4);
+            crate::data::source::reserve_source(&mut grid_lines.declarations, additional)?;
+        }
+        let index = grid_lines.declarations.len();
+        if !component.normalized_breaks.is_empty() {
+            if grid_lines.breaks.len() == grid_lines.breaks.capacity() {
+                let additional = grid_lines.breaks.capacity().max(4);
+                crate::data::source::reserve_source(&mut grid_lines.breaks, additional)?;
+            }
+            grid_lines.breaks.push((index, component.normalized_breaks));
+        }
+        grid_lines.declarations.push(component.declaration);
+        Ok(self)
+    }
+
+    /// Borrow attached [`crate::coordinates::GridLines`] components in declaration order.
+    #[must_use]
+    pub fn get_grid_lines(&self) -> &[crate::coordinates::GridLines] {
+        self.description.grid_lines_spec()
+    }
+
     /// Attach a floating curved axis along a constant `u` or `v` isoline.
     pub fn floating_axis(mut self, axis: crate::coordinates::FloatingAxis) -> crate::Result<Self> {
         if let Some(name) = &axis.name {

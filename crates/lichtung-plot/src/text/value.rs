@@ -696,6 +696,10 @@ impl Text {
         }
     }
 
+    pub(crate) fn validate_plain_content(text: &str, role: &str) -> crate::Result<()> {
+        validate_for(text, role)
+    }
+
     pub(crate) fn validate_content(&self, role: &str) -> crate::Result<()> {
         if !self.is_provided() {
             return Err(crate::Error::Render(

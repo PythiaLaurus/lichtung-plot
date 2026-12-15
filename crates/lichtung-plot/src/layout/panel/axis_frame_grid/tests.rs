@@ -1,5 +1,7 @@
 use super::*;
+use crate::coordinates::GridLines;
 use crate::layout::PixelRect;
+use crate::orchestrator::root::PreparedGridLineSource;
 
 fn layout(
     panel: PixelRect,
@@ -94,4 +96,114 @@ fn projected_exact_ticks_keep_grid_and_segments_on_the_scientific_marks() {
             assert_eq!(point.y.to_bits(), y.to_bits());
         }
     }
+}
+
+fn run_grid(
+    plan: &AxisSystemPlan,
+    req: &crate::text::TextRequestContext<'_, '_>,
+    decls: &[GridLines],
+) -> Option<Vec<[Point2D; 2]>> {
+    let resolved = vec![PreparedGridLineSource::Standalone; decls.len()];
+    build_plot_grid_lines(
+        decls,
+        |_| &[],
+        &resolved,
+        plan,
+        |_| None,
+        req,
+        || unreachable!("exact ticks need no binding"),
+        &FitScope::root(),
+    )
+    .unwrap()
+    .map(|g| g.lines)
+}
+
+#[test]
+fn grid_lines_exact_projection_and_no_grid() {
+    use crate::coordinates::{Axis as PublicAxis, AxisOptions, AxisTick, MajorTicks};
+    let text = crate::text::TextService::default();
+    let theme = crate::Theme::publication().resolve().unwrap();
+    let req = crate::text::TextRequestContext::new(&theme, &text);
+    let envelope = Layout::envelope(PixelRect::new(40., 240., 10., 110.));
+    let mut plan = envelope.plan_axes(&req).unwrap();
+    let ticks = MajorTicks::exact([
+        AxisTick::new(0., "0"),
+        AxisTick::new(2., "2"),
+        AxisTick::new(10., "10"),
+    ]);
+    for (rev, want) in [(false, [40., 80., 240.]), (true, [240., 200., 40.])] {
+        let ax = PublicAxis::bottom((0., 10.)).unwrap().major(ticks.clone());
+        let ax = ax.options(AxisOptions::new().reversed(rev));
+        let grid = GridLines::major(&ax);
+        assert!(!grid.is_minor() && grid.get_axis() == &ax);
+        let lines = run_grid(&plan, &req, &[grid]).unwrap();
+        assert!(lines.iter().map(|s| s[0].x).eq(want));
+        assert!(
+            lines
+                .iter()
+                .all(|s| s[0].y.to_bits() == 10_f64.to_bits()
+                    && s[1].y.to_bits() == 110_f64.to_bits())
+        );
+    }
+    plan.standard.axes.grid = None;
+    let ax = PublicAxis::bottom((0., 10.)).unwrap().major(ticks);
+    assert!(run_grid(&plan, &req, &[GridLines::major(&ax)]).is_none());
+}
+
+#[test]
+fn standalone_grid_lines_share_science_and_isolate_variants() {
+    use crate::coordinates::{
+        Axis as PublicAxis, AxisOptions, AxisScale, AxisTick, MajorTicks, MinorTicks,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    };
+    let n = Arc::new(AtomicUsize::new(0));
+    let c = n.clone();
+    let scale = AxisScale::function(
+        move |x| {
+            c.fetch_add(1, Relaxed);
+            Ok(x * x)
+        },
+        |s| Ok(s.sqrt()),
+    );
+    let fmt = crate::NumericFormat::default().set_function(|_| panic!("grid formatter called"));
+    let minor = |values: &[f64]| MinorTicks::positions(values.iter().copied()).unwrap();
+    let options = AxisOptions::new()
+        .scale(scale.clone())
+        .minor_ticks(minor(&[2., 5.]).format(Some(fmt)));
+    let ticks = [
+        AxisTick::new(1., "A"),
+        AxisTick::new(3.125, "B"),
+        AxisTick::new(7., "C"),
+    ];
+    let src = PublicAxis::bottom((1., 7.))
+        .unwrap()
+        .major(MajorTicks::exact(ticks));
+    let src = src.options(options);
+    let text = crate::text::TextService::default();
+    let theme = crate::Theme::publication().resolve().unwrap();
+    let req = crate::text::TextRequestContext::new(&theme, &text);
+    let envelope = Layout::envelope(PixelRect::new(40., 240., 10., 110.));
+    let plan = envelope.plan_axes(&req).unwrap();
+    let xs = |decls: &[GridLines]| -> Vec<f64> {
+        let lines = run_grid(&plan, &req, decls).unwrap();
+        lines.into_iter().map(|s| s[0].x).collect()
+    };
+    let once = xs(&[GridLines::major(&src), GridLines::minor(&src)]);
+    let first = n.swap(0, Relaxed);
+    assert!(first > 0);
+    let four: Vec<_> = (0..4)
+        .flat_map(|_| [GridLines::major(&src), GridLines::minor(&src)])
+        .collect();
+    let rep = xs(&four);
+    assert_eq!(rep.len(), once.len() * 4);
+    assert!(rep.chunks_exact(once.len()).all(|c| c == once.as_slice()));
+    assert_eq!(n.load(Relaxed), first);
+    let alt = src
+        .clone()
+        .options(AxisOptions::new().scale(scale).minor_ticks(minor(&[4.])));
+    let mixed = xs(&[GridLines::minor(&src), GridLines::minor(&alt)]);
+    assert!(mixed.len() == 3 && mixed[0] < mixed[2] && mixed[2] < mixed[1]);
 }

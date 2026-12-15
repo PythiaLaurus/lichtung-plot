@@ -78,8 +78,11 @@ impl Axis {
                 "borrowed Canvas axis cannot configure independent category settings".into(),
             )),
             AxisOrigin::Data(data) => {
-                if let Observed::Categories(categories) = &mut Arc::make_mut(data).observed {
-                    return Ok(categories);
+                if matches!(data.observed, Observed::Categories(_)) {
+                    self.identity = crate::data::InstanceId::new();
+                    if let Observed::Categories(categories) = &mut Arc::make_mut(data).observed {
+                        return Ok(categories);
+                    }
                 }
                 Err(Error::Data(
                     format!("{NAME}: category settings require categorical values").into(),
