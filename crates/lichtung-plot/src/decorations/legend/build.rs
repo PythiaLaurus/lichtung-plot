@@ -44,12 +44,22 @@ fn unsupported(message: &str) -> Error {
     Error::Data(format!("legend build callback {message}").into())
 }
 
+fn reject_component_layout(element: &Element) -> Result<()> {
+    if element.has_component_layout() {
+        return Err(unsupported(
+            "does not support responsive component layouts (Element::layout)",
+        ));
+    }
+    Ok(())
+}
+
 fn validate_build_element(root: &Element) -> Result<()> {
     let mut stack = Vec::new();
     crate::data::source::reserve_source(&mut stack, 1)?;
     stack.push(root);
     while let Some(element) = stack.pop() {
         crate::operation::check()?;
+        reject_component_layout(element)?;
         if element.closed_env.is_some() {
             return Err(unsupported(
                 "must not return a host-bound read_element value",

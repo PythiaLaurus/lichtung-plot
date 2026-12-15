@@ -249,17 +249,21 @@ each effective theme prepares its own local DrawOps from that frozen return, so 
 shared declaration never reuses another theme's prepared operations. Clones,
 repeated key references, layout feedback, preflight retries, picking and later
 exports reuse the same return and frozen geometry without invoking the callback
-again. Hidden, suppressed or replaced declarations are not invoked. Callback errors
-are returned unchanged and remain retryable; no internal lock is held while
-invoking the callback.
+again. Hidden, suppressed or replaced declarations are not invoked. In replacement
+content all native `LegendRef` targets are validated before authored entries are
+prepared, so an unresolved or ambiguous reference prevents even earlier build
+callbacks from executing. Callback errors are returned unchanged and remain
+retryable; no internal lock is held while invoking the callback.
 
 Returned local geometry may contain paths (including holes and fill rules),
 polygons, rectangles, inline points/lines/segments/arcs/curves/ribbons, image
 assets and nested groups with local transforms, relative group placement,
 offsets, clips, opacity/compositing and local path effects. Host/read-element
 environments, data-bound templates or markers, non-local data/panel/figure
-coordinate spaces, text/path text, PixelImage, pre-rendered frozen fragments and
-nested Element::custom callbacks (recursive callbacks) are rejected explicitly.
+coordinate spaces, text/path text, PixelImage, pre-rendered frozen fragments,
+nested Element::custom callbacks (recursive callbacks), and responsive
+Element::layout component groups at any nested depth are rejected explicitly;
+callback keys do not yet implement the responsive component protocol.
 The callback key shares the image key box rules: `KeySize::Native`,
 positive finite explicit CSS dimensions, or `KeySize::Intrinsic` from an
 explicit local viewport or the measured clipped local ink (requiring visible ink

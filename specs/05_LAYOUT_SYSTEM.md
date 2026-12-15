@@ -2428,7 +2428,9 @@ standalone local Element return is cached there; each effective theme prepares
 its own DrawOps from that return. Fit/position framing uses one actual affine
 through native local-element projection, preserving stroke-space semantics
 (explicitly diagnosing unsupported non-uniformly scaled local-space strokes),
-clips, caps and vector fidelity; larger explicit/intrinsic key boxes participate
+clips, caps and vector fidelity; returned responsive Element::layout groups are
+rejected explicitly at any depth because callback keys do not yet implement the
+component protocol. Larger explicit/intrinsic key boxes participate
 in key, entry and panel measurement before placement while remaining clipped to
 the key frame and never enlarging a frozen base canvas. Transparent holes or
 regions pass through picking.
