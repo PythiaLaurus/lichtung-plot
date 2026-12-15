@@ -743,9 +743,9 @@ impl CategoryValues {
                     .map(|level| Ok(RawKey::from(level.as_str()))),
             );
         }
-        let mut keys = Vec::new();
+        let mut keys: Vec<Option<RawKey>> = Vec::new();
         reserve_source(&mut keys, self.levels.len())?;
-        keys.resize(self.levels.len(), None);
+        keys.resize_with(self.levels.len(), || None);
         for (row, &code) in self.codes.iter().enumerate() {
             crate::operation::check()?;
             if !self.validity.is_valid(row) {
@@ -754,18 +754,26 @@ impl CategoryValues {
             let index = usize::try_from(code).map_err(|_| {
                 Error::Data("categorical level index exceeds machine capacity".into())
             })?;
-            if let Some(slot) = keys.get_mut(index) {
-                if slot.is_none() {
-                    *slot = self.key_at(row);
-                }
+            let Some(slot) = keys.get_mut(index) else {
+                return Err(Error::Data(
+                    "categorical level index exceeds the distinct-level table".into(),
+                ));
+            };
+            if slot.is_none() {
+                *slot =
+                    Some(self.key_at(row).ok_or_else(|| {
+                        Error::Data("categorical level has no original key".into())
+                    })?);
             }
         }
-        collect_source(self.levels.iter().enumerate().map(|(index, level)| {
-            Ok(keys
-                .get(index)
-                .cloned()
-                .flatten()
-                .unwrap_or_else(|| RawKey::from(level.as_str())))
+        collect_source(keys.into_iter().enumerate().map(|(index, key)| {
+            key.ok_or_else(|| {
+                let level = self
+                    .levels
+                    .get(index)
+                    .map_or("<missing level>", String::as_str);
+                Error::Data(format!("categorical level {level:?} has no original key").into())
+            })
         }))
     }
 

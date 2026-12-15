@@ -637,7 +637,7 @@ pub(crate) struct CapturedPanelProjection {
     pub(crate) root_size: (f64, f64),
     pub(crate) root_id: InstanceId,
     pub(crate) axis_kinds: [PanelAxisKind; 2],
-    pub(crate) metadata: PanelProjectionMetadata,
+    pub(crate) metadata: Arc<PanelProjectionMetadata>,
 }
 
 impl Clone for CapturedPanelProjection {
@@ -648,7 +648,7 @@ impl Clone for CapturedPanelProjection {
             root_size: self.root_size,
             root_id: self.root_id.clone(),
             axis_kinds: self.axis_kinds,
-            metadata: self.metadata.clone(),
+            metadata: Arc::clone(&self.metadata),
         }
     }
 }

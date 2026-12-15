@@ -29,11 +29,11 @@ impl PreparedDistribution {
         &self,
     ) -> Option<(
         &[crate::plots::distribution_sample::DistributionGroup],
-        usize,
+        &[String],
     )> {
         match self {
-            Self::Boxplot(marks) => Some((&marks.sample.groups, marks.sample.group_levels.len())),
-            Self::Violin(marks) => Some((&marks.sample.groups, marks.sample.group_levels.len())),
+            Self::Boxplot(marks) => Some((&marks.sample.groups, &marks.sample.group_levels)),
+            Self::Violin(marks) => Some((&marks.sample.groups, &marks.sample.group_levels)),
             Self::Supplied(_) => None,
         }
     }

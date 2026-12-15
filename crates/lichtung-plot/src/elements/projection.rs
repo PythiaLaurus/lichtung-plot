@@ -1,57 +1,86 @@
 //! Frozen panel projection metadata and typed scientific coordinate resolution.
 
-use crate::builder::PlotDescription;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
 use crate::coordinates::time::PreparedTemporalAxis;
 use crate::coordinates::DataCoordinate;
-use crate::data::source::reserve_source;
+use crate::data::source::{reserve_source, source_arc};
 use crate::data::RawKey;
 use crate::layout::Layout;
-use crate::orchestrator::registration::{FamilyRef, PlotRegistration, PreparedCategorySource};
+use crate::orchestrator::registration::{FamilyRef, PlotRegistration};
 use crate::plots::bar_data::BarMode;
 use crate::text::position::DataValue;
 use crate::{Error, Result};
 
 /// Captured per-axis scientific projection metadata for one frozen panel.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct PanelProjectionMetadata {
     pub(crate) temporal: [Option<PreparedTemporalAxis>; 2],
     pub(crate) categories: [Option<CategoryProjectionMetadata>; 2],
 }
 
 /// Ordered categorical key centers and optional positioned-series geometry.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct CategoryProjectionMetadata {
     pub(crate) positions: Vec<(RawKey, f64)>,
-    pub(crate) series: CategorySeriesProjection,
+    index: HashMap<RawKey, usize>,
+    series: CategorySeriesProjection,
 }
 
 /// Positioned series geometry retained without the source table.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(crate) enum CategorySeriesProjection {
     #[default]
     Unsupported,
     Bars {
-        series: Vec<RawKey>,
+        series_index: HashMap<RawKey, usize>,
+        series_count: usize,
         mode: BarMode,
         group_span: f64,
     },
     Distribution {
-        groups: Vec<(RawKey, RawKey, f64)>,
+        centers: HashMap<usize, HashMap<RawKey, f64>>,
     },
 }
 
+fn reserve_map<K: Eq + std::hash::Hash, V>(
+    map: &mut HashMap<K, V>,
+    additional: usize,
+    what: &str,
+) -> Result<()> {
+    crate::operation::check()?;
+    map.try_reserve(additional)
+        .map_err(|error| Error::Render(format!("{what} storage: {error}").into()))
+}
+
 impl PanelProjectionMetadata {
+    /// Shared metadata for panels without temporal or categorical primary axes.
+    pub(crate) fn empty() -> Arc<Self> {
+        static EMPTY: OnceLock<Arc<PanelProjectionMetadata>> = OnceLock::new();
+        Arc::clone(EMPTY.get_or_init(|| Arc::new(Self::default())))
+    }
+
     /// Capture the panel's actual temporal and categorical axis metadata once.
-    pub(crate) fn capture(registered: &PlotRegistration<'_>, layout: &Layout) -> Result<Self> {
+    pub(crate) fn capture(registered: &PlotRegistration<'_>, layout: &Layout) -> Result<Arc<Self>> {
         crate::operation::checkpoint()?;
-        let mut metadata = Self::default();
         let Some(axes_owner) = registered.axes.coordinate() else {
-            return Ok(metadata);
+            return Ok(Self::empty());
         };
-        let srcs = axes_owner.sources();
-        for (side, source) in srcs.iter().enumerate() {
+        let sources = axes_owner.sources();
+        if sources
+            .iter()
+            .all(|source| source.temporal.is_none() && source.categories.is_none())
+        {
             crate::operation::checkpoint()?;
-            metadata.temporal[side].clone_from(&source.temporal);
+            return Ok(Self::empty());
+        }
+        let mut metadata = Self::default();
+        for (side, source) in sources.iter().enumerate() {
+            crate::operation::checkpoint()?;
+            if source.temporal.is_some() {
+                metadata.temporal[side].clone_from(&source.temporal);
+            }
             let Some(categories) = &source.categories else {
                 continue;
             };
@@ -60,30 +89,38 @@ impl PanelProjectionMetadata {
             } else {
                 &layout.y_axis.ticks
             };
-            let mut positions = Vec::new();
-            let count =
-                categories
-                    .keys
-                    .len()
-                    .min(if measured_ticks.len() == categories.raw.len() {
-                        measured_ticks.len()
-                    } else {
-                        categories.ticks.len()
-                    });
-            reserve_source(&mut positions, count)?;
-            for index in 0..count {
-                crate::operation::check()?;
-                let position = if measured_ticks.len() == categories.raw.len() {
-                    measured_ticks[index].position
-                } else {
-                    categories.ticks[index].position
-                };
-                positions.push((categories.keys[index].clone(), position));
+            let count = categories.keys.len();
+            if categories.raw.len() != count
+                || (measured_ticks.len() != count && categories.ticks.len() != count)
+            {
+                return Err(Error::Render(
+                    "native category projection metadata is not aligned".into(),
+                ));
             }
-            let series = capture_series(registered, side, categories)?;
-            metadata.categories[side] = Some(CategoryProjectionMetadata { positions, series });
+            let mut positions = Vec::new();
+            reserve_source(&mut positions, count)?;
+            let mut index = HashMap::new();
+            reserve_map(&mut index, count, "projected category index")?;
+            let use_measured = measured_ticks.len() == count;
+            for (slot, key) in categories.keys.iter().enumerate() {
+                crate::operation::check()?;
+                let position = if use_measured {
+                    measured_ticks[slot].position
+                } else {
+                    categories.ticks[slot].position
+                };
+                let key = key.clone();
+                index.entry(key.clone()).or_insert(slot);
+                positions.push((key, position));
+            }
+            let series = capture_series(registered, side, count)?;
+            metadata.categories[side] = Some(CategoryProjectionMetadata {
+                positions,
+                index,
+                series,
+            });
         }
-        Ok(metadata)
+        source_arc(metadata)
     }
 
     /// Resolve one typed data coordinate to the display coordinate projected by the panel.
@@ -93,6 +130,7 @@ impl PanelProjectionMetadata {
         coordinate: &DataCoordinate,
         axis_name: &str,
     ) -> Result<Option<f64>> {
+        crate::operation::check()?;
         if let Some(temporal) = &self.temporal[side] {
             let raw = match (&coordinate.0, temporal.kind) {
                 (DataValue::Date(value), crate::coordinates::time::TemporalKind::Date) => {
@@ -119,13 +157,12 @@ impl PanelProjectionMetadata {
         if let Some(categories) = &self.categories[side] {
             return match &coordinate.0 {
                 DataValue::Category(key) => {
-                    for (candidate, position) in &categories.positions {
-                        crate::operation::check()?;
-                        if candidate == key.as_ref() {
-                            return Ok(Some(*position));
-                        }
-                    }
-                    Ok(None)
+                    crate::operation::check()?;
+                    Ok(categories
+                        .index
+                        .get(&**key)
+                        .and_then(|&slot| categories.positions.get(slot))
+                        .map(|&(_, position)| position))
                 }
                 DataValue::Series(pair) => {
                     categories.resolve_series(&pair.0, &pair.1).map(Some)
@@ -152,15 +189,8 @@ impl PanelProjectionMetadata {
 
 impl CategoryProjectionMetadata {
     fn resolve_series(&self, category: &RawKey, series_key: &RawKey) -> Result<f64> {
-        let mut category_index = None;
-        for (index, (candidate, _)) in self.positions.iter().enumerate() {
-            crate::operation::check()?;
-            if candidate == category {
-                category_index = Some(index);
-                break;
-            }
-        }
-        let Some(category_index) = category_index else {
+        crate::operation::check()?;
+        let Some(&category_index) = self.index.get(category) else {
             return Err(Error::Data(
                 "projected category-series coordinate references an absent category".into(),
             ));
@@ -171,12 +201,12 @@ impl CategoryProjectionMetadata {
                     .into(),
             )),
             CategorySeriesProjection::Bars {
-                series,
+                series_index,
+                series_count,
                 mode,
                 group_span,
             } => {
-                let series_index = series.iter().position(|candidate| candidate == series_key);
-                let Some(series_index) = series_index else {
+                let Some(&series_index) = series_index.get(series_key) else {
                     return Err(Error::Data(
                         "projected category-series coordinate references an absent series".into(),
                     ));
@@ -184,23 +214,21 @@ impl CategoryProjectionMetadata {
                 Ok(crate::plots::bar_data::category_center(
                     category_index,
                     Some(series_index),
-                    series.len(),
+                    *series_count,
                     *mode,
                     *group_span,
                 ))
             }
-            CategorySeriesProjection::Distribution { groups } => {
-                for (category_key, series_candidate, position) in groups {
-                    crate::operation::check()?;
-                    if category_key == category && series_candidate == series_key {
-                        return Ok(*position);
-                    }
-                }
-                Err(Error::Data(
-                    "projected category-series coordinate is absent from the actual distribution"
-                        .into(),
-                ))
-            }
+            CategorySeriesProjection::Distribution { centers } => centers
+                .get(&category_index)
+                .and_then(|by_series| by_series.get(series_key))
+                .copied()
+                .ok_or_else(|| {
+                    Error::Data(
+                        "projected category-series coordinate is absent from the actual distribution"
+                            .into(),
+                    )
+                }),
         }
     }
 }
@@ -208,11 +236,31 @@ impl CategoryProjectionMetadata {
 fn capture_series(
     registered: &PlotRegistration<'_>,
     side: usize,
-    categories: &PreparedCategorySource,
+    category_count: usize,
 ) -> Result<CategorySeriesProjection> {
     match registered.family.as_ref() {
         FamilyRef::Bars { mode, marks, .. } => {
-            let series = series_level_keys(registered.source, &marks.series)?;
+            let keys = crate::significance::series_keys(registered.source, &marks.series)?;
+            let series_count = marks.series.len();
+            if keys.len() != series_count {
+                return Err(Error::Render(
+                    "prepared bar series keys are not aligned".into(),
+                ));
+            }
+            let mut series_index = HashMap::new();
+            reserve_map(
+                &mut series_index,
+                series_count,
+                "projected bar series index",
+            )?;
+            for (index, key) in keys.into_iter().enumerate() {
+                crate::operation::check()?;
+                if series_index.insert(key, index).is_some() {
+                    return Err(Error::Data(
+                        "projected bar series contains duplicate original keys".into(),
+                    ));
+                }
+            }
             let group_span = registered
                 .appearance
                 .marks
@@ -220,79 +268,64 @@ fn capture_series(
                 .get_categories()
                 .group_span(side == 1);
             Ok(CategorySeriesProjection::Bars {
-                series,
+                series_index,
+                series_count,
                 mode,
                 group_span,
             })
         }
         FamilyRef::Distribution { marks, .. } => {
-            let Some((groups, group_count)) = marks.projection_groups() else {
+            let Some((groups, group_levels)) = marks.projection_groups() else {
                 return Ok(CategorySeriesProjection::Unsupported);
             };
-            let values = registered.source.legend_group_values();
-            let level_keys = values.map(crate::CategoryValues::level_keys).transpose()?;
-            let labels = registered.source.get_labels();
-            let mut recorded = Vec::new();
-            reserve_source(&mut recorded, groups.len())?;
+            let group_count = group_levels.len();
+            let series_keys = crate::significance::series_keys(registered.source, group_levels)?;
+            let mut centers: HashMap<usize, HashMap<RawKey, f64>> = HashMap::new();
+            reserve_map(
+                &mut centers,
+                groups.len().min(category_count),
+                "distribution projected category index",
+            )?;
             for group in groups {
                 crate::operation::check()?;
                 let Some(series_token) = group.group_label.as_deref() else {
                     continue;
                 };
-                let Some(category_index) =
-                    categories.raw.iter().position(|raw| raw == &group.label)
-                else {
-                    continue;
+                if group.x_index >= category_count {
+                    return Err(Error::Data(
+                        format!(
+                            "distribution category {:?} has no original projection key",
+                            group.label
+                        )
+                        .into(),
+                    ));
+                }
+                let Some(level) = group_levels.get(group.group_index) else {
+                    return Err(Error::Data(
+                        format!("distribution series {series_token:?} has no original key").into(),
+                    ));
                 };
-                let Some(category_key) = categories.keys.get(category_index) else {
-                    continue;
+                if level.as_str() != series_token {
+                    return Err(Error::Render(
+                        "prepared distribution series metadata is not aligned".into(),
+                    ));
+                }
+                let Some(series_key) = series_keys.get(group.group_index) else {
+                    return Err(Error::Data(
+                        format!("distribution series {series_token:?} has no original key").into(),
+                    ));
                 };
-                let series_key =
-                    resolve_series_token(values, level_keys.as_deref(), labels, series_token);
                 let position = crate::plots::distribution_sample::center(group, group_count);
-                recorded.push((category_key.clone(), series_key, position));
+                let by_series = centers.entry(group.x_index).or_default();
+                reserve_map(by_series, 1, "distribution projected series index")?;
+                if by_series.insert(series_key.clone(), position).is_some() {
+                    return Err(Error::Data(
+                        "distribution projected series contains duplicate original keys".into(),
+                    ));
+                }
             }
-            Ok(CategorySeriesProjection::Distribution { groups: recorded })
+            Ok(CategorySeriesProjection::Distribution { centers })
         }
         _ => Ok(CategorySeriesProjection::Unsupported),
     }
-}
-
-fn series_level_keys(source: &PlotDescription, tokens: &[String]) -> Result<Vec<RawKey>> {
-    if tokens.is_empty() {
-        return Ok(Vec::new());
-    }
-    let values = source.legend_group_values();
-    let level_keys = values.map(crate::CategoryValues::level_keys).transpose()?;
-    let labels = source.get_labels();
-    let mut keys = Vec::new();
-    reserve_source(&mut keys, tokens.len())?;
-    for token in tokens {
-        crate::operation::check()?;
-        keys.push(resolve_series_token(
-            values,
-            level_keys.as_deref(),
-            labels,
-            token,
-        ));
-    }
-    Ok(keys)
-}
-
-fn resolve_series_token(
-    values: Option<&crate::CategoryValues>,
-    level_keys: Option<&[RawKey]>,
-    labels: &crate::formatting::Labels,
-    token: &str,
-) -> RawKey {
-    if let (Some(values), Some(level_keys)) = (values, level_keys) {
-        if let Some(index) = values.levels().iter().position(|level| level == token) {
-            if let Some(key) = level_keys.get(index) {
-                return key.clone();
-            }
-        }
-    }
-    labels
-        .captured_identity(token)
-        .map_or_else(|| RawKey::from(token), |(key, _)| key.clone())
 }

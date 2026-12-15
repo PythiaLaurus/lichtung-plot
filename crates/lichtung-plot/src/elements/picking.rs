@@ -1,6 +1,7 @@
 //! Real per-frame semantic picking, exact binary64 visible hit-testing, and coordinate unprojection (`02`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::{
     coordinates::{AxisRef, DataPosition, Inverse2D},
@@ -282,7 +283,7 @@ pub(crate) struct PanelProjectionRecord {
     pub(crate) panel: PanelPath,
     pub(crate) projection: Projection,
     pub(crate) root_height: f64,
-    pub(crate) metadata: crate::elements::projection::PanelProjectionMetadata,
+    pub(crate) metadata: Arc<crate::elements::projection::PanelProjectionMetadata>,
 }
 
 /// Per-render collector stored inside `OperationContext` only during `render_for_picking()`.
@@ -401,7 +402,6 @@ impl PickCollector {
         panel: &PanelPath,
         projection: Projection,
         root_height: f64,
-        metadata: crate::elements::projection::PanelProjectionMetadata,
         layer_order: Vec<LayerSlot>,
     ) {
         let bucket = self.panels.entry(panel.clone()).or_default();
@@ -409,7 +409,7 @@ impl PickCollector {
             panel: panel.clone(),
             projection,
             root_height,
-            metadata,
+            metadata: crate::elements::projection::PanelProjectionMetadata::empty(),
         });
         bucket.layer_order = layer_order;
     }
@@ -422,10 +422,10 @@ impl PickCollector {
         layer_order: Vec<LayerSlot>,
     ) {
         let bucket = self.panels.entry(panel.clone()).or_default();
-        let metadata = bucket
-            .projection
-            .take()
-            .map_or_else(Default::default, |prev| prev.metadata);
+        let metadata = bucket.projection.take().map_or_else(
+            crate::elements::projection::PanelProjectionMetadata::empty,
+            |prev| prev.metadata,
+        );
         bucket.projection = Some(PanelProjectionRecord {
             panel: panel.clone(),
             projection,
@@ -510,8 +510,17 @@ impl PickCollector {
         // declarations so `visible_bounds: None` items stay inspectable in `elements()`).
         let mut ordered_ids: Vec<u32> = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let captured_panels = output.scene().drawn_registry();
         for (_panel, bucket) in panel_keys {
-            if let Some(proj) = bucket.projection {
+            if let Some(mut proj) = bucket.projection {
+                if let Some(captured) = captured_panels.and_then(|registry| {
+                    registry
+                        .panels()
+                        .iter()
+                        .find(|captured| captured.panel == proj.panel)
+                }) {
+                    proj.metadata = Arc::clone(&captured.metadata);
+                }
                 projections.push(proj);
             }
             if bucket.layer_order.is_empty() {

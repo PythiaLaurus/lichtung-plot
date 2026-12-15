@@ -271,7 +271,7 @@ fn capture_winning_panel_projections(
                             root_size,
                             root_id: root_id.clone(),
                             axis_kinds: [PanelAxisKind::Numeric; 2],
-                            metadata: PanelProjectionMetadata::default(),
+                            metadata: PanelProjectionMetadata::empty(),
                         },
                     )?;
                 }
@@ -286,7 +286,7 @@ fn capture_winning_panel_projections(
                             root_size,
                             root_id: root_id.clone(),
                             axis_kinds: [PanelAxisKind::Numeric; 2],
-                            metadata: PanelProjectionMetadata::default(),
+                            metadata: PanelProjectionMetadata::empty(),
                         },
                     )?;
                 }
