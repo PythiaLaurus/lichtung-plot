@@ -2,7 +2,13 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use lichtung_plot::{coordinates::AxisTickPolicy, data::RawKey, formatting::NumericTarget, kind};
+use lichtung_plot::{
+    coordinates::{AxisRef, AxisTickPolicy},
+    data::RawKey,
+    elements::ViewTarget,
+    formatting::NumericTarget,
+    kind,
+};
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError};
 use pyo3::prelude::*;
 use pyo3::PyTraverseError;
@@ -126,6 +132,12 @@ impl CallbackSlot {
     }
 }
 
+struct AxisProjectionOverrideRoot {
+    axis: AxisRef,
+    target: ViewTarget,
+    roots: CallbackRoots,
+}
+
 #[derive(Default)]
 struct PlotRoots {
     slots: [CallbackRoots; 20],
@@ -135,6 +147,7 @@ struct PlotRoots {
     layer_extra: HashMap<usize, CallbackRoots>,
     extra: CallbackRoots,
     projection_extra: CallbackRoots,
+    axis_scale_overrides: Vec<AxisProjectionOverrideRoot>,
 }
 
 impl PlotRoots {
@@ -176,6 +189,19 @@ impl PlotRoots {
         }
         target.extra = clone_roots(py, &self.extra)?;
         target.projection_extra = clone_roots(py, &self.projection_extra)?;
+        target
+            .axis_scale_overrides
+            .try_reserve(self.axis_scale_overrides.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for entry in &self.axis_scale_overrides {
+            target
+                .axis_scale_overrides
+                .push(AxisProjectionOverrideRoot {
+                    axis: entry.axis.clone(),
+                    target: entry.target.clone(),
+                    roots: clone_roots(py, &entry.roots)?,
+                });
+        }
         Ok(())
     }
 
@@ -188,16 +214,28 @@ impl PlotRoots {
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
             .chain(std::iter::once(&self.projection_extra))
+            .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
     }
 
-    fn projection_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
-        [
-            &self.slots[CallbackSlot::XScale.index()],
-            &self.slots[CallbackSlot::YScale.index()],
-            &self.slots[CallbackSlot::Coordinates.index()],
-            &self.projection_extra,
-        ]
-        .into_iter()
+    fn has_global_axis_override(&self, axis: &AxisRef) -> bool {
+        self.axis_scale_overrides
+            .iter()
+            .any(|entry| entry.axis == *axis && entry.target == ViewTarget::Each)
+    }
+
+    fn projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
+        let x_base = (!self.has_global_axis_override(&AxisRef::X))
+            .then_some(&self.slots[CallbackSlot::XScale.index()]);
+        let y_base = (!self.has_global_axis_override(&AxisRef::Y))
+            .then_some(&self.slots[CallbackSlot::YScale.index()]);
+        x_base
+            .into_iter()
+            .chain(y_base)
+            .chain(std::iter::once(
+                &self.slots[CallbackSlot::Coordinates.index()],
+            ))
+            .chain(std::iter::once(&self.projection_extra))
+            .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
     }
 
     fn non_projection_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
@@ -235,7 +273,7 @@ impl PlotRoots {
     }
 
     fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
-        Self::collect_iter(py, self.projection_iter(), self.projection_iter())
+        Self::collect_iter(py, self.projection_groups(), self.projection_groups())
     }
 
     fn non_projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
@@ -309,6 +347,40 @@ impl PlotRoots {
             _ => {}
         }
         Ok(())
+    }
+
+    fn prepare_axis_scale_override(&mut self) -> PyResult<()> {
+        self.axis_scale_overrides
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))
+    }
+
+    fn replace_axis_scale_override(
+        &mut self,
+        axis: AxisRef,
+        target: ViewTarget,
+        incoming: CallbackRoots,
+    ) -> Vec<CallbackRoots> {
+        let global = target == ViewTarget::Each;
+        let mut retired = Vec::new();
+        let mut index = 0;
+        while index < self.axis_scale_overrides.len() {
+            let entry = &self.axis_scale_overrides[index];
+            if entry.axis == axis && (global || entry.target == target) {
+                let removed = self.axis_scale_overrides.remove(index);
+                if !removed.roots.is_empty() {
+                    retired.push(removed.roots);
+                }
+            } else {
+                index += 1;
+            }
+        }
+        self.axis_scale_overrides.push(AxisProjectionOverrideRoot {
+            axis,
+            target,
+            roots: incoming,
+        });
+        retired
     }
 
     fn for_slot(&self, slot: &CallbackSlot) -> &[Py<crate::callbacks::CallbackHolder>] {

@@ -526,10 +526,13 @@ impl PyPlotOwner {
         result
     }
 
-    fn update_extra_and_projection(
+    fn update_axis_in(
         slf: &Bound<'_, Self>,
         extra: CallbackRoots,
         projection: CallbackRoots,
+        scale_present: bool,
+        axis: core::coordinates::AxisRef,
+        target: core::elements::ViewTarget,
         edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
     ) -> PyResult<()> {
         let expected = {
@@ -552,12 +555,9 @@ impl PyPlotOwner {
                 &CallbackSlot::AppendExtra,
                 incoming_extra.as_ref().expect("prepared extra roots"),
             )?;
-            owner.roots.prepare_slot(
-                &CallbackSlot::AppendProjection,
-                incoming_projection
-                    .as_ref()
-                    .expect("prepared projection roots"),
-            )?;
+            if scale_present {
+                owner.roots.prepare_axis_scale_override()?;
+            }
             let native = owner.native.replace(incoming);
             let old_extra = owner.roots.replace(
                 CallbackSlot::AppendExtra,
@@ -565,12 +565,17 @@ impl PyPlotOwner {
                     .take()
                     .expect("prepared extra roots are committed once"),
             );
-            let old_projection = owner.roots.replace(
-                CallbackSlot::AppendProjection,
-                incoming_projection
-                    .take()
-                    .expect("prepared projection roots are committed once"),
-            );
+            let old_projection = if scale_present {
+                owner.roots.replace_axis_scale_override(
+                    axis,
+                    target,
+                    incoming_projection
+                        .take()
+                        .expect("prepared projection roots are committed once"),
+                )
+            } else {
+                Vec::new()
+            };
             retired = Some((native, old_extra, old_projection));
             Ok(())
         })();
@@ -1840,6 +1845,9 @@ owner_api! {
         }
         let view_target = values::object_model::extract_view_target(facet, target)?
             .unwrap_or_else(core::elements::ViewTarget::each);
+        let scale_present = scale.is_some();
+        let update_axis = axis_ref.clone();
+        let update_target = view_target.clone();
         let (edit, roots) = values::object_model::extract_axis_options(
             window,
             scale,
@@ -1859,7 +1867,14 @@ owner_api! {
             clear_result_unit,
         )?;
         let (extra_roots, projection_roots) = roots.into_split_roots();
-        Self::update_extra_and_projection(slf, extra_roots, projection_roots, |native| {
+        Self::update_axis_in(
+            slf,
+            extra_roots,
+            projection_roots,
+            scale_present,
+            update_axis,
+            update_target,
+            |native| {
             macro_rules! edit_axis {
                 ([$($kind:ident),+] $val:expr) => {
                     match $val {
