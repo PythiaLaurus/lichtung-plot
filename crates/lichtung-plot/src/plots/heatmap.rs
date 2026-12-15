@@ -197,6 +197,7 @@ impl HeatmapData {
                 exact: self.color.selection.get_domain().is_some(),
                 format: semantics.format,
                 ticks: values.clone(),
+                channel: Some(crate::scales::ScaleChannel::FillColor),
             },
         ))
     }
@@ -1790,9 +1791,15 @@ pub(crate) fn prepare(
         .cloned()
         .or_else(|| chart.color_label_format_spec().cloned());
     numeric.check_data(data)?;
+    let content = chart.legend_content_spec();
+    let needs_colorbar = !content.is_replace()
+        || chart.color_guide_field().as_ref().is_some_and(|field| {
+            content
+                .references_colorbar_matching(field.key(), crate::scales::ScaleChannel::FillColor)
+        });
     let colorbar_values = if materialization
         == crate::orchestrator::registration::ContinuousMaterialization::Local
-        && !chart.legend_content_spec().is_replace()
+        && needs_colorbar
     {
         Some(
             crate::decorations::legend::descriptor::domain_presentation_for_selection(

@@ -32,6 +32,7 @@ pub(crate) struct ContinuousContributor<'v> {
     pub domain: (f64, f64),
     pub exact: bool,
     pub format: Option<Arc<NumericFormat>>,
+    pub channel: Option<crate::scales::ScaleChannel>,
     pub numeric: crate::numeric::source::NumericBinding<'v>,
     pub raw_windows: [Option<&'v crate::layout::RawWindow>; 2],
 }
@@ -68,7 +69,7 @@ pub(crate) struct ContinuousTicks {
     pub fractions: Vec<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct ContinuousDescriptor {
     /// Only scientific contributors have a raw field and producer-owned title.
     pub mapping: Option<(RawField, Arc<crate::Text>)>,
@@ -81,10 +82,28 @@ pub(crate) struct ContinuousDescriptor {
     pub exact: bool,
     pub format: Option<Arc<NumericFormat>>,
     pub ticks: Arc<ContinuousTicks>,
+    /// Actual aesthetic channel for semantic references; absent for authored
+    /// colorbars and ambiguous cross-channel merged guides.
+    pub channel: Option<crate::scales::ScaleChannel>,
 }
 
 // Prepared coordinates, stops and formats are finite, validated immutable values.
 // Equality therefore has the same reflexive contract as resolved symbol glyphs.
+impl PartialEq for ContinuousDescriptor {
+    fn eq(&self, other: &Self) -> bool {
+        self.mapping == other.mapping
+            && self.paint == other.paint
+            && self.selection == other.selection
+            && self.center.map(f64::to_bits) == other.center.map(f64::to_bits)
+            && self.missing == other.missing
+            && self.domain.0.to_bits() == other.domain.0.to_bits()
+            && self.domain.1.to_bits() == other.domain.1.to_bits()
+            && self.exact == other.exact
+            && self.format == other.format
+            && self.ticks == other.ticks
+    }
+}
+
 impl Eq for ContinuousDescriptor {}
 
 impl ContinuousDescriptor {
@@ -133,6 +152,7 @@ impl ContinuousDescriptor {
             exact: true,
             format,
             ticks,
+            channel: None,
         })
     }
 }
@@ -199,6 +219,11 @@ impl<'v> ContinuousContributor<'v> {
             ));
         }
         let exact = semantics.selection.get_domain().is_some();
+        let channel = match plot.kind() {
+            crate::plots::PlotKind::Heatmap => Some(crate::scales::ScaleChannel::FillColor),
+            crate::plots::PlotKind::Beeswarm => Some(crate::scales::ScaleChannel::PointColor),
+            _ => None,
+        };
         Ok(Some(Self {
             field,
             title,
@@ -208,6 +233,7 @@ impl<'v> ContinuousContributor<'v> {
             domain: semantics.domain,
             exact,
             format: semantics.format,
+            channel,
             numeric,
             raw_windows: [0, 1].map(|side| {
                 input
@@ -258,6 +284,9 @@ pub(crate) fn merge_continuous<'v>(
                     "shared continuous guide contributors have incompatible identity, title, scale, numeric format, or missing block".into(),
                 ));
             }
+            if existing.channel != contributor.channel {
+                existing.channel = None;
+            }
             if contributor.exact {
                 if existing.exact && existing.domain != contributor.domain {
                     return Err(Error::Data(
@@ -300,6 +329,7 @@ pub(crate) fn merge_continuous<'v>(
                 exact: contributor.exact,
                 format: contributor.format,
                 ticks: Arc::default(),
+                channel: contributor.channel,
             });
         }
         crate::data::source::reserve_source(&mut samples, contributor.samples.len())?;

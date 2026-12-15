@@ -1873,11 +1873,18 @@ impl Canvas {
                 })?;
             contributors.push(contributor);
         }
+        let suppress_ticks = self.legend_content.is_replace()
+            && !contributors.iter().any(|contributor| {
+                contributor.channel.is_some_and(|channel| {
+                    self.legend_content
+                        .references_colorbar_matching(contributor.field.key(), channel)
+                })
+            });
         crate::decorations::legend::descriptor::merge_continuous(
             &operation.root_identity(),
             operation,
             contributors,
-            self.legend_content.is_replace(),
+            suppress_ticks,
         )
     }
 
@@ -2051,7 +2058,7 @@ impl Canvas {
         let merged = PreparedGuide::merge(&contributions, &[], "shared canvas legend")?;
         if self.legend_content.is_replace() {
             return PreparedGuide::compose_shared(
-                None,
+                merged,
                 &self.legend_content,
                 &[],
                 &[],
