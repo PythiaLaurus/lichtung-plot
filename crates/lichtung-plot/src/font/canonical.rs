@@ -1562,6 +1562,17 @@ impl PreparedFontEnvironment {
         move || core.strong_count() != 0
     }
 
+    /// Borrow the already-materialized font bytes under a read lock during
+    /// pre-seal measurement (such as clipped-text ink bounds) without cloning
+    /// the registry `Arc`, sealing the operation, or loading new faces.
+    pub(crate) fn with_materialized_fonts<T>(
+        &self,
+        f: impl FnOnce(&FrozenFontRegistry) -> crate::Result<T>,
+    ) -> crate::Result<T> {
+        let core = self.core.read().map_err(|_| FontError::Synchronization)?;
+        f(&core.fonts)
+    }
+
     /// Verify frozen source coverage and pair provenance without adding fonts,
     /// copying selections, probing faces or shaping text.
     pub(crate) fn validate_admitted_text(

@@ -270,6 +270,7 @@ pub(crate) fn prepare(
         numeric.check_data(data)?;
         let values = if materialization
             == crate::orchestrator::registration::ContinuousMaterialization::Local
+            && !chart.legend_content_spec().is_replace()
         {
             Some(
                 crate::decorations::legend::descriptor::domain_presentation_for_selection(

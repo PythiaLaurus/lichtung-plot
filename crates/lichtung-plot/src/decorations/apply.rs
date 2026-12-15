@@ -41,6 +41,16 @@ pub(crate) fn apply_grid(
     plan: &MeasuredPlotPlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
+    apply_grid_with_extra(layer, plan, None, backend)
+}
+
+/// Draw one panel's grid and optional composed extra gridlines before its marks.
+pub(crate) fn apply_grid_with_extra(
+    layer: &str,
+    plan: &MeasuredPlotPlan,
+    extra_grid: Option<&crate::layout::panel::GridPlan>,
+    backend: &mut dyn Backend,
+) -> Result<(), Error> {
     if plan.result.decoration_mode == crate::spec::DecorationMode::SelfManaged
         && plan.result.axes.is_none()
     {
@@ -53,13 +63,14 @@ pub(crate) fn apply_grid(
         None,
         |backend| {
             with_layer_role(backend, layer, LayerRole::Grid, |backend| {
-                plan.result
-                    .axes
-                    .as_ref()
-                    .ok_or_else(|| {
-                        Error::Render("standard panel plan is missing immutable axes".into())
-                    })?
-                    .draw_grid(backend)
+                let axes = plan.result.axes.as_ref().ok_or_else(|| {
+                    Error::Render("standard panel plan is missing immutable axes".into())
+                })?;
+                axes.draw_grid(backend)?;
+                if let Some(extra) = extra_grid {
+                    axes.draw_clipped_grid(extra, backend)?;
+                }
+                Ok(())
             })
         },
     )

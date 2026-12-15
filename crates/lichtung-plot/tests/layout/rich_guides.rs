@@ -952,3 +952,203 @@ fn bare_symbol_skips_font_census_and_frame_while_keeping_transparent_extent() ->
         .all(|b| b.role() != PaintRole::Legend));
     Ok(())
 }
+
+fn trapped_colorbar(
+    font_name: &str,
+    calls: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> Result<LegendGroup> {
+    let seen = calls.clone();
+    let fmt = lichtung_plot::NumericFormat::default().set_function(move |ctx| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(lichtung_plot::formatting::NumericLabels::new(vec![
+            "x".into();
+            ctx.values().len()
+        ]))
+    });
+    let title = Text::runs(vec![TextRun::from("never").style(
+        TextRunStyle::default().family(FontStack::new([FontFamily::named(font_name)?])?),
+    )]);
+    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0., 10.)?))?;
+    Ok(LegendGroup::colorbar(scale)?.title(title).format(fmt))
+}
+
+#[test]
+fn legend_content_shared_order_keeps_child_groups_and_duplicates() -> Result<()> {
+    use lichtung_plot::guides::LegendContent;
+    let note = |label: &str| -> Result<LegendGroup> {
+        LegendGroup::entries([LegendEntry::new(label, LegendSymbol::point(None))])
+    };
+    let child = |prefix: &str| -> Result<_> {
+        Ok(scatter()
+            .hue(CategoryValues::new("group", ["A", "A", "B", "B"])?)
+            .legend_content(LegendContent::extend(
+                [note(&format!("{prefix}-pre"))?],
+                [note("note")?],
+            )?))
+    };
+    let out = Canvas::grid(1, 2)?
+        .size(1100, 520)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::extend(
+            [note("canvas-pre")?],
+            [note("canvas-post")?],
+        )?)
+        .panel(0, 1, child("p1")?)?
+        .panel(0, 0, child("p0")?)?
+        .render()?;
+    let display = svg(&out)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let order: Vec<&str> = doc
+        .descendants()
+        .filter(|node| node.has_tag_name("text"))
+        .filter_map(|node| node.text())
+        .filter(|text| {
+            matches!(
+                *text,
+                "canvas-pre" | "p0-pre" | "p1-pre" | "A" | "B" | "note" | "canvas-post"
+            )
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "canvas-pre",
+            "p0-pre",
+            "p1-pre",
+            "A",
+            "B",
+            "note",
+            "note",
+            "canvas-post"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn legend_content_shared_replace_suppresses_children_and_auto() -> Result<()> {
+    use lichtung_plot::guides::LegendContent;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let trap = trapped_colorbar("Missing Replaced Child Font", &calls)?;
+    let child = || -> Result<_> {
+        Ok(scatter()
+            .hue(CategoryValues::new("group", ["A", "A", "B", "B"])?)
+            .legend_content(LegendContent::append(trap.clone())?))
+    };
+    let replacement = LegendGroup::entries([LegendEntry::new(
+        "replacement",
+        LegendSymbol::fill(Color::rgb(9, 8, 7)),
+    )])?;
+    let out = Canvas::grid(1, 2)?
+        .size(1000, 440)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::replace([replacement.clone()])?)
+        .panel(0, 0, child()?)?
+        .panel(0, 1, child()?)?
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let display = svg(&out)?;
+    assert_eq!(display.matches(">replacement</text>").count(), 1);
+    assert!(out.text_metrics(TextTarget::guide_entry(1, 0)).is_err());
+    let child_replace = scatter().legend_content(LegendContent::replace([replacement])?);
+    assert!(Canvas::grid(1, 1)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, child_replace)?
+        .preflight()
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn legend_content_hidden_skips_formatters_and_font_census() -> Result<()> {
+    use lichtung_plot::guides::{LegendContent, LegendPolicy};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let trap = trapped_colorbar("Missing Hidden Font", &calls)?;
+    let out = scatter()
+        .legend(LegendPolicy::Hidden)
+        .legend_content(LegendContent::append(trap)?)
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(out.text_metrics(TextTarget::guide_title(0)).is_err());
+    Ok(())
+}
+
+#[test]
+fn image_key_clips_and_picks_only_visible_parts() -> Result<()> {
+    use lichtung_plot::composition::{ImageAsset, ObjectFit, ObjectPosition};
+    let asset = ImageAsset::from_svg_bytes(
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect x="0" width="20" height="20" fill="#102030"/><rect x="20" width="20" height="20" fill="#afafaf" fill-opacity="0"/></svg>"##,
+    )?;
+    let key = LegendSymbol::image(asset)
+        .fit(ObjectFit::None)?
+        .position(ObjectPosition::top_left())?
+        .key_size((32., 12.))?;
+    let symbol = LegendSymbol::combine([LegendSymbol::fill(Color::rgba(1, 2, 3, 0.)?), key])?;
+    let frame = Canvas::grid(1, 1)?
+        .panel(0, 0, symbol)?
+        .render_for_picking()?;
+    let display = svg(frame.output())?;
+    assert!(display.contains("data:image/svg+xml"));
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let fixed = doc
+        .descendants()
+        .find(|n| n.has_tag_name("svg") && n.attribute("x").is_some())
+        .unwrap();
+    let coord = |node: roxmltree::Node<'_, '_>, name: &str| {
+        node.attribute(name).unwrap().parse::<f64>().unwrap()
+    };
+    let (x, y) = (coord(fixed, "x"), coord(fixed, "y"));
+    assert_eq!((coord(fixed, "width"), coord(fixed, "height")), (32., 12.));
+    let hit = frame.hit_test((x + 4., y + 6.))?;
+    assert_eq!(
+        hit.iter()
+            .map(lichtung_plot::elements::Hit::guide)
+            .collect::<Vec<_>>(),
+        [Some(&GuideHit::Image {
+            section: 0,
+            index: 0,
+            part: 1
+        })]
+    );
+    assert!(frame.hit_test((x + 24., y + 6.))?.is_empty());
+    assert!(frame.hit_test((x + 36., y + 6.))?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn image_key_reserves_explicit_and_intrinsic_dimensions() -> Result<()> {
+    use lichtung_plot::composition::ImageAsset;
+    use lichtung_plot::guides::KeySize;
+    use lichtung_plot::layout::RectRef;
+    let asset = ImageAsset::from_svg_bytes(
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24"><rect width="48" height="24" fill="#123456"/></svg>"##,
+    )?;
+    let panel = |symbol: LegendSymbol| -> Result<(f64, f64)> {
+        let out = Canvas::grid(1, 1)?.panel(0, 0, symbol)?.render()?;
+        let rect = out
+            .layout_report()?
+            .rect(&RectRef::panel(PanelPath::from((0, 0))))?;
+        Ok((rect.width(), rect.height()))
+    };
+    let native = panel(LegendSymbol::image(&asset))?;
+    let intrinsic = panel(LegendSymbol::image(&asset).key_size(KeySize::Intrinsic)?)?;
+    let explicit = panel(LegendSymbol::image(&asset).key_size(KeySize::explicit(30., 24.)?)?)?;
+    assert!(native.0 < intrinsic.0 && native.1 < intrinsic.1);
+    assert_eq!(intrinsic, (48., 24.));
+    assert_eq!(explicit, (30., 24.));
+    let ratio_only = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24"/>"#,
+    )?;
+    assert!(LegendSymbol::image(ratio_only)
+        .key_size(KeySize::Intrinsic)
+        .is_err());
+    Ok(())
+}

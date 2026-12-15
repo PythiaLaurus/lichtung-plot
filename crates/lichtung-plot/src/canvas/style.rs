@@ -555,6 +555,11 @@ impl Canvas {
                         "panels[{ordinal}]"
                     )))
                 }
+                Payload::Element(_) => {
+                    return Err(super::recipe::unsupported_element(&format!(
+                        "panels[{ordinal}]"
+                    )))
+                }
                 Payload::Fixed(fixed) => (
                     if fixed.is_frozen() { "frozen" } else { "asset" },
                     FixedAppearance::capture(fixed),

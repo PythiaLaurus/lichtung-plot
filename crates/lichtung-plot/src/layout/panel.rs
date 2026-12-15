@@ -44,7 +44,10 @@ pub(crate) use sources::{
     labels_fit_for_source, NumericTickPlan, TickCoordinates, TickSource, UnlabelledOperands,
 };
 
-pub(crate) use axis_frame_grid::{AxisPanelPlan, AxisSystemPlan};
+pub(crate) use axis_frame_grid::{
+    build_plot_grid_lines, validate_standalone_plot_grid_lines, AxisPanelPlan, AxisSystemPlan,
+    GridPlan,
+};
 pub(crate) use cells::category_label_span;
 pub(crate) use cells::{TickConstraint, LABEL_CLEARANCE};
 pub(crate) use range_ticks::{anchored_auto_range, continuous_auto_range};

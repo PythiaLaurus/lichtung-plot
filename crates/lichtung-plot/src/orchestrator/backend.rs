@@ -499,6 +499,13 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         self.calls.push(PlannedCall::Fixed(content.clone()));
         Ok(())
     }
+    fn draw_fixed_content_math(
+        &mut self,
+        content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        let content = content.shifted_y(self.height)?;
+        self.draw_fixed_content(&content)
+    }
     fn begin_composite_group(
         &mut self,
         opacity: f64,
@@ -919,6 +926,12 @@ impl Backend for ValidationRecorder {
     ) -> Result<(), Error> {
         self.ensure_open("draw_fixed_content")
     }
+    fn draw_fixed_content_math(
+        &mut self,
+        _content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        self.ensure_open("draw_fixed_content")
+    }
     fn begin_composite_group(
         &mut self,
         _opacity: f64,
@@ -1214,6 +1227,7 @@ macro_rules! null_backend_methods {
 
 null_backend_methods! {
     fn draw_fixed_content(content: &crate::composition::PlacedContent);
+    fn draw_fixed_content_math(content: &crate::composition::PlacedContent);
     fn begin_composite_group(opacity: f64, blend: crate::style::BlendMode, isolation: crate::style::Isolation);
     fn end_composite_group();
     fn begin_path_clip(svg_d: &str, fill_rule: crate::style::FillRule);

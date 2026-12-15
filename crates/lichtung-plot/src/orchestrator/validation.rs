@@ -18,6 +18,7 @@ impl PlotDescription {
     )]
     pub(crate) fn validate_configuration(&self, kind: PlotKind) -> Result<(), Error> {
         self.validate_display_text()?;
+        self.legend_content_spec().validate()?;
         self.x_axis_spec().validate("x-axis")?;
         self.y_axis_spec().validate("y-axis")?;
         self.x_axis_spec().scale.validate()?;
@@ -141,6 +142,30 @@ impl PlotDescription {
         self.validate_interval_configuration(kind)?;
         self.validate_facet_configuration()?;
         self.validate_supplemental_configuration(kind)?;
+        if !self.grid_lines_spec().is_empty() {
+            if self.has_facets() {
+                return Err(Error::Data(
+                    "GridLines components are not yet supported on faceted plots".into(),
+                ));
+            }
+            if !self.coordinates_spec().is_cartesian() {
+                return Err(Error::Data(
+                    format!(
+                        "GridLines components require an ordinary Cartesian Plot, not {} coordinates",
+                        self.coordinates_spec().kind_name()
+                    )
+                    .into(),
+                ));
+            }
+            if !crate::layout::interior::InteriorRoute::classify(kind).is_coordinate() {
+                return Err(Error::Data(
+                    format!(
+                        "GridLines components require an ordinary single-panel Cartesian coordinate Plot, not {kind:?}"
+                    )
+                    .into(),
+                ));
+            }
+        }
         crate::layout::interior::InteriorRoute::classify(kind).validate(self)
     }
 

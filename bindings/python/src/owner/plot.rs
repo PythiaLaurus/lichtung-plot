@@ -2821,6 +2821,56 @@ owner_api! {
         })
     }
 
+    fn legend_content(
+        slf: &Bound<'_, Self>,
+        prepend: &Bound<'_, PyAny>,
+        append: &Bound<'_, PyAny>,
+        replace: &Bound<'_, PyAny>,
+        unset: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let (content, roots) =
+            values::parse_legend_content(slf.py(), prepend, append, replace, unset)?;
+        let incoming: Arc<NativePlot> = Arc::new(map_capability!(
+            Legend,
+            expected.as_ref().clone(),
+            plot => plot.legend_content(content)
+        )?);
+        let mut incoming_roots = Some(roots);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during legend content preparation; the stale edit was not committed",
+                ));
+            }
+            let old_roots = std::mem::replace(
+                &mut owner.roots.legend_content,
+                incoming_roots
+                    .take()
+                    .expect("prepared legend content roots are committed once"),
+            );
+            let old_native = owner.native.replace(incoming);
+            retired = Some((old_native, old_roots));
+            Ok(())
+        })();
+        drop(retired);
+        drop(incoming_roots);
+        result
+    }
+
+    fn get_legend_content(&self, py: Python<'_>) -> PyResult<values::PyLegendContent> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let content = native.legend_content().clone();
+        let roots = self.roots.legend_content.clone_roots(py)?;
+        Ok(values::PyLegendContent::new(content, roots))
+    }
+
     fn category_order(slf: &Bound<'_, Self>, order: &Bound<'_, PyAny>) -> PyResult<()> {
         let order = policy::category_order(order)?;
         Self::update(slf, |native| {

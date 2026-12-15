@@ -205,11 +205,16 @@ misses. Recheck spans after shrink; failure does not invoke another allocator.
 Natural dimension uses preferred/content vector, not surplus up to a bound.
 
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
-Declared Canvas/facet empty/trailing tracks have hard1 quantum and preferred one
-owner-local font-size em: Canvas composition_header, Plot facet_header. Occupied/
-spanning requirements can raise them. Other unoccupied tracks have no implicit
-floor; empty-slot children stay zero-size. No repacking. Natural n-track extent
-is `sum(final_preferences)+(n-1)*gap`, with actual bands/gutters added once.
+Declared Canvas/facet tracks have hard 1 quantum and preferred one
+owner-local font-size em: Canvas `composition_header`, Plot `facet_header`;
+occupied/spanning requirements can raise them. On both Canvas Grid and split
+axes, tracks occupied by a sized standalone local `Element` instead use that
+element's measured natural requirements without the em preference floor, so
+small local geometry sizes exactly; all other owners—including empty tracks,
+reservations, images, legends, plots and facets—retain the em floor. Other
+unoccupied tracks have no implicit floor; empty-slot children stay zero-size.
+No repacking. Natural n-track extent is
+`sum(final_preferences)+(n-1)*gap`, with actual bands/gutters added once.
 
 Vertical sequence natural size is `(l+max(w)+r,t+sum(h)+sum(gaps)+b)`.
 Horizontal size is `(l+sum(w)+sum(gaps)+r,t+max(N,BA+BD)+b)`, where BA/BD are
@@ -487,7 +492,9 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   follow the route. An independent authored legend (`LegendGroup`,
   `Legend::groups` or a standalone `LegendEntry`) uses its own panel, indexing
   sections zero-based in declaration order. A standalone `LegendSymbol` panel
-  owns no text target.
+  owns no text target. Plot and Canvas `LegendContent` sections live in the
+  same owning track or routed legend slot, never as extra panels or a parallel
+  legend.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
   and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
@@ -2408,6 +2415,12 @@ one-section, one-entry path with its real rich or math label and
 font census: its hard and preferred dimensions equal the Canvas theme's key box
 unioned with all parts' full structural extents (including strokes, line widths,
 overhangs and transparent parts), placed from the upper left of the allocation.
+An image part's key box is the native box by default or its explicit/intrinsic
+`key_size`; larger boxes contribute their actual extent to hard and preferred
+key, entry and panel sizes before placement, while `fit` and `position` size and
+align the object inside that box and clip it there. Image keys reuse fixed-image
+inline publication, outline/preserve-text handling and visible-alpha picking
+without enlarging a frozen base canvas or adding label placeholders.
 Python `canvas.panel` accepts the whole `LegendGroup`, a standalone
 `LegendEntry` or a bare `LegendSymbol` through the same native `PanelContent`
 path. As with prose, image options are invalid. Each anchor has its own grid
@@ -2462,6 +2475,35 @@ retains its scientific contribution but consumes no local guide for
 preferred width, height feedback, inside clearance or final paint. Release
 the entire old track and its gap. An empty or dormant route retains the
 declared panel without guide demand, text, child or batch.
+
+Rust `Canvas` panels (including spans, splits, named fills and replacements)
+also size unhosted standalone local `Element` declarations natively—covering
+paths, segments, points, groups, geometry with holes, and direct `Path2D`,
+`Polygon`, `MultiPolygon` and `Geometry2D` conversions—without training a
+scientific domain or adopting default `Plot::drawing()` figure dimensions.
+When an explicit positive logical `.viewport(...)` is declared on the root
+element, that viewport sets the panel's hard minimum and preferred size and
+clips overhanging ink; otherwise post-census preparation measures the element's
+real local ink bounds once through the native vector/text/clip emitter under the
+Canvas theme (including strokes, caps, joins, markers, path effects, local
+transforms, negative coordinates, group relative positions and clips). The
+natural viewport or ink origin translates to the upper-left corner of the
+allocated cell, preserving clips, holes, paint order, `PickFrame` hits and
+`DrawnElement` extraction without fabricating a `PlotArea`. Each non-empty
+local panel registers its captured vector/image/text operations in one closed
+`Annotation` paint batch owned by its canonical anchor `PanelPath`; that batch
+and the panel report retain its real clip scopes, fill-rule-aware ink and
+frozen fragments through the same native capture and replay pass, without a
+second paint pass or synthetic empty/ink batch. Explicit sizing
+smaller than the hard requirement fails with a locatable fit miss at that cell.
+Zero-ink local geometry without an explicit viewport produces an empty `Panel`
+with `InkExtent::Empty` and no fabricated `1×1` plot or pick hits. Hosted
+`read_element` snapshots, data-bound `Layer` declarations, explicit scientific
+or non-local host transforms, `Markers`, callbacks, scientific `PixelData`,
+default or host-bound `PathText`, and `Plot::drawing()` retain their existing
+scientific-domain semantics. Direct standalone local `Element` panels reject
+Full, Style and Layout recipe capture (while existing `native` binding
+round-trips remain valid in Full scope).
 
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.
@@ -2741,8 +2783,8 @@ Borrowed panel axes support primary continuous numeric axes (`AxisRef::X` or
 logarithmic and custom scales, reversed direction, axis breaks, numeric units
 and explanations, and Canvas `range_group` domains). Temporal and categorical
 source axes, secondary and floating axes, `Matrix`, `Marginal`, faceted plots,
-non-Cartesian coordinate systems, specialized grid families, Plot attachment,
-and grid components are rejected with explicit errors.
+non-Cartesian coordinate systems, and specialized grid families are rejected
+with explicit errors.
 
 Admission rejects conflicting declarations on a borrowed axis: `major(...)`,
 category mutators, and any `AxisOptions` setting or reset other than
@@ -2764,6 +2806,59 @@ no pick index; `render_for_picking()` emits `GuideHit::AxisTick(AxisTickHit)`
 at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, and original pre-filter
 major/minor source slots.
+
+##### Plot gridlines (Rust)
+
+`coordinates::GridLines::major(&axis)` and `coordinates::GridLines::minor(&axis)`
+capture an independent or panel-borrowed `Axis` (inspected via `get_axis()` and
+`is_minor()`). Attach them to a single-panel ordinary Cartesian coordinate
+`Plot` via `Plot::component(item)?` (accepting `GridLines` or `&GridLines`
+through `layout::PlotComponent`, inspected in declaration order via
+`Plot::get_grid_lines()` and forwarded in place by the ndarray and Polars
+adapters).
+
+Gridlines default to the target Plot's data area (`plot_area`), drawing above
+the panel surface and below data marks inside standard `PaintRole::Grid` /
+`LayerRole::Grid`, clipped to the target's real `plot_area` while preserving the
+panel anchor and ancestor clip scopes. They consume no outside axis slot, add no
+layout pre-pass or feedback rounds, and create no data pick hits. Strokes come
+from the target Plot's resolved `AxisTheme.grid`; `None` draws nothing without
+fabricating a stroke. When no `GridLines` are attached, built-in axes, grid,
+default appearance, and overhead remain unchanged.
+
+An explicit `GridLines::major` replaces the built-in default major gridlines in
+its matching direction (`Bottom`, `Top`, or `AxisRef::X` for vertical X
+gridlines; `Left`, `Right`, or `AxisRef::Y` for horizontal Y gridlines) without
+affecting the perpendicular axis. Attaching only `GridLines::minor` preserves
+built-in default major gridlines. Distinct explicit `GridLines` declarations are
+retained and emitted in declaration order without merging.
+
+Supported sources are standalone continuous numeric `Axis` declarations and
+borrowed primary continuous numeric panel axes (`Axis::from_panel(path,
+AxisRef::X | AxisRef::Y)`), on both standalone `Plot`s and `Plot`s inside
+`Canvas::grid` or `Canvas::split`. Same-panel self-reference accepts
+`PanelPath::root()` (standalone or inside `Canvas`) as well as the panel's own
+`(row, col)` or panel name inside `Canvas`, reusing that panel's accepted major
+or minor ticks directly. Cross-panel references inside `Canvas` support named
+panels, `(row, col)`, spanning anchors, and forward placement order, consuming
+the supplier Plot's already-measured domain, scale evaluations, direction,
+breaks, and major/minor ticks from the same layout round and re-projecting onto
+the target `plot_area`'s physical span (coinciding with source tick marks under
+matching span, direction, and transform, and re-projecting proportionally under
+different spans rather than copying pixels).
+
+Gridline resolution never invokes major or minor tick formatters and never
+re-runs the locator for the same source axis in the same context (including
+combining `GridLines::major(&axis)` and `GridLines::minor(&axis)` from one
+standalone axis, self-reference, or borrowed panel axes). Hidden source axes
+(`AxisOptions::visible(false)`) still validate scientific and path contracts and
+suppress default major gridlines when declared as major, while drawing nothing
+and invoking no callbacks. Explicit diagnostics reject temporal or categorical
+sources, `GridLines::minor` without enabled `MinorTicks` (even when hidden),
+secondary or floating axes, faceted or non-Cartesian target Plots, specialized
+grid families (`Heatmap`, `Matrix`, `Marginal`, `Beeswarm`, `Waterfall`,
+`Drawing`), non-root `PanelPath` on a standalone `Plot`, multi-step subpaths,
+covered cells, dangling anchors, and non-Plot targets.
 
 ##### Python axis windows
 
@@ -2894,10 +2989,10 @@ original Python `RawKey` (or `None`), and inapplicable legend fields (`part`,
 `outline`, `lower`, `upper`, `closed`, `color`) are `None`. Legend hits retain
 their existing fields with `axis`, `is_minor`, `numeric_operand` and
 `category_key` set to `None`.
-Plot attachment and grid components are outside this declaration. Canvas recipe
-capture (`Full`, `Layout`, and `Style`) with an independent, borrowed, or tick-band
-axis returns an explicit unsupported error until the component has a restorable
-recipe representation.
+Recipe capture (`Full`, `Style`, and `CanvasRecipeScope::Layout`) returns an
+explicit unsupported error for any `Plot` carrying attached `GridLines`
+components and any `Canvas` containing independent, borrowed, or tick-band
+axes or Plot-attached `GridLines`.
 
 ### Fixed grid content
 

@@ -746,6 +746,26 @@ tuple of `LegendGroup` values in declaration order, including duplicates,
 for `Legend.groups(...)`. Each returned group keeps its own callbacks alive
 independently of the `Legend` and `Canvas`.
 
+### Add or replace automatic legend content
+
+Use `plot.legend_content(prepend=..., append=...)` or
+`canvas.legend_content(...)` to add ordered `LegendGroup` sections before or
+after the automatic legend. Each keyword accepts one group or an ordered
+sequence of groups. `replace=` takes a nonempty group or sequence, suppresses
+automatic sections, and is mutually exclusive with explicit `prepend=` or
+`append=`. No arguments restore automatic generation; every call replaces the
+previous plan and returns the owner. Canvas content applies to the `shared`
+legend and stays stored, without preparing or formatting, while the policy is
+`per_plot` or `hidden`.
+
+`plot.get_legend_content()` and `canvas.get_legend_content()` return an
+immutable `guides.LegendContent` with read-only `is_auto`, `is_replace`,
+`prepend_groups`, `append_groups` and `replace_groups` (`None` unless the plan
+replaces the legend). Returned groups are real `LegendGroup` values that keep
+their own formatter callbacks alive independently of the owner or other
+groups. Group inputs reject strings, mappings and iterator-only inputs such as
+generators and sets, and preserve errors raised by sequence protocols.
+
 ### Read guide hits
 
 For each hit from `frame.hit_test(x, y)`, read `guide = hit.guide`. It is

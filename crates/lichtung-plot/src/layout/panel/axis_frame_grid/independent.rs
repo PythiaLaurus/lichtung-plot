@@ -22,6 +22,40 @@ pub(crate) struct AxisPanelPlan {
     tick_picking: Option<picking::AxisTickPickData>,
 }
 
+pub(super) fn single_channel_projection(
+    horizontal: bool,
+    panel: PixelRect,
+    range: (f64, f64),
+    scale: AxisScale,
+    reverse: bool,
+    breaks: Vec<crate::coordinates::AxisInterval>,
+) -> Result<Projection> {
+    // Projection has two coordinate channels. Only the selected channel
+    // has a scientific mapping, tick source or text owner.
+    let unit = (0., 1.);
+    if horizontal {
+        Projection::new(range, unit, panel.as_tuple()).with_axis_transforms(
+            scale,
+            AxisScale::Linear,
+            reverse,
+            false,
+            breaks,
+            Vec::new(),
+            Aspect::Auto,
+        )
+    } else {
+        Projection::new(unit, range, panel.as_tuple()).with_axis_transforms(
+            AxisScale::Linear,
+            scale,
+            false,
+            reverse,
+            Vec::new(),
+            breaks,
+            Aspect::Auto,
+        )
+    }
+}
+
 impl AxisSource {
     pub(crate) const fn orientation(&self) -> AxisSide {
         if self.side.is_horizontal() {
@@ -58,35 +92,16 @@ impl AxisSource {
         )
     }
 
-    fn projection(&self, panel: PixelRect, range: (f64, f64)) -> Result<Projection> {
+    pub(super) fn projection(&self, panel: PixelRect, range: (f64, f64)) -> Result<Projection> {
         let spec = self.standalone_spec();
-        let scale = spec.scale.clone();
-        let reverse = spec.reversed;
-        let breaks = spec.breaks.clone();
-        // Projection has two coordinate channels. Only the selected channel
-        // has a scientific mapping, tick source or text owner.
-        let unit = (0., 1.);
-        if self.side.is_horizontal() {
-            Projection::new(range, unit, panel.as_tuple()).with_axis_transforms(
-                scale,
-                AxisScale::Linear,
-                reverse,
-                false,
-                breaks,
-                Vec::new(),
-                Aspect::Auto,
-            )
-        } else {
-            Projection::new(unit, range, panel.as_tuple()).with_axis_transforms(
-                AxisScale::Linear,
-                scale,
-                false,
-                reverse,
-                Vec::new(),
-                breaks,
-                Aspect::Auto,
-            )
-        }
+        single_channel_projection(
+            self.side.is_horizontal(),
+            panel,
+            range,
+            spec.scale.clone(),
+            spec.reversed,
+            spec.breaks.clone(),
+        )
     }
 
     pub(crate) fn layout_inputs(
@@ -504,7 +519,7 @@ type BorrowedMinorPayload = (
     Option<Vec<usize>>,
 );
 
-fn validated_scaled<'a>(
+pub(super) fn validated_scaled<'a>(
     values: Option<&'a [f64]>,
     expected_len: usize,
     nonlinear: bool,

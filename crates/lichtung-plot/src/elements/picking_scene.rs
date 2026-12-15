@@ -2874,6 +2874,11 @@ impl Backend for PickSceneBuilder {
         });
         Ok(())
     }
+
+    fn draw_fixed_content_math(&mut self, content: &PlacedContent) -> Result<()> {
+        let content = content.shifted_y(self.height)?;
+        self.draw_fixed_content(&content)
+    }
 }
 
 fn canonical_box_to_krect(b: CanonicalBox) -> KRect {

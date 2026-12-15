@@ -1091,6 +1091,54 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
+    /// Replace this Plot's declarative legend content plan.
+    ///
+    /// Pass [`LegendContent::default()`](crate::guides::LegendContent::default)
+    /// to restore automatic legend generation. Incremental additions and
+    /// whole-legend replacement are mutually exclusive; a new call replaces
+    /// the previous plan. Under [`CanvasLegendPolicy::Shared`](crate::guides::CanvasLegendPolicy::Shared),
+    /// participating Plots may prepend or append groups, while Plot-level
+    /// replacement is rejected.
+    /// ```
+    /// use lichtung_plot::{
+    ///     Color, NumericValues, Plot,
+    ///     guides::{LegendContent, LegendEntry, LegendGroup, LegendSymbol},
+    /// };
+    /// let note = LegendGroup::entries([LegendEntry::new(
+    ///     "threshold",
+    ///     LegendSymbol::line(Color::rgb(20, 40, 80)),
+    /// )])?;
+    /// let plot = Plot::scatter(
+    ///     NumericValues::new("x", [0.0, 1.0]),
+    ///     NumericValues::new("y", [1.0, 0.0]),
+    /// )
+    /// .legend_content(LegendContent::append(note)?);
+    /// assert_eq!(plot.get_legend_content().append_groups().len(), 1);
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    /// Erased plots do not expose this setter:
+    /// ```compile_fail
+    /// use lichtung_plot::{Plot, guides::LegendContent};
+    /// fn erased(plot: Plot) { let _ = plot.legend_content(LegendContent::default()); }
+    /// ```
+    #[must_use]
+    pub fn legend_content(mut self, content: crate::guides::LegendContent) -> Self
+    where
+        K: crate::kind::Legend,
+    {
+        self.description.payload_mut().legend_content = content;
+        self
+    }
+
+    /// Borrow this Plot's declared [`LegendContent`](crate::guides::LegendContent) plan.
+    #[must_use]
+    pub fn get_legend_content(&self) -> &crate::guides::LegendContent
+    where
+        K: crate::kind::Legend,
+    {
+        self.description.legend_content_spec()
+    }
+
     /// Select a centered or deterministic source-row-displaced raw-observation
     /// overlay for a boxplot or violin plot.
     #[must_use]
@@ -1460,6 +1508,44 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn get_coordinate_grids(&self) -> &[crate::coordinates::CoordinateGrid] {
         self.description.coordinate_grids_spec()
+    }
+
+    /// Attach a plot component, such as [`crate::coordinates::GridLines`], to
+    /// its default destination (the data area for gridlines).
+    ///
+    /// Distinct declarations are preserved in declaration order rather than
+    /// merged. Explicit major gridlines replace the default major gridlines in
+    /// the matching direction without affecting the perpendicular axis.
+    pub fn component(
+        mut self,
+        item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
+    ) -> crate::Result<Self> {
+        let component = item.try_into().map_err(Into::into)?;
+        let grid_lines = self
+            .description
+            .payload_mut()
+            .grid_lines
+            .get_or_insert_with(|| Box::new(super::description::PlotGridLines::default()));
+        if grid_lines.declarations.len() == grid_lines.declarations.capacity() {
+            let additional = grid_lines.declarations.capacity().max(4);
+            crate::data::source::reserve_source(&mut grid_lines.declarations, additional)?;
+        }
+        let index = grid_lines.declarations.len();
+        if !component.normalized_breaks.is_empty() {
+            if grid_lines.breaks.len() == grid_lines.breaks.capacity() {
+                let additional = grid_lines.breaks.capacity().max(4);
+                crate::data::source::reserve_source(&mut grid_lines.breaks, additional)?;
+            }
+            grid_lines.breaks.push((index, component.normalized_breaks));
+        }
+        grid_lines.declarations.push(component.declaration);
+        Ok(self)
+    }
+
+    /// Borrow attached [`crate::coordinates::GridLines`] components in declaration order.
+    #[must_use]
+    pub fn get_grid_lines(&self) -> &[crate::coordinates::GridLines] {
+        self.description.grid_lines_spec()
     }
 
     /// Attach a floating curved axis along a constant `u` or `v` isoline.

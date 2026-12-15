@@ -43,6 +43,7 @@ use crate::{
 mod axis;
 mod data_access;
 mod dependencies;
+pub(crate) mod element_panel;
 pub(crate) mod guide_panel;
 mod placement;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
@@ -68,6 +69,7 @@ thread_local! {
 struct OwnedCanvasPlot {
     anchor: crate::orchestrator::root::GridSlot,
     plot: Arc<crate::decorations::plan::MeasuredPlotPlan>,
+    extra_grid: Option<crate::layout::panel::GridPlan>,
     prose: crate::decorations::title_block::plan::RootTitleBlockPlan,
     prose_layer: String,
     legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
@@ -81,6 +83,7 @@ pub(crate) struct OwnedCanvasPlan {
     plots: Vec<OwnedCanvasPlot>,
     text_panels: Vec<TextPanelPlan>,
     guide_panels: Vec<guide_panel::GuidePanelPlan>,
+    element_panels: Vec<element_panel::ElementPanelPlan>,
     fixed_panels: Vec<(usize, crate::composition::PlacedContent)>,
     shared_guide: Option<crate::decorations::legend::LegendDrawPlan>,
 }
@@ -97,6 +100,7 @@ impl OwnedCanvasPlan {
 pub(crate) enum PanelIntrinsics {
     Text(text_panel::TextPanelIntrinsics),
     Axis(axis::AxisIntrinsics),
+    Element(element_panel::ElementPanelIntrinsics),
 }
 
 impl Root<'_> {
@@ -150,6 +154,7 @@ fn plot_at<'v, 'src>(
         CanvasAnchor::Axis(_)
         | CanvasAnchor::Guide(_)
         | CanvasAnchor::Text
+        | CanvasAnchor::Element
         | CanvasAnchor::Fixed => None,
     }
 }
@@ -363,6 +368,7 @@ pub struct Canvas {
     default_theme: Option<Arc<Theme>>,
     legend_policy: CanvasLegendPolicy,
     legend_composition: LegendComposition,
+    legend_content: crate::guides::LegendContent,
     root_size: crate::layout::RootRequest,
     title: crate::Text,
     subtitle: crate::Text,
@@ -411,6 +417,7 @@ impl Canvas {
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
             legend_composition: LegendComposition::Combined,
+            legend_content: crate::guides::LegendContent::default(),
             root_size: crate::layout::RootRequest::Natural,
             title: crate::Text::UNSET,
             subtitle: crate::Text::UNSET,
@@ -832,6 +839,41 @@ impl Canvas {
     pub const fn legend_composition(mut self, composition: LegendComposition) -> Self {
         self.legend_composition = composition;
         self
+    }
+
+    /// Replace the declarative content plan for this Canvas's
+    /// [`Shared`](CanvasLegendPolicy::Shared) legend.
+    ///
+    /// Pass [`LegendContent::default()`](crate::guides::LegendContent::default)
+    /// to restore automatic Shared legend generation. Under `PerPlot` or
+    /// `Hidden`, the stored plan is preserved without taking effect or
+    /// forwarding to child Plots, and becomes active again when switching back
+    /// to `Shared`.
+    /// ```
+    /// use lichtung_plot::{
+    ///     Canvas, Color,
+    ///     guides::{CanvasLegendPolicy, LegendContent, LegendEntry, LegendGroup, LegendSymbol},
+    /// };
+    /// let note = LegendGroup::entries([LegendEntry::new(
+    ///     "threshold",
+    ///     LegendSymbol::line(Color::rgb(20, 40, 80)),
+    /// )])?;
+    /// let canvas = Canvas::grid(1, 2)?
+    ///     .legend_content(LegendContent::append(note)?)
+    ///     .legend_policy(CanvasLegendPolicy::Shared);
+    /// assert_eq!(canvas.get_legend_content().append_groups().len(), 1);
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    #[must_use]
+    pub fn legend_content(mut self, content: crate::guides::LegendContent) -> Self {
+        self.legend_content = content;
+        self
+    }
+
+    /// Borrow this Canvas's declared [`LegendContent`](crate::guides::LegendContent) plan.
+    #[must_use]
+    pub const fn get_legend_content(&self) -> &crate::guides::LegendContent {
+        &self.legend_content
     }
 
     /// Set the title alignment default for embedded Plots, independently of Canvas prose.
@@ -1695,6 +1737,7 @@ impl Canvas {
                 "canvas requires at least one configured panel or reservation".into(),
             ));
         }
+        self.legend_content.validate()?;
         let mut plots = self.placements.plots().flatten();
         while let Some(plot) = plots.next() {
             let kind = plot.kind();
@@ -1710,6 +1753,15 @@ impl Canvas {
             {
                 return Err(Error::Data(
                     "Canvas shared legend cannot honor explicit per-Plot placement".into(),
+                ));
+            }
+            if self.legend_policy == CanvasLegendPolicy::Shared
+                && plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
+                && plot.legend_content_spec().is_replace()
+            {
+                return Err(Error::Data(
+                    "Canvas shared legend cannot honor per-Plot LegendContent::replace; declare replacement on the Canvas instead"
+                        .into(),
                 ));
             }
         }
@@ -1837,6 +1889,7 @@ impl Canvas {
             &operation.root_identity(),
             operation,
             contributors,
+            self.legend_content.is_replace(),
         )
     }
 
@@ -1977,6 +2030,7 @@ impl Canvas {
         &self,
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        root_theme: &ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
         let mut contributions = Vec::new();
@@ -2003,8 +2057,72 @@ impl Canvas {
                 }
             }
         }
-        PreparedGuide::finalize_shared_alpha(
-            PreparedGuide::merge(&contributions, &[], "shared canvas legend")?,
+        if self.legend_policy != CanvasLegendPolicy::Shared {
+            return Ok(None);
+        }
+        let merged = PreparedGuide::merge(&contributions, &[], "shared canvas legend")?;
+        if self.legend_content.is_replace() {
+            return PreparedGuide::compose_shared(
+                None,
+                &self.legend_content,
+                &[],
+                &[],
+                self.legend_composition,
+                root_theme,
+                self.labels.as_ref(),
+                resources,
+            );
+        }
+        let mut plot_prepend = Vec::new();
+        let mut plot_append = Vec::new();
+        for (index, plot) in self.placements.plots().enumerate() {
+            let Some(source) = plot else {
+                continue;
+            };
+            if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+                continue;
+            }
+            let content = source.legend_content_spec();
+            if content.is_auto() {
+                continue;
+            }
+            let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
+                return Err(Error::Render(
+                    "Canvas shared legend contributor is missing prepared semantics".into(),
+                ));
+            };
+            let registered = &registry.panels[id.slot];
+            let prepend = content.prepend_groups();
+            if !prepend.is_empty() {
+                crate::decorations::legend::discrete::reserve_growth(&mut plot_prepend, 1)?;
+                plot_prepend.push(
+                    crate::decorations::legend::discrete::SharedPlotLegendGroups {
+                        groups: prepend,
+                        theme: &registered.appearance,
+                        labels: &registered.policy.labels,
+                    },
+                );
+            }
+            let append = content.append_groups();
+            if !append.is_empty() {
+                crate::decorations::legend::discrete::reserve_growth(&mut plot_append, 1)?;
+                plot_append.push(
+                    crate::decorations::legend::discrete::SharedPlotLegendGroups {
+                        groups: append,
+                        theme: &registered.appearance,
+                        labels: &registered.policy.labels,
+                    },
+                );
+            }
+        }
+        PreparedGuide::compose_shared(
+            merged,
+            &self.legend_content,
+            &plot_prepend,
+            &plot_append,
+            self.legend_composition,
+            root_theme,
+            self.labels.as_ref(),
             resources,
         )
     }
@@ -2057,6 +2175,7 @@ impl Canvas {
             crate::orchestrator::registration::PlotRegistryBuilder<'_>,
             PreparedCanvasTopology,
             Vec<usize>,
+            Vec<usize>,
         ),
         Error,
     > {
@@ -2071,6 +2190,7 @@ impl Canvas {
         let mut slots = Vec::new();
         stage.reserve_prepared(&mut slots, self.placements.len(), "Canvas plot occurrences")?;
         let mut borrowed_axes = Vec::new();
+        let mut grid_plots = Vec::new();
         for (index, (plot, appearance)) in self.placements.plots().zip(appearances).enumerate() {
             let Some(source) = plot else {
                 slots.push(match self.placements.payload(index) {
@@ -2112,6 +2232,7 @@ impl Canvas {
                     Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(
                         Box::new(guide_panel::GuidePanel::symbol(index, symbol, root)?),
                     )),
+                    Some(placement::Payload::Element(_)) => Some(CanvasAnchor::Element),
                     Some(placement::Payload::Fixed(_)) => Some(CanvasAnchor::Fixed),
                     _ => None,
                 });
@@ -2185,6 +2306,14 @@ impl Canvas {
                     crate::orchestrator::registration::ContinuousMaterialization::Local
                 }
             };
+            if !source.grid_lines_spec().is_empty() {
+                if grid_plots.len() == grid_plots.capacity() {
+                    let remaining = self.placements.len() - index;
+                    let additional = grid_plots.capacity().max(4).min(remaining);
+                    stage.reserve_prepared(&mut grid_plots, additional, "Canvas Plot GridLines")?;
+                }
+                grid_plots.push(index);
+            }
             slots.push(Some(crate::orchestrator::root::CanvasAnchor::Plot(id)));
         }
         crate::orchestrator::scientific_overlay::unify_canvas_temporal_axes(
@@ -2299,6 +2428,7 @@ impl Canvas {
             category_bands: Vec::new(),
             shared_guide: None,
             legend_routes: guide_panel::LegendRoutes::default(),
+            plot_grid_lines: Vec::new(),
         });
         let shared_x = self.prepare_shared_x(stage, &mut registry, &composition)?;
         let PreparedComposition::Canvas(mut topology) = composition else {
@@ -2723,7 +2853,7 @@ impl Canvas {
         topology.y_tick_groups = y_tick_groups_out;
         topology.secondary_tick_groups = secondary_tick_groups_out;
         topology.secondary_ranges = secondary_ranges_out;
-        Ok((registry, topology, borrowed_axes))
+        Ok((registry, topology, borrowed_axes, grid_plots))
     }
 
     fn preflight_plan(
@@ -2750,10 +2880,11 @@ impl Canvas {
             crate::orchestrator::registration::PlotRegistryBuilder<'src>,
             PreparedCanvasTopology,
             Vec<usize>,
+            Vec<usize>,
         ),
         Error,
     > {
-        let (mut registry, mut topology, borrowed_axes) =
+        let (mut registry, mut topology, borrowed_axes, grid_plots) =
             self.prepare_interiors(stage, root, appearances)?;
         let slots = &topology.slots;
         self.prepare_color_domains(&mut registry, slots)?;
@@ -2762,14 +2893,16 @@ impl Canvas {
         if let Some(descriptor) = &continuous {
             self.install_shared_continuous_domain(&mut registry, slots, descriptor)?;
         }
-        if let Some(descriptor) = self.prepare_discrete_guides(&mut registry, slots, &operation)? {
+        if let Some(descriptor) =
+            self.prepare_discrete_guides(&mut registry, slots, root, &operation)?
+        {
             topology.shared_guide = Some(GuideSlot {
                 descriptor,
                 owner: crate::layout::ComponentAddress::root()
                     .child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
             });
         }
-        Ok((registry, topology, borrowed_axes))
+        Ok((registry, topology, borrowed_axes, grid_plots))
     }
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
@@ -2782,12 +2915,15 @@ impl Canvas {
         if self.placements.slots().next().is_some() {
             self.validate_structure()?;
             crate::layout::kernel::prepare_only(|stage| {
-                let (registry, mut topology, borrowed_axes) =
+                let (registry, mut topology, borrowed_axes, grid_plots) =
                     self.prepare_registrations(stage, &root, appearances)?;
                 let mut plots = registry.finish()?;
-                if !borrowed_axes.is_empty() {
-                    self.resolve_borrowed_axes(&mut plots, &mut topology.slots, &borrowed_axes)?;
-                }
+                self.resolve_borrowed_references(
+                    &mut plots,
+                    &mut topology,
+                    &borrowed_axes,
+                    &grid_plots,
+                )?;
                 Ok(())
             })?;
         }
@@ -2825,13 +2961,11 @@ impl Canvas {
         let request = crate::text::TextRequestContext::new(&root_appearance, &text);
         let bands = self.validate_structure()?;
         let routes = self.legend_routes()?;
-        let (registry, mut topology, borrowed_axes) =
+        let (registry, mut topology, borrowed_axes, grid_plots) =
             self.prepare_registrations(stage, &root_appearance, appearances)?;
         let operation = stage.operation();
         let mut plots = registry.finish()?;
-        if !borrowed_axes.is_empty() {
-            self.resolve_borrowed_axes(&mut plots, &mut topology.slots, &borrowed_axes)?;
-        }
+        self.resolve_borrowed_references(&mut plots, &mut topology, &borrowed_axes, &grid_plots)?;
         let slots = &topology.slots;
         let scientific_results =
             crate::orchestrator::science::collect(RootSource::Canvas(self), &plots, &operation)?;
@@ -3016,6 +3150,10 @@ impl Canvas {
             } else if let Some(panel) = self.placements.text(index) {
                 Some(PanelIntrinsics::Text(
                     text_panel::TextPanelIntrinsics::prepare(panel, request)?,
+                ))
+            } else if let Some(element) = self.placements.element(index) {
+                Some(PanelIntrinsics::Element(
+                    element_panel::ElementPanelIntrinsics::prepare(element, request, operation)?,
                 ))
             } else {
                 None
@@ -3210,6 +3348,22 @@ impl Canvas {
                     request,
                     &guide.slot.owner,
                     Some(prepared_stage),
+                )?;
+            } else if let Some(element) = self.placements.element(index) {
+                let cell = root
+                    .child(crate::layout::AddressRole::CanvasGrid, 0)?
+                    .child(
+                        crate::layout::AddressRole::CanvasCell,
+                        u32::try_from(index).map_err(|_| {
+                            Error::Render("Canvas element census index overflow".into())
+                        })?,
+                    )?;
+                crate::orchestrator::elements_draw::collect_local_authored_layer_text_requirements(
+                    &element.layer,
+                    request.theme,
+                    &cell,
+                    &mut requirements,
+                    prepared_stage,
                 )?;
             }
             let Some(panel) = panel else { continue };
@@ -4315,6 +4469,23 @@ impl Canvas {
             FitOutcome::Measured(plans) => plans,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
+        let extra_grids = if root.canvas_topology().plot_grid_lines.is_empty() {
+            Vec::new()
+        } else {
+            match Self::measure_plot_grid_lines(
+                root,
+                |source_index| {
+                    measured
+                        .binary_search_by_key(&source_index, |(idx, _, _)| *idx)
+                        .ok()
+                        .map(|pos| &measured[pos].1.result)
+                },
+                &grid_address,
+            )? {
+                FitOutcome::Measured(plans) => plans,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        };
         let mut guide_panels = Vec::new();
         for (index, cell) in cells.iter().enumerate() {
             let Some((panel, theme)) = root.guide_panel(index) else {
@@ -4381,6 +4552,7 @@ impl Canvas {
 
         let mut panels = Vec::new();
         fit::reserve(&mut panels, measured.len(), "Canvas selected panels")?;
+        let mut extra_grids = extra_grids.into_iter().peekable();
         for (index, panel_plan, local) in measured {
             let _ = cells[index].expect("measured owner assignment");
             let mut layers = [String::new(), String::new()];
@@ -4395,9 +4567,18 @@ impl Canvas {
                 .map(|guide| guide.legend.select(guide.bounds))
                 .transpose()?
                 .map(|draw| (legend, draw));
+            let extra_grid = if extra_grids
+                .peek()
+                .is_some_and(|(dest_index, _)| *dest_index == index)
+            {
+                extra_grids.next().and_then(|(_, grid)| grid)
+            } else {
+                None
+            };
             panels.push(OwnedCanvasPlot {
                 anchor: crate::orchestrator::root::GridSlot(index),
                 plot: panel_plan,
+                extra_grid,
                 prose: local.text,
                 prose_layer: header_layer,
                 legend,
@@ -4407,7 +4588,41 @@ impl Canvas {
             canvas_layout.panel_box.y1 + canvas_layout.insets.top,
             content_sizing,
         )?;
-        let height = size.layout_dimensions()?.1;
+        let (width, height) = size.layout_dimensions()?;
+        let element_count = self.placements.elements().flatten().count();
+        let mut element_panels = Vec::new();
+        fit::reserve(&mut element_panels, element_count, "Canvas element panels")?;
+        for (index, element) in self.placements.elements().enumerate() {
+            let Some(element) = element else {
+                continue;
+            };
+            let Some(PanelIntrinsics::Element(intrinsic)) = root.canvas_panels()[index] else {
+                unreachable!("configured Element panel retains prepared intrinsics");
+            };
+            let cell = cells[index].expect("element panel allocation");
+            let placement_id = self
+                .placements
+                .owner_identity(index)
+                .expect("element owner identity");
+            let panel_path = PanelPath::root().panel(index / self.columns, index % self.columns);
+            match element_panel::ElementPanelPlan::select(
+                index,
+                element,
+                intrinsic,
+                cell,
+                (width, height),
+                &self.placements.root_id,
+                placement_id,
+                &panel_path,
+                request,
+                &root.operation,
+                &scope,
+                round,
+            )? {
+                FitOutcome::Measured(plan) => element_panels.push(plan),
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        }
         let fixed_panels = crate::data::source::collect_source(
             (0..self.placements.len())
                 .filter_map(|index| self.placements.fixed(index).map(|panel| (index, panel)))
@@ -4423,6 +4638,7 @@ impl Canvas {
             plots: panels,
             text_panels,
             guide_panels,
+            element_panels,
             fixed_panels,
             shared_guide: shared_legend
                 .as_ref()
@@ -4434,7 +4650,7 @@ impl Canvas {
             size,
             frame: canvas_layout.into_shared(),
             root_paint: request.surfaces.canvas_root,
-            content: MeasuredRootContent::Canvas(content),
+            content: MeasuredRootContent::Canvas(Box::new(content)),
         };
         let MeasuredRootContent::Canvas(content) = &plan.content else {
             unreachable!("measured Canvas content")
@@ -4458,6 +4674,9 @@ impl Canvas {
         }
         for panel in &content.guide_panels {
             panel.draw.geometry(&mut geometry)?;
+        }
+        for panel in &content.element_panels {
+            panel.observe_geometry(&mut geometry)?;
         }
         if let Some(legend) = &content.shared_guide {
             legend.geometry(&mut geometry)?;
@@ -4502,9 +4721,10 @@ impl Canvas {
             apply::panel_surface(&panel.plot, backend)?;
         }
         for panel in &content.plots {
-            apply::apply_grid(
+            apply::apply_grid_with_extra(
                 &panel.plot.layers.as_ref().expect("Canvas plot layers").grid,
                 &panel.plot,
+                panel.extra_grid.as_ref(),
                 backend,
             )?;
         }
@@ -4541,29 +4761,7 @@ impl Canvas {
                 })?;
             }
         }
-        for panel in &content.text_panels {
-            let owner =
-                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
-            with_paint(backend, &owner, PaintRole::TextPanel, None, |backend| {
-                draw_text_panel(panel, backend)
-            })?;
-        }
-        for panel in &content.guide_panels {
-            let owner =
-                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
-            panel.paint(backend, &owner, picking)?;
-        }
-        for (index, panel) in &content.fixed_panels {
-            let owner = PanelPath::root().panel(index / self.columns, index % self.columns);
-            let role = if panel.is_frozen() {
-                PaintRole::FrozenPanel
-            } else {
-                PaintRole::ImagePanel
-            };
-            with_paint(backend, &owner, role, None, |backend| {
-                backend.draw_fixed_content(panel)
-            })?;
-        }
+        self.render_non_plot_panels(content, backend, picking)?;
         if !content.grid.row_titles.is_empty() {
             with_paint(backend, &root, PaintRole::RowTitles, None, |backend| {
                 draw_canvas_headers("canvas-row-titles", &content.grid.row_titles, backend)
@@ -4584,6 +4782,43 @@ impl Canvas {
         with_paint(backend, &root, PaintRole::RootProse, None, |backend| {
             plan.frame.root_text.draw_retained(backend)
         })
+    }
+
+    fn render_non_plot_panels(
+        &self,
+        content: &OwnedCanvasPlan,
+        backend: &mut dyn Backend,
+        picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
+    ) -> Result<(), Error> {
+        for panel in &content.text_panels {
+            let owner =
+                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
+            with_paint(backend, &owner, PaintRole::TextPanel, None, |backend| {
+                draw_text_panel(panel, backend)
+            })?;
+        }
+        for panel in &content.guide_panels {
+            let owner =
+                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
+            panel.paint(backend, &owner, picking)?;
+        }
+        for panel in &content.element_panels {
+            let owner =
+                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
+            panel.paint(backend, &owner)?;
+        }
+        for (index, panel) in &content.fixed_panels {
+            let owner = PanelPath::root().panel(index / self.columns, index % self.columns);
+            let role = if panel.is_frozen() {
+                PaintRole::FrozenPanel
+            } else {
+                PaintRole::ImagePanel
+            };
+            with_paint(backend, &owner, role, None, |backend| {
+                backend.draw_fixed_content(panel)
+            })?;
+        }
+        Ok(())
     }
 
     fn preflight_shared_legend(

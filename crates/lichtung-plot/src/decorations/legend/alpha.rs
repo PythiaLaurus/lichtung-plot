@@ -199,7 +199,7 @@ pub(crate) struct PreparedAuthoredAlphaSection {
 
 #[derive(Clone, Copy)]
 pub(super) struct AuthoredAlphaContext<'a> {
-    pub(super) cell: (usize, usize),
+    pub(super) owner: super::discrete::AuthoredGuideOwner<'a>,
     pub(super) section: usize,
     pub(super) format: Option<&'a Arc<crate::NumericFormat>>,
     pub(super) theme: &'a crate::theme::ResolvedTheme,
@@ -221,6 +221,14 @@ fn reserve_authored_counts(
     if component >= declaration.symbol.0.len() {
         return Err(Error::Data(
             "alpha legend component is out of range for symbol".into(),
+        ));
+    }
+    if matches!(
+        declaration.symbol.0.get(component),
+        Some(SymbolPart::Image(_))
+    ) {
+        return Err(Error::Data(
+            "alpha legend cannot target an image symbol part".into(),
         ));
     }
     let (entry_count, default_samples) = match declaration.mapping.as_ref() {
@@ -261,13 +269,14 @@ fn reserve_authored_counts(
         }
     };
 
-    let (mut points, mut lines, mut fills) = (0usize, 0usize, 0usize);
+    let (mut points, mut lines, mut fills, mut images) = (0usize, 0usize, 0usize, 0usize);
     for part in &declaration.symbol.0 {
         crate::operation::check()?;
         match part {
             SymbolPart::Point { .. } => points += 1,
             SymbolPart::Line { .. } => lines += 1,
             SymbolPart::Fill { .. } => fills += 1,
+            SymbolPart::Image(_) => images += 1,
         }
     }
     let add_product = |target: &mut u32, parts: usize| -> Result<()> {
@@ -284,6 +293,7 @@ fn reserve_authored_counts(
     add_product(&mut next.points, points)?;
     add_product(&mut next.lines, lines)?;
     add_product(&mut next.fills, fills)?;
+    add_product(&mut next.images, images)?;
     *counts = next;
     Ok((component, default_samples))
 }
@@ -294,8 +304,6 @@ fn format_authored_numeric(
     target: &super::Glyph,
     context: AuthoredAlphaContext<'_>,
 ) -> Result<crate::numeric::set::FormattedSet> {
-    use std::fmt::Write as _;
-
     let Some(format) = context.format else {
         return crate::numeric::set::guide_presentation(values, None);
     };
@@ -303,27 +311,14 @@ fn format_authored_numeric(
         super::Glyph::Point(_) => crate::formatting::NumericRole::PointAlphaLabels,
         super::Glyph::Line(_) => crate::formatting::NumericRole::LineAlphaLabels,
         super::Glyph::Fill(_) => crate::formatting::NumericRole::FillAlphaLabels,
+        super::Glyph::Image(_) => {
+            return Err(Error::Data(
+                "alpha legend cannot target an image symbol part".into(),
+            ))
+        }
     };
-    let mut scope = String::new();
-    reserve_source_string(&mut scope, 48)?;
-    write!(scope, "standalone alpha section {}", context.section)
-        .expect("admitted standalone alpha scope");
-    let owner = crate::numeric::context::OwnerInfo {
-        kind: None,
-        layer_slot: crate::elements::LayerSlot::Primary,
-        canvas: Some(context.cell),
-        facet: None,
-        original_facet: None,
-        shared: false,
-        scope: Some(scope),
-        alpha_guide: None,
-        matrix_variable: None,
-    };
-    let binding = crate::numeric::source::NumericBinding {
-        operation: context.operation,
-        owner: &owner,
-        plot_id: None,
-    };
+    let owner = context.owner.numeric_owner("alpha", context.section)?;
+    let binding = context.owner.numeric_binding(context.operation, &owner);
     crate::numeric::set::guide_presentation_with_domain(
         values,
         Some((
@@ -352,6 +347,11 @@ fn build_authored_entry(
         Glyph::Point(style) => style.color = style.color.with_alpha(alpha),
         Glyph::Line(style) => style.color = style.color.with_alpha(alpha),
         Glyph::Fill(style) => style.color = style.color.with_alpha(alpha),
+        Glyph::Image(_) => {
+            return Err(Error::Data(
+                "alpha legend cannot target an image symbol part".into(),
+            ))
+        }
     }
     Ok(PreparedGuideEntry {
         identity: GuideEntryIdentity::AlphaMember(AlphaGuideMember {
@@ -1117,7 +1117,7 @@ mod tests {
         let result = PreparedAuthoredAlphaSection::prepare(
             declaration,
             AuthoredAlphaContext {
-                cell: (0, 0),
+                owner: super::super::discrete::AuthoredGuideOwner::standalone((0, 0)),
                 section: 1,
                 format: Some(&format),
                 theme: &theme,

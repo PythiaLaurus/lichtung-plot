@@ -78,6 +78,18 @@ pub(crate) struct CanvasHeaderSource {
     pub(crate) declaration: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreparedGridLineSource {
+    Standalone,
+    SelfAxis { side: usize },
+    CanvasPlot { source_index: usize, side: usize },
+}
+
+pub(crate) struct PreparedPlotGridLines {
+    pub(crate) dest_index: usize,
+    pub(crate) sources: Vec<PreparedGridLineSource>,
+}
+
 pub(crate) struct PreparedCanvasTopology {
     pub(crate) slots: Vec<Option<CanvasAnchor>>,
     pub(crate) producers: Vec<GridSlot>,
@@ -99,6 +111,7 @@ pub(crate) struct PreparedCanvasTopology {
     /// A routed guide moves into `slots` before sizing.
     pub(crate) shared_guide: Option<GuideSlot>,
     pub(crate) legend_routes: crate::canvas::guide_panel::LegendRoutes,
+    pub(crate) plot_grid_lines: Vec<PreparedPlotGridLines>,
 }
 
 pub(crate) enum DeclaredFacetSelector {
@@ -268,6 +281,7 @@ pub(crate) enum CanvasAnchor {
     Plot(crate::orchestrator::registration::PlotOccurrenceId),
     Text,
     Guide(Box<crate::canvas::guide_panel::GuidePanel>),
+    Element,
     Fixed,
 }
 

@@ -64,6 +64,10 @@ impl NativePlot {
     ) -> lichtung_plot::Result<Option<&lichtung_plot::NumericFormat>> {
         all_families!(call_configs, self, config => config.native.get_numeric_format(target))
     }
+
+    fn legend_content(&self) -> &lichtung_plot::guides::LegendContent {
+        all_families!(call_configs, self, config => config.native.get_legend_content())
+    }
 }
 
 enum CallbackSlot {
@@ -148,6 +152,7 @@ struct PlotRoots {
     extra: CallbackRoots,
     projection_extra: CallbackRoots,
     axis_scale_overrides: Vec<AxisProjectionOverrideRoot>,
+    legend_content: crate::values::LegendContentRoots,
 }
 
 impl PlotRoots {
@@ -202,6 +207,7 @@ impl PlotRoots {
                     roots: clone_roots(py, &entry.roots)?,
                 });
         }
+        target.legend_content = self.legend_content.clone_roots(py)?;
         Ok(())
     }
 
@@ -215,6 +221,7 @@ impl PlotRoots {
             .chain(std::iter::once(&self.extra))
             .chain(std::iter::once(&self.projection_extra))
             .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
+            .chain(self.legend_content.iter())
     }
 
     fn projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
@@ -243,6 +250,7 @@ impl PlotRoots {
             .chain(self.layer_point_color.values())
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
+            .chain(self.legend_content.iter())
     }
 
     fn collect_iter<'a, I: Iterator<Item = &'a CallbackRoots>>(

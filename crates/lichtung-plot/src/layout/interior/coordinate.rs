@@ -607,7 +607,7 @@ impl InteriorRoute {
                 .then(Default::default)
             });
         let [x_capture, y_capture] = &mut scaled_captures;
-        let frozen = layout.measure_axes_with_capture(
+        let mut frozen = layout.measure_axes_with_capture(
             &request.with_text_projection(
                 context.registered,
                 &layout,
@@ -622,8 +622,33 @@ impl InteriorRoute {
                 input
             }),
             [x_capture.as_mut(), y_capture.as_mut()],
+            context.registered.policy.replace_default_grid,
             || CoordinateLayoutInputs::new(request),
         )?;
+        if !source.grid_lines_spec().is_empty() && !context.registered.policy.defer_grid_lines {
+            let resolved =
+                crate::data::source::collect_source(source.grid_lines_spec().iter().map(|grid| {
+                    Ok(match grid.get_axis().borrowed_ref() {
+                        None => crate::orchestrator::root::PreparedGridLineSource::Standalone,
+                        Some(reference) => {
+                            let side =
+                                usize::from(reference.axis == crate::coordinates::AxisRef::Y);
+                            crate::orchestrator::root::PreparedGridLineSource::SelfAxis { side }
+                        }
+                    })
+                }))?;
+            let extra_grid = crate::layout::panel::build_plot_grid_lines(
+                source.grid_lines_spec(),
+                |index| source.grid_line_breaks(index),
+                &resolved,
+                &frozen,
+                |_| None,
+                request,
+                || context.registered.axis_numeric_binding(context.operation),
+                context.fit_scope(),
+            )?;
+            frozen.set_extra_grid(extra_grid);
+        }
         for (slot, capture) in borrowed_sources.iter_mut().zip(scaled_captures) {
             if let Some(capture) = capture {
                 let major = (!capture.major.is_empty()).then_some(capture.major);

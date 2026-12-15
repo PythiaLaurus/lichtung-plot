@@ -511,7 +511,8 @@ pub(super) fn complete_plot_root<'src>(
             })
             .transpose()?;
     }
-    let plots = registry.finish()?;
+    let mut plots = registry.finish()?;
+    crate::layout::panel::validate_standalone_plot_grid_lines(source, &mut plots)?;
     let scientific_results = super::science::collect(
         RootSource::Plot(source),
         &plots,

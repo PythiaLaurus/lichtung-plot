@@ -18,5 +18,5 @@ pub(crate) enum MeasuredRootContent {
         legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
     },
     Facets(super::facets::OwnedFacetPlan),
-    Canvas(crate::canvas::OwnedCanvasPlan),
+    Canvas(Box<crate::canvas::OwnedCanvasPlan>),
 }

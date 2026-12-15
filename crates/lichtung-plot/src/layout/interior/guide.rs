@@ -86,6 +86,7 @@ pub(crate) fn native_right(
         [0, 0],
         crate::layout::kernel::ceil_spatial_quanta(guide.metrics.outside_gap)?,
         None,
+        &[],
         true,
         scope,
     ))?;
@@ -481,8 +482,12 @@ pub(crate) fn prepare_guide_contribution(
     operation: &crate::font::canonical::OperationContext,
 ) -> Result<GuideContribution, Error> {
     let alpha = alpha_sources(source, scope, family, axes, appearance)?;
+    let suppress_auto = policy.discrete_guide_use
+        == crate::decorations::legend::discrete::scoped::GuideUse::Local
+        && source.legend_content_spec().is_replace();
     let descriptor = if policy.discrete_guide_use
         == crate::decorations::legend::discrete::scoped::GuideUse::Hidden
+        || suppress_auto
     {
         None
     } else {
@@ -806,28 +811,96 @@ pub(crate) fn prepare_discrete_guides(
         &panels,
         facet_cells,
     )?;
-    let root = if facet_cells && matches!(chart.kind(), PlotKind::Heatmap | PlotKind::Beeswarm) {
-        // Native color bodies belong to each actual facet. Their domains,
-        // missing blocks and alpha members are not a parent-wide union.
-        None
-    } else if panels.len() == 1 && order.is_empty() {
-        panels[0].descriptor.clone()
-    } else {
-        PreparedGuide::merge(
-            panels.iter().filter_map(|panel| panel.descriptor.as_ref()),
-            &order,
-            "prepared discrete guide",
-        )?
-    };
-    let root = if facet_cells {
-        PreparedGuide::finalize_shared_alpha(root, resources)?
-    } else {
-        root
-    };
+    let root = finalize_discrete_guides(
+        chart,
+        registered,
+        &mut panels,
+        &order,
+        resources,
+        facet_cells,
+    )?;
     for (registered, guide) in registered.iter_mut().zip(panels) {
         registered.guide = Some(guide);
     }
     Ok(root)
+}
+
+fn finalize_discrete_guides(
+    chart: &crate::builder::PlotDescription,
+    registered: &[PlotRegistrationBuild<'_>],
+    panels: &mut [GuideContribution],
+    order: &[crate::decorations::legend::GuideEntryIdentity],
+    resources: &crate::font::canonical::OperationContext,
+    facet_cells: bool,
+) -> Result<Option<std::sync::Arc<PreparedGuide>>, Error> {
+    use crate::decorations::legend::discrete::{scoped::GuideUse, AuthoredGuideOwner};
+    let content = chart.legend_content_spec();
+    if facet_cells && matches!(chart.kind(), PlotKind::Heatmap | PlotKind::Beeswarm) {
+        // Native color bodies belong to each actual facet. Their domains,
+        // missing blocks and alpha members are not a parent-wide union.
+        if !content.is_auto() {
+            for (panel_reg, panel_guide) in registered.iter().zip(panels.iter_mut()) {
+                if panel_reg.policy.discrete_guide_use == GuideUse::Local {
+                    panel_guide.descriptor = PreparedGuide::apply_content(
+                        panel_guide.descriptor.take(),
+                        content,
+                        panel_reg.policy.guide_composition,
+                        AuthoredGuideOwner::for_panel(&panel_reg.scope),
+                        &panel_reg.appearance,
+                        Some(&panel_reg.policy.labels),
+                        resources,
+                        false,
+                    )?;
+                }
+            }
+        }
+        return Ok(None);
+    }
+    let merged = if panels.len() == 1 && order.is_empty() {
+        panels[0].descriptor.clone()
+    } else {
+        PreparedGuide::merge(
+            panels.iter().filter_map(|panel| panel.descriptor.as_ref()),
+            order,
+            "prepared discrete guide",
+        )?
+    };
+    if facet_cells {
+        if let Some(first) = registered
+            .first()
+            .filter(|panel| panel.policy.discrete_guide_use == GuideUse::Local)
+        {
+            return PreparedGuide::apply_content(
+                merged,
+                content,
+                first.policy.guide_composition,
+                AuthoredGuideOwner::faceted_plot(chart.kind()),
+                &first.appearance,
+                Some(&first.policy.labels),
+                resources,
+                true,
+            );
+        }
+        return PreparedGuide::finalize_shared_alpha(merged, resources);
+    }
+    if let Some(first) = registered
+        .first()
+        .filter(|panel| panel.policy.discrete_guide_use == GuideUse::Local && !content.is_auto())
+    {
+        let final_guide = PreparedGuide::apply_content(
+            merged,
+            content,
+            first.policy.guide_composition,
+            AuthoredGuideOwner::for_panel(&first.scope),
+            &first.appearance,
+            Some(&first.policy.labels),
+            resources,
+            false,
+        )?;
+        panels[0].descriptor.clone_from(&final_guide);
+        return Ok(final_guide);
+    }
+    Ok(merged)
 }
 
 pub(crate) fn continuous_source(

@@ -9,7 +9,7 @@ use crate::{
         BarPointLayer, GuideSpec, LayerKey, PlotTextAnnotation, PointLayer, Significance,
         SignificanceMarkStyle,
     },
-    guides::{GuideTextRole, LegendComposition, LegendPolicy},
+    guides::{GuideTextRole, LegendComposition, LegendContent, LegendPolicy},
     kind,
     output::PngOptions,
     plots::{
@@ -193,6 +193,21 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     ) -> crate::Result<Self> {
         self.plot = self.plot.coordinate_grid(grid)?;
         Ok(self)
+    }
+
+    /// Forward native `component` attachment.
+    pub fn component(
+        mut self,
+        item: impl TryInto<lichtung_plot::layout::PlotComponent, Error: Into<lichtung_plot::Error>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.component(item)?;
+        Ok(self)
+    }
+
+    /// Forward native `get_grid_lines` inspection.
+    #[must_use]
+    pub fn get_grid_lines(&self) -> &[lichtung_plot::coordinates::GridLines] {
+        self.plot.get_grid_lines()
     }
 
     /// Forward native `floating_axis` configuration.
@@ -666,6 +681,16 @@ impl<K: kind::SeriesKey> PlotAdapter<'_, K> {
 
 forward!(legend(policy:LegendPolicy)=>Legend);
 forward!(legend_composition(composition:LegendComposition)=>Legend);
+forward!(legend_content(content:LegendContent)=>Legend);
+
+impl<K: kind::Legend> PlotAdapter<'_, K> {
+    /// Borrow the declared native legend content plan.
+    #[must_use]
+    pub fn get_legend_content(&self) -> &LegendContent {
+        self.plot.get_legend_content()
+    }
+}
+
 forward!(raw_overlay(overlay:RawOverlay)=>RawOverlay);
 forward!(estimate_status(statuses:impl IntoIterator<Item=EstimateStatus>)=>EstimateStatus);
 forward!(x_tick_text_layout(layout:TextLayout)=>XAxisText);

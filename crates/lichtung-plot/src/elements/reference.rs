@@ -177,6 +177,25 @@ impl ElementRef {
         self
     }
 
+    pub(crate) fn with_standalone_authored_layer(
+        mut self,
+        layer: &super::scene::AuthoredLayer,
+    ) -> Self {
+        self.row_delegate = super::ops::record::domain(layer);
+        self
+    }
+
+    pub(crate) fn with_standalone_authored_leaf(
+        self,
+        layer: &super::scene::AuthoredLayer,
+        el: &super::Element,
+    ) -> Self {
+        if super::ops::polyline::leaf(el) || layer.group.is_none() || layer.hue.is_none() {
+            return self.with_line_domain(super::ops::polyline::domain(layer));
+        }
+        self
+    }
+
     fn with_label_domain(mut self, desc: &PlotDescription, label: Option<&super::Element>) -> Self {
         if let Some(label) = label {
             self.line_domain =

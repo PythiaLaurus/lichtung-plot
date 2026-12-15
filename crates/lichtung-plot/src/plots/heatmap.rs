@@ -297,6 +297,7 @@ fn assigned_columns<'a>(
         [0, 0],
         0,
         None,
+        &[],
         true,
         scope,
     )? {
@@ -447,6 +448,7 @@ fn assigned_rows(
         [0, 0],
         0,
         None,
+        &[],
         true,
         context.fit_scope(),
     )? {
@@ -1790,29 +1792,31 @@ pub(crate) fn prepare(
         .cloned()
         .or_else(|| chart.color_label_format_spec().cloned());
     numeric.check_data(data)?;
-    let colorbar_values =
-        if materialization == crate::orchestrator::registration::ContinuousMaterialization::Local {
-            Some(
-                crate::decorations::legend::descriptor::domain_presentation_for_selection(
-                    (domain.minimum, domain.maximum),
-                    domain.center,
-                    Some(&color.selection),
-                    color_format.as_deref().map(|format| {
-                        (
-                            format,
-                            numeric,
-                            if color.selection.get_domain().is_some() {
-                                crate::formatting::NumericRangeOrigin::Explicit
-                            } else {
-                                crate::formatting::NumericRangeOrigin::Automatic
-                            },
-                        )
-                    }),
-                )?,
-            )
-        } else {
-            None
-        };
+    let colorbar_values = if materialization
+        == crate::orchestrator::registration::ContinuousMaterialization::Local
+        && !chart.legend_content_spec().is_replace()
+    {
+        Some(
+            crate::decorations::legend::descriptor::domain_presentation_for_selection(
+                (domain.minimum, domain.maximum),
+                domain.center,
+                Some(&color.selection),
+                color_format.as_deref().map(|format| {
+                    (
+                        format,
+                        numeric,
+                        if color.selection.get_domain().is_some() {
+                            crate::formatting::NumericRangeOrigin::Explicit
+                        } else {
+                            crate::formatting::NumericRangeOrigin::Automatic
+                        },
+                    )
+                }),
+            )?,
+        )
+    } else {
+        None
+    };
     let colorbar = color
         .scale
         .guide_paint(&HeatmapData::present_samples(&cells)?)?;

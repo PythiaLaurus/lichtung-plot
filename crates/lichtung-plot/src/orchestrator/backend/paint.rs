@@ -140,7 +140,95 @@ fn path_extents<'a>(
     Ok(ink)
 }
 
-fn extent(call: &PlannedCall, viewport: Rect, clip: Rect) -> Result<InkExtent> {
+fn paint_has_ink(paint: &crate::render::vector::CanonicalSvgPaint) -> bool {
+    match paint {
+        crate::render::vector::CanonicalSvgPaint::Solid(color) => color.get_alpha() > 0.0,
+        _ => true,
+    }
+}
+
+fn vector_path_extent(
+    path: &crate::render::vector::CanonicalVectorPath,
+    clip: Rect,
+    masks: &[crate::render::ink::geometry::ClipPath],
+) -> Result<InkExtent> {
+    if path.svg_d.is_empty() {
+        return Ok(InkExtent::Empty);
+    }
+    let has_fill = path.fill.as_ref().is_some_and(paint_has_ink);
+    let stroke = path.stroke.as_ref().filter(|stroke| {
+        stroke.width > 0.0
+            && stroke.width.is_finite()
+            && (paint_has_ink(&stroke.paint)
+                || stroke.gap_paint.as_ref().is_some_and(paint_has_ink))
+    });
+    if !has_fill && stroke.is_none() {
+        return Ok(InkExtent::Empty);
+    }
+    let Some(path) = crate::elements::Path2D::from_svg_d(&path.svg_d, path.fill_rule) else {
+        return Ok(InkExtent::Unknown);
+    };
+    if masks.is_empty() {
+        crate::render::ink::frozen_path(&path, has_fill, stroke, Some(clip))
+    } else {
+        crate::render::ink::frozen_path_masked(&path, has_fill, stroke, clip, masks)
+    }
+}
+
+fn inline_image_extent(
+    image: &crate::render::vector::CanonicalInlineImage,
+    clip: Rect,
+) -> Result<InkExtent> {
+    if !(image.width.is_finite() && image.height.is_finite())
+        || image.width <= 0.0
+        || image.height <= 0.0
+    {
+        return Ok(InkExtent::Empty);
+    }
+    let bounds = if let Some(tf) = image.transform {
+        let corners = [
+            (0.0, 0.0),
+            (image.width, 0.0),
+            (image.width, image.height),
+            (0.0, image.height),
+        ]
+        .map(|point| tf.apply(point));
+        if !corners.iter().all(|&(x, y)| x.is_finite() && y.is_finite()) {
+            return Ok(InkExtent::Unknown);
+        }
+        let x0 = corners
+            .iter()
+            .map(|&(x, _)| x)
+            .fold(f64::INFINITY, f64::min);
+        let y0 = corners
+            .iter()
+            .map(|&(_, y)| y)
+            .fold(f64::INFINITY, f64::min);
+        let x1 = corners
+            .iter()
+            .map(|&(x, _)| x)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let y1 = corners
+            .iter()
+            .map(|&(_, y)| y)
+            .fold(f64::NEG_INFINITY, f64::max);
+        Rect::new(x0, y0, x1 - x0, y1 - y0)?
+    } else {
+        Rect::new(image.x, image.y, image.width, image.height)?
+    };
+    Ok(InkExtent::Bounds(bounds).clipped(clip))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "maps every canonical planned call to its actual ink extent"
+)]
+fn extent(
+    call: &PlannedCall,
+    viewport: Rect,
+    clip: Rect,
+    masks: &[crate::render::ink::geometry::ClipPath],
+) -> Result<InkExtent> {
     use crate::render::backend::SurfaceRole;
     Ok(match call {
         PlannedCall::Surface {
@@ -239,6 +327,8 @@ fn extent(call: &PlannedCall, viewport: Rect, clip: Rect) -> Result<InkExtent> {
             path.union(text_extent(&canonical.text, clip)?)
         }
         PlannedCall::Fixed(content) => content.ink(),
+        PlannedCall::VectorPath(path) => vector_path_extent(path, clip, masks)?,
+        PlannedCall::InlineImage(image) => inline_image_extent(image, clip)?,
         _ => InkExtent::Empty,
     })
 }
@@ -246,7 +336,8 @@ fn extent(call: &PlannedCall, viewport: Rect, clip: Rect) -> Result<InkExtent> {
 fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, Vec<Rect>)> {
     let mut ink = InkExtent::Empty;
     let mut clips = Vec::new();
-    let mut stack = vec![Some(viewport)];
+    let mut stack = vec![(Some(viewport), 0_usize)];
+    let mut masks = Vec::new();
     for (index, call) in calls.iter().enumerate() {
         if index.is_multiple_of(64) {
             crate::operation::checkpoint()?;
@@ -258,42 +349,32 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
                 clips.push(rect);
                 let effective = stack
                     .last()
-                    .copied()
-                    .flatten()
+                    .and_then(|(prior, _)| *prior)
                     .and_then(|prior| prior.intersection(rect));
                 crate::data::source::reserve_source(&mut stack, 1)?;
-                stack.push(effective);
+                stack.push((effective, masks.len()));
             }
-            PlannedCall::BeginPathClip { svg_d, .. } => {
-                let prior = stack.last().copied().flatten();
-                let effective = if let Some(prior_rect) = prior {
-                    kurbo::BezPath::from_svg(svg_d)
-                        .ok()
-                        .map_or(Some(prior_rect), |bp| {
-                            use kurbo::Shape as _;
-                            let bb = bp.bounding_box();
-                            let w = (bb.x1 - bb.x0).max(0.0);
-                            let h = (bb.y1 - bb.y0).max(0.0);
-                            if w == 0.0 || h == 0.0 {
-                                None
-                            } else {
-                                Rect::new(bb.x0, bb.y0, w, h)
-                                    .ok()
-                                    .and_then(|r| prior_rect.intersection(r))
-                            }
-                        })
-                } else {
-                    None
-                };
+            PlannedCall::BeginPathClip { svg_d, fill_rule } => {
+                let prior = stack.last().and_then(|(prior, _)| *prior);
+                let mask = crate::render::ink::geometry::ClipPath::new(svg_d, *fill_rule)?;
+                let bounds = mask.bounds()?;
+                let effective = prior
+                    .filter(|_| bounds.width() > 0.0 && bounds.height() > 0.0)
+                    .and_then(|prior| prior.intersection(bounds));
                 if let Some(r) = effective {
                     crate::data::source::reserve_source(&mut clips, 1)?;
                     clips.push(r);
                 }
+                let outer_masks = masks.len();
+                crate::data::source::reserve_source(&mut masks, 1)?;
+                masks.push(mask);
                 crate::data::source::reserve_source(&mut stack, 1)?;
-                stack.push(effective);
+                stack.push((effective, outer_masks));
             }
             PlannedCall::EndClip => {
-                stack.pop();
+                if let Some((_, outer_masks)) = stack.pop() {
+                    masks.truncate(outer_masks);
+                }
             }
             _ => {
                 if let PlannedCall::Fixed(content) = call {
@@ -304,8 +385,8 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
                     crate::data::source::reserve_source(&mut clips, 1)?;
                     clips.push(Rect::from_canonical(*clip)?);
                 }
-                if let Some(clip) = stack.last().copied().flatten() {
-                    ink = ink.union(extent(call, viewport, clip)?.clipped(clip));
+                if let Some(clip) = stack.last().and_then(|(clip, _)| *clip) {
+                    ink = ink.union(extent(call, viewport, clip, &masks)?.clipped(clip));
                 }
             }
         }
@@ -431,7 +512,10 @@ mod tests {
                 stroke_width: CanonicalCoordinate::from_quanta(0),
             },
         };
-        assert_eq!(extent(&fill, viewport, viewport).unwrap(), InkExtent::Empty);
+        assert_eq!(
+            extent(&fill, viewport, viewport, &[]).unwrap(),
+            InkExtent::Empty
+        );
         let zero = CanonicalCoordinate::from_quanta(0);
         let rounded = PlannedCall::RoundedRect(CanonicalRoundedBox {
             bounds: CanonicalBox {
@@ -446,7 +530,7 @@ mod tests {
             stroke: black,
         });
         assert_eq!(
-            extent(&rounded, viewport, viewport).unwrap(),
+            extent(&rounded, viewport, viewport, &[]).unwrap(),
             InkExtent::Empty
         );
     }

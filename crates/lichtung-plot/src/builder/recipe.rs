@@ -1438,8 +1438,21 @@ impl PlotDescription {
         key_from_overlay: bool,
     ) -> Result<Value> {
         self.validate_recipe_text()?;
+        if !self.legend_content_spec().is_auto() {
+            return Err(invalid(format!(
+                "{path}.legend_content: LegendContent recipes are unsupported"
+            )));
+        }
         context.begin_plot();
         let payload = &self.payload;
+        if payload.grid_lines.is_some() {
+            return Err(Error::Data(
+                format!(
+                    "{path}: Plot GridLines components cannot be exported in a portable recipe"
+                )
+                .into(),
+            ));
+        }
         let mut fields = InlineTable::new();
         fields.insert("kind", Value::from(self.kind.name()));
         fields.insert("input", plot_input::capture(&payload.input, context, path)?);
