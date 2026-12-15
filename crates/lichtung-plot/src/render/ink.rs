@@ -369,6 +369,29 @@ fn dashed_outline_ink(
     array: &str,
     clip: Option<Rect>,
 ) -> Result<InkExtent> {
+    dashed_runs(path, stroke, array, |run| {
+        outlined_stroke(run, stroke, clip)
+    })
+}
+
+fn dashed_outline_masked(
+    path: &BezPath,
+    stroke: &super::vector::CanonicalSvgStroke,
+    array: &str,
+    clip: Rect,
+    masks: &[geometry::ClipPath],
+) -> Result<InkExtent> {
+    dashed_runs(path, stroke, array, |run| {
+        outlined_stroke_masked(run, stroke, clip, masks)
+    })
+}
+
+fn dashed_runs(
+    path: &BezPath,
+    stroke: &super::vector::CanonicalSvgStroke,
+    array: &str,
+    mut measure: impl FnMut(&BezPath) -> Result<InkExtent>,
+) -> Result<InkExtent> {
     use kurbo::ParamCurveArclen;
     let cycle = super::vector::butt_dashes(array);
     if cycle.is_empty() {
@@ -391,12 +414,37 @@ fn dashed_outline_ink(
     for el in kurbo::dash(path.iter(), stroke.dashoffset, &cycle) {
         crate::operation::check()?;
         if matches!(el, PathEl::MoveTo(_)) && !run.is_empty() {
-            ink = ink.union(outlined_stroke(&run, stroke, clip)?);
+            ink = ink.union(measure(&run)?);
             run.truncate(0);
         }
         run.push(el);
     }
-    Ok(ink.union(outlined_stroke(&run, stroke, clip)?))
+    Ok(ink.union(measure(&run)?))
+}
+
+fn outlined_stroke_masked(
+    path: &BezPath,
+    stroke: &super::vector::CanonicalSvgStroke,
+    clip: Rect,
+    masks: &[geometry::ClipPath],
+) -> Result<InkExtent> {
+    let outline = stroke_outline(
+        path.iter(),
+        stroke.width,
+        stroke.cap,
+        stroke.join,
+        stroke.miter_limit,
+    );
+    if outline.is_empty() {
+        return Ok(
+            if stroke.cap != LineCap::Butt && !path.elements().is_empty() {
+                InkExtent::Unknown
+            } else {
+                InkExtent::Empty
+            },
+        );
+    }
+    fill_ink(&outline, FillRule::NonZero, clip, masks)
 }
 
 fn outlined_stroke(
@@ -427,10 +475,98 @@ fn outlined_stroke(
         return Ok(InkExtent::Unknown);
     };
     match clip {
-        Some(c) if !c.contains(bounds) => {
-            geometry::filled_path(&outline, FillRule::NonZero, c, Precision::Continuous)
-        }
+        Some(c) if !c.contains(bounds) => fill_ink(&outline, FillRule::NonZero, c, &[]),
         _ => Ok(InkExtent::Bounds(bounds)),
+    }
+}
+
+fn clip_rect_path(rect: Rect) -> BezPath {
+    polygon_path(&geometry::corners(rect), true)
+}
+
+/// Resolve a fill extent with the existing exact straight-clip geometry, and
+/// fall back to the exact planar Bézier region kernel only when that cannot
+/// prove the result (for example cancelling EvenOdd contours or curved masks).
+fn exact_fill_ink(
+    path: &BezPath,
+    rule: FillRule,
+    clip: Rect,
+    masks: &[geometry::ClipPath],
+) -> Result<InkExtent> {
+    use crate::render::region::{union_clipped_regions, RegionComponent, RegionTarget};
+    use kurbo::Shape as _;
+    let Some(bounds) = geometry::path_bounds(path)? else {
+        return Ok(InkExtent::Unknown);
+    };
+    if clip.width() <= 0. || clip.height() <= 0. {
+        return Ok(InkExtent::Empty);
+    }
+    let rect = (!clip.contains(bounds)).then(|| clip_rect_path(clip));
+    let component_count = 1_usize
+        .checked_add(usize::from(rect.is_some()))
+        .and_then(|count| count.checked_add(masks.len()))
+        .ok_or_else(|| Error::Render("frozen fill component count overflow".into()))?;
+    let mut components = Vec::new();
+    crate::data::source::reserve_source(&mut components, component_count)?;
+    let mut clip_indices = Vec::new();
+    crate::data::source::reserve_source(&mut clip_indices, component_count - 1)?;
+    components.push(RegionComponent {
+        path,
+        fill_rule: rule,
+    });
+    if let Some(rect) = rect.as_ref() {
+        clip_indices.push(components.len());
+        components.push(RegionComponent {
+            path: rect,
+            fill_rule: FillRule::NonZero,
+        });
+    }
+    for mask in masks {
+        clip_indices.push(components.len());
+        components.push(RegionComponent {
+            path: &mask.path,
+            fill_rule: mask.rule,
+        });
+    }
+    let filled = union_clipped_regions(
+        &components,
+        &[RegionTarget {
+            shape: 0,
+            clips: &clip_indices,
+        }],
+    )?;
+    if filled.elements().is_empty() {
+        return Ok(InkExtent::Empty);
+    }
+    let bounds = filled.bounding_box();
+    if !bounds.is_finite() || bounds.width() <= 0. || bounds.height() <= 0. {
+        return Ok(InkExtent::Unknown);
+    }
+    let extent = Rect::new(bounds.x0, bounds.y0, bounds.width(), bounds.height())?;
+    Ok(match extent.intersection(clip) {
+        Some(clamped) => InkExtent::Bounds(clamped),
+        None => InkExtent::Unknown,
+    })
+}
+
+fn fill_ink(
+    path: &BezPath,
+    rule: FillRule,
+    clip: Rect,
+    masks: &[geometry::ClipPath],
+) -> Result<InkExtent> {
+    if clip.width() <= 0. || clip.height() <= 0. {
+        return Ok(InkExtent::Empty);
+    }
+    let extent = if masks.is_empty() {
+        geometry::filled_path(path, rule, clip, Precision::Continuous)?
+    } else {
+        geometry::intersect_fill(path, rule, clip, masks)?
+    };
+    if extent == InkExtent::Unknown {
+        exact_fill_ink(path, rule, clip, masks)
+    } else {
+        Ok(extent)
     }
 }
 
@@ -450,19 +586,8 @@ pub(crate) fn frozen_path(
             let Some(bounds) = geometry::path_bounds(&closed)? else {
                 return Ok(InkExtent::Unknown);
             };
-            if clip.is_none_or(|c| c.contains(bounds)) {
-                if bounds.width() > 0. && bounds.height() > 0. {
-                    ink = ink.union(InkExtent::Bounds(bounds));
-                }
-            } else {
-                let clip = clip.expect("clipped fill");
-                ink = ink.union(geometry::filled_path(
-                    &closed,
-                    path.get_fill_rule(),
-                    clip,
-                    Precision::Continuous,
-                )?);
-            }
+            let clip = clip.unwrap_or(bounds);
+            ink = ink.union(fill_ink(&closed, path.get_fill_rule(), clip, &[])?);
         }
     }
     if let Some(stroke) = stroke {
@@ -471,7 +596,8 @@ pub(crate) fn frozen_path(
     Ok(ink)
 }
 
-/// Exact clipped extent for a frozen path under straight-edged path clip masks.
+/// Exact clipped extent for a frozen path under straight-edged or curved path
+/// clip masks.
 pub(crate) fn frozen_path_masked(
     path: &crate::elements::Path2D,
     has_fill: bool,
@@ -487,36 +613,20 @@ pub(crate) fn frozen_path_masked(
     if has_fill {
         let closed = geometry::close_for_fill(&bez);
         if !closed.is_empty() {
-            ink = ink.union(geometry::intersect_fill(
-                &closed,
-                path.get_fill_rule(),
-                clip,
-                masks,
-            )?);
+            ink = ink.union(fill_ink(&closed, path.get_fill_rule(), clip, masks)?);
         }
     }
     if let Some(stroke) = stroke {
-        if stroke.gap_paint.is_some() || stroke.dasharray.is_some() {
+        if stroke.gap_paint.is_some() {
             return Ok(InkExtent::Unknown);
         }
-        let outline = stroke_outline(
-            bez.iter(),
-            stroke.width,
-            stroke.cap,
-            stroke.join,
-            stroke.miter_limit,
-        );
-        if outline.is_empty() {
-            if stroke.cap != LineCap::Butt && !bez.elements().is_empty() {
+        if let Some(array) = stroke.dasharray.as_deref() {
+            if stroke.cap != LineCap::Butt {
                 return Ok(InkExtent::Unknown);
             }
+            ink = ink.union(dashed_outline_masked(&bez, stroke, array, clip, masks)?);
         } else {
-            ink = ink.union(geometry::intersect_fill(
-                &outline,
-                FillRule::NonZero,
-                clip,
-                masks,
-            )?);
+            ink = ink.union(outlined_stroke_masked(&bez, stroke, clip, masks)?);
         }
     }
     Ok(ink)

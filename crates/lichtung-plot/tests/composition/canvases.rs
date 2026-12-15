@@ -253,3 +253,81 @@ fn non_local_canvas_tracks_keep_the_em_preference_floor() -> lichtung_plot::Resu
     assert_px(split.rect(&RectRef::panel((0, 1)))?.width(), 4.0);
     Ok(())
 }
+
+#[test]
+fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
+) -> lichtung_plot::Result<()> {
+    use super::assets::sample;
+    use lichtung_plot::{
+        coordinates::DataClip,
+        elements::Path2D,
+        layout::{GridGap, InkExtent, Insets},
+        style::FillRule,
+        Color, Element, Theme,
+    };
+
+    let base = Theme::publication();
+    let comp = base
+        .composition()
+        .clone()
+        .root_padding(Insets::zero())?
+        .canvas_grid_gap(GridGap::zero())?;
+    let theme = base.customize().composition(comp).build()?;
+    let red = Color::rgb(220, 30, 30);
+    let repeated = Path2D::rect(-50., 0., 40., 30.)?;
+    let path = repeated
+        .clone()
+        .extend_path(&repeated)
+        .extend_path(&Path2D::rect(40., 5., 20., 16.)?)
+        .fill_rule(FillRule::EvenOdd);
+    let frame = Canvas::grid(1, 1)?
+        .theme(theme.clone())
+        .panel(
+            0,
+            0,
+            Element::path(path.clone()).fill_paint(red).no_stroke(),
+        )?
+        .render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    assert_px(report.viewport().width(), 20.0);
+    assert_px(report.viewport().height(), 16.0);
+    let pixels = frame.output().pixels()?;
+    assert_eq!(sample(&pixels, 0., 0.), [220, 30, 30, 255]);
+    let hits = frame.hit_test((5., 5.))?;
+    assert_eq!(hits.len(), 1);
+    let frozen = frame
+        .output()
+        .drawn_element(hits[0].element().unwrap().reference().unwrap())?;
+    assert_px(frozen.width(), 20.0);
+    assert_px(frozen.height(), 16.0);
+
+    let clipped = Canvas::grid(1, 1)?
+        .theme(theme.clone())
+        .panel(
+            0,
+            0,
+            Element::path(path)
+                .fill_paint(red)
+                .no_stroke()
+                .clip(DataClip::path(Path2D::rect(-50., 0., 40., 30.)?)?),
+        )?
+        .render_for_picking()?;
+    let clipped_report = clipped.output().layout_report()?;
+    let clipped_panel = &clipped_report.nodes()[0].children()[0].children()[0];
+    assert_eq!(clipped_panel.ink(), InkExtent::Empty);
+    assert!(clipped.elements().is_empty());
+
+    let duplicate = repeated
+        .clone()
+        .extend_path(&repeated)
+        .fill_rule(FillRule::EvenOdd);
+    let empty = Canvas::grid(1, 1)?
+        .theme(theme)
+        .panel(0, 0, Element::path(duplicate).fill_paint(red).no_stroke())?
+        .render_for_picking()?;
+    let empty_report = empty.output().layout_report()?;
+    let panel = &empty_report.nodes()[0].children()[0].children()[0];
+    assert_eq!(panel.ink(), InkExtent::Empty);
+    assert!(empty.elements().is_empty());
+    Ok(())
+}
