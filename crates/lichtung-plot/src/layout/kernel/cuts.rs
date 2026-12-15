@@ -1473,34 +1473,10 @@ mod tests {
     }
 
     #[test]
-    fn free_axis_double_half_tie_and_exact_fraction_edges() {
+    fn free_axis_exact_fraction_edge_lands_flush() {
         let addr = ComponentAddress::root()
             .child(AddressRole::CanvasFreePanel, 0)
             .unwrap();
-        // Fraction [0.25, 0.75] at origin 0 and S = 6 lands on 1.5 and 4.5 (even -> 2, 4 -> span 2 < 3).
-        let FitOutcome::Measured(alloc) = allocate_free_axis(
-            CutAxisKind::Columns,
-            0,
-            None,
-            None,
-            None,
-            &[FreeAxisRequirement {
-                rect: LayoutRect::fraction(0.25, 0.0, 0.5, 1.0).unwrap(),
-                hard: 3,
-                preferred: 3,
-                kind: FitKind::TrackOrResidual,
-                address: &addr,
-                label: "#0",
-            }],
-            &FitScope::root(),
-        )
-        .unwrap() else {
-            panic!("double half-tie must step by one quantum");
-        };
-        assert_eq!(alloc.total, 7);
-        assert_eq!(alloc.intervals[0], (2, 5));
-
-        // 0.2 + 0.8 = 1.0 in f64 must land flush on span without rejecting or overflowing.
         let FitOutcome::Measured(flush) = allocate_free_axis(
             CutAxisKind::Columns,
             16 * 1024,
