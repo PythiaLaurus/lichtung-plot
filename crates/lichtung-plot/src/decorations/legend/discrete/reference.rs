@@ -473,7 +473,7 @@ impl<'a> ReferenceResolver<'a> {
             .ok_or_else(|| Error::Render("legend reference member index is missing".into()))
     }
 
-    fn describe_reference(reference: &LegendRef) -> String {
+    pub(super) fn describe_reference(reference: &LegendRef) -> String {
         let mut description = format!("group kind {}", reference.kind().as_str());
         if let Some(field) = reference.field_key() {
             write!(description, ", field {field:?}").expect("string write");

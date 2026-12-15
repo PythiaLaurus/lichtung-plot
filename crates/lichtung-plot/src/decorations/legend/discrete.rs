@@ -2,6 +2,7 @@
 //! actual source occurrences, prepared before fonts or panel assignment.
 
 mod composition;
+mod edit;
 mod projection;
 mod reference;
 pub(crate) mod scoped;
@@ -745,6 +746,7 @@ impl PreparedGuide {
     /// `Auto`.
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "one preparation boundary owns baseline finalization, theme, labels and owner identity"
     )]
     pub(crate) fn apply_content(
@@ -778,6 +780,54 @@ impl PreparedGuide {
         }
         let prepend = content.prepend_groups();
         let append = content.append_groups();
+        let edits = content.edits();
+        if !edits.is_empty() {
+            // Reference and conflict validation precedes every selected
+            // formatter, including authored prepend/append groups.
+            let plan = edit::EditPlan::new(baseline.as_ref(), edits, owner, operation)?;
+            let total = prepend
+                .len()
+                .checked_add(plan.section_count())
+                .and_then(|n| n.checked_add(append.len()))
+                .ok_or_else(|| Error::Render("discrete guide storage overflow".into()))?;
+            let mut sections = Vec::new();
+            reserve_growth(&mut sections, total)?;
+            let mut counts = GuideCounts::default();
+            for group in prepend {
+                Self::push_authored_group(
+                    &mut sections,
+                    &mut counts,
+                    group,
+                    owner,
+                    theme,
+                    labels,
+                    operation,
+                    None,
+                )?;
+            }
+            plan.emit(theme, labels, &mut sections, &mut counts)?;
+            for group in append {
+                Self::push_authored_group(
+                    &mut sections,
+                    &mut counts,
+                    group,
+                    owner,
+                    theme,
+                    labels,
+                    operation,
+                    None,
+                )?;
+            }
+            if sections.is_empty() {
+                return Ok(None);
+            }
+            return crate::data::source::source_arc(Self {
+                composition,
+                counts,
+                sections: shared_slice(sections)?,
+            })
+            .map(Some);
+        }
         let baseline_len = baseline.as_ref().map_or(0, |base| base.sections.len());
         let total = prepend
             .len()
@@ -863,6 +913,19 @@ impl PreparedGuide {
         if canvas_content.is_auto() && plot_prepend.is_empty() && plot_append.is_empty() {
             return Self::finalize_shared_alpha(merged, operation);
         }
+        let edits = canvas_content.edits();
+        let plan = if edits.is_empty() {
+            None
+        } else {
+            // Canvas edits alone target the merged automatic baseline, and all
+            // references/conflicts validate before any selected formatter runs.
+            Some(edit::EditPlan::new(
+                merged.as_ref(),
+                edits,
+                owner,
+                operation,
+            )?)
+        };
         let child_groups =
             plot_prepend
                 .iter()
@@ -872,10 +935,14 @@ impl PreparedGuide {
                         .checked_add(plot.groups.len())
                         .ok_or_else(|| Error::Render("discrete guide storage overflow".into()))
                 })?;
+        let baseline_sections = plan.as_ref().map_or_else(
+            || merged.as_ref().map_or(0, |base| base.sections.len()),
+            edit::EditPlan::section_count,
+        );
         let total = [
             canvas_content.prepend_groups().len(),
             child_groups,
-            merged.as_ref().map_or(0, |base| base.sections.len()),
+            baseline_sections,
             canvas_content.append_groups().len(),
         ]
         .into_iter()
@@ -913,7 +980,9 @@ impl PreparedGuide {
                 )?;
             }
         }
-        if let Some(base) = merged {
+        if let Some(plan) = plan {
+            plan.emit(canvas_theme, canvas_labels, &mut sections, &mut counts)?;
+        } else if let Some(base) = merged {
             add_counts(&mut counts, base.counts)?;
             let base =
                 Self::finalize_shared_alpha(Some(base), operation)?.expect("nonempty merged guide");
@@ -944,6 +1013,9 @@ impl PreparedGuide {
                 operation,
                 None,
             )?;
+        }
+        if sections.is_empty() {
+            return Ok(None);
         }
         crate::data::source::source_arc(Self {
             composition,
