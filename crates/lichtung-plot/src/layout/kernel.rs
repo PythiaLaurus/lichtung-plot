@@ -120,7 +120,7 @@ impl LayoutScalar {
     dead_code,
     reason = "the closed role order is part of canonical structural identity"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
 /// Role of a component in the actual measured layout.
 #[non_exhaustive]
@@ -275,7 +275,7 @@ pub enum AddressRole {
     Glyph,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 /// One real structural address segment.
 pub struct AddressSegment {
     /// Actual component role.
@@ -284,7 +284,7 @@ pub struct AddressSegment {
     pub slot_index: u32,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 /// Address of a measured component within its native root.
 pub struct ComponentAddress {
     root: AddressSegment,
@@ -322,14 +322,16 @@ impl ComponentAddress {
     }
 
     pub(crate) fn under_grid(&self, grid: AddressRole) -> Result<Self, Error> {
-        let [leaf] = self.descendants() else {
+        let Some((leaf, prefix)) = self.descendants().split_last() else {
             return Err(Error::Render(
                 "child owner must be one root-local cell".into(),
             ));
         };
-        Self::root()
-            .child(grid, 0)?
-            .child(leaf.role, leaf.slot_index)
+        let mut result = Self::root();
+        for segment in prefix {
+            result = result.child(segment.role, segment.slot_index)?;
+        }
+        result.child(grid, 0)?.child(leaf.role, leaf.slot_index)
     }
     fn is_within(&self, owner: &Self) -> bool {
         self.root == owner.root && self.descendants().starts_with(owner.descendants())

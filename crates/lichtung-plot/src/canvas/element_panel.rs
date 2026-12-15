@@ -112,6 +112,7 @@ impl ElementPanelIntrinsics {
 
 pub(crate) struct ElementPanelPlan {
     pub(crate) anchor: usize,
+    pub(super) layer: String,
     ops: Vec<DrawOp>,
 }
 
@@ -147,6 +148,7 @@ impl ElementPanelPlan {
         let Some(bounds) = intrinsic.bounds else {
             return Ok(FitOutcome::Measured(Self {
                 anchor,
+                layer: format!("panel-{anchor}-element"),
                 ops: Vec::new(),
             }));
         };
@@ -204,7 +206,11 @@ impl ElementPanelPlan {
                 }
             }
         }
-        Ok(FitOutcome::Measured(Self { anchor, ops }))
+        Ok(FitOutcome::Measured(Self {
+            anchor,
+            layer: format!("panel-{anchor}-element"),
+            ops,
+        }))
     }
 
     pub(crate) fn observe_geometry(&self, geometry: &mut GeometrySnapshot) -> Result<()> {
@@ -221,11 +227,9 @@ impl ElementPanelPlan {
             return Ok(());
         }
         with_paint(backend, owner, PaintRole::Annotation, None, |backend| {
-            with_layer(
-                backend,
-                &format!("panel-{}-element", self.anchor),
-                |backend| replay_draw_ops(&self.ops, backend),
-            )
+            with_layer(backend, &self.layer, |backend| {
+                replay_draw_ops(&self.ops, backend)
+            })
         })
     }
 }

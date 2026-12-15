@@ -54,6 +54,8 @@ pub(crate) struct Root<'src> {
     pub(crate) text: TextService,
     pub(crate) plot_intrinsics: Vec<(PlotOccurrenceId, PlotIntrinsics)>,
     pub(crate) composition_intrinsics: CompositionIntrinsics,
+    pub(crate) nested_canvases: Vec<crate::canvas::PreparedCanvasLevel<'src>>,
+    pub(crate) canvas_children: Vec<Option<usize>>,
     pub(crate) caches: RefCell<RootLayoutCaches>,
 }
 

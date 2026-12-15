@@ -222,6 +222,7 @@ pub(crate) fn capture_selected(
                 render_plot_scene(source, source.kind(), width, height, &plan, backend)
             }
             RootSource::Canvas(source) => source.render_planned_canvas(
+                root,
                 &plan,
                 width,
                 height,
@@ -313,9 +314,7 @@ fn capture_winning_panel_projections(
             }
         }
         MeasuredRootContent::Canvas(canvas) => {
-            for plot in canvas.plots() {
-                push_plot(plot)?;
-            }
+            canvas.visit_plots(&mut push_plot)?;
         }
     }
     Ok(panels)
@@ -587,6 +586,8 @@ pub(super) fn complete_plot_root<'src>(
         } else {
             CompositionIntrinsics::Single
         },
+        nested_canvases: Vec::new(),
+        canvas_children: Vec::new(),
         root_appearance: theme,
         text,
         census,

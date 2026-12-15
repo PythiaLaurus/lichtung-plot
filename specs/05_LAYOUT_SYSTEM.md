@@ -2727,6 +2727,58 @@ callbacks remain only with declarations/preparation; copies, failed edits and
 previously frozen outputs keep their independent snapshots. Nested facets are
 not exposed by this Python free-panel entry point.
 
+#### Nested Canvas and subgrid panels (Rust)
+
+`Canvas::panel(row, column, child)?`, `Canvas::panel_span(row, column,
+row_span, column_span, child)?`, `Canvas::subgrid(row, column, child)?`,
+`Canvas::subgrid_span(row, column, row_span, column_span, child)?`, and
+`Canvas::panel_at(child, rect)?` accept an owned `Canvas` or a borrowed
+`&Canvas`. The child's current declarations are captured at addition, with no
+live alias to the source value. A nested Canvas is a native composition owner:
+it keeps its own grid/split/free topology, names, reservations, free panels,
+theme, padding, grid gaps, local cuts, text, local elements and plots, and
+paints through the same backend without pre-rendering, embedding `Output`,
+encoding SVG/PNG, re-entering public render/preflight, or opening a second
+engine. A Canvas without nested children retains the existing direct path and
+does not allocate nested plans or layers.
+
+All levels register into the same operation, share one font census and real
+glyph environment, and prepare once before layout. Parent layout consumes the
+child's hard minimum and natural width summary first, then allocates columns
+before measuring width-dependent child height; nested bodies participate in the
+same finite feedback rounds without a nested convergence loop. A child is laid
+out inside the parent-assigned content box in global output coordinates. Its
+standalone publication size is not a hard floor for the parent; under natural
+or constrained parent sizes the child reflows in the assigned box. Fractional
+free-panel children contribute their preferred width through the declared
+fraction, while fixed free boxes still enforce the child's hard minimum.
+Padding, gaps and cuts apply once per Canvas level in their real parent chain;
+root outer padding is never repeated on each leaf. Child paint is clipped by
+its assigned box and all ancestor clips, and nested free panels retain their
+own declaration order, surfaces, clips and true stacking above their level's
+grid content.
+
+A `PanelPath` retains the complete ancestor prefix: each Canvas level resolves
+`PanelStep::Cell`, `PanelStep::Free` and per-level `Named` steps in its own
+namespace (names may repeat in different subgrids), and covered nonanchor cells
+are not selectable. Nested slot/report nodes, content panels and `plot_area`
+selectors remain distinct in the frozen `LayoutReport`, including reserved or
+vacant child slots. Reports, text owners, pick records, paint batches, local
+transforms, global projections and fit failures use the full prefixed path or
+component address; a child's local `(0, 0)` is never treated as the root.
+Frozen projection lookup and inverse projection reuse the accepted global
+projection without re-running shared or projection callbacks.
+
+Nested Canvases intentionally reject unsupported structures at addition or
+preparation time instead of dropping them: standalone or borrowed axes,
+authored legend panels, shared Canvas legends, column/row headers and row
+titles, cross-panel range or scale groups, fixed/frozen panel content,
+Matrix/Marginal/faceted plots, and chart `GridLines`. Canvas recipe capture
+(`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas
+content explicitly; element access/editing through a nested Canvas path is not
+yet exposed and rejects explicitly. Existing root-only paths, plots, picking,
+fonts and free-panel behavior are unchanged.
+
 #### Independent numeric, temporal and categorical axes (Canvas)
 
 `coordinates::Axis::{bottom,top,left,right}(input)?` takes one of:

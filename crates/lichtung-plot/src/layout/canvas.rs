@@ -167,21 +167,38 @@ impl RootFramePlan {
         minimum_body: (f64, f64),
     ) -> Result<Self, crate::layout::fit::PlanError> {
         let (canvas_width, canvas_height) = canvas_size;
-
         let outer = PixelRect::new(0.0, canvas_width, 0.0, canvas_height);
+        Self::measure_in(
+            outer,
+            theme,
+            text,
+            alignments,
+            minimum_body,
+            &crate::layout::fit::FitScope::root(),
+        )
+    }
+
+    pub(crate) fn measure_in(
+        outer: PixelRect,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        text: [Option<&crate::Text>; 3],
+        alignments: crate::decorations::title_block::plan::RootAlignments,
+        minimum_body: (f64, f64),
+        scope: &crate::layout::fit::FitScope,
+    ) -> Result<Self, crate::layout::fit::PlanError> {
         let padding = theme.root_padding_lengths()?;
         let plan = crate::decorations::title_block::plan::RootTitleBlockPlan::measure(
             theme,
             text,
             outer,
             &padding,
-            theme.root_inner_width(canvas_width)?,
+            theme.root_inner_width(outer.width())?,
             alignments,
             minimum_body.1,
-            &crate::layout::fit::FitScope::root(),
+            scope,
         )?;
-        if theme.root_outer_width(minimum_body.0)? > canvas_width {
-            return Err(crate::layout::fit::FitScope::root()
+        if theme.root_outer_width(minimum_body.0)? > outer.width() {
+            return Err(scope
                 .failure(
                     crate::layout::kernel::FitKind::TrackOrResidual,
                     "root padding and complete content exceed the assigned root",
@@ -191,15 +208,15 @@ impl RootFramePlan {
         let panel_box = plan.reserves.body(outer, &padding)?;
         let padding_box = padding.inset(outer)?;
         let root_padding = [
-            padding_box.x0,
+            padding_box.x0 - outer.x0,
             outer.x1 - padding_box.x1,
             outer.y1 - padding_box.y1,
-            padding_box.y0,
+            padding_box.y0 - outer.y0,
         ];
         let insets = CanvasInsets {
-            left: panel_box.x0,
+            left: panel_box.x0 - outer.x0,
             right: outer.x1 - panel_box.x1,
-            bottom: panel_box.y0,
+            bottom: panel_box.y0 - outer.y0,
             top: outer.y1 - panel_box.y1,
         };
         crate::layout::fit::measured(
@@ -207,7 +224,7 @@ impl RootFramePlan {
                 minimum_body,
                 natural_insets: [0.0; 4],
             }
-            .assign_fit(panel_box, [0.0; 4], &crate::layout::fit::FitScope::root()),
+            .assign_fit(panel_box, [0.0; 4], scope),
         )?;
         Ok(Self {
             panel_box,

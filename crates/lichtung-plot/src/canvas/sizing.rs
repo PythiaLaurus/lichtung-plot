@@ -1,6 +1,6 @@
 //! Content sizing uses the rendering Grid's canonical track requirements.
 
-use super::Canvas;
+use super::{Canvas, CanvasScope};
 use crate::decorations::legend::discrete::scoped::{
     ConsumedGuideDependency, GuideConsumption, GuideUse, ScopedGuideInputs,
 };
@@ -12,15 +12,50 @@ use crate::layout::kernel::{root_dimension, FeedbackKind, FeedbackRound};
 use crate::layout::RootSize;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect};
 use crate::orchestrator::registration::{PlotOccurrenceId, PlotRegistration};
-use crate::orchestrator::root::Root;
 use crate::Error;
+
+type CanvasCacheKey = (usize, usize);
+type NestedMinima = std::collections::HashMap<CanvasCacheKey, (f64, f64)>;
+type NestedWidths = std::collections::HashMap<CanvasCacheKey, f64>;
+
+thread_local! {
+    static NESTED_MINIMA: std::cell::RefCell<Option<NestedMinima>> =
+        const { std::cell::RefCell::new(None) };
+    static NESTED_WIDTHS: std::cell::RefCell<Option<NestedWidths>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn scope_cache_key(scope: CanvasScope<'_, '_>) -> CanvasCacheKey {
+    (std::ptr::from_ref(scope.root) as usize, scope.level_id())
+}
+
+fn collect_canvas_subtree<'a, 'src>(
+    scope: CanvasScope<'a, 'src>,
+) -> Result<Vec<CanvasScope<'a, 'src>>, Error> {
+    let mut levels = Vec::new();
+    let mut stack = Vec::new();
+    crate::layout::fit::reserve(&mut stack, 2, "Canvas sizing subtree stack")?;
+    stack.push(scope);
+    while let Some(current) = stack.pop() {
+        crate::operation::check()?;
+        crate::layout::fit::reserve(&mut levels, 1, "Canvas sizing subtree levels")?;
+        levels.push(current);
+        let canvas = current.canvas();
+        for index in 0..canvas.placements.len() {
+            if let Some(child) = current.child_scope(index) {
+                crate::layout::fit::reserve(&mut stack, 1, "Canvas sizing subtree stack")?;
+                stack.push(child);
+            }
+        }
+    }
+    Ok(levels)
+}
 
 /// Root-local measured consequences. Source data, labels, typography and guide
 /// semantics are immutable under this owner; coordinated inputs below are not.
 #[derive(Default)]
 pub(crate) struct HeightMeasurements {
-    records: Vec<Option<HeightMeasurement>>,
-    free_records: Vec<Option<HeightMeasurement>>,
+    records: std::collections::HashMap<crate::layout::ComponentAddress, HeightMeasurement>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -111,7 +146,7 @@ impl HeightInputs {
         })?;
         let ranges = ranges.map(|range| [range.0.to_bits(), range.1.to_bits()]);
         let source = registered.source;
-        let child = ComponentAddress::root().child(owner.leaf_role(), owner.leaf_slot_index())?;
+        let child = owner.clone();
         let own_insets = [
             round.assigned_axis_gutters_quanta(&child),
             round.insets_quanta(&child, FeedbackKind::OwnedInk),
@@ -162,21 +197,12 @@ impl HeightMeasurements {
         inputs: &HeightInputs,
         owner: &ComponentAddress,
         round: &FeedbackRound,
-    ) -> Result<Option<f64>, Error> {
-        let index = usize::try_from(owner.leaf_slot_index())
-            .map_err(|_| Error::Render("content height slot overflowed".into()))?;
-        let entries = if owner.leaf_role() == AddressRole::CanvasFreePanel {
-            &self.free_records
-        } else {
-            &self.records
-        };
-        let Some(Some(entry)) = entries.get(index) else {
-            return Ok(None);
-        };
+    ) -> Option<f64> {
+        let entry = self.records.get(owner)?;
         if entry.inputs.matches_assignment(inputs) && entry.inputs.guides.stable(round) {
-            Ok(Some(entry.height))
+            Some(entry.height)
         } else {
-            Ok(None)
+            None
         }
     }
 
@@ -212,26 +238,17 @@ impl HeightMeasurements {
             owner,
             guides,
         )?;
-        let index = usize::try_from(owner.leaf_slot_index())
-            .map_err(|_| Error::Render("content height slot overflowed".into()))?;
-        let entries = if owner.leaf_role() == AddressRole::CanvasFreePanel {
-            &mut self.free_records
-        } else {
-            &mut self.records
-        };
-        let needed = index
-            .checked_add(1)
-            .ok_or_else(|| Error::Render("content height slot count overflowed".into()))?;
-        if entries.len() < needed {
-            let additional = needed - entries.len();
-            fit::reserve(entries, additional, "content height measurement inputs")?;
-            entries.resize_with(needed, || None);
-        }
-
-        entries[index] = Some(HeightMeasurement {
-            inputs,
-            height: crate::layout::kernel::required_length(height)?,
-        });
+        crate::operation::check()?;
+        self.records.try_reserve(1).map_err(|error| {
+            Error::Render(format!("content height measurement reservation: {error}").into())
+        })?;
+        self.records.insert(
+            owner.clone(),
+            HeightMeasurement {
+                inputs,
+                height: crate::layout::kernel::required_length(height)?,
+            },
+        );
         Ok(())
     }
 }
@@ -359,7 +376,7 @@ pub(super) fn cell_height(
         },
     )?;
     if let Some(measurements) = measurements {
-        if let Some(height) = measurements.measured(&identity, owner, round)? {
+        if let Some(height) = measurements.measured(&identity, owner, round) {
             return Ok(height);
         }
     }
@@ -421,7 +438,7 @@ pub(super) fn cell_height(
     reason = "the original three narrow axis operands need no new retained input type"
 )]
 pub(super) fn axis_inputs(
-    root: &Root<'_>,
+    root: CanvasScope<'_, '_>,
     registered: &PlotRegistration<'_>,
     round: &FeedbackRound,
     initial_sizing: bool,
@@ -530,14 +547,14 @@ pub(super) fn axis_inputs(
 }
 
 pub(super) fn grid_gutters(
-    source: &Canvas,
-    root: &Root<'_>,
+    scope: CanvasScope<'_, '_>,
     round: &FeedbackRound,
 ) -> Result<Vec<(usize, usize, EdgeSpaceRequirements)>, Error> {
+    let source = scope.canvas();
     if !source.placements.is_grid() {
         return Ok(Vec::new());
     }
-    let grid_owner = ComponentAddress::root().child(AddressRole::CanvasGrid, 0)?;
+    let grid_owner = scope.grid_address()?;
     let grid_len = source.placements.grid_len();
     let mut gutters = Vec::new();
     fit::reserve(&mut gutters, grid_len, "Canvas content gutters")?;
@@ -560,7 +577,7 @@ pub(super) fn grid_gutters(
             },
         ));
     }
-    for (index, group) in root.canvas_topology().range_groups.iter().enumerate() {
+    for (index, group) in scope.canvas_topology().range_groups.iter().enumerate() {
         let owner = grid_owner.child(
             AddressRole::CanvasRangeGroup,
             u32::try_from(index)
@@ -568,7 +585,7 @@ pub(super) fn grid_gutters(
         )?;
         let alignment = round.insets(&owner, FeedbackKind::SharedAlignment);
         for id in group {
-            let Some(index) = root.plots[id.slot]
+            let Some(index) = scope.root.plots[id.slot]
                 .scope
                 .canvas_slot
                 .filter(|&slot| slot < grid_len)
@@ -638,34 +655,16 @@ pub(super) fn content_frame(
     Ok((frame, upper_clamped))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one root composes prepared scientific cells, shared gutters, a guide and root text"
-)]
-pub(super) fn measure(
-    source: &Canvas,
-    prepared: &Root<'_>,
-    requested: crate::layout::RootRequest,
+fn preferred_width(
+    scope: CanvasScope<'_, '_>,
     round: &FeedbackRound,
-    measurements: &HeightMeasurements,
-) -> Result<RootSize, Error> {
-    let requested_width = requested.exact_width();
-    if let Some(size) = requested.exact_size() {
-        return Ok(size);
-    }
-    let theme = &prepared.request();
-    for (index, panel) in source.placements.plots().enumerate() {
-        let Some(panel) = panel else { continue };
-        let registered = prepared.canvas_plot(index).expect("prepared Canvas plot");
-        registered.scope.render_name.as_deref().ok_or_else(|| {
-            Error::Render("Canvas content child requires its prepared scope".into())
-        })?;
-        crate::layout::interior::InteriorRoute::classify(registered.source.kind())
-            .validate(panel)?;
-    }
-    source.coordinate_domains(prepared, round)?;
-    let gutters = grid_gutters(source, prepared, round)?;
-    let (guide, guide_gap) = if let Some(slot) = &prepared.canvas_topology().shared_guide {
+    measurements: Option<&HeightMeasurements>,
+) -> Result<(f64, Option<f64>), Error> {
+    let source = scope.canvas();
+    let request = scope.request();
+    let theme = &request;
+    source.coordinate_domains(scope, round)?;
+    let (guide, guide_gap) = if let Some(slot) = &scope.canvas_topology().shared_guide {
         use crate::decorations::legend::Legend;
         (
             Legend::natural_preference(&slot.descriptor, theme)?,
@@ -676,64 +675,75 @@ pub(super) fn measure(
     };
     let padding = theme.root_padding_lengths()?;
     let x_origin = padding.left.after_pixels(0.0)?;
-    // Initial selection excludes feedback. Empty/trailing tracks and spanning text
-    // use precisely the rendering allocator's declared topology.
-    let (mut preferred_width, upper_outer_width) = if requested_width.is_none() {
-        let (width, upper_width) = fit::measured(super::tracks::natural_width(
-            x_origin,
-            (&source.x_cuts, &source.y_cuts),
-            &source.placements,
-            &source.column_headers,
-            &source.row_headers,
-            &source.row_titles,
-            theme,
-            &FitScope::root(),
-            &super::tracks::ContentSizing {
-                source,
-                root: prepared,
-                output_dimensions: None,
-                initial_sizing: true,
-                round,
-                measurements: Some(measurements),
-                shared_allocation: None,
-                natural_width: true,
-                natural_height: true,
-            },
-        ))
-        .map_err(fit::PlanError::into_error)?;
-        let outer = theme.root_outer_width(width + guide.0 + guide_gap)?;
-        let upper = upper_width
-            .map(|limit| theme.root_outer_width(limit + guide.0 + guide_gap))
-            .transpose()?;
-        (outer, upper)
-    } else {
-        (0.0, None)
-    };
+    let fit_scope = FitScope::new(&scope.prefix_address(), 0);
+    let (width, upper_width) = fit::measured(super::tracks::natural_width(
+        x_origin,
+        (&source.x_cuts, &source.y_cuts),
+        &source.placements,
+        &source.column_headers,
+        &source.row_headers,
+        &source.row_titles,
+        theme,
+        &fit_scope,
+        &super::tracks::ContentSizing {
+            source,
+            root: scope,
+            output_dimensions: None,
+            initial_sizing: true,
+            round,
+            measurements,
+            shared_allocation: None,
+            natural_width: true,
+            natural_height: true,
+        },
+    ))
+    .map_err(fit::PlanError::into_error)?;
+    let mut preferred = theme.root_outer_width(width + guide.0 + guide_gap)?;
+    let upper = upper_width
+        .map(|limit| theme.root_outer_width(limit + guide.0 + guide_gap))
+        .transpose()?;
     let sources = source.prose();
-    if requested_width.is_none() {
-        for (text, appearance) in sources
-            .into_iter()
-            .zip(RootTitleBlockPlan::appearances(theme, sources))
-        {
-            if let Some(text) = text {
-                preferred_width = preferred_width
-                    .max(theme.root_outer_width(text_width(theme, text, appearance)?)?);
-            }
+    for (text, appearance) in sources
+        .into_iter()
+        .zip(RootTitleBlockPlan::appearances(theme, sources))
+    {
+        if let Some(text) = text {
+            preferred =
+                preferred.max(theme.root_outer_width(text_width(theme, text, appearance)?)?);
         }
-        preferred_width = clamp_root_dimension(preferred_width, upper_outer_width)?.0;
     }
-    let width = requested.select_width(preferred_width)?;
-    if let Some(height) = requested.exact_height() {
-        return Ok(RootSize::new(width, height));
-    }
+    Ok((preferred, upper))
+}
+
+fn height_for_width(
+    scope: CanvasScope<'_, '_>,
+    width: f64,
+    round: &FeedbackRound,
+    measurements: &HeightMeasurements,
+) -> Result<f64, Error> {
+    let source = scope.canvas();
+    let request = scope.request();
+    let theme = &request;
+    source.coordinate_domains(scope, round)?;
+    let gutters = grid_gutters(scope, round)?;
+    let guide_height = if let Some(slot) = &scope.canvas_topology().shared_guide {
+        use crate::decorations::legend::Legend;
+        Legend::natural_preference(&slot.descriptor, theme)?.1
+    } else {
+        0.0
+    };
+    let padding = theme.root_padding_lengths()?;
+    let sources = source.prose();
+    let fit_scope = FitScope::new(&scope.prefix_address(), 0);
     let prose = RootTitleBlockPlan::content_reserves(
         theme,
         sources,
         theme.root_inner_width(width)?,
         RootAlignments::resolve(theme, source.prose_alignments(), [None; 2]),
-        &FitScope::root(),
+        &fit_scope,
     )
     .map_err(fit::PlanError::into_error)?;
+    let x_origin = padding.left.after_pixels(0.0)?;
     let x1 = padding.right.before_pixels(width)?;
     let top_origin = crate::layout::kernel::nearest_spatial_quanta(
         prose.top.add_length(&padding.top).after_pixels(0.0)?,
@@ -743,17 +753,17 @@ pub(super) fn measure(
         top_origin,
         (&source.x_cuts, &source.y_cuts),
         &source.placements,
-        prepared,
+        scope,
         Some(round),
         &source.column_headers,
         &source.row_headers,
         &source.row_titles,
         &gutters,
         theme,
-        &FitScope::root(),
+        &fit_scope,
         Some(&super::tracks::ContentSizing {
             source,
-            root: prepared,
+            root: scope,
             output_dimensions: None,
             initial_sizing: true,
             round,
@@ -765,11 +775,170 @@ pub(super) fn measure(
     ))
     .map_err(fit::PlanError::into_error)?;
     let outer_height =
-        theme.root_outer_height(&prose.height_with_body(grid.size.1.max(guide.1))?)?;
+        theme.root_outer_height(&prose.height_with_body(grid.size.1.max(guide_height))?)?;
     let upper_outer_height = grid
         .y_upper_max
         .map(|limit| theme.root_outer_height(&prose.height_with_body(limit)?))
         .transpose()?;
     let height = root_dimension(clamp_root_dimension(outer_height, upper_outer_height)?.0)?;
+    Ok(f64::from(height))
+}
+
+fn preferred_width_direct(
+    scope: CanvasScope<'_, '_>,
+    round: &FeedbackRound,
+    measurements: Option<&HeightMeasurements>,
+) -> Result<(f64, Option<f64>), Error> {
+    preferred_width(scope, round, measurements)
+}
+
+pub(super) fn nested_preferred_width(
+    scope: CanvasScope<'_, '_>,
+    round: &FeedbackRound,
+    measurements: Option<&HeightMeasurements>,
+) -> Result<f64, Error> {
+    let key = scope_cache_key(scope);
+    let cached = NESTED_WIDTHS.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .and_then(|map| map.get(&key).copied())
+    });
+    if let Some(value) = cached {
+        return Ok(value);
+    }
+    let levels = collect_canvas_subtree(scope)?;
+    let previous =
+        NESTED_WIDTHS.with(|cell| cell.borrow_mut().replace(std::collections::HashMap::new()));
+    let result = (|| -> Result<f64, Error> {
+        for level in levels.iter().rev() {
+            crate::operation::check()?;
+            let (preferred, upper) = preferred_width_direct(*level, round, measurements)?;
+            let width = clamp_root_dimension(preferred, upper)?.0;
+            NESTED_WIDTHS.with(|cell| {
+                if let Some(map) = cell.borrow_mut().as_mut() {
+                    map.insert(scope_cache_key(*level), width);
+                }
+            });
+        }
+        NESTED_WIDTHS.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .and_then(|map| map.get(&key).copied())
+                .ok_or_else(|| Error::Render("nested Canvas preferred width missing".into()))
+        })
+    })();
+    NESTED_WIDTHS.with(|cell| *cell.borrow_mut() = previous);
+    result
+}
+
+pub(super) fn nested_preferred_height(
+    scope: CanvasScope<'_, '_>,
+    width: f64,
+    round: &FeedbackRound,
+    measurements: Option<&HeightMeasurements>,
+) -> Result<f64, Error> {
+    if let Some(measurements) = measurements {
+        height_for_width(scope, width, round, measurements)
+    } else {
+        let local = HeightMeasurements::default();
+        height_for_width(scope, width, round, &local)
+    }
+}
+
+fn nested_minimum_direct(
+    scope: CanvasScope<'_, '_>,
+    round: &FeedbackRound,
+) -> Result<(f64, f64), Error> {
+    let source = scope.canvas();
+    let request = scope.request();
+    let theme = &request;
+    let fit_scope = FitScope::new(&scope.prefix_address(), 0);
+    let tracks_min = fit::measured(super::tracks::minimum(
+        &source.placements,
+        (&source.x_cuts, &source.y_cuts),
+        (0, 0),
+        scope,
+        round,
+        theme,
+        &fit_scope,
+    ))
+    .map_err(fit::PlanError::into_error)?;
+    let hard_width = theme.root_outer_width(tracks_min.0.max(scope.root_text().widths().0))?;
+    let prose = source.prose();
+    let hard_height = if prose.iter().any(Option::is_some) {
+        RootTitleBlockPlan::minimum_height(theme, prose, tracks_min.1)?
+    } else {
+        theme.root_outer_height(&crate::theme::spacing::ExactLength::pixels(tracks_min.1)?)?
+    };
+    Ok((hard_width, hard_height))
+}
+
+pub(super) fn nested_minimum(
+    scope: CanvasScope<'_, '_>,
+    round: &FeedbackRound,
+) -> Result<(f64, f64), Error> {
+    let key = scope_cache_key(scope);
+    let cached = NESTED_MINIMA.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .and_then(|map| map.get(&key).copied())
+    });
+    if let Some(value) = cached {
+        return Ok(value);
+    }
+    let levels = collect_canvas_subtree(scope)?;
+    let previous =
+        NESTED_MINIMA.with(|cell| cell.borrow_mut().replace(std::collections::HashMap::new()));
+    let result = (|| -> Result<(f64, f64), Error> {
+        for level in levels.iter().rev() {
+            crate::operation::check()?;
+            let minimum = nested_minimum_direct(*level, round)?;
+            NESTED_MINIMA.with(|cell| {
+                if let Some(map) = cell.borrow_mut().as_mut() {
+                    map.insert(scope_cache_key(*level), minimum);
+                }
+            });
+        }
+        NESTED_MINIMA.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .and_then(|map| map.get(&key).copied())
+                .ok_or_else(|| Error::Render("nested Canvas minimum missing".into()))
+        })
+    })();
+    NESTED_MINIMA.with(|cell| *cell.borrow_mut() = previous);
+    result
+}
+
+pub(super) fn measure(
+    scope: CanvasScope<'_, '_>,
+    requested: crate::layout::RootRequest,
+    round: &FeedbackRound,
+    measurements: &HeightMeasurements,
+) -> Result<RootSize, Error> {
+    let source = scope.canvas();
+    let requested_width = requested.exact_width();
+    if let Some(size) = requested.exact_size() {
+        return Ok(size);
+    }
+    for (index, panel) in source.placements.plots().enumerate() {
+        let Some(panel) = panel else { continue };
+        let registered = scope.canvas_plot(index).expect("prepared Canvas plot");
+        registered.scope.render_name.as_deref().ok_or_else(|| {
+            Error::Render("Canvas content child requires its prepared scope".into())
+        })?;
+        crate::layout::interior::InteriorRoute::classify(registered.source.kind())
+            .validate(panel)?;
+    }
+    let mut preferred_width_value = 0.0;
+    if requested_width.is_none() {
+        let (preferred, upper) = preferred_width(scope, round, Some(measurements))?;
+        preferred_width_value = clamp_root_dimension(preferred, upper)?.0;
+    }
+    let width = requested.select_width(preferred_width_value)?;
+    if let Some(height) = requested.exact_height() {
+        return Ok(RootSize::new(width, height));
+    }
+    let height = height_for_width(scope, width, round, measurements)?;
     Ok(RootSize::new(width, height))
 }

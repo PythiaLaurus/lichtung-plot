@@ -1,11 +1,19 @@
 //! Report the accepted grid without reconstructing positions from painted SVG.
 
 use super::placement::Payload;
-use super::{Canvas, OwnedCanvasPlan, OwnedCanvasPlot};
+use super::{Canvas, CanvasScope, OwnedCanvasPlan, OwnedCanvasPlot};
 use crate::layout::{
-    GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutRole, PanelPath, Rect, RectRef,
+    FrozenCanvasLevelInfo, GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutRole,
+    PanelPath, Rect, RectRef,
 };
 use crate::{Error, Result};
+
+type CanvasReportLayout = (
+    Option<LayoutNode>,
+    Vec<LayoutNode>,
+    Vec<GridCellReport>,
+    Vec<FrozenCanvasLevelInfo>,
+);
 
 impl Canvas {
     #[expect(
@@ -14,9 +22,126 @@ impl Canvas {
     )]
     pub(crate) fn report_layout(
         &self,
+        scope: CanvasScope<'_, '_>,
         plan: &OwnedCanvasPlan,
         root_height: f64,
-    ) -> Result<(Option<LayoutNode>, Vec<LayoutNode>, Vec<GridCellReport>)> {
+    ) -> Result<CanvasReportLayout> {
+        struct PendingReport<'a, 'src, 'p> {
+            scope: CanvasScope<'a, 'src>,
+            plan: &'p OwnedCanvasPlan,
+            root_height: f64,
+            local: LocalCanvasReport,
+            children: Vec<usize>,
+            next: usize,
+        }
+        let root_local = self.report_layout_local(scope, plan, root_height)?;
+        let children: Vec<usize> = plan
+            .nested
+            .iter()
+            .enumerate()
+            .filter_map(|(index, nested)| nested.as_ref().map(|_| index))
+            .collect();
+        let mut stack = Vec::new();
+        stack.push(PendingReport {
+            scope,
+            plan,
+            root_height,
+            local: root_local,
+            children,
+            next: 0,
+        });
+        loop {
+            let frame = stack
+                .pop()
+                .ok_or_else(|| Error::Render("Canvas report stack ended unexpectedly".into()))?;
+            if frame.next < frame.children.len() {
+                let index = frame.children[frame.next];
+                let child_scope = frame.scope.child_scope(index).ok_or_else(|| {
+                    Error::Render("nested Canvas report owner has no prepared level".into())
+                })?;
+                let child_plan = &*frame
+                    .plan
+                    .nested
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(|| Error::Render("nested Canvas report plan missing".into()))?
+                    .content;
+                let child_local = child_scope.canvas().report_layout_local(
+                    child_scope,
+                    child_plan,
+                    frame.root_height,
+                )?;
+                let child_children: Vec<usize> = child_plan
+                    .nested
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(child_index, nested)| nested.as_ref().map(|_| child_index))
+                    .collect();
+                let root_height = frame.root_height;
+                stack.push(frame);
+                stack.push(PendingReport {
+                    scope: child_scope,
+                    plan: child_plan,
+                    root_height,
+                    local: child_local,
+                    children: child_children,
+                    next: 0,
+                });
+                continue;
+            }
+            let local = frame.local;
+            let Some(parent) = stack.last_mut() else {
+                return Ok((local.grid, local.free_nodes, local.cells, local.levels));
+            };
+            let index = parent.children[parent.next];
+            let owner = parent.scope.owner_path(index);
+            let child_frame = &parent
+                .plan
+                .nested
+                .get(index)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| Error::Render("nested Canvas report plan missing".into()))?
+                .frame;
+            let node = parent
+                .local
+                .grid
+                .as_mut()
+                .and_then(|grid| find_report_node_mut(grid, &owner))
+                .or_else(|| {
+                    parent
+                        .local
+                        .free_nodes
+                        .iter_mut()
+                        .find_map(|node| find_report_node_mut(node, &owner))
+                })
+                .ok_or_else(|| {
+                    Error::Render("nested Canvas report placeholder node missing".into())
+                })?;
+            node.children.extend(
+                child_frame
+                    .root_text
+                    .report_nodes(&owner, parent.root_height)?,
+            );
+            if let Some(child_grid) = local.grid {
+                node.children.push(child_grid);
+            }
+            node.children.extend(local.free_nodes);
+            parent.local.levels.extend(local.levels);
+            parent.next += 1;
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one actual layout traversal retains all canonical grid cells and free panel owners"
+    )]
+    fn report_layout_local(
+        &self,
+        scope: CanvasScope<'_, '_>,
+        plan: &OwnedCanvasPlan,
+        root_height: f64,
+    ) -> Result<LocalCanvasReport> {
+        let prefix = scope.prefix_path();
         let mut plots = plan.plots.iter();
         let mut rulers = plan.axes.iter();
         let mut text_panels = plan.text_panels.iter();
@@ -25,9 +150,10 @@ impl Canvas {
         let mut fixed_panels = plan.fixed_panels.iter();
         let grid_count = self.placements.grid_len();
         let mut cells = Vec::new();
+        let mut levels = Vec::new();
         let grid = if let Some(tracks) = &plan.grid.tracks {
             let mut grid = LayoutNode::new(
-                PanelPath::root(),
+                prefix.clone(),
                 LayoutRole::Grid,
                 Rect::from_panel(tracks.bounds(), root_height)?,
                 None,
@@ -63,10 +189,15 @@ impl Canvas {
                 let Some(allocation) = plan.grid.owners[index] else {
                     continue;
                 };
-                let owner = PanelPath::root().panel(row, column);
+                let owner = prefix.clone().panel(row, column);
                 let allocated = Rect::from_panel(allocation, root_height)?;
                 let mut node = match state {
                     GridCellState::Reserved | GridCellState::Vacant => {
+                        let rect_ref = if scope.is_root_level() {
+                            Some(RectRef::slot(row, column))
+                        } else {
+                            None
+                        };
                         let mut node = LayoutNode::new(
                             owner,
                             if state == GridCellState::Reserved {
@@ -75,7 +206,7 @@ impl Canvas {
                                 LayoutRole::VacantSlot
                             },
                             allocated,
-                            Some(RectRef::slot(row, column)),
+                            rect_ref,
                         );
                         node.ink = InkExtent::Empty;
                         node
@@ -101,7 +232,7 @@ impl Canvas {
                 node.measured = plan.grid.owner_minima[index];
                 grid.children.push(node);
             }
-            append_grid_decorations(&mut grid, plan, root_height)?;
+            append_grid_decorations(&mut grid, &prefix, plan, root_height)?;
             Some(grid)
         } else {
             None
@@ -117,7 +248,7 @@ impl Canvas {
         )?;
         for order in 0..free_count {
             let index = grid_count + order;
-            let owner = self.placements.owner_path(index);
+            let owner = scope.owner_path(index);
             let allocated = Rect::from_panel(plan.grid.free_owners()[order], root_height)?;
             let mut node = self.report_filled_owner(
                 index,
@@ -136,7 +267,7 @@ impl Canvas {
         }
         if grid.is_none() {
             if let Some(guide) = &plan.shared_guide {
-                free_nodes.push(guide.report_node(&PanelPath::root(), root_height, true)?);
+                free_nodes.push(guide.report_node(&prefix, root_height, true)?);
             }
         }
         if plots.next().is_some()
@@ -150,7 +281,17 @@ impl Canvas {
                 "accepted Canvas has unmatched report owners".into(),
             ));
         }
-        Ok((grid, free_nodes, cells))
+        levels.push(FrozenCanvasLevelInfo {
+            prefix,
+            cells: cells.clone(),
+            named_free: self.named_free_panels()?,
+        });
+        Ok(LocalCanvasReport {
+            grid,
+            free_nodes,
+            cells,
+            levels,
+        })
     }
 
     #[expect(
@@ -173,6 +314,14 @@ impl Canvas {
         element_panels: &mut std::slice::Iter<'a, super::element_panel::ElementPanelPlan>,
         fixed_panels: &mut std::slice::Iter<'a, (usize, crate::composition::PlacedContent)>,
     ) -> Result<LayoutNode> {
+        if self.placements.canvas(index).is_some() {
+            return Ok(LayoutNode::new(
+                owner.clone(),
+                LayoutRole::Panel,
+                allocated,
+                Some(RectRef::panel(owner)),
+            ));
+        }
         if let Some(source) = self.placements.plot(index) {
             let plot = plots
                 .next()
@@ -283,6 +432,28 @@ impl Canvas {
     }
 }
 
+struct LocalCanvasReport {
+    grid: Option<LayoutNode>,
+    free_nodes: Vec<LayoutNode>,
+    cells: Vec<GridCellReport>,
+    levels: Vec<FrozenCanvasLevelInfo>,
+}
+
+fn find_report_node_mut<'a>(
+    node: &'a mut LayoutNode,
+    owner: &PanelPath,
+) -> Option<&'a mut LayoutNode> {
+    if node.owner == *owner {
+        return Some(node);
+    }
+    for child in &mut node.children {
+        if let Some(found) = find_report_node_mut(child, owner) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn report_plot(
     plot: &OwnedCanvasPlot,
     source: &crate::builder::PlotDescription,
@@ -302,10 +473,10 @@ fn report_plot(
 
 fn append_grid_decorations(
     grid: &mut LayoutNode,
+    owner: &PanelPath,
     plan: &OwnedCanvasPlan,
     height: f64,
 ) -> Result<()> {
-    let owner = PanelPath::root();
     let count = plan
         .grid
         .headers
@@ -316,7 +487,7 @@ fn append_grid_decorations(
     crate::data::source::reserve_source(&mut grid.children, count)?;
     for header in plan.grid.headers.iter().chain(&plan.grid.row_titles) {
         grid.children.push(LayoutNode::text_decoration(
-            &owner,
+            owner,
             header.role,
             header.declaration,
             header.bounds,
@@ -326,7 +497,7 @@ fn append_grid_decorations(
         )?);
     }
     if let Some(guide) = &plan.shared_guide {
-        grid.children.push(guide.report_node(&owner, height, true)?);
+        grid.children.push(guide.report_node(owner, height, true)?);
     }
     Ok(())
 }

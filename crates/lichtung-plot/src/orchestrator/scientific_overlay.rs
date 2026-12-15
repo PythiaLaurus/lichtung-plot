@@ -292,6 +292,7 @@ fn build_overlay_scope(
             layer_slot: Some(entry_slot),
         },
         address: host_scope.address.child(AddressRole::MarkLayer, slot_u32)?,
+        panel_prefix: host_scope.panel_prefix.clone(),
         canvas_slot: host_scope.canvas_slot,
         numeric_owner,
         axis_numeric_owner,
@@ -555,15 +556,24 @@ fn collect_secondary_temporal_domain(
 }
 
 fn populate_panel_secondary_temporal(panels: &mut [PlotRegistrationBuild<'_>]) -> Result<()> {
-    if panels
+    let indices: Vec<usize> = (0..panels.len()).collect();
+    populate_panel_secondary_temporal_indices(panels, &indices)
+}
+
+fn populate_panel_secondary_temporal_indices(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    indices: &[usize],
+) -> Result<()> {
+    if indices
         .iter()
-        .all(|p| p.source.secondary_axes_spec().is_empty())
+        .all(|&idx| panels[idx].source.secondary_axes_spec().is_empty())
     {
         return Ok(());
     }
     let mut per_panel: Vec<std::collections::HashMap<AxisRef, CollectedTemporal>> =
-        Vec::with_capacity(panels.len());
-    for panel in panels.iter() {
+        Vec::with_capacity(indices.len());
+    for &idx in indices {
+        let panel = &panels[idx];
         let mut map = std::collections::HashMap::new();
         let source = panel.source;
         let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
@@ -587,12 +597,13 @@ fn populate_panel_secondary_temporal(panels: &mut [PlotRegistrationBuild<'_>]) -
         }
         per_panel.push(map);
     }
-    let mut resolved = Vec::with_capacity(panels.len());
-    for (idx, panel) in panels.iter().enumerate() {
+    let mut resolved = Vec::with_capacity(indices.len());
+    for (pos, &idx) in indices.iter().enumerate() {
+        let panel = &panels[idx];
         let mut out = std::collections::HashMap::new();
         let source = panel.source;
         let is_faceted = panel.scope.numeric_owner.original_facet.is_some();
-        for (axis_ref, (local_col, local_win)) in &per_panel[idx] {
+        for (axis_ref, (local_col, local_win)) in &per_panel[pos] {
             let AxisRef::Secondary { side, .. } = axis_ref else {
                 continue;
             };
@@ -610,11 +621,11 @@ fn populate_panel_secondary_temporal(panels: &mut [PlotRegistrationBuild<'_>]) -
             let mut merged = local_col.clone();
             if is_fixed_facet || (merged.bounds.is_none() && local_win.is_none()) {
                 let axis_name = format!("secondary axis {axis_ref:?}");
-                for (other_idx, other_panel) in panels.iter().enumerate() {
-                    if other_idx == idx || !std::ptr::eq(other_panel.source, source) {
+                for (other_pos, &other_idx) in indices.iter().enumerate() {
+                    if other_pos == pos || !std::ptr::eq(panels[other_idx].source, source) {
                         continue;
                     }
-                    if let Some((other_col, _)) = per_panel[other_idx].get(axis_ref) {
+                    if let Some((other_col, _)) = per_panel[other_pos].get(axis_ref) {
                         merged.merge_from(other_col, true, &axis_name)?;
                     }
                 }
@@ -625,14 +636,12 @@ fn populate_panel_secondary_temporal(panels: &mut [PlotRegistrationBuild<'_>]) -
         }
         resolved.push(out);
     }
-    for (panel, map) in panels.iter_mut().zip(resolved) {
-        panel.secondary_temporal = map;
+    for (&idx, map) in indices.iter().zip(resolved) {
+        panels[idx].secondary_temporal = map;
     }
     Ok(())
 }
 
-/// Unify exact `i128` temporal domains, origins, divisors, and default display timezones for
-/// single or faceted `Plot` registrations BEFORE converting any observation to relative `f64`.
 pub(crate) fn unify_plot_temporal_axes(
     panels: &mut [PlotRegistrationBuild<'_>],
     composition: &crate::orchestrator::root::PreparedComposition,
@@ -718,8 +727,20 @@ pub(crate) fn unify_canvas_temporal_axes(
 ) -> Result<()> {
     use crate::coordinates::time::TemporalDomainCollector;
     use crate::orchestrator::root::CanvasAnchor;
-    let mut primary: Vec<[CollectedTemporal; 2]> = Vec::with_capacity(panels.len());
-    for panel in panels.iter() {
+    let local_panels: Vec<usize> = slots
+        .iter()
+        .filter_map(|slot| match slot.as_ref()? {
+            CanvasAnchor::Plot(id) => Some(id.slot),
+            _ => None,
+        })
+        .collect();
+    if local_panels.is_empty() {
+        return Ok(());
+    }
+    let mut primary: std::collections::HashMap<usize, [CollectedTemporal; 2]> =
+        std::collections::HashMap::new();
+    for &slot in &local_panels {
+        let panel = &panels[slot];
         let panel_path = panel.scope.panel_path();
         let x = collect_primary_temporal_domain(
             panel.source,
@@ -735,7 +756,7 @@ pub(crate) fn unify_canvas_temporal_axes(
             None,
             Some(&panel_path),
         )?;
-        primary.push([x, y]);
+        primary.insert(slot, [x, y]);
     }
     let panel_slot_of = |grid_idx: usize| -> Option<usize> {
         match slots.get(grid_idx)?.as_ref()? {
@@ -748,8 +769,13 @@ pub(crate) fn unify_canvas_temporal_axes(
         }
     };
 
-    let mut unified_primary: Vec<[Option<crate::coordinates::time::PreparedTemporalAxis>; 2]> =
-        vec![[None, None]; panels.len()];
+    let mut unified_primary: std::collections::HashMap<
+        usize,
+        [Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
+    > = local_panels
+        .iter()
+        .map(|&slot| (slot, [None, None]))
+        .collect();
     for (g_idx, group) in x_range_groups.iter().enumerate() {
         let is_ticks = x_range_shares
             .get(g_idx)
@@ -758,8 +784,12 @@ pub(crate) fn unify_canvas_temporal_axes(
         if member_slots.is_empty() {
             continue;
         }
-        let any_temp = member_slots.iter().any(|&s| primary[s][0].0.kind.is_some());
-        let any_non = member_slots.iter().any(|&s| primary[s][0].0.kind.is_none());
+        let any_temp = member_slots
+            .iter()
+            .any(|&s| primary[&s][0].0.kind.is_some());
+        let any_non = member_slots
+            .iter()
+            .any(|&s| primary[&s][0].0.kind.is_none());
         if any_temp && any_non {
             return Err(Error::Data(
                 "canvas x-range group cannot mix numeric and temporal x axes".into(),
@@ -770,7 +800,7 @@ pub(crate) fn unify_canvas_temporal_axes(
         }
         let mut pooled = TemporalDomainCollector::default();
         for &s in &member_slots {
-            let local_kind = primary[s][0].0.kind;
+            let local_kind = primary[&s][0].0.kind;
             if let (Some(prev), Some(curr)) = (pooled.kind, local_kind) {
                 if prev != curr {
                     return Err(Error::Data(
@@ -778,14 +808,16 @@ pub(crate) fn unify_canvas_temporal_axes(
                     ));
                 }
             }
-            pooled.merge_from(&primary[s][0].0, !is_ticks, "x-axis")?;
+            pooled.merge_from(&primary[&s][0].0, !is_ticks, "x-axis")?;
         }
         for &s in &member_slots {
             let mut per_member = pooled.clone();
             if is_ticks {
-                per_member.zone_state = primary[s][0].0.zone_state.clone();
+                per_member.zone_state = primary[&s][0].0.zone_state.clone();
             }
-            unified_primary[s][0] = per_member.build(primary[s][0].1)?;
+            if let Some(entry) = unified_primary.get_mut(&s) {
+                entry[0] = per_member.build(primary[&s][0].1)?;
+            }
         }
     }
     for (axis, share, group) in extra_range_groups {
@@ -797,8 +829,12 @@ pub(crate) fn unify_canvas_temporal_axes(
         if member_slots.is_empty() {
             continue;
         }
-        let any_temp = member_slots.iter().any(|&s| primary[s][1].0.kind.is_some());
-        let any_non = member_slots.iter().any(|&s| primary[s][1].0.kind.is_none());
+        let any_temp = member_slots
+            .iter()
+            .any(|&s| primary[&s][1].0.kind.is_some());
+        let any_non = member_slots
+            .iter()
+            .any(|&s| primary[&s][1].0.kind.is_none());
         if any_temp && any_non {
             return Err(Error::Data(
                 "canvas y-range group cannot mix numeric and temporal y axes".into(),
@@ -809,7 +845,7 @@ pub(crate) fn unify_canvas_temporal_axes(
         }
         let mut pooled = TemporalDomainCollector::default();
         for &s in &member_slots {
-            let local_kind = primary[s][1].0.kind;
+            let local_kind = primary[&s][1].0.kind;
             if let (Some(prev), Some(curr)) = (pooled.kind, local_kind) {
                 if prev != curr {
                     return Err(Error::Data(
@@ -817,27 +853,33 @@ pub(crate) fn unify_canvas_temporal_axes(
                     ));
                 }
             }
-            pooled.merge_from(&primary[s][1].0, !is_ticks, "y-axis")?;
+            pooled.merge_from(&primary[&s][1].0, !is_ticks, "y-axis")?;
         }
         for &s in &member_slots {
             let mut per_member = pooled.clone();
             if is_ticks {
-                per_member.zone_state = primary[s][1].0.zone_state.clone();
+                per_member.zone_state = primary[&s][1].0.zone_state.clone();
             }
-            unified_primary[s][1] = per_member.build(primary[s][1].1)?;
+            if let Some(entry) = unified_primary.get_mut(&s) {
+                entry[1] = per_member.build(primary[&s][1].1)?;
+            }
         }
     }
-    for (s, panel) in panels.iter_mut().enumerate() {
+    for &slot in &local_panels {
         for side in 0..2 {
-            let axis = match unified_primary[s][side].take() {
+            let unified = unified_primary
+                .get_mut(&slot)
+                .and_then(|entry| entry[side].take());
+            let primary_entry = &primary[&slot];
+            let axis = match unified {
                 Some(t) => Some(t),
-                None => primary[s][side].0.build(primary[s][side].1)?,
+                None => primary_entry[side].0.build(primary_entry[side].1)?,
             };
-            panel.scope.temporal_axes[side] = axis;
+            panels[slot].scope.temporal_axes[side] = axis;
         }
     }
 
-    populate_panel_secondary_temporal(panels)?;
+    populate_panel_secondary_temporal_indices(panels, &local_panels)?;
     for (axis, share, group) in extra_range_groups {
         let AxisRef::Secondary { side, index } = axis else {
             continue;

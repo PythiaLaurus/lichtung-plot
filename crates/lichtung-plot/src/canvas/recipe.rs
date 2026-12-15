@@ -410,12 +410,7 @@ impl Blueprint {
                         panel.path
                     )))
                 }
-                DeclaredContent::Canvas(_) => {
-                    return Err(invalid(format!(
-                        "{}: nested Canvas grid panels are not available",
-                        panel.path
-                    )))
-                }
+                DeclaredContent::Canvas(_) => return Err(unsupported_nested_canvas(&panel.path)),
             };
             let placements = Arc::make_mut(&mut canvas.placements);
             placements.insert(panel.footprint, payload)?;
@@ -610,6 +605,10 @@ pub(super) fn unsupported_element(path: &str) -> crate::Error {
     ))
 }
 
+pub(super) fn unsupported_nested_canvas(path: &str) -> crate::Error {
+    invalid(format!("{path}: nested Canvas recipes are unsupported"))
+}
+
 fn capture_panel_payload(
     payload: &placement::Payload,
     origin: Option<&crate::data::DataSourceInfo>,
@@ -661,6 +660,7 @@ fn capture_panel_payload(
         placement::Payload::Fixed(fixed) => {
             capture_fixed_panel(fixed, panel, context, origin, panel_path)?;
         }
+        placement::Payload::Canvas(_) => return Err(unsupported_nested_canvas(panel_path)),
         placement::Payload::Reserved(_) => unreachable!("actual reservation"),
     }
     Ok(())
@@ -737,6 +737,9 @@ impl Canvas {
             );
             let panel_path = format!("{path}.panels[{}]", panels.len());
             let payload = self.placements.payload(index).expect("actual panel owner");
+            if matches!(payload, placement::Payload::Canvas(_)) {
+                return Err(unsupported_nested_canvas(&panel_path));
+            }
             if let placement::Payload::Plot(plot) = payload {
                 if !plot.grid_lines_spec().is_empty() {
                     return Err(unsupported_grid_lines(&panel_path));

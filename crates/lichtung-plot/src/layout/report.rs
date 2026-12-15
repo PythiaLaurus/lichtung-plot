@@ -366,12 +366,22 @@ impl LayoutNode {
         match self.role {
             LayoutRole::Viewport => true,
             LayoutRole::Grid => {
-                (!batch.owner().is_root()
-                    && !matches!(batch.owner().steps().first(), Some(PanelStep::Free(_))))
-                    || matches!(
-                        batch.role(),
-                        Headers | RowTitles | SharedAxes | SharedLegend
-                    )
+                let owner_steps = self.owner.steps();
+                let batch_steps = batch.owner().steps();
+                if !batch_steps.starts_with(owner_steps) {
+                    return false;
+                }
+                let rest = &batch_steps[owner_steps.len()..];
+                if matches!(rest.first(), Some(PanelStep::Free(_))) {
+                    return false;
+                }
+                if matches!(
+                    batch.role(),
+                    Headers | RowTitles | SharedAxes | SharedLegend
+                ) {
+                    return true;
+                }
+                !rest.is_empty()
             }
             LayoutRole::Panel if batch.role() == SharedLegend => !batch.owner().is_root(),
             LayoutRole::Panel => !matches!(
@@ -614,6 +624,14 @@ impl GridCellReport {
     }
 }
 
+/// Frozen canonical topology of one Canvas level for path resolution.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FrozenCanvasLevelInfo {
+    pub(crate) prefix: PanelPath,
+    pub(crate) cells: Vec<GridCellReport>,
+    pub(crate) named_free: Vec<(std::sync::Arc<str>, usize)>,
+}
+
 /// Geometry of one successfully accepted native root.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutReport {
@@ -623,6 +641,7 @@ pub struct LayoutReport {
     nodes: std::sync::Arc<[LayoutNode]>,
     grid_cells: std::sync::Arc<[GridCellReport]>,
     named_free_panels: std::sync::Arc<[(std::sync::Arc<str>, usize)]>,
+    canvas_levels: std::sync::Arc<[FrozenCanvasLevelInfo]>,
     paint_order: std::sync::Arc<[PaintBatch]>,
     boundaries: std::sync::Arc<[BoundaryRef]>,
 }
@@ -642,6 +661,7 @@ impl LayoutReport {
             nodes: std::sync::Arc::from([root]),
             grid_cells: grid_cells.into(),
             named_free_panels: std::sync::Arc::from([]),
+            canvas_levels: std::sync::Arc::from([]),
             paint_order: std::sync::Arc::from([]),
             boundaries: std::sync::Arc::from([]),
         }
@@ -663,6 +683,7 @@ impl LayoutReport {
         );
         let mut cells = Vec::new();
         let mut named_free_panels = Vec::new();
+        let mut canvas_levels = Vec::new();
         match (&plan.content, root.source) {
             (MeasuredRootContent::Single { plot, legend }, RootSource::Plot(source)) => {
                 let mut panel = LayoutNode::from_plot(
@@ -684,13 +705,16 @@ impl LayoutReport {
                 node.children.push(plan.report_grid(root, height)?);
             }
             (MeasuredRootContent::Canvas(plan), RootSource::Canvas(source)) => {
-                let (grid, free_nodes, grid_cells) = source.report_layout(plan, height)?;
+                let scope = crate::canvas::CanvasScope::root(root);
+                let (grid, free_nodes, grid_cells, levels) =
+                    source.report_layout(scope, plan, height)?;
                 if let Some(grid) = grid {
                     node.children.push(grid);
                 }
                 node.children.extend(free_nodes);
                 cells = grid_cells;
                 named_free_panels = source.named_free_panels()?;
+                canvas_levels = levels;
             }
             _ => {
                 return Err(Error::Render(
@@ -711,6 +735,7 @@ impl LayoutReport {
             plan.root_paint,
         );
         report.named_free_panels = named_free_panels.into();
+        report.canvas_levels = canvas_levels.into();
         Ok(report)
     }
 
@@ -800,35 +825,72 @@ impl LayoutReport {
     }
 
     pub(crate) fn canonical_panel(&self, panel: &PanelPath) -> Result<PanelPath> {
-        if let Some(PanelStep::Cell(row, column)) = panel.steps().first() {
-            self.check_coverage(*row, *column)?;
+        let steps = panel.steps();
+        let mut out: Vec<PanelStep> = Vec::new();
+        out.try_reserve(steps.len()).map_err(|error| {
+            Error::Render(format!("canonical panel path reservation: {error}").into())
+        })?;
+        let mut prefix = PanelPath::root();
+        let mut index = 0usize;
+        while index < steps.len() {
+            let Some(level) = self
+                .canvas_levels
+                .iter()
+                .find(|level| level.prefix == prefix)
+            else {
+                out.extend_from_slice(&steps[index..]);
+                break;
+            };
+            match &steps[index] {
+                PanelStep::Cell(row, column) => {
+                    if let Some(cell) = level
+                        .cells
+                        .iter()
+                        .find(|cell| cell.row == *row && cell.column == *column)
+                    {
+                        if cell.state == GridCellState::Covered {
+                            let (r, c) = cell.anchor.expect("covered cell has an anchor");
+                            return Err(Error::Data(
+                                format!(
+                                    "Canvas cell ({row}, {column}) is covered by anchor ({r}, {c})"
+                                )
+                                .into(),
+                            ));
+                        }
+                    }
+                    out.push(PanelStep::Cell(*row, *column));
+                }
+                PanelStep::Named(name) => {
+                    let resolved = if let Some(cell) = level.cells.iter().find(|cell| {
+                        cell.slot.as_ref().and_then(PanelSlot::name) == Some(name.as_str())
+                    }) {
+                        PanelStep::Cell(cell.row, cell.column)
+                    } else if let Some(&(_, decl_id)) = level
+                        .named_free
+                        .iter()
+                        .find(|(panel_name, _)| panel_name.as_ref() == name.as_str())
+                    {
+                        PanelStep::Free(decl_id)
+                    } else {
+                        return Err(Error::Data(crate::errors::Diagnostic::new(
+                            crate::errors::DiagnosticKind::UnknownKey {
+                                key: Some(crate::data::RawKey::from(name.as_str())),
+                            },
+                            format!("frozen Canvas has no panel named {name:?}"),
+                        )));
+                    };
+                    out.push(resolved);
+                }
+                PanelStep::Free(id) => out.push(PanelStep::Free(*id)),
+                _ => {
+                    out.extend_from_slice(&steps[index..]);
+                    break;
+                }
+            }
+            prefix = PanelPath::from_steps(&out);
+            index += 1;
         }
-        let Some(PanelStep::Named(name)) = panel.steps().first() else {
-            return Ok(panel.clone());
-        };
-        let first = if let Some(cell) = self
-            .grid_cells
-            .iter()
-            .find(|cell| cell.slot.as_ref().and_then(PanelSlot::name) == Some(name))
-        {
-            PanelStep::Cell(cell.row, cell.column)
-        } else if let Some(&(_, decl_id)) = self
-            .named_free_panels
-            .iter()
-            .find(|(panel_name, _)| panel_name.as_ref() == name.as_str())
-        {
-            PanelStep::Free(decl_id)
-        } else {
-            return Err(Error::Data(crate::errors::Diagnostic::new(
-                crate::errors::DiagnosticKind::UnknownKey {
-                    key: Some(crate::data::RawKey::from(name.as_str())),
-                },
-                format!("frozen Canvas has no panel named {name:?}"),
-            )));
-        };
-        let mut steps = vec![first];
-        steps.extend_from_slice(&panel.steps()[1..]);
-        Ok(PanelPath::from_steps(&steps))
+        Ok(PanelPath::from_steps(&out))
     }
 
     fn check_coverage(&self, row: usize, column: usize) -> Result<()> {

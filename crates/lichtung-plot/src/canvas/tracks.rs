@@ -1,7 +1,7 @@
 //! Canvas Grid tracks use the same quantized allocator as facet and TextPanel
 //! owners while keeping each Plot's theme and declared sparse coordinates.
 
-use super::{CanvasHeader, CanvasHeaderPlan};
+use super::{CanvasHeader, CanvasHeaderPlan, CanvasScope};
 use crate::decorations::legend::discrete::scoped::{GuideAllocation, GuideUse};
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{self, FitOutcome, FitScope};
@@ -13,7 +13,7 @@ use crate::layout::kernel::{
 use crate::layout::text::placement;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect, PositionComponent};
 use crate::orchestrator::registration::PlotRegistration;
-use crate::orchestrator::root::{CanvasHeaderRole, Root};
+use crate::orchestrator::root::CanvasHeaderRole;
 use crate::render::backend::PlacedText;
 use crate::Error;
 
@@ -58,7 +58,7 @@ fn interior_insets(insets: &[[i64; 2]], start: usize, span: usize, rows: bool) -
 }
 
 fn declared_headers<'a>(
-    root: &'a Root<'_>,
+    root: CanvasScope<'a, '_>,
     role: CanvasHeaderRole,
     declarations: &'a [CanvasHeader],
 ) -> impl Iterator<Item = &'a CanvasHeader> {
@@ -178,7 +178,7 @@ fn minimum_axis_span(
 
 fn owner_hard_minimum(
     placements: &super::placement::Placements,
-    root: &Root<'_>,
+    root: CanvasScope<'_, '_>,
     round: &crate::layout::kernel::FeedbackRound,
     request: &crate::text::TextRequestContext<'_, '_>,
     index: usize,
@@ -232,6 +232,9 @@ fn owner_hard_minimum(
     if let Some(image) = placements.fixed(index) {
         return Ok(Some(image.minimum()));
     }
+    if let Some(child_scope) = root.child_scope(index) {
+        return Ok(Some(super::sizing::nested_minimum(child_scope, round)?));
+    }
     Ok(placements.reservation(index))
 }
 
@@ -252,10 +255,10 @@ struct PreparedFreeRequirements {
 )]
 fn prepare_free_requirements(
     placements: &super::placement::Placements,
-    root: &Root<'_>,
+    root: CanvasScope<'_, '_>,
     round: Option<&crate::layout::kernel::FeedbackRound>,
     request: &crate::text::TextRequestContext<'_, '_>,
-    content: Option<&ContentSizing<'_>>,
+    content: Option<&ContentSizing<'_, '_>>,
 ) -> Result<PreparedFreeRequirements, Error> {
     let grid_len = placements.grid_len();
     let free_count = placements.free_count();
@@ -281,8 +284,8 @@ fn prepare_free_requirements(
     fit::reserve(&mut hard_y, free_count, "Canvas free panel hard heights")?;
     for (order, free_owner) in placements.free_owners().iter().enumerate() {
         let index = grid_len + order;
-        let owner_addr = placements.owner_address(index)?;
-        let container_addr = placements.owner_container_address(index)?;
+        let owner_addr = root.owner_address(index)?;
+        let container_addr = root.owner_container_address(index)?;
         let axis_addr = placements
             .axis(index)
             .map(|axis| axis.address(&container_addr))
@@ -412,6 +415,19 @@ fn prepare_free_requirements(
                         && free_owner.rect.is_fraction(),
                 )?,
             )
+        } else if let Some(child_scope) = root.child_scope(index) {
+            let child_round = round.expect("Canvas nested free panel round");
+            let hard = super::sizing::nested_minimum(child_scope, child_round)?;
+            let preferred = if let Some(content) = content {
+                super::sizing::nested_preferred_width(
+                    child_scope,
+                    content.round,
+                    content.measurements,
+                )?
+            } else {
+                hard.0
+            };
+            (hard, hard.0.max(preferred))
         } else {
             return Err(Error::Render(
                 "Canvas free panel has no supported content payload".into(),
@@ -472,9 +488,9 @@ fn free_y_requirements<'a>(
     placements: &super::placement::Placements,
     prepared: &'a PreparedFreeRequirements,
     x_intervals: &[(i64, i64)],
-    root: &Root<'_>,
+    root: CanvasScope<'_, '_>,
     request: &crate::text::TextRequestContext<'_, '_>,
-    content: Option<&ContentSizing<'_>>,
+    content: Option<&ContentSizing<'_, '_>>,
 ) -> Result<FitOutcome<Vec<FreeAxisRequirement<'a>>>, Error> {
     let grid_len = placements.grid_len();
     let mut reqs = Vec::new();
@@ -537,6 +553,17 @@ fn free_y_requirements<'a>(
             } else {
                 0.0
             }
+        } else if let Some(child_scope) = root.child_scope(index) {
+            if let Some(content) = content {
+                super::sizing::nested_preferred_height(
+                    child_scope,
+                    width,
+                    content.round,
+                    content.measurements,
+                )?
+            } else {
+                0.0
+            }
         } else {
             0.0
         };
@@ -588,7 +615,7 @@ pub(super) fn minimum(
     placements: &super::placement::Placements,
     cuts: (&[PositionComponent], &[PositionComponent]),
     origin: (i64, i64),
-    root: &Root<'_>,
+    root: CanvasScope<'_, '_>,
     round: &crate::layout::kernel::FeedbackRound,
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
@@ -597,15 +624,11 @@ pub(super) fn minimum(
     if placements.is_grid() {
         let (rows, columns) = placements.shape();
         let grid_len = placements.grid_len();
-        let owners = crate::data::source::collect_source((0..grid_len).map(|index| {
-            ComponentAddress::root().child(
-                AddressRole::CanvasCell,
-                u32::try_from(index)
-                    .map_err(|_| Error::Render("Canvas minimum owner overflow".into()))?,
-            )
-        }))?;
+        let owners = crate::data::source::collect_source(
+            (0..grid_len).map(|index| root.owner_address(index)),
+        )?;
         let containers = crate::data::source::collect_source(
-            (0..grid_len).map(|index| placements.owner_container_address(index)),
+            (0..grid_len).map(|index| root.owner_container_address(index)),
         )?;
         let axis_owners = crate::data::source::collect_source((0..grid_len).map(|index| {
             placements
@@ -686,10 +709,10 @@ pub(super) fn minimum(
         let grid_len = placements.grid_len();
         let free_count = placements.free_count();
         let owners = crate::data::source::collect_source(
-            (0..free_count).map(|order| placements.owner_address(grid_len + order)),
+            (0..free_count).map(|order| root.owner_address(grid_len + order)),
         )?;
         let containers = crate::data::source::collect_source(
-            (0..free_count).map(|order| placements.owner_container_address(grid_len + order)),
+            (0..free_count).map(|order| root.owner_container_address(grid_len + order)),
         )?;
         let axis_owners = crate::data::source::collect_source((0..free_count).map(|order| {
             placements
@@ -875,9 +898,9 @@ impl DeclaredTracks {
     }
 }
 
-pub(super) struct ContentSizing<'a> {
+pub(super) struct ContentSizing<'a, 'src> {
     pub source: &'a super::Canvas,
-    pub root: &'a Root<'a>,
+    pub root: CanvasScope<'a, 'src>,
     pub output_dimensions: Option<crate::layout::RootSize>,
     pub initial_sizing: bool,
     pub round: &'a crate::layout::kernel::FeedbackRound,
@@ -896,7 +919,7 @@ pub(super) fn allocate(
     top_origin: i64,
     cuts: (&[PositionComponent], &[PositionComponent]),
     placements: &super::placement::Placements,
-    root: &Root<'_>,
+    root: CanvasScope<'_, '_>,
     round: Option<&crate::layout::kernel::FeedbackRound>,
     column_headers: &[CanvasHeader],
     row_headers: &[CanvasHeader],
@@ -904,7 +927,7 @@ pub(super) fn allocate(
     gutters: &[(usize, usize, EdgeSpaceRequirements)],
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
-    content: Option<&ContentSizing<'_>>,
+    content: Option<&ContentSizing<'_, '_>>,
 ) -> Result<FitOutcome<CanvasGridAssignment>, Error> {
     Ok(
         match measure(
@@ -945,7 +968,7 @@ pub(super) fn natural_width(
     row_titles: &[CanvasHeader],
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
-    content: &ContentSizing<'_>,
+    content: &ContentSizing<'_, '_>,
 ) -> Result<FitOutcome<(f64, Option<f64>)>, Error> {
     if !content.natural_width {
         return Err(Error::Render(
@@ -999,11 +1022,11 @@ fn measure_free_only(
     outer: PixelRect,
     top_origin: i64,
     placements: &super::placement::Placements,
-    root: &Root<'_>,
+    root: CanvasScope<'_, '_>,
     round: Option<&crate::layout::kernel::FeedbackRound>,
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
-    content: Option<&ContentSizing<'_>>,
+    content: Option<&ContentSizing<'_, '_>>,
     phase: Phase,
 ) -> Result<FitOutcome<Measurement>, Error> {
     if !placements.has_free_panels() {
@@ -1124,7 +1147,7 @@ fn measure(
     top_origin: i64,
     cuts: (&[PositionComponent], &[PositionComponent]),
     placements: &super::placement::Placements,
-    root: &Root<'_>,
+    root: CanvasScope<'_, '_>,
     round: Option<&crate::layout::kernel::FeedbackRound>,
     column_headers: &[CanvasHeader],
     row_headers: &[CanvasHeader],
@@ -1132,7 +1155,7 @@ fn measure(
     gutters: &[(usize, usize, EdgeSpaceRequirements)],
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
-    content: Option<&ContentSizing<'_>>,
+    content: Option<&ContentSizing<'_, '_>>,
     phase: Phase,
 ) -> Result<FitOutcome<Measurement>, Error> {
     if root.canvas_topology().slots.len() != placements.len()
@@ -1285,7 +1308,7 @@ fn measure(
         row_insets[end_row][0] = row_insets[end_row][0].max(required(requirement.bottom)?);
         row_insets[row][1] = row_insets[row][1].max(required(requirement.top)?);
     }
-    let grid = ComponentAddress::root().child(AddressRole::CanvasGrid, 0)?;
+    let grid = root.grid_address()?;
     let mut owners = Vec::new();
     let mut axis_owners = Vec::new();
     crate::layout::fit::reserve(&mut owners, count, "Canvas cell owners")?;
@@ -1432,6 +1455,19 @@ fn measure(
                 title.1
             };
             Some((hard, hard.0.max(preferred)))
+        } else if let Some(child_scope) = root.child_scope(index) {
+            let child_round = round.expect("Canvas nested grid round");
+            let hard = super::sizing::nested_minimum(child_scope, child_round)?;
+            let preferred = if let Some(content) = content {
+                super::sizing::nested_preferred_width(
+                    child_scope,
+                    content.round,
+                    content.measurements,
+                )?
+            } else {
+                hard.0
+            };
+            Some((hard, hard.0.max(preferred)))
         } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] {
             let axis = placements.axis(index).expect("prepared axis");
             let hard = axis.minimum(intrinsic, address, round.expect("Canvas axis round"))?;
@@ -1539,7 +1575,10 @@ fn measure(
             .checked_add(index)
             .and_then(|index| u32::try_from(index).ok())
             .ok_or_else(|| Error::Render("Canvas row-header address overflowed".into()))?;
-        row_header_owners.push(ComponentAddress::root().child(AddressRole::CanvasHeader, ordinal)?);
+        row_header_owners.push(
+            root.prefix_address()
+                .child(AddressRole::CanvasHeader, ordinal)?,
+        );
     }
     for ((header, (plan, padding)), owner) in
         declared_headers(root, CanvasHeaderRole::Row, row_headers)
@@ -1588,7 +1627,7 @@ fn measure(
             ));
         }
         header_owners.push(
-            ComponentAddress::root().child(
+            root.prefix_address().child(
                 AddressRole::CanvasHeader,
                 u32::try_from(index)
                     .map_err(|_| Error::Render("Canvas header address overflowed".into()))?,
@@ -1649,7 +1688,7 @@ fn measure(
                 "Canvas row title lies outside declared Grid tracks".into(),
             ));
         }
-        let owner = ComponentAddress::root().child(
+        let owner = root.prefix_address().child(
             AddressRole::CanvasRowTitle,
             u32::try_from(index)
                 .map_err(|_| Error::Render("Canvas row-title address overflowed".into()))?,
@@ -2051,6 +2090,13 @@ fn measure(
                     .axis(index)
                     .expect("prepared axis")
                     .preferred_height(intrinsic, child.address, content.round)?
+            } else if let (Some(content), Some(child_scope)) = (content, root.child_scope(index)) {
+                super::sizing::nested_preferred_height(
+                    child_scope,
+                    width,
+                    content.round,
+                    content.measurements,
+                )?
             } else if let Some(text) = placements.text(index) {
                 super::text_panel::natural_height(text, width, theme)?
             } else if let Some(super::PanelIntrinsics::Element(element)) =

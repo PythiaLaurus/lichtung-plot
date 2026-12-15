@@ -3,7 +3,6 @@
 use super::placement::Payload;
 use super::{Canvas, CanvasAnchor, PreparedCanvasTopology, Root, RootSource};
 use crate::coordinates::Orientation;
-use crate::decorations::legend::discrete::scoped::GuideUse;
 use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
 use crate::decorations::legend::{GuidePlacement, Legend, LegendDrawPlan};
 use crate::guides::CanvasLegendPolicy;
@@ -15,7 +14,7 @@ use crate::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Source {
+pub(super) enum Source {
     Shared,
     Plot(usize),
 }
@@ -23,7 +22,7 @@ enum Source {
 /// Canonical source anchor to destination. Resolve before invoking formatters;
 /// install only after the source has contributed its original font census.
 #[derive(Default)]
-pub(crate) struct LegendRoutes(BTreeMap<Source, usize>);
+pub(crate) struct LegendRoutes(pub(super) BTreeMap<Source, usize>);
 
 impl Canvas {
     pub(super) fn legend_routes(&self) -> Result<LegendRoutes> {
@@ -102,18 +101,6 @@ impl LegendRoutes {
 }
 
 impl Root<'_> {
-    // Preparation still used the Plot's own composition and numeric policy.
-    // At layout time only the parent consumes a routed slot.
-    pub(super) fn canvas_guide_use(&self, index: usize, plot: &PlotRegistration<'_>) -> GuideUse {
-        let routes = &self.canvas_topology().legend_routes;
-        match plot.policy.discrete_guide_use {
-            GuideUse::Local if routes.0.contains_key(&Source::Plot(index)) => {
-                GuideUse::SharedSuppressed
-            }
-            use_kind => use_kind,
-        }
-    }
-
     pub(crate) fn legend_destinations(&self) -> Result<HashMap<PanelPath, PanelPath>> {
         let mut destinations = HashMap::new();
         let RootSource::Canvas(canvas) = self.source else {
@@ -148,19 +135,6 @@ impl Root<'_> {
         }
         Ok(destinations)
     }
-
-    pub(super) fn guide_panel(
-        &self,
-        index: usize,
-    ) -> Option<(&GuidePanel, TextRequestContext<'_, '_>)> {
-        let CanvasAnchor::Guide(panel) = self.canvas_topology().slots[index].as_ref()? else {
-            return None;
-        };
-        let theme = panel.source.map_or(&self.root_appearance, |source| {
-            &self.canvas_plot(source).expect("routed Plot").appearance
-        });
-        Some((panel, TextRequestContext::new(theme, &self.text)))
-    }
 }
 
 pub(super) struct GuidePanelPlan {
@@ -190,7 +164,7 @@ impl GuidePanelPlan {
 
 pub(crate) struct GuidePanel {
     pub(super) slot: GuideSlot,
-    source: Option<usize>,
+    pub(super) source: Option<usize>,
     placement: GuidePlacement,
     intrinsics: std::sync::OnceLock<((f64, f64), f64)>,
 }

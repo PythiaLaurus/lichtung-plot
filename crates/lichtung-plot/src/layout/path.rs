@@ -86,6 +86,16 @@ impl PanelPath {
     pub(crate) fn from_steps(steps: &[PanelStep]) -> Self {
         Self(steps.to_vec())
     }
+
+    pub(crate) fn prefixed(&self, suffix: &Self) -> Self {
+        if self.0.is_empty() {
+            return suffix.clone();
+        }
+        let mut steps = Vec::with_capacity(self.0.len() + suffix.0.len());
+        steps.extend_from_slice(&self.0);
+        steps.extend_from_slice(&suffix.0);
+        Self(steps)
+    }
 }
 
 impl From<(usize, usize)> for PanelPath {

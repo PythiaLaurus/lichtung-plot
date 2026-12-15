@@ -463,7 +463,7 @@ pub(crate) fn read_content(
                 crate::canvas::recipe::Blueprint::read(item, &field, fallback, requirements)?;
             Ok(SupplyContent::Canvas(Box::new(canvas)))
         }
-        "canvas" => Err(invalid("nested Canvas grid panels are not available")),
+        "canvas" => Err(invalid("nested Canvas recipes are unsupported")),
         "text" => {
             let formulas = crate::recipe::boxes::ReadScope::begin();
             let text = crate::canvas::PanelProse::decode(item, None)?;

@@ -22,6 +22,11 @@ impl Canvas {
                 ));
             }
         };
+        if self.placements.canvas(index).is_some() {
+            return Err(Error::Data(
+                "nested Canvas panel element access and editing are not supported".into(),
+            ));
+        }
         let plot = self
             .placements
             .plot(index)

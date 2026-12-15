@@ -1,6 +1,6 @@
 //! Canonical payload/footprint owners, with a derived slot-to-anchor lookup.
 
-use super::PanelProse;
+use super::{Canvas, PanelProse};
 use crate::builder::PlotDescription;
 use crate::{
     data::RawKey,
@@ -29,6 +29,7 @@ pub(super) enum Payload {
     Symbol(Arc<crate::guides::LegendSymbol>),
     Element(Box<super::element_panel::ElementPanelSource>),
     Fixed(crate::composition::FixedPanel),
+    Canvas(Arc<Canvas>),
     Reserved((f64, f64)),
     Vacant,
 }
@@ -178,6 +179,22 @@ impl From<TextPanel> for PanelContent {
 impl From<&TextPanel> for PanelContent {
     fn from(text: &TextPanel) -> Self {
         text.clone().into()
+    }
+}
+
+impl TryFrom<Canvas> for PanelContent {
+    type Error = Error;
+    fn try_from(value: Canvas) -> crate::Result<Self> {
+        value.validate_embedded()?;
+        Ok(Self(Payload::Canvas(Arc::new(value))))
+    }
+}
+
+impl TryFrom<&Canvas> for PanelContent {
+    type Error = Error;
+    fn try_from(value: &Canvas) -> crate::Result<Self> {
+        value.validate_embedded()?;
+        Ok(Self(Payload::Canvas(Arc::new(value.clone()))))
     }
 }
 
@@ -588,6 +605,10 @@ impl Placements {
         }
     }
 
+    pub fn owner_path_prefixed(&self, prefix: &PanelPath, index: usize) -> PanelPath {
+        prefix.prefixed(&self.owner_path(index))
+    }
+
     pub fn owner_label(&self, index: usize) -> String {
         if let Some((row, column)) = self.grid_coord(index) {
             let name = self.owners[index]
@@ -602,9 +623,13 @@ impl Placements {
         }
     }
 
-    pub fn owner_address(&self, index: usize) -> Result<ComponentAddress, Error> {
+    pub fn owner_address_prefixed(
+        &self,
+        prefix: &ComponentAddress,
+        index: usize,
+    ) -> Result<ComponentAddress, Error> {
         if index < self.owners.len() {
-            ComponentAddress::root().child(
+            prefix.child(
                 AddressRole::CanvasCell,
                 u32::try_from(index)
                     .map_err(|_| Error::Render("canvas address overflowed".into()))?,
@@ -612,7 +637,7 @@ impl Placements {
         } else {
             let order = self.free_order(index).expect("valid free owner index");
             let decl_id = self.free_owners[order].decl_id;
-            ComponentAddress::root().child(
+            prefix.child(
                 AddressRole::CanvasFreePanel,
                 u32::try_from(decl_id)
                     .map_err(|_| Error::Render("canvas free-panel address overflowed".into()))?,
@@ -621,25 +646,28 @@ impl Placements {
     }
 
     pub fn owner_container_address(&self, index: usize) -> Result<ComponentAddress, Error> {
+        self.owner_container_address_prefixed(&ComponentAddress::root(), index)
+    }
+
+    pub fn owner_container_address_prefixed(
+        &self,
+        prefix: &ComponentAddress,
+        index: usize,
+    ) -> Result<ComponentAddress, Error> {
         if index < self.owners.len() {
-            ComponentAddress::root()
-                .child(AddressRole::CanvasGrid, 0)?
-                .child(
-                    AddressRole::CanvasCell,
-                    u32::try_from(index)
-                        .map_err(|_| Error::Render("canvas grid address overflowed".into()))?,
-                )
+            prefix.child(AddressRole::CanvasGrid, 0)?.child(
+                AddressRole::CanvasCell,
+                u32::try_from(index)
+                    .map_err(|_| Error::Render("canvas grid address overflowed".into()))?,
+            )
         } else {
             let order = self.free_order(index).expect("valid free owner index");
             let decl_id = self.free_owners[order].decl_id;
-            ComponentAddress::root()
-                .child(AddressRole::CanvasBody, 0)?
-                .child(
-                    AddressRole::CanvasFreePanel,
-                    u32::try_from(decl_id).map_err(|_| {
-                        Error::Render("canvas free-panel address overflowed".into())
-                    })?,
-                )
+            prefix.child(AddressRole::CanvasBody, 0)?.child(
+                AddressRole::CanvasFreePanel,
+                u32::try_from(decl_id)
+                    .map_err(|_| Error::Render("canvas free-panel address overflowed".into()))?,
+            )
         }
     }
 
@@ -692,6 +720,12 @@ impl Placements {
     pub fn fixed(&self, index: usize) -> Option<&crate::composition::FixedPanel> {
         match self.payload(index)? {
             Payload::Fixed(image) => Some(image),
+            _ => None,
+        }
+    }
+    pub fn canvas(&self, index: usize) -> Option<&Canvas> {
+        match self.payload(index)? {
+            Payload::Canvas(canvas) => Some(canvas.as_ref()),
             _ => None,
         }
     }

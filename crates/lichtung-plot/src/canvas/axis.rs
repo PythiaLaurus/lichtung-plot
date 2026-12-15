@@ -1,6 +1,6 @@
 //! Grid-owned ruler measurements. The spine and both endpoint bands belong
 //! inside this allocation; they do not create plot gutters in adjacent cells.
-use super::{Canvas, Root};
+use super::{Canvas, CanvasScope};
 use crate::coordinates::{AxisRef, AxisSide, AxisSource, TimeFormat, TimeTicks};
 use crate::layout::canvas::MINIMUM_PANEL_SPAN;
 use crate::layout::fit::{self, FitKind, FitOutcome, FitScope};
@@ -613,7 +613,7 @@ impl AxisSource {
     )]
     fn plan(
         &self,
-        root: &Root<'_>,
+        root: CanvasScope<'_, '_>,
         (origin, label): (crate::numeric::context::CanvasPanelOrigin, &str),
         owner_path: &crate::layout::PanelPath,
         panel: PixelRect,
@@ -645,7 +645,7 @@ impl AxisSource {
     )]
     fn plan_borrowed(
         &self,
-        root: &Root<'_>,
+        root: CanvasScope<'_, '_>,
         label: &str,
         owner_path: &crate::layout::PanelPath,
         panel: PixelRect,
@@ -975,7 +975,7 @@ impl Canvas {
 
     pub(super) fn measure_plot_grid_lines<'a>(
         &self,
-        root: &'a Root<'_>,
+        root: CanvasScope<'a, '_>,
         supplier: impl Fn(usize) -> Option<&'a crate::spec::PlotRenderResult>,
     ) -> Result<FitOutcome<Vec<PlotGridEntry>>> {
         let entries = &root.canvas_topology().plot_grid_lines;
@@ -993,7 +993,9 @@ impl Canvas {
             let target_axes = target_result.axes.as_ref().ok_or_else(|| {
                 Error::Render("Canvas GridLines target Plot is missing measured axes".into())
             })?;
-            let address = self.placements.owner_container_address(dest_index)?;
+            let address = self
+                .placements
+                .owner_container_address_prefixed(&root.prefix_address(), dest_index)?;
             let scope = FitScope::new(&address, 0);
             let theme = TextRequestContext::new(&registered.appearance, &root.text);
             let outcome = fit::outcome(crate::layout::panel::build_plot_grid_lines(
@@ -1003,7 +1005,7 @@ impl Canvas {
                 target_axes,
                 &supplier,
                 &theme,
-                || registered.axis_numeric_binding(&root.operation),
+                || registered.axis_numeric_binding(root.operation()),
                 &scope,
             ))?;
             match outcome {
@@ -1016,7 +1018,7 @@ impl Canvas {
 
     pub(super) fn measure_axes<'a>(
         &self,
-        root: &Root<'_>,
+        root: CanvasScope<'_, '_>,
         cells: &[Option<PixelRect>],
         supplier: impl Fn(usize) -> Option<&'a crate::spec::PlotRenderResult>,
         round: &mut FeedbackRound,
@@ -1027,7 +1029,11 @@ impl Canvas {
             let Some(source) = self.placements.axis(index) else {
                 continue;
             };
-            let address = source.address(&self.placements.owner_container_address(index)?)?;
+            let address = source.address(
+                &self
+                    .placements
+                    .owner_container_address_prefixed(&root.prefix_address(), index)?,
+            )?;
             let scope = FitScope::new(&address, 0);
             let cell = cell.expect("independent axis allocation");
             round.begin_owner(&address)?;
@@ -1051,7 +1057,9 @@ impl Canvas {
                 unreachable!("independent axis source prepared before allocation")
             };
             let origin = self.placements.owner_origin(index);
-            let owner_path = self.placements.owner_path(index);
+            let owner_path = self
+                .placements
+                .owner_path_prefixed(&root.prefix_path(), index);
             let label = self.placements.owner_label(index);
             let outcome = match anchor {
                 PreparedAxisAnchor::Standalone(categories) => source.plan(

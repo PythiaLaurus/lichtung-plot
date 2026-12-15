@@ -56,6 +56,7 @@ pub(crate) enum AxisDomainAssignments {
     },
 }
 
+#[derive(Clone)]
 pub(crate) struct RootAssignment {
     pub(crate) candidate: CandidateId,
     pub(crate) request: RootRequest,

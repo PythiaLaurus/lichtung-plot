@@ -579,6 +579,11 @@ impl Canvas {
                         "panels[{ordinal}]"
                     )))
                 }
+                Payload::Canvas(_) => {
+                    return Err(super::recipe::unsupported_nested_canvas(&format!(
+                        "panels[{ordinal}]"
+                    )))
+                }
                 Payload::Vacant | Payload::Reserved(_) => unreachable!("populated content"),
             };
             fields.insert(kind, appearance);
