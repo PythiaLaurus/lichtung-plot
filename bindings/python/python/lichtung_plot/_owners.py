@@ -42,6 +42,7 @@ from .elements import (
     SignificanceTarget,
 )
 from .formatting import NumericTarget, _FixedNumericTarget
+from .guides import LegendContent, LegendGroup
 from .layout import BoundaryRef, FacetCell, LayoutReport, PanelPath, PanelSlot, PositionComponent
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
@@ -112,6 +113,7 @@ _NativePanelInput: TypeAlias = (
     | Text | _native.TextPanel | _native.Axis | _native.Ticks | _native.Legend | _native.LegendGroup
     | _native.LegendEntry | _native.LegendSymbol
 )
+_LegendContentGroups: TypeAlias = LegendGroup | Sequence[LegendGroup]
 _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
 _TargetRefs: TypeAlias = _native.ElementRef | Sequence[_native.ElementRef]
 _ColorEdit: TypeAlias = ColorChannel | Color | OpaqueColor | str | None
@@ -962,6 +964,32 @@ class Plot(_Handle):
     def legend_composition(self: _P, composition: _Composition) -> _P:
         self._owner.legend_composition(composition)
         return self
+
+    @overload
+    def legend_content(
+        self: _P, *,
+        prepend: _LegendContentGroups = ...,
+        append: _LegendContentGroups = ...,
+    ) -> _P: ...
+
+    @overload
+    def legend_content(self: _P, *, replace: _LegendContentGroups) -> _P: ...
+
+    def legend_content(
+        self: _P, *,
+        prepend: _LegendContentGroups | object = _UNSET,
+        append: _LegendContentGroups | object = _UNSET,
+        replace: _LegendContentGroups | object = _UNSET,
+    ) -> _P:
+        """Prepend/append authored groups or replace the whole legend; no arguments restore auto."""
+        if replace is not _UNSET and (prepend is not _UNSET or append is not _UNSET):
+            raise TypeError("legend_content replace= is mutually exclusive with prepend= and append=")
+        self._owner.legend_content(prepend, append, replace, _UNSET)
+        return self
+
+    def get_legend_content(self) -> LegendContent:
+        """Read the declared legend content plan without preparation."""
+        return self._owner.get_legend_content()
 
     def preflight(self, *, cancel: CancelToken | None = None) -> None:
         """Validate preparation and layout without publishing a file."""
@@ -4101,6 +4129,32 @@ class Canvas:
     def legend_composition(self, composition: _Composition) -> Canvas:
         self._owner.legend_composition(composition)
         return self
+
+    @overload
+    def legend_content(
+        self, *,
+        prepend: _LegendContentGroups = ...,
+        append: _LegendContentGroups = ...,
+    ) -> Canvas: ...
+
+    @overload
+    def legend_content(self, *, replace: _LegendContentGroups) -> Canvas: ...
+
+    def legend_content(
+        self, *,
+        prepend: _LegendContentGroups | object = _UNSET,
+        append: _LegendContentGroups | object = _UNSET,
+        replace: _LegendContentGroups | object = _UNSET,
+    ) -> Canvas:
+        """Prepare a Shared legend content plan; it stays dormant under per_plot/hidden."""
+        if replace is not _UNSET and (prepend is not _UNSET or append is not _UNSET):
+            raise TypeError("legend_content replace= is mutually exclusive with prepend= and append=")
+        self._owner.legend_content(prepend, append, replace, _UNSET)
+        return self
+
+    def get_legend_content(self) -> LegendContent:
+        """Read the declared Shared legend content plan without preparation."""
+        return self._owner.get_legend_content()
 
     def guide_text_layout(self, role: _GuideRole, layout: TextLayout) -> Canvas:
         self._owner.guide_text_layout(role, layout)

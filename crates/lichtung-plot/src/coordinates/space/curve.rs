@@ -170,11 +170,18 @@ impl Transform2D {
     ) -> MapResult<CurveMap> {
         let x = self.component(frame, false, branch.as_ref().map(|p| p.values[0]), None)?;
         let y = self.component(frame, true, branch.as_ref().map(|p| p.values[1]), None)?;
+        let mut after = blend(x.after, y.after)?.then(compose(&self.after)?)?;
+        if frame.local_shift != (0.0, 0.0) {
+            after = after.then(Affine2D::translate(
+                frame.local_shift.0,
+                frame.local_shift.1,
+            )?)?;
+        }
         Ok(CurveMap {
             before: compose(&self.before)?.then(blend(x.before, y.before)?)?,
             scales: [x.scale, y.scale],
             origins: [x.origin, y.origin],
-            after: blend(x.after, y.after)?.then(compose(&self.after)?)?,
+            after,
             ranges: [x.range, y.range],
             negative: branch.map_or([false; 2], |p| p.negative),
             secondary: [x.secondary, y.secondary],

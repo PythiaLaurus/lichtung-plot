@@ -11,7 +11,7 @@ from lichtung_plot.data import Duration, RawKey, RawKeyValues, TimeValues, Times
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
-from lichtung_plot.guides import GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.guides import GuideHit, Legend, LegendContent, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
@@ -289,6 +289,19 @@ def guide_panel_contract(guide: GuideHit) -> None:
         LegendGroup,
     )
     assert_type(legend.source, Literal["shared"] | PanelPath | tuple[LegendGroup, ...])
+    assert_type(page.legend_content(prepend=keys, append=(strip,)), Canvas)
+    assert_type(page.legend_content(replace=[keys]), Canvas)
+    assert_type(page.get_legend_content(), LegendContent)
+    content = page.get_legend_content()
+    assert_type(content.is_auto, bool)
+    assert_type(content.is_replace, bool)
+    assert_type(content.prepend_groups, tuple[LegendGroup, ...])
+    assert_type(content.append_groups, tuple[LegendGroup, ...])
+    assert_type(content.replace_groups, tuple[LegendGroup, ...] | None)
+    plot = scatter(x=[0.0], y=[1.0])
+    assert_type(plot.legend_content(append=keys), Scatter)
+    assert_type(plot.get_legend_content(), LegendContent)
+    page.legend_content(prepend=keys, replace=keys)  # type: ignore[call-overload]
     assert_type(
         guide.kind,
         Literal["swatch", "symbol", "colorbar_tick", "colorbar_bin", "axis_tick"],

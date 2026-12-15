@@ -126,3 +126,184 @@ fn canvas_split_natural_bounds_keep_inactive_upper_bound_exact() -> lichtung_plo
     assert_px(fixed.rect(&RectRef::slot(0, 1))?.width(), 200.0);
     Ok(())
 }
+
+#[test]
+fn standalone_local_element_sizes_from_negative_ink_and_translates_origin_and_holes(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::Polygon,
+        layout::{GridGap, Insets, LayoutRole},
+        style::{LineCap, Stroke},
+        Color, Element, Theme,
+    };
+
+    let base = Theme::publication();
+    let comp = base
+        .composition()
+        .clone()
+        .root_padding(Insets::zero())?
+        .canvas_grid_gap(GridGap::zero())?;
+    let theme = base.customize().composition(comp).build()?;
+    let red = Color::rgb(220, 30, 30);
+
+    let ring = Element::polygon(
+        Polygon::new([(-8., -5.), (4., -5.), (4., 3.), (-8., 3.)])?.holes([[
+            (-5., -3.),
+            (1., -3.),
+            (1., 1.),
+            (-5., 1.),
+        ]])?,
+    )
+    .fill_paint(red)
+    .no_stroke();
+    let bar = Element::segment(8., -4., 36., -4.)?.stroke(Stroke::new(red, 2.)?.cap(LineCap::Butt));
+    let group = Element::group([ring, bar]);
+    let canvas = Canvas::grid(1, 1)?
+        .theme(theme.clone())
+        .panel(0, 0, group)?;
+
+    let frame = canvas.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    assert_px(report.viewport().width(), 44.0);
+    assert_px(report.viewport().height(), 8.0);
+    let panel = &report.nodes()[0].children()[0].children()[0];
+    assert_eq!(panel.role(), LayoutRole::Panel);
+    assert!(panel.children().is_empty());
+
+    let solid_hit = frame.hit_test((1., 4.))?;
+    assert_eq!(solid_hit.len(), 1);
+    assert_eq!(frame.hit_test((24., 1.))?.len(), 1);
+    assert!(frame.hit_test((6., 4.))?.is_empty());
+    let picked_ref = solid_hit[0].element().unwrap().reference().unwrap();
+    let frozen = frame.output().drawn_element(picked_ref)?;
+    assert_px(frozen.width(), 12.0);
+    assert_px(frozen.height(), 8.0);
+    Ok(())
+}
+
+#[test]
+fn non_local_canvas_tracks_keep_the_em_preference_floor() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ImageAsset, PanelImage},
+        elements::Path2D,
+        layout::{GridGap, Insets, PositionComponent, ReservedSlot},
+        Color, Element, Theme,
+    };
+
+    let base = Theme::publication();
+    let comp = base
+        .composition()
+        .clone()
+        .root_padding(Insets::zero())?
+        .canvas_grid_gap(GridGap::zero())?;
+    let theme = base.customize().composition(comp).build()?;
+    let image = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="red"/></svg>"#,
+    )?;
+    let canvases = [
+        Canvas::grid(1, 1)?
+            .theme(theme.clone())
+            .reserve(0, 0, ReservedSlot::at_least(4., 2.)?)?,
+        Canvas::grid(1, 1)?.theme(theme.clone()).panel(
+            0,
+            0,
+            PanelImage::new(image).size(4., 2.),
+        )?,
+    ];
+    for canvas in canvases {
+        let report = canvas.layout_report()?;
+        assert_px(report.viewport().width(), 20.0);
+        assert_px(report.viewport().height(), 20.0);
+    }
+
+    let red = Color::rgb(220, 30, 30);
+    let small = || {
+        Element::path(Path2D::rect(0., 0., 4., 2.).unwrap())
+            .fill_paint(red)
+            .no_stroke()
+    };
+    let split = Canvas::split([PositionComponent::fraction(0.5)?], [])?
+        .theme(theme)
+        .panel(0, 0, small())?
+        .panel(0, 1, small())?
+        .layout_report()?;
+    assert_px(split.viewport().width(), 8.0);
+    assert_px(split.viewport().height(), 2.0);
+    Ok(())
+}
+
+#[test]
+fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
+) -> lichtung_plot::Result<()> {
+    use super::assets::sample;
+    use lichtung_plot::{
+        elements::Path2D,
+        layout::{GridGap, InkExtent, Insets, PaintRole},
+        style::FillRule,
+        Color, Element, Theme,
+    };
+    let base = Theme::publication();
+    let comp = base
+        .composition()
+        .clone()
+        .root_padding(Insets::zero())?
+        .canvas_grid_gap(GridGap::zero())?;
+    let theme = base.customize().composition(comp).build()?;
+    let red = Color::rgb(220, 30, 30);
+    let repeated = Path2D::rect(-50., 0., 40., 30.)?;
+    let path = repeated
+        .clone()
+        .extend_path(&repeated)
+        .extend_path(&Path2D::rect(40., 5., 20., 16.)?)
+        .fill_rule(FillRule::EvenOdd);
+    let frame = Canvas::grid(1, 1)?
+        .theme(theme.clone())
+        .panel(0, 0, Element::path(path).fill_paint(red).no_stroke())?
+        .render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    assert_px(report.viewport().width(), 20.0);
+    assert_px(report.viewport().height(), 16.0);
+    let panel = &report.nodes()[0].children()[0].children()[0];
+    let InkExtent::Bounds(panel_ink) = panel.ink() else {
+        panic!("local element panel has no ink bounds");
+    };
+    assert_px(panel_ink.width(), 20.0);
+    assert_px(panel_ink.height(), 16.0);
+    let batch = report
+        .paint_order()
+        .iter()
+        .find(|batch| batch.role() == PaintRole::Annotation)
+        .expect("local element paint batch");
+    assert_eq!(batch.owner(), panel.owner());
+    let InkExtent::Bounds(batch_ink) = batch.ink() else {
+        panic!("local element paint batch has no ink bounds");
+    };
+    assert_px(batch_ink.width(), 20.0);
+    assert_px(batch_ink.height(), 16.0);
+    let pixels = frame.output().pixels()?;
+    assert_eq!(sample(&pixels, 0., 0.), [220, 30, 30, 255]);
+    let hits = frame.hit_test((5., 5.))?;
+    assert_eq!(hits.len(), 1);
+    let frozen = frame
+        .output()
+        .drawn_element(hits[0].element().unwrap().reference().unwrap())?;
+    assert_px(frozen.width(), 20.0);
+    assert_px(frozen.height(), 16.0);
+    let duplicate = repeated
+        .clone()
+        .extend_path(&repeated)
+        .fill_rule(FillRule::EvenOdd);
+    let empty = Canvas::grid(1, 1)?
+        .theme(theme)
+        .panel(0, 0, Element::path(duplicate).fill_paint(red).no_stroke())?
+        .render_for_picking()?;
+    let empty_report = empty.output().layout_report()?;
+    let empty_panel = &empty_report.nodes()[0].children()[0].children()[0];
+    assert_eq!(empty_panel.ink(), InkExtent::Empty);
+    assert!(empty_report
+        .paint_order()
+        .iter()
+        .all(|batch| batch.owner() != empty_panel.owner()));
+    assert!(empty.elements().is_empty());
+    Ok(())
+}
