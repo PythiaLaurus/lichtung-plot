@@ -484,9 +484,10 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   hidden labels. Contributing Plots do not gain local aliases. For a routed
   PerPlot legend the Plot anchor, its actual Marginal regions if present,
   and the destination select one frozen occurrence. Only guide targets
-  follow the route. An independent authored legend (`LegendGroup` or
-  `Legend::groups`) uses its own panel, indexing sections zero-based in
-  declaration order.
+  follow the route. An independent authored legend (`LegendGroup`,
+  `Legend::groups` or a standalone `LegendEntry`) uses its own panel, indexing
+  sections zero-based in declaration order. A standalone `LegendSymbol` panel
+  owns no text target.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
   and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
@@ -2393,15 +2394,26 @@ the owner or releasing the previous panel's callbacks.
 
 Rust `canvas.panel(0, 1, group)?` accepts an owned or borrowed
 [independent legend group](08_GUIDE_SYSTEM.md#independent-legend-groups),
-and `canvas.panel(0, 1, legend)?` accepts an owned or borrowed
-[`guides::Legend::groups`](08_GUIDE_SYSTEM.md#multi-group-authored-legends)
-on the exact same placement and measurement path: placing a single
-`LegendGroup` is identical to placing a one-group `Legend`.
-Python `canvas.panel(0, 1, group)` accepts the whole `LegendGroup`, not a
-bare entry or symbol. As with prose, image options are invalid.
-It has its own grid allocation, including when named, spanned or replaced.
-The anchor owns one `Panel` with one `Legend` child and one `Legend` paint
-batch, without a PlotArea. Sections stack top to bottom in declaration order
+`canvas.panel(0, 1, legend)?` accepts an owned or borrowed
+[`guides::Legend::groups`](08_GUIDE_SYSTEM.md#multi-group-authored-legends),
+`canvas.panel(0, 0, entry)?` accepts an owned or borrowed `guides::LegendEntry`,
+and `canvas.panel(0, 1, symbol)?` accepts an owned or borrowed
+`guides::LegendSymbol` across all native grid, split, span, named and
+replacement slots. Placing a single `LegendGroup` is identical to placing a
+one-group `Legend`, and placing a single `LegendEntry` reuses the same
+one-section, one-entry path with its real rich or math label and
+`TextTarget::guide_entry(0, 0)`. A standalone `LegendSymbol` reuses the same
+`GuidePanel`, measurement, drawing, picking and report pipeline without a
+`LegendFrame`, title, label placeholder, key-label gap, text target or implicit
+font census: its hard and preferred dimensions equal the Canvas theme's key box
+unioned with all parts' full structural extents (including strokes, line widths,
+overhangs and transparent parts), placed from the upper left of the allocation.
+Python `canvas.panel` accepts the whole `LegendGroup`, a standalone
+`LegendEntry` or a bare `LegendSymbol` through the same native `PanelContent`
+path. As with prose, image options are invalid. Each anchor has its own grid
+allocation, including when named, spanned or replaced. The anchor owns one
+`Panel` with one `Legend` child and one `Legend` paint batch, without a
+PlotArea. Sections stack top to bottom in declaration order
 while each keeps its own declared orientation; finite allocations partition
 vertical capacity across vertical sections without rotating horizontal
 sections. A symbol group requires at least its tallest key plus
@@ -2412,11 +2424,11 @@ A [swatch strip](08_GUIDE_SYSTEM.md#swatch-strips) reserves one contiguous
 run with a common cell step and an optional perpendicular label band.
 Multi-group panels sum per-section vertical minima and inter-section gaps.
 Measure the preferred height at assigned width. Flow the guide from the upper
-left of the finite allocation, retaining exterior insets but no gap to a
-scientific body.
+left of the finite allocation, retaining exterior insets (zero for a bare
+`LegendSymbol`) and no gap to a scientific body.
 A fit miss cannot discard entries or sections. Full, Style and Layout recipe
-capture reject a grid containing a `LegendGroup` or `Legend::groups` until its
-declaration can be represented.
+capture reject a grid containing a `LegendGroup`, `Legend::groups`,
+`LegendEntry` or `LegendSymbol` until its declaration can be represented.
 
 Python `canvas.panel` accepts `guides.Legend.shared()`,
 `guides.Legend.from_panel(path)` and `guides.Legend.groups(groups)` as
@@ -2611,8 +2623,8 @@ panels via `.panel_at(item, target)?` and failure-safe `.place_panel_at(item,
 target)?`, where `target` is a `LayoutRect` or `(name, rect)`. Supported native
 `PanelContent` values (`Plot` including adapter-forwarded `ndarray`/`polars`
 plots, `Text`/`TextPanel`, `ImageAsset`/`PanelImage`/frozen `Output`/drawn
-elements, standalone and borrowed `Axis`/`Ticks`, and `Legend`/`LegendGroup`
-routes) participate in the same preparation, font census, and scientific
+elements, standalone and borrowed `Axis`/`Ticks`, and
+`Legend`/`LegendGroup`/`LegendEntry`/`LegendSymbol` routes) participate in the same preparation, font census, and scientific
 coordination (`range_group`, `scale_group`, `Shared` legends and domains,
 `render_with_results`, `Axis::from_panel`, `Legend::from_panel`). Panel names
 share one uniqueness namespace across grid slots and free panels on the same
@@ -2846,6 +2858,21 @@ callbacks; `show_labels(bool)` returns a new band, `labels_visible` and
 declaration with the same generic type. Both axis panels and tick bands use
 the ordinary panel and named replacement operations, keeping bound callbacks
 pinned at the actual anchor and retiring them with replacement.
+
+Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
+is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
+selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`, and the
+returned declaration is typed `Axis[None, float, TickGeneration]`.
+`get_source()` returns the exact `(PanelPath, AxisRef)` pair, or `None` for a
+standalone axis. The declaration binds no supplier arrays or callbacks and does
+not guess a Plot type; `get_values()` remains `None`, while `get_options()`,
+the part switches, `Ticks.major` / `Ticks.minor` and `get_axis()` preserve the
+source declaration and generic type. Canvas preparation and failure follow the
+shared borrowed-panel contract above with no separate Python path: supplier
+callbacks are kept alive only by the original Plot anchor, rejected panel
+placement leaves the previous owner and its callbacks intact, replacing the
+supplier panel re-resolves the borrowed axis on the next render, and previously
+frozen `Output` values remain unchanged.
 
 ##### Axis panel layout
 

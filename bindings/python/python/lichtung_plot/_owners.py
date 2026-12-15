@@ -109,6 +109,7 @@ from ._native import (
 _NativePanelInput: TypeAlias = (
     Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement
     | Text | _native.TextPanel | _native.Axis | _native.Ticks | _native.Legend | _native.LegendGroup
+    | _native.LegendEntry | _native.LegendSymbol
 )
 _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
 _TargetRefs: TypeAlias = _native.ElementRef | Sequence[_native.ElementRef]
@@ -3874,8 +3875,9 @@ class Canvas:
         Pass Text for a body alone, or TextPanel or both title= and body=
         for two roles. Use coordinates.Axis for a numeric or time axis,
         coordinates.Ticks for a major or minor tick band, guides.Legend to
-        move a legend or guides.LegendGroup for independent keys.
-        A bare string names a local image.
+        move a legend, guides.LegendGroup for independent keys, or
+        guides.LegendEntry / guides.LegendSymbol for one authored key or
+        symbol. A bare string names a local image.
         """
         image_options = any(value is not _UNSET for value in (width, height, fit, position, image_rendering))
         width = None if width is _UNSET else width
@@ -3926,8 +3928,6 @@ class Canvas:
                 target, plot,
                 row_span=row_span, column_span=column_span, overwrite=overwrite,
             )
-        elif isinstance(plot, (_native.LegendEntry, _native.LegendSymbol)):
-            raise TypeError("place a LegendGroup in a panel, not an individual entry or symbol")
         elif plot is not None:
             self._owner.panel_fixed(
                 target, plot, width=width, height=height, fit=fit, position=position,

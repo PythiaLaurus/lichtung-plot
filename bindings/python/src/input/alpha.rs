@@ -223,31 +223,38 @@ pub(crate) fn materialize_alpha_binding(
     enc
 }
 
-pub(crate) fn alpha_number(value: &Bound<'_, PyAny>) -> PyResult<f64> {
-    columns::literal(value, "alpha coefficient")
+pub(crate) fn alpha_literal(value: &Bound<'_, PyAny>, role: &str) -> PyResult<f64> {
+    columns::literal(value, role)
 }
 
-fn pair<'py>(value: &Bound<'py, PyAny>, role: &str) -> PyResult<[Bound<'py, PyAny>; 2]> {
-    let values = super::entries(value, role)?;
-    values
+pub(crate) fn alpha_number(value: &Bound<'_, PyAny>) -> PyResult<f64> {
+    alpha_literal(value, "alpha coefficient")
+}
+
+pub(crate) fn alpha_numbers(value: &Bound<'_, PyAny>, role: &str) -> PyResult<Vec<f64>> {
+    crate::values::map_ordered_sequence(value, |item| alpha_literal(item, role))
+}
+
+pub(crate) fn pair<'py>(value: &Bound<'py, PyAny>, role: &str) -> PyResult<[Bound<'py, PyAny>; 2]> {
+    crate::values::map_ordered_sequence(value, |item| Ok(item.clone()))?
         .try_into()
         .map_err(|_| PyTypeError::new_err(format!("{role} requires exactly two entries")))
 }
 
-fn domain(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
+pub(crate) fn domain(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
     let [lower, upper] = pair(value, "alpha domain")?;
     Ok((
-        columns::literal(&lower, "alpha domain endpoint")?,
-        columns::literal(&upper, "alpha domain endpoint")?,
+        alpha_literal(&lower, "alpha domain endpoint")?,
+        alpha_literal(&upper, "alpha domain endpoint")?,
     ))
 }
 
-fn alpha_range(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
+pub(crate) fn alpha_range(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
     let [lower, upper] = pair(value, "alpha coefficient range")?;
     Ok((alpha_number(&lower)?, alpha_number(&upper)?))
 }
 
-fn callable<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn callable<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     if !value.is_callable() {
         return Err(PyTypeError::new_err("alpha mapper must be callable"));
     }
@@ -270,15 +277,10 @@ impl<'py> NumericFactory<'py> {
             Ok(Self::Log10(domain(&limits)?, alpha_range(&range)?))
         } else if !args.threshold.is(args.unset) {
             let [boundaries, alphas] = pair(args.threshold, "threshold alpha mapping")?;
-            let boundaries = super::entries(&boundaries, "alpha thresholds")?
-                .iter()
-                .map(|value| columns::literal(value, "alpha threshold"))
-                .collect::<PyResult<Vec<_>>>()?;
-            let alphas = super::entries(&alphas, "threshold alpha coefficients")?
-                .iter()
-                .map(alpha_number)
-                .collect::<PyResult<Vec<_>>>()?;
-            Ok(Self::Threshold(boundaries, alphas))
+            Ok(Self::Threshold(
+                alpha_numbers(&boundaries, "alpha threshold")?,
+                alpha_numbers(&alphas, "alpha coefficient")?,
+            ))
         } else {
             let [limits, mapper] = pair(args.continuous, "continuous alpha mapping")?;
             Ok(Self::Continuous(domain(&limits)?, callable(&mapper)?))
@@ -306,7 +308,10 @@ impl<'py> NumericFactory<'py> {
     }
 }
 
-fn callback_alpha(result: PyResult<Bound<'_, PyAny>>, failure: &mut Option<PyErr>) -> f64 {
+pub(crate) fn callback_alpha(
+    result: PyResult<Bound<'_, PyAny>>,
+    failure: &mut Option<PyErr>,
+) -> f64 {
     match result.and_then(|value| alpha_number(&value)) {
         Ok(value) => value,
         Err(error) => {

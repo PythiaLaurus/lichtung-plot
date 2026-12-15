@@ -490,6 +490,43 @@ impl LegendMetrics {
         })
     }
 
+    fn for_bare_symbol(
+        theme: &crate::theme::ResolvedTheme,
+        label_size: f64,
+    ) -> Result<Self, Error> {
+        use crate::layout::kernel::SpatialRounding::NearestEven;
+
+        let mut exact = theme.legend.lengths(
+            label_size,
+            theme.typography.guides.legend_title.get_font_size(),
+        )?;
+        exact.padding = ResolvedInsets::zero()?;
+        exact.outside_inset = ResolvedInsets::zero()?;
+        exact.glyph_edge_padding = ExactLength::pixels(0.0)?;
+        exact.key_label_gap = ExactLength::pixels(0.0)?;
+        exact.radius = None;
+        let handle_w = exact.key_width.pixels_rounded(NearestEven)?;
+        if handle_w <= 0.0 {
+            return Err(Error::Render(
+                "guide key width collapses in CSS quanta".into(),
+            ));
+        }
+        Ok(Self {
+            font_size: label_size,
+            handle_w,
+            handle_text: 0.0,
+            outside_gap: 0.0,
+            shared_gap: 0.0,
+            column_gap: 0.0,
+            row_gap: 0.0,
+            minimum: 0.0,
+            preferred: 0.0,
+            frame: None,
+            exact,
+            source: theme.legend.clone(),
+        })
+    }
+
     fn hard(value: &crate::theme::spacing::ExactLength) -> Result<f64, Error> {
         value.pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil)
     }
@@ -621,6 +658,7 @@ struct SectionLayout {
     capacity: Option<i64>,
     columns: usize,
     entries: Vec<LegendSlot>,
+    symbol: Option<[i64; 2]>,
     body_top: i64,
     color: Option<continuous::MeasuredColorBody>,
     swatches: Option<measurement::swatches::MeasuredSwatches>,
@@ -790,6 +828,12 @@ impl Legend {
         placement: GuidePlacement,
         label_size: f64,
     ) -> Result<(LegendMetrics, (f64, f64)), Error> {
+        if descriptor.is_bare_symbol() {
+            return Ok((
+                LegendMetrics::for_bare_symbol(theme, label_size)?,
+                (0.0, 0.0),
+            ));
+        }
         let mut metrics = LegendMetrics::from_theme(theme, label_size, placement)?;
         let inset = descriptor
             .sections
@@ -933,6 +977,14 @@ impl Legend {
                     .chain(slot.label)
                     .chain([slot.width, slot.height])
                 {
+                    round.observe_number(measurement::pixels(value))?;
+                }
+            }
+            if let (discrete::GuideSectionBody::Symbol(key), Some(position)) =
+                (&section.body, layout.symbol)
+            {
+                key.observe(round)?;
+                for value in position {
                     round.observe_number(measurement::pixels(value))?;
                 }
             }
@@ -1117,41 +1169,11 @@ impl Legend {
                     },
                 ))?;
             }
-            for (index, (entry, slot)) in section.entries().iter().zip(&layout.entries).enumerate()
+            self.visit_section_entries(ordinal, section, layout, (x, y), &mut emit)?;
+            if let (discrete::GuideSectionBody::Symbol(key), Some(position)) =
+                (&section.body, layout.symbol)
             {
-                let authored = match (&section.body, &entry.identity) {
-                    (_, GuideEntryIdentity::Authored(id)) => Some((ordinal, *id as usize)),
-                    (
-                        discrete::GuideSectionBody::AuthoredAlpha(_),
-                        GuideEntryIdentity::AlphaMember(member),
-                    ) => Some((ordinal, member.ordinal as usize)),
-                    _ => None,
-                };
-                entry
-                    .key
-                    .visit_calls(m, translate(slot.key), authored, &mut emit)?;
-                let label = slot.block.plan();
-                let (offset, anchor) = label_anchor(label)?;
-                let anchor_x = slot.label[0]
-                    .checked_add(offset)
-                    .ok_or_else(|| Error::Render("legend label anchor overflow".into()))?;
-                let placement = crate::layout::text::placement::resolve(
-                    PlannedTextPlacement::baseline(
-                        translate([anchor_x, slot.label[1]]),
-                        anchor,
-                        0.0,
-                    ),
-                    label,
-                    None,
-                )?;
-                emit(LegendCall::text(
-                    ordinal,
-                    GuideText::Label(GuideTextRole::Entry, index),
-                    crate::render::backend::PlacedText {
-                        placement,
-                        plan: label.clone().translate_paint_region(x, y),
-                    },
-                ))?;
+                key.visit_calls(m, translate(position), Some((ordinal, 0)), &mut emit)?;
             }
             let body_y = y - measurement::pixels(layout.body_top);
             if let Some(strip) = &layout.swatches {
@@ -1175,6 +1197,52 @@ impl Legend {
             }
         }
 
+        Ok(())
+    }
+
+    fn visit_section_entries(
+        &self,
+        ordinal: usize,
+        section: &discrete::PreparedGuideSection,
+        layout: &SectionLayout,
+        (x, y): (f64, f64),
+        emit: &mut impl FnMut(LegendCall) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let translate = |position: [i64; 2]| Point2D {
+            x: x + measurement::pixels(position[0]),
+            y: y + measurement::pixels(position[1]),
+        };
+        for (index, (entry, slot)) in section.entries().iter().zip(&layout.entries).enumerate() {
+            let authored = match (&section.body, &entry.identity) {
+                (_, GuideEntryIdentity::Authored(id)) => Some((ordinal, *id as usize)),
+                (
+                    discrete::GuideSectionBody::AuthoredAlpha(_),
+                    GuideEntryIdentity::AlphaMember(member),
+                ) => Some((ordinal, member.ordinal as usize)),
+                _ => None,
+            };
+            entry
+                .key
+                .visit_calls(&self.metrics, translate(slot.key), authored, &mut *emit)?;
+            let label = slot.block.plan();
+            let (offset, anchor) = label_anchor(label)?;
+            let anchor_x = slot.label[0]
+                .checked_add(offset)
+                .ok_or_else(|| Error::Render("legend label anchor overflow".into()))?;
+            let placement = crate::layout::text::placement::resolve(
+                PlannedTextPlacement::baseline(translate([anchor_x, slot.label[1]]), anchor, 0.0),
+                label,
+                None,
+            )?;
+            emit(LegendCall::text(
+                ordinal,
+                GuideText::Label(GuideTextRole::Entry, index),
+                crate::render::backend::PlacedText {
+                    placement,
+                    plan: label.clone().translate_paint_region(x, y),
+                },
+            ))?;
+        }
         Ok(())
     }
 }

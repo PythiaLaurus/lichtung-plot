@@ -11,6 +11,7 @@ mod bands;
 mod categories;
 
 use self::categories::PyCategoryLabelSelection;
+use super::coords::{extract_axis_ref, PyAxisRef};
 use super::scale::PyAxisScale;
 use super::{
     is_omitted, omitted, tick_policy_object, PyAxisInterval, PyMinorTicks, PyNumericFormat, PyText,
@@ -19,8 +20,8 @@ use super::{
 use crate::callbacks::{self, CallbackRoots};
 use crate::values::{
     data::{
-        access::axis_object, axis_value_object, capture_axis_window, capture_key, key_tuple,
-        key_values_object,
+        access::{axis_object, panel_selector, PyPanelPath},
+        axis_value_object, capture_axis_window, capture_key, key_tuple, key_values_object,
     },
     object_model::extract_axis_options,
     PyLabels,
@@ -182,6 +183,28 @@ macro_rules! axis_factories {
                     Ok(Self { native: axis.options(options), roots })
                 }
             )+
+
+            /// Borrow one placed Plot's effective axis in a Canvas panel.
+            #[staticmethod]
+            fn from_panel(path: &Bound<'_, PyAny>, axis: &Bound<'_, PyAny>) -> PyResult<Self> {
+                Ok(Self {
+                    native: Axis::from_panel(panel_selector(path)?, extract_axis_ref(axis)?),
+                    roots: AxisRoots::default(),
+                })
+            }
+
+            /// Read the declared panel source and axis reference, or None for a standalone axis.
+            fn get_source(&self, py: Python<'_>) -> PyResult<Option<(Py<PyPanelPath>, PyAxisRef)>> {
+                self.native
+                    .get_source()
+                    .map(|(path, axis)| {
+                        Ok((
+                            Py::new(py, PyPanelPath { native: path.clone() })?,
+                            PyAxisRef { native: axis.clone() },
+                        ))
+                    })
+                    .transpose()
+            }
 
             #[getter]
             fn side(&self) -> &'static str {

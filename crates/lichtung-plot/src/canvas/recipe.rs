@@ -594,6 +594,10 @@ pub(super) fn unsupported_legend(path: &str, legend: &crate::guides::Legend) -> 
     invalid(format!("{path}: {description} recipes are unsupported"))
 }
 
+pub(super) fn unsupported_symbol(path: &str) -> crate::Error {
+    invalid(format!("{path}: LegendSymbol recipes are unsupported"))
+}
+
 impl Canvas {
     fn validate_recipe_topology(&self) -> Result<()> {
         self.root_size.validate()?;
@@ -653,7 +657,9 @@ impl Canvas {
             } else if !layout
                 || matches!(
                     payload,
-                    placement::Payload::Axis(_) | placement::Payload::Legend(_)
+                    placement::Payload::Axis(_)
+                        | placement::Payload::Legend(_)
+                        | placement::Payload::Symbol(_)
                 )
             {
                 context.owner(&prefix, |context| {
@@ -689,6 +695,9 @@ impl Canvas {
                         }
                         placement::Payload::Legend(legend) => {
                             return Err(unsupported_legend(&panel_path, legend))
+                        }
+                        placement::Payload::Symbol(_) => {
+                            return Err(unsupported_symbol(&panel_path))
                         }
                         placement::Payload::Fixed(fixed) => {
                             capture_fixed_panel(fixed, &mut panel, context, origin, &panel_path)?;

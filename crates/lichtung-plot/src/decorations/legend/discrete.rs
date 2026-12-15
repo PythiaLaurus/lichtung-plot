@@ -58,6 +58,7 @@ pub(crate) struct PreparedGuideSection {
 pub(crate) enum GuideSectionBody {
     Swatches(crate::guides::Swatches),
     Symbols(Arc<[PreparedGuideEntry]>),
+    Symbol(Arc<ResolvedGuideKey>),
     ContinuousColor(Arc<super::descriptor::ContinuousDescriptor>),
     Alpha(Arc<super::alpha::PreparedAlphaSection>),
     AuthoredAlpha(Arc<super::alpha::PreparedAuthoredAlphaSection>),
@@ -76,7 +77,9 @@ impl PreparedGuideSection {
             GuideSectionBody::Symbols(entries) => entries,
             GuideSectionBody::Alpha(alpha) => &alpha.entries,
             GuideSectionBody::AuthoredAlpha(alpha) => &alpha.entries,
-            GuideSectionBody::ContinuousColor(_) | GuideSectionBody::Swatches(_) => &[],
+            GuideSectionBody::ContinuousColor(_)
+            | GuideSectionBody::Swatches(_)
+            | GuideSectionBody::Symbol(_) => &[],
         }
     }
 
@@ -227,31 +230,71 @@ impl PreparedGuide {
         })
     }
 
+    /// A single standalone authored symbol without frame chrome, title or label text.
+    pub(crate) fn authored_symbol(
+        symbol: &crate::guides::LegendSymbol,
+        theme: &crate::theme::ResolvedTheme,
+    ) -> Result<Arc<Self>> {
+        crate::operation::check()?;
+        if symbol.0.is_empty() {
+            return Err(Error::Data(
+                "a legend symbol requires at least one part".into(),
+            ));
+        }
+        let mut counts = GuideCounts {
+            sections: 1,
+            ..GuideCounts::default()
+        };
+        let ordered = Self::resolve_symbol_parts(symbol, theme, &mut counts)?;
+        let section = PreparedGuideSection {
+            identity: GuideSectionIdentity::Authored(0),
+            display_title: None,
+            orientation: None,
+            body: GuideSectionBody::Symbol(crate::data::source::source_arc(ResolvedGuideKey {
+                ordered,
+                ..ResolvedGuideKey::default()
+            })?),
+        };
+        crate::data::source::source_arc(Self {
+            composition: LegendComposition::Separate,
+            counts,
+            sections: shared_slice(vec![section])?,
+        })
+    }
+
+    fn resolve_symbol_parts(
+        symbol: &crate::guides::LegendSymbol,
+        theme: &crate::theme::ResolvedTheme,
+        counts: &mut GuideCounts,
+    ) -> Result<Arc<[super::Glyph]>> {
+        use super::Glyph;
+        let parts = crate::data::source::collect_source(symbol.0.iter().map(|part| {
+            let glyph = Glyph::resolve(part, theme)?;
+            let counter = match &glyph {
+                Glyph::Point(_) => &mut counts.points,
+                Glyph::Line(_) => &mut counts.lines,
+                Glyph::Fill(_) => &mut counts.fills,
+            };
+            add(counter, 1)?;
+            Ok(glyph)
+        }))?;
+        shared_slice(parts)
+    }
+
     /// Literal keys have declaration ordinals, never producer occurrences.
     fn authored_symbols(
         entries: &[crate::guides::LegendEntry],
         theme: &crate::theme::ResolvedTheme,
         counts: &mut GuideCounts,
     ) -> Result<GuideSectionBody> {
-        use super::Glyph;
         let entries = crate::data::source::collect_source(entries.iter().enumerate().map(
             |(ordinal, entry)| {
-                let parts =
-                    crate::data::source::collect_source(entry.symbol.0.iter().map(|part| {
-                        let glyph = Glyph::resolve(part, theme)?;
-                        let counter = match &glyph {
-                            Glyph::Point(_) => &mut counts.points,
-                            Glyph::Line(_) => &mut counts.lines,
-                            Glyph::Fill(_) => &mut counts.fills,
-                        };
-                        add(counter, 1)?;
-                        Ok(glyph)
-                    }))?;
+                let ordered = Self::resolve_symbol_parts(&entry.symbol, theme, counts)?;
                 Ok(PreparedGuideEntry {
                     identity: GuideEntryIdentity::Authored(count(ordinal)?),
                     display_label: Arc::clone(&entry.label),
                     key: ResolvedGuideKey {
-                        ordered: shared_slice(parts)?,
+                        ordered,
                         ..ResolvedGuideKey::default()
                     },
                     sources: Arc::default(),
@@ -533,6 +576,7 @@ impl PreparedGuide {
             .find_map(|section| match &section.body {
                 GuideSectionBody::ContinuousColor(color) => Some(color),
                 GuideSectionBody::Symbols(_)
+                | GuideSectionBody::Symbol(_)
                 | GuideSectionBody::Alpha(_)
                 | GuideSectionBody::AuthoredAlpha(_)
                 | GuideSectionBody::Swatches(_) => None,
@@ -543,6 +587,13 @@ impl PreparedGuide {
         self.sections
             .iter()
             .any(|section| !section.entries().is_empty())
+    }
+
+    pub(super) fn is_bare_symbol(&self) -> bool {
+        matches!(
+            self.sections.as_ref(),
+            [section] if matches!(section.body, GuideSectionBody::Symbol(_))
+        )
     }
 }
 

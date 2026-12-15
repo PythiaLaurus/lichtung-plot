@@ -6,7 +6,7 @@ from io import BytesIO
 
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
-from lichtung_plot.coordinates import Axis, AxisRef, CategoryLabelSelection, MinorTicks, TickGeneration, Ticks, TimeTicks
+from lichtung_plot.coordinates import Axis, AxisOptions, AxisRef, CategoryLabelSelection, MinorTicks, TickGeneration, Ticks, TimeTicks
 from lichtung_plot.data import Duration, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
@@ -14,7 +14,7 @@ from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
-from lichtung_plot.scales import ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
+from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
     FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
@@ -205,6 +205,20 @@ def axis_panel_contract(
     minor_band = Ticks.minor(axis)
     assert_type(minor_band, Ticks[tuple[float, float], float, TickGeneration])
     Canvas.grid(1, 2).panel(0, 0, band).panel(0, 1, minor_band)
+    borrowed = Axis.from_panel("hero", "x")
+    assert_type(borrowed, Axis[None, float, TickGeneration])
+    assert_type(borrowed.get_source(), tuple[PanelPath, AxisRef] | None)
+    assert_type(borrowed.get_options(), AxisOptions[None, float, TickGeneration])
+    assert_type(borrowed.show_ticks(False), Axis[None, float, TickGeneration])
+    borrowed_band = Ticks.minor(borrowed)
+    assert_type(borrowed_band, Ticks[None, float, TickGeneration])
+    assert_type(borrowed_band.get_axis(), Axis[None, float, TickGeneration])
+    borrow_band = Ticks.major(Axis.from_panel((0, 0), AxisRef.y()).show_labels(False))
+    assert_type(borrow_band.get_axis().get_source(), tuple[PanelPath, AxisRef] | None)
+    Axis.from_panel(PanelPath.root().panel("hero"), AxisRef.x())
+    Axis.from_panel("hero", "z")  # type: ignore[arg-type]
+    Axis.from_panel(1, "x")  # type: ignore[arg-type]
+    Canvas.grid(1, 2).panel(0, 0, borrowed).panel(0, 1, borrow_band)
     Axis.top(window=axis.get_options().window, ticks=labels)
     clock = Axis.right(window=(start, end), major=times)
     options = clock.get_options()
@@ -251,6 +265,15 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(strip, LegendGroup)
     legend = Legend.groups([keys, strip])
     assert_type(legend, Legend)
+    mapping = AlphaMapping.linear((0., 1.), (0., 1.))
+    assert_type(
+        AlphaMapping.continuous(
+            (0., 1.), [(0., 0.), (0.25, 0.25), (0.5, 0.5), (0.75, 0.75), (1., 1.)],
+        ),
+        AlphaMapping,
+    )
+    assert_type(AlphaMapping.continuous((0., 1.), lambda value: value, samples=[0.5]), AlphaMapping)
+    assert_type(LegendGroup.alpha(mapping, symbol, component=0, examples=[0.5]), LegendGroup)
     scale = ContinuousColorScale.sequential()
     assert_type(
         LegendGroup.colorbar(scale, domain=ColorDomain(0, 1), orientation="horizontal"),
@@ -271,8 +294,9 @@ def guide_panel_contract(guide: GuideHit) -> None:
     guide.axis = AxisRef.x()  # type: ignore[misc]
     LegendSymbol.fill("blue")  # type: ignore[arg-type]
     LegendGroup.entries([symbol])  # type: ignore[list-item]
-    page.panel(0, 0, entry)  # type: ignore[call-overload]
-    page.panel("key", symbol)  # type: ignore[call-overload]
+    assert_type(page.panel(0, 0, entry), Canvas)
+    assert_type(page.panel("key", symbol), Canvas)
+    assert_type(page.panel("key", plot=entry), Canvas)
     page.panel("key", plot=keys, fit="contain")  # type: ignore[call-overload]
 
 

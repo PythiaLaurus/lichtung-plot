@@ -56,12 +56,25 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 则保留已声明的切线。
 
 `coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
-面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）；`guides.Legend.groups([...])`
-将多个独立 `LegendGroup` 区段叠放在同一面板。`guides.LegendGroup.colorbar(scale, *,
+面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）。
+`coordinates.Axis.from_panel(path, axis)` 借用已放置 Plot 的主数值轴，路径可为锚点名、
+`(row, column)` 或 `PanelPath`，轴可为 `AxisRef` 或 `"x"`／`"y"`；`get_source()`
+读回精确来源（独立轴为 `None`），Canvas 每次布局重新解析，供方回调仍只由原锚保活，
+已冻结输出保持不变。
+`guides.Legend.groups([...])`
+将多个独立 `LegendGroup` 区段叠放在同一面板。`Canvas.panel` 也可直接接受单个
+`guides.LegendEntry` 或裸 `guides.LegendSymbol`，沿原生单条目／无标签符号指南面板
+放置，不构造伪组或隐式标签，并拒绝图片选项。`guides.LegendGroup.colorbar(scale, *,
 domain=None, title=None, format=None, orientation="vertical")` 可为无数据的自动
 色标传入 `domain=ColorDomain(...)`；原 scale 保持不变。已有域只能省略或传入完全
 相等的 `ColorDomain`（仅核对并复用，不重复执行归一化回调），矛盾时立即抛出
 `DataError`；仅无域 scale 才执行原生 `domain(Some(...))` 校验与回调操作帧。
+`scales.AlphaMapping.linear/log10/categorical/threshold` 与
+`continuous(domain, evaluated_or_mapper, *, samples=())` 构建经校验的独立透明度
+声明：表形式不插值，可调用形式对域代表值与样本并集按数值升序去重求值一次且不保留
+mapper。`guides.LegendGroup.alpha(mapping, symbol, *, component=None, title=None,
+examples=None, format=None)` 解释该声明，显式多部件符号需给出 `component`；格式器
+回调保活且仅在真实准备时执行。
 
 Theme、Text、数值策略等配置值不可变。用关键字形式的 `.copy_with(...)` 派生新值，
 再替换完整父值，不修改嵌套句柄。省略保留原字段；只有接口允许清除时 `None` 才表示清除，

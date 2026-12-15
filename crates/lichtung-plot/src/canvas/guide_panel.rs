@@ -211,6 +211,18 @@ impl GuidePanel {
         Ok(Self::from_slot(slot, Orientation::Vertical, None))
     }
 
+    pub(super) fn symbol(
+        owner: crate::layout::ComponentAddress,
+        symbol: &crate::guides::LegendSymbol,
+        theme: &crate::theme::ResolvedTheme,
+    ) -> Result<Self> {
+        let slot = GuideSlot {
+            descriptor: PreparedGuide::authored_symbol(symbol, theme)?,
+            owner,
+        };
+        Ok(Self::from_slot(slot, Orientation::Vertical, None))
+    }
+
     fn from_slot(slot: GuideSlot, orientation: Orientation, source: Option<usize>) -> Self {
         Self {
             slot,

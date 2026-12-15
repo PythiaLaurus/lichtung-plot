@@ -26,6 +26,7 @@ pub(super) enum Payload {
     Axis(Box<crate::coordinates::AxisSource>),
     Text(PanelProse),
     Legend(crate::guides::Legend),
+    Symbol(Arc<crate::guides::LegendSymbol>),
     Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
     Vacant,
@@ -123,6 +124,47 @@ impl TryFrom<&crate::guides::LegendGroup> for PanelContent {
 
     fn try_from(group: &crate::guides::LegendGroup) -> crate::Result<Self> {
         group.clone().try_into()
+    }
+}
+
+impl TryFrom<crate::guides::LegendEntry> for PanelContent {
+    type Error = Error;
+
+    fn try_from(entry: crate::guides::LegendEntry) -> crate::Result<Self> {
+        crate::guides::LegendGroup::entries([entry])?.try_into()
+    }
+}
+
+impl TryFrom<&crate::guides::LegendEntry> for PanelContent {
+    type Error = Error;
+
+    fn try_from(entry: &crate::guides::LegendEntry) -> crate::Result<Self> {
+        entry.clone().try_into()
+    }
+}
+
+impl TryFrom<crate::guides::LegendSymbol> for PanelContent {
+    type Error = Error;
+
+    fn try_from(symbol: crate::guides::LegendSymbol) -> crate::Result<Self> {
+        crate::operation::check()?;
+        if symbol.0.is_empty() {
+            return Err(Error::Data(
+                "a legend symbol requires at least one part".into(),
+            ));
+        }
+        Ok(Self(Payload::Symbol(crate::data::source::source_arc(
+            symbol,
+        )?)))
+    }
+}
+
+impl TryFrom<&crate::guides::LegendSymbol> for PanelContent {
+    type Error = Error;
+
+    fn try_from(symbol: &crate::guides::LegendSymbol) -> crate::Result<Self> {
+        let parts = crate::data::source::collect_source(symbol.0.iter().cloned().map(Ok))?;
+        crate::guides::LegendSymbol(parts).try_into()
     }
 }
 

@@ -1,7 +1,9 @@
 //! Owned native opacity bindings, without source lookups or retained callbacks.
 
 use super::data::{index, key_object, key_values_object, PyBounds, PyKeyColumns, PyNumericValues};
+use super::{is_omitted, omitted};
 use lichtung_plot::scales::{AlphaEncoding, AlphaMapping, AlphaSemantics, AlphaValues};
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
@@ -121,12 +123,109 @@ type Pair = (f64, f64);
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq)]
-struct PyAlphaMapping {
-    native: AlphaMapping,
+pub(crate) struct PyAlphaMapping {
+    pub(crate) native: AlphaMapping,
+}
+
+impl PyAlphaMapping {
+    fn validated(native: AlphaMapping) -> PyResult<Self> {
+        native.validate_authored().map_err(crate::native_error)?;
+        Ok(Self { native })
+    }
 }
 
 #[pymethods]
 impl PyAlphaMapping {
+    #[staticmethod]
+    fn linear(domain: &Bound<'_, PyAny>, range: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let domain = crate::input::alpha::domain(domain)?;
+        let range = crate::input::alpha::alpha_range(range)?;
+        Self::validated(AlphaMapping::Linear {
+            domain: [domain.0, domain.1],
+            range: [range.0, range.1],
+        })
+    }
+
+    #[staticmethod]
+    fn log10(domain: &Bound<'_, PyAny>, range: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let domain = crate::input::alpha::domain(domain)?;
+        let range = crate::input::alpha::alpha_range(range)?;
+        Self::validated(AlphaMapping::Log10 {
+            domain: [domain.0, domain.1],
+            range: [range.0, range.1],
+        })
+    }
+
+    #[staticmethod]
+    fn categorical(entries: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let entries = super::map_ordered_sequence(entries, |entry| {
+            let [key, alpha] = crate::input::alpha::pair(entry, "categorical alpha entry")?;
+            Ok((
+                super::data::capture_key(&key)?,
+                crate::input::alpha::alpha_number(&alpha)?,
+            ))
+        })?;
+        Self::validated(AlphaMapping::Categorical(entries))
+    }
+
+    #[staticmethod]
+    fn threshold(boundaries: &Bound<'_, PyAny>, alphas: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let boundaries = crate::input::alpha::alpha_numbers(boundaries, "alpha threshold")?;
+        let alphas = crate::input::alpha::alpha_numbers(alphas, "alpha coefficient")?;
+        Self::validated(AlphaMapping::Threshold { boundaries, alphas })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (domain, evaluated_or_mapper, *, samples = omitted()))]
+    fn continuous(
+        py: Python<'_>,
+        domain: &Bound<'_, PyAny>,
+        evaluated_or_mapper: &Bound<'_, PyAny>,
+        samples: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let domain = crate::input::alpha::domain(domain)?;
+        let samples = &samples.into_bound(py);
+        if evaluated_or_mapper.is_callable() {
+            let mapper = crate::input::alpha::callable(evaluated_or_mapper)?;
+            let samples = if is_omitted(samples) {
+                Vec::new()
+            } else {
+                crate::input::alpha::alpha_numbers(samples, "alpha sample")?
+            };
+            let mut failure = None;
+            let result = AlphaMapping::continuous(domain, samples, |value| {
+                if failure.is_some() {
+                    return 0.0;
+                }
+                crate::input::alpha::callback_alpha(mapper.call1((value,)), &mut failure)
+            });
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            Ok(Self {
+                native: result.map_err(crate::native_error)?,
+            })
+        } else {
+            if !is_omitted(samples) {
+                return Err(PyTypeError::new_err(
+                    "samples require a callable alpha mapper",
+                ));
+            }
+            let evaluated = super::map_ordered_sequence(evaluated_or_mapper, |entry| {
+                let [coordinate, alpha] =
+                    crate::input::alpha::pair(entry, "alpha evaluated entry")?;
+                Ok((
+                    crate::input::alpha::alpha_literal(&coordinate, "alpha evaluated coordinate")?,
+                    crate::input::alpha::alpha_number(&alpha)?,
+                ))
+            })?;
+            Self::validated(AlphaMapping::Continuous {
+                domain: [domain.0, domain.1],
+                evaluated,
+            })
+        }
+    }
+
     fn get_linear(&self) -> Option<(Pair, Pair)> {
         if let AlphaMapping::Linear {
             domain: [a, b],

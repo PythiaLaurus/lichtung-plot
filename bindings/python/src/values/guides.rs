@@ -14,11 +14,11 @@ use pyo3::{PyTraverseError, PyVisit};
 use super::{
     color_scales::extract_color_any,
     elements::{extract_line_pattern, extract_point_shape},
-    is_omitted,
+    is_omitted, map_ordered_sequence,
     numeric::{coords::PyAxisRef, PyNumericFormat},
     omitted, ordered_sequence, text_value,
     theme::{PyOutlineTheme, PyPointOutlineTheme, PyQualitativePalette},
-    PyColor, PyColorDomain, PyContinuousColorScale,
+    PyAlphaMapping, PyColor, PyColorDomain, PyContinuousColorScale,
 };
 use crate::callbacks::{self, CallbackRoots, PyNumericOperand};
 use crate::{input::numeric_argument, native_error};
@@ -31,27 +31,6 @@ fn guide_orientation(value: &str) -> PyResult<Orientation> {
             "orientation must be 'vertical' or 'horizontal'",
         )),
     }
-}
-
-fn map_ordered_sequence<'py, T>(
-    value: &Bound<'py, PyAny>,
-    mut convert: impl FnMut(&Bound<'py, PyAny>) -> PyResult<T>,
-) -> PyResult<Vec<T>> {
-    let sequence = ordered_sequence(value)?;
-    let length = sequence.len()?;
-    let mut mapped = Vec::new();
-    mapped
-        .try_reserve(length)
-        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-    for item in sequence.try_iter()? {
-        let item = item?;
-        let converted = convert(&item)?;
-        mapped
-            .try_reserve(1)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        mapped.push(converted);
-    }
-    Ok(mapped)
 }
 
 /// Move or combine complete scientific legends at a Canvas panel.
@@ -369,8 +348,14 @@ impl PyGuideHit {
     skip_from_py_object
 )]
 #[derive(PartialEq, Eq)]
-struct PyLegendSymbol {
+pub(crate) struct PyLegendSymbol {
     native: LegendSymbol,
+}
+
+impl PyLegendSymbol {
+    pub(crate) fn panel_content(&self) -> PyResult<PanelContent> {
+        PanelContent::try_from(&self.native).map_err(crate::native_error)
+    }
 }
 
 #[pymethods]
@@ -471,8 +456,14 @@ impl PyLegendSymbol {
     skip_from_py_object
 )]
 #[derive(PartialEq, Eq)]
-struct PyLegendEntry {
+pub(crate) struct PyLegendEntry {
     native: LegendEntry,
+}
+
+impl PyLegendEntry {
+    pub(crate) fn panel_content(&self) -> PyResult<PanelContent> {
+        PanelContent::try_from(&self.native).map_err(crate::native_error)
+    }
 }
 
 #[pymethods]
@@ -627,6 +618,44 @@ impl PyLegendGroup {
             roots.extend(callbacks);
         }
         Self::new(native, title, roots)
+    }
+
+    /// Explain an explicit alpha mapping using a native legend symbol.
+    #[staticmethod]
+    #[pyo3(signature = (mapping, symbol, *, component=None, title=None, examples=None, format=None))]
+    fn alpha(
+        py: Python<'_>,
+        mapping: &PyAlphaMapping,
+        symbol: &PyLegendSymbol,
+        component: Option<&Bound<'_, PyAny>>,
+        title: Option<&Bound<'_, PyAny>>,
+        examples: Option<&Bound<'_, PyAny>>,
+        format: Option<&PyNumericFormat>,
+    ) -> PyResult<Self> {
+        let mut native = LegendGroup::alpha(mapping.native.clone(), symbol.native.clone())
+            .map_err(crate::native_error)?;
+        if let Some(component) = component {
+            let part = crate::input::numeric_argument::<usize>(component)?;
+            native = native.component(part).map_err(crate::native_error)?;
+        }
+        if let Some(examples) = examples {
+            let samples = map_ordered_sequence(examples, |value| {
+                crate::input::alpha::alpha_literal(value, "alpha legend example")
+            })?;
+            native = native.examples(samples).map_err(crate::native_error)?;
+        }
+        let mut roots = Vec::new();
+        if let Some(format) = format {
+            let (policy, callbacks) = format.snapshot(py)?;
+            native = native.format(policy);
+            roots
+                .try_reserve(callbacks.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            roots.extend(callbacks);
+        }
+        let group = Self::new(native, title, roots)?;
+        Legend::groups([group.native.clone()]).map_err(crate::native_error)?;
+        Ok(group)
     }
 
     #[expect(clippy::needless_pass_by_value, reason = "PyO3 traversal signature")]
