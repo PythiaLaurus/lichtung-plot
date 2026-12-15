@@ -847,7 +847,10 @@ inputs replace the corresponding default file source.
 
 Named Canvas slots also accept local images, frozen Output values, and
 prose. `composition.Placement` can add these resources to an existing frozen
-picture using its actual `layout_report()`. `save_with`, `encode`, `write_to`,
+picture using its actual `layout_report()`. `PlacePoint.axes(x, y)` accepts
+independent actual rectangle coordinates (`rect.x(f)`/`rect.y(f)`) or finite
+CSS-pixel numbers; mixed axes resolve on one base report before one offset and
+pure fixed points normalize to `xy`. `save_with`, `encode`, `write_to`,
 `pixels` and `pixels_into` use one publication contract. See the shared
 [specifications](https://github.com/PythiaLaurus/lichtung-plot/tree/main/specs)
 and the [English](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/en/src)

@@ -239,3 +239,41 @@ fn extending_a_native_chain_preserves_physical_size_until_viewport_changes(
     assert_eq!(second.layout_report()?, base.layout_report()?);
     Ok(())
 }
+
+#[test]
+fn mixed_axis_points_resolve_rect_and_fixed_components_in_the_base_frame(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::{BoxTarget, PlacePoint, RectAxisPosition};
+
+    let base = image(100, 80, [255; 4]);
+    let green = image(10, 10, [0, 255, 0, 255]);
+    let blue = image(10, 10, [0, 0, 255, 255]);
+    let viewport = RectRef::viewport();
+    let first = PlacePoint::axes(viewport.x(0.5)?, 20.)?.offset(3., -4.)?;
+    let second = PlacePoint::axes(12., viewport.y(0.5)?)?.offset(3., -4.)?;
+    let composed = base.compose_with_options(
+        [Placement::at(&green, first)?, Placement::at(&blue, second)?],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    assert_eq!(composed.base_origin_in_output(), (0., 0.));
+    let pixels = composed.pixels()?;
+    assert_eq!(sample(&pixels, 58., 21.), [0, 255, 0, 255]);
+    assert_eq!(sample(&pixels, 52., 21.), [255; 4]);
+    assert_eq!(sample(&pixels, 20., 41.), [0, 0, 255, 255]);
+
+    assert_eq!(PlacePoint::axes(12., 60.)?, PlacePoint::xy(12., 60.)?);
+    assert!(PlacePoint::axes(viewport.y(0.5)?, 20.).is_err());
+    assert!(PlacePoint::axes(12., viewport.x(0.5)?).is_err());
+    assert!(RectAxisPosition::try_from(f64::NAN).is_err());
+    assert!(PlacePoint::axes(12., f64::INFINITY).is_err());
+    let overflow = PlacePoint::axes(f64::MAX, 20.)?.offset(f64::MAX, 0.)?;
+    assert!(base.compose([Placement::at(&green, overflow)?]).is_err());
+    let invalid = BoxTarget::corners(
+        PlacePoint::axes(viewport.x(0.5)?, 40.)?,
+        PlacePoint::axes(viewport.x(0.25)?, 20.)?,
+    );
+    assert!(base.compose([Placement::boxed(&green, invalid)?]).is_err());
+    Ok(())
+}

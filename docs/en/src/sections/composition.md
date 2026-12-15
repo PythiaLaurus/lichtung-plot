@@ -156,6 +156,14 @@ comp = compose(out, [
 comp.svg("plate")
 ```
 
+`PlacePoint.axes(x, y)` accepts independent axis components: an actual
+rectangle coordinate from `rect.x(f)`/`rect.y(f)`, or a finite CSS-pixel
+number. Mixed axes resolve against the same frozen base report before one
+optional signed CSS-pixel offset; two fixed numbers are equivalent to
+`PlacePoint.xy`. `BoxTarget.corners` uses the same resolution for both
+corners, and recipe capture keeps fixed components as CSS-pixel scalars while
+pure fixed points use `xy`.
+
 Rust uses `out.compose([Placement::in_slot(&photo,0,1)?])?` or
 `composition::compose(&out, items)?`. A single Python placement may also
 be written `out.compose(photo, slot=(0,1))`. By default the output retains

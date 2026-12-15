@@ -6,7 +6,7 @@ import weakref
 
 import pytest
 
-from lichtung_plot import Canvas, NumericFormat, compose, scatter
+from lichtung_plot import Canvas, DataError, NumericFormat, compose, scatter
 from lichtung_plot.composition import ImageAsset, Placement
 
 
@@ -43,6 +43,32 @@ def test_flat_chain_origin_shared_entry_points_and_png_defaults(tmp_path):
 
     page = Canvas.grid(1, 1).size(260, 160).panel(0, 0, second)
     assert page.render().width == 260
+
+
+def test_place_point_axes_mixes_actual_rectangles_and_fixed_coordinates():
+    import numpy as np
+    from lichtung_plot.layout import PlacePoint, RectRef
+
+    viewport = RectRef.viewport()
+    base = solid(100, 80, "#ffffff")
+    magenta = solid(10, 10, "#ff00ff")
+    cyan = solid(10, 10, "#00ffff")
+    out = compose(base, [
+        Placement(magenta, at=PlacePoint.axes(viewport.x(0.5), 20.).offset(3., -4.)),
+        Placement(cyan, at=PlacePoint.axes(12., viewport.y(0.5)).offset(3., -4.)),
+    ])
+    rows = out.pixels().view.tolist()
+    assert rows[21][58] == [255, 0, 255, 255]
+    assert rows[21][52] == [255, 255, 255, 255]
+    assert rows[41][20] == [0, 255, 255, 255]
+
+    for bad in (True, np.bool_(True), "12"):
+        with pytest.raises(TypeError):
+            PlacePoint.axes(bad, 20.)
+    with pytest.raises(DataError):
+        PlacePoint.axes(viewport.y(0.5), 20.)
+    with pytest.raises(DataError):
+        PlacePoint.axes(float("inf"), 20.)
 
 
 def test_placement_captures_actual_owner_and_pins_callbacks():

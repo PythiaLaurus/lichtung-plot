@@ -53,6 +53,14 @@ pub(crate) struct PyRectAxisPosition {
     pub(crate) native: RectAxisPosition,
 }
 
+fn axis_position(value: &Bound<'_, PyAny>) -> PyResult<RectAxisPosition> {
+    if let Ok(position) = value.extract::<PyRef<'_, PyRectAxisPosition>>() {
+        return Ok(position.native.clone());
+    }
+    RectAxisPosition::try_from(crate::input::numeric_argument::<f64>(value)?)
+        .map_err(crate::native_error)
+}
+
 #[pyclass(
     frozen,
     eq,
@@ -93,9 +101,9 @@ impl PyPlacePoint {
     }
 
     #[staticmethod]
-    fn axes(x: &PyRectAxisPosition, y: &PyRectAxisPosition) -> PyResult<Self> {
+    fn axes(x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            native: PlacePoint::axes(x.native.clone(), y.native.clone())
+            native: PlacePoint::axes(axis_position(x)?, axis_position(y)?)
                 .map_err(crate::native_error)?,
         })
     }

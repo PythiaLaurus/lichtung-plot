@@ -77,6 +77,55 @@ fn native_composition_plan_round_trips_actual_boundary_and_borrowed_slot(
 }
 
 #[test]
+fn mixed_axis_placement_recipe_keeps_fixed_scalar_and_round_trips() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::{PanelPath, PlacePoint, RectRef};
+
+    let base = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .size(240, 160);
+    let output = base.render()?;
+    let area = RectRef::plot_area(PanelPath::root());
+    let photo = rectangle(12, 8, "#198264");
+    let mixed = PlacePoint::axes(area.x(0.25)?, 60.)?.offset(3., -4.)?;
+    let placement = Placement::at(&photo, mixed)?;
+    let recipe = placement.get_recipe()?;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("placement.toml");
+    recipe.write(&path)?;
+    let declaration = std::fs::read_to_string(&path)?;
+    assert!(
+        declaration.contains("y = 60.0") && declaration.matches("axis =").count() == 1,
+        "{declaration}"
+    );
+    let bindings = Bindings::new().bind("placement_0_asset", &photo)?;
+    let rebuilt = Recipe::read(&path)?.placements_with(&bindings)?;
+    let expected = output
+        .compose([placement])?
+        .encode(Format::svg().preserve_text(true))?;
+    let actual = output
+        .compose(rebuilt)?
+        .encode(Format::svg().preserve_text(true))?;
+    assert_eq!(actual, expected);
+
+    let fixed = Placement::at(&photo, PlacePoint::axes(12., 60.)?.offset(3., -4.)?)?;
+    let fixed_recipe = fixed.get_recipe()?;
+    let fixed_path = directory.path().join("fixed.toml");
+    fixed_recipe.write(&fixed_path)?;
+    let fixed_declaration = std::fs::read_to_string(&fixed_path)?;
+    assert!(
+        fixed_declaration.contains("xy =") && !fixed_declaration.contains("axis"),
+        "{fixed_declaration}"
+    );
+    assert_eq!(
+        Recipe::read(&fixed_path)?.placements_with(&bindings)?.len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
 fn mixed_documents_adopt_only_the_requested_base_or_placement_dependencies() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("mixed.toml");

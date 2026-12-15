@@ -134,6 +134,12 @@ comp = compose(out, [
 comp.svg("plate")
 ```
 
+`PlacePoint.axes(x, y)` 的两个分量可各自取自实际矩形坐标
+`rect.x(f)`／`rect.y(f)` 或有限 CSS px 数值。混合分量在同一冻结基图报告上
+解析后统一加一次有符号 CSS px 偏移；双固定数值等价于 `PlacePoint.xy`。
+`BoxTarget.corners` 的两个角点走同一解析路径；配方捕获将固定分量保留为
+CSS px 标量，双固定点使用 `xy` 表示。
+
 Rust 可用 `out.compose([Placement::in_slot(&photo,0,1)?])?` 或
 `composition::compose(&out, items)?`。Python 单项也可写
 `out.compose(photo, slot=(0,1))`。默认保留原始完整画幅；

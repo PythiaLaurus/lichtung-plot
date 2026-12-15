@@ -86,36 +86,70 @@ fn finite_point(point: (f64, f64)) -> Result<(f64, f64)> {
     }
 }
 
-/// One fractional coordinate of an actual layout rectangle.
+/// One finite CSS-pixel coordinate or fractional coordinate of an actual layout rectangle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RectAxisPosition {
-    pub(super) reference: RectRef,
-    pub(super) axis: AxisRef,
-    pub(super) fraction: f64,
+    pub(super) source: AxisPosition,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum AxisPosition {
+    Fixed(f64),
+    Rect {
+        reference: RectRef,
+        axis: AxisRef,
+        fraction: f64,
+    },
 }
 
 impl RectAxisPosition {
     pub(super) fn new(reference: RectRef, axis: AxisRef, fraction: f64) -> Result<Self> {
         finite_point((fraction, 0.))?;
         Ok(Self {
-            reference,
-            axis,
-            fraction,
+            source: AxisPosition::Rect {
+                reference,
+                axis,
+                fraction,
+            },
+        })
+    }
+
+    fn fixed(value: f64) -> Result<Self> {
+        finite_point((value, 0.))?;
+        Ok(Self {
+            source: AxisPosition::Fixed(value),
         })
     }
 
     fn resolve(&self, rect: &impl Fn(&RectRef) -> Result<Rect>) -> Result<f64> {
-        let bounds = rect(&self.reference)?;
-        Ok(match self.axis {
-            AxisRef::X => bounds.left() + bounds.width() * self.fraction,
-            AxisRef::Y => bounds.top() + bounds.height() * self.fraction,
-            AxisRef::Secondary { side, .. } if side.is_horizontal() => {
-                bounds.left() + bounds.width() * self.fraction
+        match &self.source {
+            AxisPosition::Fixed(value) => Ok(*value),
+            AxisPosition::Rect {
+                reference,
+                axis,
+                fraction,
+            } => {
+                let bounds = rect(reference)?;
+                Ok(match axis {
+                    AxisRef::X => bounds.left() + bounds.width() * fraction,
+                    AxisRef::Y => bounds.top() + bounds.height() * fraction,
+                    AxisRef::Secondary { side, .. } if side.is_horizontal() => {
+                        bounds.left() + bounds.width() * fraction
+                    }
+                    AxisRef::Secondary { .. } | AxisRef::Floating(_) => {
+                        bounds.top() + bounds.height() * fraction
+                    }
+                })
             }
-            AxisRef::Secondary { .. } | AxisRef::Floating(_) => {
-                bounds.top() + bounds.height() * self.fraction
-            }
-        })
+        }
+    }
+}
+
+impl TryFrom<f64> for RectAxisPosition {
+    type Error = Error;
+
+    fn try_from(value: f64) -> Result<Self> {
+        Self::fixed(value)
     }
 }
 
@@ -154,13 +188,29 @@ impl PlacePoint {
         }
     }
 
-    /// Combine a horizontal coordinate and a vertical coordinate, possibly
-    /// from different actual layout rectangles.
-    pub fn axes(x: RectAxisPosition, y: RectAxisPosition) -> Result<Self> {
-        if x.axis != AxisRef::X || y.axis != AxisRef::Y {
+    /// Combine a horizontal coordinate and a vertical coordinate, each from an
+    /// actual layout rectangle or a finite CSS-pixel coordinate.
+    pub fn axes(
+        x: impl TryInto<RectAxisPosition, Error: Into<Error>>,
+        y: impl TryInto<RectAxisPosition, Error: Into<Error>>,
+    ) -> Result<Self> {
+        let x = x.try_into().map_err(Into::into)?;
+        let y = y.try_into().map_err(Into::into)?;
+        let x_wrong = matches!(
+            &x.source,
+            AxisPosition::Rect { axis, .. } if *axis != AxisRef::X
+        );
+        let y_wrong = matches!(
+            &y.source,
+            AxisPosition::Rect { axis, .. } if *axis != AxisRef::Y
+        );
+        if x_wrong || y_wrong {
             return Err(Error::Data(
                 "placement axes requires an x and a y coordinate in that order".into(),
             ));
+        }
+        if let (AxisPosition::Fixed(x), AxisPosition::Fixed(y)) = (&x.source, &y.source) {
+            return Self::xy(*x, *y);
         }
         Ok(Self {
             target: PointTarget::Axes(x, y),
