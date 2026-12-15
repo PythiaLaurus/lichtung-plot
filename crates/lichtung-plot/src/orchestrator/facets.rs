@@ -270,6 +270,12 @@ pub(super) struct OwnedFacetChild {
 }
 
 impl OwnedFacetPlan {
+    pub(crate) fn plots(
+        &self,
+    ) -> impl Iterator<Item = &crate::decorations::plan::MeasuredPlotPlan> {
+        self.children.iter().map(|child| child.plot.as_ref())
+    }
+
     pub(crate) fn report_grid(
         &self,
         root: &Root<'_>,

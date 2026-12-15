@@ -88,6 +88,14 @@ pub(crate) struct OwnedCanvasPlan {
     shared_guide: Option<crate::decorations::legend::LegendDrawPlan>,
 }
 
+impl OwnedCanvasPlan {
+    pub(crate) fn plots(
+        &self,
+    ) -> impl Iterator<Item = &crate::decorations::plan::MeasuredPlotPlan> {
+        self.plots.iter().map(|entry| entry.plot.as_ref())
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum PanelIntrinsics {
     Text(text_panel::TextPanelIntrinsics),

@@ -118,6 +118,29 @@ impl FrozenComposition {
             .rect(reference)
     }
 
+    pub(crate) fn project_point(
+        &self,
+        point: (f64, f64),
+        panel: Option<&crate::layout::PanelPath>,
+    ) -> Result<(f64, f64)> {
+        operation::checkpoint()?;
+        let registry = self.base_drawn_registry().ok_or_else(|| {
+            Error::Data(
+                "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images".into(),
+            )
+        })?;
+        let canonical = panel
+            .map(|path| {
+                self.report()
+                    .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
+            })
+            .transpose()?;
+        let captured = registry.scientific_panel_projection(canonical.as_ref())?;
+        let css = captured.project_numeric_css(point)?;
+        operation::checkpoint()?;
+        Ok(css)
+    }
+
     fn boundary(&self, boundary: &BoundaryRef) -> Result<PaintCut> {
         let report = self
             .report()
@@ -168,7 +191,9 @@ impl FrozenComposition {
                     .transpose()?;
                 let content = item.prepare(
                     |reference| self.rect(reference),
+                    |point, panel| self.project_point(point, panel),
                     parent_theme,
+                    self.report(),
                     self.base_drawn_registry(),
                 )?;
                 if expand && !content.is_empty() {
@@ -350,7 +375,7 @@ impl Composite {
         options: ComposeOptions,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<Self> {
-        let base = base.prepare(None, None, None, None)?;
+        let base = base.prepare(None, None, None, None, None)?;
         Ok(Self {
             output: Output::new(prepare_scene(base, items, options, parent_theme)?),
         })

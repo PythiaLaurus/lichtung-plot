@@ -111,10 +111,18 @@ impl PyPlacePoint {
     #[staticmethod]
     #[pyo3(signature=(point, *, panel=None))]
     fn project(
-        point: (f64, f64),
+        point: &Bound<'_, PyAny>,
         panel: Option<&super::data::access::PyPanelPath>,
     ) -> PyResult<Self> {
-        let mut p = PlacePoint::project(point).map_err(crate::native_error)?;
+        let pair = point.cast::<PyTuple>()?;
+        if pair.len() != 2 {
+            return Err(PyTypeError::new_err("projected point requires x and y"));
+        }
+        let coords = (
+            crate::input::numeric_argument(&pair.get_item(0)?)?,
+            crate::input::numeric_argument(&pair.get_item(1)?)?,
+        );
+        let mut p = PlacePoint::project(coords).map_err(crate::native_error)?;
         if let Some(panel) = panel {
             p = p.panel(panel.native.clone()).map_err(crate::native_error)?;
         }

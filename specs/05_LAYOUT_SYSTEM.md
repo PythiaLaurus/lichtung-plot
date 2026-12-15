@@ -3165,23 +3165,46 @@ extent is represented separately from known empty.
 `Placement` accepts a native Plot (including the two adapter captures), a
 Canvas, native text-panel content, a sealed image, or an existing frozen
 output. Choose one target: a CSS point (`at`), a box, or the complete
-allocation of an unfilled reserved or vacant slot in a frozen report. `PlacePoint` can use a rectangle anchor,
-offsets, or independent x and y references. Each `RectAxisPosition` component
-is either a fractional coordinate of an actual layout rectangle
-(`RectRef::x/y`: 0 and 1 select the left/right or top/bottom edge, with
-intermediate values selecting that share of the rectangle's span) or a finite
-fixed CSS-pixel coordinate in the same base frame. The two axes may mix
+allocation of an unfilled reserved or vacant slot in a frozen report. `PlacePoint` can use a rectangle anchor, offsets, independent x and y
+references, or a frozen scientific data projection (`PlacePoint::project`). Each
+`RectAxisPosition` component is either a fractional coordinate of an actual
+layout rectangle (`RectRef::x/y`: 0 and 1 select the left/right or top/bottom
+edge, with intermediate values selecting that share of the rectangle's span) or
+a finite fixed CSS-pixel coordinate in the same base frame. The two axes may mix
 rectangles and fixed coordinates independently; every rectangular reference
 must resolve against the same frozen base report, after which one signed
 CSS-pixel offset is applied to the combined point. Two fixed axes normalize to
-`xy`. `BoxTarget` can resolve two such corners and absolute CSS-pixel insets;
-invalid inner boxes are rejected through the same resolution path.
+`xy`.
 
-Recipe capture preserves the existing rectangle-component field table and
-encodes a fixed component as a finite CSS-pixel scalar without evaluating it
-to a computed coordinate. Pure fixed axis points use the canonical `xy`
-representation, while layout codec and schema remain projected from one
-native declaration source and round-trip with the same placement geometry.
+`PlacePoint::project((x, y))` resolves a complete finite numeric primary-axis
+point through the same frozen native base's captured winning scientific panel
+projection — honoring its actual panel, axis directions, scales (including
+nonlinear and custom transforms), axis breaks, and joint 2D coordinates without
+retraining, linear plot-area inversion, or secondary rendering — and then
+applies one signed CSS-pixel `offset`. Omitting `panel` succeeds only when the
+base contains a unique real scientific panel; an explicit `PanelPath` resolves
+canonically through the base layout report, including Canvas panel names,
+spanning anchors, and supported real scientific subregions (facets, `Marginal`,
+and `Matrix` cells). Unknown paths, covered non-anchor cells, non-scientific
+slots (text, image, frozen, axis, ticks, legend, reserved, vacant, empty, or
+blank unprojected drawings), multi-panel ambiguity, non-numeric primary axes,
+invalid domains or callback errors, open axis-break interiors, and flat PNG/SVG
+bases are rejected explicitly. Legally off-window coordinates project without
+clamping and follow normal composition clipping. `PlacePoint::project`'s target
+panel is separate from `Placement::projection_from`, which selects the source
+projection for `DrawnRef`/`Element` placements. `BoxTarget` can resolve two such
+corners (including mixed projected and layout/fixed corners) and absolute
+CSS-pixel insets; invalid inner boxes are rejected through the same resolution
+path.
+
+Recipe capture preserves the existing rectangle-component field table, encodes a
+fixed component as a finite CSS-pixel scalar, and stores `PlacePoint::project`
+with its declared numeric coordinates, optional panel path, and optional offset
+without pre-evaluating to a computed coordinate; rebuilding or running the
+recipe re-resolves it against the bound base's frozen projection. Pure fixed
+axis points use the canonical `xy` representation, while layout codec and schema
+remain projected from one native declaration source and round-trip with the same
+placement geometry.
 
 At-placement dimensions constrain newly prepared native content; fixed
 content uses its intrinsic ratio to infer an omitted dimension. The anchor
@@ -3206,9 +3229,13 @@ addition retains the outer viewport accepted when it was composed, so
 later expansion cannot uncover previously clipped material. Expansion
 uses proven visible support of the added items after their own clipping.
 Unknown support requires a proof only if it could change the resulting
-extent. The original native layout report remains in its original
-coordinate frame. A Composite used as content elsewhere has its complete
-final viewport.
+extent. The original native layout report and frozen scientific panel projections remain
+in that first base coordinate frame across frozen outputs, `PickFrame` outputs,
+and native-base `Composite` chains; Python bindings retain only callback roots
+referenced by the base's captured winning frozen panel projections (unselected and
+superseded axis overrides are released) and propagate original callback exceptions
+without swallowing or cross-frame overwriting. A Composite used as content elsewhere has
+its complete final viewport.
 
 An editable Canvas may borrow an actual reserved anchor using
 `panel_placement` (Python `panel(Placement(..., slot=...))`). This
