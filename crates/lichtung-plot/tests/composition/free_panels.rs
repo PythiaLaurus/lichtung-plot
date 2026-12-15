@@ -209,3 +209,83 @@ fn free_temporal_axes_keep_canonical_owner_and_context() -> lichtung_plot::Resul
     }
     Ok(())
 }
+
+#[test]
+fn free_dormant_legend_routes_keep_their_placeholder_without_callbacks_or_paint(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        guides::{CanvasLegendPolicy, Legend, LegendContent, LegendGroup},
+        layout::InkExtent,
+        scales::{ColorDomain, ContinuousColorScale},
+        NumericFormat,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let trap = LegendGroup::colorbar(ContinuousColorScale::sequential(
+        None,
+        Some(ColorDomain::exact(0., 1.)?),
+    )?)?
+    .format(NumericFormat::default().set_function(move |context| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        context.format_builtin()
+    }));
+    let left = LayoutRect::fraction(0.0, 0.0, 0.5, 1.0).unwrap();
+    let right = LayoutRect::fraction(0.5, 0.0, 0.5, 1.0).unwrap();
+    let assert_dormant = |canvas: Canvas| -> lichtung_plot::Result<()> {
+        let key = canvas.free_panels()[1].path().clone();
+        let natural = canvas.clone().layout_report()?;
+        assert!(natural.rect(&RectRef::panel(key.clone())).is_ok());
+        let out = canvas.render()?;
+        let report = out.layout_report()?;
+        let node = report.nodes()[0]
+            .children()
+            .iter()
+            .find(|node| node.owner() == &key)
+            .expect("declared dormant free panel");
+        assert!(node.children().is_empty());
+        assert_eq!(node.ink(), InkExtent::Empty);
+        assert!(report.rect(&RectRef::panel(key.clone())).is_ok());
+        assert!(report
+            .paint_order()
+            .iter()
+            .all(|batch| batch.owner() != &key));
+        assert!(out
+            .text_metrics_in(&key, lichtung_plot::TextTarget::guide_title(0))
+            .is_err());
+        Ok(())
+    };
+
+    let hidden = Canvas::free()
+        .size(940, 440)
+        .legend_policy(CanvasLegendPolicy::Hidden)
+        .panel_at(
+            scatter().legend_content(LegendContent::append(trap)?),
+            ("plot", left),
+        )?
+        .panel_at(Legend::shared(), ("key", right))?;
+    assert_dormant(hidden)?;
+    let shared = Canvas::free()
+        .size(940, 440)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel_at(scatter(), ("plot", left))?
+        .panel_at(Legend::shared(), ("key", right))?;
+    assert_dormant(shared)?;
+    let from_panel = Canvas::free()
+        .size(940, 440)
+        .panel_at(scatter(), ("source", left))?
+        .panel_at(Legend::from_panel("source"), ("key", right))?;
+    assert_dormant(from_panel)?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(Canvas::free()
+        .size(940, 440)
+        .panel_at(scatter(), ("source", left))?
+        .panel_at(Legend::from_panel("missing"), ("key", right))?
+        .preflight()
+        .is_err());
+    Ok(())
+}

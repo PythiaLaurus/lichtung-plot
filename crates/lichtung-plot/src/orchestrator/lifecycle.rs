@@ -222,6 +222,7 @@ pub(crate) fn capture_selected(
                 render_plot_scene(source, source.kind(), width, height, &plan, backend)
             }
             RootSource::Canvas(source) => source.render_planned_canvas(
+                root,
                 &plan,
                 width,
                 height,

@@ -152,6 +152,7 @@ fn plot_at<'v, 'src>(
     match slots[index].as_ref()? {
         CanvasAnchor::Plot(id) => Some(&plots[id.slot]),
         CanvasAnchor::Axis(_)
+        | CanvasAnchor::DormantLegend
         | CanvasAnchor::Guide(_)
         | CanvasAnchor::Text
         | CanvasAnchor::Element
@@ -2405,7 +2406,10 @@ impl Canvas {
                                 &resources,
                             )?),
                         )),
-                        _ => None,
+                        crate::guides::LegendSource::Shared
+                        | crate::guides::LegendSource::Panel(_) => {
+                            Some(CanvasAnchor::DormantLegend)
+                        }
                     },
                     Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(
                         Box::new(guide_panel::GuidePanel::symbol(
@@ -4920,6 +4924,7 @@ impl Canvas {
     )]
     pub(crate) fn render_planned_canvas(
         &self,
+        prepared_root: &Root<'_>,
         plan: &MeasuredOwnedPlan,
         width: f64,
         height: f64,
@@ -5097,6 +5102,23 @@ impl Canvas {
                     with_paint(&mut clipped, &owner, role, None, |backend| {
                         backend.draw_fixed_content(panel)
                     })?;
+                } else {
+                    let dormant = matches!(
+                        prepared_root.canvas_topology().slots[index].as_ref(),
+                        Some(CanvasAnchor::DormantLegend)
+                    ) && matches!(
+                        self.placements.payload(index),
+                        Some(placement::Payload::Legend(legend))
+                            if !matches!(
+                                legend.source(),
+                                crate::guides::LegendSource::Groups(_)
+                            )
+                    );
+                    if !dormant {
+                        return Err(Error::Render(
+                            "accepted Canvas free panel has no paint owner".into(),
+                        ));
+                    }
                 }
             }
         }
