@@ -110,13 +110,16 @@ intersecting owners, not just the covered cells.
 
 `Canvas.split(*, x_cuts=(), y_cuts=())` returns an ordinary `Canvas` grid cut at
 an ordered `Sequence` of CSS-pixel numbers (excluding bool) or
-`layout.PositionComponent` values (`fraction(f)`, `percent(v)`, `px(v)` or the
-two-argument constructor). Cuts keep
-declaration order and the same default-theme, panel, copy, overwrite and native
-recipe rules as `Canvas.grid`; `get_x_cuts()` and `get_y_cuts()` return
-`PositionComponent` tuples, whose `get_fraction()` and `get_offset()` read the
-declaration. Out-of-bounds, coincident or inverted cuts fail rather than being
-sorted or ignored, and Full/Layout recipes reject split canvases.
+`layout.PositionComponent` values (`fraction(f)`, `percent(v)`, `px(v)` or
+`PositionComponent(fraction, offset)`), retaining CSS-pixel values and explicit
+fractions in declaration order. `get_x_cuts()` and `get_y_cuts()` return
+`PositionComponent` tuples whose `get_fraction()` and `get_offset()` read the
+declaration. Split canvases follow the same default-theme, panel, copy,
+overwrite and grid-gap rules as `Canvas.grid`; out-of-bounds, coincident or
+inverted cuts fail rather than being sorted or ignored. Unlike an ordinary
+grid, `Full` and `Layout` recipe capture reject split canvases (including
+placements and composition plans carrying cuts), while `Style` capture and
+`apply_style` preserve the declared cuts.
 
 `with Theme.context(theme): ...` sets the default for new figures in that
 Python context. Plot and Canvas expose separate `theme` and `default_theme`
@@ -549,13 +552,14 @@ Control the ruler presentation without changing its declaration. Each method
 returns a new `Axis`; the original stays unchanged:
 
 ```python
+from lichtung_plot import Canvas
 from lichtung_plot.coordinates import Axis, Ticks
 
 bare = Axis.bottom(window=(0, 10), title="Time")
 marks = bare.show_labels(False).show_ticks(True).show_title(False)
 assert bare.labels_visible and marks.ticks_visible and not marks.labels_visible
 
-# Standalone major/minor bands have their own labels switch and retain the axis.
+# Standalone major/minor bands keep their own label visibility and the original axis.
 band = Ticks.major(bare).show_labels(False)
 assert not band.labels_visible and not band.is_minor
 assert band.get_axis().get_options().window == bare.get_options().window

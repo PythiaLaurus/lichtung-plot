@@ -56,13 +56,22 @@ roots without keeping the external Python Plot alive. Later edits of that Plot
 do not change the inserted panel.
 
 `Canvas.split(*, x_cuts=(), y_cuts=())` creates an ordinary `Canvas` grid with
-explicit axis cuts. Pass an ordered `Sequence` mixing CSS-pixel numbers (not
-bool) and `layout.PositionComponent` values; `fraction(f)`, `percent(v)`, `px(v)` and
-`PositionComponent(fraction, offset)` are retained by `get_x_cuts()` and
-`get_y_cuts()` in declaration order. Read a cut with `get_fraction()` and
-`get_offset()`. Split canvases follow the same default-theme, panel, copy,
-overwrite and recipe rules as `Canvas.grid`; invalid cuts fail instead of being
-sorted or ignored, and Full/Layout recipe capture rejects split declarations.
+explicit axis cuts: an ordered `Sequence` of CSS-pixel numbers (excluding bool) or
+`layout.PositionComponent` values (`fraction(f)`, `percent(v)`, `px(v)` or
+`PositionComponent(fraction, offset)`), retaining CSS-pixel values and explicit
+fractions in declaration order. `get_x_cuts()` and `get_y_cuts()` return
+`PositionComponent` values whose `get_fraction()` and `get_offset()` read the
+declaration. Split canvases follow the same default-theme, panel, copy,
+overwrite and grid-gap rules as `Canvas.grid`; invalid cuts fail rather than
+being sorted or ignored. Unlike an ordinary grid, `Full` and `Layout` recipe
+capture reject split canvases (including placements and composition plans
+carrying cuts), while `Style` capture and `apply_style` preserve the declared
+cuts.
+
+`coordinates.Ticks.major(axis)` and `Ticks.minor(axis)` capture standalone
+major/minor tick bands (with `show_labels(bool)`) for Canvas panels;
+`guides.Legend.groups([...])` stacks independent `LegendGroup` sections in one
+panel.
 
 Theme, Text, numeric policies and other configuration values are immutable;
 derive them with keyword-only `.copy_with(...)`, then replace the complete parent

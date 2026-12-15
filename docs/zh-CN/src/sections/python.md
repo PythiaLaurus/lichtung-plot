@@ -45,6 +45,20 @@ Plot 和 Canvas 的配置方法修改并返回同一个拥有者。`.copy()` 得
 不是重新读取观测。Canvas 插入时捕获 Plot 当时的原生配置及回调根引用，
 不保留外部 Python Plot 对象；随后修改该 Plot 不影响已插入面板。
 
+`Canvas.split(*, x_cuts=(), y_cuts=())` 创建带显式分轴切线的普通 `Canvas` 网格：
+切线为有序 `Sequence`，元素是 CSS 像素数（不含 bool）或 `layout.PositionComponent`
+值（`fraction(f)`、`percent(v)`、`px(v)` 或 `PositionComponent(fraction, offset)`），
+并保留声明顺序中的 CSS 像素与显式比例。`get_x_cuts()`／`get_y_cuts()` 返回
+`PositionComponent`，由 `get_fraction()`／`get_offset()` 读取声明。split canvas
+的默认主题、面板、copy、overwrite 及网格间距规则与 `Canvas.grid` 相同；无效切线
+直接失败，不会被排序或忽略。与普通 grid 不同，Full 与 Layout 配方捕获拒绝 split
+canvas（包括携带切线的 placement 与 composition plan）；Style 捕获与 `apply_style`
+则保留已声明的切线。
+
+`coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
+面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）；`guides.Legend.groups([...])`
+将多个独立 `LegendGroup` 区段叠放在同一面板。
+
 Theme、Text、数值策略等配置值不可变。用关键字形式的 `.copy_with(...)` 派生新值，
 再替换完整父值，不修改嵌套句柄。省略保留原字段；只有接口允许清除时 `None` 才表示清除，
 它不是通用重置。接收文本的拥有者方法中，省略 `style`／`layout` 保留指令；
