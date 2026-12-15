@@ -95,3 +95,48 @@ fn projected_exact_ticks_keep_grid_and_segments_on_the_scientific_marks() {
         }
     }
 }
+
+#[test]
+fn explicit_grid_lines_project_exact_coordinates_forward_and_reversed() {
+    use crate::coordinates::{Axis as PublicAxis, AxisOptions, AxisTick, GridLines, MajorTicks};
+    use crate::orchestrator::root::PreparedGridLineSource;
+
+    let theme = crate::Theme::publication().resolve().unwrap();
+    let text = crate::text::TextService::default();
+    let request = crate::text::TextRequestContext::new(&theme, &text);
+    let panel = PixelRect::new(40.0, 240.0, 10.0, 110.0);
+    let plan = Layout::envelope(panel).plan_axes(&request).unwrap();
+    let ticks = MajorTicks::exact([
+        AxisTick::new(0.0, "0"),
+        AxisTick::new(2.0, "2"),
+        AxisTick::new(10.0, "10"),
+    ]);
+    for (reversed, expected) in [
+        (false, [40.0_f64, 80.0, 240.0]),
+        (true, [240.0, 200.0, 40.0]),
+    ] {
+        let axis = PublicAxis::bottom((0.0, 10.0))
+            .unwrap()
+            .major(ticks.clone())
+            .options(AxisOptions::new().reversed(reversed));
+        let source = GridLines::major(&axis).admit().unwrap();
+        let built = build_plot_grid_lines(
+            &[source],
+            &[PreparedGridLineSource::Standalone],
+            &plan,
+            |_| None,
+            &request,
+            || unreachable!("exact ticks do not require numeric binding"),
+            &FitScope::root(),
+        )
+        .unwrap()
+        .unwrap();
+        let xs: Vec<f64> = built.lines.iter().map(|seg| seg[0].x).collect();
+        assert_eq!(xs, expected);
+        assert!(built
+            .lines
+            .iter()
+            .all(|seg| seg[0].y.to_bits() == 10.0_f64.to_bits()
+                && seg[1].y.to_bits() == 110.0_f64.to_bits()));
+    }
+}
