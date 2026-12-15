@@ -3041,9 +3041,10 @@ uses proven visible support of the added items after their own clipping.
 Unknown support requires a proof only if it could change the resulting
 extent. The original native layout report and frozen scientific panel projections remain
 in that first base coordinate frame across frozen outputs, `PickFrame` outputs,
-and native-base `Composite` chains; Python bindings retain only the base's
-effective projection callback roots (superseded axis overrides are released) and
-propagate original callback exceptions without swallowing or cross-frame overwriting. A Composite used as content elsewhere has
+and native-base `Composite` chains; Python bindings retain only callback roots
+referenced by the base's captured winning frozen panel projections (unselected and
+superseded axis overrides are released) and propagate original callback exceptions
+without swallowing or cross-frame overwriting. A Composite used as content elsewhere has
 its complete final viewport.
 
 An editable Canvas may borrow an actual reserved anchor using
