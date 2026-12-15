@@ -538,7 +538,7 @@ impl<'a> ComponentMeasureContext<'a> {
         let mut placed = Vec::new();
         fit::reserve(&mut placed, count, "component placed children")?;
         let mut ink = InkExtent::Empty;
-        let mut clips = Vec::new();
+        let mut clip_count = 0_usize;
         let mut baseline: Option<(usize, f64)> = None;
         for placement in placements {
             crate::operation::check()?;
@@ -579,10 +579,11 @@ impl<'a> ComponentMeasureContext<'a> {
             let shift = (position.0 - origin.0, position.1 - origin.1);
             let shifted_ink = shift_ink(child.ink(), position)?;
             ink = ink.union(shifted_ink);
-            fit::reserve(&mut clips, child.clips().len(), "component placed clips")?;
-            for clip in child.clips() {
-                clips.push(shift_rect(*clip, position)?);
-            }
+            clip_count = clip_count
+                .checked_add(child.clips().len())
+                .ok_or_else(|| {
+                    Error::Render("component placed clip count overflowed".into())
+                })?;
             let child_baseline = child.baseline().map(|value| value + position.1);
             if let Some(value) = child_baseline {
                 if baseline.is_none_or(|(prior, _)| index < prior) {
@@ -599,6 +600,16 @@ impl<'a> ComponentMeasureContext<'a> {
             return Err(Error::Render(
                 format!("component plan omits declared child {missing}").into(),
             ));
+        }
+        let mut clips = Vec::new();
+        fit::reserve(&mut clips, clip_count, "component placed clips")?;
+        for placed in &placed {
+            crate::operation::check()?;
+            let origin = placed.plan.origin().unwrap_or((0.0, 0.0));
+            let position = (placed.shift.0 + origin.0, placed.shift.1 + origin.1);
+            for clip in placed.plan.clips() {
+                clips.push(shift_rect(*clip, position)?);
+            }
         }
         placed.sort_unstable_by_key(|placed| placed.index);
         Ok(ComponentOutcome::Measured(ComponentPlan {
@@ -765,7 +776,11 @@ impl ComponentLayout for BadgeLayout {
             row_height = row_height.max(height);
             x += width + Self::GAP;
         }
-        let height = if ctx.is_empty() { 0.0 } else { y + row_height };
+        let height = if ctx.is_empty() {
+            constraints.min_height
+        } else {
+            (y + row_height).max(constraints.min_height)
+        };
         let width = used_width.max(constraints.min_width);
         ctx.finish((width, height), &placements)
     }
