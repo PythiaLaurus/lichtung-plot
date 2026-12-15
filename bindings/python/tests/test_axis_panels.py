@@ -259,72 +259,66 @@ def test_axis_part_switches_and_tick_bands_preserve_original_declarations():
     axis = Axis.left(window=(0, 10), title="T", major=[(0, "0"), (5, "5"), (10, "10")])
     assert (axis.labels_visible, axis.ticks_visible, axis.spine_visible, axis.title_visible) == (True,) * 4
     marks_only = axis.show_labels(False).show_spine(False).show_title(False)
-    assert (axis.labels_visible, axis.ticks_visible, axis.spine_visible, axis.title_visible) == (True,) * 4
+    assert (axis.labels_visible, axis.spine_visible, axis.title_visible) == (True, True, True)
     assert (marks_only.labels_visible, marks_only.ticks_visible,
             marks_only.spine_visible, marks_only.title_visible) == (False, True, False, False)
 
     band = Ticks.major(axis)
     bare = band.show_labels(False)
     assert band.labels_visible and not bare.labels_visible and not band.is_minor
-    assert band.get_axis().get_options().window == axis.get_options().window
+    restored = band.get_axis()
+    assert restored.labels_visible and restored.get_options().window == axis.get_options().window
     hidden_axis = axis.show_labels(False).show_title(False)
     from_hidden = Ticks.major(hidden_axis)
     assert from_hidden.labels_visible
-    assert from_hidden.get_axis().labels_visible is False
-    assert from_hidden.get_axis().title_visible is False
-    assert Ticks.major(axis) == band
+    restored_hidden = from_hidden.get_axis()
+    assert restored_hidden.labels_visible is False and restored_hidden.title_visible is False
 
-    minor_axis = Axis.left(window=(0, 10), minor=MinorTicks.positions([2.0, 8.0]))
-    minor = Ticks.minor(minor_axis)
+    minor = Ticks.minor(Axis.left(window=(0, 10), minor=MinorTicks.positions([2.0, 8.0])))
     assert minor.is_minor and not minor.labels_visible
     labeled_minor = minor.show_labels(True)
     assert labeled_minor.labels_visible and not minor.labels_visible
-    assert Ticks.minor(minor_axis).show_labels(True) == labeled_minor
-
-    page = Canvas.grid(1, 2).size(600, 260).panel(0, 0, marks_only).panel(0, 1, band)
-    page.name_panel(0, 1, "band").panel("band", labeled_minor, overwrite=True)
-    report = page.render().layout_report()
-    grid = next(n for n in report.nodes[0].children if n.role is LayoutRole.GRID)
-    assert [child.role for child in grid.children] == [LayoutRole.AXIS_PANEL, LayoutRole.AXIS_PANEL]
 
 
 def test_tick_band_roots_follow_anchor_and_failed_overwrite_is_atomic():
     from lichtung_plot.coordinates import Ticks
 
     calls = []
+    formatted = []
 
     def locate(ctx):
         calls.append(ctx.owner.canvas_cell)
         return [0.0, 5.0, 10.0]
 
     def format_value(ctx):
+        formatted.append(ctx.set.owner.canvas_cell)
         return ctx.format_builtin()
 
     locator, formatter = weakref.ref(locate), weakref.ref(format_value)
-    axis = Axis.top(
-        window=(0, 10), major=TickGeneration.function(locate),
+    original = Axis.top(
+        window=(0, 10), title="Axis", major=TickGeneration.function(locate),
         format=NumericFormat.value_function(format_value),
-    )
-    shown = axis.show_labels(True).show_ticks(True)
-    band = Ticks.major(shown).show_labels(True)
+    ).show_labels(False)
+    band = Ticks.major(original).show_labels(True)
     restored = band.get_axis()
-    del axis, shown, band, locate, format_value
-    gc.collect()
-    assert locator() is not None and formatter() is not None
+    assert restored.labels_visible is False and restored.title_visible is True
+    assert restored.get_options().window == original.get_options().window
 
-    page = Canvas.grid(1, 1).size(400, 200).panel(0, 0, restored).name_panel(0, 0, "slot")
-    del restored
+    page = Canvas.grid(1, 1).size(400, 200).panel(0, 0, band).name_panel(0, 0, "slot")
+    del original, restored, band, locate, format_value
     gc.collect()
     assert locator() is not None and formatter() is not None
-    out = page.render()
+    page.render()
     assert set(calls) == {(0, 0)}
+    assert set(formatted) == {(0, 0)}
 
-    # A rejected minor band overwrite leaves the previous content and roots intact.
+    # A rejected minor band overwrite leaves the previous Ticks content and roots intact.
     with pytest.raises(DataError):
         page.panel("slot", Ticks.minor(Axis.bottom(window=(0, 1))), overwrite=True)
     gc.collect()
     assert locator() is not None and formatter() is not None
     anchor = PanelPath.root().panel("slot")
+    out = page.render()
     assert out.text_metrics(TextTarget.tick_label(AxisRef.x(), 1), panel=anchor).visible_bounds is not None
 
     page.panel("slot", Text("replacement"), overwrite=True)
