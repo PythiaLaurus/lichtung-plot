@@ -249,15 +249,8 @@ fn mixed_axes_keep_direction_offset_and_recipe_target() -> lichtung_plot::Result
     let green = image(10, 10, [0, 255, 0, 255]);
     let blue = image(10, 10, [0, 0, 255, 255]);
     let viewport = RectRef::viewport();
-    let x_from_rect = PlacePoint::axes(viewport.x(0.5)?, 60.)?.offset(3., -4.)?;
-    let y_from_rect = PlacePoint::axes(12., viewport.y(0.5)?)?.offset(3., -4.)?;
-    let composed = base.compose([
-        Placement::at(&green, x_from_rect.clone())?,
-        Placement::at(&blue, y_from_rect)?,
-    ])?;
-    let pixels = composed.pixels()?;
-    assert_eq!(sample(&pixels, 58., 61.), [0, 255, 0, 255]);
-    assert_eq!(sample(&pixels, 20., 41.), [0, 0, 255, 255]);
+    let x_from_rect = PlacePoint::axes(viewport.x(0.5)?, 60.)?.offset(15., -16.)?;
+    let y_from_rect = PlacePoint::axes(12., viewport.y(0.5)?)?.offset(15., -16.)?;
 
     let placement = Placement::at(&green, x_from_rect)?;
     let recipe = placement.get_recipe()?;
@@ -266,35 +259,25 @@ fn mixed_axes_keep_direction_offset_and_recipe_target() -> lichtung_plot::Result
     recipe.write(&path)?;
     let declaration = std::fs::read_to_string(&path)?;
     let document: toml_edit::DocumentMut = declaration.parse().expect("recipe TOML");
-    let at = document["placements"]
-        .as_array()
-        .and_then(|placements| placements.get(0))
-        .and_then(toml_edit::Value::as_inline_table)
-        .and_then(|placement| placement.get("at"))
-        .and_then(toml_edit::Value::as_inline_table)
-        .expect("placement at table");
-    let x = at
-        .get("x")
-        .and_then(toml_edit::Value::as_inline_table)
-        .expect("rect x component");
-    assert_eq!(at.get("y").and_then(toml_edit::Value::as_float), Some(60.0));
-    assert_eq!(x.get("axis").and_then(toml_edit::Value::as_str), Some("x"));
+    let at = &document["placements"][0]["at"];
+    assert_eq!(at["y"].as_float(), Some(60.));
+    assert_eq!(at["x"]["axis"].as_str(), Some("x"));
+    assert_eq!(at["x"]["fraction"].as_float(), Some(0.5));
+    let offset = at["offset"].as_array().expect("offset array");
     assert_eq!(
-        x.get("fraction").and_then(toml_edit::Value::as_float),
-        Some(0.5)
+        offset.get(0).and_then(toml_edit::Value::as_float),
+        Some(15.)
     );
     assert_eq!(
-        at.get("offset")
-            .and_then(toml_edit::Value::as_array)
-            .map(|offset| offset
-                .iter()
-                .filter_map(toml_edit::Value::as_float)
-                .collect::<Vec<_>>()),
-        Some(vec![3.0, -4.0])
+        offset.get(1).and_then(toml_edit::Value::as_float),
+        Some(-16.)
     );
+
     let bindings = Bindings::new().bind("placement_0_asset", &green)?;
-    let rebuilt = Recipe::read(&path)?.placements_with(&bindings)?;
-    let rebuilt = base.compose(rebuilt)?.pixels()?;
-    assert_eq!(sample(&rebuilt, 58., 61.), [0, 255, 0, 255]);
+    let mut items = Recipe::read(&path)?.placements_with(&bindings)?;
+    items.push(Placement::at(&blue, y_from_rect)?);
+    let pixels = base.compose(items)?.pixels()?;
+    assert_eq!(sample(&pixels, 70., 49.), [0, 255, 0, 255]);
+    assert_eq!(sample(&pixels, 32., 29.), [0, 0, 255, 255]);
     Ok(())
 }
