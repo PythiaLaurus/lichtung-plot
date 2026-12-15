@@ -1,7 +1,10 @@
 //! Legend and guide configuration.
 
+mod edit;
 pub(crate) mod reference;
 pub(crate) mod symbol;
+pub(crate) use edit::LegendEditKind;
+pub use edit::{LegendAnchor, LegendEdit, LegendEditItem, LegendUpdate};
 pub use reference::{LegendGroupKind, LegendRef};
 pub use symbol::{KeySize, LegendSymbol};
 
@@ -317,7 +320,8 @@ impl LegendGroup {
     ///
     /// Accepts authored [`LegendEntry`] values and native entry
     /// [`LegendRef`] values; native entries resolve in
-    /// [`LegendContent::replace`] against the owner's automatic baseline.
+    /// [`LegendContent::replace`] or [`LegendEdit`] items against the owner's
+    /// automatic baseline.
     pub fn entries(entries: impl IntoIterator<Item = impl Into<LegendEntry>>) -> Result<Self> {
         let entries = crate::data::source::collect_source(entries.into_iter().enumerate().map(
             |(index, entry)| {
@@ -654,6 +658,7 @@ pub(crate) enum LegendContentPlan {
     Extend {
         prepend: Arc<[LegendGroup]>,
         append: Arc<[LegendGroup]>,
+        edits: Arc<[LegendEdit]>,
     },
     Replace(Arc<[LegendGroup]>),
 }
@@ -670,13 +675,25 @@ fn collect_legend_groups(
     }))
 }
 
+fn collect_legend_edits(
+    edits: impl IntoIterator<Item = impl Into<LegendEdit>>,
+) -> Result<Vec<LegendEdit>> {
+    crate::data::source::collect_source(edits.into_iter().enumerate().map(|(index, edit)| {
+        let edit = edit.into();
+        edit.validate()
+            .map_err(|error| error.with_prefix(&format!("legend edit {index}")))?;
+        Ok(edit)
+    }))
+}
+
 /// Complete content plan for a [`Plot`](crate::Plot) or [`Canvas`](crate::Canvas)
 /// [`Shared`](CanvasLegendPolicy::Shared) legend.
 ///
 /// [`Default`] restores automatic legend generation. Incremental additions
-/// ([`Self::prepend`], [`Self::append`], [`Self::extend`]) and whole-legend
-/// replacement ([`Self::replace`]) are structurally mutually exclusive; passing
-/// a plan to `legend_content(...)` replaces the owner's previous plan.
+/// ([`Self::prepend`], [`Self::append`], [`Self::extend`], [`Self::edit`] and
+/// [`Self::extend_with_edits`]) and whole-legend replacement ([`Self::replace`])
+/// are structurally mutually exclusive; passing a plan to `legend_content(...)`
+/// replaces the owner's previous plan.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LegendContent {
     pub(crate) plan: LegendContentPlan,
@@ -701,10 +718,35 @@ impl LegendContent {
         prepend: impl IntoIterator<Item = LegendGroup>,
         append: impl IntoIterator<Item = LegendGroup>,
     ) -> Result<Self> {
+        Self::extend_with_edits(prepend, append, std::iter::empty::<LegendEdit>())
+    }
+
+    /// Declare ordered incremental [`LegendEdit`] operations against one unedited
+    /// native baseline, without prepended or appended authored groups.
+    ///
+    /// The edits share one baseline snapshot; removing all native groups and
+    /// leaving no additions produces no legend. Empty edits normalize to
+    /// [`Self::default()`].
+    pub fn edit(edits: impl IntoIterator<Item = impl Into<LegendEdit>>) -> Result<Self> {
+        Self::extend_with_edits([], [], edits)
+    }
+
+    /// Prepend and/or append ordered authored [`LegendGroup`] sections and apply
+    /// ordered incremental [`LegendEdit`] operations to the automatic baseline.
+    ///
+    /// All incremental fields coexist in one plan and remain mutually exclusive
+    /// with [`Self::replace`]. Empty sequences everywhere produce
+    /// [`Self::default()`].
+    pub fn extend_with_edits(
+        prepend: impl IntoIterator<Item = LegendGroup>,
+        append: impl IntoIterator<Item = LegendGroup>,
+        edits: impl IntoIterator<Item = impl Into<LegendEdit>>,
+    ) -> Result<Self> {
         crate::operation::check()?;
         let prepend = collect_legend_groups(prepend, "legend prepend group")?;
         let append = collect_legend_groups(append, "legend append group")?;
-        if prepend.is_empty() && append.is_empty() {
+        let edits = collect_legend_edits(edits)?;
+        if prepend.is_empty() && append.is_empty() && edits.is_empty() {
             return Ok(Self::default());
         }
         for (side, groups) in [("prepend", &prepend), ("append", &append)] {
@@ -715,7 +757,7 @@ impl LegendContent {
             {
                 return Err(Error::Data(
                     format!(
-                        "native LegendRef in legend {side} group {index} requires LegendContent::replace"
+                        "native LegendRef in legend {side} group {index} requires LegendContent::replace or LegendEdit::insert"
                     )
                     .into(),
                 ));
@@ -732,6 +774,7 @@ impl LegendContent {
             plan: LegendContentPlan::Extend {
                 prepend: crate::decorations::legend::discrete::shared_slice(prepend)?,
                 append: crate::decorations::legend::discrete::shared_slice(append)?,
+                edits: crate::decorations::legend::discrete::shared_slice(edits)?,
             },
         })
     }
@@ -795,6 +838,16 @@ impl LegendContent {
         }
     }
 
+    /// Borrow the exact ordered incremental edits declared in this plan
+    /// (`&[]` unless incremental), preserving duplicates and declaration order.
+    #[must_use]
+    pub fn edits(&self) -> &[LegendEdit] {
+        match &self.plan {
+            LegendContentPlan::Extend { edits, .. } => edits,
+            LegendContentPlan::Auto | LegendContentPlan::Replace(_) => &[],
+        }
+    }
+
     /// Borrow ordered replacement groups when this plan replaces the entire legend.
     ///
     /// Native references remain visible in order through
@@ -807,13 +860,24 @@ impl LegendContent {
         }
     }
 
+    pub(crate) fn has_edits(&self) -> bool {
+        !self.edits().is_empty()
+    }
+
     pub(crate) fn has_native_refs(&self) -> bool {
         match &self.plan {
             LegendContentPlan::Auto => false,
-            LegendContentPlan::Extend { prepend, append } => prepend
-                .iter()
-                .chain(append.iter())
-                .any(LegendGroup::has_native_reference),
+            LegendContentPlan::Extend {
+                prepend,
+                append,
+                edits,
+            } => {
+                !edits.is_empty()
+                    || prepend
+                        .iter()
+                        .chain(append.iter())
+                        .any(LegendGroup::has_native_reference)
+            }
             LegendContentPlan::Replace(groups) => {
                 groups.iter().any(LegendGroup::has_native_reference)
             }
@@ -824,7 +888,11 @@ impl LegendContent {
         crate::operation::check()?;
         match &self.plan {
             LegendContentPlan::Auto => Ok(()),
-            LegendContentPlan::Extend { prepend, append } => {
+            LegendContentPlan::Extend {
+                prepend,
+                append,
+                edits,
+            } => {
                 for (index, group) in prepend.iter().enumerate() {
                     group.validate().map_err(|error| {
                         error.with_prefix(&format!("legend prepend group {index}"))
@@ -832,7 +900,7 @@ impl LegendContent {
                     if group.has_native_reference() {
                         return Err(Error::Data(
                             format!(
-                                "native LegendRef in legend prepend group {index} requires LegendContent::replace"
+                                "native LegendRef in legend prepend group {index} requires LegendContent::replace or LegendEdit::insert"
                             )
                             .into(),
                         ));
@@ -845,11 +913,15 @@ impl LegendContent {
                     if group.has_native_reference() {
                         return Err(Error::Data(
                             format!(
-                                "native LegendRef in legend append group {index} requires LegendContent::replace"
+                                "native LegendRef in legend append group {index} requires LegendContent::replace or LegendEdit::insert"
                             )
                             .into(),
                         ));
                     }
+                }
+                for (index, edit) in edits.iter().enumerate() {
+                    edit.validate()
+                        .map_err(|error| error.with_prefix(&format!("legend edit {index}")))?;
                 }
                 prepend
                     .len()
