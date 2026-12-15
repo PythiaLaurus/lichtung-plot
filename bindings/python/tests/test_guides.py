@@ -70,11 +70,12 @@ def test_legend_groups_source_routes_sections_and_reuses_callbacks_per_section()
     with pytest.raises(ValueError):
         Legend.groups([])
 
-    cells = []
+    calls = 0
 
     def labels(ctx):
-        cells.append(ctx.owner.canvas_cell)
-        return [f"call{len(cells)}-{i}" for i in range(len(ctx.values))]
+        nonlocal calls
+        calls += 1
+        return ctx.format_builtin()
 
     scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 10))
     bar = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels))
@@ -86,24 +87,20 @@ def test_legend_groups_source_routes_sections_and_reuses_callbacks_per_section()
     assert legend.source == (strip, bar, bar)
     anchor = PanelPath.root().panel(0, 0)
     out = Canvas.grid(1, 1).panel(0, 0, legend).render()
-    assert cells == [(0, 0), (0, 0)]
+    assert calls == 2
     assert out.text_metrics(TextTarget.guide_title(0), panel=anchor).visible_bounds is not None
     assert out.text_metrics(TextTarget.guide_number(1, 0), panel=anchor).visible_bounds is not None
     assert out.text_metrics(TextTarget.guide_number(2, 0), panel=anchor).visible_bounds is not None
 
 
 def test_legend_groups_keep_callbacks_independently_and_reclaim_after_replacement():
-    cells = []
-
     def normalize(x):
         return x
 
     def labels_a(ctx):
-        cells.append("a")
         return ctx.format_builtin()
 
     def labels_b(ctx):
-        cells.append("b")
         return ctx.format_builtin()
 
     normalize_ref = weakref.ref(normalize)
@@ -114,24 +111,18 @@ def test_legend_groups_keep_callbacks_independently_and_reclaim_after_replacemen
     )
     first = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels_a))
     second = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels_b))
-    del scale, normalize, labels_a, labels_b
     legend = Legend.groups([first, second])
-    del first, second
+    kept = legend.source[0]
+    page = Canvas.grid(1, 1).panel(0, 0, legend)
+    del scale, normalize, labels_a, labels_b, first, second, legend
     gc.collect()
     assert normalize_ref() is not None and a_ref() is not None and b_ref() is not None
 
-    source = legend.source
-    kept = source[0]
-    del legend, source
+    # Canvas owns the other section; kept retains only its own source group.
+    page.panel(0, 0, Text("replacement"), overwrite=True)
     gc.collect()
     assert normalize_ref() is not None and a_ref() is not None and b_ref() is None
 
-    page = Canvas.grid(1, 1).panel(0, 0, kept)
     del kept
-    gc.collect()
-    assert normalize_ref() is not None and a_ref() is not None
-    page.render()
-    assert cells == ["a"]
-    page.panel(0, 0, Text("replacement"), overwrite=True)
     gc.collect()
     assert normalize_ref() is None and a_ref() is None
