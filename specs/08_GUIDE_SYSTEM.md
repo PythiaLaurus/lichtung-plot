@@ -23,13 +23,13 @@ is validated/admitted/measured unchanged, with no locale or rounding postprocess
 ## One Explanatory Owner
 
 A guide is one typed PreparedGuide containing ordered sections whose bodies are
-Symbols, Swatches, ContinuousColor or Alpha. It has one frame/chrome envelope,
-one font census traversal, one placement/collision owner, one measurement/cache
-path and one frozen LegendDrawPlan. Combined/Separate is not a second renderer.
-Native color-plus-alpha is admitted within this envelope; categorical-RGB and
-continuous-color Shared contributors remain incompatible. Independent groups
-and multi-group authored legends use the same Symbols, Swatches or
-ContinuousColor sections and measurement path.
+Symbols, Swatches, ContinuousColor, Alpha or AuthoredAlpha. It has one
+frame/chrome envelope, one font census traversal, one placement/collision owner,
+one measurement/cache path and one frozen LegendDrawPlan. Combined/Separate is
+not a second renderer. Native color-plus-alpha is admitted within this envelope;
+categorical-RGB and continuous-color Shared contributors remain incompatible.
+Independent groups and multi-group authored legends use the same Symbols,
+Swatches, ContinuousColor or AuthoredAlpha sections and measurement path.
 
 Source owners are `crates/lichtung-plot/src/decorations/legend/discrete.rs`,
 `crates/lichtung-plot/src/decorations/legend/discrete/composition.rs`,
@@ -65,7 +65,7 @@ as fit recovery.
 | Canvas PerPlot | Each Plot selection and complete resolved Theme |
 | Canvas Shared | Canvas selection/chrome/text, each source Plot's complete glyphs/neutral RGB |
 | Canvas Hidden / Hidden Plot contribution | No scientific explanatory sections/projections/aliases/font work |
-| Independent Canvas legend group | Canvas guide roles and chrome, literal keys or an explicit color scale |
+| Independent Canvas legend group | Canvas guide roles and chrome, literal keys, swatches, an explicit color scale or an explicit alpha mapping |
 
 Shared ignores stored child composition without mutation or conflict; switching
 back to PerPlot restores its meaning. Explicit child legend position rejects under
@@ -325,12 +325,56 @@ The group remains visible under Hidden and independent of Shared. Literal
 entries reject numeric formatting and horizontal layout at construction of
 `Legend::groups` or placement of a single `LegendGroup`.
 
+### Independent alpha legends
+
+Rust `LegendGroup::alpha(mapping, symbol)?` explains an explicit
+`scales::AlphaMapping` (`Linear`, `Log10`, pre-evaluated `Continuous`,
+`Categorical` or `Threshold`) using a native `LegendSymbol`, without training
+data or fabricating a scientific Plot source. Reject `AlphaMapping::Undeclared`,
+empty declarations, invalid domains, boundaries, keys or coefficients anywhere
+in the complete mapping, even when explicit examples only list a subset.
+
+A single-part `LegendSymbol` defaults to flattened component `0`. A combined
+multi-part symbol requires `.component(zero_based_part)?`, validated against
+the flattened symbol length; omitting `.component` on a multi-part symbol is
+rejected when validating `Legend::groups` or placing the group on a Canvas.
+For each entry, the selected part replaces only its own point fill, line stroke
+or polygon fill alpha once with the unquantized binary64 coefficient, preserving
+its original RGB, any independent outline and all other overlay parts.
+
+Continuous mappings (`Linear`, `Log10` and `Continuous`) default to the same
+original-domain representatives as scientific alpha, or accept `.examples(samples)?`
+with a nonempty ordered sequence of finite in-domain original values; `Continuous`
+requires every sample to exist in its evaluated table without interpolation or
+function re-execution. `Threshold` and `Categorical` retain every declared
+interval or category in declaration order, including equal and zero coefficients.
+`Categorical` preserves complete `RawKey` identities and resolves labels and
+display-collision checks through the owning Canvas `Labels` policy (defaulting
+to `Labels::humanized()`).
+
+`.title(text)` follows the optional guide-title contract. `.format(format)`
+applies the [numeric policy](06_NUMERIC_PRESENTATION.md) to continuous original
+samples or all nonempty threshold boundaries under an independent section-scoped
+Canvas owner (with no `PlotKind`, facet, observed data limits or sharing) and
+`NumericRole::{Point,Line,Fill}AlphaLabels` matching the selected part, retaining
+its measured common explanation at `TextTarget::guide_explanation(s)`.
+Categorical mappings and boundary-free (`all values`) thresholds reject numeric
+formatting; alpha legend groups reject horizontal orientation.
+
+The prepared section retains its complete original declaration and typed
+`AlphaExampleKey` member identities alongside `TextTarget::guide_title(s)`,
+`TextTarget::guide_entry(s, i)` and `TextTarget::guide_explanation(s)`. Picking
+uses the same `GuideHit::Symbol { section, index, part, color, outline }` and
+lone outline-free `GuideHit::Swatch { section, index, color }` contracts as
+literal keys; transparent parts keep structural occupancy and ordinals without
+emitting hits.
+
 ### Multi-group authored legends
 
 Rust `guides::Legend::groups([LegendGroup, ...])?` accepts a nonempty ordered
-sequence of `LegendGroup` values (entries, swatch strips and colorbars),
-validating each group in declaration order before returning. `Legend` retains
-a single representation distinguishing `Legend::shared()`,
+sequence of `LegendGroup` values (entries, swatch strips, colorbars and alpha
+groups), validating each group in declaration order before returning. `Legend`
+retains a single representation distinguishing `Legend::shared()`,
 `Legend::from_panel(path)` and `Legend::groups(...)`. Read it back without
 copying via `Legend::source() -> guides::LegendSource<'_>`, whose
 `LegendSource::Panel(&PanelPath)` preserves names and complete paths losslessly
@@ -342,14 +386,14 @@ nested Canvas or exported image. Multi-group panels prepare one `PreparedGuide`
 with zero-based `LegendSection(s)` addresses in declaration order, stack
 sections top to bottom with exact section gaps, and keep each section's own
 declared `Orientation` without forcing one orientation across the whole panel.
-Each colorbar section carries its own section-scoped numeric owner so distinct
-domains and formatter callbacks never collide across sections or panels.
-`TextTarget::guide_*(s, ...)` and `GuideHit::Swatch { section: s, index, color }`
-report each section's real zero-based ordinal; colorbars still emit no swatch
-or observation hit. Authored legends remain independent of `Shared`, `PerPlot`
-and `Hidden`, neither contributing to nor splitting scientific guides, and are
-explicitly rejected by `Full`, `Style` and `Layout` Canvas recipes until a
-restorable recipe representation is defined.
+Each colorbar and numeric alpha section carries its own section-scoped numeric
+owner so distinct domains and formatter callbacks never collide across sections
+or panels. `TextTarget::guide_*(s, ...)`, `GuideHit::Symbol` and
+`GuideHit::Swatch` report each section's real zero-based ordinal; colorbars
+still emit no swatch or observation hit. Authored legends remain independent of
+`Shared`, `PerPlot` and `Hidden`, neither contributing to nor splitting
+scientific guides, and are explicitly rejected by `Full`, `Style` and `Layout`
+Canvas recipes until a restorable recipe representation is defined.
 
 ### Colorbar picking in Canvas panels
 

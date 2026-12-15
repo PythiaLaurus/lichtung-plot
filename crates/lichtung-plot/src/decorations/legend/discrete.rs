@@ -60,6 +60,7 @@ pub(crate) enum GuideSectionBody {
     Symbols(Arc<[PreparedGuideEntry]>),
     ContinuousColor(Arc<super::descriptor::ContinuousDescriptor>),
     Alpha(Arc<super::alpha::PreparedAlphaSection>),
+    AuthoredAlpha(Arc<super::alpha::PreparedAuthoredAlphaSection>),
 }
 
 impl PreparedGuideSection {
@@ -74,6 +75,7 @@ impl PreparedGuideSection {
         match &self.body {
             GuideSectionBody::Symbols(entries) => entries,
             GuideSectionBody::Alpha(alpha) => &alpha.entries,
+            GuideSectionBody::AuthoredAlpha(alpha) => &alpha.entries,
             GuideSectionBody::ContinuousColor(_) | GuideSectionBody::Swatches(_) => &[],
         }
     }
@@ -92,6 +94,7 @@ impl PreparedGuideSection {
     pub(super) fn symbol_explanation(&self) -> Option<&crate::Text> {
         match &self.body {
             GuideSectionBody::Alpha(alpha) => alpha.numeric.as_ref()?.explanation.as_ref(),
+            GuideSectionBody::AuthoredAlpha(alpha) => alpha.numeric.as_ref()?.explanation.as_ref(),
             _ => None,
         }
     }
@@ -138,7 +141,7 @@ impl GuideSlot {
     }
 }
 
-fn count(value: usize) -> Result<u32> {
+pub(super) fn count(value: usize) -> Result<u32> {
     u32::try_from(value).map_err(|_| Error::Render("discrete guide count overflow".into()))
 }
 
@@ -156,6 +159,7 @@ impl PreparedGuide {
         groups: &[crate::guides::LegendGroup],
         cell: (usize, usize),
         theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<Self>> {
         use crate::guides::LegendBody;
@@ -190,6 +194,18 @@ impl PreparedGuide {
                         )?,
                     )?)
                 }
+                LegendBody::Alpha(alpha) => GuideSectionBody::AuthoredAlpha(
+                    super::alpha::PreparedAuthoredAlphaSection::prepare(
+                        alpha,
+                        group.format.as_ref(),
+                        cell,
+                        ordinal,
+                        theme,
+                        labels,
+                        operation,
+                        &mut counts,
+                    )?,
+                ),
             };
             let section = PreparedGuideSection {
                 identity: GuideSectionIdentity::Authored(section_ordinal),
@@ -399,7 +415,7 @@ impl PreparedGuide {
     }
 }
 
-fn add(target: &mut u32, value: u32) -> Result<()> {
+pub(super) fn add(target: &mut u32, value: u32) -> Result<()> {
     *target = u32::try_from(u128::from(*target) + u128::from(value))
         .map_err(|_| Error::Render("discrete guide count overflow".into()))?;
     Ok(())
@@ -516,6 +532,7 @@ impl PreparedGuide {
                 GuideSectionBody::ContinuousColor(color) => Some(color),
                 GuideSectionBody::Symbols(_)
                 | GuideSectionBody::Alpha(_)
+                | GuideSectionBody::AuthoredAlpha(_)
                 | GuideSectionBody::Swatches(_) => None,
             })
     }

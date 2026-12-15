@@ -205,6 +205,7 @@ impl GuidePanel {
         columns: usize,
         groups: &[crate::guides::LegendGroup],
         theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Self> {
         let owner = FitScope::root()
@@ -216,6 +217,7 @@ impl GuidePanel {
                 groups,
                 (index / columns, index % columns),
                 theme,
+                labels,
                 operation,
             )?,
             owner,

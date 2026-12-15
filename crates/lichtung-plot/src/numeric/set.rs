@@ -151,21 +151,32 @@ pub(crate) fn guide_presentation(
         crate::formatting::NumericRole,
     )>,
 ) -> Result<FormattedSet> {
+    guide_presentation_with_domain(values, format, None)
+}
+
+pub(crate) fn guide_presentation_with_domain(
+    values: &[f64],
+    format: Option<(
+        &NumericFormat,
+        super::source::NumericBinding<'_>,
+        crate::formatting::NumericRangeOrigin,
+        crate::formatting::NumericRole,
+    )>,
+    explicit_domain: Option<(f64, f64)>,
+) -> Result<FormattedSet> {
     if values.iter().any(|value| !value.is_finite()) {
         return Err(Error::Data("numeric guide values must be finite".into()));
     }
     if let Some((format, source, origin, role)) = format {
-        let domain =
-            values
-                .first()
-                .zip(values.last())
-                .map(|(lower, upper)| super::context::DomainInfo {
-                    limits: (lower.to_bits(), upper.to_bits()),
-                    data: (source.owner.kind.is_some() || source.owner.shared)
-                        .then_some((lower.to_bits(), upper.to_bits())),
-                    scale: crate::coordinates::AxisScale::Linear,
-                    origin,
-                });
+        let domain = explicit_domain
+            .or_else(|| values.first().copied().zip(values.last().copied()))
+            .map(|(lower, upper)| super::context::DomainInfo {
+                limits: (lower.to_bits(), upper.to_bits()),
+                data: (source.owner.kind.is_some() || source.owner.shared)
+                    .then_some((lower.to_bits(), upper.to_bits())),
+                scale: crate::coordinates::AxisScale::Linear,
+                origin,
+            });
         let info = source.indexed(
             &crate::data::source::collect_source(
                 values

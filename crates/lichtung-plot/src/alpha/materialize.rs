@@ -138,6 +138,28 @@ fn continuous_coordinates(domain: (f64, f64), logarithmic: bool) -> Result<(f64,
     })
 }
 
+fn evaluate_builtin_sample(
+    domain: (f64, f64),
+    coordinates: (f64, f64),
+    range: (f64, f64),
+    logarithmic: bool,
+    value: f64,
+) -> Result<f64> {
+    let fraction = if value <= domain.0 {
+        0.0
+    } else if value >= domain.1 {
+        1.0
+    } else {
+        let coordinate = if logarithmic {
+            crate::numeric::log10(value)?
+        } else {
+            value
+        };
+        normalized_fraction(coordinates, coordinate)?
+    };
+    interpolate(fraction, range)
+}
+
 pub(super) fn builtin(
     source: &NumericValues,
     raw_domain: (f64, f64),
@@ -157,19 +179,7 @@ pub(super) fn builtin(
             .map(crate::numeric::operand::Operand::binary64),
     )?;
     let table = evaluations(&members, &example_values, domain, |value| {
-        let fraction = if value <= domain.0 {
-            0.0
-        } else if value >= domain.1 {
-            1.0
-        } else {
-            let coordinate = if logarithmic {
-                crate::numeric::log10(value)?
-            } else {
-                value
-            };
-            normalized_fraction(coordinates, coordinate)?
-        };
-        interpolate(fraction, range)
+        evaluate_builtin_sample(domain, coordinates, range, logarithmic, value)
     })?;
     let rule = if logarithmic {
         AlphaMapping::Log10 {
@@ -429,9 +439,15 @@ impl AlphaValues {
 }
 
 fn validate_thresholds(boundaries: &[f64], alphas: &[f64]) -> Result<()> {
-    if boundaries.iter().any(|value| !value.is_finite())
-        || boundaries.windows(2).any(|pair| pair[0] >= pair[1])
-    {
+    for &value in boundaries {
+        crate::operation::check()?;
+        if !value.is_finite() {
+            return Err(Error::Data(
+                "alpha thresholds must be finite and strictly ascending".into(),
+            ));
+        }
+    }
+    if boundaries.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err(Error::Data(
             "alpha thresholds must be finite and strictly ascending".into(),
         ));
@@ -482,7 +498,65 @@ pub(super) fn threshold(
         },
     )
 }
+fn validate_category_key(key: &RawKey) -> Result<()> {
+    crate::operation::check()?;
+    match key {
+        RawKey::Unavailable(value) => Err(Error::Data(
+            format!(
+                "categorical alpha mapping contains unavailable key: {}",
+                value.reason()
+            )
+            .into(),
+        )),
+        RawKey::Float(value) if !value.is_finite() => Err(Error::Data(
+            format!("categorical alpha mapping key must be finite; got {value}").into(),
+        )),
+        RawKey::Tuple(keys) => keys.iter().try_for_each(validate_category_key),
+        RawKey::Interval(interval) => {
+            validate_category_key(interval.left())?;
+            validate_category_key(interval.right())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn validate_authored_categories(entries: &[(RawKey, f64)]) -> Result<()> {
+    if entries.is_empty() {
+        return Err(Error::Data(
+            "categorical alpha mapping requires at least one entry".into(),
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    seen.try_reserve(entries.len()).map_err(|error| {
+        Error::Render(format!("alpha category index reservation: {error}").into())
+    })?;
+    for (key, alpha) in entries {
+        validate_category_key(key)?;
+        validated_alpha(*alpha)?;
+        if !seen.insert(key) {
+            return Err(Error::Data("duplicate categorical alpha key".into()));
+        }
+    }
+    Ok(())
+}
+
+fn lookup_evaluated(entries: &[(f64, f64)], value: f64) -> Option<f64> {
+    let target = f64::from_bits(numeric_key(value));
+    let index = entries
+        .binary_search_by(|(coord, _)| f64::from_bits(numeric_key(*coord)).total_cmp(&target))
+        .ok()?;
+    Some(entries[index].1)
+}
+
 impl AlphaMapping {
+    pub(crate) fn has_numeric_guide(&self) -> bool {
+        match self {
+            Self::Linear { .. } | Self::Log10 { .. } | Self::Continuous { .. } => true,
+            Self::Threshold { boundaries, .. } => !boundaries.is_empty(),
+            Self::Categorical(_) | Self::Undeclared => false,
+        }
+    }
+
     pub(crate) fn validate_declaration(&self) -> Result<()> {
         match self {
             Self::Undeclared => Ok(()),
@@ -506,6 +580,127 @@ impl AlphaMapping {
             } => validate_continuous_entries(domain((*a, *b))?, evaluated),
             Self::Categorical(entries) => category_indices(entries).map(|_| ()),
             Self::Threshold { boundaries, alphas } => validate_thresholds(boundaries, alphas),
+        }
+    }
+
+    /// Validate a standalone authored alpha legend mapping on its complete declaration.
+    pub(crate) fn validate_authored(&self) -> Result<()> {
+        match self {
+            Self::Undeclared => Err(Error::Data(
+                "alpha legend group requires a declared alpha mapping".into(),
+            )),
+            Self::Categorical(entries) => validate_authored_categories(entries),
+            Self::Linear { .. }
+            | Self::Log10 { .. }
+            | Self::Continuous { .. }
+            | Self::Threshold { .. } => self.validate_declaration(),
+        }
+    }
+
+    pub(crate) fn continuous_domain(&self) -> Result<(f64, f64)> {
+        match self {
+            Self::Linear { domain: [a, b], .. }
+            | Self::Log10 { domain: [a, b], .. }
+            | Self::Continuous { domain: [a, b], .. } => domain((*a, *b)),
+            Self::Categorical(_) | Self::Threshold { .. } | Self::Undeclared => Err(Error::Data(
+                "continuous alpha domain requires a continuous alpha mapping".into(),
+            )),
+        }
+    }
+
+    pub(crate) fn default_continuous_examples(&self) -> Result<Vec<f64>> {
+        representatives(self.continuous_domain()?)
+    }
+
+    pub(crate) fn validate_explicit_examples(
+        &self,
+        samples: impl IntoIterator<Item = f64>,
+    ) -> Result<Vec<f64>> {
+        let bounds = match self {
+            Self::Linear { domain: [a, b], .. }
+            | Self::Log10 { domain: [a, b], .. }
+            | Self::Continuous { domain: [a, b], .. } => domain((*a, *b))?,
+            Self::Categorical(_) | Self::Threshold { .. } | Self::Undeclared => {
+                return Err(Error::Data(
+                    "examples require a continuous alpha mapping".into(),
+                ));
+            }
+        };
+        let samples = collect_source(samples.into_iter().map(Ok))?;
+        if samples.is_empty() {
+            return Err(Error::Data(
+                "alpha legend examples require at least one sample".into(),
+            ));
+        }
+        for &value in &samples {
+            crate::operation::check()?;
+            if !value.is_finite() || value < bounds.0 || value > bounds.1 {
+                return Err(Error::Data(
+                    format!(
+                        "alpha legend example {value} must be finite and within [{}, {}]",
+                        bounds.0, bounds.1
+                    )
+                    .into(),
+                ));
+            }
+            if let Self::Continuous { evaluated, .. } = self {
+                if lookup_evaluated(evaluated, value).is_none() {
+                    return Err(Error::Data(
+                        format!("alpha mapping has no declared value for {value}").into(),
+                    ));
+                }
+            }
+        }
+        Ok(samples)
+    }
+
+    pub(crate) fn evaluate_continuous_sample(&self, value: f64) -> Result<f64> {
+        match self {
+            Self::Linear {
+                domain: [a, b],
+                range,
+            } => {
+                let bounds = domain((*a, *b))?;
+                if !value.is_finite() || value < bounds.0 || value > bounds.1 {
+                    return Err(Error::Data(
+                        "alpha legend sample lies outside its declared domain".into(),
+                    ));
+                }
+                let range = (validated_alpha(range[0])?, validated_alpha(range[1])?);
+                evaluate_builtin_sample(bounds, bounds, range, false, value)
+            }
+            Self::Log10 {
+                domain: [a, b],
+                range,
+            } => {
+                let bounds = domain((*a, *b))?;
+                if !value.is_finite() || value < bounds.0 || value > bounds.1 {
+                    return Err(Error::Data(
+                        "alpha legend sample lies outside its declared domain".into(),
+                    ));
+                }
+                let coordinates = continuous_coordinates(bounds, true)?;
+                let range = (validated_alpha(range[0])?, validated_alpha(range[1])?);
+                evaluate_builtin_sample(bounds, coordinates, range, true, value)
+            }
+            Self::Continuous {
+                domain: [a, b],
+                evaluated,
+            } => {
+                let bounds = domain((*a, *b))?;
+                if !value.is_finite() || value < bounds.0 || value > bounds.1 {
+                    return Err(Error::Data(
+                        "alpha legend sample lies outside its declared domain".into(),
+                    ));
+                }
+                let alpha = lookup_evaluated(evaluated, value).ok_or_else(|| {
+                    Error::Data(format!("alpha mapping has no declared value for {value}").into())
+                })?;
+                validated_alpha(alpha)
+            }
+            Self::Categorical(_) | Self::Threshold { .. } | Self::Undeclared => Err(Error::Render(
+                "continuous alpha sample evaluation requires a continuous mapping".into(),
+            )),
         }
     }
 }

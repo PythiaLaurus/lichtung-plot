@@ -2074,6 +2074,7 @@ impl Canvas {
                                 self.columns,
                                 groups,
                                 root,
+                                self.labels.as_ref(),
                                 &resources,
                             )?),
                         )),
