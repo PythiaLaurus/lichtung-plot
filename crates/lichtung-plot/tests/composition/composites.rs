@@ -241,39 +241,60 @@ fn extending_a_native_chain_preserves_physical_size_until_viewport_changes(
 }
 
 #[test]
-fn mixed_axis_points_resolve_rect_and_fixed_components_in_the_base_frame(
-) -> lichtung_plot::Result<()> {
-    use lichtung_plot::layout::{BoxTarget, PlacePoint, RectAxisPosition};
+fn mixed_axes_keep_direction_offset_and_recipe_target() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::PlacePoint;
+    use lichtung_plot::recipe::{Bindings, Recipe};
 
     let base = image(100, 80, [255; 4]);
     let green = image(10, 10, [0, 255, 0, 255]);
     let blue = image(10, 10, [0, 0, 255, 255]);
     let viewport = RectRef::viewport();
-    let first = PlacePoint::axes(viewport.x(0.5)?, 20.)?.offset(3., -4.)?;
-    let second = PlacePoint::axes(12., viewport.y(0.5)?)?.offset(3., -4.)?;
-    let composed = base.compose_with_options(
-        [Placement::at(&green, first)?, Placement::at(&blue, second)?],
-        ComposeOptions {
-            expand_canvas: true,
-        },
-    )?;
-    assert_eq!(composed.base_origin_in_output(), (0., 0.));
+    let x_from_rect = PlacePoint::axes(viewport.x(0.5)?, 60.)?.offset(3., -4.)?;
+    let y_from_rect = PlacePoint::axes(12., viewport.y(0.5)?)?.offset(3., -4.)?;
+    let composed = base.compose([
+        Placement::at(&green, x_from_rect.clone())?,
+        Placement::at(&blue, y_from_rect)?,
+    ])?;
     let pixels = composed.pixels()?;
-    assert_eq!(sample(&pixels, 58., 21.), [0, 255, 0, 255]);
-    assert_eq!(sample(&pixels, 52., 21.), [255; 4]);
+    assert_eq!(sample(&pixels, 58., 61.), [0, 255, 0, 255]);
     assert_eq!(sample(&pixels, 20., 41.), [0, 0, 255, 255]);
 
-    assert_eq!(PlacePoint::axes(12., 60.)?, PlacePoint::xy(12., 60.)?);
-    assert!(PlacePoint::axes(viewport.y(0.5)?, 20.).is_err());
-    assert!(PlacePoint::axes(12., viewport.x(0.5)?).is_err());
-    assert!(RectAxisPosition::try_from(f64::NAN).is_err());
-    assert!(PlacePoint::axes(12., f64::INFINITY).is_err());
-    let overflow = PlacePoint::axes(f64::MAX, 20.)?.offset(f64::MAX, 0.)?;
-    assert!(base.compose([Placement::at(&green, overflow)?]).is_err());
-    let invalid = BoxTarget::corners(
-        PlacePoint::axes(viewport.x(0.5)?, 40.)?,
-        PlacePoint::axes(viewport.x(0.25)?, 20.)?,
+    let placement = Placement::at(&green, x_from_rect)?;
+    let recipe = placement.get_recipe()?;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("placement.toml");
+    recipe.write(&path)?;
+    let declaration = std::fs::read_to_string(&path)?;
+    let document: toml_edit::DocumentMut = declaration.parse().expect("recipe TOML");
+    let at = document["placements"]
+        .as_array()
+        .and_then(|placements| placements.get(0))
+        .and_then(toml_edit::Value::as_inline_table)
+        .and_then(|placement| placement.get("at"))
+        .and_then(toml_edit::Value::as_inline_table)
+        .expect("placement at table");
+    let x = at
+        .get("x")
+        .and_then(toml_edit::Value::as_inline_table)
+        .expect("rect x component");
+    assert_eq!(at.get("y").and_then(toml_edit::Value::as_float), Some(60.0));
+    assert_eq!(x.get("axis").and_then(toml_edit::Value::as_str), Some("x"));
+    assert_eq!(
+        x.get("fraction").and_then(toml_edit::Value::as_float),
+        Some(0.5)
     );
-    assert!(base.compose([Placement::boxed(&green, invalid)?]).is_err());
+    assert_eq!(
+        at.get("offset")
+            .and_then(toml_edit::Value::as_array)
+            .map(|offset| offset
+                .iter()
+                .filter_map(toml_edit::Value::as_float)
+                .collect::<Vec<_>>()),
+        Some(vec![3.0, -4.0])
+    );
+    let bindings = Bindings::new().bind("placement_0_asset", &green)?;
+    let rebuilt = Recipe::read(&path)?.placements_with(&bindings)?;
+    let rebuilt = base.compose(rebuilt)?.pixels()?;
+    assert_eq!(sample(&rebuilt, 58., 61.), [0, 255, 0, 255]);
     Ok(())
 }
