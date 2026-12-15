@@ -10,7 +10,7 @@ pub(crate) struct Parts {
     pub(crate) labels: bool,
     pub(crate) ticks: bool,
     pub(crate) spine: bool,
-    pub(super) title: bool,
+    pub(crate) title: bool,
 }
 
 impl Default for Parts {
@@ -137,20 +137,37 @@ impl Ticks {
             title: false,
         };
         let mut source = self.axis.admit()?;
-        if self.minor {
-            if source.temporal.is_some()
-                || source.category_keys().is_some()
-                || !source.spec.minor_ticks.is_enabled()
-            {
-                return Err(Error::Data(
-                    format!("{NAME}: Ticks::minor requires enabled minor ticks on a numeric axis")
-                        .into(),
-                ));
+        match &mut source.kind {
+            super::AxisSourceKind::Borrowed { major_only, .. } => {
+                if self.minor {
+                    source.minor_only = true;
+                } else {
+                    *major_only = true;
+                }
             }
-            source.minor_only = true;
-            source.spec.minor_ticks.show_labels = self.labels;
-        } else {
-            source.spec.minor_ticks = crate::coordinates::MinorTicks::none();
+            super::AxisSourceKind::Standalone(standalone) => {
+                let is_categorical = standalone
+                    .data
+                    .as_deref()
+                    .is_some_and(|data| matches!(data.observed, super::Observed::Categories(_)));
+                if self.minor {
+                    if standalone.temporal.is_some()
+                        || is_categorical
+                        || !standalone.spec.minor_ticks.is_enabled()
+                    {
+                        return Err(Error::Data(
+                            format!(
+                                "{NAME}: Ticks::minor requires enabled minor ticks on a numeric axis"
+                            )
+                            .into(),
+                        ));
+                    }
+                    source.minor_only = true;
+                    standalone.spec.minor_ticks.show_labels = self.labels;
+                } else {
+                    standalone.spec.minor_ticks = crate::coordinates::MinorTicks::none();
+                }
+            }
         }
         Ok(source)
     }

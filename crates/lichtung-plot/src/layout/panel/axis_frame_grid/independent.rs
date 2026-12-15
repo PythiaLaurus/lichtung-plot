@@ -5,7 +5,7 @@ pub(super) use picking::TickOwnerEmitter;
 use super::{Axis, AxisRef, AxisSide, FrozenAxisPlan, LineStyle, Point2D};
 use crate::coordinates::{Aspect, AxisScale, AxisSide as Edge, AxisSource};
 use crate::layout::fit::{FitScope, PlanError};
-use crate::layout::{CoordinateLayoutInputs, PanelPath, PixelRect, Projection};
+use crate::layout::{CoordinateLayoutInputs, Layout, PanelPath, PixelRect, Projection};
 use crate::numeric::source::{AxisNumericPhase, AxisRequest, NumericBinding};
 use crate::render::backend::{Backend, PlacedText};
 use crate::render::geometry::{GeometryBox, GeometrySnapshot};
@@ -38,7 +38,7 @@ impl AxisSource {
         limits: (f64, f64),
         phase: AxisNumericPhase,
     ) -> AxisRequest<'a> {
-        let spec = &self.spec;
+        let spec = self.standalone_spec();
         AxisRequest::for_axis(
             binding,
             if self.side.is_horizontal() {
@@ -59,9 +59,10 @@ impl AxisSource {
     }
 
     fn projection(&self, panel: PixelRect, range: (f64, f64)) -> Result<Projection> {
-        let scale = self.spec.scale.clone();
-        let reverse = self.spec.reversed;
-        let breaks = self.spec.breaks.clone();
+        let spec = self.standalone_spec();
+        let scale = spec.scale.clone();
+        let reverse = spec.reversed;
+        let breaks = spec.breaks.clone();
         // Projection has two coordinate channels. Only the selected channel
         // has a scientific mapping, tick source or text owner.
         let unit = (0., 1.);
@@ -129,8 +130,8 @@ impl AxisSource {
         PlanError,
     > {
         let side = self.orientation();
-        let spec = &self.spec;
-        if let Some(temporal) = &self.temporal {
+        let spec = self.standalone_spec();
+        if let Some(temporal) = self.temporal() {
             let (plan, values) = temporal.layout_ticks_with_values(
                 spec,
                 projection,
@@ -196,7 +197,7 @@ impl AxisSource {
         }
         let side = self.orientation();
         let reference = if horizontal { AxisRef::X } else { AxisRef::Y };
-        let spec = &self.spec;
+        let spec = self.standalone_spec();
         let labels = self.parts.labels && !theme.tick_text_appearance(side).hidden();
         let major_labels = self.major_labels(theme);
         let categorical = !categories.is_empty();
@@ -224,7 +225,7 @@ impl AxisSource {
             &projection,
             usize::from(!horizontal),
             self.provenance(),
-            self.temporal.is_none() && categories.is_empty(),
+            self.temporal().is_none() && categories.is_empty(),
             labels,
             theme,
             || Ok(binding),
@@ -240,12 +241,13 @@ impl AxisSource {
             temporal_major,
             (!self.minor_only).then_some(category_keys).flatten(),
             ticks.unlabelled,
+            None,
             &minor.ticks,
             minor.numeric.as_deref(),
             minor.source_indices,
         )?;
         let axis = Axis {
-            label: self.title.clone(),
+            label: self.standalone_title().cloned(),
             ticks: ticks.ticks,
             minor_ticks: minor.ticks,
             minor_numeric: minor.numeric,
@@ -260,19 +262,219 @@ impl AxisSource {
             numeric: ticks.numeric,
             temporal_context: ticks.temporal_context,
         };
+        self.freeze_panel_plan(
+            panel,
+            &projection,
+            side,
+            reference,
+            &axis,
+            None,
+            tick_picking,
+            theme,
+            Some(binding),
+            scope,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "consumes the supplier Plot's selected layout and optional borrowed-axis capture on the target panel span"
+    )]
+    pub(crate) fn measure_borrowed(
+        &self,
+        panel: PixelRect,
+        source_layout: &Layout,
+        source_side: usize,
+        source_capture: Option<&crate::layout::panel::BorrowedAxisSource>,
+        theme: &TextRequestContext<'_, '_>,
+        operation: &crate::font::canonical::OperationContext,
+        scope: &FitScope,
+    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
+        crate::operation::check()?;
+        if !self.visible {
+            return Ok(None);
+        }
+        assert!(
+            self.is_borrowed(),
+            "borrowed measurement called on standalone axis"
+        );
+        let horizontal = self.side.is_horizontal();
+        let side = self.orientation();
+        let reference = if horizontal { AxisRef::X } else { AxisRef::Y };
+        let source_axis_side = if source_side == 0 {
+            AxisSide::Bottom
+        } else {
+            AxisSide::Left
+        };
+        let source_nonlinear = !source_layout
+            .projection
+            .axis_mapping(source_axis_side)
+            .scale
+            .is_linear();
+        let projection =
+            source_layout
+                .projection
+                .reproject_axis(source_axis_side, horizontal, panel)?;
+        let source_axis = if source_side == 0 {
+            &source_layout.x_axis
+        } else {
+            &source_layout.y_axis
+        };
+        let built = self.build_borrowed_axis(
+            source_axis,
+            source_capture,
+            source_nonlinear,
+            side,
+            theme,
+            operation.pick_collector.is_some(),
+        )?;
+        self.freeze_panel_plan(
+            panel,
+            &projection,
+            side,
+            reference,
+            &built.axis,
+            built.minor_scaled,
+            built.tick_picking,
+            theme,
+            None,
+            scope,
+        )
+    }
+
+    fn build_borrowed_axis<'a>(
+        &self,
+        source_axis: &Axis,
+        source_capture: Option<&'a crate::layout::panel::BorrowedAxisSource>,
+        source_nonlinear: bool,
+        side: AxisSide,
+        theme: &TextRequestContext<'_, '_>,
+        capture_picking: bool,
+    ) -> Result<BuiltBorrowedAxis<'a>> {
+        let labels = self.parts.labels && !theme.tick_text_appearance(side).hidden();
+        let major_labels = self.major_labels(theme);
+        let major_scaled = if self.minor_only {
+            None
+        } else {
+            validated_scaled(
+                source_capture.and_then(|capture| capture.major_scaled.as_deref()),
+                source_axis.ticks.len(),
+                source_nonlinear,
+                "major",
+            )?
+        };
+        let (ticks, numeric, unlabelled_major) = borrowed_major_payload(
+            source_axis,
+            source_capture,
+            major_scaled,
+            self.minor_only,
+            major_labels,
+            capture_picking,
+        )?;
+        let (minor_ticks, minor_numeric, unlabelled_minor, minor_source_indices) =
+            borrowed_minor_payload(
+                source_axis,
+                source_capture,
+                self.borrowed_major_only(),
+                labels,
+                capture_picking,
+            )?;
+        let minor_scaled = validated_scaled(
+            source_capture.and_then(|capture| capture.minor_scaled.as_deref()),
+            minor_ticks.len(),
+            source_nonlinear,
+            "minor",
+        )?;
+        admit_borrowed_text(
+            theme,
+            side,
+            source_axis.explicit_ticks,
+            major_labels,
+            labels,
+            &ticks,
+            numeric.as_deref(),
+            &minor_ticks,
+            minor_numeric.as_deref(),
+        )?;
+        let title = if self.parts.title {
+            self.borrowed_title_override()
+                .or(source_axis.label.as_ref())
+                .map(crate::Text::try_copy)
+                .transpose()?
+        } else {
+            None
+        };
+        let tick_picking = picking::AxisTickPickData::capture(
+            capture_picking,
+            None,
+            None,
+            unlabelled_major,
+            unlabelled_minor,
+            &minor_ticks,
+            minor_numeric.as_deref(),
+            minor_source_indices,
+        )?;
+        let axis = Axis {
+            label: title,
+            ticks,
+            minor_ticks,
+            minor_numeric,
+            tick_labels_visible: labels,
+            category_labels: crate::coordinates::CategoryLabelSelection::all(),
+            explicit_ticks: source_axis.explicit_ticks,
+            assigned_tick_width: None,
+            assigned_cells: None,
+            source: source_axis.source,
+            numeric,
+            temporal_context: None,
+        };
+        Ok(BuiltBorrowedAxis {
+            axis,
+            minor_scaled,
+            tick_picking,
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "freezes both standalone and borrowed axis plans through one measurement path"
+    )]
+    fn freeze_panel_plan(
+        &self,
+        panel: PixelRect,
+        projection: &Projection,
+        side: AxisSide,
+        reference: AxisRef,
+        axis: &Axis,
+        minor_scaled: Option<&[f64]>,
+        tick_picking: Option<picking::AxisTickPickData>,
+        theme: &TextRequestContext<'_, '_>,
+        temporal_binding: Option<NumericBinding<'_>>,
+        scope: &FitScope,
+    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
+        let horizontal = self.side.is_horizontal();
         let standard = self.layout_inputs(theme)?;
         let style = standard
             .axes
             .get_frame()
             .map(|frame| crate::theme::axis::stroke_style(frame.get_stroke()))
             .transpose()?;
-        let mut axis = axis.measure(&projection, side, theme, &standard, scope)?;
+        let mut axis = axis.measure_with_scaled(
+            projection,
+            side,
+            theme,
+            &standard,
+            scope,
+            minor_scaled,
+            None,
+        )?;
         // Discontinuities belong to this spine, even with tick strokes off.
         axis.break_style.clone_from(&style);
         if matches!(self.side, Edge::Top | Edge::Right) {
             axis.opposite(panel, horizontal)?;
         }
         if axis.temporal_context.is_some() {
+            let binding = temporal_binding.expect("temporal axis retains numeric binding");
             let (row, column) = binding.owner.canvas.expect("Canvas axis owner");
             let owner = crate::layout::PanelPath::root().panel(row, column);
             axis.register_context_owner(binding.operation, &owner, reference.clone())?;
@@ -281,6 +483,213 @@ impl AxisSource {
             .map(Some)
             .map_err(Into::into)
     }
+}
+
+struct BuiltBorrowedAxis<'a> {
+    axis: Axis,
+    minor_scaled: Option<&'a [f64]>,
+    tick_picking: Option<picking::AxisTickPickData>,
+}
+
+type BorrowedMajorPayload = (
+    Vec<crate::layout::DisplayTick>,
+    Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    Option<crate::layout::panel::UnlabelledOperands>,
+);
+
+type BorrowedMinorPayload = (
+    Vec<crate::layout::AxisTick>,
+    Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    Option<crate::layout::panel::UnlabelledOperands>,
+    Option<Vec<usize>>,
+);
+
+fn validated_scaled<'a>(
+    values: Option<&'a [f64]>,
+    expected_len: usize,
+    nonlinear: bool,
+    kind: &str,
+) -> Result<Option<&'a [f64]>> {
+    if expected_len == 0 {
+        return Ok(None);
+    }
+    if nonlinear && values.is_none_or(|scaled| scaled.len() != expected_len) {
+        return Err(Error::Render(
+            format!("borrowed nonlinear axis missing supplier scaled {kind} coordinates").into(),
+        ));
+    }
+    Ok(values)
+}
+
+fn borrowed_major_payload(
+    source_axis: &Axis,
+    source_capture: Option<&crate::layout::panel::BorrowedAxisSource>,
+    major_scaled: Option<&[f64]>,
+    minor_only: bool,
+    major_labels: bool,
+    capture_picking: bool,
+) -> Result<BorrowedMajorPayload> {
+    if minor_only {
+        return Ok((Vec::new(), None, None));
+    }
+    let ticks = crate::data::source::collect_source(source_axis.ticks.iter().enumerate().map(
+        |(index, tick)| {
+            let scaled = major_scaled.map(|values| values[index]).or(tick.scaled);
+            let label = if major_labels {
+                tick.label.try_copy()?
+            } else if tick.suppressed() {
+                crate::Text::new("")
+            } else {
+                tick.label.appearance_only()
+            };
+            Ok(crate::layout::DisplayTick {
+                position: tick.position,
+                scaled,
+                label,
+            })
+        },
+    ))?;
+    let has_major = !ticks.is_empty();
+    if major_labels && has_major {
+        let numeric = source_axis.numeric.clone();
+        let unlabelled = if capture_picking && numeric.is_none() {
+            source_capture
+                .and_then(|pick| pick.unlabelled_major.as_ref())
+                .map(picking::try_copy_unlabelled)
+                .transpose()?
+        } else {
+            None
+        };
+        return Ok((ticks, numeric, unlabelled));
+    }
+    let unlabelled = if capture_picking && has_major {
+        match source_axis.numeric.as_deref() {
+            Some(set) => Some(picking::unlabelled_from_set(set)?),
+            None => source_capture
+                .and_then(|pick| pick.unlabelled_major.as_ref())
+                .map(picking::try_copy_unlabelled)
+                .transpose()?,
+        }
+    } else {
+        None
+    };
+    Ok((ticks, None, unlabelled))
+}
+
+fn borrowed_minor_payload(
+    source_axis: &Axis,
+    source_capture: Option<&crate::layout::panel::BorrowedAxisSource>,
+    major_only: bool,
+    labels: bool,
+    capture_picking: bool,
+) -> Result<BorrowedMinorPayload> {
+    if major_only {
+        return Ok((Vec::new(), None, None, None));
+    }
+    let minor_ticks =
+        crate::data::source::collect_source(source_axis.minor_ticks.iter().map(|tick| {
+            let label = if labels {
+                crate::data::source::copy_source_string(&tick.label)?
+            } else {
+                String::new()
+            };
+            Ok(crate::layout::AxisTick::new(tick.position, label))
+        }))?;
+    let has_minor = !minor_ticks.is_empty();
+    let copy_slots = || {
+        source_capture
+            .and_then(|pick| pick.minor_source_indices.as_deref())
+            .map(|indices| crate::data::source::collect_source(indices.iter().copied().map(Ok)))
+            .transpose()
+    };
+    if labels && has_minor {
+        let minor_numeric = source_axis.minor_numeric.clone();
+        let minor_slots = if capture_picking && minor_numeric.is_none() {
+            copy_slots()?
+        } else {
+            None
+        };
+        return Ok((minor_ticks, minor_numeric, None, minor_slots));
+    }
+    if capture_picking && has_minor {
+        if let Some(set) = source_axis.minor_numeric.as_deref() {
+            return Ok((
+                minor_ticks,
+                None,
+                Some(picking::unlabelled_from_set(set)?),
+                None,
+            ));
+        }
+        return Ok((minor_ticks, None, None, copy_slots()?));
+    }
+    Ok((minor_ticks, None, None, None))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "admits visible borrowed tick labels and explanations under the destination Canvas theme"
+)]
+fn admit_borrowed_text(
+    theme: &TextRequestContext<'_, '_>,
+    side: AxisSide,
+    explicit_ticks: bool,
+    major_labels: bool,
+    labels: bool,
+    ticks: &[crate::layout::DisplayTick],
+    numeric: Option<&crate::numeric::set::FormattedSet>,
+    minor_ticks: &[crate::layout::AxisTick],
+    minor_numeric: Option<&crate::numeric::set::FormattedSet>,
+) -> Result<()> {
+    if major_labels && !ticks.is_empty() {
+        if let Some(set) = numeric {
+            set.admit_explanation(theme, &theme.typography.axes.tick_label)?;
+        }
+        if !explicit_ticks {
+            let tick_role = theme.tick_text_appearance(side);
+            let environment = theme.text.prepared_font_environment()?;
+            for tick in ticks {
+                crate::operation::check()?;
+                if tick.suppressed() {
+                    continue;
+                }
+                if tick.label.needs_prose() || tick.label.get_style().is_some() {
+                    theme.text.admit_explanation(&tick.label, tick_role.theme)?;
+                } else {
+                    environment
+                        .admit_text(
+                            tick_role.theme.get_stack(),
+                            tick_role.theme.get_weight().into(),
+                            tick.label.as_str(),
+                            None,
+                        )
+                        .map_err(Error::from)?;
+                }
+            }
+        }
+    }
+    if labels && !minor_ticks.is_empty() {
+        if let Some(set) = minor_numeric {
+            set.admit_explanation(theme, &theme.typography.axes.tick_label)?;
+        }
+        if minor_ticks.iter().any(|tick| !tick.label.is_empty()) {
+            let tick_role = theme.tick_text_appearance(side);
+            let environment = theme.text.prepared_font_environment()?;
+            for minor in minor_ticks {
+                crate::operation::check()?;
+                if !minor.label.is_empty() {
+                    environment
+                        .admit_text(
+                            tick_role.theme.get_stack(),
+                            tick_role.theme.get_weight().into(),
+                            &minor.label,
+                            None,
+                        )
+                        .map_err(Error::from)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 impl AxisPanelPlan {

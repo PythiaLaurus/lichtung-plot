@@ -24,18 +24,25 @@ pub(super) struct AxisTickPickData {
     category_keys: Option<Vec<RawKey>>,
     /// Exact major numeric operands and optional callback slots when major labels are hidden.
     unlabelled_major: Option<UnlabelledOperands>,
-    /// Exact numeric minor tick positions when `FrozenAxisPlan::numeric[1]` is absent.
+    /// Exact minor numeric operands and optional declared slots when a frozen minor set is hidden.
+    unlabelled_minor: Option<UnlabelledOperands>,
+    /// Exact numeric minor tick positions when `FrozenAxisPlan::numeric[1]` and `unlabelled_minor` are absent.
     minor_positions: Vec<f64>,
-    /// Original declared minor slots for `MinorTicks::positions` when `numeric[1]` is absent.
+    /// Original declared minor slots for `MinorTicks::positions` when `numeric[1]` and `unlabelled_minor` are absent.
     minor_source_indices: Option<Vec<usize>>,
 }
 
 impl AxisTickPickData {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "captures all optional scientific tick metadata in one guarded constructor"
+    )]
     pub(super) fn capture(
         capture: bool,
         temporal_major: Option<Vec<AxisValue>>,
         category_keys: Option<&[RawKey]>,
         unlabelled_major: Option<UnlabelledOperands>,
+        unlabelled_minor: Option<UnlabelledOperands>,
         minor_ticks: &[crate::layout::AxisTick],
         minor_numeric: Option<&FormattedSet>,
         minor_source_indices: Option<Vec<usize>>,
@@ -48,6 +55,7 @@ impl AxisTickPickData {
             .transpose()?;
         let (minor_positions, minor_source_indices) = if category_keys.is_none()
             && minor_numeric.is_none()
+            && unlabelled_minor.is_none()
         {
             (
                 crate::data::source::collect_source(minor_ticks.iter().map(|t| Ok(t.position)))?,
@@ -60,10 +68,43 @@ impl AxisTickPickData {
             temporal_major,
             category_keys,
             unlabelled_major,
+            unlabelled_minor,
             minor_positions,
             minor_source_indices,
         }))
     }
+}
+
+pub(super) fn unlabelled_from_set(set: &FormattedSet) -> Result<UnlabelledOperands> {
+    let operands = crate::data::source::collect_source(set.members.iter().cloned().map(Ok))?;
+    let has_explicit = set.context.as_deref().is_some_and(|ctx| {
+        ctx.values
+            .iter()
+            .enumerate()
+            .any(|(i, value)| matches!(value.identity, Identity::Tick(_, idx) if idx != i))
+    });
+    let source_indices = if has_explicit {
+        Some(crate::data::source::collect_source(
+            (0..operands.len()).map(|i| Ok(source_index_from_set(set, i))),
+        )?)
+    } else {
+        None
+    };
+    Ok(UnlabelledOperands {
+        operands,
+        source_indices,
+    })
+}
+
+pub(super) fn try_copy_unlabelled(source: &UnlabelledOperands) -> Result<UnlabelledOperands> {
+    Ok(UnlabelledOperands {
+        operands: crate::data::source::collect_source(source.operands.iter().cloned().map(Ok))?,
+        source_indices: source
+            .source_indices
+            .as_deref()
+            .map(|indices| crate::data::source::collect_source(indices.iter().copied().map(Ok)))
+            .transpose()?,
+    })
 }
 
 /// Registers guide pick owners for drawn independent axis ticks during final scene capture.
@@ -151,6 +192,19 @@ impl<'a> TickOwnerEmitter<'a> {
                 Error::Render("independent minor tick operand metadata mismatch".into())
             })?;
             let source_index = source_index_from_set(set, index);
+            AxisTickHit::from_operand(self.axis.clone(), true, source_index, operand)?
+        } else if let Some(unlabelled) = &self.data.unlabelled_minor {
+            let operand = unlabelled.operands.get(index).cloned().ok_or_else(|| {
+                Error::Render("independent unlabelled minor tick operand metadata mismatch".into())
+            })?;
+            let source_index = match unlabelled.source_indices.as_deref() {
+                Some(indices) => *indices.get(index).ok_or_else(|| {
+                    Error::Render(
+                        "independent unlabelled minor tick source index metadata mismatch".into(),
+                    )
+                })?,
+                None => index,
+            };
             AxisTickHit::from_operand(self.axis.clone(), true, source_index, operand)?
         } else {
             let position = *self.data.minor_positions.get(index).ok_or_else(|| {

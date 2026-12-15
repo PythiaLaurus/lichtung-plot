@@ -1,7 +1,7 @@
 //! Grid-owned ruler measurements. The spine and both endpoint bands belong
 //! inside this allocation; they do not create plot gutters in adjacent cells.
 use super::{Canvas, Root};
-use crate::coordinates::{AxisSide, AxisSource, TimeFormat, TimeTicks};
+use crate::coordinates::{AxisRef, AxisSide, AxisSource, TimeFormat, TimeTicks};
 use crate::layout::canvas::MINIMUM_PANEL_SPAN;
 use crate::layout::fit::{self, FitKind, FitOutcome, FitScope};
 use crate::layout::kernel::{FeedbackRound, PreparedStage};
@@ -12,6 +12,8 @@ use crate::layout::{
 };
 use crate::numeric::context::OwnerInfo;
 use crate::numeric::source::{AxisNumericPhase, NumericBinding};
+use crate::orchestrator::registration::PlotRegistration;
+use crate::orchestrator::root::{BorrowedAxisTarget, CanvasAnchor, PreparedAxisAnchor};
 use crate::text::TextRequestContext;
 use crate::{Error, Result};
 
@@ -29,6 +31,15 @@ struct AxisProbe {
     deferred: bool,
     labels: Vec<crate::Text>,
     explanation: Option<crate::Text>,
+}
+
+struct VerticalPreference<'a> {
+    ticks: bool,
+    label_extent: f64,
+    explanation: Option<&'a crate::Text>,
+    title: Option<&'a crate::Text>,
+    fixed_labels: bool,
+    has_minor_format: bool,
 }
 
 fn zero(
@@ -69,6 +80,18 @@ impl AxisSource {
         )
     }
 
+    fn borrowed_title<'a>(
+        &'a self,
+        supplier: &'a PlotRegistration<'_>,
+        side: usize,
+    ) -> Option<&'a crate::Text> {
+        if !self.parts.title {
+            return None;
+        }
+        self.borrowed_title_override()
+            .or_else(|| supplier.axes.label(side))
+    }
+
     pub(super) fn census(
         &self,
         cell: &ComponentAddress,
@@ -80,12 +103,13 @@ impl AxisSource {
         if !self.visible {
             return Ok(());
         }
+        let spec = self.standalone_spec();
         let owner = self.address(cell)?;
         PreparedTextRequirement::push_authored(
             requirements,
             owner.clone(),
             PreparedTextRole::AxisTitle,
-            self.title.as_ref(),
+            self.standalone_title(),
             &theme.typography.axes.axis_title,
             false,
             Some(stage),
@@ -96,13 +120,51 @@ impl AxisSource {
         // Generated text is admitted by reached numeric probes and actual sets.
         let role = theme.tick_text_appearance(self.orientation());
         let labels = if categories.is_empty() {
-            DisplayTick::visible_labels(self.spec.exact_labels(), role)?
+            DisplayTick::visible_labels(spec.exact_labels(), role)?
         } else {
-            DisplayTick::category_labels(categories, &self.spec.category_labels, role)?
+            DisplayTick::category_labels(categories, &spec.category_labels, role)?
         };
         crate::layout::text::push_tick_labels(requirements, &owner, labels, role, Some(stage))
     }
 
+    pub(super) fn census_borrowed(
+        &self,
+        cell: &ComponentAddress,
+        theme: &TextRequestContext<'_, '_>,
+        supplier: &PlotRegistration<'_>,
+        side: usize,
+        requirements: &mut Vec<PreparedTextRequirement>,
+        stage: &mut PreparedStage<'_>,
+    ) -> Result<()> {
+        if !self.visible {
+            return Ok(());
+        }
+        let owner = self.address(cell)?;
+        PreparedTextRequirement::push_authored(
+            requirements,
+            owner.clone(),
+            PreparedTextRole::AxisTitle,
+            self.borrowed_title(supplier, side),
+            &theme.typography.axes.axis_title,
+            false,
+            Some(stage),
+        )?;
+        if !self.major_labels(theme) {
+            return Ok(());
+        }
+        let (spec, _) = supplier.effective_ticks(side);
+        if !spec.has_exact() {
+            return Ok(());
+        }
+        let role = theme.tick_text_appearance(self.orientation());
+        let labels = DisplayTick::visible_labels(spec.exact_labels(), role)?;
+        crate::layout::text::push_tick_labels(requirements, &owner, labels, role, Some(stage))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "standalone axis intrinsics compute hard minimum, natural span, and vertical gutter in one pass"
+    )]
     pub(super) fn intrinsics(
         &self,
         theme: &TextRequestContext<'_, '_>,
@@ -121,15 +183,17 @@ impl AxisSource {
         if !self.visible {
             return Ok(intrinsic);
         }
+        let spec = self.standalone_spec();
+        let title = self.standalone_title();
         let vertical = !self.side.is_horizontal();
         let role = theme.tick_text_appearance(self.orientation());
-        if let Some(title) = &self.title {
+        if let Some(title) = title {
             hard = Axis::title_minimum(theme, title, vertical)?.max(hard);
         }
         let major_labels = self.major_labels(theme);
         let categorical = !categories.is_empty();
         let category_labels = if major_labels && categorical {
-            DisplayTick::category_labels(categories, &self.spec.category_labels, role)?
+            DisplayTick::category_labels(categories, &spec.category_labels, role)?
         } else {
             Vec::new()
         };
@@ -138,14 +202,14 @@ impl AxisSource {
                 theme,
                 categories.len(),
                 &category_labels,
-                &self.spec.category_labels,
+                &spec.category_labels,
                 self.orientation(),
             )?;
             hard = hard.max(span).max(intrinsic.range.1 / 1024.);
-        } else if major_labels && self.spec.has_exact() {
+        } else if major_labels && spec.has_exact() {
             hard = hard.max(Axis::exact_minimum(
                 theme,
-                self.spec.exact_labels(),
+                spec.exact_labels(),
                 role,
                 usize::from(vertical),
             )?);
@@ -174,10 +238,10 @@ impl AxisSource {
         let labels = if categorical || !major_labels {
             category_labels
         } else {
-            DisplayTick::visible_labels(self.spec.exact_labels().chain(&probe.labels), role)?
+            DisplayTick::visible_labels(spec.exact_labels().chain(&probe.labels), role)?
         };
         if natural_span {
-            let ch = self.character_width(theme, &labels)?;
+            let ch = self.character_width(theme, &labels, title)?;
             intrinsic.preferred_span = hard.max(
                 if ch == 0.
                     && (probe.deferred || !major_labels && (self.parts.ticks || self.parts.spine))
@@ -196,8 +260,17 @@ impl AxisSource {
             } else {
                 Axis::label_gutter(theme, labels, self.orientation())?
             };
-            intrinsic.preferred_width =
-                self.vertical_preference(theme, probe.ticks, extent, probe.explanation.as_ref())?;
+            intrinsic.preferred_width = self.vertical_preference(
+                theme,
+                &VerticalPreference {
+                    ticks: probe.ticks,
+                    label_extent: extent,
+                    explanation: probe.explanation.as_ref(),
+                    title,
+                    fixed_labels: spec.has_exact() || categorical,
+                    has_minor_format: spec.minor_ticks.get_format().is_some(),
+                },
+            )?;
         } else if categorical && self.parts.spine {
             // Natural width is chosen before gutter feedback. Include both
             // stroke caps so the inset spine still fits all category bands.
@@ -213,10 +286,99 @@ impl AxisSource {
         Ok(intrinsic)
     }
 
+    pub(super) fn borrowed_intrinsics(
+        &self,
+        theme: &TextRequestContext<'_, '_>,
+        supplier: &PlotRegistration<'_>,
+        channel: usize,
+        root_request: crate::layout::RootRequest,
+    ) -> Result<AxisIntrinsics> {
+        let mut hard = MINIMUM_PANEL_SPAN;
+        let mut intrinsic = AxisIntrinsics {
+            range: (0., 1.),
+            hard,
+            preferred_span: hard,
+            preferred_width: hard,
+        };
+        if !self.visible {
+            return Ok(intrinsic);
+        }
+        let vertical = !self.side.is_horizontal();
+        let role = theme.tick_text_appearance(self.orientation());
+        let title = self.borrowed_title(supplier, channel);
+        if let Some(title) = title {
+            hard = Axis::title_minimum(theme, title, vertical)?.max(hard);
+        }
+        let (spec, _) = supplier.effective_ticks(channel);
+        let major_labels = self.major_labels(theme);
+        if major_labels && spec.has_exact() {
+            hard = hard.max(Axis::exact_minimum(
+                theme,
+                spec.exact_labels(),
+                role,
+                usize::from(vertical),
+            )?);
+        }
+        intrinsic.hard = hard;
+        let natural_width = root_request.exact_width().is_none();
+        let natural_span = if vertical {
+            root_request.automatic_height()
+        } else {
+            natural_width
+        };
+        if !natural_span && !natural_width {
+            return Ok(intrinsic);
+        }
+
+        // Never invoke the supplier's locator or formatter callbacks during intrinsics;
+        // use static exact labels / title when present and geometric preferences otherwise.
+        let labels = if major_labels && spec.has_exact() {
+            DisplayTick::visible_labels(spec.exact_labels(), role)?
+        } else {
+            Vec::new()
+        };
+        let deferred = major_labels && !spec.has_exact();
+        if natural_span {
+            let ch = self.character_width(theme, &labels, title)?;
+            intrinsic.preferred_span = hard.max(
+                if ch == 0. && (deferred || !major_labels && (self.parts.ticks || self.parts.spine))
+                {
+                    66. * role.theme.get_font_size() / 2.
+                } else {
+                    66. * ch
+                },
+            );
+        }
+        if vertical && natural_width {
+            let extent = if !major_labels {
+                0.
+            } else if deferred {
+                self.deferred_gutter(theme)?
+            } else {
+                Axis::label_gutter(theme, labels, self.orientation())?
+            };
+            intrinsic.preferred_width = self.vertical_preference(
+                theme,
+                &VerticalPreference {
+                    ticks: true,
+                    label_extent: extent,
+                    explanation: None,
+                    title,
+                    fixed_labels: spec.has_exact(),
+                    has_minor_format: spec.minor_ticks.get_format().is_some(),
+                },
+            )?;
+        } else {
+            intrinsic.preferred_width = intrinsic.preferred_span;
+        }
+        Ok(intrinsic)
+    }
+
     fn character_width(
         &self,
         theme: &TextRequestContext<'_, '_>,
         labels: &[(usize, &crate::Text)],
+        title: Option<&crate::Text>,
     ) -> Result<f64> {
         let role = theme.tick_text_appearance(self.orientation());
         let mut ch = 0_f64;
@@ -227,7 +389,7 @@ impl AxisSource {
             ch = ch.max(zero(theme, label, label.appearance(role))?);
         }
         if ch == 0. {
-            if let Some(title) = &self.title {
+            if let Some(title) = title {
                 ch = zero(
                     theme,
                     title,
@@ -244,15 +406,16 @@ impl AxisSource {
         raw: (f64, f64),
         binding: NumericBinding<'_>,
     ) -> Result<AxisProbe> {
-        if self.spec.has_exact() || self.category_keys().is_some() || !self.major_labels(theme) {
+        let spec = self.standalone_spec();
+        if spec.has_exact() || self.category_keys().is_some() || !self.major_labels(theme) {
             return Ok(AxisProbe {
                 ticks: true,
                 ..AxisProbe::default()
             });
         }
-        let policy = self.spec.time_generation.as_ref();
+        let policy = spec.time_generation.as_ref();
         if policy.is_some_and(TimeTicks::is_function)
-            || (self.spec.generation.position_function().is_some() && self.spec.format.is_none())
+            || (spec.generation.position_function().is_some() && spec.format.is_none())
         {
             return Ok(AxisProbe {
                 ticks: true,
@@ -260,7 +423,7 @@ impl AxisSource {
                 ..AxisProbe::default()
             });
         }
-        if let Some(temporal) = &self.temporal {
+        if let Some(temporal) = self.temporal() {
             if let Some(set) = temporal.fixed_ticks(policy)? {
                 return Ok(AxisProbe {
                     ticks: !set.ticks.is_empty(),
@@ -281,8 +444,8 @@ impl AxisSource {
                 explanation: None,
             });
         }
-        let limits = if self.spec.scale.is_log10() || self.spec.format.is_some() {
-            self.spec.scale.validate_range(raw, self.side.as_str())?
+        let limits = if spec.scale.is_log10() || spec.format.is_some() {
+            spec.scale.validate_range(raw, self.side.as_str())?
         } else {
             raw
         };
@@ -306,10 +469,10 @@ impl AxisSource {
     fn deferred_gutter(&self, theme: &TextRequestContext<'_, '_>) -> Result<f64> {
         let role = theme.tick_text_appearance(self.orientation()).theme;
         let em = role.get_font_size();
-        let Some(temporal) = &self.temporal else {
+        let Some(temporal) = self.temporal() else {
             return Ok(6. * em / 2.);
         };
-        let policy = self.spec.time_generation.as_ref();
+        let policy = self.standalone_spec().time_generation.as_ref();
         let context = policy
             .and_then(TimeTicks::get_format)
             .and_then(TimeFormat::get_show_context);
@@ -345,9 +508,7 @@ impl AxisSource {
     fn vertical_preference(
         &self,
         theme: &TextRequestContext<'_, '_>,
-        ticks: bool,
-        label_extent: f64,
-        explanation: Option<&crate::Text>,
+        input: &VerticalPreference<'_>,
     ) -> Result<f64> {
         use crate::layout::interior::sizing::axis_text_preference;
         use crate::theme::AxisLengths;
@@ -364,7 +525,7 @@ impl AxisSource {
             }
             if self.parts.labels && !theme.tick_text_appearance(self.orientation()).hidden() {
                 width += self.deferred_gutter(theme)?;
-                if self.spec.minor_ticks.get_format().is_some() {
+                if input.has_minor_format {
                     // Allow one rotated explanation line until actual text is known.
                     let label = &standard.tick_label;
                     let spacing = standard
@@ -385,12 +546,12 @@ impl AxisSource {
             .frame
             .map_or(0., |f| f64::from(f.get_stroke().get_width()) / 2.);
         let mut band = chrome
-            .outward(self.orientation(), ticks)?
-            .add_pixels(label_extent)?;
+            .outward(self.orientation(), input.ticks)?
+            .add_pixels(input.label_extent)?;
         let mut decorated = false;
         for (text, role) in [
-            (self.title.as_ref(), &standard.axis_title),
-            (explanation, &standard.tick_label),
+            (input.title, &standard.axis_title),
+            (input.explanation, &standard.tick_label),
         ] {
             if let Some(text) = text {
                 let (size, width) = axis_text_preference(theme, text, role, 1)?;
@@ -415,11 +576,7 @@ impl AxisSource {
         }
         Ok(AxisLengths::hard(&band)?
             + crate::layout::kernel::required_length(frame)?
-            + if self.spec.has_exact()
-                || self.category_keys().is_some()
-                || !ticks
-                || !self.major_labels(theme)
-            {
+            + if input.fixed_labels || !input.ticks || !self.major_labels(theme) {
                 MINIMUM_PANEL_SPAN
             } else {
                 // Preserve the declared Grid track preference inside the
@@ -467,6 +624,31 @@ impl AxisSource {
             })
     }
 
+    fn plan_borrowed(
+        &self,
+        root: &Root<'_>,
+        cell: (usize, usize),
+        panel: PixelRect,
+        supplier: &crate::spec::PlotRenderResult,
+        source_side: usize,
+        scope: &FitScope,
+    ) -> Result<FitOutcome<Option<AxisPanelPlan>>> {
+        let source_capture = supplier
+            .borrowed_axes
+            .as_deref()
+            .and_then(|pair| pair[source_side].as_ref());
+        fit::outcome(self.measure_borrowed(
+            panel,
+            &supplier.layout,
+            source_side,
+            source_capture,
+            &root.request(),
+            &root.operation,
+            scope,
+        ))
+        .map_err(|error| error.with_prefix(&format!("Canvas {cell:?} {} axis", self.side.as_str())))
+    }
+
     pub(super) fn minimum(
         &self,
         intrinsic: AxisIntrinsics,
@@ -501,11 +683,143 @@ pub(super) struct AxisPanel {
     pub plan: Option<AxisPanelPlan>,
 }
 
+fn resolve_borrowed_step<'a>(
+    placements: &'a super::placement::Placements,
+    step: &crate::layout::PanelStep,
+    named_index: &mut Option<std::collections::HashMap<&'a str, usize>>,
+) -> Result<usize> {
+    match step {
+        crate::layout::PanelStep::Cell(row, column) => placements.anchor_index(*row, *column),
+        crate::layout::PanelStep::Named(name) => {
+            let index = match named_index.as_ref() {
+                Some(index) => index,
+                None => named_index.insert(placements.build_name_index()?),
+            };
+            index
+                .get(name.as_str())
+                .copied()
+                .ok_or_else(|| super::placement::Placements::unknown_name_error(name))
+        }
+        other => placements.resolve_step(other),
+    }
+}
+
 impl Canvas {
-    pub(super) fn measure_axes(
+    /// Resolve and validate every [`Axis::from_panel`](crate::coordinates::Axis::from_panel)
+    /// declaration against the current Canvas topology and prepared Plots.
+    pub(super) fn resolve_borrowed_axes(
+        &self,
+        plots: &mut [PlotRegistration<'_>],
+        slots: &mut [Option<CanvasAnchor>],
+        destinations: &[usize],
+    ) -> Result<()> {
+        let mut named_index = None;
+        for &destination in destinations {
+            crate::operation::check()?;
+            let axis_source = self
+                .placements
+                .axis(destination)
+                .expect("collected borrowed axis destination");
+            let reference = axis_source
+                .borrowed_ref()
+                .expect("collected borrowed axis source");
+            let prefix = || {
+                let slot = self
+                    .placements
+                    .slot(destination)
+                    .expect("declared axis anchor");
+                let name = slot.name().map_or_else(String::new, |s| format!(" {s:?}"));
+                format!(
+                    "Axis::from_panel({:?}, {:?}) at ({}, {}){name}",
+                    reference.path,
+                    reference.axis,
+                    slot.row(),
+                    slot.column()
+                )
+            };
+            let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
+            let steps = reference.path.steps();
+            if steps.is_empty() {
+                return Err(fail("requires a Canvas panel anchor, not root"));
+            }
+            if steps.len() > 1 {
+                return Err(fail(
+                    "subpaths (facets, matrix cells, or marginal regions) are not yet supported",
+                ));
+            }
+            let source_index = resolve_borrowed_step(&self.placements, &steps[0], &mut named_index)
+                .map_err(|error| match error {
+                    Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
+                    other => other,
+                })?;
+            let Some(plot) = self.placements.plot(source_index) else {
+                return Err(fail("target panel must be a placed Plot"));
+            };
+            let side = match &reference.axis {
+                AxisRef::X => 0,
+                AxisRef::Y => 1,
+                AxisRef::Secondary { .. } => {
+                    return Err(fail("secondary axes are not yet supported"));
+                }
+                AxisRef::Floating(_) => {
+                    return Err(fail("floating axes are not yet supported"));
+                }
+            };
+            if plot.has_facets() {
+                return Err(fail("faceted plots are not yet supported"));
+            }
+            if !plot.coordinates_spec().is_cartesian() {
+                return Err(fail(&format!(
+                    "requires an ordinary Cartesian Plot, not {} coordinates",
+                    plot.coordinates_spec().kind_name()
+                )));
+            }
+            if !crate::layout::interior::InteriorRoute::classify(plot.kind()).is_coordinate() {
+                return Err(fail(&format!(
+                    "requires a single-panel Cartesian coordinate Plot, not {:?}",
+                    plot.kind()
+                )));
+            }
+            let source_slot = match &slots[source_index] {
+                Some(CanvasAnchor::Plot(id)) => id.slot,
+                _ => return Err(fail("target Plot has no prepared registration")),
+            };
+            let registered = plots
+                .get(source_slot)
+                .ok_or_else(|| fail("target Plot has no prepared registration"))?;
+            let axes = registered
+                .axes
+                .coordinate()
+                .ok_or_else(|| fail("target Plot has no primary coordinate axes"))?;
+            if axes.categories(side).is_some() {
+                return Err(fail("categorical source axes are not yet supported"));
+            }
+            if axes.sources()[side].temporal.is_some() {
+                return Err(fail("temporal source axes are not yet supported"));
+            }
+            if axis_source.minor_only {
+                let (spec, _) = registered.effective_ticks(side);
+                if !spec.minor_ticks.is_enabled() {
+                    return Err(fail(
+                        "Ticks::minor requires enabled minor ticks on the source axis",
+                    ));
+                }
+            }
+            if axis_source.visible {
+                plots[source_slot].policy.borrowed_axes[side] = true;
+            }
+            slots[destination] = Some(CanvasAnchor::Axis(PreparedAxisAnchor::Borrowed(
+                BorrowedAxisTarget { source_index, side },
+            )));
+        }
+        Ok(())
+    }
+
+    pub(super) fn measure_axes<'a>(
         &self,
         root: &Root<'_>,
         cells: &[Option<PixelRect>],
+        supplier: impl Fn(usize) -> Option<&'a crate::spec::PlotRenderResult>,
         grid: &ComponentAddress,
         round: &mut FeedbackRound,
         content_sizing: bool,
@@ -541,18 +855,22 @@ impl Canvas {
             let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] else {
                 unreachable!("independent axis prepared before allocation")
             };
-            let Some(super::CanvasAnchor::Axis(categories)) = &root.canvas_topology().slots[index]
-            else {
+            let Some(CanvasAnchor::Axis(anchor)) = &root.canvas_topology().slots[index] else {
                 unreachable!("independent axis source prepared before allocation")
             };
-            let plan = match source.plan(
-                root,
-                (index / self.columns, index % self.columns),
-                inset,
-                intrinsic.range,
-                categories,
-                &scope,
-            )? {
+            let coord = (index / self.columns, index % self.columns);
+            let outcome = match anchor {
+                PreparedAxisAnchor::Standalone(categories) => {
+                    source.plan(root, coord, inset, intrinsic.range, categories, &scope)?
+                }
+                PreparedAxisAnchor::Borrowed(target) => {
+                    let measured = supplier(target.source_index).ok_or_else(|| {
+                        Error::Render("borrowed axis source Plot was not measured".into())
+                    })?;
+                    source.plan_borrowed(root, coord, inset, measured, target.side, &scope)?
+                }
+            };
+            let plan = match outcome {
                 FitOutcome::Measured(plan) => plan,
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             };

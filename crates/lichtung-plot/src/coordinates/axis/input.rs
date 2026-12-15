@@ -1,7 +1,7 @@
 //! Capture the original vector together with its unpadded, scale-independent extent.
 use super::super::time::TemporalDomainCollector;
 use super::categories::Categories;
-use super::{Axis, AxisOptions, AxisSide, AxisWindow, NAME};
+use super::{Axis, AxisOptions, AxisOrigin, AxisSide, AxisWindow, NAME};
 use crate::data::{AxisValues, RawKeyValues};
 use crate::{Error, Result};
 
@@ -22,7 +22,7 @@ impl<T: TryInto<AxisWindow, Error: Into<Error>>> AxisInput<AxisWindow> for T {
             side,
             parts: super::parts::Parts::default(),
             options: AxisOptions::new().axis_limits(window.lower, window.upper)?,
-            data: None,
+            origin: AxisOrigin::Window,
         })
     }
 }
@@ -35,7 +35,7 @@ impl<T: Into<AxisValues>> AxisInput<AxisValues> for T {
             side,
             parts: super::parts::Parts::default(),
             options: AxisOptions::new(),
-            data: Some(crate::data::source::source_arc(AxisData {
+            origin: AxisOrigin::Data(crate::data::source::source_arc(AxisData {
                 values,
                 observed,
             })?),

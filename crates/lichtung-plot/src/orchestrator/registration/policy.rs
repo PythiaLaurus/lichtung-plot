@@ -4,6 +4,7 @@ pub(crate) struct PlotScopePolicy {
     pub(crate) labels: crate::formatting::Labels,
     pub(crate) significance_indices: Vec<usize>,
     pub(crate) axis_text: AxisTextVisibility,
+    pub(crate) borrowed_axes: [bool; 2],
     pub(crate) gutter_owner: GutterOwner,
     pub(crate) discrete_guide_use: crate::decorations::legend::discrete::scoped::GuideUse,
     pub(crate) continuous_guide_use: crate::decorations::legend::discrete::scoped::GuideUse,
@@ -60,6 +61,7 @@ impl PlotScopePolicy {
                 tick_labels: [true; 2],
                 titles: [!source.has_facets(); 2],
             },
+            borrowed_axes: [false; 2],
             gutter_owner: if source.has_facets() {
                 GutterOwner::Composition
             } else {

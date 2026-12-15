@@ -2047,6 +2047,7 @@ impl Canvas {
         (
             crate::orchestrator::registration::PlotRegistryBuilder<'_>,
             PreparedCanvasTopology,
+            Vec<usize>,
         ),
         Error,
     > {
@@ -2060,12 +2061,31 @@ impl Canvas {
         )?;
         let mut slots = Vec::new();
         stage.reserve_prepared(&mut slots, self.placements.len(), "Canvas plot occurrences")?;
+        let mut borrowed_axes = Vec::new();
         for (index, (plot, appearance)) in self.placements.plots().zip(appearances).enumerate() {
             let Some(source) = plot else {
                 slots.push(match self.placements.payload(index) {
-                    Some(placement::Payload::Axis(axis)) => Some(CanvasAnchor::Axis(
-                        axis.category_ticks(self.labels.as_ref())?,
-                    )),
+                    Some(placement::Payload::Axis(axis)) => {
+                        if axis.is_borrowed() {
+                            if borrowed_axes.len() == borrowed_axes.capacity() {
+                                let remaining = self.placements.len() - index;
+                                let additional = borrowed_axes.capacity().max(4).min(remaining);
+                                stage.reserve_prepared(
+                                    &mut borrowed_axes,
+                                    additional,
+                                    "Canvas borrowed axes",
+                                )?;
+                            }
+                            borrowed_axes.push(index);
+                            None
+                        } else {
+                            Some(CanvasAnchor::Axis(
+                                crate::orchestrator::root::PreparedAxisAnchor::Standalone(
+                                    axis.category_ticks(self.labels.as_ref())?,
+                                ),
+                            ))
+                        }
+                    }
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),
                     Some(placement::Payload::Legend(legend)) => match legend.source() {
                         crate::guides::LegendSource::Groups(groups) => Some(CanvasAnchor::Guide(
@@ -2691,7 +2711,7 @@ impl Canvas {
         topology.y_tick_groups = y_tick_groups_out;
         topology.secondary_tick_groups = secondary_tick_groups_out;
         topology.secondary_ranges = secondary_ranges_out;
-        Ok((registry, topology))
+        Ok((registry, topology, borrowed_axes))
     }
 
     fn preflight_plan(
@@ -2717,10 +2737,12 @@ impl Canvas {
         (
             crate::orchestrator::registration::PlotRegistryBuilder<'src>,
             PreparedCanvasTopology,
+            Vec<usize>,
         ),
         Error,
     > {
-        let (mut registry, mut topology) = self.prepare_interiors(stage, root, appearances)?;
+        let (mut registry, mut topology, borrowed_axes) =
+            self.prepare_interiors(stage, root, appearances)?;
         let slots = &topology.slots;
         self.prepare_color_domains(&mut registry, slots)?;
         let operation = stage.operation();
@@ -2735,7 +2757,7 @@ impl Canvas {
                     .child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
             });
         }
-        Ok((registry, topology))
+        Ok((registry, topology, borrowed_axes))
     }
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
@@ -2748,9 +2770,12 @@ impl Canvas {
         if self.placements.slots().next().is_some() {
             self.validate_structure()?;
             crate::layout::kernel::prepare_only(|stage| {
-                self.prepare_registrations(stage, &root, appearances)?
-                    .0
-                    .finish()?;
+                let (registry, mut topology, borrowed_axes) =
+                    self.prepare_registrations(stage, &root, appearances)?;
+                let mut plots = registry.finish()?;
+                if !borrowed_axes.is_empty() {
+                    self.resolve_borrowed_axes(&mut plots, &mut topology.slots, &borrowed_axes)?;
+                }
                 Ok(())
             })?;
         }
@@ -2788,11 +2813,14 @@ impl Canvas {
         let request = crate::text::TextRequestContext::new(&root_appearance, &text);
         let bands = self.validate_structure()?;
         let routes = self.legend_routes()?;
-        let (registry, mut topology) =
+        let (registry, mut topology, borrowed_axes) =
             self.prepare_registrations(stage, &root_appearance, appearances)?;
-        let slots = &topology.slots;
         let operation = stage.operation();
-        let plots = registry.finish()?;
+        let mut plots = registry.finish()?;
+        if !borrowed_axes.is_empty() {
+            self.resolve_borrowed_axes(&mut plots, &mut topology.slots, &borrowed_axes)?;
+        }
+        let slots = &topology.slots;
         let scientific_results =
             crate::orchestrator::science::collect(RootSource::Canvas(self), &plots, &operation)?;
         let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
@@ -2955,24 +2983,31 @@ impl Canvas {
             }
         }
         let panels = crate::data::source::collect_source((0..slots.len()).map(|index| {
-            Ok(
-                if let Some(CanvasAnchor::Axis(categories)) = &slots[index] {
-                    let axis = self.placements.axis(index).expect("prepared axis");
-                    Some(PanelIntrinsics::Axis(axis.intrinsics(
+            Ok(if let Some(CanvasAnchor::Axis(anchor)) = &slots[index] {
+                let axis = self.placements.axis(index).expect("prepared axis");
+                let intrinsic = match anchor {
+                    crate::orchestrator::root::PreparedAxisAnchor::Standalone(categories) => axis
+                        .intrinsics(
                         request,
                         categories,
                         self.root_size,
                         operation,
                         (index / self.columns, index % self.columns),
-                    )?))
-                } else if let Some(panel) = self.placements.text(index) {
-                    Some(PanelIntrinsics::Text(
-                        text_panel::TextPanelIntrinsics::prepare(panel, request)?,
-                    ))
-                } else {
-                    None
-                },
-            )
+                    )?,
+                    crate::orchestrator::root::PreparedAxisAnchor::Borrowed(target) => {
+                        let supplier = plot_at(plots, slots, target.source_index)
+                            .expect("resolved borrowed axis source");
+                        axis.borrowed_intrinsics(request, supplier, target.side, self.root_size)?
+                    }
+                };
+                Some(PanelIntrinsics::Axis(intrinsic))
+            } else if let Some(panel) = self.placements.text(index) {
+                Some(PanelIntrinsics::Text(
+                    text_panel::TextPanelIntrinsics::prepare(panel, request)?,
+                ))
+            } else {
+                None
+            })
         }))?;
         let mut plot_titles = Vec::new();
         crate::layout::fit::reserve(
@@ -3124,7 +3159,7 @@ impl Canvas {
             )?;
         }
         for (index, panel) in self.placements.texts().enumerate() {
-            if let Some(CanvasAnchor::Axis(categories)) = &slots[index] {
+            if let Some(CanvasAnchor::Axis(anchor)) = &slots[index] {
                 let axis = self.placements.axis(index).expect("prepared axis");
                 let cell = root
                     .child(crate::layout::AddressRole::CanvasGrid, 0)?
@@ -3134,13 +3169,29 @@ impl Canvas {
                             Error::Render("Canvas axis census index overflow".into())
                         })?,
                     )?;
-                axis.census(
-                    &cell,
-                    request,
-                    categories,
-                    &mut requirements,
-                    prepared_stage,
-                )?;
+                match anchor {
+                    crate::orchestrator::root::PreparedAxisAnchor::Standalone(categories) => {
+                        axis.census(
+                            &cell,
+                            request,
+                            categories,
+                            &mut requirements,
+                            prepared_stage,
+                        )?;
+                    }
+                    crate::orchestrator::root::PreparedAxisAnchor::Borrowed(target) => {
+                        let supplier = plot_at(plots, slots, target.source_index)
+                            .expect("resolved borrowed axis source");
+                        axis.census_borrowed(
+                            &cell,
+                            request,
+                            supplier,
+                            target.side,
+                            &mut requirements,
+                            prepared_stage,
+                        )?;
+                    }
+                }
             } else if let Some(CanvasAnchor::Guide(guide)) = &slots[index] {
                 guide.slot.descriptor.append_requirements(
                     &mut requirements,
@@ -4235,7 +4286,20 @@ impl Canvas {
             }
         }
 
-        let axes = match self.measure_axes(root, cells, &grid_address, round, content_sizing)? {
+        debug_assert!(measured.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        let axes = match self.measure_axes(
+            root,
+            cells,
+            |source_index| {
+                measured
+                    .binary_search_by_key(&source_index, |(idx, _, _)| *idx)
+                    .ok()
+                    .map(|pos| &measured[pos].1.result)
+            },
+            &grid_address,
+            round,
+            content_sizing,
+        )? {
             FitOutcome::Measured(plans) => plans,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
