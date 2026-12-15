@@ -492,11 +492,54 @@ measurement, layout, drawing, routing and picking pipeline:
   and/or after the automatic baseline. Empty sequences on both sides normalize
   to `Default`.
 - `LegendContent::replace(groups)?` requires a nonempty ordered sequence of
-  authored `LegendGroup` sections and is mutually exclusive with incremental
-  additions.
+  authored `LegendGroup` sections and native `LegendRef` groups or members
+  (accepted through `Into<LegendGroup>`) and is mutually exclusive with
+  incremental additions.
 - `is_auto()`, `is_replace()`, `prepend_groups()`, `append_groups()` and
-  `replace_groups()` read the declared plan without copying. Calling
-  `legend_content(...)` again replaces the owner's previous plan.
+  `replace_groups()` read the declared plan without copying; native
+  replacements remain visible through `LegendGroup::native_ref` and
+  `LegendEntry::native_ref`. Calling `legend_content(...)` again replaces the
+  owner's previous plan.
+
+Rust `guides::LegendRef` addresses semantic targets in the final owner's actual
+automatic baseline before suppression. `LegendRef::group(LegendGroupKind::*)`
+uses the finite kinds `Entries`, `Swatches`, `Colorbar` and `Alpha`.
+`.field(key)` or ordered `.fields(keys)?` restrict raw source fields and are
+mutually exclusive; `.channel(ScaleChannel)` restricts the actual aesthetic
+channel (with `ScaleChannel::Color` matching a unique color-family channel).
+`.entry(raw)` selects a categorical member by original key; `.entry_pair(pairs)?`
+selects a paired member by its exact ordered raw field/value pairs;
+`.alpha_sample(raw)` selects an alpha sample or categorical member; and
+`.alpha_interval(lower, upper)` selects a threshold interval by original
+boundaries (open ends use `None` or the corresponding infinity). Continuous
+colorbars and swatch strips are whole groups; their ticks/cells are never
+selectable members. `LegendGroup::entries` accepts authored `LegendEntry` and
+entry `LegendRef` values through `Into<LegendEntry>`.
+
+References are valid in `LegendContent::replace` only. Incremental
+`prepend`/`append`/`extend` declarations and independent `Legend::groups` or
+Canvas panel legends reject them explicitly without a baseline; Shared child
+Plot replacement remains rejected. Static validation checks reference structure
+without looking up targets, so Hidden and dormant owners do not resolve
+references. Active replacement resolves every reference against one baseline:
+for standalone/PerPlot that Plot's automatic guide, and under Shared the merged
+Canvas automatic guide (never a child's local filtered guide). Missing and
+ambiguous references report the owning legend and requested raw kind, fields,
+channel or member, listing candidate fields/channels for disambiguation.
+
+Reusing a native group preserves its complete prepared section, title, glyph
+paints, sources, projection mask, numeric format scope and hit semantics;
+reusing a member preserves its prepared label, glyph/key, sources, projection
+and final section/entry order. Duplicate references and equal display names are
+retained, never deduplicated or rematched by display text. Selected members are
+placed in authored entry groups or as replacement entries with final-owner hit
+addresses; shared pending alpha formatting is finalized once at its original
+shared numeric scope only when selected, and unreferenced automatic formatting
+remains suppressed by replacement. Reference resolution never retrains scales,
+marks, domains or Shared compatibility rules. The first slice exposes raw field,
+ordered fields, actual channel, raw entry keys/pairs and alpha sample/category/
+interval identity; `target`, `unit`, `owner` and `domain` limiters are
+deferred until their public source-identity contract exists.
 
 When no automatic mappings exist, active `LegendContent` still produces a real
 native legend in the owner's guide track or routed `Legend::from_panel` /
@@ -508,8 +551,9 @@ scientific marks, scale domains, or `Shared` compatibility checks.
   or replaces only its own native legend (including native Heatmap/Beeswarm
   right tracks and generic faceted Plot guides), resolving omitted symbol
   parts and categorical labels against the Plot's resolved Theme and Labels.
-  `LegendContent::replace` suppresses local automatic explanation formatting
-  without altering mark domain training.
+  `LegendContent::replace` suppresses unreferenced local automatic explanation
+  formatting without altering mark domain training; a referenced automatic
+  group retains its original local numeric scope.
 - **Canvas `Shared`**: Participating (non-Hidden) child Plots may contribute
   incremental `prepend`/`append` groups only; a participating child Plot with
   `LegendContent::replace` is rejected even when the Canvas also replaces.
@@ -519,10 +563,11 @@ scientific marks, scale domains, or `Shared` compatibility checks.
   grid order, and Canvas append. Plot-contributed authored symbols and
   categorical alpha labels resolve against their own Plot's resolved Theme and
   Labels, while guide chrome, layout and typography belong to Canvas. Canvas
-  `LegendContent::replace` completely suppresses child additions and automatic
-  explanations (including automatic colorbar/alpha formatters) while still
-  enforcing `Shared` scientific compatibility and installing merged domains on
-  marks.
+  `LegendContent::replace` suppresses unreferenced child additions and
+  automatic explanations (including automatic colorbar/alpha formatters) while
+  still enforcing `Shared` scientific compatibility and installing merged
+  domains on marks; selected native groups reuse the merged automatic baseline
+  and materialize selected numeric explanations at the shared scope.
 - **Dormancy and suppression**: Canvas `legend_content` stays stored but
   dormant under `PerPlot` and `Hidden`, never propagating to children and
   reactivating when switched back to `Shared`. Hidden Plots, `CanvasLegendPolicy::Hidden`,
