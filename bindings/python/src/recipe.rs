@@ -734,18 +734,21 @@ fn placement_role_index(role: &str) -> Option<usize> {
         .ok()
 }
 
+/// Resolve selected named content members without invoking source protocols.
+///
+/// The native binding treats Python sequences as column/table inputs, not as
+/// indexed content snapshots, so only dictionary-key selections correspond to
+/// real frozen/native content selections here.
 fn resolve_binding_member<'py>(
     value: &Bound<'py, PyAny>,
     req: &BindingRequirement,
-) -> PyResult<Option<Bound<'py, PyAny>>> {
+) -> Option<Bound<'py, PyAny>> {
     let mut current = value.clone();
     for selector in req.selectors() {
         match selector {
             BindingSelector::Whole => {}
             BindingSelector::Key(target) => {
-                let Ok(dict) = current.cast::<PyDict>() else {
-                    return Ok(None);
-                };
+                let dict = current.cast::<PyDict>().ok()?;
                 let mut found = None;
                 for (k, v) in dict.iter() {
                     if capture_key(&k).is_ok_and(|key| key == *target) {
@@ -753,31 +756,12 @@ fn resolve_binding_member<'py>(
                         break;
                     }
                 }
-                let Some(next) = found else {
-                    return Ok(None);
-                };
-                current = next;
+                current = found?;
             }
-            BindingSelector::Index(index) => {
-                if !current.is_instance_of::<PyList>() && !current.is_instance_of::<PyTuple>() {
-                    return Ok(None);
-                }
-                let Ok(len) = isize::try_from(current.len()?) else {
-                    return Ok(None);
-                };
-                let pos = if *index < 0 { len + *index } else { *index };
-                let Ok(pos) = usize::try_from(pos) else {
-                    return Ok(None);
-                };
-                if pos >= current.len()? {
-                    return Ok(None);
-                }
-                current = current.get_item(pos)?;
-            }
-            _ => return Ok(None),
+            _ => return None,
         }
     }
-    Ok(Some(current))
+    Some(current)
 }
 
 fn retain_for_requirement(
@@ -843,12 +827,19 @@ fn collect_recipe_pins(
     mode: RetainMode,
 ) -> PyResult<(callbacks::CallbackRoots, RetainedRoots)> {
     use lichtung_plot::recipe::BindingValueType;
+    let mut by_name = std::collections::HashMap::new();
+    by_name
+        .try_reserve(native.bindings().len())
+        .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
+    for info in native.bindings() {
+        by_name.insert(info.name(), info);
+    }
     let mut pins = Vec::new();
     let mut retained = RetainedRoots::default();
     for (name, value) in sources {
         let bound = value.bind(py);
         let (non_proj, proj) = crate::owner::composition::recipe_binding_split_pins(bound)?;
-        let info = native.bindings().iter().find(|b| b.name() == name);
+        let info = by_name.get(name.as_str()).copied();
         if !non_proj.is_empty() || !proj.is_empty() {
             if let Some(info) = info {
                 retain_for_requirement(
@@ -863,10 +854,7 @@ fn collect_recipe_pins(
             pins.extend(non_proj);
             pins.extend(proj);
         } else if let Some(info) = info {
-            if bound.is_instance_of::<PyDict>()
-                || bound.is_instance_of::<PyList>()
-                || bound.is_instance_of::<PyTuple>()
-            {
+            if bound.is_instance_of::<PyDict>() {
                 for req in info.requirements() {
                     if !matches!(
                         req.value_type(),
@@ -874,7 +862,7 @@ fn collect_recipe_pins(
                     ) {
                         continue;
                     }
-                    let Some(member) = resolve_binding_member(bound, req)? else {
+                    let Some(member) = resolve_binding_member(bound, req) else {
                         continue;
                     };
                     let (m_non_proj, m_proj) =
