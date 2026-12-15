@@ -545,6 +545,30 @@ domain and the placement's `canvas_cell` and `span_pixels`. Instants use
 the common zone of the observations (or the endpoints for a window alone),
 falling back to UTC unless you override it with `zone=`.
 
+Control the ruler presentation without changing its declaration. Each method
+returns a new `Axis`; the original stays unchanged:
+
+```python
+from lichtung_plot.coordinates import Axis, Ticks
+
+bare = Axis.bottom(window=(0, 10), title="Time")
+marks = bare.show_labels(False).show_ticks(True).show_title(False)
+assert bare.labels_visible and marks.ticks_visible and not marks.labels_visible
+
+# Standalone major/minor bands have their own labels switch and retain the axis.
+band = Ticks.major(bare).show_labels(False)
+assert not band.labels_visible and not band.is_minor
+assert band.get_axis().get_options().window == bare.get_options().window
+page = Canvas.grid(1, 2).panel(0, 0, marks).panel(0, 1, band)
+```
+
+`Ticks.major(axis)` accepts every axis kind; `Ticks.minor(axis)` requires a
+numeric axis with enabled minor ticks. Both can be placed by grid coordinates
+or named replacement through `Canvas.panel`, keeping axis callbacks pinned at
+the anchor and retiring them when replaced. Marks and bands, including hidden
+label variants, expose the same `axis_tick` hits through
+`Canvas.render_for_picking()`.
+
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets
 and `AxisRef.y()` for vertical ones. In `Canvas.render_for_picking()`, visible

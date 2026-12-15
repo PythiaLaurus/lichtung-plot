@@ -2738,6 +2738,17 @@ A returned policy retains its own Python callbacks.
 an adjacent placement cannot retire them. The Python layout roles are
 `LayoutRole.AXIS_PANEL` and `LayoutRole.AXIS_SPINE`.
 
+Python mirrors the independent part switches and tick bands. `show_labels(bool)`,
+`show_ticks(bool)`, `show_spine(bool)` and `show_title(bool)` on `Axis` return
+a new immutable declaration and preserve the original; `labels_visible`,
+`ticks_visible`, `spine_visible` and `title_visible` read the requests.
+`Ticks.major(axis)` and `Ticks.minor(axis)` capture the original axis and its
+callbacks; `show_labels(bool)` returns a new band, `labels_visible` and
+`is_minor` read its presentation, and `get_axis()` returns the original axis
+declaration with the same generic type. Both axis panels and tick bands use
+the ordinary panel and named replacement operations, keeping bound callbacks
+pinned at the actual anchor and retiring them with replacement.
+
 ##### Axis panel layout
 
 Admit visible title and label sources to the root font census. Use the primary
@@ -2796,9 +2807,9 @@ element, layer slot, source rows and data position `None` and do not enter
 `PickFrame::elements()`. Spines, break marks, titles and numeric explanations
 remain non-pickable chrome, while any temporal context note retains its text
 element hit. Plot's ordinary axes are unaffected.
-In Python, `Canvas.render_for_picking()` exposes visible ticks on existing
-independent `Axis` panels through the same read-only `hit.guide`
-(`lichtung_plot.guides.GuideHit`, without adding a Python `Ticks` factory):
+In Python, `Canvas.render_for_picking()` exposes visible ticks on independent
+`Axis` panels and standalone `Ticks.major` / `Ticks.minor` bands through the
+same read-only `hit.guide` (`lichtung_plot.guides.GuideHit`):
 `kind == "axis_tick"`, `section is None`, `index` equals `source_index()`,
 `axis` is the existing `AxisRef`, `is_minor` is `bool`, `value` uses the
 existing `AxisValue` conversion (`float`, `datetime.date`, `Timestamp` or

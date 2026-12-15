@@ -6,7 +6,7 @@ from io import BytesIO
 
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
-from lichtung_plot.coordinates import Axis, AxisRef, CategoryLabelSelection, MinorTicks, TimeTicks
+from lichtung_plot.coordinates import Axis, AxisRef, CategoryLabelSelection, MinorTicks, TickGeneration, Ticks, TimeTicks
 from lichtung_plot.data import Duration, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
@@ -190,6 +190,21 @@ def axis_panel_contract(
 ) -> None:
     axis = Axis.bottom(window=(0, 1), major=[(0, "0"), (1, Text.math("x"))])
     assert_type(axis.get_options().exact_ticks, tuple[tuple[float, Text], ...] | None)
+    parts = axis.show_labels(False).show_ticks(True).show_spine(False).show_title(True)
+    assert_type(parts, Axis[tuple[float, float], float, TickGeneration])
+    assert_type(parts.labels_visible, bool)
+    assert_type(parts.ticks_visible, bool)
+    assert_type(parts.spine_visible, bool)
+    assert_type(parts.title_visible, bool)
+    band = Ticks.major(axis)
+    assert_type(band, Ticks[tuple[float, float], float, TickGeneration])
+    assert_type(band.show_labels(False), Ticks[tuple[float, float], float, TickGeneration])
+    assert_type(band.labels_visible, bool)
+    assert_type(band.is_minor, bool)
+    assert_type(band.get_axis(), Axis[tuple[float, float], float, TickGeneration])
+    minor_band = Ticks.minor(axis)
+    assert_type(minor_band, Ticks[tuple[float, float], float, TickGeneration])
+    Canvas.grid(1, 2).panel(0, 0, band).panel(0, 1, minor_band)
     Axis.top(window=axis.get_options().window, ticks=labels)
     clock = Axis.right(window=(start, end), major=times)
     options = clock.get_options()

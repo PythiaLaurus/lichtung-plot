@@ -566,6 +566,8 @@ impl PyCanvasOwner {
             (panel.native.clone().into(), Vec::new())
         } else if let Ok(axis) = content.cast::<values::numeric::PyAxis>() {
             axis.get().panel_content(py)?
+        } else if let Ok(ticks) = content.cast::<values::numeric::PyTicks>() {
+            ticks.try_borrow()?.panel_content(py)?
         } else if let Ok(legend) = content.cast::<values::PyLegend>() {
             legend.get().panel_content(py)?
         } else if let Ok(group) = content.cast::<values::PyLegendGroup>() {
@@ -589,7 +591,7 @@ impl PyCanvasOwner {
             )
         } else {
             return Err(PyTypeError::new_err(
-                "panel content expects Text, TextPanel, Axis, Legend, LegendGroup, Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
+                "panel content expects Text, TextPanel, Axis, Ticks, Legend, LegendGroup, Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
             ));
         };
         Self::place_content(slf, target, panel_content, roots, Vec::new(), overwrite)
