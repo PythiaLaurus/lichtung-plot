@@ -1,6 +1,8 @@
 //! Legend and guide configuration.
 
+pub(crate) mod reference;
 pub(crate) mod symbol;
+pub use reference::{LegendGroupKind, LegendRef};
 pub use symbol::{KeySize, LegendSymbol};
 
 pub use crate::spec::{CanvasLegendPolicy, LegendComposition, LegendPolicy, LegendPosition};
@@ -77,9 +79,17 @@ impl Legend {
     pub fn groups(groups: impl IntoIterator<Item = LegendGroup>) -> Result<Self> {
         let groups = crate::data::source::collect_source(groups.into_iter().enumerate().map(
             |(index, group)| {
+                let prefix = format!("legend group {index}");
                 group
                     .validate()
-                    .map_err(|error| error.with_prefix(&format!("legend group {index}")))?;
+                    .map_err(|error| error.with_prefix(&prefix))?;
+                if group.has_native_reference() {
+                    return Err(Error::Data(
+                        "independent Legend cannot resolve native LegendRef without an automatic legend baseline"
+                            .into(),
+                    )
+                    .with_prefix(&prefix));
+                }
                 Ok(group)
             },
         ))?;
@@ -186,19 +196,52 @@ pub enum GuideHit {
     AxisTick(AxisTickHit),
 }
 
-/// One authored label and its explanatory key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LegendEntryContent {
+    Authored {
+        label: Arc<Text>,
+        symbol: LegendSymbol,
+    },
+    Native(LegendRef),
+}
+
+/// One authored label and its explanatory key, or a native entry reference
+/// resolved against an available automatic legend baseline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendEntry {
-    pub(crate) label: Arc<Text>,
-    pub(crate) symbol: LegendSymbol,
+    pub(crate) content: LegendEntryContent,
 }
 
 impl LegendEntry {
     /// Pair the original text, including any styled runs, with its symbol.
     pub fn new(label: impl Into<Text>, symbol: LegendSymbol) -> Self {
         Self {
-            label: Arc::new(label.into()),
-            symbol,
+            content: LegendEntryContent::Authored {
+                label: Arc::new(label.into()),
+                symbol,
+            },
+        }
+    }
+
+    /// Borrow the native entry reference when this entry was declared with
+    /// [`LegendRef`].
+    #[must_use]
+    pub fn native_ref(&self) -> Option<&LegendRef> {
+        match &self.content {
+            LegendEntryContent::Authored { .. } => None,
+            LegendEntryContent::Native(reference) => Some(reference),
+        }
+    }
+
+    pub(crate) fn is_native(&self) -> bool {
+        self.native_ref().is_some()
+    }
+}
+
+impl From<LegendRef> for LegendEntry {
+    fn from(reference: LegendRef) -> Self {
+        Self {
+            content: LegendEntryContent::Native(reference),
         }
     }
 }
@@ -255,6 +298,7 @@ pub(crate) enum LegendBody {
     Entries(Arc<[LegendEntry]>),
     Colorbar(Arc<ContinuousColorScale>),
     Alpha(Arc<AuthoredAlpha>),
+    Native(Arc<LegendRef>),
 }
 
 /// An independent group of keys, swatches, a colorbar or an alpha mapping for a
@@ -279,11 +323,27 @@ impl LegendGroup {
     }
 
     /// Declare a nonempty sequence of keys, initially without a title.
-    pub fn entries(entries: impl IntoIterator<Item = LegendEntry>) -> Result<Self> {
-        let entries = crate::data::source::collect_source(entries.into_iter().map(|entry| {
-            entry.label.validate_content("legend entry label")?;
-            Ok(entry)
-        }))?;
+    ///
+    /// Accepts authored [`LegendEntry`] values and native entry
+    /// [`LegendRef`] values; native entries resolve in
+    /// [`LegendContent::replace`] against the owner's automatic baseline.
+    pub fn entries(entries: impl IntoIterator<Item = impl Into<LegendEntry>>) -> Result<Self> {
+        let entries = crate::data::source::collect_source(entries.into_iter().enumerate().map(
+            |(index, entry)| {
+                let entry = entry.into();
+                match &entry.content {
+                    LegendEntryContent::Authored { label, .. } => {
+                        label.validate_content("legend entry label")?;
+                    }
+                    LegendEntryContent::Native(reference) => {
+                        reference
+                            .validate_entry()
+                            .map_err(|error| error.with_prefix(&format!("legend entry {index}")))?;
+                    }
+                }
+                Ok(entry)
+            },
+        ))?;
         if entries.is_empty() {
             return Err(Error::Data(
                 "LegendGroup requires at least one entry".into(),
@@ -484,10 +544,59 @@ impl LegendGroup {
         self
     }
 
+    /// Borrow the native group reference when this group was declared with
+    /// [`LegendRef`].
+    #[must_use]
+    pub fn native_ref(&self) -> Option<&LegendRef> {
+        match &self.body {
+            LegendBody::Native(reference) => Some(reference),
+            LegendBody::Swatches(_)
+            | LegendBody::Entries(_)
+            | LegendBody::Colorbar(_)
+            | LegendBody::Alpha(_) => None,
+        }
+    }
+
+    pub(crate) fn has_native_reference(&self) -> bool {
+        match &self.body {
+            LegendBody::Native(_) => true,
+            LegendBody::Entries(entries) => entries.iter().any(LegendEntry::is_native),
+            LegendBody::Swatches(_) | LegendBody::Colorbar(_) | LegendBody::Alpha(_) => false,
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         crate::operation::check()?;
         if let Some(title) = &self.title {
             title.validate_content("legend group title")?;
+        }
+        if let LegendBody::Native(reference) = &self.body {
+            reference.validate()?;
+            if self.title.is_some() {
+                return Err(Error::Data(
+                    "native LegendRef group cannot carry an authored title".into(),
+                ));
+            }
+            if self.format.is_some() {
+                return Err(Error::Data(
+                    "native LegendRef group cannot carry an authored numeric format".into(),
+                ));
+            }
+            if self.orientation != Orientation::Vertical {
+                return Err(Error::Data(
+                    "native LegendRef group cannot override orientation".into(),
+                ));
+            }
+            return Ok(());
+        }
+        if let LegendBody::Entries(entries) = &self.body {
+            for (index, entry) in entries.iter().enumerate() {
+                if let Some(reference) = entry.native_ref() {
+                    reference
+                        .validate_entry()
+                        .map_err(|error| error.with_prefix(&format!("legend entry {index}")))?;
+                }
+            }
         }
         if self.format.is_some() {
             match &self.body {
@@ -507,7 +616,7 @@ impl LegendGroup {
                             .into(),
                     ));
                 }
-                LegendBody::Entries(_) | LegendBody::Swatches(_) => {
+                LegendBody::Entries(_) | LegendBody::Swatches(_) | LegendBody::Native(_) => {
                     return Err(Error::Data(
                         "numeric format requires a colorbar or numeric alpha legend group".into(),
                     ));
@@ -515,7 +624,10 @@ impl LegendGroup {
             }
         }
         if self.orientation == Orientation::Horizontal
-            && matches!(self.body, LegendBody::Entries(_) | LegendBody::Alpha(_))
+            && matches!(
+                self.body,
+                LegendBody::Entries(_) | LegendBody::Alpha(_) | LegendBody::Native(_)
+            )
         {
             return Err(Error::Data(
                 "horizontal orientation requires a colorbar or swatch strip".into(),
@@ -541,6 +653,12 @@ impl LegendGroup {
     pub fn title(mut self, title: impl Into<Text>) -> Self {
         self.title = Some(Arc::new(title.into()));
         self
+    }
+}
+
+impl From<LegendRef> for LegendGroup {
+    fn from(reference: LegendRef) -> Self {
+        Self::new(LegendBody::Native(Arc::new(reference)))
     }
 }
 
@@ -604,6 +722,20 @@ impl LegendContent {
         if prepend.is_empty() && append.is_empty() {
             return Ok(Self::default());
         }
+        for (side, groups) in [("prepend", &prepend), ("append", &append)] {
+            if let Some((index, _)) = groups
+                .iter()
+                .enumerate()
+                .find(|(_, group)| group.has_native_reference())
+            {
+                return Err(Error::Data(
+                    format!(
+                        "native LegendRef in legend {side} group {index} requires LegendContent::replace"
+                    )
+                    .into(),
+                ));
+            }
+        }
         prepend
             .len()
             .checked_add(append.len())
@@ -620,10 +752,18 @@ impl LegendContent {
     }
 
     /// Replace the owner's entire legend with a nonempty ordered sequence of
-    /// authored [`LegendGroup`] sections, suppressing automatic sections.
-    pub fn replace(groups: impl IntoIterator<Item = LegendGroup>) -> Result<Self> {
+    /// authored [`LegendGroup`] sections and native [`LegendRef`] groups or
+    /// members, suppressing unlisted automatic sections.
+    ///
+    /// Native references resolve against the owner's actual automatic baseline
+    /// (the merged Canvas baseline under Shared) before automatic content is
+    /// suppressed. Independent authored legends reject references.
+    pub fn replace(groups: impl IntoIterator<Item = impl Into<LegendGroup>>) -> Result<Self> {
         crate::operation::check()?;
-        let groups = collect_legend_groups(groups, "legend replacement group")?;
+        let groups = collect_legend_groups(
+            groups.into_iter().map(Into::into),
+            "legend replacement group",
+        )?;
         if groups.is_empty() {
             return Err(Error::Data(
                 "LegendContent::replace requires at least one group; use LegendPolicy::Hidden to hide a legend or LegendContent::default() to restore automatic selection"
@@ -671,11 +811,27 @@ impl LegendContent {
     }
 
     /// Borrow ordered replacement groups when this plan replaces the entire legend.
+    ///
+    /// Native references remain visible in order through
+    /// [`LegendGroup::native_ref`] and [`LegendEntry::native_ref`].
     #[must_use]
     pub fn replace_groups(&self) -> Option<&[LegendGroup]> {
         match &self.plan {
             LegendContentPlan::Replace(groups) => Some(groups),
             LegendContentPlan::Auto | LegendContentPlan::Extend { .. } => None,
+        }
+    }
+
+    pub(crate) fn has_native_refs(&self) -> bool {
+        match &self.plan {
+            LegendContentPlan::Auto => false,
+            LegendContentPlan::Extend { prepend, append } => prepend
+                .iter()
+                .chain(append.iter())
+                .any(LegendGroup::has_native_reference),
+            LegendContentPlan::Replace(groups) => {
+                groups.iter().any(LegendGroup::has_native_reference)
+            }
         }
     }
 
@@ -688,11 +844,27 @@ impl LegendContent {
                     group.validate().map_err(|error| {
                         error.with_prefix(&format!("legend prepend group {index}"))
                     })?;
+                    if group.has_native_reference() {
+                        return Err(Error::Data(
+                            format!(
+                                "native LegendRef in legend prepend group {index} requires LegendContent::replace"
+                            )
+                            .into(),
+                        ));
+                    }
                 }
                 for (index, group) in append.iter().enumerate() {
                     group.validate().map_err(|error| {
                         error.with_prefix(&format!("legend append group {index}"))
                     })?;
+                    if group.has_native_reference() {
+                        return Err(Error::Data(
+                            format!(
+                                "native LegendRef in legend append group {index} requires LegendContent::replace"
+                            )
+                            .into(),
+                        ));
+                    }
                 }
                 prepend
                     .len()

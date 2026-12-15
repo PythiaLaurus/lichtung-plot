@@ -2064,11 +2064,18 @@ impl Canvas {
                 })?;
             contributors.push(contributor);
         }
+        let ticks_mode = if !self.legend_content.is_replace() {
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Immediate
+        } else if self.legend_content.has_native_refs() {
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
+        } else {
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed
+        };
         crate::decorations::legend::descriptor::merge_continuous(
             &operation.root_identity(),
             operation,
             contributors,
-            self.legend_content.is_replace(),
+            ticks_mode,
         )
     }
 
@@ -2242,7 +2249,7 @@ impl Canvas {
         let merged = PreparedGuide::merge(&contributions, &[], "shared canvas legend")?;
         if self.legend_content.is_replace() {
             return PreparedGuide::compose_shared(
-                None,
+                merged,
                 &self.legend_content,
                 &[],
                 &[],

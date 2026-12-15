@@ -482,9 +482,11 @@ pub(crate) fn prepare_guide_contribution(
     operation: &crate::font::canonical::OperationContext,
 ) -> Result<GuideContribution, Error> {
     let alpha = alpha_sources(source, scope, family, axes, appearance)?;
+    let content = source.legend_content_spec();
     let suppress_auto = policy.discrete_guide_use
         == crate::decorations::legend::discrete::scoped::GuideUse::Local
-        && source.legend_content_spec().is_replace();
+        && content.is_replace()
+        && !content.has_native_refs();
     let descriptor = if policy.discrete_guide_use
         == crate::decorations::legend::discrete::scoped::GuideUse::Hidden
         || suppress_auto
@@ -525,6 +527,30 @@ pub(crate) fn prepare_guide_contribution(
             &mut keys,
         )?;
         let continuous = continuous_source(source, scope, family, appearance)?;
+        let alpha_mode = if policy.discrete_guide_use
+            == crate::decorations::legend::discrete::scoped::GuideUse::Local
+            && content.is_replace()
+        {
+            crate::decorations::legend::alpha::AlphaMaterialization::DeferredLocal
+        } else if policy.discrete_guide_use
+            == crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
+            || (source.has_facets()
+                && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm))
+        {
+            crate::decorations::legend::alpha::AlphaMaterialization::Shared
+        } else {
+            crate::decorations::legend::alpha::AlphaMaterialization::Immediate
+        };
+        let alpha_sections = alpha.sections(
+            &policy.labels,
+            source,
+            crate::numeric::source::NumericBinding {
+                operation,
+                owner: &scope.numeric_owner,
+                plot_id: Some(&scope.id),
+            },
+            alpha_mode,
+        )?;
         PreparedGuide::prepare(
             source,
             policy,
@@ -532,19 +558,7 @@ pub(crate) fn prepare_guide_contribution(
             &scope.address,
             keys,
             continuous,
-            alpha.sections(
-                &policy.labels,
-                source,
-                crate::numeric::source::NumericBinding {
-                    operation,
-                    owner: &scope.numeric_owner,
-                    plot_id: Some(&scope.id),
-                },
-                policy.discrete_guide_use
-                    == crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
-                    || (source.has_facets()
-                        && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)),
-            )?,
+            alpha_sections,
         )?
     };
     Ok(GuideContribution { descriptor, alpha })
