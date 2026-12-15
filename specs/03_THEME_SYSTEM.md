@@ -365,7 +365,9 @@ length. AxisTheme owns independent optional frame, cell_frame, ticks, grid and
 complete AxisSpacing. Built-ins use four-side ordinary frames, bottom/left cell
 frames, length 5 ticks, preset axis width and preset RGB grid width 0.5/MediumDash.
 Custom cell sides are not masked by Matrix. Labels/exact ticks/titles remain
-semantic content even when chrome is absent.
+semantic content even when chrome is absent. Plot-attached `GridLines`
+components use the target Plot's resolved `AxisTheme.grid` stroke and draw
+nothing when `grid` is `None`.
 
 Let E(role) be its positive font-size em. Each spacing below uses S/H unless
 specified otherwise; stroke/ink occupancy is added separately.
