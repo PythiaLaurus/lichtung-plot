@@ -2081,7 +2081,7 @@ impl Canvas {
             let registered = &registry.panels[id.slot];
             let prepend = content.prepend_groups();
             if !prepend.is_empty() {
-                crate::data::source::reserve_source(&mut plot_prepend, 1)?;
+                crate::decorations::legend::discrete::reserve_growth(&mut plot_prepend, 1)?;
                 plot_prepend.push(
                     crate::decorations::legend::discrete::SharedPlotLegendGroups {
                         groups: prepend,
@@ -2092,7 +2092,7 @@ impl Canvas {
             }
             let append = content.append_groups();
             if !append.is_empty() {
-                crate::data::source::reserve_source(&mut plot_append, 1)?;
+                crate::decorations::legend::discrete::reserve_growth(&mut plot_append, 1)?;
                 plot_append.push(
                     crate::decorations::legend::discrete::SharedPlotLegendGroups {
                         groups: append,

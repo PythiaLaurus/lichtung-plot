@@ -157,6 +157,21 @@ pub(crate) fn shared_slice<T>(values: Vec<T>) -> Result<Arc<[T]>> {
     Ok(values.into())
 }
 
+/// Checked, cancellable growth for guide section/group tables. Existing
+/// capacity is retained; unknown streams grow geometrically through
+/// `Vec::try_reserve` instead of exact per-element reallocation.
+pub(crate) fn reserve_growth<T>(values: &mut Vec<T>, additional: usize) -> Result<()> {
+    values
+        .len()
+        .checked_add(additional)
+        .and_then(|n| n.checked_mul(std::mem::size_of::<T>()))
+        .ok_or_else(|| Error::Render("discrete guide storage overflow".into()))?;
+    crate::operation::check()?;
+    values
+        .try_reserve(additional)
+        .map_err(|error| Error::Render(format!("discrete guide reservation: {error}").into()))
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct AuthoredGuideOwner<'a> {
     kind: Option<crate::plots::PlotKind>,
@@ -364,7 +379,7 @@ impl PreparedGuide {
         let entries = count(section.labels().count())?;
         add(&mut counts.sections, 1)?;
         add(&mut counts.entries, entries)?;
-        crate::data::source::reserve_source(sections, 1)?;
+        reserve_growth(sections, 1)?;
         sections.push(section);
         Ok(())
     }
@@ -378,7 +393,7 @@ impl PreparedGuide {
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<Self>> {
         let mut sections = Vec::new();
-        crate::data::source::reserve_source(&mut sections, groups.len())?;
+        reserve_growth(&mut sections, groups.len())?;
         let mut counts = GuideCounts::default();
         for group in groups {
             Self::push_authored_group(
@@ -450,7 +465,14 @@ impl PreparedGuide {
         }
         let prepend = content.prepend_groups();
         let append = content.append_groups();
+        let baseline_len = baseline.as_ref().map_or(0, |base| base.sections.len());
+        let total = prepend
+            .len()
+            .checked_add(baseline_len)
+            .and_then(|n| n.checked_add(append.len()))
+            .ok_or_else(|| Error::Render("discrete guide storage overflow".into()))?;
         let mut sections = Vec::new();
+        reserve_growth(&mut sections, total)?;
         let mut counts = GuideCounts::default();
         for group in prepend {
             Self::push_authored_group(
@@ -471,7 +493,6 @@ impl PreparedGuide {
             } else {
                 base
             };
-            crate::data::source::reserve_source(&mut sections, base.sections.len())?;
             sections.extend(base.sections.iter().cloned());
         }
         for group in append {
@@ -525,7 +546,29 @@ impl PreparedGuide {
         if canvas_content.is_auto() && plot_prepend.is_empty() && plot_append.is_empty() {
             return Self::finalize_shared_alpha(merged, operation);
         }
+        let child_groups =
+            plot_prepend
+                .iter()
+                .chain(plot_append)
+                .try_fold(0_usize, |total, plot| {
+                    total
+                        .checked_add(plot.groups.len())
+                        .ok_or_else(|| Error::Render("discrete guide storage overflow".into()))
+                })?;
+        let total = [
+            canvas_content.prepend_groups().len(),
+            child_groups,
+            merged.as_ref().map_or(0, |base| base.sections.len()),
+            canvas_content.append_groups().len(),
+        ]
+        .into_iter()
+        .try_fold(0_usize, |total, len| {
+            total
+                .checked_add(len)
+                .ok_or_else(|| Error::Render("discrete guide storage overflow".into()))
+        })?;
         let mut sections = Vec::new();
+        reserve_growth(&mut sections, total)?;
         let mut counts = GuideCounts::default();
         for group in canvas_content.prepend_groups() {
             Self::push_authored_group(
@@ -555,7 +598,6 @@ impl PreparedGuide {
             add_counts(&mut counts, base.counts)?;
             let base =
                 Self::finalize_shared_alpha(Some(base), operation)?.expect("nonempty merged guide");
-            crate::data::source::reserve_source(&mut sections, base.sections.len())?;
             sections.extend(base.sections.iter().cloned());
         }
         for plot in plot_append {
