@@ -1473,17 +1473,24 @@ impl<K: crate::kind::Marker> Plot<K> {
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
     ) -> crate::Result<Self> {
         let component = item.try_into().map_err(Into::into)?;
-        let payload = self.description.payload_mut();
-        if payload.grid_lines.len() == payload.grid_lines.capacity() {
-            let additional = payload.grid_lines.capacity().max(4);
-            crate::data::source::reserve_source(&mut payload.grid_lines, additional)?;
+        let grid_lines = self
+            .description
+            .payload_mut()
+            .grid_lines
+            .get_or_insert_with(|| Box::new(super::description::PlotGridLines::default()));
+        if grid_lines.declarations.len() == grid_lines.declarations.capacity() {
+            let additional = grid_lines.declarations.capacity().max(4);
+            crate::data::source::reserve_source(&mut grid_lines.declarations, additional)?;
         }
-        if payload.grid_line_sources.len() == payload.grid_line_sources.capacity() {
-            let additional = payload.grid_line_sources.capacity().max(4);
-            crate::data::source::reserve_source(&mut payload.grid_line_sources, additional)?;
+        let index = grid_lines.declarations.len();
+        if !component.normalized_breaks.is_empty() {
+            if grid_lines.breaks.len() == grid_lines.breaks.capacity() {
+                let additional = grid_lines.breaks.capacity().max(4);
+                crate::data::source::reserve_source(&mut grid_lines.breaks, additional)?;
+            }
+            grid_lines.breaks.push((index, component.normalized_breaks));
         }
-        payload.grid_lines.push(component.declaration);
-        payload.grid_line_sources.push(component.source);
+        grid_lines.declarations.push(component.declaration);
         Ok(self)
     }
 

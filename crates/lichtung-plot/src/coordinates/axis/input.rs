@@ -18,11 +18,13 @@ pub trait AxisInput<Kind> {
 impl<T: TryInto<AxisWindow, Error: Into<Error>>> AxisInput<AxisWindow> for T {
     fn into_axis(self, side: AxisSide) -> Result<Axis> {
         let window = self.try_into().map_err(Into::into)?;
+        let options = AxisOptions::new().axis_limits(window.lower, window.upper)?;
         Ok(Axis {
             side,
             parts: super::parts::Parts::default(),
-            options: AxisOptions::new().axis_limits(window.lower, window.upper)?,
+            options: crate::data::source::source_arc(options)?,
             origin: AxisOrigin::Window,
+            identity: crate::data::InstanceId::new(),
         })
     }
 }
@@ -34,11 +36,12 @@ impl<T: Into<AxisValues>> AxisInput<AxisValues> for T {
         Ok(Axis {
             side,
             parts: super::parts::Parts::default(),
-            options: AxisOptions::new(),
+            options: crate::data::source::source_arc(AxisOptions::new())?,
             origin: AxisOrigin::Data(crate::data::source::source_arc(AxisData {
                 values,
                 observed,
             })?),
+            identity: crate::data::InstanceId::new(),
         })
     }
 }

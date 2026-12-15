@@ -1440,7 +1440,7 @@ impl PlotDescription {
         self.validate_recipe_text()?;
         context.begin_plot();
         let payload = &self.payload;
-        if !payload.grid_lines.is_empty() {
+        if payload.grid_lines.is_some() {
             return Err(Error::Data(
                 format!(
                     "{path}: Plot GridLines components cannot be exported in a portable recipe"

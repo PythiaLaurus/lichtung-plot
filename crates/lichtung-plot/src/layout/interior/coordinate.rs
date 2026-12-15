@@ -625,12 +625,10 @@ impl InteriorRoute {
             context.registered.policy.replace_default_grid,
             || CoordinateLayoutInputs::new(request),
         )?;
-        if !source.grid_line_sources_spec().is_empty()
-            && !context.registered.policy.defer_grid_lines
-        {
-            let resolved = crate::data::source::collect_source(
-                source.grid_line_sources_spec().iter().map(|grid_source| {
-                    Ok(match grid_source.borrowed_ref() {
+        if !source.grid_lines_spec().is_empty() && !context.registered.policy.defer_grid_lines {
+            let resolved =
+                crate::data::source::collect_source(source.grid_lines_spec().iter().map(|grid| {
+                    Ok(match grid.get_axis().borrowed_ref() {
                         None => crate::orchestrator::root::PreparedGridLineSource::Standalone,
                         Some(reference) => {
                             let side =
@@ -638,10 +636,10 @@ impl InteriorRoute {
                             crate::orchestrator::root::PreparedGridLineSource::SelfAxis { side }
                         }
                     })
-                }),
-            )?;
+                }))?;
             let extra_grid = crate::layout::panel::build_plot_grid_lines(
-                source.grid_line_sources_spec(),
+                source.grid_lines_spec(),
+                |index| source.grid_line_breaks(index),
                 &resolved,
                 &frozen,
                 |_| None,

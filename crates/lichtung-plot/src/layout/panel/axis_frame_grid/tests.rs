@@ -119,9 +119,11 @@ fn explicit_grid_lines_project_exact_coordinates_forward_and_reversed() {
             .unwrap()
             .major(ticks.clone())
             .options(AxisOptions::new().reversed(reversed));
-        let source = GridLines::major(&axis).admit().unwrap();
+        let grid = GridLines::major(&axis);
+        let breaks = grid.validate_component().unwrap();
         let built = build_plot_grid_lines(
-            &[source],
+            &[grid],
+            |_| &breaks,
             &[PreparedGridLineSource::Standalone],
             &plan,
             |_| None,

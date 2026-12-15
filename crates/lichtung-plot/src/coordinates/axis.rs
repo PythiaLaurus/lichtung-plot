@@ -70,6 +70,81 @@ enum AxisOrigin {
     Panel(BorrowedAxisRef),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ExactNumericTicks<'a> {
+    Plain(&'a [super::AxisTick]),
+    Display(&'a [DisplayTick]),
+}
+
+impl ExactNumericTicks<'_> {
+    pub(crate) const fn len(self) -> usize {
+        match self {
+            Self::Plain(ticks) => ticks.len(),
+            Self::Display(ticks) => ticks.len(),
+        }
+    }
+
+    pub(crate) fn position(self, index: usize) -> f64 {
+        match self {
+            Self::Plain(ticks) => ticks[index].position,
+            Self::Display(ticks) => ticks[index].position,
+        }
+    }
+
+    fn validate_label(self, index: usize, axis: &str) -> Result<()> {
+        let valid = match self {
+            Self::Plain(ticks) => Text::validate_plain_content(&ticks[index].label, ""),
+            Self::Display(ticks) => ticks[index].label.validate_content(""),
+        };
+        if valid.is_err() {
+            let role = format!("{axis} tick label {index}");
+            return match self {
+                Self::Plain(ticks) => Text::validate_plain_content(&ticks[index].label, &role),
+                Self::Display(ticks) => ticks[index].label.validate_content(&role),
+            };
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate(self, range: Option<(f64, f64)>, axis: &str) -> Result<()> {
+        if self.len() == 0 {
+            return Err(Error::Data(
+                format!("{axis} explicit numeric ticks must not be empty").into(),
+            ));
+        }
+        let mut previous = None;
+        for index in 0..self.len() {
+            crate::operation::check()?;
+            let position = self.position(index);
+            self.validate_label(index, axis)?;
+            if !position.is_finite() {
+                return Err(Error::Data(
+                    format!("{axis} explicit tick {index} position must be finite; got {position}")
+                        .into(),
+                ));
+            }
+            if let Some((lo, hi)) = range {
+                if position < lo || position > hi {
+                    return Err(Error::Data(
+                        format!(
+                            "{axis} explicit tick {index} position {position} is outside resolved range {lo}..{hi}"
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            if previous.is_some_and(|prev| prev >= position) {
+                return Err(Error::Data(
+                    format!("{axis} explicit tick positions must be strictly ascending at index {index}")
+                        .into(),
+                ));
+            }
+            previous = Some(position);
+        }
+        Ok(())
+    }
+}
+
 /// A numeric, temporal or categorical axis for an independent Canvas slot,
 /// or a borrowed view of another panel's effective axis via [`Axis::from_panel`].
 /// Supply typed values for automatic limits or category bands, an explicit
@@ -104,12 +179,22 @@ enum AxisOrigin {
 /// let output = Canvas::grid(1, 1)?.panel(0, 0, ruler)?.render()?;
 /// # Ok::<(), lichtung_plot::Error>(())
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Axis {
     side: AxisSide,
     parts: parts::Parts,
-    options: AxisOptions,
+    options: Arc<AxisOptions>,
     origin: AxisOrigin,
+    identity: crate::data::InstanceId,
+}
+
+impl PartialEq for Axis {
+    fn eq(&self, other: &Self) -> bool {
+        self.side == other.side
+            && self.parts == other.parts
+            && self.options == other.options
+            && self.origin == other.origin
+    }
 }
 
 impl Axis {
@@ -147,11 +232,12 @@ impl Axis {
         Self {
             side,
             parts: parts::Parts::default(),
-            options: AxisOptions::default(),
+            options: Arc::new(AxisOptions::default()),
             origin: AxisOrigin::Panel(BorrowedAxisRef {
                 path: path.into(),
                 axis,
             }),
+            identity: crate::data::InstanceId::new(),
         }
     }
 
@@ -174,23 +260,25 @@ impl Axis {
     /// Set the major labels. Direction changes only the projection, not their indices.
     #[must_use]
     pub fn major(mut self, ticks: MajorTicks) -> Self {
-        self.options = match ticks.0 {
-            ExactTicks::Temporal(ticks) => self.options.temporal_ticks(ticks),
-            ExactTicks::Numeric(ticks) if ticks.iter().all(|t| t.label.literal_tick()) => {
-                self.options.ticks(
+        let options = Arc::unwrap_or_clone(self.options);
+        let options = match ticks.0 {
+            ExactTicks::Temporal(ticks) => options.temporal_ticks(ticks),
+            ExactTicks::Numeric(ticks) if ticks.iter().all(|t| t.label.literal_tick()) => options
+                .ticks(
                     ticks
                         .into_iter()
                         .map(|t| super::AxisTick::new(t.position, t.label.as_str()))
                         .collect(),
-                )
-            }
+                ),
             ExactTicks::Numeric(ticks) => {
-                let mut options = self.options.clear_ticks();
+                let mut options = options.clear_ticks();
                 options.patch.exact_ticks_clear = false;
                 options.inherited_ticks = Some(ticks);
                 options
             }
         };
+        self.options = Arc::new(options);
+        self.identity = crate::data::InstanceId::new();
         self
     }
 
@@ -198,28 +286,113 @@ impl Axis {
     /// unless explicitly replaced or cleared. Canvas validates the combined declaration.
     #[must_use]
     pub fn options(mut self, mut options: AxisOptions) -> Self {
-        if options.window.is_none()
+        let keep_window = options.window.is_none()
             && !options.patch.window_auto
-            && options.temporal_window.is_none()
-        {
-            options.window = self.options.window;
-            options.temporal_window = self.options.temporal_window;
-        }
-        if options.exact_ticks.is_none()
+            && options.temporal_window.is_none();
+        let keep_ticks = options.exact_ticks.is_none()
             && !options.has_display_ticks()
-            && !options.patch.exact_ticks_clear
-        {
-            options.exact_ticks = self.options.exact_ticks;
-            options.inherited_ticks = self.options.inherited_ticks;
-            options.temporal_exact_ticks = self.options.temporal_exact_ticks;
+            && !options.patch.exact_ticks_clear;
+        if keep_window || keep_ticks {
+            match Arc::try_unwrap(self.options) {
+                Ok(prev) => {
+                    if keep_window {
+                        options.window = prev.window;
+                        options.temporal_window = prev.temporal_window;
+                    }
+                    if keep_ticks {
+                        options.exact_ticks = prev.exact_ticks;
+                        options.inherited_ticks = prev.inherited_ticks;
+                        options.temporal_exact_ticks = prev.temporal_exact_ticks;
+                    }
+                }
+                Err(prev) => {
+                    if keep_window {
+                        options.window = prev.window;
+                        options.temporal_window.clone_from(&prev.temporal_window);
+                    }
+                    if keep_ticks {
+                        options.exact_ticks.clone_from(&prev.exact_ticks);
+                        options.inherited_ticks.clone_from(&prev.inherited_ticks);
+                        options
+                            .temporal_exact_ticks
+                            .clone_from(&prev.temporal_exact_ticks);
+                    }
+                }
+            }
         }
-        self.options = options;
+        self.options = Arc::new(options);
+        self.identity = crate::data::InstanceId::new();
         self
     }
 
     /// Physical side of this ruler.
     pub const fn side(&self) -> AxisSide {
         self.side
+    }
+
+    pub(crate) const fn orientation(&self) -> crate::layout::panel::AxisSide {
+        if self.side.is_horizontal() {
+            crate::layout::panel::AxisSide::Bottom
+        } else {
+            crate::layout::panel::AxisSide::Left
+        }
+    }
+
+    pub(crate) const fn identity(&self) -> &crate::data::InstanceId {
+        &self.identity
+    }
+
+    pub(crate) fn borrowed_ref(&self) -> Option<&BorrowedAxisRef> {
+        match &self.origin {
+            AxisOrigin::Panel(source) => Some(source),
+            AxisOrigin::Window | AxisOrigin::Data(_) => None,
+        }
+    }
+
+    pub(crate) fn numeric_window(&self) -> Option<(f64, f64)> {
+        if self.options.patch.window_auto {
+            None
+        } else {
+            self.options.window
+        }
+    }
+
+    pub(crate) fn numeric_provenance(&self) -> RangeProvenance {
+        if self.numeric_window().is_some() {
+            RangeProvenance::Configured
+        } else {
+            RangeProvenance::Automatic
+        }
+    }
+
+    pub(crate) fn exact_numeric_ticks(&self) -> Option<ExactNumericTicks<'_>> {
+        if self.options.patch.exact_ticks_clear {
+            return None;
+        }
+        if let Some(ticks) = self.options.exact_ticks.as_deref() {
+            Some(ExactNumericTicks::Plain(ticks))
+        } else {
+            self.options
+                .inherited_ticks
+                .as_deref()
+                .map(ExactNumericTicks::Display)
+        }
+    }
+
+    pub(crate) fn numeric_range(&self) -> Result<(f64, f64)> {
+        if let Some(window) = self.numeric_window() {
+            return Ok(window);
+        }
+        let Some(Observed::Numeric(bounds)) = self.data().map(|data| &data.observed) else {
+            return Err(Error::Data(
+                format!("{NAME} requires values or an explicit window").into(),
+            ));
+        };
+        let range = self.options.scale.auto_range(*bounds, NAME)?;
+        if let Some(ticks) = self.exact_numeric_ticks() {
+            ticks.validate(Some(range), NAME)?;
+        }
+        Ok(range)
     }
 
     /// The original training vector, including null slots and source metadata.
@@ -229,7 +402,7 @@ impl Axis {
     }
 
     /// Read the declaration, before tick generation or text fitting.
-    pub const fn get_options(&self) -> &AxisOptions {
+    pub fn get_options(&self) -> &AxisOptions {
         &self.options
     }
 
@@ -277,7 +450,7 @@ impl Axis {
                 visible: self.options.visible,
                 kind: AxisSourceKind::Borrowed {
                     reference,
-                    title_override: self.options.label.filter(|_| self.parts.title),
+                    title_override: self.options.label.clone().filter(|_| self.parts.title),
                     major_only: false,
                 },
             });
@@ -452,38 +625,6 @@ impl AxisSource {
                 ..
             }
         )
-    }
-
-    pub(crate) fn same_standalone_major_source(&self, other: &Self) -> bool {
-        if self.side.is_horizontal() != other.side.is_horizontal() {
-            return false;
-        }
-        let (AxisSourceKind::Standalone(a), AxisSourceKind::Standalone(b)) =
-            (&self.kind, &other.kind)
-        else {
-            return false;
-        };
-        if a.spec.window != b.spec.window
-            || a.spec.scale != b.spec.scale
-            || a.spec.reversed != b.spec.reversed
-            || a.spec.breaks != b.spec.breaks
-            || a.spec.generation != b.spec.generation
-            || a.spec.exact_ticks != b.spec.exact_ticks
-        {
-            return false;
-        }
-        if a.spec.window.is_some() {
-            return true;
-        }
-        match (
-            a.data.as_deref().map(|data| &data.observed),
-            b.data.as_deref().map(|data| &data.observed),
-        ) {
-            (Some(Observed::Numeric(r1)), Some(Observed::Numeric(r2))) => {
-                r1.0.to_bits() == r2.0.to_bits() && r1.1.to_bits() == r2.1.to_bits()
-            }
-            _ => false,
-        }
     }
 
     pub(crate) fn standalone_spec(&self) -> &AuthoredAxisSpec {

@@ -399,7 +399,8 @@ fn projected_center(
     reason = "shares exact and generated major tick center projection with cells::assign"
 )]
 pub(super) fn project_major_center(
-    tick: &DisplayTick,
+    position: f64,
+    tick_scaled: Option<f64>,
     index: usize,
     source: TickSource,
     projection: &Projection,
@@ -409,9 +410,9 @@ pub(super) fn project_major_center(
     override_scaled: Option<f64>,
     scope: &FitScope,
 ) -> Result<f64, PlanError> {
-    let scaled = override_scaled.or(tick.scaled);
+    let scaled = override_scaled.or(tick_scaled);
     if source == TickSource::EXACT {
-        return projected_center(projection, side, tick.position, scaled, index)
+        return projected_center(projection, side, position, scaled, index)
             .map(|(center, _)| center)
             .map_err(Into::into);
     }
@@ -419,7 +420,7 @@ pub(super) fn project_major_center(
     let key = if let Some(scaled) = scaled {
         mapping.scaled_key(scaled)
     } else {
-        mapping.key(tick.position)?
+        mapping.key(position)?
     }
     .ok_or_else(|| {
         scope.failure(

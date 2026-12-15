@@ -896,17 +896,18 @@ impl Canvas {
                     ))
                 }
             };
-            let grid_sources = plot.grid_line_sources_spec();
+            let declarations = plot.grid_lines_spec();
             let mut resolved = Vec::new();
-            crate::data::source::reserve_source(&mut resolved, grid_sources.len())?;
+            crate::data::source::reserve_source(&mut resolved, declarations.len())?;
             let mut replace_default = [false; 2];
-            for (grid_idx, grid_source) in grid_sources.iter().enumerate() {
+            for (grid_idx, grid) in declarations.iter().enumerate() {
                 crate::operation::check()?;
-                let dir = usize::from(!grid_source.side.is_horizontal());
-                if !grid_source.minor_only {
+                let axis = grid.get_axis();
+                let dir = usize::from(!axis.side().is_horizontal());
+                if !grid.is_minor() {
                     replace_default[dir] = true;
                 }
-                let Some(reference) = grid_source.borrowed_ref() else {
+                let Some(reference) = axis.borrowed_ref() else {
                     resolved.push(PreparedGridLineSource::Standalone);
                     continue;
                 };
@@ -947,13 +948,13 @@ impl Canvas {
                     slots,
                     source_index,
                     &reference.axis,
-                    grid_source.minor_only.then_some("GridLines::minor"),
+                    grid.is_minor().then_some("GridLines::minor"),
                     fail,
                 )?;
                 if source_index == destination {
                     resolved.push(PreparedGridLineSource::SelfAxis { side });
                 } else {
-                    if grid_source.visible {
+                    if axis.get_options().visible {
                         plots[source_slot].policy.borrowed_axes[side] = true;
                     }
                     resolved.push(PreparedGridLineSource::CanvasPlot { source_index, side });
@@ -997,7 +998,8 @@ impl Canvas {
             let scope = FitScope::new(&address, 0);
             let theme = TextRequestContext::new(&registered.appearance, &root.text);
             let outcome = fit::outcome(crate::layout::panel::build_plot_grid_lines(
-                registered.source.grid_line_sources_spec(),
+                registered.source.grid_lines_spec(),
+                |index| registered.source.grid_line_breaks(index),
                 &entry.sources,
                 target_axes,
                 &supplier,
