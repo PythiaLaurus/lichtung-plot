@@ -2694,6 +2694,52 @@ estimate in place of a measured zero. For vertical minor labels, estimate
 the deferred gutter and allow a rotated explanation line when a formatter
 is configured. Measure the actual minor text before placing its explanation.
 
+##### Borrowed panel axes (Rust)
+
+`Axis::from_panel(path, axis)` creates a Canvas axis panel that borrows one
+placed Plot's effective axis without binding independent values or removing the
+supplier's own axis. Pass an anchor name, a zero-based `(row, column)`, or a
+`PanelPath`, together with an `AxisRef`. `get_source()` borrows the declared
+`(&PanelPath, &AxisRef)` (returning `None` for standalone axes). `AxisRef::X`
+uses the bottom orientation and `AxisRef::Y` uses the left orientation.
+
+The source path is resolved at Canvas preparation on each layout, supporting
+forward placement before the supplier Plot is inserted, panel names, spanning
+anchors, and re-resolution after panel replacement without affecting previously
+frozen `Output`s. Resolution rejects root or multi-step subpaths, dangling
+anchors, covered cells of spanning panels, non-Plot targets, and unsupported
+sources with explicit errors rather than silent degradation or placeholders.
+
+This vertical slice supports primary continuous numeric axes (`AxisRef::X` or
+`AxisRef::Y`) on single-panel ordinary Cartesian coordinate `Plot`s inside
+`Canvas::grid` or `Canvas::split` (including automatic ticks, explicit/rich
+`exact` ticks, function and multiplicative locators, major and minor tick bands,
+logarithmic and custom scales, reversed direction, axis breaks, numeric units
+and explanations, and Canvas `range_group` domains). Temporal and categorical
+source axes, secondary and floating axes, `Matrix`, `Marginal`, faceted plots,
+non-Cartesian coordinate systems, specialized grid families, Plot attachment,
+and grid components are explicitly rejected until subsequent slices.
+
+Admission rejects conflicting declarations on a borrowed axis: `major(...)`,
+category mutators, and any `AxisOptions` setting or reset other than
+presentation-only `visible(...)` and title `label(...)`. The four independent
+part switches (`show_labels`, `show_ticks`, `show_spine`, `show_title`) and
+standalone `Ticks::major(&axis)` / `Ticks::minor(&axis)` bands work on borrowed
+axes; `Ticks::minor` requires enabled `MinorTicks` on the resolved source axis,
+even when hidden. Omitting labels omits borrowed major/minor explanations too.
+
+Borrowing consumes the supplier Plot's already-measured domain, scale,
+direction, breaks, title, units, major/minor ticks, frozen `FormattedSet`s, and
+original pre-filter slots from the same layout round, re-projecting and
+re-measuring on the destination panel's own physical span (including unequal
+widths or heights). It never clones `AxisOptions` to re-run locators or
+formatters, never invokes callbacks extra times, adds no extra layout feedback
+rounds, and does not alter resources or rendering when no borrowed axis is
+present. Ordinary `render()` builds no pick index; `render_for_picking()` emits
+`GuideHit::AxisTick(AxisTickHit)` at the destination panel's canonical anchor
+with the borrowed axis's scientific tick identity, lossless mathematical
+operands, and original pre-filter major/minor source slots.
+
 ##### Python axis windows
 
 Python exposes `Axis` and the read-only `AxisOptions` view in
@@ -2797,9 +2843,9 @@ original Python `RawKey` (or `None`), and inapplicable legend fields (`part`,
 `outline`, `lower`, `upper`, `closed`, `color`) are `None`. Legend hits retain
 their existing fields with `axis`, `is_minor`, `numeric_operand` and
 `category_key` set to `None`.
-Panel-derived domains, Plot attachment and grid components are outside this
-declaration. Canvas recipe capture with an independent axis or tick band
-returns an explicit unsupported error until the component has a restorable
+Plot attachment and grid components are outside this declaration. Canvas recipe
+capture (`Full`, `Layout`, and `Style`) with an independent, borrowed, or tick-band
+axis returns an explicit unsupported error until the component has a restorable
 recipe representation.
 
 ### Fixed grid content
