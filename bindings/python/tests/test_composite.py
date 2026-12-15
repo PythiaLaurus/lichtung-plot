@@ -102,43 +102,41 @@ def test_projected_point_retains_only_effective_callbacks():
     plot = scatter(x=[1., 7.], y=[1., 2.]).x_limits(1., 7.).axis_in("x", scale=old)
     del old
     plot = plot.axis_in("x", scale="linear")
-    frozen = plot.render()
-    del plot; gc.collect()
-    assert old_ref() is None
-
-    a, a_ref = pair(); b, b_ref = pair()
-    plot = (scatter(x=[1., 7.], y=[1., 2.]).x_limits(1., 7.)
-            .axis_in("x", scale=a).axis_in("x", scale=b).axis_in("x", title="X"))
-    del a, b
-    frozen = plot.render()
-    del plot; gc.collect()
-    assert a_ref() is None and b_ref() is not None
-    del frozen; gc.collect()
-    assert b_ref() is None
-
-    for base_first in (True, False):
-        a, a_ref = pair(); b, b_ref = pair()
-        plot = scatter(x=[1., 7.], y=[1., 2.]).x_limits(1., 7.)
-        plot = plot.x_scale(a) if base_first else plot
-        plot = plot.axis_in("x", scale=b)
-        plot = plot if base_first else plot.x_scale(a)
-        del a, b
-        out = plot.render()
-        del plot; gc.collect()
-        assert a_ref() is None and b_ref() is not None
-        del out; gc.collect()
-        assert b_ref() is None
-
-    a, a_ref = pair(); b, b_ref = pair()
-    plot = (scatter(x=[1., 2., 3., 4.], y=[1., 2., 3., 4.])
-            .facet_column(["A", "A", "B", "B"]).x_scale(a)
-            .axis_in("x", facet="B", scale=b))
-    del a, b
     out = plot.render()
     del plot; gc.collect()
-    assert a_ref() is not None and b_ref() is not None
+    assert old_ref() is None
+    del out
+
+    base, base_ref = pair(); a, a_ref = pair(); b, b_ref = pair()
+    plot = (scatter(x=[1., 2., 3., 4.], y=[1., 2., 3., 4.])
+            .facet_column(["A", "A", "B", "B"])
+            .x_scale(base)
+            .axis_in("x", facet="A", scale=a)
+            .axis_in("x", facet="B", scale=b))
+    frame = plot.render_for_picking()
+    out = frame.output
+    del plot, frame, base, a, b
+    gc.collect()
+    assert base_ref() is None and a_ref() is not None and b_ref() is not None
     del out; gc.collect()
     assert a_ref() is None and b_ref() is None
+
+    for facets, g_effective in ((["A", "A", "B", "B"], False),
+                                (["A", "A", "B", "B", "C", "C"], True)):
+        values = [float(i) for i in range(1, len(facets) + 1)]
+        g, g_ref = pair(); a, a_ref = pair(); b, b_ref = pair()
+        plot = (scatter(x=values, y=values).facet_column(facets)
+                .x_limits(1., float(len(facets)))
+                .axis_in("x", scale=g)
+                .axis_in("x", facet="A", scale=a)
+                .axis_in("x", facet="B", scale=b))
+        out = plot.render()
+        del plot, g, a, b
+        gc.collect()
+        assert (g_ref() is not None) is g_effective
+        assert a_ref() is not None and b_ref() is not None
+        del out; gc.collect()
+        assert g_ref() is None and a_ref() is None and b_ref() is None
 
 
 def test_projected_point_propagates_exception_and_reentrant_compose():
