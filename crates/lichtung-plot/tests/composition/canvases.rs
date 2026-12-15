@@ -539,3 +539,65 @@ fn responsive_finish_is_single_pass_and_rejects_stale_or_extra_placements(
         .contains("another host or constraints"));
     Ok(())
 }
+
+#[test]
+fn responsive_text_uses_logical_advance_and_survives_freeze_in_badge_and_local_panel(
+) -> lichtung_plot::Result<()> {
+    use super::assets::sample;
+    use lichtung_plot::{
+        elements::Path2D,
+        layout::{BadgeLayout, InkExtent},
+        output::Format,
+        Color,
+    };
+    let theme = flat_theme()?;
+    let root = grid_panel(Element::text("Hello"), theme.clone())?.render_for_picking()?;
+    let report = root.output().layout_report()?;
+    let panel = &report.nodes()[0].children()[0].children()[0];
+    let InkExtent::Bounds(panel_ink) = panel.ink() else {
+        panic!("expected local text ink");
+    };
+    let reference = root
+        .elements()
+        .iter()
+        .find_map(|entry| entry.reference())
+        .expect("local text pick reference");
+    let metrics = root.output().text_metrics(reference)?;
+    assert!(report.viewport().width() >= metrics.logical_bounds().width());
+    assert!(report.viewport().height() >= metrics.logical_bounds().height());
+    assert!(metrics.logical_bounds().width() >= panel_ink.width());
+    assert!(report.viewport().height() > panel_ink.height());
+    assert!(root.output().drawn_element(reference)?.width() > 0.0);
+
+    let badge = |width: u32| -> lichtung_plot::Result<lichtung_plot::Canvas> {
+        let group = Element::group([
+            Element::path(Path2D::rect(0., 0., 12., 8.)?)
+                .fill_paint(Color::rgb(255, 0, 0))
+                .no_stroke(),
+            Element::text("Hello"),
+        ])
+        .layout(BadgeLayout)?;
+        grid_panel(group, theme.clone()).map(|canvas| canvas.width(width))
+    };
+    let wide = badge(60)?.render_for_picking()?;
+    let narrow = badge(45)?.render_for_picking()?;
+    assert_px(wide.output().layout_report()?.viewport().width(), 60.0);
+    assert_px(narrow.output().layout_report()?.viewport().width(), 45.0);
+    assert!(
+        narrow.output().layout_report()?.viewport().height()
+            > wide.output().layout_report()?.viewport().height()
+    );
+    let pixels = narrow.output().pixels()?;
+    assert_eq!(sample(&pixels, 1., 1.), [255, 0, 0, 255]);
+    assert_eq!(sample(&pixels, 1., 9.), [255, 255, 255, 255]);
+    let text_ref = narrow
+        .elements()
+        .iter()
+        .filter_map(|entry| entry.reference())
+        .find(|reference| narrow.output().text_metrics(*reference).is_ok())
+        .expect("badge text child reference");
+    assert!(narrow.output().drawn_element(text_ref)?.width() > 0.0);
+    let svg = narrow.output().encode(Format::svg().preserve_text(true))?;
+    assert!(String::from_utf8_lossy(&svg).contains("Hello"));
+    Ok(())
+}

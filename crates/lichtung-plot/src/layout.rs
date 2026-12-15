@@ -8,7 +8,7 @@ pub use component::{
     Requirements,
 };
 pub(crate) use component::{
-    ChildMeasureResult, ComponentMeasureBackend, ConstraintKey, LeafChildPlan,
+    ChildMeasureResult, ComponentMeasureBackend, ConstraintKey, LeafChildPlan, LeafTextPlan,
     SharedComponentLayout,
 };
 mod facet_binding;
