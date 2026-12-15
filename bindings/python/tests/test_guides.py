@@ -6,8 +6,8 @@ from xml.etree import ElementTree
 
 import pytest
 
-from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text
-from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text, scatter
+from lichtung_plot.guides import Legend, LegendContent, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, Normalization
 from lichtung_plot.text import TextTarget
@@ -195,3 +195,109 @@ def test_legend_groups_propagates_length_errors():
     with pytest.raises(LookupError) as caught:
         Legend.groups(BadLength([group]))
     assert caught.value is failure
+
+
+def test_legend_content_declaration_validation_and_dormancy():
+    calls = []
+
+    def labels(ctx):
+        calls.append(1)
+        return ctx.format_builtin()
+
+    scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
+    bar = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels))
+    strip = LegendGroup.swatches(["#3B6FB6"], labels=["A"])
+    plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+    assert plot.legend_content(prepend=bar, append=[strip, strip]) is plot
+    content = plot.get_legend_content()
+    assert not content.is_auto and not content.is_replace
+    assert content.prepend_groups == (bar,)
+    assert content.append_groups == (strip, strip)
+    assert content.replace_groups is None
+    with pytest.raises(AttributeError):
+        setattr(content, "is_auto", True)
+    with pytest.raises(TypeError):
+        LegendContent()
+    assert plot.legend_content(replace=bar) is plot
+    content = plot.get_legend_content()
+    assert content.is_replace and content.prepend_groups == ()
+    assert content.append_groups == () and content.replace_groups == (bar,)
+    assert plot.legend_content() is plot and plot.get_legend_content().is_auto
+    with pytest.raises(DataError):
+        plot.legend_content(replace=[])
+    for bad in (True, (item for item in [strip]), "group", {1}, {"group": strip}):
+        with pytest.raises(TypeError):
+            plot.legend_content(append=bad)
+    with pytest.raises(TypeError):
+        plot.legend_content(prepend=strip, replace=strip)
+    failure = LookupError("length refused")
+
+    class BadLength(list):
+        def __len__(self):
+            raise failure
+
+    with pytest.raises(LookupError) as caught:
+        plot.legend_content(append=BadLength([strip]))
+    assert caught.value is failure
+    page = Canvas.grid(1, 1).panel(0, 0, Text("panel"))
+    assert page.legend_content(append=bar) is page
+    assert page.get_legend_content().append_groups == (bar,)
+    assert calls == []
+    page.render()
+    assert calls == []
+
+
+def test_legend_content_roots_follow_slots_and_getter_keepalive():
+    calls = []
+
+    def labels(ctx):
+        calls.append(1)
+        return ctx.format_builtin()
+
+    formatter = weakref.ref(labels)
+    scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
+    bar = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels))
+    plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend_content(prepend=bar)
+    kept = plot.get_legend_content().prepend_groups[0]
+    copy = plot.copy()
+    page = Canvas.grid(2, 2).panel(0, 0, plot, row_span=2, column_span=2)
+    page.name_panel(0, 0, "main")
+    del plot, bar, labels
+    gc.collect()
+    assert formatter() is not None and calls == []
+    page.panel("main", Text("replacement"), overwrite=True)
+    gc.collect()
+    assert formatter() is not None
+    del copy
+    gc.collect()
+    assert formatter() is not None
+    del kept
+    gc.collect()
+    assert formatter() is None and calls == []
+
+    calls.clear()
+
+    def shared_labels(ctx):
+        calls.append(1)
+        return ctx.format_builtin()
+
+    formatter = weakref.ref(shared_labels)
+    scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
+    bar = LegendGroup.colorbar(scale, format=NumericFormat.set_function(shared_labels))
+    page = Canvas.grid(1, 1).panel(0, 0, Text("panel")).legend_content(append=bar)
+    kept = page.get_legend_content().append_groups[0]
+    del bar, shared_labels, scale
+    gc.collect()
+    assert formatter() is not None
+    page.render()
+    assert calls == []
+    page.legend_policy("shared")
+    out = page.render()
+    assert len(calls) == 1
+    page.legend_content()
+    gc.collect()
+    assert formatter() is not None
+    del kept, page
+    gc.collect()
+    assert formatter() is None
+    assert out.encode("svg", preserve_text=True).startswith(b"<svg")

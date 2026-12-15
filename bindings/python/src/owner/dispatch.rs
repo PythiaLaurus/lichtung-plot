@@ -192,6 +192,11 @@ macro_rules! map_capability {
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Marginal, Matrix, Waterfall, Drawing], $plot => $body)
     };
+    (Legend, $native:expr, $plot:ident => $body:expr) => {
+        // Every exact family currently implements kind::Legend; unlike map_kinds
+        // this full-inventory match has no unreachable fallback arm.
+        Ok::<NativePlot, pyo3::PyErr>(all_families!(map_all, $native, $plot => $body))
+    };
     // Exact-only native methods, not invented capability traits.
     ($kind:ident, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [$kind], $plot => $body)

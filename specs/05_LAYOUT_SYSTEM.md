@@ -487,7 +487,9 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   follow the route. An independent authored legend (`LegendGroup`,
   `Legend::groups` or a standalone `LegendEntry`) uses its own panel, indexing
   sections zero-based in declaration order. A standalone `LegendSymbol` panel
-  owns no text target.
+  owns no text target. Plot and Canvas `LegendContent` sections live in the
+  same owning track or routed legend slot, never as extra panels or a parallel
+  legend.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
   and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
