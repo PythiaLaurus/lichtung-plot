@@ -569,18 +569,20 @@ impl PyCompositionPlan {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyComposite> {
-        let (native, mut pins, proj) = slf.try_borrow()?.snapshot_split(slf.py())?;
-        let out_roots = callbacks::clone_roots(slf.py(), &proj)?;
+        let py = slf.py();
+        let (native, mut pins, proj) = slf.try_borrow()?.snapshot_split(py)?;
+        let out_roots = callbacks::clone_roots(py, &proj)?;
         append_roots(&mut pins, proj)?;
         let context = ErrorContext::new().with_panel(PanelPath::root());
-        callbacks::with_operation(
-            slf.py(),
+        let native = callbacks::with_operation(
+            py,
             pins,
             Some((slf.as_ptr() as usize, context)),
             operation::options(cancel),
             move |operation| native.compose_with_operation(operation),
-        )
-        .map(|native| PyComposite::with_roots(native, out_roots))
+        )?;
+        let out_roots = callbacks::retain_frozen_projection_roots(py, out_roots, native.output())?;
+        Ok(PyComposite::with_roots(native, out_roots))
     }
 
     #[pyo3(signature=(*,cancel=None))]
@@ -648,16 +650,17 @@ fn compose_native(
     expand_canvas: bool,
     cancel: Option<PyRef<'_, PyCancelToken>>,
 ) -> PyResult<PyComposite> {
+    let py = base.py();
     let (placements, roots, item_proj) = capture_items(items)?;
     let captured = capture(base)?;
     let mut pins = captured.roots;
     append_roots(&mut pins, roots)?;
     append_roots(&mut pins, item_proj)?;
     let out_roots = captured.projection_roots;
-    append_roots(&mut pins, callbacks::clone_roots(base.py(), &out_roots)?)?;
+    append_roots(&mut pins, callbacks::clone_roots(py, &out_roots)?)?;
     let options = ComposeOptions { expand_canvas };
-    callbacks::with_operation(
-        base.py(),
+    let native = callbacks::with_operation(
+        py,
         pins,
         captured.owner,
         operation::options(cancel),
@@ -667,8 +670,9 @@ fn compose_native(
             }
             Input::Path(path) => Composite::with_operation(path, placements, options, operation),
         },
-    )
-    .map(|native| PyComposite::with_roots(native, out_roots))
+    )?;
+    let out_roots = callbacks::retain_frozen_projection_roots(py, out_roots, native.output())?;
+    Ok(PyComposite::with_roots(native, out_roots))
 }
 
 // All receiver forms use the same public argument normalization as compose().

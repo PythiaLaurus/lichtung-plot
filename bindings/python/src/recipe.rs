@@ -343,11 +343,17 @@ impl PyRecipe {
             },
         )?;
         match result {
-            RunResult::Image(native) => Ok(Py::new(
-                slf.py(),
-                crate::output::PyOutput::with_roots(native, retained.base_proj),
-            )?
-            .into_any()),
+            RunResult::Image(native) => {
+                let roots = callbacks::retain_frozen_projection_roots(
+                    slf.py(),
+                    retained.base_proj,
+                    &native,
+                )?;
+                Ok(
+                    Py::new(slf.py(), crate::output::PyOutput::with_roots(native, roots))?
+                        .into_any(),
+                )
+            }
             RunResult::Layout(native) => Ok(Py::new(
                 slf.py(),
                 crate::values::layout_report::PyLayoutReport { native },
@@ -794,26 +800,46 @@ fn retain_for_requirement(
             }
         }
         RetainMode::Placements => {
-            let mut seen = Vec::new();
-            for index in reqs
-                .iter()
-                .filter_map(|req| placement_role_index(req.role()))
-            {
-                if seen.contains(&index) {
-                    continue;
-                }
-                seen.push(index);
-                if retained.placement_roots.len() <= index {
+            let mut indices = Vec::new();
+            indices
+                .try_reserve(reqs.len())
+                .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
+            indices.extend(
+                reqs.iter()
+                    .filter_map(|req| placement_role_index(req.role())),
+            );
+            indices.sort_unstable();
+            indices.dedup();
+            if let Some(&last) = indices.last() {
+                let needed = last.checked_add(1).ok_or_else(|| {
+                    pyo3::exceptions::PyMemoryError::new_err(
+                        "callback root slot index overflows storage",
+                    )
+                })?;
+                if retained.placement_roots.len() < needed {
                     retained
                         .placement_roots
-                        .resize_with(index + 1, Default::default);
+                        .try_reserve(needed - retained.placement_roots.len())
+                        .map_err(|error| {
+                            pyo3::exceptions::PyMemoryError::new_err(error.to_string())
+                        })?;
+                    retained
+                        .placement_roots
+                        .resize_with(needed, Default::default);
                 }
-                retained.placement_roots[index]
-                    .0
-                    .extend(callbacks::clone_roots(py, non_proj)?);
-                retained.placement_roots[index]
-                    .1
-                    .extend(callbacks::clone_roots(py, proj)?);
+                for index in indices {
+                    let slot = &mut retained.placement_roots[index];
+                    let non_proj_roots = callbacks::clone_roots(py, non_proj)?;
+                    let proj_roots = callbacks::clone_roots(py, proj)?;
+                    slot.0.try_reserve(non_proj_roots.len()).map_err(|error| {
+                        pyo3::exceptions::PyMemoryError::new_err(error.to_string())
+                    })?;
+                    slot.0.extend(non_proj_roots);
+                    slot.1.try_reserve(proj_roots.len()).map_err(|error| {
+                        pyo3::exceptions::PyMemoryError::new_err(error.to_string())
+                    })?;
+                    slot.1.extend(proj_roots);
+                }
             }
         }
     }

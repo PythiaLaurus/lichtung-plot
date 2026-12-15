@@ -555,9 +555,11 @@ impl PyPlotOwner {
                 &CallbackSlot::AppendExtra,
                 incoming_extra.as_ref().expect("prepared extra roots"),
             )?;
-            if scale_present {
-                owner.roots.prepare_axis_scale_override()?;
-            }
+            let prepared_projection = if scale_present {
+                Some(owner.roots.prepare_axis_scale_override()?)
+            } else {
+                None
+            };
             let native = owner.native.replace(incoming);
             let old_extra = owner.roots.replace(
                 CallbackSlot::AppendExtra,
@@ -565,13 +567,14 @@ impl PyPlotOwner {
                     .take()
                     .expect("prepared extra roots are committed once"),
             );
-            let old_projection = if scale_present {
+            let old_projection = if let Some(retired) = prepared_projection {
                 owner.roots.replace_axis_scale_override(
                     axis,
                     target,
                     incoming_projection
                         .take()
                         .expect("prepared projection roots are committed once"),
+                    retired,
                 )
             } else {
                 Vec::new()
@@ -2337,6 +2340,8 @@ owner_api! {
         let frame = Self::with_snapshot(slf, operation::options(cancel), move |native, options| {
             all_families!(call_configs, native, config => config.native.render_for_picking_with_operation(options))
         })?;
+        let frame_roots =
+            callbacks::retain_frozen_projection_roots(py, frame_roots, frame.output())?;
         Ok(values::object_model::PyPickFrame::with_roots(frame, frame_roots))
     }
 
@@ -3822,16 +3827,22 @@ owner_api! {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        let out_roots = slf.try_borrow()?.projection_pins(slf.py())?;
-        Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_operation(options))).map(|out| PyOutput::with_roots(out, out_roots))
+        let py = slf.py();
+        let out_roots = slf.try_borrow()?.projection_pins(py)?;
+        let out = Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_operation(options)))?;
+        let out_roots = callbacks::retain_frozen_projection_roots(py, out_roots, &out)?;
+        Ok(PyOutput::with_roots(out, out_roots))
     }
 
     #[pyo3(signature = (*, cancel=None))]
     fn render_with_results(
         slf: &Bound<'_, Self>, cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<values::results::PyRenderWithResults> {
-        let out_roots = slf.try_borrow()?.projection_pins(slf.py())?;
+        let py = slf.py();
+        let out_roots = slf.try_borrow()?.projection_pins(py)?;
         let native = Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_results_with_operation(options)))?;
+        let out_roots =
+            callbacks::retain_frozen_projection_roots(py, out_roots, native.output())?;
         Ok(values::results::PyRenderWithResults::with_roots(native, out_roots))
     }
 

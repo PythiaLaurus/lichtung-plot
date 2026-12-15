@@ -217,25 +217,15 @@ impl PlotRoots {
             .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
     }
 
-    fn has_global_axis_override(&self, axis: &AxisRef) -> bool {
-        self.axis_scale_overrides
-            .iter()
-            .any(|entry| entry.axis == *axis && entry.target == ViewTarget::Each)
-    }
-
     fn projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
-        let x_base = (!self.has_global_axis_override(&AxisRef::X))
-            .then_some(&self.slots[CallbackSlot::XScale.index()]);
-        let y_base = (!self.has_global_axis_override(&AxisRef::Y))
-            .then_some(&self.slots[CallbackSlot::YScale.index()]);
-        x_base
-            .into_iter()
-            .chain(y_base)
-            .chain(std::iter::once(
-                &self.slots[CallbackSlot::Coordinates.index()],
-            ))
-            .chain(std::iter::once(&self.projection_extra))
-            .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
+        [
+            &self.slots[CallbackSlot::XScale.index()],
+            &self.slots[CallbackSlot::YScale.index()],
+            &self.slots[CallbackSlot::Coordinates.index()],
+            &self.projection_extra,
+        ]
+        .into_iter()
+        .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
     }
 
     fn non_projection_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
@@ -349,10 +339,15 @@ impl PlotRoots {
         Ok(())
     }
 
-    fn prepare_axis_scale_override(&mut self) -> PyResult<()> {
+    fn prepare_axis_scale_override(&mut self) -> PyResult<Vec<CallbackRoots>> {
         self.axis_scale_overrides
             .try_reserve(1)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let mut retired = Vec::new();
+        retired
+            .try_reserve(self.axis_scale_overrides.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        Ok(retired)
     }
 
     fn replace_axis_scale_override(
@@ -360,21 +355,20 @@ impl PlotRoots {
         axis: AxisRef,
         target: ViewTarget,
         incoming: CallbackRoots,
+        mut retired: Vec<CallbackRoots>,
     ) -> Vec<CallbackRoots> {
         let global = target == ViewTarget::Each;
-        let mut retired = Vec::new();
-        let mut index = 0;
-        while index < self.axis_scale_overrides.len() {
-            let entry = &self.axis_scale_overrides[index];
+        self.axis_scale_overrides.retain_mut(|entry| {
             if entry.axis == axis && (global || entry.target == target) {
-                let removed = self.axis_scale_overrides.remove(index);
-                if !removed.roots.is_empty() {
-                    retired.push(removed.roots);
+                let roots = std::mem::take(&mut entry.roots);
+                if !roots.is_empty() {
+                    retired.push(roots);
                 }
+                false
             } else {
-                index += 1;
+                true
             }
-        }
+        });
         self.axis_scale_overrides.push(AxisProjectionOverrideRoot {
             axis,
             target,

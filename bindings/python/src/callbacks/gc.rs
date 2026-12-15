@@ -44,6 +44,10 @@ pub(crate) struct CallbackHolder {
 }
 
 impl CallbackHolder {
+    pub(super) fn token(&self) -> u64 {
+        Arc::as_ptr(&self.cell) as usize as u64
+    }
+
     pub(super) fn ensure_live(&self, py: Python<'_>) -> PyResult<()> {
         if interpreter::current(py)? != self.cell.interpreter {
             return Err(PyRuntimeError::new_err(

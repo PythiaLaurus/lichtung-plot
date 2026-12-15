@@ -1034,11 +1034,14 @@ impl PyCanvasOwner {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<values::object_model::PyPickFrame> {
-        let frame_roots = slf.try_borrow()?.projection_pins(slf.py())?;
+        let py = slf.py();
+        let frame_roots = slf.try_borrow()?.projection_pins(py)?;
         let frame =
             Self::with_snapshot(slf, operation::options(cancel), move |native, options| {
                 native.render_for_picking_with_operation(options)
             })?;
+        let frame_roots =
+            callbacks::retain_frozen_projection_roots(py, frame_roots, frame.output())?;
         Ok(values::object_model::PyPickFrame::with_roots(
             frame,
             frame_roots,
@@ -1333,13 +1336,15 @@ impl PyCanvasOwner {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        let out_roots = slf.try_borrow()?.projection_pins(slf.py())?;
-        Self::with_snapshot(
+        let py = slf.py();
+        let out_roots = slf.try_borrow()?.projection_pins(py)?;
+        let out = Self::with_snapshot(
             slf,
             operation::options(cancel),
             Canvas::render_with_operation,
-        )
-        .map(|out| PyOutput::with_roots(out, out_roots))
+        )?;
+        let out_roots = callbacks::retain_frozen_projection_roots(py, out_roots, &out)?;
+        Ok(PyOutput::with_roots(out, out_roots))
     }
 
     #[pyo3(signature = (*, cancel=None))]
@@ -1347,12 +1352,14 @@ impl PyCanvasOwner {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<values::results::PyRenderWithResults> {
-        let out_roots = slf.try_borrow()?.projection_pins(slf.py())?;
+        let py = slf.py();
+        let out_roots = slf.try_borrow()?.projection_pins(py)?;
         let native = Self::with_snapshot(
             slf,
             operation::options(cancel),
             Canvas::render_with_results_with_operation,
         )?;
+        let out_roots = callbacks::retain_frozen_projection_roots(py, out_roots, native.output())?;
         Ok(values::results::PyRenderWithResults::with_roots(
             native, out_roots,
         ))

@@ -41,6 +41,41 @@ pub(crate) fn ensure_live(py: Python<'_>, roots: &[Py<CallbackHolder>]) -> PyRes
     Ok(())
 }
 
+/// Retain only roots whose callback cells are referenced by the frozen projection tokens.
+pub(crate) fn filter_roots_by_tokens(
+    py: Python<'_>,
+    roots: CallbackRoots,
+    tokens: &[u64],
+) -> PyResult<CallbackRoots> {
+    if tokens.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut wanted = std::collections::HashSet::new();
+    wanted
+        .try_reserve(tokens.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    wanted.extend(tokens.iter().copied());
+    let mut kept = Vec::new();
+    kept.try_reserve(roots.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for root in roots {
+        let token = root.bind(py).borrow().token();
+        if wanted.contains(&token) {
+            kept.push(root);
+        }
+    }
+    Ok(kept)
+}
+
+/// Retain only roots referenced by the frozen output's captured winning projections.
+pub(crate) fn retain_frozen_projection_roots(
+    py: Python<'_>,
+    roots: CallbackRoots,
+    output: &core::Output,
+) -> PyResult<CallbackRoots> {
+    filter_roots_by_tokens(py, roots, &output.projection_callback_tokens())
+}
+
 /// Callback result conversion must not suppress a sequence's Python length
 /// exception or panic on an unchecked first-party capacity hint.
 pub(crate) fn sequence<'py, T: FromPyObjectOwned<'py>>(
@@ -283,7 +318,11 @@ pub(crate) fn scale_functions(
         .try_reserve(inv_roots.len())
         .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
     roots.extend(inv_roots);
-    let native = core::coordinates::AxisScale::function(
+    let tokens = [
+        Weak::as_ptr(&fwd_target) as usize as u64,
+        Weak::as_ptr(&inv_target) as usize as u64,
+    ];
+    let native = core::coordinates::AxisScale::function_with_callback_tokens(
         move |value| {
             invoke(
                 &fwd_target,
@@ -306,6 +345,7 @@ pub(crate) fn scale_functions(
                 },
             )
         },
+        tokens,
     );
     Ok((native, roots))
 }
@@ -409,6 +449,7 @@ pub(crate) fn curvilinear_functions(
     inverse: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<(core::coordinates::Coordinates, CallbackRoots)> {
     let (fwd_target, mut roots) = gc::holder(py, forward)?;
+    let forward_token = Weak::as_ptr(&fwd_target) as usize as u64;
     let fwd = move |[u, v]: [f64; 2]| {
         invoke(
             &fwd_target,
@@ -424,8 +465,10 @@ pub(crate) fn curvilinear_functions(
             },
         )
     };
+    let mut inverse_token = 0;
     let coords = if let Some(inv_obj) = inverse {
         let (inv_target, inv_roots) = gc::holder(py, inv_obj)?;
+        inverse_token = Weak::as_ptr(&inv_target) as usize as u64;
         roots
             .try_reserve(inv_roots.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
@@ -481,7 +524,10 @@ pub(crate) fn curvilinear_functions(
         core::coordinates::Coordinates::curvilinear_forward_only(domain, fwd)
             .map_err(crate::native_error)?
     };
-    Ok((coords, roots))
+    Ok((
+        coords.with_callback_tokens([forward_token, inverse_token]),
+        roots,
+    ))
 }
 
 struct RevokeGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
