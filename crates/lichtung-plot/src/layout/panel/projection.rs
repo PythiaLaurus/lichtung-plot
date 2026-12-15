@@ -278,6 +278,29 @@ impl Projection {
             .and_then(|t| t.coord_projected_ranges)
     }
 
+    /// Append binding-owned callback tokens referenced by this frozen projection.
+    pub(crate) fn callback_tokens(&self, target: &mut Vec<u64>) {
+        let Some(transforms) = &self.transforms else {
+            return;
+        };
+        for scale in [&transforms.x_scale, &transforms.y_scale] {
+            if let Some(tokens) = scale.callback_tokens() {
+                for token in tokens {
+                    if token != 0 {
+                        target.push(token);
+                    }
+                }
+            }
+        }
+        if let Some(coordinates) = &transforms.coordinates {
+            for token in coordinates.callback_tokens() {
+                if token != 0 {
+                    target.push(token);
+                }
+            }
+        }
+    }
+
     /// Map a point already in the joint 2D coordinate projected plane into canvas math-style pixels.
     #[must_use]
     pub(crate) fn project_plane_point(&self, cx: f64, cy: f64) -> Option<(f64, f64)> {

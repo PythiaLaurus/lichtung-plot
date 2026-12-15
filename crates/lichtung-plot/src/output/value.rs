@@ -80,6 +80,21 @@ impl Output {
         self.scene.layout_report()
     }
 
+    /// Return callback tokens referenced by the captured winning panel projections.
+    #[doc(hidden)]
+    pub fn projection_callback_tokens(&self) -> Vec<u64> {
+        let Some(registry) = self.scene.drawn_registry() else {
+            return Vec::new();
+        };
+        let mut tokens = Vec::new();
+        for panel in registry.panels() {
+            panel.projection.0.callback_tokens(&mut tokens);
+        }
+        tokens.sort_unstable();
+        tokens.dedup();
+        tokens
+    }
+
     /// Read the selected local metrics and page geometry of a native root
     /// slot (including Canvas headers), text element or layer with one
     /// unambiguous text placement. Narrow repeated labels by original row
