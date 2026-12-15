@@ -315,8 +315,8 @@ literal RGBA.
   disables the stroke.
 - `LegendSymbol.combine(parts)` captures a nonempty ordered sequence of
   `LegendSymbol` values. A `"symbol"` hit exposes `section`, `index`,
-  `part`, `color` and optional `outline` on `hit.guide`. Other kinds have
-  `part` and `outline` set to `None`.
+  `part`, `color` and optional `outline` on `hit.guide`. `"image"` and
+  `"custom"` hits also expose `part`, without fabricated color or outline.
 - `LegendSymbol.image(asset, *, fit="contain", position="center",
   key_size="native")` takes a `composition.ImageAsset` directly, with no
   intermediate image or implicit path read. `fit` follows `ObjectFit` and
@@ -327,6 +327,18 @@ literal RGBA.
   A visible "image" hit exposes the real zero-based `section`, `index` and
   `part`, with `color`, `outline`, `value` and other inapplicable fields
   `None`. Image parts remain invalid alpha coefficient targets.
+- `LegendSymbol.build(callback, *, fit="contain", position="center",
+  key_size="native")` takes a no-argument Python callable returning an `Element`
+  and follows the same option validation and native callback-key rules above.
+  The callback runs once per declaration identity in the active operation while
+  its Python roots are pinned, retains its original exception type and traceback,
+  and can be retried after failure. Python symbol, entry, group, legend content,
+  Canvas/Plot copies and readback keep the callback alive independently; replacing
+  a declaration releases its roots and frozen output/picking frames do not retain
+  non-projection callback roots. A visible custom key reports
+  `kind == "custom"`, real `section`, `index` and `part`, with `color`, `outline`
+  and other inapplicable fields `None`. Responsive `Element::layout` results,
+  nested custom callbacks and host/data-bound elements are rejected explicitly.
 
 Use the [Canvas grid anchor](05_LAYOUT_SYSTEM.md) as the owner.
 
@@ -710,8 +722,8 @@ Python `hit.guide` returns the same read-only `GuideHit` as for swatches.
 `"colorbar_bin"` exposes `lower`, `upper`, `closed` (using `IntervalKey.closed`
 spellings) and `color`. Both bins and `"swatch"` hits retain the original RGBA
 `Color`. A `"symbol"` hit preserves `part`, `color` and optional `outline`; an
-`"image"` hit preserves the real `section`, `index` and `part` and has no
-fabricated paint, so `color` and `outline` are `None`. Fields that do not apply
+`"image"` or `"custom"` hit preserves the real `section`, `index` and `part` and
+has no fabricated paint, so `color` and `outline` are `None`. Fields that do not apply
 to the current kind—including `axis`, `is_minor`, `numeric_operand` and
 `category_key` on legend hits—return `None`.
 

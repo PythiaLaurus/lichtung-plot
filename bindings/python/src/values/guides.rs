@@ -466,9 +466,9 @@ impl PyLegendContent {
 /// Legend hits have an integer section; independent axis tick hits have
 /// section=None and expose axis, is_minor, value, numeric_operand and
 /// category_key. Colorbar ticks have a float value, bins have lower, upper and
-/// closed, and symbols and image keys have a part. Symbols have an optional
-/// outline. Swatches, symbols and bins have a color; image keys have none.
-/// Inapplicable attributes return None.
+/// closed, and symbols, image keys and custom callback keys have a part.
+/// Symbols have an optional outline. Swatches, symbols and bins have a color;
+/// image and custom keys have none. Inapplicable attributes return None.
 #[pyclass(
     name = "GuideHit",
     module = "lichtung_plot.guides",
@@ -485,6 +485,7 @@ impl PyGuideHit {
             GuideHit::Swatch { section, index, .. } => Ok(("swatch", Some(*section), *index)),
             GuideHit::Symbol { section, index, .. } => Ok(("symbol", Some(*section), *index)),
             GuideHit::Image { section, index, .. } => Ok(("image", Some(*section), *index)),
+            GuideHit::Custom { section, index, .. } => Ok(("custom", Some(*section), *index)),
             GuideHit::ColorbarTick { section, index, .. } => {
                 Ok(("colorbar_tick", Some(*section), *index))
             }
@@ -540,7 +541,9 @@ impl PyGuideHit {
     #[getter]
     fn part(&self) -> Option<usize> {
         match &self.0 {
-            GuideHit::Symbol { part, .. } | GuideHit::Image { part, .. } => Some(*part),
+            GuideHit::Symbol { part, .. }
+            | GuideHit::Image { part, .. }
+            | GuideHit::Custom { part, .. } => Some(*part),
             _ => None,
         }
     }
@@ -640,14 +643,39 @@ impl PyGuideHit {
     eq,
     skip_from_py_object
 )]
-#[derive(PartialEq, Eq)]
 pub(crate) struct PyLegendSymbol {
     native: LegendSymbol,
+    roots: CallbackRoots,
 }
 
+impl PartialEq for PyLegendSymbol {
+    fn eq(&self, other: &Self) -> bool {
+        self.native == other.native
+    }
+}
+
+impl Eq for PyLegendSymbol {}
+
 impl PyLegendSymbol {
-    pub(crate) fn panel_content(&self) -> PyResult<PanelContent> {
-        PanelContent::try_from(&self.native).map_err(crate::native_error)
+    fn plain(native: LegendSymbol) -> Self {
+        Self {
+            native,
+            roots: Vec::new(),
+        }
+    }
+
+    fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendSymbol, CallbackRoots)> {
+        callbacks::ensure_live(py, &self.roots)?;
+        Ok((
+            self.native.clone(),
+            callbacks::clone_roots(py, &self.roots)?,
+        ))
+    }
+
+    pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
+        let (native, roots) = self.snapshot(py)?;
+        let content = PanelContent::try_from(&native).map_err(crate::native_error)?;
+        Ok((content, roots))
     }
 }
 
@@ -682,7 +710,7 @@ impl PyLegendSymbol {
                 });
             native = native.point_outline(style).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::plain(native))
     }
 
     /// A series stroke with optional CSS-pixel width and native dash pattern.
@@ -702,7 +730,7 @@ impl PyLegendSymbol {
                 .pattern(extract_line_pattern(pattern)?)
                 .map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::plain(native))
     }
 
     /// A literal swatch or the theme's bar body. Pass outline=None to disable its outline.
@@ -720,7 +748,7 @@ impl PyLegendSymbol {
                 });
             native = native.fill_outline(style).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::plain(native))
     }
 
     /// One image key from composition.ImageAsset with CSS fit, position and key_size.
@@ -754,23 +782,87 @@ impl PyLegendSymbol {
             .map_err(native_error)?
             .key_size(key_size)
             .map_err(native_error)?;
-        Ok(Self { native })
+        Ok(Self::plain(native))
+    }
+
+    /// One callback-built local key, evaluated once per declaration identity.
+    #[staticmethod]
+    #[pyo3(signature = (callback, *, fit="contain", position=omitted(), key_size=omitted()),
+        text_signature = "(callback, *, fit='contain', position='center', key_size='native')")]
+    fn build(
+        py: Python<'_>,
+        callback: &Bound<'_, PyAny>,
+        fit: &str,
+        position: Py<PyAny>,
+        key_size: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let fit: ObjectFit = fit.parse().map_err(native_error)?;
+        let position = position.into_bound(py);
+        let position = if is_omitted(&position) {
+            lichtung_plot::composition::ObjectPosition::center()
+        } else {
+            super::composition::position(&position)?
+        };
+        let key_size = key_size.into_bound(py);
+        let key_size = if is_omitted(&key_size) {
+            KeySize::Native
+        } else {
+            guide_key_size(&key_size)?
+        };
+        let (native, roots) = callbacks::legend_build_function(py, callback)?;
+        let native = native
+            .fit(fit)
+            .map_err(native_error)?
+            .position(position)
+            .map_err(native_error)?
+            .key_size(key_size)
+            .map_err(native_error)?;
+        Ok(Self { native, roots })
     }
 
     /// Overlay a nonempty sequence of symbols, back to front.
     #[staticmethod]
-    fn combine(parts: &Bound<'_, PyAny>) -> PyResult<Self> {
+    fn combine(py: Python<'_>, parts: &Bound<'_, PyAny>) -> PyResult<Self> {
         let ordered = ordered_sequence(parts)?;
-        let py = ordered.py();
         let parts = callbacks::sequence_with_messages::<Py<Self>>(
             ordered.as_any(),
             "legend symbols must not be str",
             "legend symbols must be an indexable sequence, not a mapping or iterator-only input",
         )?;
-        let native =
-            LegendSymbol::combine(parts.iter().map(|part| part.bind(py).get().native.clone()))
-                .map_err(native_error)?;
-        Ok(Self { native })
+        let mut snapshots = Vec::new();
+        snapshots
+            .try_reserve(parts.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let mut root_count = 0_usize;
+        for part in &parts {
+            let part = part.bind(py).get();
+            let (native, roots) = part.snapshot(py)?;
+            root_count = root_count
+                .checked_add(roots.len())
+                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
+            snapshots.push((native, roots));
+        }
+        let native = LegendSymbol::combine(snapshots.iter().map(|(part, _)| part.clone()))
+            .map_err(native_error)?;
+        let mut roots = Vec::new();
+        roots
+            .try_reserve(root_count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (_, mut part_roots) in snapshots {
+            roots.append(&mut part_roots);
+        }
+        Ok(Self { native, roots })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
     }
 }
 
@@ -782,24 +874,55 @@ impl PyLegendSymbol {
     eq,
     skip_from_py_object
 )]
-#[derive(PartialEq, Eq)]
 pub(crate) struct PyLegendEntry {
     native: LegendEntry,
+    roots: CallbackRoots,
 }
 
+impl PartialEq for PyLegendEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.native == other.native
+    }
+}
+
+impl Eq for PyLegendEntry {}
+
 impl PyLegendEntry {
-    pub(crate) fn panel_content(&self) -> PyResult<PanelContent> {
-        PanelContent::try_from(&self.native).map_err(crate::native_error)
+    fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendEntry, CallbackRoots)> {
+        callbacks::ensure_live(py, &self.roots)?;
+        Ok((
+            self.native.clone(),
+            callbacks::clone_roots(py, &self.roots)?,
+        ))
+    }
+
+    pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
+        let (native, roots) = self.snapshot(py)?;
+        let content = PanelContent::try_from(&native).map_err(crate::native_error)?;
+        Ok((content, roots))
     }
 }
 
 #[pymethods]
 impl PyLegendEntry {
     #[new]
-    fn new(label: &Bound<'_, PyAny>, symbol: &PyLegendSymbol) -> PyResult<Self> {
+    fn new(py: Python<'_>, label: &Bound<'_, PyAny>, symbol: &PyLegendSymbol) -> PyResult<Self> {
+        let (native, roots) = symbol.snapshot(py)?;
         Ok(Self {
-            native: LegendEntry::new(text_value(label)?, symbol.native.clone()),
+            native: LegendEntry::new(text_value(label)?, native),
+            roots,
         })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
     }
 }
 
@@ -856,13 +979,29 @@ impl PyLegendGroup {
             "legend entries must not be str",
             "legend entries must be an indexable sequence, not a mapping or iterator-only input",
         )?;
-        let native = LegendGroup::entries(
-            entries
-                .iter()
-                .map(|entry| entry.bind(py).get().native.clone()),
-        )
-        .map_err(crate::native_error)?;
-        Self::new(native, title, Vec::new())
+        let mut prepared = Vec::new();
+        prepared
+            .try_reserve(entries.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let mut root_count = 0_usize;
+        for entry in &entries {
+            let entry = entry.bind(py).get();
+            let (native, roots) = entry.snapshot(py)?;
+            root_count = root_count
+                .checked_add(roots.len())
+                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
+            prepared.push((native, roots));
+        }
+        let native = LegendGroup::entries(prepared.iter().map(|(entry, _)| entry.clone()))
+            .map_err(crate::native_error)?;
+        let mut roots = Vec::new();
+        roots
+            .try_reserve(root_count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (_, mut entry_roots) in prepared {
+            roots.append(&mut entry_roots);
+        }
+        Self::new(native, title, roots)
     }
 
     /// Display an ordered palette as adjacent cells, optionally labeled with str or Text.
@@ -959,8 +1098,9 @@ impl PyLegendGroup {
         examples: Option<&Bound<'_, PyAny>>,
         format: Option<&PyNumericFormat>,
     ) -> PyResult<Self> {
-        let mut native = LegendGroup::alpha(mapping.native.clone(), symbol.native.clone())
-            .map_err(crate::native_error)?;
+        let (symbol, mut roots) = symbol.snapshot(py)?;
+        let mut native =
+            LegendGroup::alpha(mapping.native.clone(), symbol).map_err(crate::native_error)?;
         if let Some(component) = component {
             let part = crate::input::numeric_argument::<usize>(component)?;
             native = native.component(part).map_err(crate::native_error)?;
@@ -971,7 +1111,6 @@ impl PyLegendGroup {
             })?;
             native = native.examples(samples).map_err(crate::native_error)?;
         }
-        let mut roots = Vec::new();
         if let Some(format) = format {
             let (policy, callbacks) = format.snapshot(py)?;
             native = native.format(policy);

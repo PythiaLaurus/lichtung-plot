@@ -292,6 +292,16 @@ def guide_panel_contract(guide: GuideHit) -> None:
     LegendSymbol.image(image_asset, key_size="bad")  # type: ignore[arg-type]
     LegendSymbol.image(image_asset, fit="stretch")  # type: ignore[arg-type]
     LegendSymbol.image("path")  # type: ignore[arg-type]
+    def build_key() -> Element:
+        return Element.rect(0.0, 0.0, 1.0, 1.0)
+    built_symbol = LegendSymbol.build(
+        build_key, fit="contain", position="center", key_size=(20.0, 12.0),
+    )
+    assert_type(built_symbol, LegendSymbol)
+    LegendSymbol.build(build_key, key_size="intrinsic")
+    LegendSymbol.build(build_key, key_size="bad")  # type: ignore[arg-type]
+    LegendSymbol.build(build_key, fit="stretch")  # type: ignore[arg-type]
+    LegendSymbol.build("path")  # type: ignore[arg-type]
     scale = ContinuousColorScale.sequential()
     assert_type(
         LegendGroup.colorbar(scale, domain=ColorDomain(0, 1), orientation="horizontal"),
@@ -313,7 +323,7 @@ def guide_panel_contract(guide: GuideHit) -> None:
     page.legend_content(prepend=keys, replace=keys)  # type: ignore[call-overload]
     assert_type(
         guide.kind,
-        Literal["swatch", "symbol", "image", "colorbar_tick", "colorbar_bin", "axis_tick"],
+        Literal["swatch", "symbol", "image", "custom", "colorbar_tick", "colorbar_bin", "axis_tick"],
     )
     assert_type(guide.section, int | None)
     assert_type(guide.index, int)

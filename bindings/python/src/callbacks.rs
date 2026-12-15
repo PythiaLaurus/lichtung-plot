@@ -597,6 +597,31 @@ pub(crate) fn custom_element_function(
     Ok((cb, roots))
 }
 
+pub(crate) fn legend_build_function(
+    py: Python<'_>,
+    callback: &Bound<'_, PyAny>,
+) -> PyResult<(core::guides::LegendSymbol, CallbackRoots)> {
+    let (target, roots) = gc::holder(py, callback)?;
+    let native = core::guides::LegendSymbol::build(move || {
+        invoke(
+            &target,
+            CallbackKind::LegendBuild,
+            CallbackSite::legend_build(),
+            |py, callable| {
+                let returned = callable.call0()?;
+                let element = returned
+                    .extract::<PyRef<'_, crate::values::elements::PyElement>>()
+                    .map_err(|_| {
+                        PyTypeError::new_err("LegendSymbol.build callback must return Element")
+                    })?;
+                let (native, _) = element.snapshot(py)?;
+                Ok(native)
+            },
+        )
+    });
+    Ok((native, roots))
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CallbackHolder>()?;
     context::register(module)

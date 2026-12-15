@@ -696,6 +696,11 @@ positions but yield no hit.
 
 For custom keys, supply entries in display order. `LegendSymbol.combine`
 overlays parts from back to front, so the marker below sits on the line.
+`LegendSymbol.build(callback, *, fit="contain", position="center",
+key_size="native")` builds one local key from a no-argument callback returning
+an `Element`; Python holds the callback only while a declaration or owner keeps
+it alive, and visible ink reports `kind == "custom"` with real section, index
+and part and no fabricated color.
 
 ```python
 from lichtung_plot import Canvas, Color, Text
@@ -800,6 +805,7 @@ Use `guide.kind` to select the applicable fields:
 | --- | --- |
 | `"swatch"` | `color` is the original RGBA `Color`. |
 | `"symbol"` | `part` is the zero-based position in the flattened key, including transparent parts. `color` is the fill or line RGBA and `outline` is the outline RGBA or `None`. |
+| `"custom"` | `part` is the zero-based position in the flattened key; `color` and `outline` are `None`. |
 | `"colorbar_tick"` | `value` is the original float, before scaling or label formatting. |
 | `"colorbar_bin"` | `lower` and `upper` are the original boundaries, `closed` identifies the included endpoints, and `color` is the bin's RGBA `Color` before compositing. |
 
