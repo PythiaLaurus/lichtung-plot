@@ -9,6 +9,7 @@ use pyo3::PyTraverseError;
 use pyo3::PyVisit;
 
 use crate::callbacks::{clone_roots, CallbackRoots};
+use crate::values::numeric::AxisRoots;
 
 // The single exact-family inventory drives compile-time dispatch. Scientific
 // owners never cross an erased Plot<Any> boundary.
@@ -135,6 +136,7 @@ struct PlotRoots {
     layer_extra: HashMap<usize, CallbackRoots>,
     extra: CallbackRoots,
     projection_extra: CallbackRoots,
+    grid_lines: Vec<AxisRoots>,
 }
 
 impl PlotRoots {
@@ -176,6 +178,13 @@ impl PlotRoots {
         }
         target.extra = clone_roots(py, &self.extra)?;
         target.projection_extra = clone_roots(py, &self.projection_extra)?;
+        target
+            .grid_lines
+            .try_reserve(self.grid_lines.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for roots in &self.grid_lines {
+            target.grid_lines.push(roots.clone_refs(py)?);
+        }
         Ok(())
     }
 
@@ -188,6 +197,7 @@ impl PlotRoots {
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
             .chain(std::iter::once(&self.projection_extra))
+            .chain(self.grid_lines.iter().flat_map(AxisRoots::groups))
     }
 
     fn projection_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
@@ -215,6 +225,7 @@ impl PlotRoots {
             .chain(self.layer_point_color.values())
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
+            .chain(self.grid_lines.iter().flat_map(AxisRoots::groups))
     }
 
     fn collect_iter<'a, I: Iterator<Item = &'a CallbackRoots>>(
@@ -326,6 +337,19 @@ impl PlotRoots {
             CallbackSlot::AppendProjection => self.projection_extra.as_slice(),
             fixed => &self.slots[fixed.index()],
         }
+    }
+
+    fn prepare_grid_line(&mut self) -> PyResult<()> {
+        if self.grid_lines.len() == self.grid_lines.capacity() {
+            self.grid_lines
+                .try_reserve(1)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn push_grid_line(&mut self, roots: AxisRoots) {
+        self.grid_lines.push(roots);
     }
 
     fn replace(&mut self, slot: CallbackSlot, incoming: CallbackRoots) -> CallbackRoots {

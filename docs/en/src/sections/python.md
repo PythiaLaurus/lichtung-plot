@@ -75,6 +75,13 @@ numeric axis using an anchor name, `(row, column)` or `PanelPath` and an
 `AxisRef` or `"x"`/`"y"`; `get_source()` reads back that exact pair (`None` for
 standalone axes), while Canvas resolves it on every layout so supplier
 callbacks stay at their original anchor and frozen outputs remain unchanged.
+`coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture plot
+gridlines from independent or borrowed axes (`get_axis()` returns the original
+declaration with the same generic type and `is_minor` is read-only). Attach one
+with `plot.component(component)`, which returns the same plot, and read the live
+declarations in order through `plot.get_grid_lines()`. They use the native
+gridline path, so unsupported targets and types report native errors, callbacks
+stay with real plot/Canvas/readback roots, and tick formatters are never called.
 `guides.Legend.groups([...])` stacks independent `LegendGroup` sections in one
 panel. `Canvas.panel` also accepts a standalone `guides.LegendEntry` or bare
 `guides.LegendSymbol` directly through the native entry/symbol guide path,

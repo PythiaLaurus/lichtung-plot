@@ -6,7 +6,7 @@ from io import BytesIO
 
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
-from lichtung_plot.coordinates import Axis, AxisOptions, AxisRef, CategoryLabelSelection, MinorTicks, TickGeneration, Ticks, TimeTicks
+from lichtung_plot.coordinates import Axis, AxisOptions, AxisRef, CategoryLabelSelection, GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks
 from lichtung_plot.data import Duration, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
@@ -215,6 +215,15 @@ def axis_panel_contract(
     assert_type(borrowed_band.get_axis(), Axis[None, float, TickGeneration])
     borrow_band = Ticks.major(Axis.from_panel((0, 0), AxisRef.y()).show_labels(False))
     assert_type(borrow_band.get_axis().get_source(), tuple[PanelPath, AxisRef] | None)
+    grid = GridLines.major(axis)
+    assert_type(grid, GridLines[tuple[float, float], float, TickGeneration])
+    assert_type(grid.is_minor, bool)
+    assert_type(grid.get_axis(), Axis[tuple[float, float], float, TickGeneration])
+    assert_type(GridLines.minor(borrowed).get_axis(), Axis[None, float, TickGeneration])
+    chart = scatter(x=[0., 1.], y=[0., 1.])
+    assert_type(chart.component(grid), Scatter)
+    assert_type(chart.get_grid_lines(), tuple[GridLines, ...])
+    chart.component(axis)  # type: ignore[arg-type]
     Axis.from_panel(PanelPath.root().panel("hero"), AxisRef.x())
     Axis.from_panel("hero", "z")  # type: ignore[arg-type]
     Axis.from_panel(1, "x")  # type: ignore[arg-type]

@@ -580,6 +580,16 @@ exact `(PanelPath, AxisRef)` pair, or `None` for a standalone axis. Canvas
 resolves the source on each layout, keeping supplier callbacks alive only at
 the original Plot anchor and leaving previously rendered outputs frozen.
 
+`coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture native
+plot gridline components from independent or borrowed axes; `get_axis()` returns
+the original axis declaration with the same generic type and `is_minor` is
+read-only. Attach one with `plot.component(component)`, which returns the same
+plot, and read the live declarations in declaration order as a tuple through
+`plot.get_grid_lines()`. Unsupported types, sources, families and faceted or
+non-Cartesian plots report explicit errors; callbacks follow the real plot,
+copy, Canvas placement and readback roots, and gridlines never call tick
+formatters.
+
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets
 and `AxisRef.y()` for vertical ones. In `Canvas.render_for_picking()`, visible

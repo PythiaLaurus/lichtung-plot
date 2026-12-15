@@ -364,3 +364,179 @@ def test_borrowed_panel_axis_source_readback_and_owner_lifecycle():
     page.panel("source", scatter(x=[0.0, 1.0], y=[0.0, 1.0]), overwrite=True)
     gc.collect()
     assert locator() is None and formatter() is None
+
+
+def test_grid_lines_binding_surface_order_equality_and_errors():
+    from lichtung_plot import heatmap, scatter
+    from lichtung_plot.coordinates import GridLines, MinorTicks
+
+    axis = Axis.bottom(
+        window=(0, 10), title="G", major=[(0, "0"), (10, "10")],
+        minor=MinorTicks.positions([2.0, 8.0]),
+    )
+    major = GridLines.major(axis)
+    minor = GridLines.minor(axis)
+    assert not major.is_minor and minor.is_minor
+    assert not hasattr(major, "labels_visible") and not hasattr(major, "show_labels")
+    with pytest.raises(AttributeError):
+        major.is_minor = False
+    for component in (major, minor):
+        restored = component.get_axis()
+        assert restored.side == axis.side
+        assert restored.get_options().window == axis.get_options().window
+        assert restored.get_options().exact_ticks == axis.get_options().exact_ticks
+        assert restored.get_options().minor_ticks == axis.get_options().minor_ticks
+
+    borrowed = GridLines.minor(Axis.from_panel("src", AxisRef.x()))
+    assert borrowed.get_axis().get_source() == (PanelPath.root().panel("src"), AxisRef.x())
+
+    plot = scatter(x=[0.0, 10.0], y=[0.0, 1.0]).x_limits(0.0, 10.0).y_limits(0.0, 1.0)
+    assert plot.component(major) is plot
+    assert plot.component(minor) is plot
+    assert plot.get_grid_lines() == (major, minor)
+    assert isinstance(plot.get_grid_lines(), tuple)
+    assert plot.copy().get_grid_lines() == (major, minor)
+    with pytest.raises(TypeError, match="GridLines"):
+        plot.component(axis)
+    assert plot.get_grid_lines() == (major, minor)
+
+    def rejected_locate(_):
+        return [0.0, 5.0, 10.0]
+
+    def rejected_format(ctx):
+        return ctx.format_builtin()
+
+    rejected_locator = weakref.ref(rejected_locate)
+    rejected_formatter = weakref.ref(rejected_format)
+    bad_axis = Axis.bottom(
+        window=(0, 10), major=TickGeneration.function(rejected_locate),
+        format=NumericFormat.value_function(rejected_format),
+        minor=MinorTicks.none(),
+    )
+    with pytest.raises(DataError, match="minor ticks"):
+        plot.component(GridLines.minor(bad_axis))
+    del bad_axis, rejected_locate, rejected_format
+    gc.collect()
+    assert rejected_locator() is None and rejected_formatter() is None
+    assert plot.get_grid_lines() == (major, minor)
+
+    with pytest.raises(DataError, match="categorical"):
+        plot.component(GridLines.major(Axis.bottom(values=["a", "b"])))
+    with pytest.raises(DataError, match="single-panel Cartesian coordinate Plot"):
+        heatmap(grid=[[1.0, 2.0], [3.0, 4.0]]).component(major).render()
+    nested = GridLines.major(Axis.from_panel(PanelPath.root().panel(0, 0), "x"))
+    with pytest.raises(DataError, match="non-root panel paths require a Canvas"):
+        scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(nested).render()
+
+
+def test_grid_lines_share_axis_cache_without_formatting_and_keep_readback_roots():
+    from lichtung_plot import NumericFormat, scatter
+    from lichtung_plot.coordinates import GridLines, MinorTicks
+
+    calls = []
+
+    def locate(ctx):
+        calls.append(ctx.owner.canvas_cell)
+        return [0.0, 5.0, 10.0]
+
+    def formatter(_):
+        raise AssertionError("gridlines must not call formatters")
+
+    locator, format_ref = weakref.ref(locate), weakref.ref(formatter)
+    axis = Axis.bottom(
+        window=(0, 10), major=TickGeneration.function(locate),
+        format=NumericFormat.value_function(formatter),
+        minor=MinorTicks.positions([2.0, 8.0]).format(NumericFormat.set_function(formatter)),
+    )
+    major = GridLines.major(axis)
+    minor = GridLines.minor(major.get_axis())
+    plot = (
+        scatter(x=[0.0, 10.0], y=[0.0, 1.0]).size(800, 400)
+        .x_limits(0.0, 10.0).y_limits(0.0, 1.0).component(major).component(minor)
+    )
+    readback = plot.get_grid_lines()
+    copied = plot.copy()
+    del axis, major, minor, plot, locate, formatter
+    gc.collect()
+    assert locator() is not None and format_ref() is not None
+
+    calls.clear()
+    Canvas.grid(1, 1).size(800, 400).panel(0, 0, copied).render()
+    assert len(calls) == 1
+    del copied
+    gc.collect()
+    assert locator() is not None and format_ref() is not None
+
+    calls.clear()
+    other = (
+        scatter(x=[0.0, 10.0], y=[0.0, 1.0]).size(800, 400)
+        .x_limits(0.0, 10.0).y_limits(0.0, 1.0)
+        .component(readback[0]).component(readback[1])
+    )
+    Canvas.grid(1, 1).size(800, 400).panel(0, 0, other).render()
+    assert len(calls) == 1
+    del other, readback
+    gc.collect()
+    assert locator() is None and format_ref() is None
+
+
+def test_grid_lines_callback_cycle_is_collected():
+    from lichtung_plot.coordinates import GridLines
+
+    box = []
+
+    def locate(_):
+        _ = box
+        return [0.0, 1.0]
+
+    axis = Axis.bottom(window=(0, 1), major=TickGeneration.function(locate))
+    component = GridLines.major(axis)
+    box.append(component)
+    component_ref, locate_ref = weakref.ref(component), weakref.ref(locate)
+    del axis, component, locate, box
+    gc.collect()
+    assert component_ref() is None and locate_ref() is None
+
+
+def test_grid_lines_roots_follow_canvas_copy_replace_and_rejected_overwrite():
+    from lichtung_plot import NumericFormat, scatter
+    from lichtung_plot.coordinates import GridLines, Ticks
+
+    calls = []
+
+    def locate(ctx):
+        calls.append(ctx.owner.canvas_cell)
+        return [0.0, 5.0, 10.0]
+
+    def format_value(_):
+        raise AssertionError("gridlines must not call formatters")
+
+    locator, formatter = weakref.ref(locate), weakref.ref(format_value)
+    axis = Axis.bottom(
+        window=(0, 10), major=TickGeneration.function(locate),
+        format=NumericFormat.value_function(format_value),
+    )
+    plot = scatter(x=[0.0, 10.0], y=[0.0, 1.0]).x_limits(0.0, 10.0).y_limits(0.0, 1.0)
+    assert plot.component(GridLines.major(axis)) is plot
+    page = Canvas.grid(1, 1).size(400, 200).panel(0, 0, plot).name_panel(0, 0, "slot")
+    retained = page.copy()
+    del axis, plot, locate, format_value
+    gc.collect()
+    assert locator() is not None and formatter() is not None
+
+    with pytest.raises(DataError):
+        page.panel("slot", Ticks.minor(Axis.bottom(window=(0, 1))), overwrite=True)
+    gc.collect()
+    assert locator() is not None and formatter() is not None
+    calls.clear()
+    page.render()
+    assert len(calls) == 1
+    page.panel("slot", Text("replacement"), overwrite=True)
+    gc.collect()
+    assert locator() is not None and formatter() is not None
+    calls.clear()
+    retained.render()
+    assert len(calls) == 1
+    del retained, page
+    gc.collect()
+    assert locator() is None and formatter() is None

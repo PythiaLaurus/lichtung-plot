@@ -72,6 +72,7 @@ from ._native import (
     ContinuousColorScale,
     Coordinates,
     Element,
+    GridLines,
     Inverse2D,
     HistogramGeometry,
     BoxSummary,
@@ -763,6 +764,15 @@ class Plot(_Handle):
 
     def get_coordinates(self) -> Coordinates:
         return self._owner.get_coordinates()
+
+    def component(self: _P, item: GridLines) -> _P:
+        """Attach a gridline component and return this same plot."""
+        self._owner.component(item)
+        return self
+
+    def get_grid_lines(self) -> tuple[GridLines, ...]:
+        """Read attached gridline components in declaration order."""
+        return self._owner.get_grid_lines()
 
     def coordinate_grid(
         self: _P,
