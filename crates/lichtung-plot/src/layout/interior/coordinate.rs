@@ -575,14 +575,24 @@ impl InteriorRoute {
                         None
                     };
                     let temporal_major = capture_temporal.then_some(temporal_values);
+                    let category_keys = inputs
+                        .categories(side)
+                        .map(|categories| {
+                            crate::data::source::collect_source(
+                                categories.keys.iter().cloned().map(Ok),
+                            )
+                        })
+                        .transpose()?;
                     if unlabelled_major.is_some()
                         || minor.source_indices.is_some()
                         || temporal_major.is_some()
+                        || category_keys.is_some()
                     {
                         borrowed_sources[side] = Some(crate::layout::panel::BorrowedAxisSource {
                             major_scaled: None,
                             minor_scaled: None,
                             temporal_major,
+                            category_keys,
                             unlabelled_major,
                             minor_source_indices: minor.source_indices,
                         });

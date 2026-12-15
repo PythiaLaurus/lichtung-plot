@@ -417,6 +417,8 @@ impl AxisSource {
         } else {
             None
         };
+        let category_selection = (source_axis.source == crate::layout::TickSource::SUPPLIED)
+            .then_some(&source_axis.category_labels);
         admit_borrowed_text(
             theme,
             side,
@@ -428,6 +430,7 @@ impl AxisSource {
             &minor_ticks,
             minor_numeric.as_deref(),
             temporal_context.as_ref(),
+            category_selection,
         )?;
         let title = if self.parts.title {
             self.borrowed_title_override()
@@ -437,18 +440,9 @@ impl AxisSource {
         } else {
             None
         };
-        let temporal_major = if capture_picking {
-            source_capture
-                .and_then(|capture| capture.temporal_major.as_deref())
-                .map(|values| crate::data::source::collect_source(values.iter().cloned().map(Ok)))
-                .transpose()?
-        } else {
-            None
-        };
-        let tick_picking = picking::AxisTickPickData::capture(
+        let tick_picking = borrowed_pick_data(
             capture_picking,
-            temporal_major,
-            None,
+            source_capture,
             unlabelled_major,
             unlabelled_minor,
             &minor_ticks,
@@ -461,7 +455,7 @@ impl AxisSource {
             minor_ticks,
             minor_numeric,
             tick_labels_visible: labels,
-            category_labels: crate::coordinates::CategoryLabelSelection::all(),
+            category_labels: source_axis.category_labels.clone(),
             explicit_ticks: source_axis.explicit_ticks,
             assigned_tick_width: None,
             assigned_cells: None,
@@ -528,6 +522,40 @@ struct BuiltBorrowedAxis<'a> {
     axis: Axis,
     minor_scaled: Option<&'a [f64]>,
     tick_picking: Option<picking::AxisTickPickData>,
+}
+
+fn borrowed_pick_data(
+    capture_picking: bool,
+    source_capture: Option<&crate::layout::panel::BorrowedAxisSource>,
+    unlabelled_major: Option<crate::layout::panel::UnlabelledOperands>,
+    unlabelled_minor: Option<crate::layout::panel::UnlabelledOperands>,
+    minor_ticks: &[crate::layout::AxisTick],
+    minor_numeric: Option<&crate::numeric::set::FormattedSet>,
+    minor_source_indices: Option<Vec<usize>>,
+) -> Result<Option<picking::AxisTickPickData>> {
+    let temporal_major = if capture_picking {
+        source_capture
+            .and_then(|capture| capture.temporal_major.as_deref())
+            .map(|values| crate::data::source::collect_source(values.iter().cloned().map(Ok)))
+            .transpose()?
+    } else {
+        None
+    };
+    let category_keys = if capture_picking {
+        source_capture.and_then(|capture| capture.category_keys.as_deref())
+    } else {
+        None
+    };
+    picking::AxisTickPickData::capture(
+        capture_picking,
+        temporal_major,
+        category_keys,
+        unlabelled_major,
+        unlabelled_minor,
+        minor_ticks,
+        minor_numeric,
+        minor_source_indices,
+    )
 }
 
 type BorrowedMajorPayload = (
@@ -679,6 +707,7 @@ fn admit_borrowed_text(
     minor_ticks: &[crate::layout::AxisTick],
     minor_numeric: Option<&crate::numeric::set::FormattedSet>,
     temporal_context: Option<&crate::Text>,
+    category_selection: Option<&crate::coordinates::CategoryLabelSelection>,
 ) -> Result<()> {
     if major_labels && !ticks.is_empty() {
         if let Some(set) = numeric {
@@ -687,8 +716,13 @@ fn admit_borrowed_text(
         if !explicit_ticks {
             let tick_role = theme.tick_text_appearance(side);
             let environment = theme.text.prepared_font_environment()?;
-            for tick in ticks {
+            for (index, tick) in ticks.iter().enumerate() {
                 crate::operation::check()?;
+                if category_selection
+                    .is_some_and(|selection| !selection.includes(index, ticks.len()))
+                {
+                    continue;
+                }
                 if tick.suppressed() {
                     continue;
                 }
