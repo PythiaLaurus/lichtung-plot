@@ -240,7 +240,7 @@ pub(crate) enum LegendBody {
 }
 
 /// An independent group of keys, swatches, a colorbar or an alpha mapping for a
-/// [`Canvas`](crate::Canvas) panel.
+/// [`Canvas`](crate::Canvas) panel or [`LegendContent`] declaration.
 /// Entry indices follow declaration order, even for identical labels or paints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendGroup {
@@ -494,10 +494,191 @@ impl LegendGroup {
         Ok(())
     }
 
-    /// Set the section title, using the owning Canvas's guide title role.
+    /// Set the section title, using the owning guide's title role.
     #[must_use]
     pub fn title(mut self, title: impl Into<Text>) -> Self {
         self.title = Some(Arc::new(title.into()));
         self
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum LegendContentPlan {
+    #[default]
+    Auto,
+    Extend {
+        prepend: Arc<[LegendGroup]>,
+        append: Arc<[LegendGroup]>,
+    },
+    Replace(Arc<[LegendGroup]>),
+}
+
+fn collect_legend_groups(
+    groups: impl IntoIterator<Item = LegendGroup>,
+    prefix: &str,
+) -> Result<Vec<LegendGroup>> {
+    crate::data::source::collect_source(groups.into_iter().enumerate().map(|(index, group)| {
+        group
+            .validate()
+            .map_err(|error| error.with_prefix(&format!("{prefix} {index}")))?;
+        Ok(group)
+    }))
+}
+
+/// Complete content plan for a [`Plot`](crate::Plot) or [`Canvas`](crate::Canvas)
+/// [`Shared`](CanvasLegendPolicy::Shared) legend.
+///
+/// [`Default`] restores automatic legend generation. Incremental additions
+/// ([`Self::prepend`], [`Self::append`], [`Self::extend`]) and whole-legend
+/// replacement ([`Self::replace`]) are structurally mutually exclusive; passing
+/// a plan to `legend_content(...)` replaces the owner's previous plan.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LegendContent {
+    pub(crate) plan: LegendContentPlan,
+}
+
+impl LegendContent {
+    /// Prepend a single authored [`LegendGroup`] before the automatic baseline.
+    pub fn prepend(group: LegendGroup) -> Result<Self> {
+        Self::extend([group], [])
+    }
+
+    /// Append a single authored [`LegendGroup`] after the automatic baseline.
+    pub fn append(group: LegendGroup) -> Result<Self> {
+        Self::extend([], [group])
+    }
+
+    /// Prepend and/or append ordered authored [`LegendGroup`] sections around the
+    /// automatic baseline without deduplicating authored items.
+    ///
+    /// Supplying empty sequences for both sides produces [`Self::default()`].
+    pub fn extend(
+        prepend: impl IntoIterator<Item = LegendGroup>,
+        append: impl IntoIterator<Item = LegendGroup>,
+    ) -> Result<Self> {
+        crate::operation::check()?;
+        let prepend = collect_legend_groups(prepend, "legend prepend group")?;
+        let append = collect_legend_groups(append, "legend append group")?;
+        if prepend.is_empty() && append.is_empty() {
+            return Ok(Self::default());
+        }
+        prepend
+            .len()
+            .checked_add(append.len())
+            .and_then(|total| u32::try_from(total).ok())
+            .ok_or_else(|| {
+                Error::Data("LegendContent group count exceeds supported section limit".into())
+            })?;
+        Ok(Self {
+            plan: LegendContentPlan::Extend {
+                prepend: crate::decorations::legend::discrete::shared_slice(prepend)?,
+                append: crate::decorations::legend::discrete::shared_slice(append)?,
+            },
+        })
+    }
+
+    /// Replace the owner's entire legend with a nonempty ordered sequence of
+    /// authored [`LegendGroup`] sections, suppressing automatic sections.
+    pub fn replace(groups: impl IntoIterator<Item = LegendGroup>) -> Result<Self> {
+        crate::operation::check()?;
+        let groups = collect_legend_groups(groups, "legend replacement group")?;
+        if groups.is_empty() {
+            return Err(Error::Data(
+                "LegendContent::replace requires at least one group; use LegendPolicy::Hidden to hide a legend or LegendContent::default() to restore automatic selection"
+                    .into(),
+            ));
+        }
+        u32::try_from(groups.len()).map_err(|_| {
+            Error::Data("LegendContent group count exceeds supported section limit".into())
+        })?;
+        Ok(Self {
+            plan: LegendContentPlan::Replace(crate::decorations::legend::discrete::shared_slice(
+                groups,
+            )?),
+        })
+    }
+
+    /// Whether this plan restores automatic legend generation with no authored groups.
+    #[must_use]
+    pub const fn is_auto(&self) -> bool {
+        matches!(self.plan, LegendContentPlan::Auto)
+    }
+
+    /// Whether this plan replaces the entire legend rather than extending it.
+    #[must_use]
+    pub const fn is_replace(&self) -> bool {
+        matches!(self.plan, LegendContentPlan::Replace(_))
+    }
+
+    /// Borrow ordered groups prepended before the automatic baseline (`&[]` unless incremental).
+    #[must_use]
+    pub fn prepend_groups(&self) -> &[LegendGroup] {
+        match &self.plan {
+            LegendContentPlan::Extend { prepend, .. } => prepend,
+            LegendContentPlan::Auto | LegendContentPlan::Replace(_) => &[],
+        }
+    }
+
+    /// Borrow ordered groups appended after the automatic baseline (`&[]` unless incremental).
+    #[must_use]
+    pub fn append_groups(&self) -> &[LegendGroup] {
+        match &self.plan {
+            LegendContentPlan::Extend { append, .. } => append,
+            LegendContentPlan::Auto | LegendContentPlan::Replace(_) => &[],
+        }
+    }
+
+    /// Borrow ordered replacement groups when this plan replaces the entire legend.
+    #[must_use]
+    pub fn replace_groups(&self) -> Option<&[LegendGroup]> {
+        match &self.plan {
+            LegendContentPlan::Replace(groups) => Some(groups),
+            LegendContentPlan::Auto | LegendContentPlan::Extend { .. } => None,
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        crate::operation::check()?;
+        match &self.plan {
+            LegendContentPlan::Auto => Ok(()),
+            LegendContentPlan::Extend { prepend, append } => {
+                for (index, group) in prepend.iter().enumerate() {
+                    group.validate().map_err(|error| {
+                        error.with_prefix(&format!("legend prepend group {index}"))
+                    })?;
+                }
+                for (index, group) in append.iter().enumerate() {
+                    group.validate().map_err(|error| {
+                        error.with_prefix(&format!("legend append group {index}"))
+                    })?;
+                }
+                prepend
+                    .len()
+                    .checked_add(append.len())
+                    .and_then(|total| u32::try_from(total).ok())
+                    .ok_or_else(|| {
+                        Error::Data(
+                            "LegendContent group count exceeds supported section limit".into(),
+                        )
+                    })?;
+                Ok(())
+            }
+            LegendContentPlan::Replace(groups) => {
+                if groups.is_empty() {
+                    return Err(Error::Data(
+                        "LegendContent::replace requires at least one group".into(),
+                    ));
+                }
+                for (index, group) in groups.iter().enumerate() {
+                    group.validate().map_err(|error| {
+                        error.with_prefix(&format!("legend replacement group {index}"))
+                    })?;
+                }
+                u32::try_from(groups.len()).map_err(|_| {
+                    Error::Data("LegendContent group count exceeds supported section limit".into())
+                })?;
+                Ok(())
+            }
+        }
     }
 }

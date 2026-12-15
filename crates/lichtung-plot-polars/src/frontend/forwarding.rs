@@ -12,7 +12,7 @@ use crate::{
         BarPointLayer, GuideSpec, LayerKey, PlotTextAnnotation, PointLayer, Significance,
         SignificanceMarkStyle,
     },
-    guides::{GuideTextRole, LegendComposition, LegendPolicy},
+    guides::{GuideTextRole, LegendComposition, LegendContent, LegendPolicy},
     kind,
     output::PngOptions,
     plots::{
@@ -671,6 +671,15 @@ impl<K: kind::SeriesKey> PlotAdapter<'_, K> {
 
 forward!(legend(policy: LegendPolicy) => Legend);
 forward!(legend_composition(composition: LegendComposition) => Legend);
+forward!(legend_content(content: LegendContent) => Legend);
+
+impl<K: kind::Legend> PlotAdapter<'_, K> {
+    /// Borrow the declared native legend content plan.
+    #[must_use]
+    pub fn get_legend_content(&self) -> &LegendContent {
+        self.plot.get_legend_content()
+    }
+}
 forward!(raw_overlay(overlay: RawOverlay) => RawOverlay);
 forward!(estimate_status(statuses: impl IntoIterator<Item = EstimateStatus>) => EstimateStatus);
 forward!(x_tick_text_layout(layout: TextLayout) => XAxisText);

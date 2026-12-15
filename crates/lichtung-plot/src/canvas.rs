@@ -355,6 +355,7 @@ pub struct Canvas {
     default_theme: Option<Arc<Theme>>,
     legend_policy: CanvasLegendPolicy,
     legend_composition: LegendComposition,
+    legend_content: crate::guides::LegendContent,
     root_size: crate::layout::RootRequest,
     title: crate::Text,
     subtitle: crate::Text,
@@ -403,6 +404,7 @@ impl Canvas {
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
             legend_composition: LegendComposition::Combined,
+            legend_content: crate::guides::LegendContent::default(),
             root_size: crate::layout::RootRequest::Natural,
             title: crate::Text::UNSET,
             subtitle: crate::Text::UNSET,
@@ -824,6 +826,41 @@ impl Canvas {
     pub const fn legend_composition(mut self, composition: LegendComposition) -> Self {
         self.legend_composition = composition;
         self
+    }
+
+    /// Replace the declarative content plan for this Canvas's
+    /// [`Shared`](CanvasLegendPolicy::Shared) legend.
+    ///
+    /// Pass [`LegendContent::default()`](crate::guides::LegendContent::default)
+    /// to restore automatic Shared legend generation. Under `PerPlot` or
+    /// `Hidden`, the stored plan is preserved without taking effect or
+    /// forwarding to child Plots, and becomes active again when switching back
+    /// to `Shared`.
+    /// ```
+    /// use lichtung_plot::{
+    ///     Canvas, Color,
+    ///     guides::{CanvasLegendPolicy, LegendContent, LegendEntry, LegendGroup, LegendSymbol},
+    /// };
+    /// let note = LegendGroup::entries([LegendEntry::new(
+    ///     "threshold",
+    ///     LegendSymbol::line(Color::rgb(20, 40, 80)),
+    /// )])?;
+    /// let canvas = Canvas::grid(1, 2)?
+    ///     .legend_content(LegendContent::append(note)?)
+    ///     .legend_policy(CanvasLegendPolicy::Shared);
+    /// assert_eq!(canvas.get_legend_content().append_groups().len(), 1);
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    #[must_use]
+    pub fn legend_content(mut self, content: crate::guides::LegendContent) -> Self {
+        self.legend_content = content;
+        self
+    }
+
+    /// Borrow this Canvas's declared [`LegendContent`](crate::guides::LegendContent) plan.
+    #[must_use]
+    pub const fn get_legend_content(&self) -> &crate::guides::LegendContent {
+        &self.legend_content
     }
 
     /// Set the title alignment default for embedded Plots, independently of Canvas prose.
@@ -1687,6 +1724,7 @@ impl Canvas {
                 "canvas requires at least one configured panel or reservation".into(),
             ));
         }
+        self.legend_content.validate()?;
         let mut plots = self.placements.plots().flatten();
         while let Some(plot) = plots.next() {
             let kind = plot.kind();
@@ -1702,6 +1740,15 @@ impl Canvas {
             {
                 return Err(Error::Data(
                     "Canvas shared legend cannot honor explicit per-Plot placement".into(),
+                ));
+            }
+            if self.legend_policy == CanvasLegendPolicy::Shared
+                && plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
+                && plot.legend_content_spec().is_replace()
+            {
+                return Err(Error::Data(
+                    "Canvas shared legend cannot honor per-Plot LegendContent::replace; declare replacement on the Canvas instead"
+                        .into(),
                 ));
             }
         }
