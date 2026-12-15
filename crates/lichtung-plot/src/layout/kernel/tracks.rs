@@ -244,8 +244,16 @@ fn raise_span(
     Ok(deficit == 0)
 }
 
+fn in_local_tracks(ranges: &[(usize, usize)], track: usize) -> bool {
+    ranges
+        .iter()
+        .any(|&(start, end)| start <= track && track < end)
+}
+
 /// One Grid dimension. Call columns before rows after measuring the children at
 /// their assigned column widths. Span order is length, then canonical address.
+/// `local_tracks` lists half-open track ranges occupied by standalone local
+/// elements; only those tracks omit the declared em preference floor.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -258,6 +266,7 @@ pub(crate) fn allocate_grid_axis(
     insets: [i64; 2],
     gap: i64,
     declared_em: Option<i64>,
+    local_tracks: &[(usize, usize)],
     require_full: bool,
 
     scope: &FitScope,
@@ -310,10 +319,23 @@ pub(crate) fn allocate_grid_axis(
     let mut tracks = admitted(base.len())?;
     tracks.extend_from_slice(base);
     if let Some(em) = declared_em {
-        for track in &mut tracks {
-            track.min = track.min.max(1);
-            track.preferred = track.preferred.max(track.min).max(em);
-            track.flexible = true;
+        if local_tracks.is_empty() {
+            for track in &mut tracks {
+                track.min = track.min.max(1);
+                track.preferred = track.preferred.max(track.min).max(em);
+                track.flexible = true;
+            }
+        } else {
+            for (index, track) in tracks.iter_mut().enumerate() {
+                let floor = if in_local_tracks(local_tracks, index) {
+                    1
+                } else {
+                    em
+                };
+                track.min = track.min.max(1);
+                track.preferred = track.preferred.max(track.min).max(floor);
+                track.flexible = true;
+            }
         }
     }
     for child in children {
@@ -445,6 +467,7 @@ mod tests {
             [0, 0],
             0,
             Some(4),
+            &[],
             true,
             &FitScope::root(),
         )
@@ -467,6 +490,7 @@ mod tests {
             [0, 0],
             0,
             None,
+            &[],
             false,
             &FitScope::root(),
         )
@@ -491,6 +515,7 @@ mod tests {
             [0, 0],
             0,
             Some(4),
+            &[],
             true,
             &FitScope::root(),
         )

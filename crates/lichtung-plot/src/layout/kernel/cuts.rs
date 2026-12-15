@@ -659,6 +659,7 @@ pub(crate) fn allocate_cut_axis(
     insets: &[[i64; 2]],
     children: &[CutRequirement<'_>],
     declared_em: Option<i64>,
+    local_tracks: &[(usize, usize)],
     scope: &FitScope,
 ) -> Result<FitOutcome<CutAxisAllocation>, Error> {
     let track_count = cuts
@@ -759,15 +760,21 @@ pub(crate) fn allocate_cut_axis(
         .ok_or_else(|| Error::Render("Canvas cut constraint count overflowed".into()))?;
     let mut constraints = admitted(constraint_count)?;
     let track_pref = i128::from(declared_em.unwrap_or(1).max(1));
+    let local_track = |track: usize| {
+        local_tracks
+            .iter()
+            .any(|&(start, end)| start <= track && track < end)
+    };
     for (track, edges) in insets.iter().enumerate() {
         crate::operation::check()?;
         let inset_sum = i128::from(edges[0]) + i128::from(edges[1]);
         let (rate, constant) = linear_span(track, track);
+        let pref = if local_track(track) { 1 } else { track_pref };
         constraints.push(AxisConstraint {
             start: track,
             end: track,
             hard_total: 1 + inset_sum,
-            pref_total: track_pref + inset_sum,
+            pref_total: pref + inset_sum,
             kind: FitKind::TrackOrResidual,
             address: &scope.address,
             slope: rate,
@@ -1037,6 +1044,7 @@ mod tests {
                 address: &a1,
             }],
             Some(1),
+            &[],
             &FitScope::root(),
         )
         .unwrap() else {

@@ -297,6 +297,7 @@ fn assigned_columns<'a>(
         [0, 0],
         0,
         None,
+        &[],
         true,
         scope,
     )? {
@@ -447,6 +448,7 @@ fn assigned_rows(
         [0, 0],
         0,
         None,
+        &[],
         true,
         context.fit_scope(),
     )? {
