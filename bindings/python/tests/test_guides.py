@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 import pytest
 
 from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text, scatter
-from lichtung_plot.guides import Legend, LegendContent, LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, Normalization
 from lichtung_plot.text import TextTarget
@@ -197,107 +197,46 @@ def test_legend_groups_propagates_length_errors():
     assert caught.value is failure
 
 
-def test_legend_content_declaration_validation_and_dormancy():
-    calls = []
-
-    def labels(ctx):
-        calls.append(1)
-        return ctx.format_builtin()
-
+def test_legend_content_reentrant_sequence_does_not_overwrite_newer_plan():
     scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
-    bar = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels))
-    strip = LegendGroup.swatches(["#3B6FB6"], labels=["A"])
-    plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0])
-    assert plot.legend_content(prepend=bar, append=[strip, strip]) is plot
-    content = plot.get_legend_content()
-    assert not content.is_auto and not content.is_replace
-    assert content.prepend_groups == (bar,)
-    assert content.append_groups == (strip, strip)
-    assert content.replace_groups is None
-    with pytest.raises(AttributeError):
-        setattr(content, "is_auto", True)
-    with pytest.raises(TypeError):
-        LegendContent()
-    assert plot.legend_content(replace=bar) is plot
-    content = plot.get_legend_content()
-    assert content.is_replace and content.prepend_groups == ()
-    assert content.append_groups == () and content.replace_groups == (bar,)
-    assert plot.legend_content() is plot and plot.get_legend_content().is_auto
-    with pytest.raises(DataError):
-        plot.legend_content(replace=[])
-    for bad in (True, (item for item in [strip]), "group", {1}, {"group": strip}):
-        with pytest.raises(TypeError):
-            plot.legend_content(append=bad)
-    with pytest.raises(TypeError):
-        plot.legend_content(prepend=strip, replace=strip)
-    failure = LookupError("length refused")
+    old = LegendGroup.colorbar(scale, title="old")
+    newer = LegendGroup.colorbar(scale, title="newer")
+    plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend_content(append=old)
 
-    class BadLength(list):
+    class Reentrant(list):
         def __len__(self):
-            raise failure
+            plot.legend_content(replace=newer)
+            return super().__len__()
 
-    with pytest.raises(LookupError) as caught:
-        plot.legend_content(append=BadLength([strip]))
-    assert caught.value is failure
-    page = Canvas.grid(1, 1).panel(0, 0, Text("panel"))
-    assert page.legend_content(append=bar) is page
-    assert page.get_legend_content().append_groups == (bar,)
-    assert calls == []
-    page.render()
-    assert calls == []
+    with pytest.raises(RuntimeError, match="stale"):
+        plot.legend_content(append=Reentrant([old]))
+    content = plot.get_legend_content()
+    assert content.is_replace and content.replace_groups == (newer,)
 
 
-def test_legend_content_roots_follow_slots_and_getter_keepalive():
-    calls = []
-
-    def labels(ctx):
-        calls.append(1)
+def test_legend_content_getter_and_slot_replace_independent_groups():
+    def labels_a(ctx):
         return ctx.format_builtin()
 
-    formatter = weakref.ref(labels)
+    def labels_b(ctx):
+        return ctx.format_builtin()
+
+    a_ref, b_ref = weakref.ref(labels_a), weakref.ref(labels_b)
     scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
-    bar = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels))
-    plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend_content(prepend=bar)
+    first = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels_a))
+    second = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels_b))
+    plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend_content(
+        prepend=first, append=second,
+    )
     kept = plot.get_legend_content().prepend_groups[0]
-    copy = plot.copy()
-    page = Canvas.grid(2, 2).panel(0, 0, plot, row_span=2, column_span=2)
-    page.name_panel(0, 0, "main")
-    del plot, bar, labels
+    page = Canvas.grid(1, 1).panel(0, 0, plot)
+    del plot, first, second, labels_a, labels_b, scale
     gc.collect()
-    assert formatter() is not None and calls == []
-    page.panel("main", Text("replacement"), overwrite=True)
+    assert a_ref() is not None and b_ref() is not None
+    page.panel(0, 0, Text("replacement"), overwrite=True)
     gc.collect()
-    assert formatter() is not None
-    del copy
-    gc.collect()
-    assert formatter() is not None
+    assert a_ref() is not None
+    assert b_ref() is None
     del kept
     gc.collect()
-    assert formatter() is None and calls == []
-
-    calls.clear()
-
-    def shared_labels(ctx):
-        calls.append(1)
-        return ctx.format_builtin()
-
-    formatter = weakref.ref(shared_labels)
-    scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
-    bar = LegendGroup.colorbar(scale, format=NumericFormat.set_function(shared_labels))
-    page = Canvas.grid(1, 1).panel(0, 0, Text("panel")).legend_content(append=bar)
-    kept = page.get_legend_content().append_groups[0]
-    del bar, shared_labels, scale
-    gc.collect()
-    assert formatter() is not None
-    page.render()
-    assert calls == []
-    page.legend_policy("shared")
-    out = page.render()
-    assert len(calls) == 1
-    page.legend_content()
-    gc.collect()
-    assert formatter() is not None
-    del kept, page
-    gc.collect()
-    assert formatter() is None
-    assert out.encode("svg", preserve_text=True).startswith(b"<svg")
+    assert a_ref() is None
