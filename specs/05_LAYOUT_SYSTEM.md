@@ -2710,7 +2710,7 @@ frozen `Output`s. Resolution rejects root or multi-step subpaths, dangling
 anchors, covered cells of spanning panels, non-Plot targets, and unsupported
 sources with explicit errors rather than silent degradation or placeholders.
 
-This vertical slice supports primary continuous numeric axes (`AxisRef::X` or
+Borrowed panel axes support primary continuous numeric axes (`AxisRef::X` or
 `AxisRef::Y`) on single-panel ordinary Cartesian coordinate `Plot`s inside
 `Canvas::grid` or `Canvas::split` (including automatic ticks, explicit/rich
 `exact` ticks, function and multiplicative locators, major and minor tick bands,
@@ -2718,7 +2718,7 @@ logarithmic and custom scales, reversed direction, axis breaks, numeric units
 and explanations, and Canvas `range_group` domains). Temporal and categorical
 source axes, secondary and floating axes, `Matrix`, `Marginal`, faceted plots,
 non-Cartesian coordinate systems, specialized grid families, Plot attachment,
-and grid components are explicitly rejected until subsequent slices.
+and grid components are rejected with explicit errors.
 
 Admission rejects conflicting declarations on a borrowed axis: `major(...)`,
 category mutators, and any `AxisOptions` setting or reset other than
@@ -2728,17 +2728,18 @@ standalone `Ticks::major(&axis)` / `Ticks::minor(&axis)` bands work on borrowed
 axes; `Ticks::minor` requires enabled `MinorTicks` on the resolved source axis,
 even when hidden. Omitting labels omits borrowed major/minor explanations too.
 
-Borrowing consumes the supplier Plot's already-measured domain, scale,
-direction, breaks, title, units, major/minor ticks, frozen `FormattedSet`s, and
-original pre-filter slots from the same layout round, re-projecting and
-re-measuring on the destination panel's own physical span (including unequal
-widths or heights). It never clones `AxisOptions` to re-run locators or
-formatters, never invokes callbacks extra times, adds no extra layout feedback
-rounds, and does not alter resources or rendering when no borrowed axis is
-present. Ordinary `render()` builds no pick index; `render_for_picking()` emits
-`GuideHit::AxisTick(AxisTickHit)` at the destination panel's canonical anchor
-with the borrowed axis's scientific tick identity, lossless mathematical
-operands, and original pre-filter major/minor source slots.
+Borrowing consumes the supplier Plot's already-measured domain, scale
+evaluations, direction, breaks, title, units, major/minor ticks, frozen
+`FormattedSet`s, and original pre-filter slots from the same layout round,
+re-projecting and re-measuring on the destination panel's own physical span
+(including unequal widths or heights). Neither the first nor any subsequent
+borrowed axis re-runs supplier locators, formatters, or `AxisScale::function`
+callbacks, adds extra layout feedback rounds, or allocates supplier capture
+state when no borrowed axis references that channel. Ordinary `render()` builds
+no pick index; `render_for_picking()` emits `GuideHit::AxisTick(AxisTickHit)`
+at the destination panel's canonical anchor with the borrowed axis's scientific
+tick identity, lossless mathematical operands, and original pre-filter
+major/minor source slots.
 
 ##### Python axis windows
 
