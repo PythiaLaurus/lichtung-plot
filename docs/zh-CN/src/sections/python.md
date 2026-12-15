@@ -62,7 +62,14 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 读回精确来源（独立轴为 `None`），Canvas 每次布局重新解析，供方回调仍只由原锚保活，
 已冻结输出保持不变。
 `guides.Legend.groups([...])`
-将多个独立 `LegendGroup` 区段叠放在同一面板。`Canvas.panel` 也可直接接受单个
+将多个独立 `LegendGroup` 区段叠放在同一面板。
+`plot.legend_content(prepend=..., append=...)`／`canvas.legend_content(...)`
+在自动图例前后添加有序 `LegendGroup` 区段（每个关键字可给单个组或有序组列）；
+`replace=` 以非空单组或组列替换图例，并与显式增量关键字互斥；无参数恢复自动生成。
+Canvas 内容作用于 `Shared` 图例，在 `per_plot`／`hidden` 下保持休眠。
+`get_legend_content()` 返回只读 `guides.LegendContent`，读取 `is_auto`、
+`is_replace`、`prepend_groups`、`append_groups` 与 `replace_groups`（非替换为 `None`）；
+返回的组各自保活其回调。`Canvas.panel` 也可直接接受单个
 `guides.LegendEntry` 或裸 `guides.LegendSymbol`，沿原生单条目／无标签符号指南面板
 放置，不构造伪组或隐式标签，并拒绝图片选项。
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center",

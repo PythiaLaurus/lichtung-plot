@@ -205,11 +205,16 @@ misses. Recheck spans after shrink; failure does not invoke another allocator.
 Natural dimension uses preferred/content vector, not surplus up to a bound.
 
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
-Declared Canvas/facet empty/trailing tracks have hard1 quantum and preferred one
-owner-local font-size em: Canvas composition_header, Plot facet_header. Occupied/
-spanning requirements can raise them. Other unoccupied tracks have no implicit
-floor; empty-slot children stay zero-size. No repacking. Natural n-track extent
-is `sum(final_preferences)+(n-1)*gap`, with actual bands/gutters added once.
+Declared Canvas/facet tracks have hard 1 quantum and preferred one
+owner-local font-size em: Canvas `composition_header`, Plot `facet_header`;
+occupied/spanning requirements can raise them. On both Canvas Grid and split
+axes, tracks occupied by a sized standalone local `Element` instead use that
+element's measured natural requirements without the em preference floor, so
+small local geometry sizes exactly; all other owners—including empty tracks,
+reservations, images, legends, plots and facets—retain the em floor. Other
+unoccupied tracks have no implicit floor; empty-slot children stay zero-size.
+No repacking. Natural n-track extent is
+`sum(final_preferences)+(n-1)*gap`, with actual bands/gutters added once.
 
 Vertical sequence natural size is `(l+max(w)+r,t+sum(h)+sum(gaps)+b)`.
 Horizontal size is `(l+sum(w)+sum(gaps)+r,t+max(N,BA+BD)+b)`, where BA/BD are
@@ -487,7 +492,9 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   follow the route. An independent authored legend (`LegendGroup`,
   `Legend::groups` or a standalone `LegendEntry`) uses its own panel, indexing
   sections zero-based in declaration order. A standalone `LegendSymbol` panel
-  owns no text target.
+  owns no text target. Plot and Canvas `LegendContent` sections live in the
+  same owning track or routed legend slot, never as extra panels or a parallel
+  legend.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
   and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
@@ -2468,6 +2475,35 @@ retains its scientific contribution but consumes no local guide for
 preferred width, height feedback, inside clearance or final paint. Release
 the entire old track and its gap. An empty or dormant route retains the
 declared panel without guide demand, text, child or batch.
+
+Rust `Canvas` panels (including spans, splits, named fills and replacements)
+also size unhosted standalone local `Element` declarations natively—covering
+paths, segments, points, groups, geometry with holes, and direct `Path2D`,
+`Polygon`, `MultiPolygon` and `Geometry2D` conversions—without training a
+scientific domain or adopting default `Plot::drawing()` figure dimensions.
+When an explicit positive logical `.viewport(...)` is declared on the root
+element, that viewport sets the panel's hard minimum and preferred size and
+clips overhanging ink; otherwise post-census preparation measures the element's
+real local ink bounds once through the native vector/text/clip emitter under the
+Canvas theme (including strokes, caps, joins, markers, path effects, local
+transforms, negative coordinates, group relative positions and clips). The
+natural viewport or ink origin translates to the upper-left corner of the
+allocated cell, preserving clips, holes, paint order, `PickFrame` hits and
+`DrawnElement` extraction without fabricating a `PlotArea`. Each non-empty
+local panel registers its captured vector/image/text operations in one closed
+`Annotation` paint batch owned by its canonical anchor `PanelPath`; that batch
+and the panel report retain its real clip scopes, fill-rule-aware ink and
+frozen fragments through the same native capture and replay pass, without a
+second paint pass or synthetic empty/ink batch. Explicit sizing
+smaller than the hard requirement fails with a locatable fit miss at that cell.
+Zero-ink local geometry without an explicit viewport produces an empty `Panel`
+with `InkExtent::Empty` and no fabricated `1×1` plot or pick hits. Hosted
+`read_element` snapshots, data-bound `Layer` declarations, explicit scientific
+or non-local host transforms, `Markers`, callbacks, scientific `PixelData`,
+default or host-bound `PathText`, and `Plot::drawing()` retain their existing
+scientific-domain semantics. Direct standalone local `Element` panels reject
+Full, Style and Layout recipe capture (while existing `native` binding
+round-trips remain valid in Full scope).
 
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.

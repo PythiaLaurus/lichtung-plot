@@ -102,6 +102,19 @@ paths, or an ordered `tuple[LegendGroup, ...]` preserving duplicates.
 Each returned group retains its own callbacks independently of the
 `Legend` and `Canvas`.
 
+`plot.legend_content(*, prepend=..., append=...)` and
+`canvas.legend_content(...)` mirror the native `LegendContent` plan. Each
+keyword accepts one `LegendGroup` or an ordered indexable sequence of groups;
+`replace=` requires a nonempty group or sequence and is mutually exclusive with
+explicit incremental keywords; no arguments restore automatic generation.
+Every call replaces the previous plan and returns the owner. Declared groups
+are not formatted before the plan becomes active. `get_legend_content()`
+returns an immutable `guides.LegendContent` with read-only `is_auto`,
+`is_replace`, `prepend_groups`, `append_groups` and `replace_groups` (`None`
+unless replacement). Returned groups keep their own callbacks alive
+independently, while copies, Canvas panel snapshots and named/span
+replacements retain and release the owning slot's callback roots.
+
 ## Placing a PerPlot legend
 
 Rust `guides::Legend::from_panel(path)` moves one Plot's **whole effective

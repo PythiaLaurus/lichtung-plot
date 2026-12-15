@@ -6,7 +6,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text
+from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text, scatter
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, Normalization
@@ -218,3 +218,48 @@ def test_legend_image_key_validates_and_exports_visible_image_hits():
     assert isinstance(guide, GuideHit)
     assert (guide.kind, guide.section, guide.index, guide.part) == ("image", 0, 0, 0)
     assert guide.color is None and guide.outline is None and guide.value is None
+
+
+def test_legend_content_reentrant_sequence_does_not_overwrite_newer_plan():
+    scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
+    old = LegendGroup.colorbar(scale, title="old")
+    newer = LegendGroup.colorbar(scale, title="newer")
+    plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend_content(append=old)
+
+    class Reentrant(list):
+        def __len__(self):
+            plot.legend_content(replace=newer)
+            return super().__len__()
+
+    with pytest.raises(RuntimeError, match="stale"):
+        plot.legend_content(append=Reentrant([old]))
+    content = plot.get_legend_content()
+    assert content.is_replace and content.replace_groups == (newer,)
+
+
+def test_legend_content_getter_and_slot_replace_independent_groups():
+    def labels_a(ctx):
+        return ctx.format_builtin()
+
+    def labels_b(ctx):
+        return ctx.format_builtin()
+
+    a_ref, b_ref = weakref.ref(labels_a), weakref.ref(labels_b)
+    scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
+    first = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels_a))
+    second = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels_b))
+    plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend_content(
+        prepend=first, append=second,
+    )
+    kept = plot.get_legend_content().prepend_groups[0]
+    page = Canvas.grid(1, 1).panel(0, 0, plot)
+    del plot, first, second, labels_a, labels_b, scale
+    gc.collect()
+    assert a_ref() is not None and b_ref() is not None
+    page.panel(0, 0, Text("replacement"), overwrite=True)
+    gc.collect()
+    assert a_ref() is not None
+    assert b_ref() is None
+    del kept
+    gc.collect()
+    assert a_ref() is None

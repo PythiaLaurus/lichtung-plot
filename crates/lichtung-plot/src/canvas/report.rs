@@ -31,6 +31,7 @@ impl Canvas {
         let mut rulers = plan.axes.iter();
         let mut text_panels = plan.text_panels.iter();
         let mut guide_panels = plan.guide_panels.iter().peekable();
+        let mut element_panels = plan.element_panels.iter();
         let mut fixed_panels = plan.fixed_panels.iter();
         for index in 0..count {
             let row = index / self.columns;
@@ -140,6 +141,19 @@ impl Canvas {
                             ));
                         }
                         node
+                    } else if self.placements.element(index).is_some() {
+                        element_panels
+                            .next()
+                            .filter(|panel| panel.anchor == index)
+                            .ok_or_else(|| {
+                                Error::Render("accepted Canvas element has no report owner".into())
+                            })?;
+                        LayoutNode::new(
+                            owner.clone(),
+                            LayoutRole::Panel,
+                            allocated,
+                            Some(RectRef::panel(owner)),
+                        )
                     } else if let Some(fixed) = self.placements.fixed(index) {
                         let (_, panel) = fixed_panels
                             .next()
@@ -193,6 +207,7 @@ impl Canvas {
             || rulers.next().is_some()
             || text_panels.next().is_some()
             || guide_panels.next().is_some()
+            || element_panels.next().is_some()
             || fixed_panels.next().is_some()
         {
             return Err(Error::Render(
