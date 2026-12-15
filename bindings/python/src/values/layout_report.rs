@@ -5,8 +5,8 @@ use super::data::{
     enum_member,
 };
 use lichtung_plot::layout::{
-    BoundaryRef, GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutReport, LayoutRole,
-    PaintBatch, PaintBatchRef, PaintRole, Rect, RectRef,
+    BoundaryRef, FreePanel, GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutRect,
+    LayoutReport, LayoutRole, PaintBatch, PaintBatchRef, PaintRole, Rect, RectRef,
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
@@ -28,6 +28,125 @@ macro_rules! reference {
             pub(crate) native: $native,
         }
     };
+}
+
+#[pyclass(
+    frozen,
+    eq,
+    name = "LayoutRect",
+    module = "lichtung_plot.layout",
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyLayoutRect {
+    pub(crate) native: LayoutRect,
+}
+
+#[pyclass(
+    frozen,
+    eq,
+    name = "FreePanel",
+    module = "lichtung_plot.layout",
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyFreePanel {
+    pub(crate) native: FreePanel,
+}
+
+#[pymethods]
+impl PyLayoutRect {
+    #[staticmethod]
+    fn fraction(
+        #[pyo3(from_py_with=crate::input::numeric_argument)] left: f64,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] top: f64,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] width: f64,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] height: f64,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: LayoutRect::fraction(left, top, width, height).map_err(crate::native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    fn pixels(
+        #[pyo3(from_py_with=crate::input::numeric_argument)] left: f64,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] top: f64,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] width: f64,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] height: f64,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: LayoutRect::pixels(left, top, width, height).map_err(crate::native_error)?,
+        })
+    }
+
+    #[getter]
+    fn left(&self) -> f64 {
+        self.native.left()
+    }
+    #[getter]
+    fn top(&self) -> f64 {
+        self.native.top()
+    }
+    #[getter]
+    fn width(&self) -> f64 {
+        self.native.width()
+    }
+    #[getter]
+    fn height(&self) -> f64 {
+        self.native.height()
+    }
+    #[getter]
+    fn is_fraction(&self) -> bool {
+        self.native.is_fraction()
+    }
+    #[getter]
+    fn is_pixels(&self) -> bool {
+        self.native.is_pixels()
+    }
+}
+
+pub(crate) fn parse_layout_rect(value: &Bound<'_, PyAny>) -> PyResult<LayoutRect> {
+    if let Ok(rect) = value.extract::<PyRef<'_, PyLayoutRect>>() {
+        return Ok(rect.native);
+    }
+    let tuple = value.cast::<PyTuple>().map_err(|_| {
+        PyTypeError::new_err(
+            "free panel rect requires a LayoutRect or a (left, top, width, height) tuple",
+        )
+    })?;
+    if tuple.len() != 4 {
+        return Err(PyTypeError::new_err(
+            "free panel rect requires (left, top, width, height)",
+        ));
+    }
+    LayoutRect::fraction(
+        crate::input::numeric_argument(&tuple.get_item(0)?)?,
+        crate::input::numeric_argument(&tuple.get_item(1)?)?,
+        crate::input::numeric_argument(&tuple.get_item(2)?)?,
+        crate::input::numeric_argument(&tuple.get_item(3)?)?,
+    )
+    .map_err(crate::native_error)
+}
+
+#[pymethods]
+impl PyFreePanel {
+    #[getter]
+    fn path(&self) -> PyPanelPath {
+        PyPanelPath {
+            native: self.native.path().clone(),
+        }
+    }
+    #[getter]
+    fn name(&self) -> Option<&str> {
+        self.native.name()
+    }
+    #[getter]
+    fn rect(&self) -> PyLayoutRect {
+        PyLayoutRect {
+            native: self.native.rect(),
+        }
+    }
 }
 
 #[pyclass(
@@ -458,6 +577,8 @@ impl PyLayoutReport {
 }
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyLayoutRect>()?;
+    module.add_class::<PyFreePanel>()?;
     module.add_class::<PyRect>()?;
     module.add_class::<PyRectRef>()?;
     module.add_class::<PyInkExtent>()?;

@@ -21,7 +21,7 @@ from lichtung_plot.text import (
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
-from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PositionComponent, Rect, RectRef
+from lichtung_plot.layout import FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PositionComponent, Rect, RectRef
 
 
 def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
@@ -337,6 +337,31 @@ def owner_contract(destination: str) -> None:
     assert_type(plot.title("Results").copy(), Scatter)
 
     canvas = Canvas.grid(1, 2)
+    free = Canvas.free()
+    assert_type(free, Canvas)
+    fraction = LayoutRect.fraction(0.0, 0.0, 0.5, 1.0)
+    assert_type(fraction, LayoutRect)
+    assert_type(LayoutRect.pixels(10.0, 20.0, 80.0, 60.0), LayoutRect)
+    assert_type((fraction.left, fraction.top, fraction.width, fraction.height), tuple[float, float, float, float])
+    assert_type(fraction.is_fraction, bool)
+    assert_type(fraction.is_pixels, bool)
+    assert_type(free.panel(plot, rect=fraction, name="free"), Canvas)
+    assert_type(free.panel(plot, rect=(0.0, 0.0, 0.5, 1.0)), Canvas)
+    assert_type(
+        free.panel(ImageAsset.from_svg_bytes(b"<svg/>"), rect=fraction, width=20.0),
+        Canvas,
+    )
+    assert_type(free.free_panels(), tuple[FreePanel, ...])
+    panels = free.free_panels()
+    assert_type(panels[0].path, PanelPath)
+    assert_type(panels[0].name, str | None)
+    assert_type(panels[0].rect, LayoutRect)
+    assert_type(free.get_rect(panels[0].path), LayoutRect | None)
+    assert_type(free.get_rect("free"), LayoutRect | None)
+    assert_type(free.set_rect(panels[0].path, LayoutRect.pixels(0.0, 0.0, 120.0, 80.0)), Canvas)
+    assert_type(free.set_rect("free", (0.1, 0.1, 0.4, 0.8)), Canvas)
+    free.panel(plot, rect=fraction, overwrite=True)  # type: ignore[call-overload]
+    free.panel("free", plot, rect=fraction)  # type: ignore[call-overload]
     split = Canvas.split(
         x_cuts=[120.0, PositionComponent.fraction(0.5)],
         y_cuts=(PositionComponent(0.25, 8.0),),

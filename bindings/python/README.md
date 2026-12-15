@@ -121,6 +121,18 @@ grid, `Full` and `Layout` recipe capture reject split canvases (including
 placements and composition plans carrying cuts), while `Style` capture and
 `apply_style` preserve the declared cuts.
 
+`Canvas.free()` creates a gridless canvas; place panels with
+`panel(item, *, rect, name=None)` using a bare fractional
+`(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
+`.pixels(...)`. `free_panels()` returns `layout.FreePanel` values in declaration
+order with their canonical `PanelPath`, optional name and declared
+`LayoutRect`; `get_rect(path)` reads a declaration and `set_rect(path, new_rect)`
+returns the same Canvas. Free panels coexist with grid/split panels; use
+`RectRef.panel(path)` with `layout_report()` for the frozen measured `Rect`,
+distinct from the authored rectangle. Existing grid panel forms, named templates
+and image options remain; mixed keywords and invalid rects, names, shapes,
+booleans, non-finite/non-positive values and unknown set paths fail explicitly.
+
 `with Theme.context(theme): ...` sets the default for new figures in that
 Python context. Plot and Canvas expose separate `theme` and `default_theme`
 slots with matching getters; either can be cleared using `None`. A child

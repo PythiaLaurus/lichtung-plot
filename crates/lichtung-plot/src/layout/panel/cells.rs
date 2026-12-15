@@ -411,7 +411,7 @@ pub(super) fn project_major_center(
     scope: &FitScope,
 ) -> Result<f64, PlanError> {
     let scaled = override_scaled.or(tick_scaled);
-    if source == TickSource::EXACT {
+    if matches!(source, TickSource::EXACT | TickSource::SUPPLIED) {
         return projected_center(projection, side, position, scaled, index)
             .map(|(center, _)| center)
             .map_err(Into::into);

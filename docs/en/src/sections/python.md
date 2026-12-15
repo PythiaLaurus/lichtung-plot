@@ -68,6 +68,17 @@ capture reject split canvases (including placements and composition plans
 carrying cuts), while `Style` capture and `apply_style` preserve the declared
 cuts.
 
+`Canvas.free()` creates a gridless canvas; place panels with
+`canvas.panel(item, *, rect, name=None)` using a bare fractional
+`(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
+`.pixels(...)`. `free_panels()` returns declared panels in order with their
+canonical `PanelPath`, optional name and `LayoutRect`; `get_rect(path)` reads a
+declaration and `set_rect(path, new_rect)` returns the same canvas. Named and
+unnamed free panels work alongside grid/split panels; `RectRef.panel(path)` in
+`Output.layout_report()` reports the frozen measured `Rect`, not the authored
+rectangle. Existing grid panel calls, named templates and image options remain,
+while mixed or invalid forms fail explicitly.
+
 `coordinates.Ticks.major(axis)` and `Ticks.minor(axis)` capture standalone
 major/minor tick bands (with `show_labels(bool)`) for Canvas panels.
 `coordinates.Axis.from_panel(path, axis)` borrows a placed Plot's primary
