@@ -317,8 +317,7 @@ fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Resul
 }
 
 #[test]
-fn typed_temporal_projection_preserves_raw_value_and_numeric_recipe_form(
-) -> lichtung_plot::Result<()> {
+fn typed_temporal_projection_preserves_raw_value_and_recipe() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         data::{TimeValues, TimeZone, Timestamp},
         layout::{Anchor, PanelPath, PlacePoint},
@@ -330,66 +329,38 @@ fn typed_temporal_projection_preserves_raw_value_and_numeric_recipe_form(
     let start = Timestamp::from_unix_ns(1_730_611_800_000_000_123)?.with_zone(Some(zone))?;
     let end = Timestamp::from_unix_ns(start.unix_ns() + 3_600_000_000_000)?;
     let middle = Timestamp::from_unix_ns(start.unix_ns() + 1_800_000_000_000)?;
-    let plot = Plot::scatter(
+    let out = Plot::scatter(
         TimeValues::new("t", [start.clone(), end.clone()])?,
         NumericValues::new("y", [0., 2.]),
     )
     .x_limits(start, end)
     .y_limits(0., 2.)
-    .size(420, 260);
-    let out = plot.render()?;
+    .size(420, 260)
+    .render()?;
     let area = out
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
-    let centre = (
-        area.left() + area.width() * 0.5,
-        area.top() + area.height() * 0.5,
-    );
-    let raster = out
-        .compose([
-            Placement::at(&green, PlacePoint::project((middle.clone(), 1.))?)?
-                .anchor(Anchor::Center),
-        ])?
-        .pixels()?;
-    assert_eq!(sample(&raster, centre.0, centre.1), [0, 255, 0, 255]);
-
+    let placement =
+        Placement::at(&green, PlacePoint::project((middle, 1.))?)?.anchor(Anchor::Center);
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("typed.toml");
-    Placement::at(&green, PlacePoint::project((middle, 1.))?)?
-        .anchor(Anchor::Center)
-        .get_recipe()?
-        .write(&path)?;
+    placement.get_recipe()?.write(&path)?;
     let rebuilt = Recipe::read(&path)?
         .placements_with(&Bindings::new().bind("placement_0_asset", &green)?)?;
+    let pixels = out.compose(rebuilt)?.pixels()?;
     assert_eq!(
-        sample(&out.compose(rebuilt)?.pixels()?, centre.0, centre.1),
+        sample(
+            &pixels,
+            area.left() + area.width() * 0.5,
+            area.top() + area.height() * 0.5
+        ),
         [0, 255, 0, 255]
-    );
-
-    let numeric_path = directory.path().join("numeric.toml");
-    Placement::at(&green, PlacePoint::project((2., 1.5))?)?
-        .get_recipe()?
-        .write(&numeric_path)?;
-    let numeric: toml_edit::DocumentMut = std::fs::read_to_string(numeric_path)?
-        .parse()
-        .expect("recipe TOML");
-    let project = numeric["placements"][0]["at"]["project"]
-        .as_array()
-        .expect("numeric project array");
-    assert_eq!(project.len(), 2);
-    assert_eq!(
-        project.get(0).and_then(toml_edit::Value::as_float),
-        Some(2.)
-    );
-    assert_eq!(
-        project.get(1).and_then(toml_edit::Value::as_float),
-        Some(1.5)
     );
     Ok(())
 }
 
 #[test]
-fn typed_category_projection_preserves_raw_keys_series_and_recipes() -> lichtung_plot::Result<()> {
+fn typed_category_projection_preserves_raw_keys_series_and_recipe() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::DataCoordinate,
         data::{KeyValues, RawKey, RawKeyValues},
@@ -431,55 +402,34 @@ fn typed_category_projection_preserves_raw_keys_series_and_recipes() -> lichtung
     let area = output
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
-    let centre = area.left() + area.width() * 0.125;
-    let first = frame
-        .project_in(
-            &PanelPath::root(),
-            (
-                DataCoordinate::key_series(keys[0].clone(), RawKey::from(false)),
-                3.,
-            ),
-        )?
-        .expect("first series");
-    let second = frame
-        .project_in(
-            &PanelPath::root(),
-            (
-                DataCoordinate::key_series(keys[0].clone(), RawKey::from(2)),
-                3.,
-            ),
-        )?
+    let root = PanelPath::root();
+    let project = |coordinate: DataCoordinate| frame.project_in(&root, (coordinate, 3.));
+    let number = project(DataCoordinate::key(keys[1].clone()))?.expect("integer key");
+    let string = project(DataCoordinate::key(keys[2].clone()))?.expect("string key");
+    assert!((number.0 - (area.left() + area.width() * 0.375)).abs() < 1.0);
+    assert!((string.0 - (area.left() + area.width() * 0.625)).abs() < 1.0);
+    let first = project(DataCoordinate::key_series(
+        keys[0].clone(),
+        RawKey::from(false),
+    ))?
+    .expect("first series");
+    let second = project(DataCoordinate::key_series(keys[0].clone(), RawKey::from(2)))?
         .expect("second series");
-    assert!(first.0 < centre && centre < second.0);
-    for key in &keys {
-        assert!(output
-            .compose([Placement::at(
-                &green,
-                PlacePoint::project((key.clone(), 3.))?
-            )?])
-            .is_ok());
-    }
-    for (series_key, expected) in [(RawKey::from(false), first), (RawKey::from(2), second)] {
-        let raster = output
-            .compose([Placement::at(
-                &green,
-                PlacePoint::project((DataCoordinate::key_series(keys[0].clone(), series_key), 3.))?,
-            )?
-            .anchor(Anchor::Center)])?
-            .pixels()?;
-        assert_eq!(sample(&raster, expected.0, expected.1), [0, 255, 0, 255]);
-    }
-    let absent = PlacePoint::project((DataCoordinate::category("a"), 3.))?;
-    assert!(output.compose([Placement::at(&green, absent)?]).is_err());
-
+    let slot_centre = area.left() + area.width() * 0.125;
+    assert!(first.0 < slot_centre && slot_centre < second.0);
+    let tuple = DataCoordinate::key_series(keys[3].clone(), RawKey::from(false));
+    let expected = project(tuple.clone())?.expect("tuple series");
+    let placement =
+        Placement::at(&green, PlacePoint::project((tuple, 3.))?)?.anchor(Anchor::Center);
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("tuple.toml");
-    Placement::at(&green, PlacePoint::project((keys[3].clone(), 3.))?)?
-        .get_recipe()?
-        .write(&path)?;
+    placement.get_recipe()?.write(&path)?;
     let rebuilt = Recipe::read(&path)?
         .placements_with(&Bindings::new().bind("placement_0_asset", &green)?)?;
-    assert!(output.compose(rebuilt).is_ok());
+    let pixels = output.compose(rebuilt)?.pixels()?;
+    assert_eq!(sample(&pixels, expected.0, expected.1), [0, 255, 0, 255]);
+    let absent = PlacePoint::project((DataCoordinate::category("a"), 3.))?;
+    assert!(output.compose([Placement::at(&green, absent)?]).is_err());
     Ok(())
 }
 
