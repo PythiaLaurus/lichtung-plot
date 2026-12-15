@@ -82,7 +82,14 @@ an automatic scale without data; the original scale stays unchanged. An
 existing domain accepts omission or exact equality without rerunning
 normalization callbacks, and a conflict raises `DataError` immediately; only
 a domainless scale runs native domain validation inside a callback-preserving
-operation frame.
+operation frame. `scales.AlphaMapping.linear/log10/categorical/threshold` and
+`continuous(domain, evaluated_or_mapper, *, samples=())` build validated
+standalone alpha declarations: the table form does not interpolate, while the
+callable form eagerly evaluates sorted distinct domain/sample coordinates once
+without retaining the mapper. `guides.LegendGroup.alpha(mapping, symbol, *,
+component=None, title=None, examples=None, format=None)` explains that mapping
+with an explicit multi-part `component` when needed; formatter callbacks are
+retained and run only during preparation.
 
 Theme, Text, numeric policies and other configuration values are immutable;
 derive them with keyword-only `.copy_with(...)`, then replace the complete parent

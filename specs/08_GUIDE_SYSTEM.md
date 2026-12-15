@@ -341,6 +341,35 @@ Rust `LegendGroup::alpha(mapping, symbol)?` explains an explicit
 data or fabricating a scientific Plot source. Reject `AlphaMapping::Undeclared`,
 empty declarations, invalid domains, boundaries, keys or coefficients anywhere
 in the complete mapping, even when explicit examples only list a subset.
+`AlphaMapping::validate_authored()` exposes the same standalone declaration
+validation; `AlphaMapping::continuous(domain, samples, f)` collects finite
+in-domain samples (which may be empty), unions them with the native domain
+representatives and evaluates each distinct coordinate once in ascending order.
+Each coefficient is validated immediately and the first error stops evaluation;
+the callback is not retained, and the exact original domain and evaluated table
+are preserved.
+
+Python `scales.AlphaMapping.linear(domain, range)`, `log10(domain, range)`,
+`categorical(entries)`, `threshold(boundaries, alphas)` and
+`continuous(domain, evaluated_or_mapper, *, samples=())` construct validated
+standalone declarations using the same native validation. The continuous table
+form takes ordered evaluated pairs without interpolation and rejects `samples`;
+the callable form eagerly invokes the mapper once for each sorted distinct
+coordinate in the union of domain representatives and explicit in-domain samples
+(duplicates removed; the mapper is not retained and its original exception
+propagates). Ordered sequence inputs use the public `Sequence` contract
+(excluding strings, bytes, mappings, sets and iterators), validate lengths and
+items with checked capacity, reject booleans as numeric values, and preserve
+raw category keys such as True, 1 and `"1"` independently.
+
+Python `guides.LegendGroup.alpha(mapping, symbol, *, component=None, title=None,
+examples=None, format=None)` maps to the native group constructor. A single-part
+symbol defaults to flattened component 0; a multi-part symbol must supply an
+explicit nonnegative zero-based `component` (booleans rejected). Numeric
+`format` applies only to continuous mappings or thresholds with nonempty
+boundaries; captured formatter callbacks survive `Legend.groups`, source
+readback, copy, replacement and failure paths, and run only during real
+preparation.
 
 A single-part `LegendSymbol` defaults to flattened component `0`. A combined
 multi-part symbol requires `.component(zero_based_part)?`, validated against

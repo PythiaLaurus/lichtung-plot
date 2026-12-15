@@ -2366,6 +2366,28 @@ class KeyColumns:
 @final
 class AlphaMapping:
     def __new__(cls, _unavailable: NoReturn, /) -> AlphaMapping: ...
+    @staticmethod
+    def linear(domain: Sequence[float], range: Sequence[float]) -> AlphaMapping: ...
+    @staticmethod
+    def log10(domain: Sequence[float], range: Sequence[float]) -> AlphaMapping: ...
+    @staticmethod
+    def categorical(entries: Sequence[tuple[_RawKey, float]]) -> AlphaMapping: ...
+    @staticmethod
+    def threshold(boundaries: Sequence[float], alphas: Sequence[float]) -> AlphaMapping: ...
+    @overload
+    @staticmethod
+    def continuous(
+        domain: Sequence[float],
+        evaluated_or_mapper: Sequence[tuple[float, float]],
+    ) -> AlphaMapping: ...
+    @overload
+    @staticmethod
+    def continuous(
+        domain: Sequence[float],
+        evaluated_or_mapper: Callable[[float], float],
+        *,
+        samples: Sequence[float] = (),
+    ) -> AlphaMapping: ...
     def get_linear(self) -> tuple[tuple[float, float], tuple[float, float]] | None: ...
     def get_log10(self) -> tuple[tuple[float, float], tuple[float, float]] | None: ...
     def get_continuous(self) -> tuple[tuple[float, float], tuple[tuple[float, float], ...]] | None: ...
@@ -4673,6 +4695,12 @@ class LegendGroup:
         scale: ContinuousColorScale, *, domain: ColorDomain | None = None,
         title: _Text | None = None, format: NumericFormat | None = None,
         orientation: Literal["vertical", "horizontal"] = "vertical",
+    ) -> LegendGroup: ...
+    @staticmethod
+    def alpha(
+        mapping: AlphaMapping, symbol: LegendSymbol, *, component: int | None = None,
+        title: _Text | None = None, examples: Sequence[float] | None = None,
+        format: NumericFormat | None = None,
     ) -> LegendGroup: ...
 
 @final

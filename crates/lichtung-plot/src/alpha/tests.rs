@@ -510,3 +510,44 @@ fn alpha_guide_members_identify_declared_raw_samples_and_intervals() {
         }
     );
 }
+
+#[test]
+fn standalone_alpha_mapping_evaluates_sorted_samples_once_and_stops_on_errors() {
+    let mut calls = Vec::new();
+    let mapping = AlphaMapping::continuous((0., 1.), [0.5, 0.125, 0.5], |value| {
+        calls.push(value);
+        0.25 + value * 0.5
+    })
+    .unwrap();
+    assert_eq!(calls, [0., 0.125, 0.25, 0.5, 0.75, 1.]);
+    assert_eq!(
+        mapping,
+        AlphaMapping::Continuous {
+            domain: [0., 1.],
+            evaluated: [0., 0.125, 0.25, 0.5, 0.75, 1.]
+                .map(|value| (value, 0.25 + value * 0.5))
+                .to_vec(),
+        }
+    );
+
+    let mut called = false;
+    let error = AlphaMapping::continuous((0., 1.), [2.], |_| {
+        called = true;
+        0.5
+    })
+    .unwrap_err();
+    assert!(matches!(error, Error::Data(_)) && !called);
+
+    let mut seen = Vec::new();
+    let error = AlphaMapping::continuous((0., 1.), [], |value| {
+        seen.push(value);
+        if value.to_bits() == 0.25_f64.to_bits() {
+            1.5
+        } else {
+            0.5
+        }
+    })
+    .unwrap_err();
+    assert!(matches!(error, Error::Data(_)));
+    assert_eq!(seen, [0., 0.25]);
+}
