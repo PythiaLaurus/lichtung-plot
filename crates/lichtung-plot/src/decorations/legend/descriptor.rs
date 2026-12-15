@@ -69,6 +69,44 @@ pub(crate) struct ContinuousTicks {
     pub fractions: Vec<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingContinuous {
+    owner: crate::numeric::context::OwnerInfo,
+    plot_id: Option<crate::orchestrator::registration::PlotOccurrenceId>,
+    origin: crate::formatting::NumericRangeOrigin,
+    shared: bool,
+}
+
+impl PendingContinuous {
+    pub(crate) fn local(
+        binding: crate::numeric::source::NumericBinding<'_>,
+        origin: crate::formatting::NumericRangeOrigin,
+    ) -> crate::Result<Self> {
+        Ok(Self {
+            owner: binding.owner.try_copy()?,
+            plot_id: binding.plot_id.cloned(),
+            origin,
+            shared: false,
+        })
+    }
+
+    pub(crate) fn shared(owner: &crate::numeric::context::OwnerInfo) -> crate::Result<Self> {
+        Ok(Self {
+            owner: owner.try_copy()?,
+            plot_id: None,
+            origin: crate::formatting::NumericRangeOrigin::ParentResolved,
+            shared: true,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SharedTicksMaterialization {
+    Immediate,
+    Deferred,
+    Suppressed,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ContinuousDescriptor {
     /// Only scientific contributors have a raw field and producer-owned title.
@@ -85,6 +123,7 @@ pub(crate) struct ContinuousDescriptor {
     /// Actual aesthetic channel for semantic references; absent for authored
     /// colorbars and ambiguous cross-channel merged guides.
     pub channel: Option<crate::scales::ScaleChannel>,
+    pub(crate) pending: Option<Arc<PendingContinuous>>,
 }
 
 // Prepared coordinates, stops and formats are finite, validated immutable values.
@@ -107,6 +146,39 @@ impl PartialEq for ContinuousDescriptor {
 impl Eq for ContinuousDescriptor {}
 
 impl ContinuousDescriptor {
+    pub(crate) fn materialize_pending_ticks(
+        &mut self,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> crate::Result<()> {
+        let Some(pending) = self.pending.clone() else {
+            return Ok(());
+        };
+        let numeric = if pending.shared {
+            crate::numeric::source::NumericBinding::shared(
+                &operation.root_identity(),
+                operation,
+                &pending.owner,
+            )?
+        } else {
+            crate::numeric::source::NumericBinding {
+                operation,
+                owner: &pending.owner,
+                plot_id: pending.plot_id.as_ref(),
+            }
+        };
+        let ticks = domain_presentation_for_selection(
+            self.domain,
+            self.center,
+            Some(&self.selection),
+            self.format
+                .as_deref()
+                .map(|format| (format, numeric, pending.origin)),
+        )?;
+        self.ticks = ticks;
+        self.pending = None;
+        Ok(())
+    }
+
     pub(super) fn mapping(&self) -> crate::Result<&(RawField, Arc<crate::Text>)> {
         self.mapping.as_ref().ok_or_else(|| {
             Error::Render("a standalone colorbar cannot contribute a scientific mapping".into())
@@ -153,6 +225,7 @@ impl ContinuousDescriptor {
             format,
             ticks,
             channel: None,
+            pending: None,
         })
     }
 }
@@ -251,7 +324,7 @@ pub(crate) fn merge_continuous<'v>(
     root: &crate::orchestrator::registration::RootIdentity,
     operation: &crate::font::canonical::OperationContext,
     contributors: impl IntoIterator<Item = ContinuousContributor<'v>>,
-    suppress_ticks: bool,
+    ticks_mode: SharedTicksMaterialization,
 ) -> Result<Option<ContinuousDescriptor>, Error> {
     let mut combined: Option<ContinuousDescriptor> = None;
     let mut automatic = None;
@@ -330,6 +403,7 @@ pub(crate) fn merge_continuous<'v>(
                 format: contributor.format,
                 ticks: Arc::default(),
                 channel: contributor.channel,
+                pending: None,
             });
         }
         crate::data::source::reserve_source(&mut samples, contributor.samples.len())?;
@@ -346,7 +420,7 @@ pub(crate) fn merge_continuous<'v>(
         let owner = numeric_owner
             .as_mut()
             .ok_or_else(|| Error::Render("shared guide source identity missing".into()))?;
-        finish_shared(root, operation, existing, &samples, owner, suppress_ticks)?;
+        finish_shared(root, operation, existing, &samples, owner, ticks_mode)?;
     }
     Ok(combined)
 }
@@ -357,7 +431,7 @@ fn finish_shared(
     existing: &mut ContinuousDescriptor,
     samples: &[f64],
     owner: &mut crate::numeric::context::OwnerInfo,
-    suppress_ticks: bool,
+    ticks_mode: SharedTicksMaterialization,
 ) -> crate::Result<()> {
     existing.selection = existing.selection.clone().domain(
         existing
@@ -368,7 +442,7 @@ fn finish_shared(
     existing.paint =
         crate::theme::ContinuousColors::selected(existing.domain, &existing.selection)?
             .guide_paint(samples)?;
-    if suppress_ticks {
+    if ticks_mode == SharedTicksMaterialization::Suppressed {
         return Ok(());
     }
     owner.shared = true;
@@ -387,6 +461,11 @@ fn finish_shared(
     scope.push_str(field);
     owner.scope = Some(scope);
     let numeric = crate::numeric::source::NumericBinding::shared(root, operation, owner)?;
+    if ticks_mode == SharedTicksMaterialization::Deferred {
+        existing.pending = Some(Arc::new(PendingContinuous::shared(owner)?));
+        existing.ticks = Arc::default();
+        return Ok(());
+    }
     existing.ticks = domain_presentation_for_selection(
         existing.domain,
         existing.center,
@@ -399,6 +478,7 @@ fn finish_shared(
             )
         }),
     )?;
+    existing.pending = None;
     Ok(())
 }
 

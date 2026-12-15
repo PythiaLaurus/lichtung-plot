@@ -2064,18 +2064,18 @@ impl Canvas {
                 })?;
             contributors.push(contributor);
         }
-        let suppress_ticks = self.legend_content.is_replace()
-            && !contributors.iter().any(|contributor| {
-                contributor.channel.is_some_and(|channel| {
-                    self.legend_content
-                        .references_colorbar_matching(contributor.field.key(), channel)
-                })
-            });
+        let ticks_mode = if !self.legend_content.is_replace() {
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Immediate
+        } else if self.legend_content.has_native_refs() {
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
+        } else {
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed
+        };
         crate::decorations::legend::descriptor::merge_continuous(
             &operation.root_identity(),
             operation,
             contributors,
-            suppress_ticks,
+            ticks_mode,
         )
     }
 

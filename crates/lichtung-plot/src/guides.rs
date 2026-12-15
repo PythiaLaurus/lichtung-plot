@@ -658,37 +658,6 @@ pub(crate) enum LegendContentPlan {
     Replace(Arc<[LegendGroup]>),
 }
 
-fn group_references_matching(
-    group: &LegendGroup,
-    kind: LegendGroupKind,
-    field: &crate::data::RawKey,
-    channel: crate::scales::ScaleChannel,
-) -> bool {
-    let matches = |reference: &LegendRef| {
-        if reference.kind() != kind {
-            return false;
-        }
-        let field_matches = match (reference.field_key(), reference.fields_keys()) {
-            (Some(reference_field), None) => reference_field == field,
-            (None, Some(fields)) => fields.len() == 1 && fields[0] == *field,
-            (None, None) => true,
-            (Some(_), Some(_)) => false,
-        };
-        field_matches
-            && reference
-                .channel_value()
-                .is_none_or(|requested| reference::legend_channel_matches(requested, channel))
-    };
-    match &group.body {
-        LegendBody::Native(reference) => matches(reference),
-        LegendBody::Entries(entries) => entries
-            .iter()
-            .filter_map(LegendEntry::native_ref)
-            .any(matches),
-        LegendBody::Swatches(_) | LegendBody::Colorbar(_) | LegendBody::Alpha(_) => false,
-    }
-}
-
 fn collect_legend_groups(
     groups: impl IntoIterator<Item = LegendGroup>,
     prefix: &str,
@@ -849,19 +818,6 @@ impl LegendContent {
                 groups.iter().any(LegendGroup::has_native_reference)
             }
         }
-    }
-
-    pub(crate) fn references_colorbar_matching(
-        &self,
-        field: &crate::data::RawKey,
-        channel: crate::scales::ScaleChannel,
-    ) -> bool {
-        let LegendContentPlan::Replace(groups) = &self.plan else {
-            return false;
-        };
-        groups.iter().any(|group| {
-            group_references_matching(group, LegendGroupKind::Colorbar, field, channel)
-        })
     }
 
     pub(crate) fn validate(&self) -> Result<()> {

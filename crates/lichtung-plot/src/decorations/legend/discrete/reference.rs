@@ -418,33 +418,38 @@ impl<'a> ReferenceResolver<'a> {
         Ok(ResolvedReference::Member { section, entry })
     }
 
-    fn materialize_alpha(&mut self, index: usize) -> Result<()> {
+    fn materialize_section(&mut self, index: usize) -> Result<()> {
         if self.materialized[index].is_some() {
             return Ok(());
         }
         let baseline = self
             .baseline
             .expect("materialized section belongs to a baseline");
-        let pending = matches!(
-            &baseline.sections[index].body,
-            GuideSectionBody::Alpha(alpha) if alpha.pending_numeric()
-        );
+        let pending = match &baseline.sections[index].body {
+            GuideSectionBody::Alpha(alpha) => alpha.pending_numeric(),
+            GuideSectionBody::ContinuousColor(color) => color.pending.is_some(),
+            _ => false,
+        };
         if !pending {
             return Ok(());
         }
         crate::operation::check()?;
         let mut section = baseline.sections[index].clone();
-        if let (GuideSectionIdentity::Alpha(identity), GuideSectionBody::Alpha(alpha)) =
-            (&section.identity, &mut section.body)
-        {
-            Arc::make_mut(alpha).materialize_pending(self.operation, identity)?;
+        match (&section.identity, &mut section.body) {
+            (GuideSectionIdentity::Alpha(identity), GuideSectionBody::Alpha(alpha)) => {
+                Arc::make_mut(alpha).materialize_pending(self.operation, identity)?;
+            }
+            (_, GuideSectionBody::ContinuousColor(color)) => {
+                Arc::make_mut(color).materialize_pending_ticks(self.operation)?;
+            }
+            _ => {}
         }
         self.materialized[index] = Some(Arc::new(section));
         Ok(())
     }
 
     pub(super) fn section(&mut self, index: usize) -> Result<PreparedGuideSection> {
-        self.materialize_alpha(index)?;
+        self.materialize_section(index)?;
         Ok(match &self.materialized[index] {
             Some(section) => (**section).clone(),
             None => self.baseline_section(index).clone(),
@@ -456,7 +461,7 @@ impl<'a> ReferenceResolver<'a> {
         section_index: usize,
         entry_index: usize,
     ) -> Result<PreparedGuideEntry> {
-        self.materialize_alpha(section_index)?;
+        self.materialize_section(section_index)?;
         let section = match &self.materialized[section_index] {
             Some(section) => section.as_ref(),
             None => self.baseline_section(section_index),

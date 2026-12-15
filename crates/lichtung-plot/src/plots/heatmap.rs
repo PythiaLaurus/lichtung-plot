@@ -43,6 +43,8 @@ pub(crate) struct HeatmapData {
     value_presentation: Option<std::sync::Arc<crate::numeric::set::NumericPresentation>>,
     colorbar_values:
         Option<std::sync::Arc<crate::decorations::legend::descriptor::ContinuousTicks>>,
+    pending_colorbar:
+        Option<std::sync::Arc<crate::decorations::legend::descriptor::PendingContinuous>>,
     color_format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
     pub(crate) color_label: crate::Text,
 }
@@ -171,6 +173,7 @@ impl HeatmapData {
         self.fills = fills;
         self.colorbar = descriptor.paint.clone();
         self.colorbar_values = Some(descriptor.ticks.clone());
+        self.pending_colorbar.clone_from(&descriptor.pending);
         Ok(())
     }
 
@@ -198,6 +201,7 @@ impl HeatmapData {
                 format: semantics.format,
                 ticks: values.clone(),
                 channel: Some(crate::scales::ScaleChannel::FillColor),
+                pending: self.pending_colorbar.clone(),
             },
         ))
     }
@@ -1794,36 +1798,40 @@ pub(crate) fn prepare(
         .or_else(|| chart.color_label_format_spec().cloned());
     numeric.check_data(data)?;
     let content = chart.legend_content_spec();
-    let needs_colorbar = !content.is_replace()
-        || chart.color_guide_field().as_ref().is_some_and(|field| {
-            content
-                .references_colorbar_matching(field.key(), crate::scales::ScaleChannel::FillColor)
-        });
-    let colorbar_values = if materialization
+    let defer_colorbar = materialization
         == crate::orchestrator::registration::ContinuousMaterialization::Local
-        && needs_colorbar
-    {
-        Some(
-            crate::decorations::legend::descriptor::domain_presentation_for_selection(
-                (domain.minimum, domain.maximum),
-                domain.center,
-                Some(&color.selection),
-                color_format.as_deref().map(|format| {
-                    (
-                        format,
-                        numeric,
-                        if color.selection.get_domain().is_some() {
-                            crate::formatting::NumericRangeOrigin::Explicit
-                        } else {
-                            crate::formatting::NumericRangeOrigin::Automatic
-                        },
-                    )
-                }),
-            )?,
-        )
+        && content.is_replace()
+        && content.has_native_refs();
+    let origin = if color.selection.get_domain().is_some() {
+        crate::formatting::NumericRangeOrigin::Explicit
     } else {
-        None
+        crate::formatting::NumericRangeOrigin::Automatic
     };
+    let pending_colorbar = defer_colorbar
+        .then(|| {
+            crate::decorations::legend::descriptor::PendingContinuous::local(numeric, origin)
+                .map(std::sync::Arc::new)
+        })
+        .transpose()?;
+    let colorbar_values =
+        if materialization == crate::orchestrator::registration::ContinuousMaterialization::Local {
+            if content.is_replace() {
+                pending_colorbar.as_ref().map(|_| std::sync::Arc::default())
+            } else {
+                Some(
+                    crate::decorations::legend::descriptor::domain_presentation_for_selection(
+                        (domain.minimum, domain.maximum),
+                        domain.center,
+                        Some(&color.selection),
+                        color_format
+                            .as_deref()
+                            .map(|format| (format, numeric, origin)),
+                    )?,
+                )
+            }
+        } else {
+            None
+        };
     let colorbar = color
         .scale
         .guide_paint(&HeatmapData::present_samples(&cells)?)?;
@@ -1836,6 +1844,7 @@ pub(crate) fn prepare(
         value_owners,
         value_presentation,
         colorbar_values,
+        pending_colorbar,
         color_format,
         cells,
         fills: resolved_fills,
