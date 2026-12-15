@@ -11,7 +11,7 @@ mod input;
 mod parts;
 pub use input::AxisInput;
 use input::{AxisData, Observed};
-pub use parts::Ticks;
+pub use parts::{GridLines, Ticks};
 
 const NAME: &str = "independent Canvas axis";
 
@@ -452,6 +452,38 @@ impl AxisSource {
                 ..
             }
         )
+    }
+
+    pub(crate) fn same_standalone_major_source(&self, other: &Self) -> bool {
+        if self.side.is_horizontal() != other.side.is_horizontal() {
+            return false;
+        }
+        let (AxisSourceKind::Standalone(a), AxisSourceKind::Standalone(b)) =
+            (&self.kind, &other.kind)
+        else {
+            return false;
+        };
+        if a.spec.window != b.spec.window
+            || a.spec.scale != b.spec.scale
+            || a.spec.reversed != b.spec.reversed
+            || a.spec.breaks != b.spec.breaks
+            || a.spec.generation != b.spec.generation
+            || a.spec.exact_ticks != b.spec.exact_ticks
+        {
+            return false;
+        }
+        if a.spec.window.is_some() {
+            return true;
+        }
+        match (
+            a.data.as_deref().map(|data| &data.observed),
+            b.data.as_deref().map(|data| &data.observed),
+        ) {
+            (Some(Observed::Numeric(r1)), Some(Observed::Numeric(r2))) => {
+                r1.0.to_bits() == r2.0.to_bits() && r1.1.to_bits() == r2.1.to_bits()
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn standalone_spec(&self) -> &AuthoredAxisSpec {

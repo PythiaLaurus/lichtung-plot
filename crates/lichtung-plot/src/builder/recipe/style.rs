@@ -729,6 +729,11 @@ impl PlotStyle {
 
 impl PlotDescription {
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
+        if !self.payload.grid_lines.is_empty() {
+            return Err(crate::Error::Data(
+                "Plot GridLines components cannot be exported in a portable style recipe".into(),
+            ));
+        }
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
         fields.insert("kind", self.kind().name().into());

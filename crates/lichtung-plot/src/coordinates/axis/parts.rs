@@ -172,3 +172,97 @@ impl Ticks {
         Ok(source)
     }
 }
+
+/// Gridlines derived from one captured independent or panel-borrowed [`Axis`].
+///
+/// Attached to a Cartesian [`crate::Plot`] via [`crate::Plot::component`],
+/// gridlines draw inside the target data area above the panel background and
+/// below data marks using the target's `AxisTheme.grid` stroke, without
+/// consuming an outside axis slot or invoking tick formatters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridLines {
+    axis: Axis,
+    minor: bool,
+}
+
+impl GridLines {
+    /// Major gridlines from `axis`. Replaces default major gridlines in the
+    /// matching direction without affecting the perpendicular axis.
+    #[must_use]
+    pub fn major(axis: &Axis) -> Self {
+        Self {
+            axis: axis.clone(),
+            minor: false,
+        }
+    }
+
+    /// Minor gridlines from `axis`. Requires a continuous numeric axis with
+    /// enabled [`crate::coordinates::MinorTicks`].
+    #[must_use]
+    pub fn minor(axis: &Axis) -> Self {
+        Self {
+            axis: axis.clone(),
+            minor: true,
+        }
+    }
+
+    /// Borrow the original captured [`Axis`] declaration.
+    #[must_use]
+    pub const fn get_axis(&self) -> &Axis {
+        &self.axis
+    }
+
+    /// Whether this component selects minor rather than major gridlines.
+    #[must_use]
+    pub const fn is_minor(&self) -> bool {
+        self.minor
+    }
+
+    pub(crate) fn admit(mut self) -> Result<AxisSource> {
+        self.axis.parts = Parts {
+            labels: false,
+            ticks: false,
+            spine: false,
+            title: false,
+        };
+        let mut source = self.axis.admit()?;
+        match &mut source.kind {
+            super::AxisSourceKind::Borrowed { major_only, .. } => {
+                if self.minor {
+                    source.minor_only = true;
+                } else {
+                    *major_only = true;
+                }
+            }
+            super::AxisSourceKind::Standalone(standalone) => {
+                if standalone.temporal.is_some() {
+                    return Err(Error::Data(
+                        "GridLines: temporal axes are not yet supported".into(),
+                    ));
+                }
+                let is_categorical = standalone
+                    .data
+                    .as_deref()
+                    .is_some_and(|data| matches!(data.observed, super::Observed::Categories(_)));
+                if is_categorical {
+                    return Err(Error::Data(
+                        "GridLines: categorical axes are not yet supported".into(),
+                    ));
+                }
+                if self.minor {
+                    if !standalone.spec.minor_ticks.is_enabled() {
+                        return Err(Error::Data(
+                            "GridLines::minor requires enabled minor ticks on a numeric axis"
+                                .into(),
+                        ));
+                    }
+                    source.minor_only = true;
+                    standalone.spec.minor_ticks.show_labels = false;
+                } else {
+                    standalone.spec.minor_ticks = crate::coordinates::MinorTicks::none();
+                }
+            }
+        }
+        Ok(source)
+    }
+}

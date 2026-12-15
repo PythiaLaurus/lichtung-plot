@@ -5,6 +5,8 @@ pub(crate) struct PlotScopePolicy {
     pub(crate) significance_indices: Vec<usize>,
     pub(crate) axis_text: AxisTextVisibility,
     pub(crate) borrowed_axes: [bool; 2],
+    pub(crate) replace_default_grid: [bool; 2],
+    pub(crate) defer_grid_lines: bool,
     pub(crate) gutter_owner: GutterOwner,
     pub(crate) discrete_guide_use: crate::decorations::legend::discrete::scoped::GuideUse,
     pub(crate) continuous_guide_use: crate::decorations::legend::discrete::scoped::GuideUse,
@@ -62,6 +64,8 @@ impl PlotScopePolicy {
                 titles: [!source.has_facets(); 2],
             },
             borrowed_axes: [false; 2],
+            replace_default_grid: [false; 2],
+            defer_grid_lines: false,
             gutter_owner: if source.has_facets() {
                 GutterOwner::Composition
             } else {

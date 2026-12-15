@@ -68,6 +68,7 @@ thread_local! {
 struct OwnedCanvasPlot {
     anchor: crate::orchestrator::root::GridSlot,
     plot: Arc<crate::decorations::plan::MeasuredPlotPlan>,
+    extra_grid: Option<crate::layout::panel::GridPlan>,
     prose: crate::decorations::title_block::plan::RootTitleBlockPlan,
     prose_layer: String,
     legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
@@ -2048,6 +2049,7 @@ impl Canvas {
             crate::orchestrator::registration::PlotRegistryBuilder<'_>,
             PreparedCanvasTopology,
             Vec<usize>,
+            Vec<usize>,
         ),
         Error,
     > {
@@ -2062,6 +2064,7 @@ impl Canvas {
         let mut slots = Vec::new();
         stage.reserve_prepared(&mut slots, self.placements.len(), "Canvas plot occurrences")?;
         let mut borrowed_axes = Vec::new();
+        let mut grid_plots = Vec::new();
         for (index, (plot, appearance)) in self.placements.plots().zip(appearances).enumerate() {
             let Some(source) = plot else {
                 slots.push(match self.placements.payload(index) {
@@ -2173,6 +2176,14 @@ impl Canvas {
                     crate::orchestrator::registration::ContinuousMaterialization::Local
                 }
             };
+            if !source.grid_lines_spec().is_empty() {
+                if grid_plots.len() == grid_plots.capacity() {
+                    let remaining = self.placements.len() - index;
+                    let additional = grid_plots.capacity().max(4).min(remaining);
+                    stage.reserve_prepared(&mut grid_plots, additional, "Canvas Plot GridLines")?;
+                }
+                grid_plots.push(index);
+            }
             slots.push(Some(crate::orchestrator::root::CanvasAnchor::Plot(id)));
         }
         crate::orchestrator::scientific_overlay::unify_canvas_temporal_axes(
@@ -2287,6 +2298,7 @@ impl Canvas {
             category_bands: Vec::new(),
             shared_guide: None,
             legend_routes: guide_panel::LegendRoutes::default(),
+            plot_grid_lines: Vec::new(),
         });
         let shared_x = self.prepare_shared_x(stage, &mut registry, &composition)?;
         let PreparedComposition::Canvas(mut topology) = composition else {
@@ -2711,7 +2723,7 @@ impl Canvas {
         topology.y_tick_groups = y_tick_groups_out;
         topology.secondary_tick_groups = secondary_tick_groups_out;
         topology.secondary_ranges = secondary_ranges_out;
-        Ok((registry, topology, borrowed_axes))
+        Ok((registry, topology, borrowed_axes, grid_plots))
     }
 
     fn preflight_plan(
@@ -2738,10 +2750,11 @@ impl Canvas {
             crate::orchestrator::registration::PlotRegistryBuilder<'src>,
             PreparedCanvasTopology,
             Vec<usize>,
+            Vec<usize>,
         ),
         Error,
     > {
-        let (mut registry, mut topology, borrowed_axes) =
+        let (mut registry, mut topology, borrowed_axes, grid_plots) =
             self.prepare_interiors(stage, root, appearances)?;
         let slots = &topology.slots;
         self.prepare_color_domains(&mut registry, slots)?;
@@ -2757,7 +2770,7 @@ impl Canvas {
                     .child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
             });
         }
-        Ok((registry, topology, borrowed_axes))
+        Ok((registry, topology, borrowed_axes, grid_plots))
     }
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
@@ -2770,12 +2783,15 @@ impl Canvas {
         if self.placements.slots().next().is_some() {
             self.validate_structure()?;
             crate::layout::kernel::prepare_only(|stage| {
-                let (registry, mut topology, borrowed_axes) =
+                let (registry, mut topology, borrowed_axes, grid_plots) =
                     self.prepare_registrations(stage, &root, appearances)?;
                 let mut plots = registry.finish()?;
-                if !borrowed_axes.is_empty() {
-                    self.resolve_borrowed_axes(&mut plots, &mut topology.slots, &borrowed_axes)?;
-                }
+                self.resolve_borrowed_references(
+                    &mut plots,
+                    &mut topology,
+                    &borrowed_axes,
+                    &grid_plots,
+                )?;
                 Ok(())
             })?;
         }
@@ -2813,13 +2829,11 @@ impl Canvas {
         let request = crate::text::TextRequestContext::new(&root_appearance, &text);
         let bands = self.validate_structure()?;
         let routes = self.legend_routes()?;
-        let (registry, mut topology, borrowed_axes) =
+        let (registry, mut topology, borrowed_axes, grid_plots) =
             self.prepare_registrations(stage, &root_appearance, appearances)?;
         let operation = stage.operation();
         let mut plots = registry.finish()?;
-        if !borrowed_axes.is_empty() {
-            self.resolve_borrowed_axes(&mut plots, &mut topology.slots, &borrowed_axes)?;
-        }
+        self.resolve_borrowed_references(&mut plots, &mut topology, &borrowed_axes, &grid_plots)?;
         let slots = &topology.slots;
         let scientific_results =
             crate::orchestrator::science::collect(RootSource::Canvas(self), &plots, &operation)?;
@@ -4303,6 +4317,23 @@ impl Canvas {
             FitOutcome::Measured(plans) => plans,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
+        let extra_grids = if root.canvas_topology().plot_grid_lines.is_empty() {
+            Vec::new()
+        } else {
+            match Self::measure_plot_grid_lines(
+                root,
+                |source_index| {
+                    measured
+                        .binary_search_by_key(&source_index, |(idx, _, _)| *idx)
+                        .ok()
+                        .map(|pos| &measured[pos].1.result)
+                },
+                &grid_address,
+            )? {
+                FitOutcome::Measured(plans) => plans,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        };
         let mut guide_panels = Vec::new();
         for (index, cell) in cells.iter().enumerate() {
             let Some((panel, theme)) = root.guide_panel(index) else {
@@ -4369,6 +4400,7 @@ impl Canvas {
 
         let mut panels = Vec::new();
         fit::reserve(&mut panels, measured.len(), "Canvas selected panels")?;
+        let mut extra_grids = extra_grids.into_iter().peekable();
         for (index, panel_plan, local) in measured {
             let _ = cells[index].expect("measured owner assignment");
             let mut layers = [String::new(), String::new()];
@@ -4383,9 +4415,18 @@ impl Canvas {
                 .map(|guide| guide.legend.select(guide.bounds))
                 .transpose()?
                 .map(|draw| (legend, draw));
+            let extra_grid = if extra_grids
+                .peek()
+                .is_some_and(|(dest_index, _)| *dest_index == index)
+            {
+                extra_grids.next().and_then(|(_, grid)| grid)
+            } else {
+                None
+            };
             panels.push(OwnedCanvasPlot {
                 anchor: crate::orchestrator::root::GridSlot(index),
                 plot: panel_plan,
+                extra_grid,
                 prose: local.text,
                 prose_layer: header_layer,
                 legend,
@@ -4490,9 +4531,10 @@ impl Canvas {
             apply::panel_surface(&panel.plot, backend)?;
         }
         for panel in &content.plots {
-            apply::apply_grid(
+            apply::apply_grid_with_extra(
                 &panel.plot.layers.as_ref().expect("Canvas plot layers").grid,
                 &panel.plot,
+                panel.extra_grid.as_ref(),
                 backend,
             )?;
         }

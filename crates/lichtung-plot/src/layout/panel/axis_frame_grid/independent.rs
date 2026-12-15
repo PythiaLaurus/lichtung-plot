@@ -58,7 +58,7 @@ impl AxisSource {
         )
     }
 
-    fn projection(&self, panel: PixelRect, range: (f64, f64)) -> Result<Projection> {
+    pub(super) fn projection(&self, panel: PixelRect, range: (f64, f64)) -> Result<Projection> {
         let spec = self.standalone_spec();
         let scale = spec.scale.clone();
         let reverse = spec.reversed;
@@ -504,7 +504,7 @@ type BorrowedMinorPayload = (
     Option<Vec<usize>>,
 );
 
-fn validated_scaled<'a>(
+pub(super) fn validated_scaled<'a>(
     values: Option<&'a [f64]>,
     expected_len: usize,
     nonlinear: bool,

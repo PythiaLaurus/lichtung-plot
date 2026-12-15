@@ -33,6 +33,12 @@ pub(super) fn unsupported_axis(path: &str) -> crate::Error {
     )
 }
 
+pub(super) fn unsupported_grid_lines(path: &str) -> crate::Error {
+    crate::Error::Data(
+        format!("{path}: Plot GridLines components cannot be exported in a portable recipe").into(),
+    )
+}
+
 choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_column_per_row"});
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
 
@@ -639,6 +645,11 @@ impl Canvas {
             );
             let panel_path = format!("{path}.panels[{}]", panels.len());
             let payload = self.placements.payload(index).expect("actual panel owner");
+            if let placement::Payload::Plot(plot) = payload {
+                if !plot.grid_lines_spec().is_empty() {
+                    return Err(unsupported_grid_lines(&panel_path));
+                }
+            }
             let mut panel = capture_slot(&slot);
             if let Some((width, height)) = slot.reservation() {
                 let mut reserved = InlineTable::new();

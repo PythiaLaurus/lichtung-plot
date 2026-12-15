@@ -1462,6 +1462,37 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.coordinate_grids_spec()
     }
 
+    /// Attach a plot component, such as [`crate::coordinates::GridLines`], to
+    /// its default destination (the data area for gridlines).
+    ///
+    /// Distinct declarations are preserved in declaration order rather than
+    /// merged. Explicit major gridlines replace the default major gridlines in
+    /// the matching direction without affecting the perpendicular axis.
+    pub fn component(
+        mut self,
+        item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
+    ) -> crate::Result<Self> {
+        let component = item.try_into().map_err(Into::into)?;
+        let payload = self.description.payload_mut();
+        if payload.grid_lines.len() == payload.grid_lines.capacity() {
+            let additional = payload.grid_lines.capacity().max(4);
+            crate::data::source::reserve_source(&mut payload.grid_lines, additional)?;
+        }
+        if payload.grid_line_sources.len() == payload.grid_line_sources.capacity() {
+            let additional = payload.grid_line_sources.capacity().max(4);
+            crate::data::source::reserve_source(&mut payload.grid_line_sources, additional)?;
+        }
+        payload.grid_lines.push(component.declaration);
+        payload.grid_line_sources.push(component.source);
+        Ok(self)
+    }
+
+    /// Borrow attached [`crate::coordinates::GridLines`] components in declaration order.
+    #[must_use]
+    pub fn get_grid_lines(&self) -> &[crate::coordinates::GridLines] {
+        self.description.grid_lines_spec()
+    }
+
     /// Attach a floating curved axis along a constant `u` or `v` isoline.
     pub fn floating_axis(mut self, axis: crate::coordinates::FloatingAxis) -> crate::Result<Self> {
         if let Some(name) = &axis.name {

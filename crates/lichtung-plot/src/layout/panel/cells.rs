@@ -394,6 +394,44 @@ fn projected_center(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shares exact and generated major tick center projection with cells::assign"
+)]
+pub(super) fn project_major_center(
+    tick: &DisplayTick,
+    index: usize,
+    source: TickSource,
+    projection: &Projection,
+    side: AxisSide,
+    origin: i64,
+    span: i64,
+    override_scaled: Option<f64>,
+    scope: &FitScope,
+) -> Result<f64, PlanError> {
+    let scaled = override_scaled.or(tick.scaled);
+    if source == TickSource::EXACT {
+        return projected_center(projection, side, tick.position, scaled, index)
+            .map(|(center, _)| center)
+            .map_err(Into::into);
+    }
+    let mapping = projection.axis_mapping(side);
+    let key = if let Some(scaled) = scaled {
+        mapping.scaled_key(scaled)
+    } else {
+        mapping.key(tick.position)?
+    }
+    .ok_or_else(|| {
+        scope.failure(
+            FitKind::Tick,
+            "axis position is outside its finite display domain",
+        )
+    })?;
+    let center = ratio_position(origin, span, u128::from(key), u128::from(u64::MAX))
+        .ok_or_else(|| Error::Render("axis center overflow".into()))?;
+    Ok(center as f64 / 1024.0)
+}
+
 fn neighbor_boundaries(
     cells: &mut [LabelCell],
     ticks: &[DisplayTick],
