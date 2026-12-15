@@ -268,15 +268,7 @@ impl PyCanvasOwner {
         if let Some((row, column)) = canvas.plot_anchor(panel) {
             return Some(PanelAnchor::Grid(row, column));
         }
-        if canvas.get_rect(panel).is_some() {
-            let path = canvas
-                .free_panels()
-                .into_iter()
-                .find(|free| free.path() == panel)
-                .map_or_else(|| panel.clone(), |free| free.path().clone());
-            return Some(PanelAnchor::Free(path));
-        }
-        None
+        canvas.free_panel_path(panel).map(PanelAnchor::Free)
     }
 
     fn place_content(
@@ -306,36 +298,40 @@ impl PyCanvasOwner {
             roots
                 .try_reserve(1)
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            retired
-                .try_reserve(roots.len())
-                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            let free_target = matches!(target, PanelTarget::Free { .. });
+            if !free_target {
+                retired
+                    .try_reserve(roots.len())
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            }
             let canvas = Arc::make_mut(native);
             let replaces_region = overwrite && matches!(target, PanelTarget::Grid { .. });
             let placed = target
                 .place(canvas, content, overwrite)
                 .map_err(crate::native_error)?;
-            // A grid overwrite can also evict a span whose anchor lies outside it.
-            // Free-panel roots carry their actual canonical path and are never
-            // retired by an unrelated grid replacement.
-            let mut index = 0;
-            while index < roots.len() {
-                let retire = match (&roots[index].anchor, &placed) {
-                    (
-                        PanelAnchor::Grid(row, column),
-                        PanelAnchor::Grid(placed_row, placed_column),
-                    ) => {
-                        (row == placed_row && column == placed_column)
-                            || (replaces_region && !canvas.contains_slot_anchor(*row, *column))
+            if !free_target {
+                // A grid overwrite can also evict a span whose anchor lies outside it.
+                let mut index = 0;
+                while index < roots.len() {
+                    let retire = match (&roots[index].anchor, &placed) {
+                        (
+                            PanelAnchor::Grid(row, column),
+                            PanelAnchor::Grid(placed_row, placed_column),
+                        ) => {
+                            (row == placed_row && column == placed_column)
+                                || (replaces_region && !canvas.contains_slot_anchor(*row, *column))
+                        }
+                        (PanelAnchor::Free(existing), _) => {
+                            debug_assert!(!existing.is_root());
+                            false
+                        }
+                        _ => false,
+                    };
+                    if retire {
+                        retired.push(roots.swap_remove(index));
+                    } else {
+                        index += 1;
                     }
-                    (PanelAnchor::Free(existing), PanelAnchor::Free(placed_path)) => {
-                        existing == placed_path
-                    }
-                    _ => false,
-                };
-                if retire {
-                    retired.push(roots.swap_remove(index));
-                } else {
-                    index += 1;
                 }
             }
             if !incoming_roots.is_empty() || !incoming_proj.is_empty() {
