@@ -145,12 +145,6 @@ impl<'a> TickOwnerEmitter<'a> {
                 Error::Render("independent temporal tick pick metadata mismatch".into())
             })?;
             AxisTickHit::from_axis_value(self.axis.clone(), false, index, value)?
-        } else if let Some(set) = plan.numeric[0].as_deref() {
-            let operand = set.members.get(index).cloned().ok_or_else(|| {
-                Error::Render("independent numeric tick operand metadata mismatch".into())
-            })?;
-            let source_index = source_index_from_set(set, index);
-            AxisTickHit::from_operand(self.axis.clone(), false, source_index, operand)?
         } else if let Some(unlabelled) = &self.data.unlabelled_major {
             let operand = unlabelled.operands.get(index).cloned().ok_or_else(|| {
                 Error::Render("independent unlabelled tick operand metadata mismatch".into())
@@ -163,6 +157,12 @@ impl<'a> TickOwnerEmitter<'a> {
                 })?,
                 None => index,
             };
+            AxisTickHit::from_operand(self.axis.clone(), false, source_index, operand)?
+        } else if let Some(set) = plan.numeric[0].as_deref() {
+            let operand = set.members.get(index).cloned().ok_or_else(|| {
+                Error::Render("independent numeric tick operand metadata mismatch".into())
+            })?;
+            let source_index = source_index_from_set(set, index);
             AxisTickHit::from_operand(self.axis.clone(), false, source_index, operand)?
         } else {
             let position = plan
@@ -187,13 +187,7 @@ impl<'a> TickOwnerEmitter<'a> {
         plan: &FrozenAxisPlan,
         index: usize,
     ) -> Result<u32> {
-        let hit = if let Some(set) = plan.numeric[1].as_deref() {
-            let operand = set.members.get(index).cloned().ok_or_else(|| {
-                Error::Render("independent minor tick operand metadata mismatch".into())
-            })?;
-            let source_index = source_index_from_set(set, index);
-            AxisTickHit::from_operand(self.axis.clone(), true, source_index, operand)?
-        } else if let Some(unlabelled) = &self.data.unlabelled_minor {
+        let hit = if let Some(unlabelled) = &self.data.unlabelled_minor {
             let operand = unlabelled.operands.get(index).cloned().ok_or_else(|| {
                 Error::Render("independent unlabelled minor tick operand metadata mismatch".into())
             })?;
@@ -205,6 +199,12 @@ impl<'a> TickOwnerEmitter<'a> {
                 })?,
                 None => index,
             };
+            AxisTickHit::from_operand(self.axis.clone(), true, source_index, operand)?
+        } else if let Some(set) = plan.numeric[1].as_deref() {
+            let operand = set.members.get(index).cloned().ok_or_else(|| {
+                Error::Render("independent minor tick operand metadata mismatch".into())
+            })?;
+            let source_index = source_index_from_set(set, index);
             AxisTickHit::from_operand(self.axis.clone(), true, source_index, operand)?
         } else {
             let position = *self.data.minor_positions.get(index).ok_or_else(|| {

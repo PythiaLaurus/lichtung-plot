@@ -1110,6 +1110,18 @@ impl DecodedFreeAxis {
     }
 }
 
+pub(crate) fn free_axis_span(
+    rect: LayoutRect,
+    axis: CutAxisKind,
+    origin_q: i64,
+    span_q: i64,
+) -> Result<i64, Error> {
+    let decoded = DecodedFreeAxis::decode(rect, axis)?;
+    let (start, end) = decoded.quantize(origin_q, span_q)?;
+    i64::try_from(end - start)
+        .map_err(|_| Error::Render("Canvas free panel allocated span overflowed".into()))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "verifying quantized free-panel edges consumes axis identity, decoded rects, origin, span, and canonical order"

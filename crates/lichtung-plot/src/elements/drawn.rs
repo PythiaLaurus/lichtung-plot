@@ -14,6 +14,7 @@ use std::sync::{Arc, OnceLock};
 use crate::coordinates::AxisRef;
 use crate::data::{GroupKey, InstanceId};
 use crate::elements::drawn_store::HiddenMember;
+use crate::elements::projection::PanelProjectionMetadata;
 use crate::elements::{
     ElementRef, ElementRole, ElementSelection, ElementSide, LayerSlot, MemberKey, Path2D,
 };
@@ -636,6 +637,7 @@ pub(crate) struct CapturedPanelProjection {
     pub(crate) root_size: (f64, f64),
     pub(crate) root_id: InstanceId,
     pub(crate) axis_kinds: [PanelAxisKind; 2],
+    pub(crate) metadata: Arc<PanelProjectionMetadata>,
 }
 
 impl Clone for CapturedPanelProjection {
@@ -646,6 +648,7 @@ impl Clone for CapturedPanelProjection {
             root_size: self.root_size,
             root_id: self.root_id.clone(),
             axis_kinds: self.axis_kinds,
+            metadata: Arc::clone(&self.metadata),
         }
     }
 }
@@ -656,41 +659,38 @@ impl CapturedPanelProjection {
             && !matches!(self.axis_kinds[1], PanelAxisKind::Unprojected)
     }
 
-    pub(crate) fn project_numeric_css(&self, point: (f64, f64)) -> Result<(f64, f64)> {
+    pub(crate) fn project_position_css(
+        &self,
+        point: &crate::coordinates::DataPosition,
+    ) -> Result<(f64, f64)> {
         for (axis_name, kind) in ["x-axis", "y-axis"].into_iter().zip(self.axis_kinds) {
-            match kind {
-                PanelAxisKind::Numeric => {}
-                PanelAxisKind::Temporal(temp) => {
-                    return Err(Error::Data(
-                        format!(
-                            "PlacePoint::project requires numeric primary axes; {axis_name} at {:?} is temporal ({})",
-                            self.panel,
-                            temp.label()
-                        )
-                        .into(),
-                    ));
-                }
-                PanelAxisKind::Categorical => {
-                    return Err(Error::Data(
-                        format!(
-                            "PlacePoint::project requires numeric primary axes; {axis_name} at {:?} is categorical",
-                            self.panel
-                        )
-                        .into(),
-                    ));
-                }
-                PanelAxisKind::Unprojected => {
-                    return Err(Error::Data(
-                        format!(
-                            "panel {:?} has no scientific {axis_name} projection",
-                            self.panel
-                        )
-                        .into(),
-                    ));
-                }
+            if matches!(kind, PanelAxisKind::Unprojected) {
+                return Err(Error::Data(
+                    format!(
+                        "panel {:?} has no scientific {axis_name} projection",
+                        self.panel
+                    )
+                    .into(),
+                ));
             }
         }
-        let (px, py_up) = self.projection.0.try_project(point.0, point.1)?;
+        let x = self
+            .metadata
+            .resolve_side(0, point.get_x(), "x-axis")?
+            .ok_or_else(|| {
+                Error::Data(
+                    "project x-axis: coordinate is absent from the frozen panel axis".into(),
+                )
+            })?;
+        let y = self
+            .metadata
+            .resolve_side(1, point.get_y(), "y-axis")?
+            .ok_or_else(|| {
+                Error::Data(
+                    "project y-axis: coordinate is absent from the frozen panel axis".into(),
+                )
+            })?;
+        let (px, py_up) = self.projection.0.try_project(x, y)?;
         let css_y = self.root_size.1 - py_up;
         if !px.is_finite() || !css_y.is_finite() {
             return Err(Error::Data(
@@ -1244,6 +1244,157 @@ pub(crate) fn compute_clipped_ink_bounds(
     fonts: Option<&FrozenFontRegistry>,
 ) -> Result<Option<Rect>> {
     clipped_ink_bounds_inner(ops, inherited_clips, source_root_height, fonts, true)
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "layout quanta and bounded text advance bounds are converted to CSS pixels"
+)]
+fn planned_text_logical_bounds(
+    placement: crate::render::backend::PlannedTextPlacement,
+    plan: &crate::layout::ResolvedTextPlan,
+) -> Result<PixelRect> {
+    let logical = crate::TextMetrics::from_content(plan)?.logical_bounds();
+    let half = |quanta: i64| -> Result<f64> {
+        crate::render::backend::nearest_even_text_half(quanta)
+            .map(|value| value as f64 / 1024.0)
+            .ok_or_else(|| Error::Render("negative text extent".into()))
+    };
+    let left = match placement.anchor {
+        crate::render::backend::TextAnchor::Start => 0.0,
+        crate::render::backend::TextAnchor::Middle => -half(plan.width_quanta)?,
+        crate::render::backend::TextAnchor::End => -(plan.width_quanta as f64 / 1024.0),
+    };
+    let top = match placement.origin {
+        crate::render::backend::PlannedTextOrigin::Middle => half(plan.height_quanta)?,
+        crate::render::backend::PlannedTextOrigin::Baseline => {
+            plan.first_baseline_quanta.unwrap_or(0) as f64 / 1024.0
+        }
+    };
+    let (sine, cosine) = match placement.rotation {
+        0.0 => (0.0, 1.0),
+        90.0 => (1.0, 0.0),
+        -90.0 => (-1.0, 0.0),
+        rotation => rotation.to_radians().sin_cos(),
+    };
+    let corners = [
+        (logical.left(), logical.top()),
+        (logical.left() + logical.width(), logical.top()),
+        (logical.left(), logical.top() + logical.height()),
+        (
+            logical.left() + logical.width(),
+            logical.top() + logical.height(),
+        ),
+    ]
+    .map(|(x, y)| {
+        let x = left + x;
+        let y = top - y;
+        let px = placement.position.x + x * cosine + y * sine;
+        let py = placement.position.y - x * sine + y * cosine;
+        (px, py)
+    });
+    let mut x0 = f64::INFINITY;
+    let mut x1 = f64::NEG_INFINITY;
+    let mut y0 = f64::INFINITY;
+    let mut y1 = f64::NEG_INFINITY;
+    for (x, y) in corners {
+        x0 = x0.min(x);
+        x1 = x1.max(x);
+        y0 = y0.min(y);
+        y1 = y1.max(y);
+    }
+    Ok(PixelRect::new(x0, x1, y0, y1))
+}
+
+/// Top-down logical text block bounds after explicit clip scopes, excluding
+/// glyph ink overhangs. Paired with the text plan's baseline for local layout.
+pub(crate) fn compute_clipped_text_logical_bounds(
+    ops: &[DrawOp],
+    source_root_height: f64,
+) -> Result<Option<Rect>> {
+    let mut clips: Vec<Option<Rect>> = Vec::new();
+    let mut acc: Option<(f64, f64, f64, f64)> = None;
+    let mut suppressed_depth = 0_usize;
+    let active_clip = |clips: &[Option<Rect>]| -> Option<Option<Rect>> {
+        let mut active: Option<Rect> = None;
+        for clip in clips {
+            let rect = (*clip)?;
+            active = match active {
+                None => Some(rect),
+                Some(previous) => Some(previous.intersection(rect)?),
+            };
+        }
+        Some(active)
+    };
+    for op in ops {
+        crate::operation::check()?;
+        match op {
+            DrawOp::BeginGroup { opacity, .. } if suppressed_depth > 0 || *opacity <= 0. => {
+                suppressed_depth += 1;
+            }
+            DrawOp::EndGroup if suppressed_depth > 0 => {
+                suppressed_depth -= 1;
+            }
+            _ if suppressed_depth > 0 => {}
+            DrawOp::BeginRectClip(_) | DrawOp::BeginPathClip { .. } => {
+                clips.push(clip_op_rect(op, source_root_height));
+            }
+            DrawOp::EndClip => {
+                clips.pop();
+            }
+            DrawOp::Text { placed, .. } => {
+                let Some(active) = active_clip(&clips) else {
+                    continue;
+                };
+                let mut logical = planned_text_logical_bounds(placed.placement, &placed.plan)?;
+                if let Some(clip) =
+                    crate::layout::text::placement::paint_clip(placed.placement, &placed.plan)?
+                {
+                    logical = crate::layout::PixelRect::new(
+                        logical.x0.max(clip.x0),
+                        logical.x1.min(clip.x1),
+                        logical.y0.max(clip.y0),
+                        logical.y1.min(clip.y1),
+                    );
+                }
+                let width = logical.x1 - logical.x0;
+                let height = logical.y1 - logical.y0;
+                if width <= 0.0 || height <= 0.0 {
+                    continue;
+                }
+                let mut rect =
+                    Rect::new(logical.x0, source_root_height - logical.y1, width, height)?;
+                if let Some(active) = active {
+                    let Some(intersection) = rect.intersection(active) else {
+                        continue;
+                    };
+                    rect = intersection;
+                }
+                let bounds = (
+                    rect.left(),
+                    rect.top(),
+                    rect.left() + rect.width(),
+                    rect.top() + rect.height(),
+                );
+                acc = Some(match acc {
+                    None => bounds,
+                    Some(previous) => (
+                        previous.0.min(bounds.0),
+                        previous.1.min(bounds.1),
+                        previous.2.max(bounds.2),
+                        previous.3.max(bounds.3),
+                    ),
+                });
+            }
+            _ => {}
+        }
+    }
+    match acc {
+        Some((x0, y0, x1, y1)) if x1 > x0 && y1 > y0 => {
+            Ok(Some(Rect::new(x0, y0, x1 - x0, y1 - y0)?))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Conservative child ink bounds during early group emission (before replay and

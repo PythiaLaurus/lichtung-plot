@@ -2421,6 +2421,19 @@ key, entry and panel sizes before placement, while `fit` and `position` size and
 align the object inside that box and clip it there. Image keys reuse fixed-image
 inline publication, outline/preserve-text handling and visible-alpha picking
 without enlarging a frozen base canvas or adding label placeholders.
+Callback-built symbols share the same native key box, fit/position sizing,
+clipping and part counting: their callback runs once per clone-stable declaration
+identity in the active operation before measurement, and only its validated
+standalone local Element return is cached there; each effective theme prepares
+its own DrawOps from that return. Fit/position framing uses one actual affine
+through native local-element projection, preserving stroke-space semantics
+(explicitly diagnosing unsupported non-uniformly scaled local-space strokes),
+clips, caps and vector fidelity; returned responsive Element::layout groups are
+rejected explicitly at any depth because callback keys do not yet implement the
+component protocol. Larger explicit/intrinsic key boxes participate
+in key, entry and panel measurement before placement while remaining clipped to
+the key frame and never enlarging a frozen base canvas. Transparent holes or
+regions pass through picking.
 Python `canvas.panel` accepts the whole `LegendGroup`, a standalone
 `LegendEntry` or a bare `LegendSymbol` through the same native `PanelContent`
 path. As with prose, image options are invalid. Each anchor has its own grid
@@ -2498,14 +2511,73 @@ and the panel report retain its real clip scopes, fill-rule-aware ink and
 frozen fragments through the same native capture and replay pass, without a
 second paint pass or synthetic empty/ink batch. Explicit sizing
 smaller than the hard requirement fails with a locatable fit miss at that cell.
-Zero-ink local geometry without an explicit viewport produces an empty `Panel`
-with `InkExtent::Empty` and no fabricated `1×1` plot or pick hits. Hosted
+Direct standalone local `Element::text(Text)` panels use the prepared font
+census and native text layout under the Canvas theme: logical advance widths
+and block height, never tight ink, determine the panel box, preserving side
+bearings, leading, reliable baseline, actual ink, viewport/clip scopes and
+frozen text commands. Zero-ink local geometry without an explicit viewport
+produces an empty `Panel` with `InkExtent::Empty` and no fabricated `1×1` plot
+or pick hits. Hosted
 `read_element` snapshots, data-bound `Layer` declarations, explicit scientific
 or non-local host transforms, `Markers`, callbacks, scientific `PixelData`,
 default or host-bound `PathText`, and `Plot::drawing()` retain their existing
 scientific-domain semantics. Direct standalone local `Element` panels reject
 Full, Style and Layout recipe capture (while existing `native` binding
 round-trips remain valid in Full scope).
+
+A local `Element::group(children)` may declare a responsive layout through
+`Element::layout(BadgeLayout)?`; non-group elements reject. The public
+`layout::ComponentLayout: Send + Sync + 'static` protocol provides
+`intrinsic(ctx) -> Result<Requirements>` with hard minima, natural preferred
+dimensions and width dependence, and
+`measure(ctx, constraints) -> Result<ComponentOutcome>` returning an immutable
+`ComponentPlan` or a typed fit miss carrying its actual component address.
+`ctx.child(i)` exposes the real measured requirements of direct child `i`;
+`ctx.measure_child(i, constraints)` selects an immutable child plan under
+those constraints, fulfilling both lower and upper bounds (expanding a fixed
+local child box without stretching its actual ink, or returning a locatable
+miss); `ctx.place(i, position)` records its box placement; and
+`ctx.finish(size, placements)` builds the plan preserving size, baseline, real
+ink bounds, rectangular clip scopes and original child identities. Host and
+measurement-context identities reuse the native declaration `InstanceId`.
+Finishing reserves the declared direct-child count, consumes the placement
+iterator once without trusting its size hint, rejects extra or duplicate
+placements immediately and rejects omissions. Plans and placements are bound to their native host, context
+and constraints; foreign plans or misses, unmeasured children, invalid sizes,
+cross-context placements and unvalidated child content reject explicitly.
+Children are measured in declaration order without scanning all siblings per
+child.
+
+For an unhosted standalone local `Element` panel in a Canvas Grid, split cell
+or free panel, `intrinsic` runs during post-census preparation and `measure`
+runs in native layout and height measurement under the actual owner
+width/height constraints and canonical owner address. Width-dependent height
+participates in track and root sizing; explicit height and width limits produce
+real fit misses at the Canvas owner and offending direct child address. The
+built-in `BadgeLayout` is a left-to-right flow with a 4 CSS px gap: two
+unstroked 12×8 and 28×8 children prefer 44×8, wrap at width 28 to 28×20, and
+reject width 27 at child 1's hard requirement. A responsive plan preserves its
+logical layout origin and internal whitespace instead of normalizing to tight
+ink; root transforms and clips apply to that plan. A direct child with an
+explicit positive `.viewport(...)` keeps that logical box and clip as its
+requirement, plan size and clip scope, with its clipped ink positioned relative
+to the viewport origin; child placement and emission preserve that offset. Only
+identical host/constraint/dependency results are reused within one operation;
+accepted plans freeze into the native draw, picking, report and
+`DrawnElement` operations, so publication and hit queries never re-enter
+layout callbacks. Direct `Element::text(Text)` children are measured through
+the same prepared text census, shaping, wrapping, constrained width/height and
+font-fit rules as other native text owners; their logical advance and line
+height, not ink, define child requirements and boxes, while actual ink,
+baseline, viewport/clip scopes and the frozen text command follow the measured
+plan. Width-dependent text height participates in Canvas sizing, and the
+accepted text plan is replayed without re-measuring during capture,
+publication or picking. A responsive group keeps its declared transforms,
+clips, opacity, child order and child identities. Declarations are immutable
+and unchanged by measurement. Plot layers, overlays, markers and other old
+paths, portable recipes, `PathText` children, text inside nested groups, and
+nested responsive groups reject this declaration explicitly rather than
+treating it as an ordinary group.
 
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.
@@ -2912,7 +2984,8 @@ anchors, covered cells of spanning panels, non-Plot targets, and unsupported
 sources with explicit errors rather than silent degradation or placeholders.
 
 Borrowed panel axes support primary continuous numeric, temporal and
-categorical axes (`AxisRef::X` or `AxisRef::Y`) on single-panel ordinary
+categorical axes (`AxisRef::X` or `AxisRef::Y`) plus ordinary numeric
+secondary axes (`AxisRef::secondary(side, index)`) on single-panel ordinary
 Cartesian coordinate `Plot`s inside `Canvas::grid`, `Canvas::split`, or
 free-panel placements, including categorical `Bar` suppliers without a direct
 numeric X column.
@@ -2928,9 +3001,28 @@ the supplier's complete ordered original `RawKey` identities (including
 boolean, integer, string and tuple keys), final category order, aliases,
 category label selection eligibility, every tick mark, native ordered band
 centers and directed page-origin projection without treating categories as
-numeric values. Secondary and floating axes, `Matrix`, `Marginal`, faceted
-plots, non-Cartesian coordinate systems, and specialized grid families are
-rejected with explicit errors.
+numeric values.
+Numeric secondary axes support both `Converted` unit transforms (including
+decreasing affine mappings, reciprocal mappings, and application transform
+functions) and `Independent` numeric axes with reversed direction, nonlinear
+scales and open breaks as supported by the supplier. Side-relative zero-based
+indices preserve multiple declarations on one side, including hidden
+declarations, and reject missing indices. Borrowing reuses the supplier's
+effective same-round title, major/minor labels, explanations and units,
+original operands and source slots, visibility and part rules, source tick
+kind, and frozen mapping (scaled range, direction and break map), then
+re-projects and re-measures on the destination panel span without re-running
+transform, scale, locator or formatter callbacks or deriving positions from
+supplier pixels. Converted secondary labels and picked values remain in the
+secondary axis's own quantity rather than the transformed primary quantity.
+The destination axis and `Ticks::major`/`Ticks::minor` bands retain the original
+`AxisRef::secondary(side, index)` for text targets, tick-band faces and
+`GuideHit::AxisTick` hits; title-override and independent part switches follow
+the ordinary borrowed-axis rules. Temporal secondary axes (including inherited
+temporal primary sources), secondary inherited rich exact ticks, converted
+secondary axes on categorical primaries, floating axes, `Matrix`, `Marginal`,
+faceted plots, non-Cartesian coordinate systems, and specialized grid families
+are rejected with explicit errors.
 
 Admission rejects conflicting declarations on a borrowed axis: `major(...)`,
 category mutators, and any `AxisOptions` setting or reset other than
@@ -2949,13 +3041,16 @@ re-projecting and re-measuring on the destination panel's own physical span
 borrowed axis re-runs supplier locators, formatters, or `AxisScale::function`
 callbacks, adds extra layout feedback rounds, or allocates supplier capture
 state when no borrowed axis references that channel. Ordinary `render()` builds
-no pick index and does not capture category raw keys or temporal `AxisValue`s;
-those metadata are copied only for `render_for_picking()`, which emits
+no pick index and does not capture borrowed-axis pick tick values; those metadata
+are copied only for `render_for_picking()`, which emits
 `GuideHit::AxisTick(AxisTickHit)`
 at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, exact temporal `AxisValue`s
 (including original nanoseconds and timezone metadata), or original category
-`RawKey`s, and original pre-filter major/minor source slots.
+`RawKey`s, and original pre-filter major/minor source slots. Independently of
+pick indexing, the captured winning panel projection retains only the compact
+prepared temporal bounds and ordered category/series metadata needed by typed
+`PlacePoint::project` resolution, without retaining source tables.
 
 ##### Plot gridlines (Rust)
 
@@ -2985,8 +3080,12 @@ retained and emitted in declaration order without merging.
 
 Supported sources are standalone continuous numeric `Axis` declarations and
 borrowed primary continuous numeric, temporal or categorical panel axes
-(`Axis::from_panel(path, AxisRef::X | AxisRef::Y)`), on both standalone `Plot`s
-and `Plot`s inside `Canvas::grid`, `Canvas::split`, or free-panel placements.
+(`Axis::from_panel(path, AxisRef::X | AxisRef::Y)`) plus ordinary numeric
+secondary panel axes (`AxisRef::secondary(side, index)`, converted or
+independent), on both standalone `Plot`s and `Plot`s inside `Canvas::grid`,
+`Canvas::split`, or free-panel placements. Secondary gridlines reuse the
+supplier's frozen scaled range, direction, breaks and original major/minor
+tick coordinates with no transform, scale, locator or formatter re-execution.
 Categorical gridlines reuse the supplier's complete ordered native band centers
 and projected directed page-origin positions, including ticks whose labels are
 omitted by category label selection. Same-panel self-reference accepts
@@ -3005,15 +3104,16 @@ Free-panel targets and sources retain canonical free-panel owners and fit-miss
 addresses rather than synthetic grid cells.
 
 Gridline resolution never invokes major or minor tick formatters and never
-re-runs the locator for the same source axis in the same context (including
-combining `GridLines::major(&axis)` and `GridLines::minor(&axis)` from one
-standalone axis, self-reference, or borrowed panel axes). Hidden source axes
-(`AxisOptions::visible(false)`) still validate scientific and path contracts and
-suppress default major gridlines when declared as major, while drawing nothing
-and invoking no callbacks. Explicit diagnostics reject temporal or categorical
-`GridLines::minor`, `GridLines::minor` without enabled numeric `MinorTicks`
-(even when hidden), secondary or floating axes, faceted or non-Cartesian target
-Plots, specialized grid families (`Heatmap`, `Matrix`, `Marginal`, `Beeswarm`,
+re-runs transform, scale or locator callbacks for the same source axis in the
+same context (including combining `GridLines::major(&axis)` and
+`GridLines::minor(&axis)` from one standalone axis, self-reference, or borrowed
+panel axes). Hidden source axes (`AxisOptions::visible(false)`) still validate
+scientific and path contracts and suppress default major gridlines when
+declared as major, while drawing nothing and invoking no callbacks. Explicit
+diagnostics reject temporal or categorical `GridLines::minor`,
+`GridLines::minor` without enabled numeric `MinorTicks` (even when hidden),
+temporal secondary or floating axes, faceted or non-Cartesian target Plots,
+specialized grid families (`Heatmap`, `Matrix`, `Marginal`, `Beeswarm`,
 `Waterfall`, `Drawing`), non-root `PanelPath` on a standalone `Plot`, multi-step
 subpaths, covered cells, dangling anchors, and non-Plot targets.
 
@@ -3260,21 +3360,33 @@ must resolve against the same frozen base report, after which one signed
 CSS-pixel offset is applied to the combined point. Two fixed axes normalize to
 `xy`.
 
-`PlacePoint::project((x, y))` resolves a complete finite numeric primary-axis
+`PlacePoint::project(point)` accepts `IntoDataPosition` (the original numeric
+`(f64, f64)` call is unchanged) and resolves a complete typed primary-axis
 point through the same frozen native base's captured winning scientific panel
 projection — honoring its actual panel, axis directions, scales (including
 nonlinear and custom transforms), axis breaks, and joint 2D coordinates without
 retraining, linear plot-area inversion, or secondary rendering — and then
-applies one signed CSS-pixel `offset`. Omitting `panel` succeeds only when the
-base contains a unique real scientific panel; an explicit `PanelPath` resolves
-canonically through the base layout report, including Canvas panel names,
-spanning anchors, and supported real scientific subregions (facets, `Marginal`,
-and `Matrix` cells). Unknown paths, covered non-anchor cells, non-scientific
-slots (text, image, frozen, axis, ticks, legend, reserved, vacant, empty, or
-blank unprojected drawings), multi-panel ambiguity, non-numeric primary axes,
-invalid domains or callback errors, open axis-break interiors, and flat PNG/SVG
-bases are rejected explicitly. Legally off-window coordinates project without
-clamping and follow normal composition clipping. `PlacePoint::project`'s target
+applies one signed CSS-pixel `offset`. Numeric axes use their actual scale and
+break projection; temporal axes accept exact `Date`, `Timestamp` (retaining
+nanoseconds and original timezone/fold metadata) and `Duration` values relative
+to the captured exact integer origin; categorical axes resolve exact original
+`RawKey` identities (including boolean, integer, string and tuple keys and the
+`category_series`/`key_series` paired identities) in original order through
+captured category centers and positioned-series geometry, never by reconstructing
+keys from display labels. The same captured panel metadata serves
+`PickFrame::project`/`project_in` for typed coordinates; projection never builds
+a pick index, reruns callbacks or source data, or retains source tables.
+Omitting `panel` succeeds only when the base contains a unique real scientific
+panel; an explicit `PanelPath` resolves canonically through the base layout
+report, including Canvas panel names, spanning anchors, and supported real
+scientific subregions (facets, `Marginal`, and `Matrix` cells). Unknown paths,
+covered non-anchor cells, non-scientific slots (text, image, frozen, axis, ticks,
+legend, reserved, vacant, empty, or blank unprojected drawings), multi-panel
+ambiguity, mismatched coordinate kinds, absent keys or series, invalid domains
+or callback errors, open axis-break interiors, and flat PNG/SVG bases are
+rejected explicitly. Legally off-window coordinates (including temporal and
+positioned categorical values) project without clamping and follow normal
+composition clipping. `PlacePoint::project`'s target
 panel is separate from `Placement::projection_from`, which selects the source
 projection for `DrawnRef`/`Element` placements. `BoxTarget` can resolve two such
 corners (including mixed projected and layout/fixed corners) and absolute
@@ -3283,12 +3395,13 @@ path.
 
 Recipe capture preserves the existing rectangle-component field table, encodes a
 fixed component as a finite CSS-pixel scalar, and stores `PlacePoint::project`
-with its declared numeric coordinates, optional panel path, and optional offset
-without pre-evaluating to a computed coordinate; rebuilding or running the
-recipe re-resolves it against the bound base's frozen projection. Pure fixed
-axis points use the canonical `xy` representation, while layout codec and schema
-remain projected from one native declaration source and round-trip with the same
-placement geometry.
+with its declared typed coordinates through the shared `DataCoordinate` codec
+(numeric `project = [x, y]` arrays keep their original readable form), optional
+panel path, and optional offset without pre-evaluating to a computed coordinate;
+rebuilding or running the recipe re-resolves it against the bound base's frozen
+projection. Pure fixed axis points use the canonical `xy` representation, while
+layout codec and schema remain projected from one native declaration source and
+round-trip with the same placement geometry.
 
 At-placement dimensions constrain newly prepared native content; fixed
 content uses its intrinsic ratio to infer an omitted dimension. The anchor

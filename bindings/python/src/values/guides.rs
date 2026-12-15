@@ -2,8 +2,10 @@
 
 use lichtung_plot::composition::ObjectFit;
 use lichtung_plot::coordinates::Orientation;
+use lichtung_plot::data::RawKey;
 use lichtung_plot::guides::{
-    GuideHit, KeySize, Legend, LegendContent, LegendEntry, LegendGroup, LegendSource, LegendSymbol,
+    GuideHit, KeySize, Legend, LegendContent, LegendEntry, LegendGroup, LegendGroupKind, LegendRef,
+    LegendSource, LegendSymbol,
 };
 use lichtung_plot::layout::PanelContent;
 use lichtung_plot::style::StyleOverride;
@@ -15,9 +17,13 @@ use pyo3::{PyTraverseError, PyVisit};
 use super::composition::PyImageAsset;
 use super::{
     color_scales::extract_color_any,
+    data::{capture_key, enum_member, key_object},
     elements::{extract_line_pattern, extract_point_shape},
     is_omitted, map_ordered_sequence,
-    numeric::{coords::PyAxisRef, PyNumericFormat},
+    numeric::{
+        coords::{extract_scale_channel, PyAxisRef},
+        PyNumericFormat,
+    },
     omitted, ordered_sequence, text_value,
     theme::{PyOutlineTheme, PyPointOutlineTheme, PyQualitativePalette},
     PyAlphaMapping, PyColor, PyColorDomain, PyContinuousColorScale,
@@ -58,6 +64,205 @@ fn guide_key_size(value: &Bound<'_, PyAny>) -> PyResult<KeySize> {
     let width = numeric_argument::<f64>(&tuple.get_item(0)?)?;
     let height = numeric_argument::<f64>(&tuple.get_item(1)?)?;
     KeySize::explicit(width, height).map_err(native_error)
+}
+
+fn legend_ref_fields(value: &Bound<'_, PyAny>) -> PyResult<Vec<RawKey>> {
+    let py = value.py();
+    let items = callbacks::sequence_with_messages::<Py<PyAny>>(
+        value,
+        "LegendRef fields must not be str",
+        "LegendRef fields must be an indexable sequence of raw keys, not a mapping or iterator-only input",
+    )?;
+    let mut fields = Vec::new();
+    fields
+        .try_reserve(items.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for item in items {
+        fields.push(capture_key(item.bind(py))?);
+    }
+    Ok(fields)
+}
+
+fn legend_ref_pairs(value: &Bound<'_, PyAny>) -> PyResult<Vec<(RawKey, RawKey)>> {
+    let py = value.py();
+    let items = callbacks::sequence_with_messages::<Py<PyAny>>(
+        value,
+        "LegendRef entry_pair must not be str",
+        "LegendRef entry_pair must be an indexable sequence of (field, key) pairs, not a mapping or iterator-only input",
+    )?;
+    let mut pairs = Vec::new();
+    pairs
+        .try_reserve(items.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for item in items {
+        let [field, key] = crate::input::alpha::pair(item.bind(py), "LegendRef entry_pair")?;
+        pairs.push((capture_key(&field)?, capture_key(&key)?));
+    }
+    Ok(pairs)
+}
+
+/// A semantic reference to automatic native legend groups or their members.
+#[pyclass(
+    name = "LegendRef",
+    module = "lichtung_plot.guides",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(PartialEq, Eq)]
+pub(crate) struct PyLegendRef {
+    pub(crate) native: LegendRef,
+}
+
+impl PyLegendRef {
+    fn validated(native: LegendRef) -> PyResult<Self> {
+        LegendContent::replace([LegendGroup::from(native.clone())]).map_err(native_error)?;
+        Ok(Self { native })
+    }
+}
+
+#[pymethods]
+impl PyLegendRef {
+    /// Start a reference to automatic groups of one canonical lowercase kind.
+    #[staticmethod]
+    #[pyo3(signature = (kind, *, field=None, fields=None, channel=None))]
+    fn group(
+        kind: &str,
+        field: Option<&Bound<'_, PyAny>>,
+        fields: Option<&Bound<'_, PyAny>>,
+        channel: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let kind = LegendGroupKind::parse(kind).map_err(native_error)?;
+        let mut native = LegendRef::group(kind);
+        if let Some(field) = field {
+            native = native.field(capture_key(field)?);
+        }
+        if let Some(fields) = fields {
+            native = native
+                .fields(legend_ref_fields(fields)?)
+                .map_err(native_error)?;
+        }
+        if let Some(channel) = channel {
+            native = native.channel(extract_scale_channel(channel)?);
+        }
+        Self::validated(native)
+    }
+
+    /// Select one discrete category entry by its original raw key.
+    fn entry(&self, value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::validated(self.native.clone().entry(capture_key(value)?))
+    }
+
+    /// Select one paired entry by its ordered raw field/key pairs.
+    fn entry_pair(&self, pairs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let native = self
+            .native
+            .clone()
+            .entry_pair(legend_ref_pairs(pairs)?)
+            .map_err(native_error)?;
+        Self::validated(native)
+    }
+
+    /// Select one alpha sample or categorical member by original raw key.
+    fn alpha_sample(&self, raw: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::validated(self.native.clone().alpha_sample(capture_key(raw)?))
+    }
+
+    /// Select one threshold alpha interval by original boundary endpoints.
+    #[pyo3(signature = (lo, hi))]
+    fn alpha_interval(&self, lo: &Bound<'_, PyAny>, hi: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let lower = if lo.is_none() {
+            None
+        } else {
+            Some(numeric_argument::<f64>(lo)?)
+        };
+        let upper = if hi.is_none() {
+            None
+        } else {
+            Some(numeric_argument::<f64>(hi)?)
+        };
+        Self::validated(self.native.clone().alpha_interval(lower, upper))
+    }
+
+    #[getter]
+    fn kind(&self) -> &'static str {
+        self.native.kind().as_str()
+    }
+
+    #[getter]
+    fn field_key(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .field_key()
+            .map(|key| key_object(py, key))
+            .transpose()
+    }
+
+    #[getter]
+    fn fields_keys(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        match self.native.fields_keys() {
+            None => Ok(None),
+            Some(keys) => {
+                let mut items = Vec::new();
+                items
+                    .try_reserve(keys.len())
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                for key in keys {
+                    items.push(key_object(py, key)?);
+                }
+                Ok(Some(PyTuple::new(py, items)?.into_any().unbind()))
+            }
+        }
+    }
+
+    #[getter]
+    fn channel_value(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .channel_value()
+            .map(|channel| {
+                enum_member(py, "lichtung_plot.scales", "ScaleChannel", channel.as_str())
+            })
+            .transpose()
+    }
+
+    #[getter]
+    fn entry_value(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .entry_value()
+            .map(|key| key_object(py, key))
+            .transpose()
+    }
+
+    #[getter]
+    fn entry_pairs(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        match self.native.entry_pairs() {
+            None => Ok(None),
+            Some(pairs) => {
+                let mut items = Vec::new();
+                items
+                    .try_reserve(pairs.len())
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                for (field, value) in pairs {
+                    let field = key_object(py, field)?;
+                    let value = key_object(py, value)?;
+                    items.push(PyTuple::new(py, [field, value])?.into_any().unbind());
+                }
+                Ok(Some(PyTuple::new(py, items)?.into_any().unbind()))
+            }
+        }
+    }
+
+    #[getter]
+    fn alpha_sample_value(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .alpha_sample_value()
+            .map(|key| key_object(py, key))
+            .transpose()
+    }
+
+    #[getter]
+    fn alpha_interval_bounds(&self) -> Option<(Option<f64>, Option<f64>)> {
+        self.native.alpha_interval_bounds()
+    }
 }
 
 /// Move or combine complete scientific legends at a Canvas panel.
@@ -307,6 +512,72 @@ fn optional_legend_groups(
     .map(Some)
 }
 
+enum LegendReplacementItem {
+    Group(Py<PyLegendGroup>),
+    Reference(Py<PyLegendRef>),
+}
+
+fn optional_legend_replacement(
+    value: &Bound<'_, PyAny>,
+    unset: &Bound<'_, PyAny>,
+) -> PyResult<Option<Vec<LegendReplacementItem>>> {
+    if value.is(unset) {
+        return Ok(None);
+    }
+    if value.is_instance_of::<PyLegendGroup>() {
+        let mut items = Vec::new();
+        items
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        items.push(LegendReplacementItem::Group(
+            value.extract::<Py<PyLegendGroup>>()?,
+        ));
+        return Ok(Some(items));
+    }
+    if value.is_instance_of::<PyLegendRef>() {
+        let mut items = Vec::new();
+        items
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        items.push(LegendReplacementItem::Reference(
+            value.extract::<Py<PyLegendRef>>()?,
+        ));
+        return Ok(Some(items));
+    }
+    if value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(
+            "legend replacement groups must not be a Boolean value",
+        ));
+    }
+    let py = value.py();
+    let items = callbacks::sequence_with_messages::<Py<PyAny>>(
+        value,
+        "legend replacement groups must not be str",
+        "legend replacement must be an indexable sequence of LegendGroup or LegendRef, not a mapping or iterator-only input",
+    )?;
+    let mut parsed = Vec::new();
+    parsed
+        .try_reserve(items.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for item in items {
+        let item = item.bind(py);
+        if item.is_instance_of::<PyLegendGroup>() {
+            parsed.push(LegendReplacementItem::Group(
+                item.extract::<Py<PyLegendGroup>>()?,
+            ));
+        } else if item.is_instance_of::<PyLegendRef>() {
+            parsed.push(LegendReplacementItem::Reference(
+                item.extract::<Py<PyLegendRef>>()?,
+            ));
+        } else {
+            return Err(PyTypeError::new_err(
+                "legend replacement items must be LegendGroup or LegendRef values",
+            ));
+        }
+    }
+    Ok(Some(parsed))
+}
+
 fn native_groups(py: Python<'_>, groups: &[Py<PyLegendGroup>]) -> PyResult<Vec<LegendGroup>> {
     let mut native = Vec::new();
     native
@@ -335,11 +606,32 @@ pub(crate) fn parse_legend_content(
     }
     let prepend_groups = optional_legend_groups(prepend, unset)?;
     let append_groups = optional_legend_groups(append, unset)?;
-    let replace_groups = optional_legend_groups(replace, unset)?;
-    if let Some(replace_groups) = replace_groups {
-        let content = LegendContent::replace(native_groups(py, &replace_groups)?)
-            .map_err(crate::native_error)?;
-        let roots = LegendContentRoots::clone_groups(py, &replace_groups)?;
+    let replace_items = optional_legend_replacement(replace, unset)?;
+    if let Some(replace_items) = replace_items {
+        let mut groups = Vec::new();
+        let mut roots = Vec::new();
+        groups
+            .try_reserve(replace_items.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        roots
+            .try_reserve(replace_items.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for item in replace_items {
+            match item {
+                LegendReplacementItem::Group(group) => {
+                    let group = group.bind(py).get();
+                    callbacks::ensure_live(py, &group.roots)?;
+                    groups.push(group.native.clone());
+                    roots.push(callbacks::clone_roots(py, &group.roots)?);
+                }
+                LegendReplacementItem::Reference(reference) => {
+                    let reference = reference.bind(py).get();
+                    groups.push(LegendGroup::from(reference.native.clone()));
+                    roots.push(Vec::new());
+                }
+            }
+        }
+        let content = LegendContent::replace(groups).map_err(crate::native_error)?;
         return Ok((
             content,
             LegendContentRoots {
@@ -400,17 +692,30 @@ impl PyLegendContent {
         roots: &[CallbackRoots],
     ) -> PyResult<Py<PyAny>> {
         debug_assert_eq!(groups.len(), roots.len());
-        let mut items = Vec::new();
+        let mut items: Vec<Py<PyAny>> = Vec::new();
         items
             .try_reserve(groups.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for (group, roots) in groups.iter().zip(roots) {
+            if let Some(reference) = group.native_ref() {
+                debug_assert!(roots.is_empty());
+                items.push(
+                    Py::new(
+                        py,
+                        PyLegendRef {
+                            native: reference.clone(),
+                        },
+                    )?
+                    .into_any(),
+                );
+                continue;
+            }
             callbacks::ensure_live(py, roots)?;
             let group = PyLegendGroup {
                 native: group.clone(),
                 roots: callbacks::clone_roots(py, roots)?,
             };
-            items.push(Py::new(py, group)?);
+            items.push(Py::new(py, group)?.into_any());
         }
         Ok(PyTuple::new(py, items)?.into_any().unbind())
     }
@@ -466,9 +771,9 @@ impl PyLegendContent {
 /// Legend hits have an integer section; independent axis tick hits have
 /// section=None and expose axis, is_minor, value, numeric_operand and
 /// category_key. Colorbar ticks have a float value, bins have lower, upper and
-/// closed, and symbols and image keys have a part. Symbols have an optional
-/// outline. Swatches, symbols and bins have a color; image keys have none.
-/// Inapplicable attributes return None.
+/// closed, and symbols, image keys and custom callback keys have a part.
+/// Symbols have an optional outline. Swatches, symbols and bins have a color;
+/// image and custom keys have none. Inapplicable attributes return None.
 #[pyclass(
     name = "GuideHit",
     module = "lichtung_plot.guides",
@@ -485,6 +790,7 @@ impl PyGuideHit {
             GuideHit::Swatch { section, index, .. } => Ok(("swatch", Some(*section), *index)),
             GuideHit::Symbol { section, index, .. } => Ok(("symbol", Some(*section), *index)),
             GuideHit::Image { section, index, .. } => Ok(("image", Some(*section), *index)),
+            GuideHit::Custom { section, index, .. } => Ok(("custom", Some(*section), *index)),
             GuideHit::ColorbarTick { section, index, .. } => {
                 Ok(("colorbar_tick", Some(*section), *index))
             }
@@ -540,7 +846,9 @@ impl PyGuideHit {
     #[getter]
     fn part(&self) -> Option<usize> {
         match &self.0 {
-            GuideHit::Symbol { part, .. } | GuideHit::Image { part, .. } => Some(*part),
+            GuideHit::Symbol { part, .. }
+            | GuideHit::Image { part, .. }
+            | GuideHit::Custom { part, .. } => Some(*part),
             _ => None,
         }
     }
@@ -640,14 +948,39 @@ impl PyGuideHit {
     eq,
     skip_from_py_object
 )]
-#[derive(PartialEq, Eq)]
 pub(crate) struct PyLegendSymbol {
     native: LegendSymbol,
+    roots: CallbackRoots,
 }
 
+impl PartialEq for PyLegendSymbol {
+    fn eq(&self, other: &Self) -> bool {
+        self.native == other.native
+    }
+}
+
+impl Eq for PyLegendSymbol {}
+
 impl PyLegendSymbol {
-    pub(crate) fn panel_content(&self) -> PyResult<PanelContent> {
-        PanelContent::try_from(&self.native).map_err(crate::native_error)
+    fn plain(native: LegendSymbol) -> Self {
+        Self {
+            native,
+            roots: Vec::new(),
+        }
+    }
+
+    fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendSymbol, CallbackRoots)> {
+        callbacks::ensure_live(py, &self.roots)?;
+        Ok((
+            self.native.clone(),
+            callbacks::clone_roots(py, &self.roots)?,
+        ))
+    }
+
+    pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
+        let (native, roots) = self.snapshot(py)?;
+        let content = PanelContent::try_from(&native).map_err(crate::native_error)?;
+        Ok((content, roots))
     }
 }
 
@@ -682,7 +1015,7 @@ impl PyLegendSymbol {
                 });
             native = native.point_outline(style).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::plain(native))
     }
 
     /// A series stroke with optional CSS-pixel width and native dash pattern.
@@ -702,7 +1035,7 @@ impl PyLegendSymbol {
                 .pattern(extract_line_pattern(pattern)?)
                 .map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::plain(native))
     }
 
     /// A literal swatch or the theme's bar body. Pass outline=None to disable its outline.
@@ -720,7 +1053,7 @@ impl PyLegendSymbol {
                 });
             native = native.fill_outline(style).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::plain(native))
     }
 
     /// One image key from composition.ImageAsset with CSS fit, position and key_size.
@@ -754,23 +1087,68 @@ impl PyLegendSymbol {
             .map_err(native_error)?
             .key_size(key_size)
             .map_err(native_error)?;
-        Ok(Self { native })
+        Ok(Self::plain(native))
+    }
+
+    /// One callback-built local key, evaluated once per declaration identity.
+    #[staticmethod]
+    #[pyo3(signature = (callback, *, fit="contain", position=omitted(), key_size=omitted()),
+        text_signature = "(callback, *, fit='contain', position='center', key_size='native')")]
+    fn build(
+        py: Python<'_>,
+        callback: &Bound<'_, PyAny>,
+        fit: &str,
+        position: Py<PyAny>,
+        key_size: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let fit: ObjectFit = fit.parse().map_err(native_error)?;
+        let position = position.into_bound(py);
+        let position = if is_omitted(&position) {
+            lichtung_plot::composition::ObjectPosition::center()
+        } else {
+            super::composition::position(&position)?
+        };
+        let key_size = key_size.into_bound(py);
+        let key_size = if is_omitted(&key_size) {
+            KeySize::Native
+        } else {
+            guide_key_size(&key_size)?
+        };
+        let (native, roots) = callbacks::legend_build_function(py, callback)?;
+        let native = native
+            .fit(fit)
+            .map_err(native_error)?
+            .position(position)
+            .map_err(native_error)?
+            .key_size(key_size)
+            .map_err(native_error)?;
+        Ok(Self { native, roots })
     }
 
     /// Overlay a nonempty sequence of symbols, back to front.
     #[staticmethod]
-    fn combine(parts: &Bound<'_, PyAny>) -> PyResult<Self> {
+    fn combine(py: Python<'_>, parts: &Bound<'_, PyAny>) -> PyResult<Self> {
         let ordered = ordered_sequence(parts)?;
-        let py = ordered.py();
         let parts = callbacks::sequence_with_messages::<Py<Self>>(
             ordered.as_any(),
             "legend symbols must not be str",
             "legend symbols must be an indexable sequence, not a mapping or iterator-only input",
         )?;
-        let native =
-            LegendSymbol::combine(parts.iter().map(|part| part.bind(py).get().native.clone()))
-                .map_err(native_error)?;
-        Ok(Self { native })
+        let (natives, roots) =
+            callbacks::snapshot_many(py, &parts, |part, py| part.bind(py).get().snapshot(py))?;
+        let native = LegendSymbol::combine(natives).map_err(native_error)?;
+        Ok(Self { native, roots })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
     }
 }
 
@@ -782,24 +1160,55 @@ impl PyLegendSymbol {
     eq,
     skip_from_py_object
 )]
-#[derive(PartialEq, Eq)]
 pub(crate) struct PyLegendEntry {
     native: LegendEntry,
+    roots: CallbackRoots,
 }
 
+impl PartialEq for PyLegendEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.native == other.native
+    }
+}
+
+impl Eq for PyLegendEntry {}
+
 impl PyLegendEntry {
-    pub(crate) fn panel_content(&self) -> PyResult<PanelContent> {
-        PanelContent::try_from(&self.native).map_err(crate::native_error)
+    fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendEntry, CallbackRoots)> {
+        callbacks::ensure_live(py, &self.roots)?;
+        Ok((
+            self.native.clone(),
+            callbacks::clone_roots(py, &self.roots)?,
+        ))
+    }
+
+    pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
+        let (native, roots) = self.snapshot(py)?;
+        let content = PanelContent::try_from(&native).map_err(crate::native_error)?;
+        Ok((content, roots))
     }
 }
 
 #[pymethods]
 impl PyLegendEntry {
     #[new]
-    fn new(label: &Bound<'_, PyAny>, symbol: &PyLegendSymbol) -> PyResult<Self> {
+    fn new(py: Python<'_>, label: &Bound<'_, PyAny>, symbol: &PyLegendSymbol) -> PyResult<Self> {
+        let (native, roots) = symbol.snapshot(py)?;
         Ok(Self {
-            native: LegendEntry::new(text_value(label)?, symbol.native.clone()),
+            native: LegendEntry::new(text_value(label)?, native),
+            roots,
         })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
     }
 }
 
@@ -851,18 +1260,28 @@ impl PyLegendGroup {
         entries: &Bound<'_, PyAny>,
         title: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let entries = callbacks::sequence_with_messages::<Py<PyLegendEntry>>(
+        let items = callbacks::sequence_with_messages::<Py<PyAny>>(
             entries,
             "legend entries must not be str",
-            "legend entries must be an indexable sequence, not a mapping or iterator-only input",
+            "legend entries must be an indexable sequence of LegendEntry or LegendRef, not a mapping or iterator-only input",
         )?;
-        let native = LegendGroup::entries(
-            entries
-                .iter()
-                .map(|entry| entry.bind(py).get().native.clone()),
-        )
-        .map_err(crate::native_error)?;
-        Self::new(native, title, Vec::new())
+        let (natives, roots) = callbacks::snapshot_many(py, &items, |item, py| {
+            let item = item.bind(py);
+            if let Ok(entry) = item.cast::<PyLegendEntry>() {
+                entry.get().snapshot(py)
+            } else if let Ok(reference) = item.cast::<PyLegendRef>() {
+                Ok((
+                    LegendEntry::from(reference.get().native.clone()),
+                    Vec::new(),
+                ))
+            } else {
+                Err(PyTypeError::new_err(
+                    "legend entries must be LegendEntry or LegendRef values",
+                ))
+            }
+        })?;
+        let native = LegendGroup::entries(natives).map_err(crate::native_error)?;
+        Self::new(native, title, roots)
     }
 
     /// Display an ordered palette as adjacent cells, optionally labeled with str or Text.
@@ -959,8 +1378,9 @@ impl PyLegendGroup {
         examples: Option<&Bound<'_, PyAny>>,
         format: Option<&PyNumericFormat>,
     ) -> PyResult<Self> {
-        let mut native = LegendGroup::alpha(mapping.native.clone(), symbol.native.clone())
-            .map_err(crate::native_error)?;
+        let (symbol, mut roots) = symbol.snapshot(py)?;
+        let mut native =
+            LegendGroup::alpha(mapping.native.clone(), symbol).map_err(crate::native_error)?;
         if let Some(component) = component {
             let part = crate::input::numeric_argument::<usize>(component)?;
             native = native.component(part).map_err(crate::native_error)?;
@@ -971,7 +1391,6 @@ impl PyLegendGroup {
             })?;
             native = native.examples(samples).map_err(crate::native_error)?;
         }
-        let mut roots = Vec::new();
         if let Some(format) = format {
             let (policy, callbacks) = format.snapshot(py)?;
             native = native.format(policy);
@@ -995,6 +1414,7 @@ impl PyLegendGroup {
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyLegendRef>()?;
     module.add_class::<PyLegend>()?;
     module.add_class::<PyGuideHit>()?;
     module.add_class::<PyLegendSymbol>()?;

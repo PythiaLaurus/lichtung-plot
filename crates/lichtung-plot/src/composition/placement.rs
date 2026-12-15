@@ -479,7 +479,10 @@ impl Placement {
     pub(crate) fn prepare(
         self,
         resolve: impl Fn(&RectRef) -> Result<Rect>,
-        project: impl Fn((f64, f64), Option<&crate::layout::PanelPath>) -> Result<(f64, f64)>,
+        project: impl Fn(
+            &crate::coordinates::DataPosition,
+            Option<&crate::layout::PanelPath>,
+        ) -> Result<(f64, f64)>,
         parent_theme: Option<&crate::Theme>,
         base_report: Option<&crate::layout::LayoutReport>,
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,

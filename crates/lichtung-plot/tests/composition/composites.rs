@@ -317,6 +317,123 @@ fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Resul
 }
 
 #[test]
+fn typed_temporal_projection_preserves_raw_value_and_recipe() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::{TimeValues, TimeZone, Timestamp},
+        layout::{Anchor, PanelPath, PlacePoint},
+        recipe::{Bindings, Recipe},
+    };
+
+    let green = image(6, 6, [0, 255, 0, 255]);
+    let zone = TimeZone::iana("America/New_York")?;
+    let start = Timestamp::from_unix_ns(1_730_611_800_000_000_123)?.with_zone(Some(zone))?;
+    let end = Timestamp::from_unix_ns(start.unix_ns() + 3_600_000_000_000)?;
+    let middle = Timestamp::from_unix_ns(start.unix_ns() + 1_800_000_000_000)?;
+    let out = Plot::scatter(
+        TimeValues::new("t", [start.clone(), end.clone()])?,
+        NumericValues::new("y", [0., 2.]),
+    )
+    .x_limits(start, end)
+    .y_limits(0., 2.)
+    .size(420, 260)
+    .render()?;
+    let area = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let placement =
+        Placement::at(&green, PlacePoint::project((middle, 1.))?)?.anchor(Anchor::Center);
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("typed.toml");
+    placement.get_recipe()?.write(&path)?;
+    let rebuilt = Recipe::read(&path)?
+        .placements_with(&Bindings::new().bind("placement_0_asset", &green)?)?;
+    let pixels = out.compose(rebuilt)?.pixels()?;
+    assert_eq!(
+        sample(
+            &pixels,
+            area.left() + area.width() * 0.5,
+            area.top() + area.height() * 0.5
+        ),
+        [0, 255, 0, 255]
+    );
+    Ok(())
+}
+
+#[test]
+fn typed_category_projection_preserves_raw_keys_series_and_recipe() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::DataCoordinate,
+        data::{KeyValues, RawKey, RawKeyValues},
+        layout::{Anchor, PanelPath, PlacePoint},
+        plots::BarInput,
+        recipe::{Bindings, Recipe},
+        CategoryValues,
+    };
+
+    let green = image(6, 6, [0, 255, 0, 255]);
+    let keys = [
+        RawKey::from(true),
+        RawKey::from(1),
+        RawKey::from("1"),
+        RawKey::from((true, 1)),
+    ];
+    let categories = CategoryValues::new("cat", ["a", "b", "c", "d"])?
+        .with_key_values(KeyValues::Raw(RawKeyValues::new("cat", keys.clone())?))?;
+    let series = CategoryValues::new("series", ["s1", "s2", "s1", "s2"])?.with_key_values(
+        KeyValues::Raw(RawKeyValues::new(
+            "series",
+            [
+                RawKey::from(false),
+                RawKey::from(2),
+                RawKey::from(false),
+                RawKey::from(2),
+            ],
+        )?),
+    )?;
+    let frame = Plot::bar(
+        categories,
+        BarInput::estimates(NumericValues::new("v", [2., 3., 4., 5.])),
+    )
+    .series(series)
+    .y_limits(0., 6.)
+    .size(480, 300)
+    .render_for_picking()?;
+    let output = frame.output();
+    let area = output
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let root = PanelPath::root();
+    let project = |coordinate: DataCoordinate| frame.project_in(&root, (coordinate, 3.));
+    let number = project(DataCoordinate::key(keys[1].clone()))?.expect("integer key");
+    let string = project(DataCoordinate::key(keys[2].clone()))?.expect("string key");
+    assert!((number.0 - (area.left() + area.width() * 0.375)).abs() < 1.0);
+    assert!((string.0 - (area.left() + area.width() * 0.625)).abs() < 1.0);
+    let first = project(DataCoordinate::key_series(
+        keys[0].clone(),
+        RawKey::from(false),
+    ))?
+    .expect("first series");
+    let second = project(DataCoordinate::key_series(keys[0].clone(), RawKey::from(2)))?
+        .expect("second series");
+    let slot_centre = area.left() + area.width() * 0.125;
+    assert!(first.0 < slot_centre && slot_centre < second.0);
+    let tuple = DataCoordinate::key_series(keys[3].clone(), RawKey::from(false));
+    let expected = project(tuple.clone())?.expect("tuple series");
+    let placement =
+        Placement::at(&green, PlacePoint::project((tuple, 3.))?)?.anchor(Anchor::Center);
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("tuple.toml");
+    placement.get_recipe()?.write(&path)?;
+    let rebuilt = Recipe::read(&path)?
+        .placements_with(&Bindings::new().bind("placement_0_asset", &green)?)?;
+    let pixels = output.compose(rebuilt)?.pixels()?;
+    assert_eq!(sample(&pixels, expected.0, expected.1), [0, 255, 0, 255]);
+    let absent = PlacePoint::project((DataCoordinate::category("a"), 3.))?;
+    assert!(output.compose([Placement::at(&green, absent)?]).is_err());
+    Ok(())
+}
+
+#[test]
 fn bare_segment_composes_in_local_space_without_data_binding_misclassification(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{

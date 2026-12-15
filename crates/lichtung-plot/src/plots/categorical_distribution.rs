@@ -25,6 +25,19 @@ impl PreparedDistribution {
             Self::Supplied(_) => None,
         }
     }
+    pub(crate) fn projection_groups(
+        &self,
+    ) -> Option<(
+        &[crate::plots::distribution_sample::DistributionGroup],
+        &[String],
+    )> {
+        match self {
+            Self::Boxplot(marks) => Some((&marks.sample.groups, &marks.sample.group_levels)),
+            Self::Violin(marks) => Some((&marks.sample.groups, &marks.sample.group_levels)),
+            Self::Supplied(_) => None,
+        }
+    }
+
     pub(crate) fn series_center(&self, category: &str, series: &str) -> Result<f64, Error> {
         let sample = match self {
             Self::Boxplot(marks) => &marks.sample,

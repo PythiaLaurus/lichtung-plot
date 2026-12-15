@@ -238,12 +238,63 @@ without fabricating RGBA. An image part cannot be the coefficient target of
 changing other parts of a combined key. Image symbols remain unavailable in
 Canvas recipes like the other `LegendSymbol` declarations.
 
+`LegendSymbol::build(callback)` accepts `Fn() -> Result<Element> + Send + Sync + 'static`
+and adds one callback-built local key without executing the callback at declaration,
+cloning, equality, inspection or recipe capture. The callback returns a standalone
+local Element and never receives a backend, mutable scene or Output handle. When
+the key is effective, the callback runs once per clone-stable native declaration
+identity (`InstanceId`, not a pointer address) in the current operation before
+measurement. Only the validated returned local Element is cached operation-locally;
+each effective theme prepares its own local DrawOps from that frozen return, so a
+shared declaration never reuses another theme's prepared operations. Clones,
+repeated key references, layout feedback, preflight retries, picking and later
+exports reuse the same return and frozen geometry without invoking the callback
+again. Hidden, suppressed or replaced declarations are not invoked. In replacement
+content all native `LegendRef` targets are validated before authored entries are
+prepared, so an unresolved or ambiguous reference prevents even earlier build
+callbacks from executing. Callback errors are returned unchanged and remain
+retryable; no internal lock is held while invoking the callback.
+
+Returned local geometry may contain paths (including holes and fill rules),
+polygons, rectangles, inline points/lines/segments/arcs/curves/ribbons, image
+assets and nested groups with local transforms, relative group placement,
+offsets, clips, opacity/compositing and local path effects. Host/read-element
+environments, data-bound templates or markers, non-local data/panel/figure
+coordinate spaces, text/path text, PixelImage, pre-rendered frozen fragments,
+nested Element::custom callbacks (recursive callbacks), and responsive
+Element::layout component groups at any nested depth are rejected explicitly;
+callback keys do not yet implement the responsive component protocol.
+The callback key shares the image key box rules: `KeySize::Native`,
+positive finite explicit CSS dimensions, or `KeySize::Intrinsic` from an
+explicit local viewport or the measured clipped local ink (requiring visible ink
+or a viewport); `.fit(ObjectFit)` and `.position(ObjectPosition)` use the
+same sizing-before-positioning and clipping semantics without pre-rasterizing.
+Framing feeds the actual fit affine through native local-element projection rather
+than scaling serialized operands by one scalar. Geometry, clips, negative origins,
+holes and inline images transform by that same affine; screen-space stroke width,
+caps, joins and dash cycle remain true final CSS-space stroke (a 3:1 Fill keeps a
+2px butt stroke rather than tripling it), coordinate gradients, hatches and tiles
+carry composed affine matrices, and picking replays the same projected operations.
+Uniform local-space strokes scale exactly; a non-uniformly scaled
+`StrokeSpace::Local` stroke is rejected explicitly instead of being approximated
+or silently rasterized. Explicit or intrinsic larger boxes reserve real key and
+legend space before placement; viewport or frame clipping, transparent regions and
+vector publication remain exact. Visible callback-built ink returns
+`GuideHit::Custom { section, index, part }` with the real flattened part
+ordinal and no fabricated RGBA; transparent regions pass through to underlying
+keys. Callback parts are invalid alpha coefficient targets (explicit error),
+while selecting another component of a combined key preserves the callback part.
+Callback keys are unavailable in Canvas recipes like other LegendSymbol
+declarations; callback declarations are never serialized into TOML.
+
 In a Rust `PickFrame`, a point, line, outlined fill or part of an overlay
-returns `GuideHit::Symbol { section, index, part, color, outline }`. These
-are the source section, key ordinal and flattened part ordinal (zero-based),
-and the original body or line RGBA and optional outline RGBA. Body and
-outline are one pick owner. Only visible parts contribute hits, front to
-back. The panel is the actual Canvas anchor. A lone outline-free fill
+returns `GuideHit::Symbol { section, index, part, color, outline }` with the
+original body or line RGBA and optional outline RGBA. A callback key or image
+key returns `GuideHit::Custom { section, index, part }` or
+`GuideHit::Image { section, index, part }` without fabricating a color. Hits
+report the source section, key ordinal and flattened part ordinal (zero-based).
+Body and outline are one pick owner. Only visible parts contribute hits, front
+to back. The panel is the actual Canvas anchor. A lone outline-free fill
 retains the swatch contract below.
 
 In Python, import `LegendGroup`, `LegendEntry` and `LegendSymbol` from
@@ -264,8 +315,8 @@ literal RGBA.
   disables the stroke.
 - `LegendSymbol.combine(parts)` captures a nonempty ordered sequence of
   `LegendSymbol` values. A `"symbol"` hit exposes `section`, `index`,
-  `part`, `color` and optional `outline` on `hit.guide`. Other kinds have
-  `part` and `outline` set to `None`.
+  `part`, `color` and optional `outline` on `hit.guide`. `"image"` and
+  `"custom"` hits also expose `part`, without fabricated color or outline.
 - `LegendSymbol.image(asset, *, fit="contain", position="center",
   key_size="native")` takes a `composition.ImageAsset` directly, with no
   intermediate image or implicit path read. `fit` follows `ObjectFit` and
@@ -276,6 +327,18 @@ literal RGBA.
   A visible "image" hit exposes the real zero-based `section`, `index` and
   `part`, with `color`, `outline`, `value` and other inapplicable fields
   `None`. Image parts remain invalid alpha coefficient targets.
+- `LegendSymbol.build(callback, *, fit="contain", position="center",
+  key_size="native")` takes a no-argument Python callable returning an `Element`
+  and follows the same option validation and native callback-key rules above.
+  The callback runs once per declaration identity in the active operation while
+  its Python roots are pinned, retains its original exception type and traceback,
+  and can be retried after failure. Python symbol, entry, group, legend content,
+  Canvas/Plot copies and readback keep the callback alive independently; replacing
+  a declaration releases its roots and frozen output/picking frames do not retain
+  non-projection callback roots. A visible custom key reports
+  `kind == "custom"`, real `section`, `index` and `part`, with `color`, `outline`
+  and other inapplicable fields `None`. Responsive `Element::layout` results,
+  nested custom callbacks and host/data-bound elements are rejected explicitly.
 
 Use the [Canvas grid anchor](05_LAYOUT_SYSTEM.md) as the owner.
 
@@ -514,12 +577,111 @@ measurement, layout, drawing, routing and picking pipeline:
   `LegendGroup` sections (entries, swatches, colorbars and alpha groups) before
   and/or after the automatic baseline. Empty sequences on both sides normalize
   to `Default`.
+- `LegendContent::edit(edits)?` declares ordered incremental
+  `LegendEdit` operations over the unedited automatic baseline;
+  `LegendContent::extend_with_edits(prepend, append, edits)?` places the same
+  edits in one plan with incremental authored prepend/append groups. All
+  incremental fields coexist and normalize to `Default` when empty.
 - `LegendContent::replace(groups)?` requires a nonempty ordered sequence of
-  authored `LegendGroup` sections and is mutually exclusive with incremental
-  additions.
-- `is_auto()`, `is_replace()`, `prepend_groups()`, `append_groups()` and
-  `replace_groups()` read the declared plan without copying. Calling
-  `legend_content(...)` again replaces the owner's previous plan.
+  authored `LegendGroup` sections and native `LegendRef` groups or members
+  (accepted through `Into<LegendGroup>`) and is mutually exclusive with all
+  incremental additions and edits.
+- `is_auto()`, `is_replace()`, `prepend_groups()`, `append_groups()`,
+  `edits()` and `replace_groups()` read the exact declared plan without
+  copying; native replacements remain visible through `LegendGroup::native_ref`
+  and `LegendEntry::native_ref`, and `LegendEdit`/`LegendAnchor`/`LegendEditItem`
+  expose their actual inserted, removed, moved, updated or replaced
+  declarations. Calling `legend_content(...)` again replaces the owner's
+  previous plan.
+
+Rust `guides::LegendEdit` factories are `insert(LegendAnchor::before/after(ref),
+items)`, `remove(ref)`, `move_to(ref, anchor)`, `update(ref).label(...)` /
+`.symbol(...)`, and `replace(ref, item)`. `LegendAnchor` names an original
+baseline gap: adjacent `after(a)` and `before(b)` are the same gap, and
+multiple insertions or moves at one gap retain declaration order in a single
+batched pass, never hash iteration or per-edit vector shifting. Group anchors
+accept `LegendGroup` items; discrete entry anchors accept `LegendEntry` items.
+Every edit, anchor and inserted/replaced native reference resolves against the
+same unedited baseline before any selected formatter runs; no edit observes
+another edit's mutation. A moved target may also receive independent label or
+symbol updates, and separate updates writing different fields are compatible.
+Duplicate writes of one field, remove/replace combined with target edits,
+deleted/replaced groups combined with child entry edits or anchors, and anchors
+that refer to moved, removed or replaced objects are explicit conflicts.
+Unmodified automatic sections and entries continue to materialize their actual
+current data categories and mappings; colorbars have no discrete ticks.
+
+Rust `guides::LegendRef` addresses semantic targets in the final owner's actual
+automatic baseline before suppression. `LegendRef::group(LegendGroupKind::*)`
+uses the finite kinds `Entries`, `Swatches`, `Colorbar` and `Alpha`.
+`.field(key)` or ordered `.fields(keys)?` restrict raw source fields and are
+mutually exclusive; `.channel(ScaleChannel)` restricts the actual aesthetic
+channel (with `ScaleChannel::Color` matching a unique color-family channel).
+`.entry(raw)` selects a categorical member by original key; `.entry_pair(pairs)?`
+selects a paired member by its exact ordered raw field/value pairs;
+`.alpha_sample(raw)` selects an alpha sample or categorical member; and
+`.alpha_interval(lower, upper)` selects a threshold interval by original
+boundaries (open ends use `None` or the corresponding infinity). Continuous
+colorbars and swatch strips are whole groups; their ticks/cells are never
+selectable members. `LegendGroup::entries` accepts authored `LegendEntry` and
+entry `LegendRef` values through `Into<LegendEntry>`.
+
+References are valid in `LegendContent::replace` and in `LegendEdit` targets,
+anchors and inserted/replaced items. Authored incremental
+`prepend`/`append`/`extend` groups themselves still reject native references
+without a baseline, as do independent `Legend::groups` and Canvas panel
+legends; Shared child Plot replacement and child local edits remain rejected.
+Static validation checks reference and edit structure without looking up
+targets, so Hidden and dormant owners do not resolve references or run
+formatters/font census. It recursively rejects non-finite or `Unavailable` raw
+keys in `field`, ordered `fields`, `entry`, `entry_pair` and
+`alpha_sample`, and requires `entry_pair` to contain exactly two ordered
+field/key pairs before any lookup. Active replacement and edits resolve every
+reference against one baseline: for standalone/PerPlot that Plot's automatic
+guide, and under Shared the merged Canvas automatic guide (never a child's
+local filtered guide). Every target, anchor, ambiguity and conflict is validated
+before any selected alpha or continuous colorbar formatter runs; missing or
+ambiguous references report the owning legend and requested raw kind, fields,
+channel or member, listing candidate fields/channels for disambiguation.
+
+Python `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None)`
+exposes the same four lowercase `kind` literals (`"entries"`, `"swatches"`,
+`"colorbar"`, `"alpha"`), mutually exclusive raw `field` or ordered `fields`,
+and the existing `scales.ScaleChannel`. `.entry(value)`, `.entry_pair(pairs)`,
+`.alpha_sample(raw)` and `.alpha_interval(lo, hi)` select members with the same
+structural validation and native errors. Raw keys use the existing Python
+`RawKey` protocol, preserving Boolean/integer/string/tuple identities and
+ordered field/key pairs. Read-only `kind`, `field_key`, `fields_keys`,
+`channel_value`, `entry_value`, `entry_pairs`, `alpha_sample_value` and
+`alpha_interval_bounds` mirror the native declaration. Python
+`Plot`/`Canvas.legend_content(replace=...)` accepts `LegendRef` mixed with
+`LegendGroup`, and `LegendGroup.entries(...)` accepts `LegendEntry` mixed with
+entry `LegendRef`; readback returns actual `LegendRef` or `LegendGroup` values.
+Independent groups, panel placement, `Legend.groups` and incremental
+`prepend`/`append` continue to reject native references without an automatic
+baseline. Incremental edit operations and the deferred
+`target`/`unit`/`domain`/`owner` limiters are not exposed in Python yet.
+
+Reusing a native group preserves its complete prepared section, title, glyph
+paints, sources, projection mask, numeric format scope and hit semantics;
+reusing a member preserves its prepared label, glyph/key, sources, projection
+and final section/entry order. Duplicate references and equal display names are
+retained, never deduplicated or rematched by display text. Selected members are
+placed in authored entry groups or as replacement entries with final-owner hit
+addresses; each selected alpha or continuous colorbar section materializes its
+numeric presentation once with its retained original `NumericBinding` and owner
+(local scope for a local owner, shared scope for a shared pending baseline),
+duplicates reuse that single materialization, and unselected or unreferenced
+automatic alpha/colorbar formatting remains suppressed by replacement and by
+incremental removal/replacement. Incremental edits retain untouched automatic
+entries, owners, binding scopes, duplicate/same-name items and existing
+projection identities; only selected retained or newly inserted native content
+materializes its formatter once after validation. Reference resolution never
+retrains scales,
+marks, domains or Shared compatibility rules. The first slice exposes raw field,
+ordered fields, actual channel, raw entry keys/pairs and alpha sample/category/
+interval identity; `target`, `unit`, `owner` and `domain` limiters are
+deferred until their public source-identity contract exists.
 
 When no automatic mappings exist, active `LegendContent` still produces a real
 native legend in the owner's guide track or routed `Legend::from_panel` /
@@ -531,22 +693,29 @@ scientific marks, scale domains, or `Shared` compatibility checks.
   or replaces only its own native legend (including native Heatmap/Beeswarm
   right tracks and generic faceted Plot guides), resolving omitted symbol
   parts and categorical labels against the Plot's resolved Theme and Labels.
-  `LegendContent::replace` suppresses local automatic explanation formatting
-  without altering mark domain training.
+  `LegendContent::replace` suppresses unreferenced local automatic explanation
+  formatting without altering mark domain training; a referenced automatic
+  group retains its original local numeric scope.
 - **Canvas `Shared`**: Participating (non-Hidden) child Plots may contribute
-  incremental `prepend`/`append` groups only; a participating child Plot with
-  `LegendContent::replace` is rejected even when the Canvas also replaces.
-  Without Canvas replacement, final section order is: Canvas prepend,
-  participating Plot prepend in canonical Canvas panel order (row-major grid
-  slots, then free panels in declaration order), finalized merged automatic
-  baseline, participating Plot append in the same canonical Canvas panel order,
-  and Canvas append. Plot-contributed authored symbols and categorical alpha
-  labels resolve against their own Plot's resolved Theme and Labels, while
-  guide chrome, layout and typography belong to Canvas. Canvas
-  `LegendContent::replace` completely suppresses child additions and automatic
-  explanations (including automatic colorbar/alpha formatters) while still
-  enforcing `Shared` scientific compatibility and installing merged domains on
-  marks.
+  explicit whole-legend `prepend`/`append` groups only; a participating child
+  Plot with `LegendContent::replace` or local anchor `LegendContent::edit` is
+  rejected even when anchored at a local end or when the Canvas also edits.
+  Canvas edits resolve only against the merged automatic baseline, never a
+  child's local filtered order. Without Canvas replacement, final section order
+  is: Canvas prepend, participating Plot prepend in canonical Canvas panel order
+  (row-major grid slots, then free panels in declaration order), merged automatic
+  baseline edited by Canvas `LegendContent::edit` (with group insertions at the
+  specified original gaps), participating Plot append in the same canonical
+  Canvas panel order, and Canvas append. Plot-contributed authored symbols and
+  categorical alpha labels resolve against their own Plot's resolved Theme and
+  Labels, while guide chrome, layout and typography belong to Canvas. Canvas
+  `LegendContent::replace` suppresses unreferenced child additions and
+  automatic explanations (including automatic colorbar/alpha formatters) while
+  still enforcing `Shared` scientific compatibility and installing merged
+  domains on marks; selected native groups reuse the merged automatic baseline
+  and materialize selected numeric explanations at the shared scope. PerPlot
+  restores each Plot's local edits and never applies dormant Canvas edits to
+  children.
 - **Free-panel ownership**: Free-panel Plots and standalone authored legend
   panels prepare and report authored guide sections at their real free-panel
   owner (`PanelStep::Free`), never at a grid cell synthesized from declaration
@@ -558,15 +727,19 @@ scientific marks, scale domains, or `Shared` compatibility checks.
   reactivating when switched back to `Shared`. Hidden Plots, `CanvasLegendPolicy::Hidden`,
   dormant Canvas content, and child additions masked by Canvas `replace` are
   validated structurally without running authored formatters or font census.
-- **Preparation and recipes**: Every active authored group is prepared at its
-  final owner and zero-based section index with checked running counts
-  (including preceding sections) before formatter invocation, honoring operation
-  cancellation and emitting `TextTarget::guide_*`, explanations, and routed
-  `GuideHit::*` consistently with independent authored legends. Non-auto
-  `LegendContent` is rejected by `PlotRecipeScope::Full` and
-  `CanvasRecipeScope::Full`; `Default` restores full recipe capture, and
-  `Style`/`Layout` recipes succeed while `apply_style` preserves the receiver's
-  declared `LegendContent`.
+- **Preparation and recipes**: Every active authored group and edited section
+  is prepared at its final owner and zero-based section index with checked
+  running counts (including preceding sections) before formatter invocation,
+  honoring operation cancellation and emitting `TextTarget::guide_*`,
+  explanations, and routed `GuideHit::*` consistently with independent
+  authored legends. Edit resolution and ordered-gap planning are skipped on the
+  unreferenced automatic/extend-only paths; when edits are present, references
+  resolve once, original gaps batch into one ordered assembly pass with exact
+  checked reservations and no full entry scan per edit. Non-auto
+  `LegendContent` (including edits and combined incremental plans) is rejected
+  by `PlotRecipeScope::Full` and `CanvasRecipeScope::Full`; `Default`
+  restores full recipe capture, and `Style`/`Layout` recipes succeed while
+  `apply_style` preserves the receiver's declared `LegendContent`.
 
 ### Colorbar picking in Canvas panels
 
@@ -606,8 +779,8 @@ Python `hit.guide` returns the same read-only `GuideHit` as for swatches.
 `"colorbar_bin"` exposes `lower`, `upper`, `closed` (using `IntervalKey.closed`
 spellings) and `color`. Both bins and `"swatch"` hits retain the original RGBA
 `Color`. A `"symbol"` hit preserves `part`, `color` and optional `outline`; an
-`"image"` hit preserves the real `section`, `index` and `part` and has no
-fabricated paint, so `color` and `outline` are `None`. Fields that do not apply
+`"image"` or `"custom"` hit preserves the real `section`, `index` and `part` and
+has no fabricated paint, so `color` and `outline` are `None`. Fields that do not apply
 to the current kind—including `axis`, `is_minor`, `numeric_operand` and
 `category_key` on legend hits—return `None`.
 
@@ -1048,11 +1221,13 @@ union: Combined or GroupStyle, Joint, HueColor, Literal, SupplementalSeries,
 ContinuousColor, then Point/Line/Fill alpha, stable within each class, skipping
 absent sections. When active `LegendContent` applies, indices follow the final
 prepared sequence (Canvas prepend, participating Plot prepend in canonical Canvas
-panel order, automatic baseline, participating Plot append in canonical Canvas
-panel order, Canvas append; or the declared `replace` sequence). Authored
-`Legend::groups` and single `LegendGroup`
-panels index sections zero-based in declaration order. Entries follow the
-prepared domain and stable contribution order above, including hidden labels.
+panel order, the merged automatic baseline after Canvas incremental edits,
+participating Plot append in canonical Canvas panel order, Canvas append;
+edited standalone sequences keep prepend, edited baseline and append; or the
+declared `replace` sequence). Authored `Legend::groups` and single
+`LegendGroup` panels index sections zero-based in declaration order. Entries
+follow the final edited or prepared domain order and stable contribution order
+above, including hidden labels and moved/inserted entries.
 Whole-series and added-layer keys are actual entries, not layer indices:
 a merged key occupies one slot; a suppressed contribution occupies none.
 

@@ -206,13 +206,13 @@ fn visit(
         let (slot, owner) = side_slot(secondary.side());
         let index = counts[slot];
         counts[slot] += 1;
-        let axis = source.effective_secondary_axis(secondary, index, facet, &path)?;
+        let axis = source.effective_secondary_axis_cow(secondary, index, facet, &path)?;
         // Slot zero is the primary spine; hidden declarations keep their index.
         push(
             axis.get_options(),
             owner,
             counts[slot],
-            generated_time(registered, &axis, index),
+            generated_time(registered, axis.as_ref(), index),
         )?;
     }
     Ok(())

@@ -15,7 +15,7 @@ use crate::elements::path::{
     canon_bits, check_finite_pair, AngleUnit, CurveShape, Geometry2D, MultiPolygon, Path2D, Polygon,
 };
 use crate::layers::GuideRangeEffect;
-use crate::layout::{Anchor, InkExtent, Rect};
+use crate::layout::{Anchor, ComponentLayout, InkExtent, Rect, SharedComponentLayout};
 use crate::scales::{
     ColorChannel, ComponentColorScale, ContinuousColorScale, SizeScale, WidthScale,
 };
@@ -1427,6 +1427,7 @@ pub struct Element {
     pub(crate) rotation: Option<f64>,
     pub(crate) viewport: Option<Rect>,
     pub(crate) range_effect: Option<GuideRangeEffect>,
+    pub(crate) component_layout: Option<SharedComponentLayout>,
     pub(crate) closed_env: Option<Arc<ClosedElementEnv>>,
 }
 
@@ -1456,6 +1457,7 @@ impl Element {
             rotation: None,
             viewport: None,
             range_effect: None,
+            component_layout: None,
             closed_env: None,
         }
     }
@@ -1802,6 +1804,49 @@ impl Element {
         Self::new(ElementKind::Group {
             children: children.into_iter().collect(),
         })
+    }
+
+    /// Attach a responsive layout to this composite group.
+    ///
+    /// Only `Element::group` declarations accept a component layout. In a
+    /// standalone local Canvas panel, intrinsic requirements and constraint
+    /// measurements run in the native preparation and finite feedback
+    /// lifecycle; frozen output, reports and picking replay the accepted plan.
+    pub fn layout<L: ComponentLayout>(mut self, layout: L) -> Result<Self> {
+        if !matches!(self.kind, ElementKind::Group { .. }) {
+            return Err(Error::Data(
+                "Element::layout is only valid on Element::group".into(),
+            ));
+        }
+        self.component_layout = Some(SharedComponentLayout::new(layout));
+        Ok(self)
+    }
+
+    /// The declared responsive component layout, when present.
+    #[must_use]
+    pub fn get_layout(&self) -> Option<&dyn ComponentLayout> {
+        self.component_layout
+            .as_ref()
+            .map(SharedComponentLayout::layout)
+    }
+
+    pub(crate) fn has_component_layout(&self) -> bool {
+        self.component_layout.is_some()
+    }
+
+    pub(crate) fn component_layout_handle(&self) -> Option<SharedComponentLayout> {
+        self.component_layout.clone()
+    }
+
+    pub(crate) fn has_component_layout_in_tree(&self) -> bool {
+        self.component_layout.is_some()
+            || match &self.kind {
+                ElementKind::Group { children } => {
+                    children.iter().any(Self::has_component_layout_in_tree)
+                }
+                ElementKind::Markers { symbol, .. } => symbol.has_component_layout_in_tree(),
+                _ => false,
+            }
     }
 
     /// Stamp a local prototype `symbol` at every valid `(x[i], y[i])` observation (`01`).
@@ -2415,6 +2460,11 @@ impl Element {
             && self.arrow == other.arrow
             && self.viewport == other.viewport
             && self.range_effect == other.range_effect
+            && match (&self.component_layout, &other.component_layout) {
+                (None, None) => true,
+                (Some(left), Some(right)) => left.same(right),
+                _ => false,
+            }
             && kind_eq(&self.kind, &other.kind)
     }
 
@@ -2428,6 +2478,9 @@ impl Element {
     pub fn local_ink_bounds(&self) -> Result<InkExtent> {
         if self.visible == Some(false) || self.opacity == Some(0.0) {
             return Ok(InkExtent::Empty);
+        }
+        if self.has_component_layout_in_tree() {
+            return Ok(InkExtent::Unknown);
         }
         let raw_bb = match &self.kind {
             ElementKind::Point {

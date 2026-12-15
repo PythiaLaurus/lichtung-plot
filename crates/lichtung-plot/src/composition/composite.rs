@@ -120,7 +120,7 @@ impl FrozenComposition {
 
     pub(crate) fn project_point(
         &self,
-        point: (f64, f64),
+        point: &crate::coordinates::DataPosition,
         panel: Option<&crate::layout::PanelPath>,
     ) -> Result<(f64, f64)> {
         operation::checkpoint()?;
@@ -136,7 +136,7 @@ impl FrozenComposition {
             })
             .transpose()?;
         let captured = registry.scientific_panel_projection(canonical.as_ref())?;
-        let css = captured.project_numeric_css(point)?;
+        let css = captured.project_position_css(point)?;
         operation::checkpoint()?;
         Ok(css)
     }

@@ -1094,11 +1094,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Replace this Plot's declarative legend content plan.
     ///
     /// Pass [`LegendContent::default()`](crate::guides::LegendContent::default)
-    /// to restore automatic legend generation. Incremental additions and
+    /// to restore automatic legend generation. Incremental additions/edits and
     /// whole-legend replacement are mutually exclusive; a new call replaces
     /// the previous plan. Under [`CanvasLegendPolicy::Shared`](crate::guides::CanvasLegendPolicy::Shared),
     /// participating Plots may prepend or append groups, while Plot-level
-    /// replacement is rejected.
+    /// replacement and local anchored edits are rejected.
     /// ```
     /// use lichtung_plot::{
     ///     Color, NumericValues, Plot,

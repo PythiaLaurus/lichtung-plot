@@ -298,6 +298,41 @@ pub(crate) struct BorrowedAxisSource {
     pub(crate) minor_source_indices: Option<Vec<usize>>,
 }
 
+/// Frozen normalized mapping retained from a supplier secondary axis when borrowed.
+#[derive(Debug, Clone)]
+pub(crate) struct BorrowedAxisMapping {
+    pub(crate) scaled_range: (f64, f64),
+    pub(crate) reversed: bool,
+    pub(crate) map: Option<crate::coordinates::scale::PiecewiseBreakMap>,
+}
+
+/// One frozen major or minor tick from a supplier secondary axis.
+#[derive(Debug, Clone)]
+pub(crate) struct BorrowedSecondaryTick {
+    pub(crate) position: f64,
+    pub(crate) scaled: f64,
+    pub(crate) label: String,
+    pub(crate) operand: crate::numeric::operand::Operand,
+    pub(crate) source_index: usize,
+}
+
+/// Supplier-side frozen state retained only for secondary Plot axes actively borrowed by
+/// `Axis::from_panel` or `GridLines`.
+#[derive(Debug)]
+pub(crate) struct BorrowedSecondaryAxis {
+    pub(crate) side: crate::coordinates::AxisSide,
+    pub(crate) index: usize,
+    pub(crate) visible: bool,
+    pub(crate) title: Option<crate::Text>,
+    pub(crate) mapping: BorrowedAxisMapping,
+    pub(crate) major: Vec<BorrowedSecondaryTick>,
+    pub(crate) minor: Vec<BorrowedSecondaryTick>,
+    pub(crate) major_numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    pub(crate) minor_numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    pub(crate) source: crate::layout::TickSource,
+    pub(crate) explicit_ticks: bool,
+}
+
 /// Unquantized scalar forward results captured during a borrowed supplier axis measurement.
 #[derive(Debug, Default)]
 pub(crate) struct AxisScaledCapture {

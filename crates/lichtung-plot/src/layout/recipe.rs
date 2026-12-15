@@ -3,7 +3,7 @@
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
-    coordinates::AxisRef,
+    coordinates::{AxisRef, DataCoordinate, DataPosition},
     data::RawKey,
     elements::LayerSlot,
     recipe::codec::{array, array_items, choice, field, invalid, table, Codec},
@@ -557,7 +557,9 @@ const POINT_AXES: &[grammar::Field] = &[
 ];
 
 const POINT_PROJECT: &[grammar::Field] = &[
-    grammar::custom("project", true, |ctx| grammar::pair(ctx.reference::<f64>())),
+    grammar::custom("project", true, |ctx| {
+        grammar::pair(ctx.reference::<DataCoordinate>())
+    }),
     grammar::optional::<PanelPath>("panel"),
     grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
 ];
@@ -589,7 +591,8 @@ impl Codec for PlacePoint {
                 fields.insert("y", y.encode());
             }
             PointTarget::Project { point, panel } => {
-                fields.insert("project", array(&[point.0, point.1]));
+                let coordinates = [point.get_x().clone(), point.get_y().clone()];
+                fields.insert("project", array(&coordinates));
                 if let Some(p) = panel {
                     fields.insert("panel", p.encode());
                 }
@@ -622,8 +625,8 @@ impl Codec for PlacePoint {
             )
         } else if let Some(proj) = fields.get("project") {
             grammar::record_fields(item, POINT_PROJECT)?;
-            let [x, y] = exact_pair(proj)?;
-            let mut p = Self::project((x, y))?;
+            let [x, y] = exact_pair::<DataCoordinate>(proj)?;
+            let mut p = Self::project(DataPosition::new(x, y))?;
             if let Some(panel) = field::<Option<PanelPath>>(fields, "panel", Some(None))? {
                 p = p.panel(panel)?;
             }

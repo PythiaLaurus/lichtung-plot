@@ -148,7 +148,7 @@ impl OwnedCanvasPlan {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum PanelIntrinsics {
     Text(text_panel::TextPanelIntrinsics),
     Axis(axis::AxisIntrinsics),
@@ -511,6 +511,7 @@ fn plot_at<'v, 'src>(
     match slots[index].as_ref()? {
         CanvasAnchor::Plot(id) => Some(&plots[id.slot]),
         CanvasAnchor::Axis(_)
+        | CanvasAnchor::DormantLegend
         | CanvasAnchor::Guide(_)
         | CanvasAnchor::Text
         | CanvasAnchor::Element
@@ -2442,13 +2443,20 @@ impl Canvas {
                 "Canvas shared legend cannot honor explicit per-Plot placement".into(),
             ));
         }
-        if plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
-            && plot.legend_content_spec().is_replace()
-        {
-            return Err(Error::Data(
-                "Canvas shared legend cannot honor per-Plot LegendContent::replace; declare replacement on the Canvas instead"
-                    .into(),
-            ));
+        if plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden {
+            let content = plot.legend_content_spec();
+            if content.is_replace() {
+                return Err(Error::Data(
+                    "Canvas shared legend cannot honor per-Plot LegendContent::replace; declare replacement on the Canvas instead"
+                        .into(),
+                ));
+            }
+            if content.has_edits() {
+                return Err(Error::Data(
+                    "Canvas shared legend cannot honor per-Plot LegendContent edits anchored to a local guide; declare Canvas LegendContent::edit on the merged shared baseline, or use prepend/append for explicit legend ends"
+                        .into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -2614,11 +2622,22 @@ impl Canvas {
                 })?;
             contributors.push(contributor);
         }
+        let ticks_mode = if self.legend_content.is_replace() {
+            if self.legend_content.has_native_refs() {
+                crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
+            } else {
+                crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed
+            }
+        } else if self.legend_content.has_edits() {
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
+        } else {
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Immediate
+        };
         crate::decorations::legend::descriptor::merge_continuous(
             &operation.root_identity(),
             operation,
             contributors,
-            self.legend_content.is_replace(),
+            ticks_mode,
         )
     }
 
@@ -2792,7 +2811,7 @@ impl Canvas {
         let merged = PreparedGuide::merge(&contributions, &[], "shared canvas legend")?;
         if self.legend_content.is_replace() {
             return PreparedGuide::compose_shared(
-                None,
+                merged,
                 &self.legend_content,
                 &[],
                 &[],
@@ -2954,13 +2973,17 @@ impl Canvas {
                                 &resources,
                             )?),
                         )),
-                        _ => None,
+                        crate::guides::LegendSource::Shared
+                        | crate::guides::LegendSource::Panel(_) => {
+                            Some(CanvasAnchor::DormantLegend)
+                        }
                     },
                     Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(
                         Box::new(guide_panel::GuidePanel::symbol(
                             self.placements.owner_container_address(index)?,
                             symbol,
                             root,
+                            &resources,
                         )?),
                     )),
                     Some(placement::Payload::Element(_)) => Some(CanvasAnchor::Element),
@@ -5595,7 +5618,8 @@ impl Canvas {
             let Some(text_panel) = text_panel else {
                 continue;
             };
-            let Some(PanelIntrinsics::Text(intrinsic)) = root.canvas_panels()[index] else {
+            let Some(PanelIntrinsics::Text(intrinsic)) = root.canvas_panels()[index].as_ref()
+            else {
                 unreachable!("configured TextPanel retains prepared intrinsics");
             };
             match fit::outcome(TextPanelPlan::measure(
@@ -5603,7 +5627,7 @@ impl Canvas {
                 index,
                 cells[index].expect("configured TextPanel assignment"),
                 request,
-                intrinsic,
+                *intrinsic,
                 &scope,
             ))? {
                 FitOutcome::Measured(mut plan) => {
@@ -5692,7 +5716,8 @@ impl Canvas {
             let Some(element) = element else {
                 continue;
             };
-            let Some(PanelIntrinsics::Element(intrinsic)) = root.canvas_panels()[index] else {
+            let Some(PanelIntrinsics::Element(intrinsic)) = root.canvas_panels()[index].as_ref()
+            else {
                 unreachable!("configured Element panel retains prepared intrinsics");
             };
             let cell = cells[index].expect("element panel allocation");
@@ -5716,6 +5741,7 @@ impl Canvas {
                 &scope,
                 &owner_address,
                 round,
+                self.root_size.automatic_height(),
             )? {
                 FitOutcome::Measured(mut plan) => {
                     if !root.is_root_level() {
@@ -5827,7 +5853,7 @@ impl Canvas {
 
     pub(crate) fn render_planned_canvas(
         &self,
-        root: &Root<'_>,
+        prepared_root: &Root<'_>,
         plan: &MeasuredOwnedPlan,
         width: f64,
         height: f64,
@@ -5835,7 +5861,7 @@ impl Canvas {
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
         use crate::decorations::apply;
-        let scope = CanvasScope::root(root);
+        let scope = CanvasScope::root(prepared_root);
         let root_path = PanelPath::root();
         apply::root_surface(
             backend,
@@ -6098,6 +6124,23 @@ impl Canvas {
                     with_paint(&mut clipped, &owner, role, None, |backend| {
                         backend.draw_fixed_content(panel)
                     })?;
+                } else {
+                    let dormant = matches!(
+                        scope.canvas_topology().slots[index].as_ref(),
+                        Some(CanvasAnchor::DormantLegend)
+                    ) && matches!(
+                        self.placements.payload(index),
+                        Some(placement::Payload::Legend(legend))
+                            if !matches!(
+                                legend.source(),
+                                crate::guides::LegendSource::Groups(_)
+                            )
+                    );
+                    if !dormant {
+                        return Err(Error::Render(
+                            "accepted Canvas free panel has no paint owner".into(),
+                        ));
+                    }
                 }
             }
         }
@@ -6365,6 +6408,13 @@ impl Backend for FreePanelBackend<'_> {
         content: &crate::composition::PlacedContent,
     ) -> Result<(), Error> {
         self.inner.draw_fixed_content_math(content)
+    }
+
+    fn draw_legend_ops_math(
+        &mut self,
+        ops: &[crate::orchestrator::elements_draw::DrawOp],
+    ) -> Result<(), Error> {
+        self.inner.draw_legend_ops_math(ops)
     }
 
     fn begin_composite_group(

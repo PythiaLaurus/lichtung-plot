@@ -254,6 +254,14 @@ fn panel_content_from_snapshot(
         }
     }
     if let crate::elements::ElementSnapshot::Element(el) = snapshot {
+        if el.has_component_layout_in_tree()
+            && !crate::orchestrator::elements_draw::element_is_standalone_local(&el)
+        {
+            return Err(Error::Data(
+                "responsive Element group layout requires an unhosted standalone local Canvas Element group"
+                    .into(),
+            ));
+        }
         if crate::orchestrator::elements_draw::element_is_standalone_local(&el) {
             return Ok(PanelContent(Payload::Element(Box::new(
                 super::element_panel::ElementPanelSource::new(el)?,

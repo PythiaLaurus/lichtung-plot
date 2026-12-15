@@ -1115,6 +1115,17 @@ impl SecondaryAxis {
         Ok(self)
     }
 
+    /// Copy this declaration with replacement options without cloning the old option set.
+    pub(crate) fn with_effective_options(&self, options: AxisOptions) -> Result<Self> {
+        let axis = Self {
+            side: self.side,
+            kind: self.kind.clone(),
+            options,
+        };
+        axis.validate()?;
+        Ok(axis)
+    }
+
     /// Set axis title.
     #[must_use]
     pub fn label(mut self, label: impl Into<Text>) -> Self {

@@ -81,6 +81,14 @@ impl LegendRoutes {
                 }
             };
             if let Some(slot) = slot {
+                if !matches!(
+                    topology.slots[destination].as_ref(),
+                    Some(CanvasAnchor::DormantLegend)
+                ) {
+                    return Err(Error::Render(
+                        "Canvas legend route does not address a dormant legend panel".into(),
+                    ));
+                }
                 let orientation = match slot.owner.leaf_role() {
                     AddressRole::OutsideGuideTop | AddressRole::OutsideGuideBottom => {
                         Orientation::Horizontal
@@ -189,9 +197,10 @@ impl GuidePanel {
         owner: crate::layout::ComponentAddress,
         symbol: &crate::guides::LegendSymbol,
         theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
     ) -> Result<Self> {
         let slot = GuideSlot {
-            descriptor: PreparedGuide::authored_symbol(symbol, theme)?,
+            descriptor: PreparedGuide::authored_symbol(symbol, theme, operation)?,
             owner,
         };
         Ok(Self::from_slot(slot, Orientation::Vertical, None))

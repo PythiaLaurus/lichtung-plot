@@ -734,6 +734,49 @@ impl CategoryValues {
         self.key_at(self.iter().position(|value| value == Some(level))?)
     }
 
+    /// Resolve every distinct level to its original identity in one row scan.
+    pub(crate) fn level_keys(&self) -> crate::Result<Vec<RawKey>> {
+        if self.original_keys.is_none() {
+            return collect_source(
+                self.levels
+                    .iter()
+                    .map(|level| Ok(RawKey::from(level.as_str()))),
+            );
+        }
+        let mut keys: Vec<Option<RawKey>> = Vec::new();
+        reserve_source(&mut keys, self.levels.len())?;
+        keys.resize_with(self.levels.len(), || None);
+        for (row, &code) in self.codes.iter().enumerate() {
+            crate::operation::check()?;
+            if !self.validity.is_valid(row) {
+                continue;
+            }
+            let index = usize::try_from(code).map_err(|_| {
+                Error::Data("categorical level index exceeds machine capacity".into())
+            })?;
+            let Some(slot) = keys.get_mut(index) else {
+                return Err(Error::Data(
+                    "categorical level index exceeds the distinct-level table".into(),
+                ));
+            };
+            if slot.is_none() {
+                *slot =
+                    Some(self.key_at(row).ok_or_else(|| {
+                        Error::Data("categorical level has no original key".into())
+                    })?);
+            }
+        }
+        collect_source(keys.into_iter().enumerate().map(|(index, key)| {
+            key.ok_or_else(|| {
+                let level = self
+                    .levels
+                    .get(index)
+                    .map_or("<missing level>", String::as_str);
+                Error::Data(format!("categorical level {level:?} has no original key").into())
+            })
+        }))
+    }
+
     pub(crate) fn key_at(&self, slot: usize) -> Option<RawKey> {
         match self.original_keys.as_deref() {
             None => self.get(slot)?.map(RawKey::from),

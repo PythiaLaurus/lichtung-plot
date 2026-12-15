@@ -6,6 +6,7 @@ use crate::layout::{
     FrozenCanvasLevelInfo, GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutRole,
     PanelPath, Rect, RectRef,
 };
+use crate::orchestrator::root::CanvasAnchor;
 use crate::{Error, Result};
 
 type CanvasReportLayout = (
@@ -212,6 +213,7 @@ impl Canvas {
                         node
                     }
                     GridCellState::Filled => self.report_filled_owner(
+                        scope,
                         index,
                         owner,
                         allocated,
@@ -251,6 +253,7 @@ impl Canvas {
             let owner = scope.owner_path(index);
             let allocated = Rect::from_panel(plan.grid.free_owners()[order], root_height)?;
             let mut node = self.report_filled_owner(
+                scope,
                 index,
                 owner,
                 allocated,
@@ -301,6 +304,7 @@ impl Canvas {
     )]
     fn report_filled_owner<'a>(
         &self,
+        scope: CanvasScope<'_, '_>,
         index: usize,
         owner: PanelPath,
         allocated: Rect,
@@ -369,16 +373,20 @@ impl Canvas {
                     root_height,
                     panel.role == crate::layout::PaintRole::SharedLegend,
                 )?);
-            } else if matches!(payload, Payload::Symbol(_))
-                || matches!(
+            } else {
+                let dormant = matches!(
+                    scope.canvas_topology().slots[index].as_ref(),
+                    Some(CanvasAnchor::DormantLegend)
+                ) && matches!(
                     payload,
                     Payload::Legend(legend)
-                        if matches!(legend.source(), crate::guides::LegendSource::Groups(_))
-                )
-            {
-                return Err(Error::Render(
-                    "accepted Canvas guide has no report owner".into(),
-                ));
+                        if !matches!(legend.source(), crate::guides::LegendSource::Groups(_))
+                );
+                if !dormant {
+                    return Err(Error::Render(
+                        "accepted Canvas guide has no report owner".into(),
+                    ));
+                }
             }
             Ok(node)
         } else if self.placements.element(index).is_some() {

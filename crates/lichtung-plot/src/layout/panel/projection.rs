@@ -106,6 +106,82 @@ impl Projection {
         })
     }
 
+    pub(crate) fn borrowed_mapping(&self, side: AxisSide) -> super::BorrowedAxisMapping {
+        let mapping = self.axis_mapping(side);
+        super::BorrowedAxisMapping {
+            scaled_range: mapping.scaled_range,
+            reversed: mapping.reversed,
+            map: mapping.map.cloned(),
+        }
+    }
+
+    /// Build a normalized 1D projection from a supplier's already-evaluated mapping.
+    pub(crate) fn from_borrowed_mapping(
+        target_horizontal: bool,
+        panel: PixelRect,
+        mapping: &super::BorrowedAxisMapping,
+    ) -> Result<Self, crate::Error> {
+        let unit = (0., 1.);
+        let (x_range, y_range) = if target_horizontal {
+            (mapping.scaled_range, unit)
+        } else {
+            (unit, mapping.scaled_range)
+        };
+        let pixel_box = panel.as_tuple();
+        let transforms = if !mapping.reversed && mapping.map.is_none() {
+            None
+        } else {
+            let mut transforms = super::ProjectionTransforms {
+                x_scale: crate::coordinates::AxisScale::Linear,
+                y_scale: crate::coordinates::AxisScale::Linear,
+                x_scaled_range: x_range,
+                y_scaled_range: y_range,
+                x_reversed: false,
+                y_reversed: false,
+                x_breaks: Vec::new(),
+                y_breaks: Vec::new(),
+                x_break_map: None,
+                y_break_map: None,
+                aspect: crate::coordinates::Aspect::Auto,
+                base_pixel_box: pixel_box,
+                coordinates: None,
+                coord_projected_ranges: None,
+                slot_remap: [None, None],
+            };
+            if target_horizontal {
+                transforms.x_reversed = mapping.reversed;
+                transforms.x_break_map.clone_from(&mapping.map);
+            } else {
+                transforms.y_reversed = mapping.reversed;
+                transforms.y_break_map.clone_from(&mapping.map);
+            }
+            Some(crate::data::source::source_arc(transforms)?)
+        };
+        Ok(Self {
+            x_range,
+            y_range,
+            pixel_box,
+            category_counts: [None; 2],
+            transforms,
+        })
+    }
+
+    pub(crate) fn project_axis_with_scaled(
+        &self,
+        side: AxisSide,
+        value: f64,
+        other: f64,
+    ) -> (f64, Option<f64>) {
+        let ((px, py), (sx, sy)) = match side {
+            AxisSide::Bottom => self.project_with_scaled(value, other),
+            AxisSide::Left => self.project_with_scaled(other, value),
+        };
+        match side {
+            AxisSide::Bottom => (px, sx),
+            AxisSide::Left => (py, sy),
+        }
+    }
+
     pub(crate) fn with_transforms_from(mut self, other: &Self) -> Self {
         if let Some(t) = &other.transforms {
             if let Ok(mut updated) = self.clone().with_axis_transforms(

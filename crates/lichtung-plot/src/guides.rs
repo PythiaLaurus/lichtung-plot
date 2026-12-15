@@ -1,6 +1,11 @@
 //! Legend and guide configuration.
 
+mod edit;
+pub(crate) mod reference;
 pub(crate) mod symbol;
+pub(crate) use edit::LegendEditKind;
+pub use edit::{LegendAnchor, LegendEdit, LegendEditItem, LegendUpdate};
+pub use reference::{LegendGroupKind, LegendRef};
 pub use symbol::{KeySize, LegendSymbol};
 
 pub use crate::spec::{CanvasLegendPolicy, LegendComposition, LegendPolicy, LegendPosition};
@@ -77,9 +82,17 @@ impl Legend {
     pub fn groups(groups: impl IntoIterator<Item = LegendGroup>) -> Result<Self> {
         let groups = crate::data::source::collect_source(groups.into_iter().enumerate().map(
             |(index, group)| {
+                let prefix = format!("legend group {index}");
                 group
                     .validate()
-                    .map_err(|error| error.with_prefix(&format!("legend group {index}")))?;
+                    .map_err(|error| error.with_prefix(&prefix))?;
+                if group.has_native_reference() {
+                    return Err(Error::Data(
+                        "independent Legend cannot resolve native LegendRef without an automatic legend baseline"
+                            .into(),
+                    )
+                    .with_prefix(&prefix));
+                }
                 Ok(group)
             },
         ))?;
@@ -163,6 +176,15 @@ pub enum GuideHit {
         /// Zero-based paint order within the flattened key, including transparent parts.
         part: usize,
     },
+    /// One visible part of a callback-built key. No single RGBA paint exists.
+    Custom {
+        /// Zero-based section in the guide panel.
+        section: usize,
+        /// Zero-based key ordinal in the section.
+        index: usize,
+        /// Zero-based paint order within the flattened key, including transparent parts.
+        part: usize,
+    },
     /// A standalone outline-free fill in [`LegendGroup::entries`], [`LegendGroup::swatches`],
     /// [`LegendGroup::alpha`] or a standalone [`LegendEntry`] / [`LegendSymbol`].
     Swatch {
@@ -177,19 +199,52 @@ pub enum GuideHit {
     AxisTick(AxisTickHit),
 }
 
-/// One authored label and its explanatory key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LegendEntryContent {
+    Authored {
+        label: Arc<Text>,
+        symbol: LegendSymbol,
+    },
+    Native(LegendRef),
+}
+
+/// One authored label and its explanatory key, or a native entry reference
+/// resolved against an available automatic legend baseline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendEntry {
-    pub(crate) label: Arc<Text>,
-    pub(crate) symbol: LegendSymbol,
+    pub(crate) content: LegendEntryContent,
 }
 
 impl LegendEntry {
     /// Pair the original text, including any styled runs, with its symbol.
     pub fn new(label: impl Into<Text>, symbol: LegendSymbol) -> Self {
         Self {
-            label: Arc::new(label.into()),
-            symbol,
+            content: LegendEntryContent::Authored {
+                label: Arc::new(label.into()),
+                symbol,
+            },
+        }
+    }
+
+    /// Borrow the native entry reference when this entry was declared with
+    /// [`LegendRef`].
+    #[must_use]
+    pub fn native_ref(&self) -> Option<&LegendRef> {
+        match &self.content {
+            LegendEntryContent::Authored { .. } => None,
+            LegendEntryContent::Native(reference) => Some(reference),
+        }
+    }
+
+    pub(crate) fn is_native(&self) -> bool {
+        self.native_ref().is_some()
+    }
+}
+
+impl From<LegendRef> for LegendEntry {
+    fn from(reference: LegendRef) -> Self {
+        Self {
+            content: LegendEntryContent::Native(reference),
         }
     }
 }
@@ -246,6 +301,7 @@ pub(crate) enum LegendBody {
     Entries(Arc<[LegendEntry]>),
     Colorbar(Arc<ContinuousColorScale>),
     Alpha(Arc<AuthoredAlpha>),
+    Native(Arc<LegendRef>),
 }
 
 /// An independent group of keys, swatches, a colorbar or an alpha mapping for a
@@ -270,11 +326,28 @@ impl LegendGroup {
     }
 
     /// Declare a nonempty sequence of keys, initially without a title.
-    pub fn entries(entries: impl IntoIterator<Item = LegendEntry>) -> Result<Self> {
-        let entries = crate::data::source::collect_source(entries.into_iter().map(|entry| {
-            entry.label.validate_content("legend entry label")?;
-            Ok(entry)
-        }))?;
+    ///
+    /// Accepts authored [`LegendEntry`] values and native entry
+    /// [`LegendRef`] values; native entries resolve in
+    /// [`LegendContent::replace`] or [`LegendEdit`] items against the owner's
+    /// automatic baseline.
+    pub fn entries(entries: impl IntoIterator<Item = impl Into<LegendEntry>>) -> Result<Self> {
+        let entries = crate::data::source::collect_source(entries.into_iter().enumerate().map(
+            |(index, entry)| {
+                let entry = entry.into();
+                match &entry.content {
+                    LegendEntryContent::Authored { label, .. } => {
+                        label.validate_content("legend entry label")?;
+                    }
+                    LegendEntryContent::Native(reference) => {
+                        reference
+                            .validate_entry()
+                            .map_err(|error| error.with_prefix(&format!("legend entry {index}")))?;
+                    }
+                }
+                Ok(entry)
+            },
+        ))?;
         if entries.is_empty() {
             return Err(Error::Data(
                 "LegendGroup requires at least one entry".into(),
@@ -389,10 +462,13 @@ impl LegendGroup {
         if let Some(part) = component {
             if matches!(
                 symbol.0.get(part),
-                Some(crate::guides::symbol::SymbolPart::Image(_))
+                Some(
+                    crate::guides::symbol::SymbolPart::Image(_)
+                        | crate::guides::symbol::SymbolPart::Build(_)
+                )
             ) {
                 return Err(Error::Data(
-                    "alpha legend cannot target an image symbol part".into(),
+                    "alpha legend cannot target an image or callback symbol part".into(),
                 ));
             }
         }
@@ -425,10 +501,13 @@ impl LegendGroup {
         }
         if matches!(
             alpha.symbol.0.get(part),
-            Some(crate::guides::symbol::SymbolPart::Image(_))
+            Some(
+                crate::guides::symbol::SymbolPart::Image(_)
+                    | crate::guides::symbol::SymbolPart::Build(_)
+            )
         ) {
             return Err(Error::Data(
-                "alpha legend cannot target an image symbol part".into(),
+                "alpha legend cannot target an image or callback symbol part".into(),
             ));
         }
         if alpha.component != Some(part) {
@@ -469,10 +548,59 @@ impl LegendGroup {
         self
     }
 
+    /// Borrow the native group reference when this group was declared with
+    /// [`LegendRef`].
+    #[must_use]
+    pub fn native_ref(&self) -> Option<&LegendRef> {
+        match &self.body {
+            LegendBody::Native(reference) => Some(reference),
+            LegendBody::Swatches(_)
+            | LegendBody::Entries(_)
+            | LegendBody::Colorbar(_)
+            | LegendBody::Alpha(_) => None,
+        }
+    }
+
+    pub(crate) fn has_native_reference(&self) -> bool {
+        match &self.body {
+            LegendBody::Native(_) => true,
+            LegendBody::Entries(entries) => entries.iter().any(LegendEntry::is_native),
+            LegendBody::Swatches(_) | LegendBody::Colorbar(_) | LegendBody::Alpha(_) => false,
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         crate::operation::check()?;
         if let Some(title) = &self.title {
             title.validate_content("legend group title")?;
+        }
+        if let LegendBody::Native(reference) = &self.body {
+            reference.validate()?;
+            if self.title.is_some() {
+                return Err(Error::Data(
+                    "native LegendRef group cannot carry an authored title".into(),
+                ));
+            }
+            if self.format.is_some() {
+                return Err(Error::Data(
+                    "native LegendRef group cannot carry an authored numeric format".into(),
+                ));
+            }
+            if self.orientation != Orientation::Vertical {
+                return Err(Error::Data(
+                    "native LegendRef group cannot override orientation".into(),
+                ));
+            }
+            return Ok(());
+        }
+        if let LegendBody::Entries(entries) = &self.body {
+            for (index, entry) in entries.iter().enumerate() {
+                if let Some(reference) = entry.native_ref() {
+                    reference
+                        .validate_entry()
+                        .map_err(|error| error.with_prefix(&format!("legend entry {index}")))?;
+                }
+            }
         }
         if self.format.is_some() {
             match &self.body {
@@ -492,7 +620,7 @@ impl LegendGroup {
                             .into(),
                     ));
                 }
-                LegendBody::Entries(_) | LegendBody::Swatches(_) => {
+                LegendBody::Entries(_) | LegendBody::Swatches(_) | LegendBody::Native(_) => {
                     return Err(Error::Data(
                         "numeric format requires a colorbar or numeric alpha legend group".into(),
                     ));
@@ -500,7 +628,10 @@ impl LegendGroup {
             }
         }
         if self.orientation == Orientation::Horizontal
-            && matches!(self.body, LegendBody::Entries(_) | LegendBody::Alpha(_))
+            && matches!(
+                self.body,
+                LegendBody::Entries(_) | LegendBody::Alpha(_) | LegendBody::Native(_)
+            )
         {
             return Err(Error::Data(
                 "horizontal orientation requires a colorbar or swatch strip".into(),
@@ -529,6 +660,12 @@ impl LegendGroup {
     }
 }
 
+impl From<LegendRef> for LegendGroup {
+    fn from(reference: LegendRef) -> Self {
+        Self::new(LegendBody::Native(Arc::new(reference)))
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum LegendContentPlan {
     #[default]
@@ -536,6 +673,7 @@ pub(crate) enum LegendContentPlan {
     Extend {
         prepend: Arc<[LegendGroup]>,
         append: Arc<[LegendGroup]>,
+        edits: Arc<[LegendEdit]>,
     },
     Replace(Arc<[LegendGroup]>),
 }
@@ -552,13 +690,25 @@ fn collect_legend_groups(
     }))
 }
 
+fn collect_legend_edits(
+    edits: impl IntoIterator<Item = impl Into<LegendEdit>>,
+) -> Result<Vec<LegendEdit>> {
+    crate::data::source::collect_source(edits.into_iter().enumerate().map(|(index, edit)| {
+        let edit = edit.into();
+        edit.validate()
+            .map_err(|error| error.with_prefix(&format!("legend edit {index}")))?;
+        Ok(edit)
+    }))
+}
+
 /// Complete content plan for a [`Plot`](crate::Plot) or [`Canvas`](crate::Canvas)
 /// [`Shared`](CanvasLegendPolicy::Shared) legend.
 ///
 /// [`Default`] restores automatic legend generation. Incremental additions
-/// ([`Self::prepend`], [`Self::append`], [`Self::extend`]) and whole-legend
-/// replacement ([`Self::replace`]) are structurally mutually exclusive; passing
-/// a plan to `legend_content(...)` replaces the owner's previous plan.
+/// ([`Self::prepend`], [`Self::append`], [`Self::extend`], [`Self::edit`] and
+/// [`Self::extend_with_edits`]) and whole-legend replacement ([`Self::replace`])
+/// are structurally mutually exclusive; passing a plan to `legend_content(...)`
+/// replaces the owner's previous plan.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LegendContent {
     pub(crate) plan: LegendContentPlan,
@@ -583,11 +733,50 @@ impl LegendContent {
         prepend: impl IntoIterator<Item = LegendGroup>,
         append: impl IntoIterator<Item = LegendGroup>,
     ) -> Result<Self> {
+        Self::extend_with_edits(prepend, append, std::iter::empty::<LegendEdit>())
+    }
+
+    /// Declare ordered incremental [`LegendEdit`] operations against one unedited
+    /// native baseline, without prepended or appended authored groups.
+    ///
+    /// The edits share one baseline snapshot; removing all native groups and
+    /// leaving no additions produces no legend. Empty edits normalize to
+    /// [`Self::default()`].
+    pub fn edit(edits: impl IntoIterator<Item = impl Into<LegendEdit>>) -> Result<Self> {
+        Self::extend_with_edits([], [], edits)
+    }
+
+    /// Prepend and/or append ordered authored [`LegendGroup`] sections and apply
+    /// ordered incremental [`LegendEdit`] operations to the automatic baseline.
+    ///
+    /// All incremental fields coexist in one plan and remain mutually exclusive
+    /// with [`Self::replace`]. Empty sequences everywhere produce
+    /// [`Self::default()`].
+    pub fn extend_with_edits(
+        prepend: impl IntoIterator<Item = LegendGroup>,
+        append: impl IntoIterator<Item = LegendGroup>,
+        edits: impl IntoIterator<Item = impl Into<LegendEdit>>,
+    ) -> Result<Self> {
         crate::operation::check()?;
         let prepend = collect_legend_groups(prepend, "legend prepend group")?;
         let append = collect_legend_groups(append, "legend append group")?;
-        if prepend.is_empty() && append.is_empty() {
+        let edits = collect_legend_edits(edits)?;
+        if prepend.is_empty() && append.is_empty() && edits.is_empty() {
             return Ok(Self::default());
+        }
+        for (side, groups) in [("prepend", &prepend), ("append", &append)] {
+            if let Some((index, _)) = groups
+                .iter()
+                .enumerate()
+                .find(|(_, group)| group.has_native_reference())
+            {
+                return Err(Error::Data(
+                    format!(
+                        "native LegendRef in legend {side} group {index} requires LegendContent::replace or LegendEdit::insert"
+                    )
+                    .into(),
+                ));
+            }
         }
         prepend
             .len()
@@ -600,15 +789,24 @@ impl LegendContent {
             plan: LegendContentPlan::Extend {
                 prepend: crate::decorations::legend::discrete::shared_slice(prepend)?,
                 append: crate::decorations::legend::discrete::shared_slice(append)?,
+                edits: crate::decorations::legend::discrete::shared_slice(edits)?,
             },
         })
     }
 
     /// Replace the owner's entire legend with a nonempty ordered sequence of
-    /// authored [`LegendGroup`] sections, suppressing automatic sections.
-    pub fn replace(groups: impl IntoIterator<Item = LegendGroup>) -> Result<Self> {
+    /// authored [`LegendGroup`] sections and native [`LegendRef`] groups or
+    /// members, suppressing unlisted automatic sections.
+    ///
+    /// Native references resolve against the owner's actual automatic baseline
+    /// (the merged Canvas baseline under Shared) before automatic content is
+    /// suppressed. Independent authored legends reject references.
+    pub fn replace(groups: impl IntoIterator<Item = impl Into<LegendGroup>>) -> Result<Self> {
         crate::operation::check()?;
-        let groups = collect_legend_groups(groups, "legend replacement group")?;
+        let groups = collect_legend_groups(
+            groups.into_iter().map(Into::into),
+            "legend replacement group",
+        )?;
         if groups.is_empty() {
             return Err(Error::Data(
                 "LegendContent::replace requires at least one group; use LegendPolicy::Hidden to hide a legend or LegendContent::default() to restore automatic selection"
@@ -655,7 +853,20 @@ impl LegendContent {
         }
     }
 
+    /// Borrow the exact ordered incremental edits declared in this plan
+    /// (`&[]` unless incremental), preserving duplicates and declaration order.
+    #[must_use]
+    pub fn edits(&self) -> &[LegendEdit] {
+        match &self.plan {
+            LegendContentPlan::Extend { edits, .. } => edits,
+            LegendContentPlan::Auto | LegendContentPlan::Replace(_) => &[],
+        }
+    }
+
     /// Borrow ordered replacement groups when this plan replaces the entire legend.
+    ///
+    /// Native references remain visible in order through
+    /// [`LegendGroup::native_ref`] and [`LegendEntry::native_ref`].
     #[must_use]
     pub fn replace_groups(&self) -> Option<&[LegendGroup]> {
         match &self.plan {
@@ -664,20 +875,68 @@ impl LegendContent {
         }
     }
 
+    pub(crate) fn has_edits(&self) -> bool {
+        !self.edits().is_empty()
+    }
+
+    pub(crate) fn has_native_refs(&self) -> bool {
+        match &self.plan {
+            LegendContentPlan::Auto => false,
+            LegendContentPlan::Extend {
+                prepend,
+                append,
+                edits,
+            } => {
+                !edits.is_empty()
+                    || prepend
+                        .iter()
+                        .chain(append.iter())
+                        .any(LegendGroup::has_native_reference)
+            }
+            LegendContentPlan::Replace(groups) => {
+                groups.iter().any(LegendGroup::has_native_reference)
+            }
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         crate::operation::check()?;
         match &self.plan {
             LegendContentPlan::Auto => Ok(()),
-            LegendContentPlan::Extend { prepend, append } => {
+            LegendContentPlan::Extend {
+                prepend,
+                append,
+                edits,
+            } => {
                 for (index, group) in prepend.iter().enumerate() {
                     group.validate().map_err(|error| {
                         error.with_prefix(&format!("legend prepend group {index}"))
                     })?;
+                    if group.has_native_reference() {
+                        return Err(Error::Data(
+                            format!(
+                                "native LegendRef in legend prepend group {index} requires LegendContent::replace or LegendEdit::insert"
+                            )
+                            .into(),
+                        ));
+                    }
                 }
                 for (index, group) in append.iter().enumerate() {
                     group.validate().map_err(|error| {
                         error.with_prefix(&format!("legend append group {index}"))
                     })?;
+                    if group.has_native_reference() {
+                        return Err(Error::Data(
+                            format!(
+                                "native LegendRef in legend append group {index} requires LegendContent::replace or LegendEdit::insert"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+                for (index, edit) in edits.iter().enumerate() {
+                    edit.validate()
+                        .map_err(|error| error.with_prefix(&format!("legend edit {index}")))?;
                 }
                 prepend
                     .len()

@@ -159,6 +159,97 @@ fn append_self_grid_lines(
     Ok(())
 }
 
+fn append_borrowed_secondary_grid_lines(
+    grid: &GridLines,
+    measured: &crate::spec::PlotRenderResult,
+    target_panel: crate::layout::PixelRect,
+    scope: &FitScope,
+    lines: &mut Vec<[Point2D; 2]>,
+) -> std::result::Result<(), PlanError> {
+    let reference = grid
+        .get_axis()
+        .borrowed_ref()
+        .expect("secondary gridline source reference");
+    let AxisRef::Secondary {
+        side: sec_side,
+        index,
+    } = &reference.axis
+    else {
+        return Err(Error::Render(
+            "secondary gridline requires a secondary source reference".into(),
+        )
+        .into());
+    };
+    let source = measured
+        .borrowed_secondary
+        .as_deref()
+        .and_then(|axes| {
+            axes.iter()
+                .find(|axis| axis.side == *sec_side && axis.index == *index)
+        })
+        .ok_or_else(|| {
+            Error::Render("borrowed secondary gridlines source was not captured".into())
+        })?;
+    if !source.visible {
+        return Ok(());
+    }
+    let bounds = target_panel.as_tuple();
+    let (x0, x1, y0, y1) = bounds;
+    let horizontal = grid.get_axis().side().is_horizontal();
+    let dest_axis_side = grid.get_axis().orientation();
+    let projection = Projection::from_borrowed_mapping(horizontal, target_panel, &source.mapping)?;
+    if grid.is_minor() {
+        let minor_scaled =
+            crate::data::source::collect_source(source.minor.iter().map(|tick| Ok(tick.scaled)))?;
+        for (index, tick) in source.minor.iter().enumerate() {
+            crate::operation::check()?;
+            let (px, py) = Axis::project_minor_tick(
+                &projection,
+                dest_axis_side,
+                tick.position,
+                index,
+                Some(&minor_scaled),
+                None,
+            )?;
+            if !px.is_finite() || !py.is_finite() {
+                continue;
+            }
+            let (coord, lo, hi) = if horizontal {
+                (px, x0, x1)
+            } else {
+                (py, y0, y1)
+            };
+            if coord < lo - 0.5 || coord > hi + 0.5 {
+                continue;
+            }
+            push_grid_line(lines, horizontal, coord, bounds)?;
+        }
+    } else {
+        let (start, end) = if horizontal { (x0, x1) } else { (y0, y1) };
+        let (origin, span) = axis_quanta(start, end)?;
+        for (index, tick) in source.major.iter().enumerate() {
+            crate::operation::check()?;
+            let coord = cells::project_major_center(
+                tick.position,
+                Some(tick.scaled),
+                index,
+                source.source,
+                &projection,
+                dest_axis_side,
+                origin,
+                span,
+                None,
+                scope,
+            )?;
+            if !coord.is_finite() {
+                continue;
+            }
+            push_grid_line(lines, horizontal, coord, bounds)?;
+        }
+    }
+    Ok(())
+}
+
 fn append_borrowed_grid_lines(
     grid: &GridLines,
     side: usize,
@@ -167,6 +258,14 @@ fn append_borrowed_grid_lines(
     scope: &FitScope,
     lines: &mut Vec<[Point2D; 2]>,
 ) -> std::result::Result<(), PlanError> {
+    if matches!(
+        grid.get_axis()
+            .borrowed_ref()
+            .map(|reference| &reference.axis),
+        Some(AxisRef::Secondary { .. })
+    ) {
+        return append_borrowed_secondary_grid_lines(grid, measured, target_panel, scope, lines);
+    }
     let bounds = target_panel.as_tuple();
     let (x0, x1, y0, y1) = bounds;
     let horizontal = grid.get_axis().side().is_horizontal();
@@ -476,6 +575,10 @@ pub(crate) fn build_plot_grid_lines<'a, 'b>(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "validates standalone Plot gridline sources, secondary targets, minor policies and path contracts together"
+)]
 pub(crate) fn validate_standalone_plot_grid_lines(
     source: &crate::builder::PlotDescription,
     panels: &mut [crate::orchestrator::registration::PlotRegistration<'_>],
@@ -508,11 +611,11 @@ pub(crate) fn validate_standalone_plot_grid_lines(
         if !reference.path.steps().is_empty() {
             return Err(fail("non-root panel paths require a Canvas"));
         }
-        let side = match &reference.axis {
-            AxisRef::X => 0,
-            AxisRef::Y => 1,
-            AxisRef::Secondary { .. } => {
-                return Err(fail("secondary axes are not yet supported"));
+        let (side, secondary) = match &reference.axis {
+            AxisRef::X => (0, None),
+            AxisRef::Y => (1, None),
+            AxisRef::Secondary { side, index } => {
+                (usize::from(!side.is_horizontal()), Some((*side, *index)))
             }
             AxisRef::Floating(_) => {
                 return Err(fail("floating axes are not yet supported"));
@@ -522,7 +625,81 @@ pub(crate) fn validate_standalone_plot_grid_lines(
             .axes
             .coordinate()
             .ok_or_else(|| fail("target Plot has no primary coordinate axes"))?;
-        if grid.is_minor() {
+        if let Some((secondary_side, index)) = secondary {
+            if source.has_facets() {
+                return Err(fail("faceted plots are not yet supported"));
+            }
+            if !source.coordinates_spec().is_cartesian() {
+                return Err(fail(&format!(
+                    "requires an ordinary Cartesian Plot, not {} coordinates",
+                    source.coordinates_spec().kind_name()
+                )));
+            }
+            if !crate::layout::interior::InteriorRoute::classify(source.kind()).is_coordinate() {
+                return Err(fail(&format!(
+                    "requires a single-panel Cartesian coordinate Plot, not {:?}",
+                    source.kind()
+                )));
+            }
+            let reference = AxisRef::secondary(secondary_side, index);
+            let decl = source
+                .secondary_axes_spec()
+                .iter()
+                .filter(|axis| axis.side() == secondary_side)
+                .nth(index)
+                .ok_or_else(|| {
+                    fail(&format!(
+                        "secondary axis {}[{}] does not exist on the source Plot",
+                        secondary_side.as_str(),
+                        index
+                    ))
+                })?;
+            let panel_path = registered.scope.panel_path();
+            let effective = source.effective_secondary_axis_cow(decl, index, None, &panel_path)?;
+            let options = effective.get_options();
+            if coord_axes.sources()[side].temporal.is_some()
+                || registered.secondary_temporal.contains_key(&reference)
+                || options.time_generation.is_some()
+                || options.temporal_window.is_some()
+                || options.temporal_exact_ticks.is_some()
+            {
+                return Err(fail("temporal secondary axes are not yet supported"));
+            }
+            if matches!(
+                effective.kind(),
+                crate::coordinates::SecondaryAxisKind::Converted(_)
+            ) && coord_axes.categories(side).is_some()
+            {
+                return Err(fail(
+                    "converted secondary axes require a continuous primary axis",
+                ));
+            }
+            if options.inherited_ticks.is_some() {
+                return Err(fail(
+                    "secondary axes with inherited exact ticks are not yet supported",
+                ));
+            }
+            if grid.is_minor() && !options.minor_ticks.is_enabled() {
+                return Err(fail(
+                    "GridLines::minor requires enabled minor ticks on a numeric source axis",
+                ));
+            }
+            if axis.get_options().visible
+                && !registered
+                    .policy
+                    .borrowed_secondary_axes
+                    .contains(&(secondary_side, index))
+            {
+                crate::data::source::reserve_source(
+                    &mut registered.policy.borrowed_secondary_axes,
+                    1,
+                )?;
+                registered
+                    .policy
+                    .borrowed_secondary_axes
+                    .push((secondary_side, index));
+            }
+        } else if grid.is_minor() {
             let (spec, _) = registered.effective_ticks(side);
             if coord_axes.sources()[side].temporal.is_some()
                 || coord_axes.categories(side).is_some()

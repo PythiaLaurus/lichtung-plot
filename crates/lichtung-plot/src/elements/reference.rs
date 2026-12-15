@@ -998,6 +998,20 @@ impl ElementSnapshot {
         self,
         color_offset: usize,
     ) -> Result<crate::builder::AddedLayerContent> {
+        let hosts_layout = match &self {
+            Self::Layer(layer) => layer.get_elements().is_some_and(|elements| {
+                elements
+                    .iter()
+                    .any(super::Element::has_component_layout_in_tree)
+            }),
+            Self::Element(element) => element.has_component_layout_in_tree(),
+        };
+        if hosts_layout {
+            return Err(crate::Error::Data(
+                "responsive Element group layout is only supported on standalone local Canvas Element panels, not Plot layers or overlays"
+                    .into(),
+            ));
+        }
         match self {
             Self::Layer(layer) => layer.into_added_content(color_offset),
             Self::Element(_) => Ok(crate::builder::AddedLayerContent::Authored(Box::new(
