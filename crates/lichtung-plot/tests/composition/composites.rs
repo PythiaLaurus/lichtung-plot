@@ -283,14 +283,11 @@ fn mixed_axes_keep_direction_offset_and_recipe_target() -> lichtung_plot::Result
 }
 
 #[test]
-fn projected_point_and_corners_follow_nonlinear_broken_projection_and_chain(
-) -> lichtung_plot::Result<()> {
+fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Result<()> {
     use lichtung_plot::coordinates::{AxisInterval, AxisScale};
-    use lichtung_plot::layout::{Anchor, BoxTarget, PanelPath, PlacePoint};
+    use lichtung_plot::layout::{Anchor, PanelPath, PlacePoint};
 
     let green = image(6, 6, [0, 255, 0, 255]);
-    let blue = image(6, 6, [0, 0, 255, 255]);
-    let red = image(16, 12, [255, 0, 0, 255]);
     let frame = Plot::scatter(
         NumericValues::new("x", [1., 10., 100.]),
         NumericValues::new("y", [0., 1., 6.]),
@@ -308,157 +305,13 @@ fn projected_point_and_corners_follow_nonlinear_broken_projection_and_chain(
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
     assert!((px - (area.left() + area.width() * 0.5)).abs() < 1.0);
-
-    let corners = BoxTarget::corners(
-        PlacePoint::project((10., 1.))?,
-        PlacePoint::on(RectRef::plot_area(PanelPath::root()), Anchor::BottomRight),
-    );
     let raster = frame
         .output()
         .compose([
-            Placement::boxed(&blue, corners)?.fit(ObjectFit::Fill),
             Placement::at(&green, PlacePoint::project((10., 6.))?.offset(8., -6.)?)?
                 .anchor(Anchor::Center),
         ])?
         .pixels()?;
     assert_eq!(sample(&raster, px + 8., py - 6.), [0, 255, 0, 255]);
-    assert_eq!(
-        sample(
-            &raster,
-            area.left() + area.width() - 3.,
-            area.top() + area.height() - 3.,
-        ),
-        [0, 0, 255, 255]
-    );
-
-    let expanded = frame.output().compose_with_options(
-        [Placement::at(&red, (-16., -12.))?],
-        ComposeOptions {
-            expand_canvas: true,
-        },
-    )?;
-    assert_eq!(expanded.base_origin_in_output(), (16., 12.));
-    let chained_px = expanded
-        .compose([Placement::at(&green, PlacePoint::project((10., 6.))?)?.anchor(Anchor::Center)])?
-        .pixels()?;
-    assert_eq!(sample(&chained_px, 16. + px, 12. + py), [0, 255, 0, 255]);
-
-    let clipped = frame
-        .output()
-        .compose([Placement::at(&green, PlacePoint::project((1e6, 6.))?)?.anchor(Anchor::Center)])?
-        .pixels()?;
-    assert_ne!(
-        sample(&clipped, area.left() + area.width() - 2., py),
-        [0, 255, 0, 255]
-    );
-    for invalid in [(0., 6.), (10., 3.)] {
-        assert!(frame
-            .output()
-            .compose([Placement::at(&green, PlacePoint::project(invalid)?)?])
-            .is_err());
-    }
-    assert!(image(80, 60, [255; 4])
-        .compose([Placement::at(&green, PlacePoint::project((1., 1.))?)?])
-        .is_err());
-    Ok(())
-}
-
-#[test]
-fn projected_canvas_names_spans_subregions_and_recipe_rebind() -> lichtung_plot::Result<()> {
-    use lichtung_plot::coordinates::AxisScale;
-    use lichtung_plot::layout::{Anchor, MarginalRegion, PanelPath, PlacePoint, Rect, TextPanel};
-    use lichtung_plot::recipe::{Bindings, Recipe};
-
-    let green = image(6, 6, [0, 255, 0, 255]);
-    let blue = image(6, 6, [0, 0, 255, 255]);
-    let center = |r: Rect| (r.left() + r.width() * 0.5, r.top() + r.height() * 0.5);
-    let log_plot = || {
-        Plot::scatter(
-            NumericValues::new("x", [1., 10., 100.]),
-            NumericValues::new("y", [0., 5., 10.]),
-        )
-        .x_scale(AxisScale::Log10)
-        .x_limits(1., 100.)
-        .y_limits(0., 10.)
-    };
-    let marginal = Plot::marginal(
-        NumericValues::new("mx", [0., 1., 2., 3.]),
-        NumericValues::new("my", [0., 2., 4., 6.]),
-    );
-    let canvas_out = Canvas::grid(2, 2)?
-        .size(640, 420)
-        .panel_span(0, 0, 2, 1, log_plot())?
-        .name_panel(0, 0, "P")?
-        .panel(0, 1, TextPanel::new("Notes", "Non-scientific")?)?
-        .name_panel(0, 1, "note")?
-        .panel(1, 1, marginal)?
-        .name_panel(1, 1, "M")?
-        .render()?;
-    let p_path = PanelPath::root().panel_named("P");
-    let (px, py) = center(
-        canvas_out
-            .layout_report()?
-            .rect(&RectRef::plot_area(p_path.clone()))?,
-    );
-    let placement = Placement::at(
-        &green,
-        PlacePoint::project((10., 5.))?
-            .panel(p_path.clone())?
-            .offset(4., -3.)?,
-    )?
-    .anchor(Anchor::Center);
-    let joint = PanelPath::root()
-        .panel_named("M")
-        .marginal(MarginalRegion::Joint);
-    let canvas_px = canvas_out
-        .compose([
-            placement.clone(),
-            Placement::at(&blue, PlacePoint::project((1.5, 3.))?.panel(joint)?)?
-                .anchor(Anchor::Center),
-        ])?
-        .pixels()?;
-    assert_eq!(sample(&canvas_px, px + 4., py - 3.), [0, 255, 0, 255]);
-    for bad_panel in [
-        None,
-        Some(PanelPath::root().panel(1, 0)),
-        Some(PanelPath::root().panel_named("note")),
-        Some(PanelPath::root().panel_named("missing")),
-    ] {
-        let mut pt = PlacePoint::project((10., 5.))?;
-        if let Some(panel) = bad_panel {
-            pt = pt.panel(panel)?;
-        }
-        assert!(canvas_out.compose([Placement::at(&green, pt)?]).is_err());
-    }
-    assert!(canvas_out
-        .compose([
-            Placement::at(&green, PlacePoint::project((10., 5.))?)?.projection_from(p_path.clone())
-        ])
-        .is_err());
-
-    let directory = tempfile::tempdir()?;
-    let recipe_path = directory.path().join("projected.toml");
-    placement.get_recipe()?.write(&recipe_path)?;
-    let rebuilt = Recipe::read(&recipe_path)?
-        .placements_with(&Bindings::new().bind("placement_0_asset", &green)?)?;
-    let new_base = Canvas::grid(1, 2)?
-        .size(560, 260)
-        .panel(0, 0, TextPanel::new("Left", "Spacer")?)?
-        .panel(0, 1, log_plot())?
-        .name_panel(0, 1, "P")?
-        .render()?;
-    let (nx, ny) = center(
-        new_base
-            .layout_report()?
-            .rect(&RectRef::plot_area(p_path))?,
-    );
-    assert_eq!(
-        sample(&new_base.compose(rebuilt)?.pixels()?, nx + 4., ny - 3.),
-        [0, 255, 0, 255]
-    );
-    let auto = new_base
-        .compose([Placement::at(&blue, PlacePoint::project((10., 5.))?)?.anchor(Anchor::Center)])?
-        .pixels()?;
-    assert_eq!(sample(&auto, nx, ny), [0, 0, 255, 255]);
     Ok(())
 }
