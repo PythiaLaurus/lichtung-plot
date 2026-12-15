@@ -510,13 +510,8 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         &mut self,
         ops: &[crate::orchestrator::elements_draw::DrawOp],
     ) -> Result<(), Error> {
-        let shifted = crate::orchestrator::elements_draw::transform_legend_draw_ops(
-            ops,
-            1.0,
-            1.0,
-            0.0,
-            self.height,
-        )?;
+        let shifted =
+            crate::orchestrator::elements_draw::translate_legend_draw_ops(ops, 0.0, self.height)?;
         crate::orchestrator::elements_draw::replay_draw_ops(&shifted, self)
     }
     fn begin_composite_group(

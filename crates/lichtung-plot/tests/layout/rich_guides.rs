@@ -1222,3 +1222,47 @@ fn build_symbol_clips_visible_ink_and_passes_through_transparency() -> Result<()
     )));
     Ok(())
 }
+
+#[test]
+fn build_symbol_frames_nonuniform_screen_stroke_and_picking() -> Result<()> {
+    use lichtung_plot::composition::ObjectFit;
+    use lichtung_plot::layout::{Rect, RectRef};
+    use lichtung_plot::output::PixelOptions;
+    use lichtung_plot::style::{LineCap, Stroke};
+    use lichtung_plot::Element;
+    let element = Element::group([Element::segment(-10., 0., 10., 0.)?
+        .stroke(Stroke::new(Color::rgb(255, 0, 0), 2.)?.cap(LineCap::Butt))])
+    .viewport(Rect::new(-10., -10., 20., 20.)?);
+    let key = LegendSymbol::build(move || Ok(element.clone()))
+        .key_size((60., 20.))?
+        .fit(ObjectFit::Fill)?;
+    let frame = Canvas::grid(1, 1)?.panel(0, 0, key)?.render_for_picking()?;
+    let panel = frame
+        .output()
+        .layout_report()?
+        .rect(&RectRef::panel(PanelPath::from((0, 0))))?;
+    let pixels = frame
+        .output()
+        .pixels_with_options(PixelOptions::default().transparent(true))?;
+    assert_eq!(
+        pixels
+            .as_bytes()
+            .chunks_exact(4)
+            .filter(|p| p[3] > 0)
+            .count(),
+        120
+    );
+    let (left, top) = (panel.left(), panel.top());
+    assert!(frame.hit_test((left + 30., top + 10.))?.iter().any(|hit| {
+        matches!(
+            hit.guide(),
+            Some(GuideHit::Custom {
+                section: 0,
+                index: 0,
+                part: 0
+            })
+        )
+    }));
+    assert!(frame.hit_test((left + 30., top + 12.2))?.is_empty());
+    Ok(())
+}

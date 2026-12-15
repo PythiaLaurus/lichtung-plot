@@ -7,12 +7,13 @@ use super::{
     FillStyle, LegendCall, LegendMetrics, LineStyle, Point2D, PointStyle, ResolvedGuideKey,
 };
 use crate::composition::{fitted_object_size, FixedSource, ImageRendering, PlacedContent};
+use crate::coordinates::Affine2D;
 use crate::font::canonical::OperationContext;
 use crate::guides::symbol::{
     check_pattern, check_shape, BuildCallback, ImagePart, KeySize, KeySpec, SymbolPart,
 };
 use crate::layout::Rect;
-use crate::orchestrator::elements_draw::{transform_legend_draw_ops, DrawOp};
+use crate::orchestrator::elements_draw::DrawOp;
 use crate::render::backend::Backend;
 use crate::style::{FillRule, StyleOverride};
 use crate::theme::ResolvedTheme;
@@ -136,47 +137,46 @@ impl BuildGlyph {
             natural,
             "intrinsic legend build key_size requires visible local ink or an explicit viewport",
         )?;
-        let object = (!self.content.ops.is_empty()).then_some(object).flatten();
-        Ok(BuildCall {
-            content: Arc::clone(&self.content),
-            frame,
-            object,
-        })
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct BuildCall {
-    content: Arc<crate::decorations::legend::build::BuildContent>,
-    frame: Rect,
-    object: Option<Rect>,
-}
-
-impl BuildCall {
-    pub(crate) fn frame(&self) -> Rect {
-        self.frame
-    }
-
-    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<()> {
-        let Some(object) = self.object else {
-            return Ok(());
+        let Some(intrinsic) = intrinsic else {
+            return Ok(BuildCall {
+                ops: Arc::from([]),
+                frame,
+            });
         };
-        let Some(intrinsic) = self.content.intrinsic else {
-            return Ok(());
+        let Some(object) = object else {
+            return Ok(BuildCall {
+                ops: Arc::from([]),
+                frame,
+            });
         };
-        if self.content.ops.is_empty() || intrinsic.width() <= 0.0 || intrinsic.height() <= 0.0 {
-            return Ok(());
+        if intrinsic.width() <= 0.0 || intrinsic.height() <= 0.0 {
+            return Ok(BuildCall {
+                ops: Arc::from([]),
+                frame,
+            });
         }
         let sx = object.width() / intrinsic.width();
         let sy = object.height() / intrinsic.height();
         let tx = object.left() - intrinsic.left() * sx;
         let ty = object.top() - intrinsic.top() * sy;
-        let ops = transform_legend_draw_ops(&self.content.ops, sx, sy, tx, ty)?;
+        if ![sx, sy, tx, ty].into_iter().all(f64::is_finite) || sx <= 0.0 || sy <= 0.0 {
+            return Err(Error::Render(
+                "legend build key framing affine must be finite with positive scale".into(),
+            ));
+        }
+        let affine = Affine2D::matrix(sx, 0.0, 0.0, sy, tx, ty)?;
+        let ops = crate::decorations::legend::build::fitted_build_ops(&self.content, affine)?;
+        if ops.is_empty() {
+            return Ok(BuildCall {
+                ops: Arc::from([]),
+                frame,
+            });
+        }
         let frame_path = crate::elements::Path2D::rect(
-            self.frame.left(),
-            self.frame.top(),
-            self.frame.width(),
-            self.frame.height(),
+            frame.left(),
+            frame.top(),
+            frame.width(),
+            frame.height(),
         )?;
         let mut wrapped = Vec::new();
         crate::data::source::reserve_source(&mut wrapped, ops.len() + 4)?;
@@ -201,7 +201,29 @@ impl BuildCall {
             wrapped.push(DrawOp::EndClip);
         }
         wrapped.push(DrawOp::EndClip);
-        backend.draw_legend_ops_math(&wrapped)
+        Ok(BuildCall {
+            ops: wrapped.into(),
+            frame,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct BuildCall {
+    ops: Arc<[DrawOp]>,
+    frame: Rect,
+}
+
+impl BuildCall {
+    pub(crate) fn frame(&self) -> Rect {
+        self.frame
+    }
+
+    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<()> {
+        if self.ops.is_empty() {
+            return Ok(());
+        }
+        backend.draw_legend_ops_math(&self.ops)
     }
 }
 
@@ -279,14 +301,10 @@ impl Glyph {
             }
             SymbolPart::Image(image) => Self::Image(image.clone()),
             SymbolPart::Build(build) => {
-                let source = crate::decorations::legend::build::evaluate_build(
-                    &build.callback,
-                    operation,
-                )?;
+                let source =
+                    crate::decorations::legend::build::evaluate_build(&build.callback, operation)?;
                 let content = Arc::new(crate::decorations::legend::build::prepare_build(
-                    source,
-                    theme,
-                    operation,
+                    source, theme, operation,
                 )?);
                 if matches!(build.key.key_size, KeySize::Intrinsic) && content.intrinsic.is_none() {
                     return Err(Error::Data(

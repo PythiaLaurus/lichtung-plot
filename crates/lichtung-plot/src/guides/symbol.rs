@@ -216,12 +216,13 @@ impl LegendSymbol {
         })])
     }
 
-    /// One callback-built local key, evaluated once per effective preparation.
+    /// One callback-built local key, evaluated once per declaration identity per operation.
     ///
-    /// The callback runs before measurement with no backend or mutable scene
-    /// reference and must return a standalone local Element. Returned text,
-    /// markers, custom callbacks, frozen fragments, host-bound elements and
-    /// data-bound or non-local geometry are rejected explicitly.
+    /// The returned local Element is retained only for that operation and prepared
+    /// anew for each effective theme. The callback runs before measurement with no
+    /// backend or mutable scene reference and must return a standalone local Element.
+    /// Returned text, markers, custom callbacks, frozen fragments, host-bound
+    /// elements and data-bound or non-local geometry are rejected explicitly.
     #[must_use]
     pub fn build(callback: impl Fn() -> Result<Element> + Send + Sync + 'static) -> Self {
         Self(vec![SymbolPart::Build(BuildPart {

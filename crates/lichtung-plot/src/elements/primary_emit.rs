@@ -1526,6 +1526,7 @@ fn paint_to_canonical(
             color: h.color,
             background: h.background,
             origin: h.origin,
+            transform: None,
         },
         Paint::Tile(t) => match &t.source {
             crate::style::TileSource::Image(asset) => CanonicalSvgPaint::Tile {
@@ -1665,6 +1666,7 @@ fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint 
             color,
             background,
             origin,
+            transform,
         } => CanonicalSvgPaint::Hatch {
             angle,
             spacing,
@@ -1672,6 +1674,7 @@ fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint 
             color: color.with_alpha(a),
             background: background.map(|b| b.with_alpha(a)),
             origin,
+            transform,
         },
         CanonicalSvgPaint::Tile {
             width,

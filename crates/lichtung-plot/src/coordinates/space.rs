@@ -523,6 +523,9 @@ impl Transform2D {
         }
         css.0 += frame.local_shift.0;
         css.1 += frame.local_shift.1;
+        if let Some(affine) = frame.post_affine {
+            css = affine.apply(css);
+        }
         (css.0.is_finite() && css.1.is_finite()).then_some(css)
     }
 
@@ -631,6 +634,8 @@ pub(crate) struct FrameContext<'a> {
     pub(crate) figure_height: f64,
     pub(crate) local_origin: (f64, f64),
     pub(crate) local_shift: (f64, f64),
+    /// Outer final-CSS affine used for key framing of standalone local content.
+    pub(crate) post_affine: Option<Affine2D>,
     pub(crate) secondary: Option<secondary::Resolver<'a>>,
     pub(crate) host_categories: [Option<&'a HostCategoryMap>; 2],
     pub(crate) host_temporal: [Option<&'a crate::coordinates::time::PreparedTemporalAxis>; 2],
@@ -659,6 +664,7 @@ impl<'a> FrameContext<'a> {
             figure_height,
             local_origin: (x0, panel_top),
             local_shift: (0.0, 0.0),
+            post_affine: None,
             secondary: None,
             host_categories: [None, None],
             host_temporal: [None, None],
@@ -679,6 +685,7 @@ impl<'a> FrameContext<'a> {
             figure_height: height,
             local_origin: (0.0, 0.0),
             local_shift: (0.0, 0.0),
+            post_affine: None,
             secondary: None,
             host_categories: [None, None],
             host_temporal: [None, None],
@@ -701,6 +708,18 @@ impl<'a> FrameContext<'a> {
     #[must_use]
     pub(crate) fn without_local_shift(mut self) -> Self {
         self.local_shift = (0.0, 0.0);
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_post_affine(mut self, affine: Affine2D) -> Self {
+        self.post_affine = Some(affine);
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn without_post_affine(mut self) -> Self {
+        self.post_affine = None;
         self
     }
 

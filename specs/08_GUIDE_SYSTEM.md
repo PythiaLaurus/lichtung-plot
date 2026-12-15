@@ -242,13 +242,16 @@ Canvas recipes like the other `LegendSymbol` declarations.
 and adds one callback-built local key without executing the callback at declaration,
 cloning, equality, inspection or recipe capture. The callback returns a standalone
 local Element and never receives a backend, mutable scene or Output handle. When
-the key is effective, the callback runs once per declaration identity in the
-current operation before measurement and its validated local DrawOps are cached
-only in that operation; clones, repeated key references, layout feedback,
-preflight retries, picking and later exports reuse the same frozen geometry.
-Hidden, suppressed or replaced declarations are not invoked. Callback errors are
-returned unchanged and remain retryable; no internal lock is held while invoking
-the callback.
+the key is effective, the callback runs once per clone-stable native declaration
+identity (`InstanceId`, not a pointer address) in the current operation before
+measurement. Only the validated returned local Element is cached operation-locally;
+each effective theme prepares its own local DrawOps from that frozen return, so a
+shared declaration never reuses another theme's prepared operations. Clones,
+repeated key references, layout feedback, preflight retries, picking and later
+exports reuse the same return and frozen geometry without invoking the callback
+again. Hidden, suppressed or replaced declarations are not invoked. Callback errors
+are returned unchanged and remain retryable; no internal lock is held while
+invoking the callback.
 
 Returned local geometry may contain paths (including holes and fill rules),
 polygons, rectangles, inline points/lines/segments/arcs/curves/ribbons, image
@@ -262,9 +265,17 @@ positive finite explicit CSS dimensions, or `KeySize::Intrinsic` from an
 explicit local viewport or the measured clipped local ink (requiring visible ink
 or a viewport); `.fit(ObjectFit)` and `.position(ObjectPosition)` use the
 same sizing-before-positioning and clipping semantics without pre-rasterizing.
-Explicit or intrinsic larger boxes reserve real key and legend space before
-placement; viewport or frame clipping, negative origins, holes, transparent
-regions and vector publication remain exact. Visible callback-built ink returns
+Framing feeds the actual fit affine through native local-element projection rather
+than scaling serialized operands by one scalar. Geometry, clips, negative origins,
+holes and inline images transform by that same affine; screen-space stroke width,
+caps, joins and dash cycle remain true final CSS-space stroke (a 3:1 Fill keeps a
+2px butt stroke rather than tripling it), coordinate gradients, hatches and tiles
+carry composed affine matrices, and picking replays the same projected operations.
+Uniform local-space strokes scale exactly; a non-uniformly scaled
+`StrokeSpace::Local` stroke is rejected explicitly instead of being approximated
+or silently rasterized. Explicit or intrinsic larger boxes reserve real key and
+legend space before placement; viewport or frame clipping, transparent regions and
+vector publication remain exact. Visible callback-built ink returns
 `GuideHit::Custom { section, index, part }` with the real flattened part
 ordinal and no fabricated RGBA; transparent regions pass through to underlying
 keys. Callback parts are invalid alpha coefficient targets (explicit error),

@@ -2394,16 +2394,14 @@ impl Canvas {
                         )),
                         _ => None,
                     },
-                    Some(placement::Payload::Symbol(symbol)) => {
-                        Some(CanvasAnchor::Guide(Box::new(
-                            guide_panel::GuidePanel::symbol(
-                                self.placements.owner_container_address(index)?,
-                                symbol,
-                                root,
-                                &resources,
-                            )?,
-                        )))
-                    }
+                    Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(
+                        Box::new(guide_panel::GuidePanel::symbol(
+                            self.placements.owner_container_address(index)?,
+                            symbol,
+                            root,
+                            &resources,
+                        )?),
+                    )),
                     Some(placement::Payload::Element(_)) => Some(CanvasAnchor::Element),
                     Some(placement::Payload::Fixed(_)) => Some(CanvasAnchor::Fixed),
                     _ => None,

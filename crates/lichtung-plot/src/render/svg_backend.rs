@@ -1709,13 +1709,8 @@ impl<S: SvgSink> SvgSerializer<S> {
         ops: &[crate::orchestrator::elements_draw::DrawOp],
     ) -> Result<(), Error> {
         self.ensure_begun("draw_legend_ops_math")?;
-        let shifted = crate::orchestrator::elements_draw::transform_legend_draw_ops(
-            ops,
-            1.0,
-            1.0,
-            0.0,
-            self.height,
-        )?;
+        let shifted =
+            crate::orchestrator::elements_draw::translate_legend_draw_ops(ops, 0.0, self.height)?;
         for op in &shifted {
             crate::operation::check()?;
             match op {
@@ -1930,11 +1925,20 @@ impl<S: SvgSink> SvgSerializer<S> {
                 color,
                 background,
                 origin,
+                transform,
             } => {
                 let id = self.alloc_paint_def()?;
                 let _ = write!(
                     self.gradient_defs,
-                    "<pattern id=\"paint-{id}\" width=\"{spacing}\" height=\"{spacing}\" patternUnits=\"userSpaceOnUse\" patternTransform=\"translate({},{}) rotate({angle})\">",
+                    "<pattern id=\"paint-{id}\" width=\"{spacing}\" height=\"{spacing}\" patternUnits=\"userSpaceOnUse\" patternTransform=\""
+                );
+                if let Some(tf) = transform {
+                    let [a, b, c, d, tx, ty] = tf.coeffs();
+                    let _ = write!(self.gradient_defs, "matrix({a} {b} {c} {d} {tx} {ty}) ");
+                }
+                let _ = write!(
+                    self.gradient_defs,
+                    "translate({},{}) rotate({angle})\">",
                     origin.0, origin.1
                 );
                 if let Some(bg) = background {

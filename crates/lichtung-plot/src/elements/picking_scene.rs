@@ -685,10 +685,15 @@ impl CompiledPaint {
                 color,
                 background,
                 origin,
+                transform,
             } => {
                 let fwd = Affine2D::rotate_degrees(*angle)
                     .and_then(|rot| {
                         Affine2D::translate(origin.0, origin.1).and_then(|tr| rot.then(tr))
+                    })
+                    .and_then(|base| match transform {
+                        Some(tf) => base.then(*tf),
+                        None => Ok(base),
                     })
                     .unwrap_or_else(|_| Affine2D::identity());
                 Self::Hatch {
@@ -2884,13 +2889,8 @@ impl Backend for PickSceneBuilder {
         &mut self,
         ops: &[crate::orchestrator::elements_draw::DrawOp],
     ) -> Result<()> {
-        let shifted = crate::orchestrator::elements_draw::transform_legend_draw_ops(
-            ops,
-            1.0,
-            1.0,
-            0.0,
-            self.height,
-        )?;
+        let shifted =
+            crate::orchestrator::elements_draw::translate_legend_draw_ops(ops, 0.0, self.height)?;
         crate::orchestrator::elements_draw::replay_draw_ops(&shifted, self)
     }
 }

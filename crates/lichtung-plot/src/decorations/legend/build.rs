@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use crate::coordinates::space::FrameContext;
-use crate::coordinates::{DataClip, Transform2D};
+use crate::coordinates::{Affine2D, DataClip, Transform2D};
+use crate::data::InstanceId;
 use crate::elements::drawn::compute_clipped_ink_bounds;
 use crate::elements::scene::{AuthoredLayer, Element, ElementKind};
-use crate::data::InstanceId;
 use crate::font::canonical::OperationContext;
 use crate::guides::symbol::BuildCallback;
 use crate::layout::fit::FitScope;
@@ -24,14 +24,15 @@ pub(crate) const LOCAL_MEASURE_SPAN: f64 = 16_384.0;
 /// One validated callback return, retained for the operation's declaration identity.
 #[derive(Debug)]
 pub(crate) struct BuildSource {
-    pub(crate) element: Element,
-    pub(crate) viewport: Option<Rect>,
+    element: Element,
+    viewport: Option<Rect>,
 }
 
-/// Theme-prepared local DrawOps and natural box of one callback-built key.
+/// Theme-prepared local source and natural box of one callback-built key.
 #[derive(Debug)]
 pub(crate) struct BuildContent {
-    pub(crate) ops: Arc<[DrawOp]>,
+    source: Arc<BuildSource>,
+    theme: ResolvedTheme,
     /// Explicit local viewport or tight clipped local ink bounds, top-down.
     pub(crate) intrinsic: Option<Rect>,
     pub(crate) clip_to_viewport: bool,
@@ -145,6 +146,7 @@ fn validate_build_element(root: &Element) -> Result<()> {
 fn emit_build_ops(
     element: &Element,
     theme: &ResolvedTheme,
+    post_affine: Option<Affine2D>,
     operation: Option<&OperationContext>,
 ) -> Result<Vec<DrawOp>> {
     let name = element.get_name().map(str::to_owned);
@@ -152,7 +154,11 @@ fn emit_build_ops(
     layer.name = name;
     layer.transform = Some(Transform2D::local());
     layer.clip = DataClip::Visible;
-    let frame = FrameContext::local_only(LOCAL_MEASURE_SPAN, LOCAL_MEASURE_SPAN);
+    let frame = match post_affine {
+        Some(affine) => FrameContext::local_only(LOCAL_MEASURE_SPAN, LOCAL_MEASURE_SPAN)
+            .with_post_affine(affine),
+        None => FrameContext::local_only(LOCAL_MEASURE_SPAN, LOCAL_MEASURE_SPAN),
+    };
     let panel_clip = PixelRect::new(0.0, LOCAL_MEASURE_SPAN, 0.0, LOCAL_MEASURE_SPAN);
     let text = TextService::default();
     let request = TextRequestContext::new(theme, &text);
@@ -189,26 +195,23 @@ pub(crate) fn prepare_build(
     theme: &ResolvedTheme,
     operation: Option<&OperationContext>,
 ) -> Result<BuildContent> {
-    let (intrinsic, clip_to_viewport, ops) = if let Some(viewport) = source.viewport {
-        (
-            Some(viewport),
-            true,
-            emit_build_ops(&source.element, theme, operation)?,
-        )
+    let (intrinsic, clip_to_viewport) = if let Some(viewport) = source.viewport {
+        (Some(viewport), true)
     } else {
-        let ops = emit_build_ops(&source.element, theme, operation)?;
+        let ops = emit_build_ops(&source.element, theme, None, operation)?;
         let ink = compute_clipped_ink_bounds(&ops, &[], LOCAL_MEASURE_SPAN, None)?;
-        if ink.is_none() {
-            (None, false, Vec::new())
-        } else {
-            (ink, false, ops)
-        }
+        (ink, false)
     };
     Ok(BuildContent {
-        ops: ops.into(),
+        source,
+        theme: theme.clone(),
         intrinsic,
         clip_to_viewport,
     })
+}
+
+pub(crate) fn fitted_build_ops(content: &BuildContent, affine: Affine2D) -> Result<Vec<DrawOp>> {
+    emit_build_ops(&content.source.element, &content.theme, Some(affine), None)
 }
 
 pub(crate) fn evaluate_build(
