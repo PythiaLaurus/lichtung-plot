@@ -2067,11 +2067,15 @@ impl Canvas {
                 slots.push(match self.placements.payload(index) {
                     Some(placement::Payload::Axis(axis)) => {
                         if axis.is_borrowed() {
-                            stage.reserve_prepared(
-                                &mut borrowed_axes,
-                                1,
-                                "Canvas borrowed axes",
-                            )?;
+                            if borrowed_axes.len() == borrowed_axes.capacity() {
+                                let remaining = self.placements.len() - index;
+                                let additional = borrowed_axes.capacity().max(4).min(remaining);
+                                stage.reserve_prepared(
+                                    &mut borrowed_axes,
+                                    additional,
+                                    "Canvas borrowed axes",
+                                )?;
+                            }
                             borrowed_axes.push(index);
                             None
                         } else {

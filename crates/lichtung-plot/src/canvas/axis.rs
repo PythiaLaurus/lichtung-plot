@@ -683,6 +683,27 @@ pub(super) struct AxisPanel {
     pub plan: Option<AxisPanelPlan>,
 }
 
+fn resolve_borrowed_step<'a>(
+    placements: &'a super::placement::Placements,
+    step: &crate::layout::PanelStep,
+    named_index: &mut Option<std::collections::HashMap<&'a str, usize>>,
+) -> Result<usize> {
+    match step {
+        crate::layout::PanelStep::Cell(row, column) => placements.anchor_index(*row, *column),
+        crate::layout::PanelStep::Named(name) => {
+            let index = match named_index.as_ref() {
+                Some(index) => index,
+                None => named_index.insert(placements.build_name_index()?),
+            };
+            index
+                .get(name.as_str())
+                .copied()
+                .ok_or_else(|| super::placement::Placements::unknown_name_error(name))
+        }
+        other => placements.resolve_step(other),
+    }
+}
+
 impl Canvas {
     /// Resolve and validate every [`Axis::from_panel`](crate::coordinates::Axis::from_panel)
     /// declaration against the current Canvas topology and prepared Plots.
@@ -692,11 +713,7 @@ impl Canvas {
         slots: &mut [Option<CanvasAnchor>],
         destinations: &[usize],
     ) -> Result<()> {
-        let location = |index| {
-            let slot = self.placements.slot(index).expect("declared axis anchor");
-            let name = slot.name().map_or_else(String::new, |s| format!(" {s:?}"));
-            format!("({}, {}){name}", slot.row(), slot.column())
-        };
+        let mut named_index = None;
         for &destination in destinations {
             crate::operation::check()?;
             let axis_source = self
@@ -706,80 +723,85 @@ impl Canvas {
             let reference = axis_source
                 .borrowed_ref()
                 .expect("collected borrowed axis source");
-            let prefix = format!(
-                "Axis::from_panel({:?}, {:?}) at {}",
-                reference.path,
-                reference.axis,
-                location(destination)
-            );
-            let fail = |message: String| Error::Data(format!("{prefix}: {message}").into());
+            let prefix = || {
+                let slot = self
+                    .placements
+                    .slot(destination)
+                    .expect("declared axis anchor");
+                let name = slot.name().map_or_else(String::new, |s| format!(" {s:?}"));
+                format!(
+                    "Axis::from_panel({:?}, {:?}) at ({}, {}){name}",
+                    reference.path,
+                    reference.axis,
+                    slot.row(),
+                    slot.column()
+                )
+            };
+            let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
             let steps = reference.path.steps();
             if steps.is_empty() {
-                return Err(fail("requires a Canvas panel anchor, not root".into()));
+                return Err(fail("requires a Canvas panel anchor, not root"));
             }
             if steps.len() > 1 {
                 return Err(fail(
-                    "subpaths (facets, matrix cells, or marginal regions) are not yet supported"
-                        .into(),
+                    "subpaths (facets, matrix cells, or marginal regions) are not yet supported",
                 ));
             }
-            let source_index =
-                self.placements
-                    .resolve_step(&steps[0])
-                    .map_err(|error| match error {
-                        Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix)),
-                        other => other,
-                    })?;
+            let source_index = resolve_borrowed_step(&self.placements, &steps[0], &mut named_index)
+                .map_err(|error| match error {
+                    Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
+                    other => other,
+                })?;
             let Some(plot) = self.placements.plot(source_index) else {
-                return Err(fail("target panel must be a placed Plot".into()));
+                return Err(fail("target panel must be a placed Plot"));
             };
             let side = match &reference.axis {
                 AxisRef::X => 0,
                 AxisRef::Y => 1,
                 AxisRef::Secondary { .. } => {
-                    return Err(fail("secondary axes are not yet supported".into()));
+                    return Err(fail("secondary axes are not yet supported"));
                 }
                 AxisRef::Floating(_) => {
-                    return Err(fail("floating axes are not yet supported".into()));
+                    return Err(fail("floating axes are not yet supported"));
                 }
             };
             if plot.has_facets() {
-                return Err(fail("faceted plots are not yet supported".into()));
+                return Err(fail("faceted plots are not yet supported"));
             }
             if !plot.coordinates_spec().is_cartesian() {
-                return Err(fail(format!(
+                return Err(fail(&format!(
                     "requires an ordinary Cartesian Plot, not {} coordinates",
                     plot.coordinates_spec().kind_name()
                 )));
             }
             if !crate::layout::interior::InteriorRoute::classify(plot.kind()).is_coordinate() {
-                return Err(fail(format!(
+                return Err(fail(&format!(
                     "requires a single-panel Cartesian coordinate Plot, not {:?}",
                     plot.kind()
                 )));
             }
             let source_slot = match &slots[source_index] {
                 Some(CanvasAnchor::Plot(id)) => id.slot,
-                _ => return Err(fail("target Plot has no prepared registration".into())),
+                _ => return Err(fail("target Plot has no prepared registration")),
             };
             let registered = plots
                 .get(source_slot)
-                .ok_or_else(|| fail("target Plot has no prepared registration".into()))?;
+                .ok_or_else(|| fail("target Plot has no prepared registration"))?;
             let axes = registered
                 .axes
                 .coordinate()
-                .ok_or_else(|| fail("target Plot has no primary coordinate axes".into()))?;
+                .ok_or_else(|| fail("target Plot has no primary coordinate axes"))?;
             if axes.categories(side).is_some() {
-                return Err(fail("categorical source axes are not yet supported".into()));
+                return Err(fail("categorical source axes are not yet supported"));
             }
             if axes.sources()[side].temporal.is_some() {
-                return Err(fail("temporal source axes are not yet supported".into()));
+                return Err(fail("temporal source axes are not yet supported"));
             }
             if axis_source.minor_only {
                 let (spec, _) = registered.effective_ticks(side);
                 if !spec.minor_ticks.is_enabled() {
                     return Err(fail(
-                        "Ticks::minor requires enabled minor ticks on the source axis".into(),
+                        "Ticks::minor requires enabled minor ticks on the source axis",
                     ));
                 }
             }
