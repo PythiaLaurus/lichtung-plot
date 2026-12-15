@@ -48,13 +48,7 @@ pub(crate) struct AlphaExample<'a> {
 
 impl AlphaValues {
     pub(crate) fn has_numeric_guide(&self) -> bool {
-        match self.get_mapping() {
-            AlphaMapping::Linear { .. }
-            | AlphaMapping::Log10 { .. }
-            | AlphaMapping::Continuous { .. } => true,
-            AlphaMapping::Threshold { boundaries, .. } => !boundaries.is_empty(),
-            AlphaMapping::Categorical(_) | AlphaMapping::Undeclared => false,
-        }
+        self.get_mapping().has_numeric_guide()
     }
 
     pub(crate) fn numeric_guide(

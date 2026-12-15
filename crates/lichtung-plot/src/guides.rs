@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::coordinates::Orientation;
 use crate::layout::kernel::{LayoutScalar, SpatialRounding};
-use crate::scales::ContinuousColorScale;
+use crate::scales::{AlphaMapping, ContinuousColorScale};
 use crate::{Color, Error, NumericFormat, Result, Text};
 
 /// The declared origin or authored sections of a [`Legend`].
@@ -154,7 +154,8 @@ pub enum GuideHit {
         /// Independent outline RGBA, including a structurally present transparent outline.
         outline: Option<Color>,
     },
-    /// A standalone outline-free fill in [`LegendGroup::entries`] or [`LegendGroup::swatches`].
+    /// A standalone outline-free fill in [`LegendGroup::entries`], [`LegendGroup::swatches`]
+    /// or [`LegendGroup::alpha`].
     Swatch {
         /// Zero-based section in the guide panel.
         section: usize,
@@ -202,14 +203,44 @@ impl Swatches {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct AlphaSamples(Arc<[f64]>);
+
+impl AlphaSamples {
+    pub(crate) fn as_slice(&self) -> &[f64] {
+        &self.0
+    }
+}
+
+impl PartialEq for AlphaSamples {
+    fn eq(&self, other: &Self) -> bool {
+        self.0
+            .iter()
+            .map(|value| value.to_bits())
+            .eq(other.0.iter().map(|value| value.to_bits()))
+    }
+}
+
+impl Eq for AlphaSamples {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AuthoredAlpha {
+    pub(crate) mapping: Arc<AlphaMapping>,
+    pub(crate) symbol: Arc<LegendSymbol>,
+    pub(crate) component: Option<usize>,
+    pub(crate) examples: Option<AlphaSamples>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LegendBody {
     Swatches(Swatches),
     Entries(Arc<[LegendEntry]>),
     Colorbar(Arc<ContinuousColorScale>),
+    Alpha(Arc<AuthoredAlpha>),
 }
 
-/// An independent group of keys, swatches or a colorbar for a [`Canvas`](crate::Canvas) panel.
+/// An independent group of keys, swatches, a colorbar or an alpha mapping for a
+/// [`Canvas`](crate::Canvas) panel.
 /// Entry indices follow declaration order, even for identical labels or paints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendGroup {
@@ -330,6 +361,71 @@ impl LegendGroup {
         Ok(Self::new(LegendBody::Colorbar(Arc::new(scale))))
     }
 
+    /// Explain an explicit [`AlphaMapping`] using a native [`LegendSymbol`].
+    ///
+    /// Accepts declared `Linear`, `Log10`, `Continuous` (pre-evaluated table),
+    /// `Categorical` and `Threshold` mappings, validated on their complete
+    /// declaration. A single-part symbol defaults to component `0`; a combined
+    /// multi-part symbol requires [`Self::component`] before placement or
+    /// [`Legend::groups`].
+    pub fn alpha(mapping: AlphaMapping, symbol: LegendSymbol) -> Result<Self> {
+        crate::operation::check()?;
+        if symbol.0.is_empty() {
+            return Err(Error::Data(
+                "an alpha legend symbol requires at least one part".into(),
+            ));
+        }
+        mapping.validate_authored()?;
+        let component = (symbol.0.len() == 1).then_some(0);
+        Ok(Self::new(LegendBody::Alpha(
+            crate::data::source::source_arc(AuthoredAlpha {
+                mapping: crate::data::source::source_arc(mapping)?,
+                symbol: crate::data::source::source_arc(symbol)?,
+                component,
+                examples: None,
+            })?,
+        )))
+    }
+
+    /// Select the zero-based flattened part of an alpha legend's [`LegendSymbol`]
+    /// whose body or stroke opacity coefficient is replaced by the mapping.
+    pub fn component(mut self, part: usize) -> Result<Self> {
+        let LegendBody::Alpha(alpha) = &mut self.body else {
+            return Err(Error::Data(
+                "component requires an alpha legend group".into(),
+            ));
+        };
+        if part >= alpha.symbol.0.len() {
+            return Err(Error::Data(
+                format!(
+                    "alpha legend component {part} is out of range for symbol with {} part(s)",
+                    alpha.symbol.0.len()
+                )
+                .into(),
+            ));
+        }
+        if alpha.component != Some(part) {
+            Arc::make_mut(alpha).component = Some(part);
+        }
+        Ok(self)
+    }
+
+    /// Supply explicit original-domain samples for a continuous alpha legend
+    /// (`Linear`, `Log10` or `Continuous`), preserved in declaration order.
+    ///
+    /// Samples must be nonempty, finite and within the declared domain. For
+    /// `AlphaMapping::Continuous`, every sample must exist in its evaluated table.
+    pub fn examples(mut self, samples: impl IntoIterator<Item = f64>) -> Result<Self> {
+        let LegendBody::Alpha(alpha) = &mut self.body else {
+            return Err(Error::Data("examples require an alpha legend group".into()));
+        };
+        let validated = alpha.mapping.validate_explicit_examples(samples)?;
+        Arc::make_mut(alpha).examples = Some(AlphaSamples(
+            crate::decorations::legend::discrete::shared_slice(validated)?,
+        ));
+        Ok(self)
+    }
+
     /// Set the direction of increasing values on a colorbar or the layout
     /// of a swatch strip. Vertical swatches read from top to bottom.
     #[must_use]
@@ -338,7 +434,8 @@ impl LegendGroup {
         self
     }
 
-    /// Format the complete set of colorbar ticks and its optional explanation.
+    /// Format the complete set of colorbar ticks, continuous alpha samples or
+    /// threshold boundaries and its optional common explanation.
     #[must_use]
     pub fn format(mut self, format: NumericFormat) -> Self {
         self.format = Some(Arc::new(format));
@@ -346,18 +443,53 @@ impl LegendGroup {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        crate::operation::check()?;
         if let Some(title) = &self.title {
             title.validate_content("legend group title")?;
         }
-        if self.format.is_some() && !matches!(self.body, LegendBody::Colorbar(_)) {
-            return Err(Error::Data("numeric format requires a colorbar".into()));
+        if self.format.is_some() {
+            match &self.body {
+                LegendBody::Colorbar(_) => {}
+                LegendBody::Alpha(alpha) if alpha.mapping.has_numeric_guide() => {}
+                LegendBody::Alpha(alpha)
+                    if matches!(alpha.mapping.as_ref(), AlphaMapping::Categorical(_)) =>
+                {
+                    return Err(Error::Data(
+                        "numeric format is not supported for categorical alpha legend groups"
+                            .into(),
+                    ));
+                }
+                LegendBody::Alpha(_) => {
+                    return Err(Error::Data(
+                        "numeric format requires numeric alpha samples or threshold boundaries"
+                            .into(),
+                    ));
+                }
+                LegendBody::Entries(_) | LegendBody::Swatches(_) => {
+                    return Err(Error::Data(
+                        "numeric format requires a colorbar or numeric alpha legend group".into(),
+                    ));
+                }
+            }
         }
         if self.orientation == Orientation::Horizontal
-            && matches!(self.body, LegendBody::Entries(_))
+            && matches!(self.body, LegendBody::Entries(_) | LegendBody::Alpha(_))
         {
             return Err(Error::Data(
                 "horizontal orientation requires a colorbar or swatch strip".into(),
             ));
+        }
+        if let LegendBody::Alpha(alpha) = &self.body {
+            let Some(part) = alpha.component else {
+                return Err(Error::Data(
+                    "multi-part alpha legend symbol requires explicit component".into(),
+                ));
+            };
+            if part >= alpha.symbol.0.len() {
+                return Err(Error::Data(
+                    "alpha legend component is out of range for symbol".into(),
+                ));
+            }
         }
         Ok(())
     }

@@ -215,6 +215,9 @@ impl PartialEq for AlphaMapping {
     }
 }
 
+// PartialEq compares every float by exact binary64 bits and RawKey implements Eq.
+impl Eq for AlphaMapping {}
+
 /// The mapping and its already-computed whole-set guide presentation.
 #[derive(Debug, Default, PartialEq)]
 struct AlphaDeclaration {

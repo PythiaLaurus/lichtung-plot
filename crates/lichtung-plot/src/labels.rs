@@ -620,6 +620,24 @@ impl Labels {
         self.resolve_key_labels(domain, entries, &HashMap::new())
     }
 
+    pub(crate) fn resolve_alpha_categories(
+        &self,
+        entries: &[(crate::data::RawKey, f64)],
+    ) -> Result<Vec<String>, Error> {
+        let names = crate::data::source::collect_source(
+            entries
+                .iter()
+                .map(|(key, _)| Ok(format_raw_key_display(key))),
+        )?;
+        let pairs = crate::data::source::collect_source(
+            names
+                .iter()
+                .zip(entries)
+                .map(|(name, (key, _))| Ok((name.as_str(), key, None, false))),
+        )?;
+        self.resolve_key_domain("alpha legend categories", &pairs)
+    }
+
     pub(crate) fn axis_category_labels(
         &self,
         keys: &[crate::data::RawKey],
@@ -658,6 +676,7 @@ impl Labels {
         })?;
         crate::data::source::reserve_source(&mut resolved, entries.len())?;
         for &(raw, key, source_display, from_host) in entries {
+            crate::operation::check()?;
             let (display, used_humanize_only) = if let Some(label) = overrides.get(key) {
                 (label.label_content()?, false)
             } else if from_host {

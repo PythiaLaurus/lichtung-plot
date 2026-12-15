@@ -778,3 +778,133 @@ fn legend_groups_isolate_same_domain_colorbars_and_orientations() -> Result<()> 
     assert!(display.contains(">s0-0</text>") && display.contains(">s1-0</text>"));
     Ok(())
 }
+
+#[test]
+fn alpha_group_replaces_selected_part_once_and_formats_per_section() -> Result<()> {
+    use lichtung_plot::formatting::{NumericLabels, NumericOperand, NumericRole};
+    use lichtung_plot::{guides::Legend, layout::RelativeSpacing, scales::AlphaMapping};
+    use lichtung_plot::{style::StyleOverride, theme::PointOutlineTheme, NumericFormat};
+    use std::sync::{Arc, Mutex};
+
+    let line = Color::rgba(20, 40, 80, 0.6)?;
+    let rgb = Color::rgb(180, 30, 50);
+    let edge = Color::rgba(15, 25, 35, 0.85)?;
+    let outline = PointOutlineTheme::new(edge, RelativeSpacing::new(0.25)?)?;
+    let combined = LegendSymbol::combine([
+        LegendSymbol::line(line),
+        LegendSymbol::point(rgb.alpha(0.5)?).point_outline(StyleOverride::Set(outline))?,
+    ])?;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let fmt = NumericFormat::default().set_function(move |ctx| {
+        let domain = ctx.domain().unwrap();
+        let vals: Vec<_> = ctx
+            .values()
+            .iter()
+            .filter_map(|v| match v.operand() {
+                NumericOperand::Binary64(x) => Some(x),
+                _ => None,
+            })
+            .collect();
+        assert!(ctx.owner().plot_kind().is_none() && !ctx.owner().is_shared());
+        assert_eq!(
+            (
+                ctx.owner().canvas_cell(),
+                domain.data_limits(),
+                domain.scale_limits()
+            ),
+            (Some((0, 0)), None, (0., 8.))
+        );
+        assert_eq!(vals, [2., 6.]);
+        let mut g = log.lock().unwrap();
+        let id = g.len();
+        g.push(ctx.role());
+        Ok(
+            NumericLabels::new(vec![format!("s{id}-0"), format!("s{id}-1")])
+                .explanation(format!("u{id}")),
+        )
+    });
+    let linear = AlphaMapping::Linear {
+        domain: [0., 8.],
+        range: [0., 1.],
+    };
+    let legend = Legend::groups([
+        LegendGroup::alpha(linear.clone(), combined)?
+            .component(1)?
+            .examples([2., 6.])?
+            .format(fmt.clone()),
+        LegendGroup::alpha(linear, LegendSymbol::line(line))?
+            .examples([2., 6.])?
+            .format(fmt),
+    ])?;
+
+    let frame = Canvas::grid(1, 1)?
+        .panel(0, 0, legend)?
+        .render_for_picking()?;
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [NumericRole::PointAlphaLabels, NumericRole::LineAlphaLabels]
+    );
+    let panel = PanelPath::from((0, 0));
+    let out = frame.output();
+    for section in [0, 1] {
+        assert!(out
+            .text_metrics_in(&panel, TextTarget::guide_explanation(section))?
+            .visible_bounds()
+            .is_some());
+    }
+    let display = svg(out)?;
+    assert!(display.contains(">s0-0<") && display.contains(">s1-0<") && display.contains(">u1<"));
+
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let circle = doc
+        .descendants()
+        .find(|n| n.has_tag_name("circle"))
+        .unwrap();
+    let coord = |attr| circle.attribute(attr).unwrap().parse::<f64>().unwrap();
+    let hits = frame.hit_test((coord("cx"), coord("cy")))?;
+    let got: Vec<_> = hits.iter().map(|h| h.guide().unwrap()).collect();
+    let sym = |part, color, outline| GuideHit::Symbol {
+        section: 0,
+        index: 0,
+        part,
+        color,
+        outline,
+    };
+    assert_eq!(
+        got,
+        [&sym(1, rgb.alpha(0.25)?, Some(edge)), &sym(0, line, None)]
+    );
+    Ok(())
+}
+
+#[test]
+fn alpha_group_rejects_invalid_declaration_and_defers_multipart_component() -> Result<()> {
+    use lichtung_plot::{data::RawKey, guides::Legend, scales::AlphaMapping};
+
+    let sym = LegendSymbol::point(Color::rgb(20, 40, 60));
+    let full = |extra| AlphaMapping::Continuous {
+        domain: [0., 1.],
+        evaluated: [0., 0.125, 0.25, 0.5, 0.75, 1.]
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| (x, if i == 1 { extra } else { x }))
+            .collect(),
+    };
+    assert!(LegendGroup::alpha(full(1.5), sym.clone()).is_err());
+    assert!(LegendGroup::alpha(full(0.2), sym.clone())?
+        .examples([0., 0.3, 1.])
+        .is_err());
+
+    let combined = LegendSymbol::combine([LegendSymbol::line(None), sym.clone()])?;
+    let pending = LegendGroup::alpha(full(0.2), combined)?;
+    assert!(Legend::groups([pending.clone()]).is_err());
+    assert!(Legend::groups([pending.component(1)?]).is_ok());
+
+    let cat = AlphaMapping::Categorical(vec![(RawKey::from("low"), 0.2)]);
+    assert!(Legend::groups([
+        LegendGroup::alpha(cat, sym)?.format(lichtung_plot::NumericFormat::default())
+    ])
+    .is_err());
+    Ok(())
+}

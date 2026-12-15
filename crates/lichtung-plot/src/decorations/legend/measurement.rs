@@ -169,7 +169,9 @@ fn guide_intrinsics(
                 let width = super::continuous::intrinsic_width(color, theme, metrics)?;
                 Some((width.times(1), width))
             }
-            GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_) => None,
+            GuideSectionBody::Symbols(_)
+            | GuideSectionBody::Alpha(_)
+            | GuideSectionBody::AuthoredAlpha(_) => None,
         };
         let explanation = explanation_widths(section.symbol_explanation(), theme)?;
         sections.push(SectionIntrinsics {
@@ -501,7 +503,9 @@ fn measure_section(
 ) -> Result<MeasuredSection, PlanError> {
     if matches!(
         section.body,
-        GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_)
+        GuideSectionBody::Symbols(_)
+            | GuideSectionBody::Alpha(_)
+            | GuideSectionBody::AuthoredAlpha(_)
     ) {
         count_gaps(section.entries().len())?;
     }
@@ -654,6 +658,7 @@ fn measure_section(
         color: match &section.body {
             GuideSectionBody::Symbols(_)
             | GuideSectionBody::Alpha(_)
+            | GuideSectionBody::AuthoredAlpha(_)
             | GuideSectionBody::Swatches(_) => None,
             GuideSectionBody::ContinuousColor(descriptor) => Some(ColorSection {
                 descriptor: Arc::clone(descriptor),
@@ -998,7 +1003,9 @@ fn measure_layout(
                         compact,
                     });
                 }
-                GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_) => {}
+                GuideSectionBody::Symbols(_)
+                | GuideSectionBody::Alpha(_)
+                | GuideSectionBody::AuthoredAlpha(_) => {}
             }
         }
         &adjusted
@@ -1102,7 +1109,9 @@ pub(super) fn panel_intrinsics(
         }
         let horizontal = section.is_horizontal(placement);
         let section_height = match &section.body {
-            GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_) => {
+            GuideSectionBody::Symbols(_)
+            | GuideSectionBody::Alpha(_)
+            | GuideSectionBody::AuthoredAlpha(_) => {
                 let mut height = 0;
                 for entry in &intrinsics[ordinal].entries {
                     height = height.max(add(entry.key.ascent, entry.key.descent)?);

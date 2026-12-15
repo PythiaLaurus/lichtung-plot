@@ -1119,8 +1119,12 @@ impl Legend {
             }
             for (index, (entry, slot)) in section.entries().iter().zip(&layout.entries).enumerate()
             {
-                let authored = match entry.identity {
-                    GuideEntryIdentity::Authored(id) => Some((ordinal, id as usize)),
+                let authored = match (&section.body, &entry.identity) {
+                    (_, GuideEntryIdentity::Authored(id)) => Some((ordinal, *id as usize)),
+                    (
+                        discrete::GuideSectionBody::AuthoredAlpha(_),
+                        GuideEntryIdentity::AlphaMember(member),
+                    ) => Some((ordinal, member.ordinal as usize)),
                     _ => None,
                 };
                 entry
