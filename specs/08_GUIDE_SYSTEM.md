@@ -238,12 +238,63 @@ without fabricating RGBA. An image part cannot be the coefficient target of
 changing other parts of a combined key. Image symbols remain unavailable in
 Canvas recipes like the other `LegendSymbol` declarations.
 
+`LegendSymbol::build(callback)` accepts `Fn() -> Result<Element> + Send + Sync + 'static`
+and adds one callback-built local key without executing the callback at declaration,
+cloning, equality, inspection or recipe capture. The callback returns a standalone
+local Element and never receives a backend, mutable scene or Output handle. When
+the key is effective, the callback runs once per clone-stable native declaration
+identity (`InstanceId`, not a pointer address) in the current operation before
+measurement. Only the validated returned local Element is cached operation-locally;
+each effective theme prepares its own local DrawOps from that frozen return, so a
+shared declaration never reuses another theme's prepared operations. Clones,
+repeated key references, layout feedback, preflight retries, picking and later
+exports reuse the same return and frozen geometry without invoking the callback
+again. Hidden, suppressed or replaced declarations are not invoked. In replacement
+content all native `LegendRef` targets are validated before authored entries are
+prepared, so an unresolved or ambiguous reference prevents even earlier build
+callbacks from executing. Callback errors are returned unchanged and remain
+retryable; no internal lock is held while invoking the callback.
+
+Returned local geometry may contain paths (including holes and fill rules),
+polygons, rectangles, inline points/lines/segments/arcs/curves/ribbons, image
+assets and nested groups with local transforms, relative group placement,
+offsets, clips, opacity/compositing and local path effects. Host/read-element
+environments, data-bound templates or markers, non-local data/panel/figure
+coordinate spaces, text/path text, PixelImage, pre-rendered frozen fragments,
+nested Element::custom callbacks (recursive callbacks), and responsive
+Element::layout component groups at any nested depth are rejected explicitly;
+callback keys do not yet implement the responsive component protocol.
+The callback key shares the image key box rules: `KeySize::Native`,
+positive finite explicit CSS dimensions, or `KeySize::Intrinsic` from an
+explicit local viewport or the measured clipped local ink (requiring visible ink
+or a viewport); `.fit(ObjectFit)` and `.position(ObjectPosition)` use the
+same sizing-before-positioning and clipping semantics without pre-rasterizing.
+Framing feeds the actual fit affine through native local-element projection rather
+than scaling serialized operands by one scalar. Geometry, clips, negative origins,
+holes and inline images transform by that same affine; screen-space stroke width,
+caps, joins and dash cycle remain true final CSS-space stroke (a 3:1 Fill keeps a
+2px butt stroke rather than tripling it), coordinate gradients, hatches and tiles
+carry composed affine matrices, and picking replays the same projected operations.
+Uniform local-space strokes scale exactly; a non-uniformly scaled
+`StrokeSpace::Local` stroke is rejected explicitly instead of being approximated
+or silently rasterized. Explicit or intrinsic larger boxes reserve real key and
+legend space before placement; viewport or frame clipping, transparent regions and
+vector publication remain exact. Visible callback-built ink returns
+`GuideHit::Custom { section, index, part }` with the real flattened part
+ordinal and no fabricated RGBA; transparent regions pass through to underlying
+keys. Callback parts are invalid alpha coefficient targets (explicit error),
+while selecting another component of a combined key preserves the callback part.
+Callback keys are unavailable in Canvas recipes like other LegendSymbol
+declarations; callback declarations are never serialized into TOML.
+
 In a Rust `PickFrame`, a point, line, outlined fill or part of an overlay
-returns `GuideHit::Symbol { section, index, part, color, outline }`. These
-are the source section, key ordinal and flattened part ordinal (zero-based),
-and the original body or line RGBA and optional outline RGBA. Body and
-outline are one pick owner. Only visible parts contribute hits, front to
-back. The panel is the actual Canvas anchor. A lone outline-free fill
+returns `GuideHit::Symbol { section, index, part, color, outline }` with the
+original body or line RGBA and optional outline RGBA. A callback key or image
+key returns `GuideHit::Custom { section, index, part }` or
+`GuideHit::Image { section, index, part }` without fabricating a color. Hits
+report the source section, key ordinal and flattened part ordinal (zero-based).
+Body and outline are one pick owner. Only visible parts contribute hits, front
+to back. The panel is the actual Canvas anchor. A lone outline-free fill
 retains the swatch contract below.
 
 In Python, import `LegendGroup`, `LegendEntry` and `LegendSymbol` from
@@ -264,8 +315,8 @@ literal RGBA.
   disables the stroke.
 - `LegendSymbol.combine(parts)` captures a nonempty ordered sequence of
   `LegendSymbol` values. A `"symbol"` hit exposes `section`, `index`,
-  `part`, `color` and optional `outline` on `hit.guide`. Other kinds have
-  `part` and `outline` set to `None`.
+  `part`, `color` and optional `outline` on `hit.guide`. `"image"` and
+  `"custom"` hits also expose `part`, without fabricated color or outline.
 - `LegendSymbol.image(asset, *, fit="contain", position="center",
   key_size="native")` takes a `composition.ImageAsset` directly, with no
   intermediate image or implicit path read. `fit` follows `ObjectFit` and
@@ -276,6 +327,18 @@ literal RGBA.
   A visible "image" hit exposes the real zero-based `section`, `index` and
   `part`, with `color`, `outline`, `value` and other inapplicable fields
   `None`. Image parts remain invalid alpha coefficient targets.
+- `LegendSymbol.build(callback, *, fit="contain", position="center",
+  key_size="native")` takes a no-argument Python callable returning an `Element`
+  and follows the same option validation and native callback-key rules above.
+  The callback runs once per declaration identity in the active operation while
+  its Python roots are pinned, retains its original exception type and traceback,
+  and can be retried after failure. Python symbol, entry, group, legend content,
+  Canvas/Plot copies and readback keep the callback alive independently; replacing
+  a declaration releases its roots and frozen output/picking frames do not retain
+  non-projection callback roots. A visible custom key reports
+  `kind == "custom"`, real `section`, `index` and `part`, with `color`, `outline`
+  and other inapplicable fields `None`. Responsive `Element::layout` results,
+  nested custom callbacks and host/data-bound elements are rejected explicitly.
 
 Use the [Canvas grid anchor](05_LAYOUT_SYSTEM.md) as the owner.
 
@@ -581,6 +644,24 @@ before any selected alpha or continuous colorbar formatter runs; missing or
 ambiguous references report the owning legend and requested raw kind, fields,
 channel or member, listing candidate fields/channels for disambiguation.
 
+Python `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None)`
+exposes the same four lowercase `kind` literals (`"entries"`, `"swatches"`,
+`"colorbar"`, `"alpha"`), mutually exclusive raw `field` or ordered `fields`,
+and the existing `scales.ScaleChannel`. `.entry(value)`, `.entry_pair(pairs)`,
+`.alpha_sample(raw)` and `.alpha_interval(lo, hi)` select members with the same
+structural validation and native errors. Raw keys use the existing Python
+`RawKey` protocol, preserving Boolean/integer/string/tuple identities and
+ordered field/key pairs. Read-only `kind`, `field_key`, `fields_keys`,
+`channel_value`, `entry_value`, `entry_pairs`, `alpha_sample_value` and
+`alpha_interval_bounds` mirror the native declaration. Python
+`Plot`/`Canvas.legend_content(replace=...)` accepts `LegendRef` mixed with
+`LegendGroup`, and `LegendGroup.entries(...)` accepts `LegendEntry` mixed with
+entry `LegendRef`; readback returns actual `LegendRef` or `LegendGroup` values.
+Independent groups, panel placement, `Legend.groups` and incremental
+`prepend`/`append` continue to reject native references without an automatic
+baseline. Incremental edit operations and the deferred
+`target`/`unit`/`domain`/`owner` limiters are not exposed in Python yet.
+
 Reusing a native group preserves its complete prepared section, title, glyph
 paints, sources, projection mask, numeric format scope and hit semantics;
 reusing a member preserves its prepared label, glyph/key, sources, projection
@@ -698,8 +779,8 @@ Python `hit.guide` returns the same read-only `GuideHit` as for swatches.
 `"colorbar_bin"` exposes `lower`, `upper`, `closed` (using `IntervalKey.closed`
 spellings) and `color`. Both bins and `"swatch"` hits retain the original RGBA
 `Color`. A `"symbol"` hit preserves `part`, `color` and optional `outline`; an
-`"image"` hit preserves the real `section`, `index` and `part` and has no
-fabricated paint, so `color` and `outline` are `None`. Fields that do not apply
+`"image"` or `"custom"` hit preserves the real `section`, `index` and `part` and
+has no fabricated paint, so `color` and `outline` are `None`. Fields that do not apply
 to the current kind—including `axis`, `is_minor`, `numeric_operand` and
 `category_key` on legend hits—return `None`.
 

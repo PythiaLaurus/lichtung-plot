@@ -7,9 +7,11 @@ from xml.etree import ElementTree
 import pytest
 
 from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text, scatter
-from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendRef, LegendSymbol
 from lichtung_plot.layout import PanelPath
-from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, Normalization
+from lichtung_plot.scales import (
+    AlphaMapping, ColorDomain, ContinuousColorScale, Normalization, ScaleChannel,
+)
 from lichtung_plot.text import TextTarget
 
 
@@ -263,3 +265,95 @@ def test_legend_content_getter_and_slot_replace_independent_groups():
     del kept
     gc.collect()
     assert a_ref() is None
+
+
+def test_legend_ref_raw_keys_readback_and_sequence_errors():
+    reference = LegendRef.group(
+        "entries", field=True, channel=ScaleChannel.POINT_COLOR,
+    ).entry_pair([(True, 1), ("site", "A")])
+    assert reference.field_key is True and type(reference.field_key) is bool
+    assert reference.channel_value is ScaleChannel.POINT_COLOR
+    assert reference.entry_pairs == ((True, 1), ("site", "A"))
+    assert [type(value) for value in reference.entry_pairs[0]] == [bool, int]
+    assert reference != LegendRef.group(
+        "entries", field=True, channel=ScaleChannel.POINT_COLOR,
+    ).entry_pair([(1, 1), ("site", "A")])
+
+    failure = LookupError("length refused")
+
+    class BadLength(list):
+        def __len__(self):
+            raise failure
+
+    with pytest.raises(LookupError) as caught:
+        LegendRef.group("entries", fields=BadLength([True]))
+    assert caught.value is failure
+    with pytest.raises(LookupError) as caught:
+        LegendRef.group("entries").entry_pair(BadLength([(True, 1)]))
+    assert caught.value is failure
+
+
+def test_legend_symbol_build_custom_hit_and_python_roots():
+    from lichtung_plot import Element
+    from lichtung_plot.layout import PanelPath, RectRef
+    from lichtung_plot.style import Paint
+
+    calls = []
+
+    def build():
+        calls.append(1)
+        return Element.rect(-6.0, -4.0, 12.0, 8.0).fill(
+            Paint.solid(Color(20, 120, 180))
+        )
+
+    callback = weakref.ref(build)
+    symbol = LegendSymbol.build(build, key_size=(40.0, 20.0))
+    combined = LegendSymbol.combine([LegendSymbol.fill(Color(1, 2, 3)), symbol])
+    page = Canvas.grid(1, 1).panel(0, 0, combined)
+    del build, symbol, combined
+    gc.collect()
+    assert callback() is not None and calls == []
+
+    frame = page.render_for_picking()
+    assert calls == [1]
+    panel = frame.output.layout_report().rect(
+        RectRef.panel(PanelPath.root().panel(0, 0))
+    )
+    hits = frame.hit_test(panel.left + panel.width * 0.5, panel.top + panel.height * 0.5)
+    guide = next(hit.guide for hit in hits if hit.guide.kind == "custom")
+    assert (guide.section, guide.index, guide.part) == (0, 0, 1)
+    assert guide.color is None and guide.outline is None
+
+    copied = page.copy()
+    page.panel(0, 0, Text("replacement"), overwrite=True)
+    gc.collect()
+    assert callback() is not None
+    del copied
+    gc.collect()
+    assert callback() is None
+
+
+def test_legend_symbol_build_callback_exception_retry():
+    from lichtung_plot import Element
+    from lichtung_plot.style import Paint
+
+    class Failure(Exception):
+        pass
+
+    failure = Failure("authored callback failure")
+    calls = []
+
+    def build():
+        calls.append(1)
+        if len(calls) == 1:
+            raise failure
+        return Element.rect(-4.0, -3.0, 8.0, 6.0).fill(
+            Paint.solid(Color(1, 2, 3))
+        )
+
+    page = Canvas.grid(1, 1).panel(0, 0, LegendSymbol.build(build))
+    with pytest.raises(Failure) as caught:
+        page.render()
+    assert caught.value is failure
+    page.render()
+    assert len(calls) == 2

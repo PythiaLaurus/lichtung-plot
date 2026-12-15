@@ -684,7 +684,7 @@ impl LayoutReport {
                 node.children.push(plan.report_grid(root, height)?);
             }
             (MeasuredRootContent::Canvas(plan), RootSource::Canvas(source)) => {
-                let (grid, free_nodes, grid_cells) = source.report_layout(plan, height)?;
+                let (grid, free_nodes, grid_cells) = source.report_layout(root, plan, height)?;
                 if let Some(grid) = grid {
                     node.children.push(grid);
                 }

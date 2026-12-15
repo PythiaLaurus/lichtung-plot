@@ -696,6 +696,11 @@ positions but yield no hit.
 
 For custom keys, supply entries in display order. `LegendSymbol.combine`
 overlays parts from back to front, so the marker below sits on the line.
+`LegendSymbol.build(callback, *, fit="contain", position="center",
+key_size="native")` builds one local key from a no-argument callback returning
+an `Element`; Python holds the callback only while a declaration or owner keeps
+it alive, and visible ink reports `kind == "custom"` with real section, index
+and part and no fabricated color.
 
 ```python
 from lichtung_plot import Canvas, Color, Text
@@ -785,8 +790,26 @@ immutable `guides.LegendContent` with read-only `is_auto`, `is_replace`,
 `prepend_groups`, `append_groups` and `replace_groups` (`None` unless the plan
 replaces the legend). Returned groups are real `LegendGroup` values that keep
 their own formatter callbacks alive independently of the owner or other
-groups. Group inputs reject strings, mappings and iterator-only inputs such as
-generators and sets, and preserve errors raised by sequence protocols.
+groups; `replace_groups` returns actual `LegendRef` values where references
+were declared. Group inputs reject strings, mappings and iterator-only inputs
+such as generators and sets, and preserve errors raised by sequence protocols.
+
+`guides.LegendRef.group(kind, *, field=None, fields=None, channel=None)`
+addresses native legend groups or members in `replace=` plans. `kind` is one of
+`"entries"`, `"swatches"`, `"colorbar"` or `"alpha"`; raw `field` and ordered
+`fields` are mutually exclusive; `channel` is a `scales.ScaleChannel`. Chain
+`.entry(value)`, `.entry_pair(pairs)`, `.alpha_sample(raw)` or
+`.alpha_interval(lo, hi)` to select a member. Read-only `kind`, `field_key`,
+`fields_keys`, `channel_value`, `entry_value`, `entry_pairs`,
+`alpha_sample_value` and `alpha_interval_bounds` mirror the native declaration,
+preserving raw Boolean/integer/string/tuple keys and ordered field/key pairs.
+`replace=` accepts `LegendRef` mixed with `LegendGroup`, and
+`LegendGroup.entries(...)` accepts `LegendEntry` mixed with entry `LegendRef`.
+References require the owner's automatic baseline: independent groups, panels,
+`Legend.groups` and incremental `prepend=`/`append=` reject them, while hidden
+or dormant owners keep structural validation without target lookup. Incremental
+edit operations and the `target`/`unit`/`domain`/`owner` limiters are not
+exposed yet.
 
 ### Read guide hits
 
@@ -800,6 +823,7 @@ Use `guide.kind` to select the applicable fields:
 | --- | --- |
 | `"swatch"` | `color` is the original RGBA `Color`. |
 | `"symbol"` | `part` is the zero-based position in the flattened key, including transparent parts. `color` is the fill or line RGBA and `outline` is the outline RGBA or `None`. |
+| `"custom"` | `part` is the zero-based position in the flattened key; `color` and `outline` are `None`. |
 | `"colorbar_tick"` | `value` is the original float, before scaling or label formatting. |
 | `"colorbar_bin"` | `lower` and `upper` are the original boundaries, `closed` identifies the included endpoints, and `color` is the bin's RGBA `Color` before compositing. |
 

@@ -307,3 +307,235 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
     assert!(empty.elements().is_empty());
     Ok(())
 }
+
+use lichtung_plot::{
+    layout::{
+        ComponentIntrinsicContext, ComponentLayout, ComponentMeasureContext, ComponentOutcome,
+        ComponentPlan, Constraints, Requirements,
+    },
+    Element, Theme,
+};
+use std::sync::{Arc, Mutex};
+
+fn flat_theme() -> lichtung_plot::Result<Theme> {
+    use lichtung_plot::layout::{GridGap, Insets};
+    let base = Theme::publication();
+    let comp = base
+        .composition()
+        .clone()
+        .root_padding(Insets::zero())?
+        .canvas_grid_gap(GridGap::zero())?;
+    base.customize().composition(comp).build()
+}
+
+fn red(x: f64, y: f64) -> lichtung_plot::Result<Element> {
+    use lichtung_plot::{elements::Path2D, Color};
+    Ok(Element::path(Path2D::rect(x, y, 12., 8.)?)
+        .fill_paint(Color::rgb(255, 0, 0))
+        .no_stroke())
+}
+
+fn grid_panel(group: Element, theme: Theme) -> lichtung_plot::Result<Canvas> {
+    Canvas::grid(1, 1)?.theme(theme).panel(0, 0, group)
+}
+
+#[test]
+fn responsive_badge_wraps_and_reports_real_hard_minimum() -> lichtung_plot::Result<()> {
+    use super::assets::sample;
+    use lichtung_plot::{
+        elements::Path2D,
+        errors::{AddressRole, DiagnosticKind, FitKind},
+        layout::{BadgeLayout, LayoutRect},
+        Color,
+    };
+    let theme = flat_theme()?;
+    let badge = || -> lichtung_plot::Result<Element> {
+        Element::group([
+            Element::path(Path2D::rect(0., 0., 12., 8.)?)
+                .fill_paint(Color::rgb(255, 0, 0))
+                .no_stroke(),
+            Element::path(Path2D::rect(0., 0., 28., 8.)?)
+                .fill_paint(Color::rgb(0, 0, 255))
+                .no_stroke(),
+        ])
+        .layout(BadgeLayout)
+    };
+    let canvas = grid_panel(badge()?, theme.clone())?;
+    let natural = canvas.clone().layout_report()?;
+    assert_px(natural.viewport().width(), 44.0);
+    assert_px(natural.viewport().height(), 8.0);
+    let frame = canvas.clone().width(28).render_for_picking()?;
+    assert_px(frame.output().layout_report()?.viewport().height(), 20.0);
+    let pixels = frame.output().pixels()?;
+    assert_eq!(sample(&pixels, 1., 1.), [255, 0, 0, 255]);
+    assert_eq!(sample(&pixels, 1., 13.), [0, 0, 255, 255]);
+    assert_eq!(frame.hit_test((1., 13.))?.len(), 1);
+
+    let err = canvas.clone().size(27, 20).render().unwrap_err();
+    let diagnostic = err.diagnostic().unwrap();
+    assert!(diagnostic.message().contains("child 1") && diagnostic.message().contains("28"));
+    let DiagnosticKind::LayoutConflict { reason } = diagnostic.kind() else {
+        panic!("expected layout conflict");
+    };
+    assert_eq!(reason.kind, FitKind::Constraint);
+    let last = reason.address.segments().last().unwrap();
+    assert_eq!(
+        (last.role, last.slot_index),
+        (AddressRole::ComponentChild, 1)
+    );
+    let err = Canvas::free()
+        .theme(theme)
+        .size(28, 16)
+        .panel_at(badge()?, LayoutRect::fraction(0., 0., 1., 1.)?)?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("CanvasFreePanel") && err.contains("child 1"));
+    Ok(())
+}
+
+type PlanSlot = Arc<Mutex<Option<ComponentPlan>>>;
+#[derive(Default)]
+struct ProbeLayout {
+    min: (f64, f64),
+    overflow: bool,
+    reuse: bool,
+    child: PlanSlot,
+    plan: PlanSlot,
+}
+impl ProbeLayout {
+    fn new(min: (f64, f64)) -> Self {
+        Self {
+            min,
+            ..Self::default()
+        }
+    }
+}
+impl ComponentLayout for ProbeLayout {
+    fn intrinsic(
+        &self,
+        _: &mut ComponentIntrinsicContext<'_>,
+    ) -> lichtung_plot::Result<Requirements> {
+        Requirements::new((40., 24.), (40., 24.), false)
+    }
+    fn measure(
+        &self,
+        ctx: &mut ComponentMeasureContext<'_>,
+        c: Constraints,
+    ) -> lichtung_plot::Result<ComponentOutcome> {
+        if self.reuse {
+            if let Some(plan) = self.plan.lock().unwrap().clone() {
+                return Ok(ComponentOutcome::Measured(plan));
+            }
+        }
+        let mut placements = Vec::new();
+        for index in 0..ctx.len() {
+            let min = if index == 0 { self.min } else { (0., 0.) };
+            let child = match ctx.measure_child(
+                index,
+                Constraints::new(min.0, c.max_width, min.1, c.max_height)?,
+            )? {
+                ComponentOutcome::Measured(plan) => plan,
+                ComponentOutcome::Miss(miss) => return Ok(ComponentOutcome::Miss(miss)),
+            };
+            if index == 0 {
+                *self.child.lock().unwrap() = Some(child);
+            }
+            let x = if index == 0 { 5. } else { 25. };
+            placements.push(ctx.place(index, (x, 3.))?);
+        }
+        let outcome = if self.overflow {
+            let placement = placements[0].clone();
+            ctx.finish((40., 24.), std::iter::repeat(placement))?
+        } else {
+            let mut iter = placements.into_iter();
+            ctx.finish((40., 24.), std::iter::from_fn(move || iter.next()))?
+        };
+        if let ComponentOutcome::Measured(plan) = &outcome {
+            *self.plan.lock().unwrap() = Some(plan.clone());
+        }
+        Ok(outcome)
+    }
+}
+
+#[test]
+fn responsive_layout_preserves_plan_origin_and_child_viewport() -> lichtung_plot::Result<()> {
+    use super::assets::sample;
+    use lichtung_plot::layout::{InkExtent, Rect};
+    let theme = flat_theme()?;
+    let red_px = [255, 0, 0, 255];
+    let layout = ProbeLayout::new((0., 0.));
+    let slot = Arc::clone(&layout.plan);
+    let frame = grid_panel(
+        Element::group([red(-7., -33.)?]).layout(layout)?,
+        theme.clone(),
+    )?
+    .render_for_picking()?;
+    let plan = slot.lock().unwrap().clone().unwrap();
+    assert_eq!(plan.size(), (40., 24.));
+    assert_eq!(plan.ink(), InkExtent::Bounds(Rect::new(5., 3., 12., 8.)?));
+    let pixels = frame.output().pixels()?;
+    assert_eq!(sample(&pixels, 6., 4.), red_px);
+    assert!(frame.hit_test((1., 1.))?.is_empty());
+    assert_eq!(frame.hit_test((6., 4.))?.len(), 1);
+
+    let layout = ProbeLayout::new((0., 0.));
+    let child_slot = Arc::clone(&layout.child);
+    let plan_slot = Arc::clone(&layout.plan);
+    let child = Element::group([red(-7., -33.)?]).viewport(Rect::new(-10., -35., 18., 13.)?);
+    let frame = grid_panel(Element::group([child]).layout(layout)?, theme)?.render_for_picking()?;
+    let child_plan = child_slot.lock().unwrap().clone().unwrap();
+    assert_eq!(child_plan.size(), (18., 13.));
+    assert_eq!(
+        child_plan.ink(),
+        InkExtent::Bounds(Rect::new(3., 2., 12., 8.)?)
+    );
+    assert!(child_plan.clips().contains(&Rect::new(0., 0., 18., 13.)?));
+    let plan = plan_slot.lock().unwrap().clone().unwrap();
+    assert_eq!(plan.ink(), InkExtent::Bounds(Rect::new(8., 5., 12., 8.)?));
+    let pixels = frame.output().pixels()?;
+    assert_eq!(sample(&pixels, 9., 6.), red_px);
+    assert_ne!(sample(&pixels, 7., 5.), red_px);
+    assert!(frame.hit_test((7., 5.))?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn responsive_finish_is_single_pass_and_rejects_stale_or_extra_placements(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::{InkExtent, Rect};
+    let theme = flat_theme()?;
+    let layout = ProbeLayout::new((20., 15.));
+    let child_slot = Arc::clone(&layout.child);
+    let plan_slot = Arc::clone(&layout.plan);
+    let group = Element::group([red(0., 0.)?, red(0., 0.)?]).layout(layout)?;
+    let canvas = grid_panel(group, theme.clone())?;
+    let _ = canvas.render_for_picking()?;
+    let child = child_slot.lock().unwrap().clone().unwrap();
+    assert_eq!(child.size(), (20., 15.));
+    assert_eq!(child.ink(), InkExtent::Bounds(Rect::new(0., 0., 12., 8.)?));
+    assert_eq!(
+        plan_slot.lock().unwrap().clone().unwrap().size(),
+        (40., 24.)
+    );
+
+    let mut layout = ProbeLayout::new((0., 0.));
+    layout.overflow = true;
+    let overflow = grid_panel(
+        Element::group([red(0., 0.)?]).layout(layout)?,
+        theme.clone(),
+    )?;
+    let err = overflow.render().unwrap_err().to_string();
+    assert!(err.contains("capacity"), "{err}");
+
+    let mut layout = ProbeLayout::new((0., 0.));
+    layout.reuse = true;
+    let stale = grid_panel(Element::group([red(0., 0.)?]).layout(layout)?, theme)?;
+    stale.clone().render()?;
+    assert!(stale
+        .render()
+        .unwrap_err()
+        .to_string()
+        .contains("another host or constraints"));
+    Ok(())
+}
