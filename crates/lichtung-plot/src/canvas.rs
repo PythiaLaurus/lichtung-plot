@@ -722,6 +722,19 @@ impl Canvas {
         self.placements.get_free_rect(&path)
     }
 
+    /// Resolve a free-panel selector to its canonical owner path without enumerating
+    /// all free panels. Host callback owners may use this for a named panel path.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn free_panel_path(&self, path: impl Into<PanelPath>) -> Option<PanelPath> {
+        let path = path.into();
+        let order = self.placements.resolve_free_order(&path).ok()?;
+        Some(
+            self.placements
+                .owner_path(self.placements.grid_len() + order),
+        )
+    }
+
     /// Replace the declared [`crate::layout::LayoutRect`] of an existing free panel
     /// without changing its content, identity, or declaration stacking order.
     pub fn set_rect(

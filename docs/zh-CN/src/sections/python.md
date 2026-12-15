@@ -55,6 +55,14 @@ Plot 和 Canvas 的配置方法修改并返回同一个拥有者。`.copy()` 得
 canvas（包括携带切线的 placement 与 composition plan）；Style 捕获与 `apply_style`
 则保留已声明的切线。
 
+`Canvas.free()` 创建无网格画布；用 `canvas.panel(item, *, rect, name=None)`
+放置面板，`rect` 可为父内容框比例四元组或 `layout.LayoutRect.fraction(...)`／
+`.pixels(...)`。`free_panels()` 按声明顺序返回带有真实 `PanelPath`、可选名称和
+`LayoutRect` 的面板；`get_rect(path)` 读取声明，`set_rect(path, new_rect)` 返回原
+Canvas。有名与无名自由板可与 grid／split 同画面使用；`Output.layout_report()` 中
+`RectRef.panel(path)` 给出冻结实测的 `Rect`，区别于作者声明的矩形。原网格面板调用、
+具名模板和图片选项保持不变，混用或非法输入会明确报错。
+
 `coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
 面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）。
 `coordinates.Axis.from_panel(path, axis)` 借用已放置 Plot 的主数值轴，路径可为锚点名、

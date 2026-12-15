@@ -2706,6 +2706,27 @@ Recipe capture (`Full`, `Layout`, and `Style` scopes) and `apply_style`
 explicitly reject `Canvas::free()` and any `Canvas` containing free panels
 rather than silently dropping free-panel declarations.
 
+Python mirrors free panels through `Canvas.free()`, `layout.LayoutRect.fraction`
+and `.pixels`, `Canvas.panel(item, *, rect, name=None)` (returning the same
+Canvas), `Canvas.free_panels()`, `Canvas.get_rect(path)` and
+`Canvas.set_rect(path, new_rect)` (returning the same Canvas). A bare Python
+four-tuple `(left, top, width, height)` is fractional; `LayoutRect` values retain
+their explicit fraction or fixed-CSS-pixel kind and expose `left`, `top`,
+`width`, `height`, `is_fraction`, `is_pixels` and equality. `free_panels()`
+returns `layout.FreePanel` values in declaration order with the canonical
+`PanelPath`, optional unique name and declared `LayoutRect`; named free paths
+resolve alongside canonical free paths in rect and frozen-report selectors.
+`Canvas.get_rect` reads the declared `LayoutRect` (or `None` when absent), distinct
+from `Output.layout_report().rect(RectRef.panel(path))`, which reads the frozen
+measured `Rect`. Existing grid panel forms, named templates and image options
+remain unchanged; `Canvas.free()` rejects forged grid placement and mixed or
+invalid free declarations explicitly. Python retains plot callback roots by the
+real canonical panel identity (never a synthesized cell tuple): active
+projection roots remain in frozen outputs, while gridline and legend-content
+callbacks remain only with declarations/preparation; copies, failed edits and
+previously frozen outputs keep their independent snapshots. Nested facets are
+not exposed by this Python free-panel entry point.
+
 #### Independent numeric, temporal and categorical axes (Canvas)
 
 `coordinates::Axis::{bottom,top,left,right}(input)?` takes one of:
