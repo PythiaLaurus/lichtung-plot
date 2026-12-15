@@ -69,7 +69,12 @@ carrying cuts), while `Style` capture and `apply_style` preserve the declared
 cuts.
 
 `coordinates.Ticks.major(axis)` and `Ticks.minor(axis)` capture standalone
-major/minor tick bands (with `show_labels(bool)`) for Canvas panels;
+major/minor tick bands (with `show_labels(bool)`) for Canvas panels.
+`coordinates.Axis.from_panel(path, axis)` borrows a placed Plot's primary
+numeric axis using an anchor name, `(row, column)` or `PanelPath` and an
+`AxisRef` or `"x"`/`"y"`; `get_source()` reads back that exact pair (`None` for
+standalone axes), while Canvas resolves it on every layout so supplier
+callbacks stay at their original anchor and frozen outputs remain unchanged.
 `guides.Legend.groups([...])` stacks independent `LegendGroup` sections in one
 panel. `guides.LegendGroup.colorbar(scale, *, domain=None, title=None,
 format=None, orientation="vertical")` can supply `domain=ColorDomain(...)` for

@@ -573,6 +573,13 @@ the anchor and retiring them when replaced. Marks and bands, including hidden
 label variants, expose the same `axis_tick` hits through
 `Canvas.render_for_picking()`.
 
+`Axis.from_panel(path, axis)` borrows one placed Plot's primary numeric axis
+using a panel name, `(row, column)` or `PanelPath`, and `"x"`, `"y"` or an
+`AxisRef`. It binds no supplier arrays or callbacks; `get_source()` returns the
+exact `(PanelPath, AxisRef)` pair, or `None` for a standalone axis. Canvas
+resolves the source on each layout, keeping supplier callbacks alive only at
+the original Plot anchor and leaving previously rendered outputs frozen.
+
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets
 and `AxisRef.y()` for vertical ones. In `Canvas.render_for_picking()`, visible

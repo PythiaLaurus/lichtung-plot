@@ -323,3 +323,77 @@ def test_tick_band_roots_follow_anchor_and_failed_overwrite_is_atomic():
     page.panel("slot", Text("replacement"), overwrite=True)
     gc.collect()
     assert locator() is None and formatter() is None
+
+
+def test_borrowed_panel_axis_source_readback_and_canvas_owner_lifecycle():
+    from lichtung_plot import scatter
+    from lichtung_plot.coordinates import Ticks
+
+    assert Axis.bottom(window=(0, 1)).get_source() is None
+    cases = (
+        ("hero", AxisRef.x(), (PanelPath.root().panel("hero"), AxisRef.x())),
+        ((0, 1), "y", (PanelPath.root().panel(0, 1), AxisRef.y())),
+        (
+            PanelPath.root().panel("hero"), AxisRef.floating("f"),
+            (PanelPath.root().panel("hero"), AxisRef.floating("f")),
+        ),
+    )
+    for selector, ax, expected in cases:
+        declared = Axis.from_panel(selector, ax)
+        assert declared.get_source() == expected
+        assert declared.get_values() is None and declared.get_category_keys() is None
+        assert declared.get_options().window is None and declared.get_options().exact_ticks is None
+        assert declared.show_labels(False).show_ticks(False).show_spine(False).show_title(False).get_source() == expected
+        assert Ticks.major(declared).get_axis().get_source() == expected
+        assert Ticks.minor(declared).get_axis().get_source() == expected
+    with pytest.raises(ValueError):
+        Axis.from_panel("hero", "top")
+    with pytest.raises(TypeError):
+        Axis.from_panel(["hero"], "x")
+
+    calls, formatted = [], []
+
+    def locate(ctx):
+        calls.append(ctx.owner.canvas_cell)
+        return [0.0, 5.0, 10.0]
+
+    def format_value(ctx):
+        formatted.append(ctx.set.owner.canvas_cell)
+        return ctx.format_builtin()
+
+    locator, formatter = weakref.ref(locate), weakref.ref(format_value)
+    first = (
+        scatter(x=[0.0, 10.0], y=[0.0, 1.0]).x_limits(0.0, 10.0).x_label("First")
+        .x_tick_generation(TickGeneration.function(locate))
+        .x_tick_format(NumericFormat.value_function(format_value))
+    )
+    page = (
+        Canvas.grid(1, 2).size(800, 320)
+        .panel(0, 0, first).name_panel(0, 0, "source")
+        .panel(0, 1, Axis.from_panel("source", "x")).name_panel(0, 1, "borrow")
+    )
+    del first, locate, format_value
+    gc.collect()
+    assert locator() is not None and formatter() is not None
+    frozen = page.render()
+    assert set(calls) == {(0, 0)} and set(formatted) == {(0, 0)}
+    anchor = PanelPath.root().panel("borrow")
+    title = TextTarget.axis_title(AxisRef.x())
+    before = frozen.text_metrics(title, panel=anchor).visible_bounds
+    assert before is not None
+
+    with pytest.raises(DataError):
+        page.panel("borrow", Ticks.minor(Axis.bottom(window=(0, 1))), overwrite=True)
+    gc.collect()
+    assert locator() is not None and formatter() is not None
+    assert page.render().text_metrics(title, panel=anchor).visible_bounds == before
+
+    page.panel(
+        "source", scatter(x=[0.0, 1.0], y=[0.0, 1.0]).x_label("A longer replacement title"),
+        overwrite=True,
+    )
+    gc.collect()
+    assert locator() is None and formatter() is None
+    assert frozen.text_metrics(title, panel=anchor).visible_bounds == before
+    updated = page.render().text_metrics(title, panel=anchor).visible_bounds
+    assert updated is not None and updated.width > before.width

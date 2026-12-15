@@ -6,7 +6,7 @@ from io import BytesIO
 
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
-from lichtung_plot.coordinates import Axis, AxisRef, CategoryLabelSelection, MinorTicks, TickGeneration, Ticks, TimeTicks
+from lichtung_plot.coordinates import Axis, AxisOptions, AxisRef, CategoryLabelSelection, MinorTicks, TickGeneration, Ticks, TimeTicks
 from lichtung_plot.data import Duration, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
@@ -205,6 +205,20 @@ def axis_panel_contract(
     minor_band = Ticks.minor(axis)
     assert_type(minor_band, Ticks[tuple[float, float], float, TickGeneration])
     Canvas.grid(1, 2).panel(0, 0, band).panel(0, 1, minor_band)
+    borrowed = Axis.from_panel("hero", "x")
+    assert_type(borrowed, Axis[None, float, TickGeneration])
+    assert_type(borrowed.get_source(), tuple[PanelPath, AxisRef] | None)
+    assert_type(borrowed.get_options(), AxisOptions[None, float, TickGeneration])
+    assert_type(borrowed.show_ticks(False), Axis[None, float, TickGeneration])
+    borrowed_band = Ticks.minor(borrowed)
+    assert_type(borrowed_band, Ticks[None, float, TickGeneration])
+    assert_type(borrowed_band.get_axis(), Axis[None, float, TickGeneration])
+    borrow_band = Ticks.major(Axis.from_panel((0, 0), AxisRef.y()).show_labels(False))
+    assert_type(borrow_band.get_axis().get_source(), tuple[PanelPath, AxisRef] | None)
+    Axis.from_panel(PanelPath.root().panel("hero"), AxisRef.x())
+    Axis.from_panel("hero", "z")  # type: ignore[arg-type]
+    Axis.from_panel(1, "x")  # type: ignore[arg-type]
+    Canvas.grid(1, 2).panel(0, 0, borrowed).panel(0, 1, borrow_band)
     Axis.top(window=axis.get_options().window, ticks=labels)
     clock = Axis.right(window=(start, end), major=times)
     options = clock.get_options()

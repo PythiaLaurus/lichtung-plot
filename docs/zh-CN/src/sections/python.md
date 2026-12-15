@@ -56,7 +56,12 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 则保留已声明的切线。
 
 `coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
-面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）；`guides.Legend.groups([...])`
+面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）。
+`coordinates.Axis.from_panel(path, axis)` 借用已放置 Plot 的主数值轴，路径可为锚点名、
+`(row, column)` 或 `PanelPath`，轴可为 `AxisRef` 或 `"x"`／`"y"`；`get_source()`
+读回精确来源（独立轴为 `None`），Canvas 每次布局重新解析，供方回调仍只由原锚保活，
+已冻结输出保持不变。
+`guides.Legend.groups([...])`
 将多个独立 `LegendGroup` 区段叠放在同一面板。`guides.LegendGroup.colorbar(scale, *,
 domain=None, title=None, format=None, orientation="vertical")` 可为无数据的自动
 色标传入 `domain=ColorDomain(...)`；原 scale 保持不变。已有域只能省略或传入完全

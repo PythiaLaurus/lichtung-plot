@@ -2796,6 +2796,21 @@ declaration with the same generic type. Both axis panels and tick bands use
 the ordinary panel and named replacement operations, keeping bound callbacks
 pinned at the actual anchor and retiring them with replacement.
 
+Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
+is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
+selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`, and the
+returned declaration is typed `Axis[None, float, TickGeneration]`.
+`get_source()` returns the exact `(PanelPath, AxisRef)` pair, or `None` for a
+standalone axis. The declaration binds no supplier arrays or callbacks and does
+not guess a Plot type; `get_values()` remains `None`, while `get_options()`,
+the part switches, `Ticks.major` / `Ticks.minor` and `get_axis()` preserve the
+source declaration and generic type. Canvas preparation and failure follow the
+shared borrowed-panel contract above with no separate Python path: supplier
+callbacks are kept alive only by the original Plot anchor, rejected panel
+placement leaves the previous owner and its callbacks intact, replacing the
+supplier panel re-resolves the borrowed axis on the next render, and previously
+frozen `Output` values remain unchanged.
+
 ##### Axis panel layout
 
 Admit visible title and label sources to the root font census. Use the primary
