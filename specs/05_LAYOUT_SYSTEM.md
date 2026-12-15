@@ -2418,10 +2418,13 @@ A fit miss cannot discard entries or sections. Full, Style and Layout recipe
 capture reject a grid containing a `LegendGroup` or `Legend::groups` until its
 declaration can be represented.
 
-Python `canvas.panel` accepts `guides.Legend.shared()` and
-`guides.Legend.from_panel(path)` as native content, including spans,
-named fills and replacements. Reject image options even at their defaults.
-Use `out.text_metrics(target, panel=path)` for a frozen panel query.
+Python `canvas.panel` accepts `guides.Legend.shared()`,
+`guides.Legend.from_panel(path)` and `guides.Legend.groups(groups)` as
+native content, including spans, named fills and replacements. Reject
+image options even at their defaults. A multi-group panel prepares its
+sections in declaration order and keeps each section's callback roots at
+its anchor until replacement. Use `out.text_metrics(target, panel=path)`
+for a frozen panel query.
 
 Rust also accepts an owned or borrowed
 [`guides::Legend::shared()`](08_GUIDE_SYSTEM.md#placing-the-shared-legend)

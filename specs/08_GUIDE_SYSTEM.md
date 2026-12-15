@@ -89,6 +89,14 @@ captures only the selector. The source retains its callbacks through the
 ordinary Canvas placement and operation snapshot, including during
 reentrant edits. Replacing a destination does not retire the source.
 
+`Legend.groups(groups)` accepts a nonempty ordered sequence of
+`LegendGroup` values and uses the native multi-group rules below. The
+read-only `Legend.source` property mirrors `Legend::source` without
+preparation: `"shared"`, a `PanelPath` preserving names and complete
+paths, or an ordered `tuple[LegendGroup, ...]` preserving duplicates.
+Each returned group retains its own callbacks independently of the
+`Legend` and `Canvas`.
+
 ## Placing a PerPlot legend
 
 Rust `guides::Legend::from_panel(path)` moves one Plot's **whole effective
@@ -248,14 +256,15 @@ and does not appear in `PickFrame::elements()`.
 
 ### Swatch strips
 
-Python `LegendGroup.swatches(palette, *, labels=None,
-orientation="horizontal", cell_size=None)` captures a `QualitativePalette`
-or an ordered sequence of `Color`, `OpaqueColor` or explicit color literals
-(`#RRGGBB`, `#RRGGBBAA` or namespaced names). A single string is not a
-sequence of colors or labels. `labels` accepts one `str` or `Text` per
-cell. Use `"vertical"` for top-to-bottom order. The native strip owns the
-captured values; `hit.guide` exposes the original index and RGBA as for
-literal keys.
+Python `LegendGroup.swatches(palette, *, labels=None, title=None,
+orientation="horizontal", cell_size=None)` captures a
+`QualitativePalette` or an ordered sequence of `Color`, `OpaqueColor`
+or explicit color literals (`#RRGGBB`, `#RRGGBBAA` or namespaced names).
+A single string is not a sequence of colors or labels. `labels` accepts
+one `str` or `Text` per cell; the optional `title` accepts `str` or
+`Text`. Use `"vertical"` for top-to-bottom order. The native strip owns
+the captured values; `hit.guide` exposes the original index and RGBA as
+for literal keys.
 
 Rust `LegendGroup::swatches(&palette)?` displays the supplied colors of a
 `QualitativePalette` (including extendable seeds), or a nonempty slice of

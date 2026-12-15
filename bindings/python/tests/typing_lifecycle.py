@@ -11,7 +11,7 @@ from lichtung_plot.data import Duration, RawKey, RawKeyValues, TimeValues, Times
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
-from lichtung_plot.guides import GuideHit, LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.guides import GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import ScaleChannel, ScaleRef
@@ -232,6 +232,11 @@ def guide_panel_contract(guide: GuideHit) -> None:
     page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2)
     assert_type(page.name_panel(0, 0, "key").panel("key", keys, overwrite=True), Canvas)
     assert_type(LegendGroup.entries((entry,), title=Text("Sample")), LegendGroup)
+    strip = LegendGroup.swatches(["#3B6FB6"], title=Text("Palette"))
+    assert_type(strip, LegendGroup)
+    legend = Legend.groups([keys, strip])
+    assert_type(legend, Legend)
+    assert_type(legend.source, Literal["shared"] | PanelPath | tuple[LegendGroup, ...])
     assert_type(
         guide.kind,
         Literal["swatch", "symbol", "colorbar_tick", "colorbar_bin", "axis_tick"],

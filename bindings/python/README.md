@@ -601,7 +601,8 @@ formatter again.
 
 For a strip of adjacent colors, pass a `QualitativePalette` or an ordered
 sequence of colors. Omit `labels` for a plain strip, or supply one string
-or `Text` per color. `cell_size` fixes the square side in CSS pixels.
+or `Text` per color. The optional `title` accepts `str` or `Text`.
+`cell_size` fixes the square side in CSS pixels.
 
 ```python
 from lichtung_plot import Canvas, Color, Text
@@ -611,7 +612,8 @@ from lichtung_plot.scales import QualitativePalette
 preview = LegendGroup.swatches(QualitativePalette.hls(5))
 strip = LegendGroup.swatches(
     ["#3B6FB6", Color(208, 128, 66, alpha=0.8)],
-    labels=["A", Text.math("B_2")], orientation="vertical", cell_size=32,
+    labels=["A", Text.math("B_2")], title="Palette", orientation="vertical",
+    cell_size=32,
 )
 frame = Canvas.grid(1, 2).panel(0, 0, preview).panel(0, 1, strip).render_for_picking()
 ```
@@ -659,6 +661,34 @@ for no title. Place the group itself, without image options. Replacing it with
 `page.panel("key", other_group, overwrite=True)` preserves the span; `out`
 still describes the original group. See `specs/08_GUIDE_SYSTEM.md` for the
 native guide contract.
+
+### Combine legend groups
+
+Use `Legend.groups([...])` to stack independent `LegendGroup` sections in
+one panel in declaration order. Each section keeps its own orientation,
+title, labels and callbacks; shared callback objects and equal colorbar
+domains are still prepared separately for each section.
+
+```python
+from lichtung_plot import Canvas, Color, Text
+from lichtung_plot.guides import Legend, LegendGroup
+from lichtung_plot.scales import ColorDomain, ContinuousColorScale
+
+colors = LegendGroup.swatches(
+    ["#3B6FB6", Color(208, 128, 66, alpha=0.8)],
+    labels=["A", "B"], title=Text("Palette"),
+)
+scale = ContinuousColorScale.diverging(0, domain=ColorDomain(-2, 6))
+bar = LegendGroup.colorbar(scale, title="Change", orientation="horizontal")
+page = Canvas.grid(1, 1).panel(0, 0, Legend.groups([colors, bar]))
+out = page.render()
+```
+
+The read-only `legend.source` property returns `"shared"` for
+`Legend.shared()`, its `PanelPath` for `Legend.from_panel(path)`, or a
+tuple of `LegendGroup` values in declaration order, including duplicates,
+for `Legend.groups(...)`. Each returned group keeps its own callbacks alive
+independently of the `Legend` and `Canvas`.
 
 ### Read guide hits
 

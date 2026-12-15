@@ -1,12 +1,14 @@
 //! Legend routes, authored guide declarations and their native picking results.
 
 use lichtung_plot::coordinates::Orientation;
-use lichtung_plot::guides::{GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol};
+use lichtung_plot::guides::{
+    GuideHit, Legend, LegendEntry, LegendGroup, LegendSource, LegendSymbol,
+};
 use lichtung_plot::layout::PanelContent;
 use lichtung_plot::style::StyleOverride;
-use pyo3::exceptions::{PyMemoryError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyFloat;
+use pyo3::types::{PyFloat, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
@@ -31,7 +33,7 @@ fn guide_orientation(value: &str) -> PyResult<Orientation> {
     }
 }
 
-/// Move a complete scientific legend to a Canvas panel.
+/// Move or combine complete scientific legends at a Canvas panel.
 #[pyclass(
     name = "Legend",
     module = "lichtung_plot.guides",
@@ -39,9 +41,50 @@ fn guide_orientation(value: &str) -> PyResult<Orientation> {
     eq,
     skip_from_py_object
 )]
-#[derive(PartialEq, Eq)]
 pub(crate) struct PyLegend {
     pub(crate) native: Legend,
+    roots: Vec<CallbackRoots>,
+}
+
+impl PartialEq for PyLegend {
+    fn eq(&self, other: &Self) -> bool {
+        self.native == other.native
+    }
+}
+
+impl Eq for PyLegend {}
+
+impl PyLegend {
+    fn plain(native: Legend) -> Self {
+        Self {
+            native,
+            roots: Vec::new(),
+        }
+    }
+
+    fn callback_roots(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        let count = self.roots.iter().try_fold(0_usize, |count, roots| {
+            count
+                .checked_add(roots.len())
+                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
+        })?;
+        for roots in &self.roots {
+            callbacks::ensure_live(py, roots)?;
+        }
+        let mut pins = Vec::new();
+        pins.try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for roots in &self.roots {
+            pins.extend(roots.iter().map(|root| root.clone_ref(py)));
+        }
+        Ok(pins)
+    }
+
+    pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
+        let content = PanelContent::from(&self.native);
+        let roots = self.callback_roots(py)?;
+        Ok((content, roots))
+    }
 }
 
 #[pymethods]
@@ -49,17 +92,71 @@ impl PyLegend {
     /// Move the Canvas legend when the policy is "shared".
     #[staticmethod]
     fn shared() -> Self {
-        Self {
-            native: Legend::shared(),
-        }
+        Self::plain(Legend::shared())
     }
 
     /// Select a Plot by name, (row, column) or PanelPath under "per_plot".
     #[staticmethod]
     fn from_panel(path: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Ok(Self {
-            native: Legend::from_panel(super::data::access::panel_selector(path)?),
-        })
+        Ok(Self::plain(Legend::from_panel(
+            super::data::access::panel_selector(path)?,
+        )))
+    }
+
+    /// Stack one or more independent authored groups in declaration order.
+    #[staticmethod]
+    fn groups(py: Python<'_>, groups: Vec<PyRef<'_, PyLegendGroup>>) -> PyResult<Self> {
+        let native = Legend::groups(groups.iter().map(|group| group.native.clone()))
+            .map_err(crate::native_error)?;
+        let mut roots = Vec::new();
+        roots
+            .try_reserve(groups.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for group in groups {
+            callbacks::ensure_live(py, &group.roots)?;
+            roots.push(callbacks::clone_roots(py, &group.roots)?);
+        }
+        Ok(Self { native, roots })
+    }
+
+    /// Read the declared route or authored groups without preparation.
+    #[getter]
+    fn source(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        match self.native.source() {
+            LegendSource::Shared => Ok(PyString::new(py, "shared").into_any().unbind()),
+            LegendSource::Panel(path) => Ok(Py::new(
+                py,
+                super::data::access::PyPanelPath {
+                    native: path.clone(),
+                },
+            )?
+            .into_any()),
+            LegendSource::Groups(groups) => {
+                debug_assert_eq!(groups.len(), self.roots.len());
+                let mut items = Vec::new();
+                items
+                    .try_reserve(groups.len())
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                for (group, roots) in groups.iter().zip(&self.roots) {
+                    callbacks::ensure_live(py, roots)?;
+                    let group = PyLegendGroup {
+                        native: group.clone(),
+                        roots: callbacks::clone_roots(py, roots)?,
+                    };
+                    items.push(Py::new(py, group)?);
+                }
+                Ok(PyTuple::new(py, items)?.into_any().unbind())
+            }
+            _ => Err(PyTypeError::new_err("unsupported native legend source")),
+        }
+    }
+
+    #[expect(clippy::needless_pass_by_value, reason = "PyO3 traversal signature")]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in self.roots.iter().flatten() {
+            visit.call(root)?;
+        }
+        Ok(())
     }
 }
 
@@ -404,10 +501,11 @@ impl PyLegendGroup {
 
     /// Display an ordered palette as adjacent cells, optionally labeled with str or Text.
     #[staticmethod]
-    #[pyo3(signature = (palette, *, labels=None, orientation="horizontal", cell_size=None))]
+    #[pyo3(signature = (palette, *, labels=None, title=None, orientation="horizontal", cell_size=None))]
     fn swatches(
         palette: &Bound<'_, PyAny>,
         labels: Option<&Bound<'_, PyAny>>,
+        title: Option<&Bound<'_, PyAny>>,
         orientation: &str,
         #[pyo3(from_py_with = crate::input::numeric_argument)] cell_size: Option<f64>,
     ) -> PyResult<Self> {
@@ -433,7 +531,7 @@ impl PyLegendGroup {
         if let Some(side) = cell_size {
             native = native.cell_size(side).map_err(crate::native_error)?;
         }
-        Self::new(native, None, Vec::new())
+        Self::new(native, title, Vec::new())
     }
 
     /// Explain a continuous scale with its own domain, increasing upwards or to the right.

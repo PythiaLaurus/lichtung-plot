@@ -4627,6 +4627,10 @@ class Legend:
     def shared() -> Legend: ...
     @staticmethod
     def from_panel(path: PanelPath | str | tuple[int, int]) -> Legend: ...
+    @staticmethod
+    def groups(groups: Sequence[LegendGroup]) -> Legend: ...
+    @property
+    def source(self) -> Literal["shared"] | PanelPath | tuple[LegendGroup, ...]: ...
 
 @final
 class LegendSymbol:
@@ -4659,6 +4663,7 @@ class LegendGroup:
     def swatches(
         palette: QualitativePalette | Sequence[Color | OpaqueColor | str], *,
         labels: Sequence[_Text] | None = None,
+        title: _Text | None = None,
         orientation: Literal["horizontal", "vertical"] = "horizontal",
         cell_size: float | None = None,
     ) -> LegendGroup: ...

@@ -489,8 +489,7 @@ impl PyCanvasOwner {
         } else if let Ok(axis) = content.cast::<values::numeric::PyAxis>() {
             axis.get().panel_content(py)?
         } else if let Ok(legend) = content.cast::<values::PyLegend>() {
-            // A route holds only the selector. Callbacks stay with the source Plot.
-            (PanelContent::from(&legend.get().native), Vec::new())
+            legend.get().panel_content(py)?
         } else if let Ok(group) = content.cast::<values::PyLegendGroup>() {
             group.get().panel_content(py)?
         } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
