@@ -2480,7 +2480,12 @@ Canvas theme (including strokes, caps, joins, markers, path effects, local
 transforms, negative coordinates, group relative positions and clips). The
 natural viewport or ink origin translates to the upper-left corner of the
 allocated cell, preserving clips, holes, paint order, `PickFrame` hits and
-`DrawnElement` extraction without fabricating a `PlotArea`. Explicit sizing
+`DrawnElement` extraction without fabricating a `PlotArea`. Each non-empty
+local panel registers its captured vector/image/text operations in one closed
+`Annotation` paint batch owned by its canonical anchor `PanelPath`; that batch
+and the panel report retain its real clip scopes, fill-rule-aware ink and
+frozen fragments through the same native capture and replay pass, without a
+second paint pass or synthetic empty/ink batch. Explicit sizing
 smaller than the hard requirement fails with a locatable fit miss at that cell.
 Zero-ink local geometry without an explicit viewport produces an empty `Panel`
 with `InkExtent::Empty` and no fabricated `1×1` plot or pick hits. Hosted

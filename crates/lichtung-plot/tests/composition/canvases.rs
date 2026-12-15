@@ -255,17 +255,20 @@ fn non_local_canvas_tracks_keep_the_em_preference_floor() -> lichtung_plot::Resu
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one permanent incident assert covers report, pick, ordinary render and replay ink"
+)]
 fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
 ) -> lichtung_plot::Result<()> {
     use super::assets::sample;
     use lichtung_plot::{
         coordinates::DataClip,
         elements::Path2D,
-        layout::{GridGap, InkExtent, Insets},
+        layout::{GridGap, InkExtent, Insets, PaintRole},
         style::FillRule,
         Color, Element, Theme,
     };
-
     let base = Theme::publication();
     let comp = base
         .composition()
@@ -280,19 +283,46 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
         .extend_path(&repeated)
         .extend_path(&Path2D::rect(40., 5., 20., 16.)?)
         .fill_rule(FillRule::EvenOdd);
-    let frame = Canvas::grid(1, 1)?
-        .theme(theme.clone())
-        .panel(
-            0,
-            0,
-            Element::path(path.clone()).fill_paint(red).no_stroke(),
-        )?
-        .render_for_picking()?;
+    let canvas = Canvas::grid(1, 1)?.theme(theme.clone()).panel(
+        0,
+        0,
+        Element::path(path.clone()).fill_paint(red).no_stroke(),
+    )?;
+    let frame = canvas.render_for_picking()?;
     let report = frame.output().layout_report()?;
     assert_px(report.viewport().width(), 20.0);
     assert_px(report.viewport().height(), 16.0);
+    let panel = &report.nodes()[0].children()[0].children()[0];
+    let InkExtent::Bounds(panel_ink) = panel.ink() else {
+        panic!("local element panel has no ink bounds");
+    };
+    assert_px(panel_ink.width(), 20.0);
+    assert_px(panel_ink.height(), 16.0);
+    let batch = report
+        .paint_order()
+        .iter()
+        .find(|batch| batch.role() == PaintRole::Annotation)
+        .expect("local element paint batch");
+    assert_eq!(batch.owner(), panel.owner());
+    let InkExtent::Bounds(batch_ink) = batch.ink() else {
+        panic!("local element paint batch has no ink bounds");
+    };
+    assert_px(batch_ink.width(), 20.0);
+    assert_px(batch_ink.height(), 16.0);
     let pixels = frame.output().pixels()?;
     assert_eq!(sample(&pixels, 0., 0.), [220, 30, 30, 255]);
+    let rendered = canvas.render()?;
+    let rendered_report = rendered.layout_report()?;
+    let rendered_panel = &rendered_report.nodes()[0].children()[0].children()[0];
+    assert_eq!(rendered_panel.ink(), panel.ink());
+    let rendered_batch = rendered_report
+        .paint_order()
+        .iter()
+        .find(|batch| batch.role() == PaintRole::Annotation)
+        .expect("local element paint batch on ordinary render");
+    assert_eq!(rendered_batch.owner(), rendered_panel.owner());
+    assert_eq!(rendered_batch.ink(), batch.ink());
+    rendered.encode(lichtung_plot::output::Format::svg())?;
     let hits = frame.hit_test((5., 5.))?;
     assert_eq!(hits.len(), 1);
     let frozen = frame
@@ -300,7 +330,6 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
         .drawn_element(hits[0].element().unwrap().reference().unwrap())?;
     assert_px(frozen.width(), 20.0);
     assert_px(frozen.height(), 16.0);
-
     let clipped = Canvas::grid(1, 1)?
         .theme(theme.clone())
         .panel(
@@ -315,8 +344,11 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
     let clipped_report = clipped.output().layout_report()?;
     let clipped_panel = &clipped_report.nodes()[0].children()[0].children()[0];
     assert_eq!(clipped_panel.ink(), InkExtent::Empty);
+    assert!(clipped_report
+        .paint_order()
+        .iter()
+        .all(|batch| batch.owner() != clipped_panel.owner()));
     assert!(clipped.elements().is_empty());
-
     let duplicate = repeated
         .clone()
         .extend_path(&repeated)
