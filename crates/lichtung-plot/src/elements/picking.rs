@@ -497,10 +497,23 @@ impl PickCollector {
         clippy::too_many_lines,
         reason = "reconciles winning paint order with logical layer order and retains unrendered declarations"
     )]
-    pub(crate) fn finish(self, output: Output) -> PickFrame {
+    pub(crate) fn finish(mut self, output: Output) -> PickFrame {
         let frame_id = self.frame_id();
         let scene = self.scene.unwrap_or_default();
         let extents = scene.owner_extents();
+        {
+            if let Some(registry) = output.scene().drawn_registry() {
+                for captured in registry.panels() {
+                    if let Some(projection) = self
+                        .panels
+                        .get_mut(&captured.panel)
+                        .and_then(|bucket| bucket.projection.as_mut())
+                    {
+                        projection.metadata = Arc::clone(&captured.metadata);
+                    }
+                }
+            }
+        }
         let mut projections = Vec::new();
         let mut panel_keys: Vec<_> = self.panels.into_iter().collect();
         panel_keys.sort_by(|a, b| format!("{:?}", a.0).cmp(&format!("{:?}", b.0)));
@@ -510,17 +523,8 @@ impl PickCollector {
         // declarations so `visible_bounds: None` items stay inspectable in `elements()`).
         let mut ordered_ids: Vec<u32> = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        let captured_panels = output.scene().drawn_registry();
         for (_panel, bucket) in panel_keys {
-            if let Some(mut proj) = bucket.projection {
-                if let Some(captured) = captured_panels.and_then(|registry| {
-                    registry
-                        .panels()
-                        .iter()
-                        .find(|captured| captured.panel == proj.panel)
-                }) {
-                    proj.metadata = Arc::clone(&captured.metadata);
-                }
+            if let Some(proj) = bucket.projection {
                 projections.push(proj);
             }
             if bucket.layer_order.is_empty() {
