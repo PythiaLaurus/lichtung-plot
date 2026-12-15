@@ -2,14 +2,14 @@
 
 pub(crate) mod canvas;
 mod component;
-pub(crate) use component::{
-    next_component_host_id, ChildMeasureResult, ComponentMeasureBackend, ConstraintKey,
-    LeafChildPlan, SharedComponentLayout,
-};
 pub use component::{
     BadgeLayout, ComponentFitMiss, ComponentIntrinsicContext, ComponentLayout,
     ComponentMeasureContext, ComponentOutcome, ComponentPlacement, ComponentPlan, Constraints,
-    IntrinsicContext, MeasureContext, Requirements,
+    Requirements,
+};
+pub(crate) use component::{
+    ChildMeasureResult, ComponentMeasureBackend, ConstraintKey, LeafChildPlan,
+    SharedComponentLayout,
 };
 mod facet_binding;
 pub(crate) mod fit;

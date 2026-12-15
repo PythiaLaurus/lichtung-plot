@@ -536,6 +536,18 @@ fn free_y_requirements<'a>(
             } else {
                 0.0
             }
+        } else if let Some(super::PanelIntrinsics::Element(element)) =
+            root.canvas_panels()[index].as_ref()
+        {
+            if free_owner.rect.is_fraction() {
+                let scope = FitScope::new(&prepared.containers[order], 0);
+                match element.natural_height(width, &scope)? {
+                    FitOutcome::Measured(height) => height,
+                    FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                }
+            } else {
+                0.0
+            }
         } else if let Some(image) = placements.fixed(index) {
             if free_owner.rect.is_fraction() {
                 image.preferred_height(width)?

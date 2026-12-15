@@ -10,10 +10,10 @@ use crate::font::canonical::OperationContext;
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{nearest_spatial_quanta, required_length, FeedbackRound, FitKind};
 use crate::layout::{
-    next_component_host_id, AddressRole, ChildMeasureResult, ComponentAddress,
-    ComponentIntrinsicContext, ComponentMeasureBackend, ComponentMeasureContext, ComponentOutcome,
-    ComponentPlan, ConstraintKey, Constraints, InkExtent, LeafChildPlan, PaintRole, PanelPath,
-    PixelRect, Rect, Requirements, SharedComponentLayout,
+    ChildMeasureResult, ComponentIntrinsicContext, ComponentMeasureBackend,
+    ComponentMeasureContext, ComponentOutcome, ComponentPlan, ConstraintKey, Constraints,
+    InkExtent, LeafChildPlan, PaintRole, PanelPath, PixelRect, Rect, Requirements,
+    SharedComponentLayout,
 };
 use crate::orchestrator::elements_draw::{
     emit_local_authored_layer, emit_local_authored_layer_captured, replay_draw_ops, DrawOp,
@@ -131,17 +131,60 @@ fn ops_ink_bounds(
     }
 }
 
+struct MeasuredChildIntrinsic {
+    origin: (f64, f64),
+    size: (f64, f64),
+    ink: InkExtent,
+    clips: Vec<Rect>,
+}
+
+fn valid_child_viewport(el: &Element) -> Option<Rect> {
+    el.viewport.filter(|viewport| {
+        viewport.left().is_finite()
+            && viewport.top().is_finite()
+            && viewport.width().is_finite()
+            && viewport.height().is_finite()
+            && viewport.width() > 0.0
+            && viewport.height() > 0.0
+    })
+}
+
+fn collect_child_clips(ops: &[DrawOp], origin: (f64, f64)) -> Result<Vec<Rect>> {
+    let mut clips = Vec::new();
+    for op in ops {
+        if let Some(rect) = clip_op_rect(op, LOCAL_MEASURE_SPAN) {
+            fit::reserve(&mut clips, 1, "component child clip bounds")?;
+            clips.push(Rect::new(
+                rect.left() - origin.0,
+                rect.top() - origin.1,
+                rect.width(),
+                rect.height(),
+            )?);
+        }
+    }
+    Ok(clips)
+}
+
 fn measure_child_intrinsic(
     el: &Element,
     frame: &crate::coordinates::space::FrameContext<'_>,
     clip: PixelRect,
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
-) -> Result<(Option<Rect>, Vec<Rect>)> {
+) -> Result<MeasuredChildIntrinsic> {
+    let viewport = valid_child_viewport(el);
     let mut layer = AuthoredLayer::new(vec![el.clone()]);
     layer.transform = Some(Transform2D::local());
     layer.clip = DataClip::Visible;
     let mut ops = Vec::new();
+    if let Some(viewport) = viewport {
+        ops.push(DrawOp::BeginRectClip(PixelRect::new(
+            viewport.left(),
+            viewport.left() + viewport.width(),
+            LOCAL_MEASURE_SPAN - (viewport.top() + viewport.height()),
+            LOCAL_MEASURE_SPAN - viewport.top(),
+        )));
+    }
     emit_local_authored_layer(
         &layer,
         frame,
@@ -151,28 +194,52 @@ fn measure_child_intrinsic(
         Some(operation),
         &mut ops,
     )?;
-    let bounds = ops_ink_bounds(&ops, request, LOCAL_MEASURE_SPAN)?;
-    let Some(bounds) = bounds else {
-        return Ok((None, Vec::new()));
-    };
-    let mut clips = Vec::new();
-    for op in &ops {
-        if let Some(rect) = clip_op_rect(op, LOCAL_MEASURE_SPAN) {
-            fit::reserve(&mut clips, 1, "component child clip bounds")?;
-            clips.push(Rect::new(
-                rect.left() - bounds.left(),
-                rect.top() - bounds.top(),
-                rect.width(),
-                rect.height(),
-            )?);
-        }
+    if viewport.is_some() {
+        ops.push(DrawOp::EndClip);
     }
-    Ok((Some(bounds), clips))
+    let bounds = ops_ink_bounds(&ops, request, LOCAL_MEASURE_SPAN)?;
+    if let Some(viewport) = viewport {
+        let origin = (viewport.left(), viewport.top());
+        let size = (viewport.width(), viewport.height());
+        let ink = match bounds {
+            Some(bounds) => InkExtent::Bounds(Rect::new(
+                bounds.left() - origin.0,
+                bounds.top() - origin.1,
+                bounds.width(),
+                bounds.height(),
+            )?),
+            None => InkExtent::Empty,
+        };
+        return Ok(MeasuredChildIntrinsic {
+            origin,
+            size,
+            ink,
+            clips: collect_child_clips(&ops, origin)?,
+        });
+    }
+    let Some(bounds) = bounds else {
+        return Ok(MeasuredChildIntrinsic {
+            origin: (0.0, 0.0),
+            size: (0.0, 0.0),
+            ink: InkExtent::Empty,
+            clips: Vec::new(),
+        });
+    };
+    let origin = (bounds.left(), bounds.top());
+    let size = (bounds.width(), bounds.height());
+    Ok(MeasuredChildIntrinsic {
+        origin,
+        size,
+        ink: InkExtent::Bounds(Rect::new(0.0, 0.0, size.0, size.1)?),
+        clips: collect_child_clips(&ops, origin)?,
+    })
 }
 
 struct ResponsiveChild {
     requirements: Requirements,
-    bounds: Option<Rect>,
+    origin: (f64, f64),
+    size: (f64, f64),
+    ink: InkExtent,
     clips: Vec<Rect>,
 }
 
@@ -182,7 +249,7 @@ struct ComponentCacheEntry {
 }
 
 pub(crate) struct ResponsivePanel {
-    host_id: u64,
+    host_id: InstanceId,
     layout: SharedComponentLayout,
     requirements: Requirements,
     children: Vec<ResponsiveChild>,
@@ -247,15 +314,10 @@ impl ComponentMeasureBackend for ResponsiveBackend<'_> {
                 ),
             });
         }
-        let (size, origin, ink) = match child.bounds {
-            Some(bounds) => {
-                let size = (bounds.width(), bounds.height());
-                let origin = (bounds.left(), bounds.top());
-                let ink = InkExtent::Bounds(Rect::new(0.0, 0.0, size.0, size.1)?);
-                (size, origin, ink)
-            }
-            None => ((0.0, 0.0), (0.0, 0.0), InkExtent::Empty),
-        };
+        let size = (
+            child.size.0.max(constraints.min_width),
+            child.size.1.max(constraints.min_height),
+        );
         let mut clips = Vec::new();
         fit::reserve(
             &mut clips,
@@ -265,8 +327,8 @@ impl ComponentMeasureBackend for ResponsiveBackend<'_> {
         clips.extend_from_slice(&child.clips);
         Ok(ChildMeasureResult::Measured(LeafChildPlan {
             size,
-            origin,
-            ink,
+            origin: child.origin,
+            ink: child.ink,
             baseline: None,
             clips,
         }))
@@ -297,8 +359,12 @@ impl ResponsivePanel {
         let mut backend = ResponsiveBackend {
             children: &self.children,
         };
-        let mut ctx =
-            ComponentMeasureContext::new(self.host_id, constraints, scope.clone(), &mut backend)?;
+        let mut ctx = ComponentMeasureContext::new(
+            self.host_id.clone(),
+            constraints,
+            scope.clone(),
+            &mut backend,
+        )?;
         let token = ctx.token().clone();
         let outcome = self.layout.layout().measure(&mut ctx, constraints)?;
         match &outcome {
@@ -384,14 +450,15 @@ fn prepare_responsive(
     )?;
     for child in children {
         crate::operation::check()?;
-        let (bounds, clips) = measure_child_intrinsic(child, &frame, clip, request, operation)?;
-        let (width, height) = bounds.map_or((0.0, 0.0), |bounds| (bounds.width(), bounds.height()));
-        let requirements = Requirements::new((width, height), (width, height), false)?;
+        let measured = measure_child_intrinsic(child, &frame, clip, request, operation)?;
+        let requirements = Requirements::new(measured.size, measured.size, false)?;
         child_requirements.push(requirements);
         child_data.push(ResponsiveChild {
             requirements,
-            bounds,
-            clips,
+            origin: measured.origin,
+            size: measured.size,
+            ink: measured.ink,
+            clips: measured.clips,
         });
     }
     let mut intrinsic_ctx = ComponentIntrinsicContext::new(&child_requirements);
@@ -417,7 +484,7 @@ fn prepare_responsive(
             false,
         )?;
     }
-    let host_id = next_component_host_id()?;
+    let host_id = InstanceId::new();
     Ok(ElementPanelIntrinsics::Responsive(Rc::new(
         ResponsivePanel {
             host_id,
@@ -562,18 +629,6 @@ pub(crate) struct ElementPanelPlan {
     ops: Vec<DrawOp>,
 }
 
-fn root_needs_ink_probe(root: &Element) -> bool {
-    root.transform.is_some()
-        || root.offset.is_some()
-        || root.at.is_some()
-        || root.anchor.is_some()
-        || root.clip.is_some()
-        || root.opacity.is_some()
-        || root.blend.is_some()
-        || root.isolation.is_some()
-        || !root.path_effects.is_empty()
-}
-
 impl ElementPanelPlan {
     #[expect(
         clippy::too_many_arguments,
@@ -607,18 +662,7 @@ impl ElementPanelPlan {
         round.observe_box(cell)?;
 
         if let ElementPanelIntrinsics::Responsive(panel) = intrinsic {
-            let root =
-                source.layer.elements.first().ok_or_else(|| {
-                    Error::Render("responsive component panel has no root".into())
-                })?;
-            let cell_address = ComponentAddress::root()
-                .child(AddressRole::CanvasGrid, 0)?
-                .child(
-                    AddressRole::CanvasCell,
-                    u32::try_from(anchor)
-                        .map_err(|_| Error::Render("Canvas cell index overflowed".into()))?,
-                )?;
-            let cell_scope = FitScope::new(&cell_address, scope.ordinal);
+            let cell_scope = FitScope::new(owner_address, scope.ordinal);
             let constraints = Constraints::new(
                 0.0,
                 Some(panel.viewport.map_or(cell.width(), Rect::width)),
@@ -632,12 +676,17 @@ impl ElementPanelPlan {
                 FitOutcome::Measured(plan) => plan,
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
             };
-            let (required_width, required_height) = panel.viewport.map_or_else(
-                || plan.size(),
-                |viewport| (viewport.width(), viewport.height()),
+            let (logical_origin, logical_size) = panel.viewport.map_or_else(
+                || ((0.0, 0.0), plan.size()),
+                |viewport| {
+                    (
+                        (viewport.left(), viewport.top()),
+                        (viewport.width(), viewport.height()),
+                    )
+                },
             );
-            let req_w = nearest_spatial_quanta(required_length(required_width)?)?;
-            let req_h = nearest_spatial_quanta(required_length(required_height)?)?;
+            let req_w = nearest_spatial_quanta(required_length(logical_size.0)?)?;
+            let req_h = nearest_spatial_quanta(required_length(logical_size.1)?)?;
             let avail_w = nearest_spatial_quanta(cell.width())?;
             let avail_h = nearest_spatial_quanta(cell.height())?;
             if avail_w < req_w || avail_h < req_h {
@@ -646,60 +695,24 @@ impl ElementPanelPlan {
                     "Canvas local element does not fit its allocated cell",
                 )));
             }
-            let bounds = if let Some(viewport) = panel.viewport {
-                viewport
-            } else if !root_needs_ink_probe(root) {
-                match plan.ink() {
-                    InkExtent::Empty => {
-                        return Ok(FitOutcome::Measured(Self {
-                            anchor,
-                            ops: Vec::new(),
-                        }));
-                    }
-                    InkExtent::Bounds(bounds) => bounds,
-                    InkExtent::Unknown => {
-                        return Err(Error::Render(
-                            "responsive local element plan has unknown ink bounds".into(),
-                        ));
-                    }
-                }
-            } else {
-                let probe_frame = crate::coordinates::space::FrameContext::local_only(
-                    LOCAL_MEASURE_SPAN,
-                    LOCAL_MEASURE_SPAN,
-                )
-                .with_component_plan(Some(&plan));
-                let probe_clip = PixelRect::new(0.0, LOCAL_MEASURE_SPAN, 0.0, LOCAL_MEASURE_SPAN);
-                let mut probe_ops = Vec::new();
-                emit_local_authored_layer(
-                    &source.layer,
-                    &probe_frame,
-                    probe_clip,
-                    request,
-                    &cell_scope,
-                    Some(operation),
-                    &mut probe_ops,
-                )?;
-                let Some(bounds) = ops_ink_bounds(&probe_ops, request, LOCAL_MEASURE_SPAN)? else {
-                    return Ok(FitOutcome::Measured(Self {
-                        anchor,
-                        ops: Vec::new(),
-                    }));
-                };
-                bounds
-            };
+            if matches!(plan.ink(), InkExtent::Empty) {
+                return Ok(FitOutcome::Measured(Self {
+                    anchor,
+                    ops: Vec::new(),
+                }));
+            }
             let cell_left = cell.x0;
             let cell_top = root_size.1 - cell.y1;
             let frame = crate::coordinates::space::FrameContext::local_only(
                 LOCAL_MEASURE_SPAN,
                 root_size.1,
             )
-            .with_local_shift((cell_left - bounds.left(), cell_top - bounds.top()))
+            .with_local_shift((cell_left - logical_origin.0, cell_top - logical_origin.1))
             .with_component_plan(Some(&plan));
             let vp_clip = PixelRect::new(
                 cell_left,
-                cell_left + bounds.width(),
-                root_size.1 - (cell_top + bounds.height()),
+                cell_left + logical_size.0,
+                root_size.1 - (cell_top + logical_size.1),
                 root_size.1 - cell_top,
             );
             let mut ops = Vec::new();

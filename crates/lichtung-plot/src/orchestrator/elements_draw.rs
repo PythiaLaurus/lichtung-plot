@@ -1027,6 +1027,40 @@ fn component_group_plan<'a>(
     Ok(Some(plan))
 }
 
+fn push_layout_child_viewport_clip(
+    child: &Element,
+    parent_tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    panel_clip: PixelRect,
+    ops: &mut Vec<DrawOp>,
+) -> Result<usize> {
+    let Some(viewport) = child.viewport else {
+        return Ok(0);
+    };
+    if !(viewport.left().is_finite()
+        && viewport.top().is_finite()
+        && viewport.width().is_finite()
+        && viewport.height().is_finite()
+        && viewport.width() > 0.0
+        && viewport.height() > 0.0)
+    {
+        return Ok(0);
+    }
+    let shape = Path2D::rect(
+        viewport.left(),
+        viewport.top(),
+        viewport.width(),
+        viewport.height(),
+    )?;
+    Ok(push_clip(
+        &DataClip::path(shape)?,
+        parent_tf,
+        frame,
+        panel_clip,
+        ops,
+    ))
+}
+
 fn group_child_frame<'a>(
     group: &Element,
     frame: &FrameContext<'a>,
@@ -2706,6 +2740,32 @@ fn emit_element_captured(
             child_path.push(child_idx);
             let span_start = child_drawn.len();
             let op_start = ops.len();
+            let viewport_clips = if layout_plan.is_some() {
+                push_layout_child_viewport_clip(child, &eff_tf, &placement_frame, panel_clip, ops)?
+            } else {
+                0
+            };
+            let mut viewport_scoped_ops = Vec::new();
+            let mut viewport_scoped_rects = Vec::new();
+            if viewport_clips > 0 {
+                viewport_scoped_ops.extend(next_scopes.iter().cloned());
+                viewport_scoped_rects.extend(next_clip_rects.iter().copied());
+                for op in &ops[op_start..] {
+                    viewport_scoped_ops.push(op.clone());
+                    if let Some(rect) = crate::elements::drawn::clip_op_rect(op, root_h) {
+                        viewport_scoped_rects.push(rect);
+                    }
+                }
+            }
+            let (child_scopes, child_clip_rects): (&[DrawOp], &[crate::layout::Rect]) =
+                if viewport_clips > 0 {
+                    (
+                        viewport_scoped_ops.as_slice(),
+                        viewport_scoped_rects.as_slice(),
+                    )
+                } else {
+                    (next_scopes.as_slice(), next_clip_rects.as_slice())
+                };
             emit_element_captured(
                 slot,
                 &el.id,
@@ -2715,8 +2775,8 @@ fn emit_element_captured(
                 layer_scales,
                 row_mask,
                 &eff_tf,
-                &next_scopes,
-                &next_clip_rects,
+                child_scopes,
+                child_clip_rects,
                 &placement_frame,
                 panel_clip,
                 root_h,
@@ -2734,6 +2794,9 @@ fn emit_element_captured(
                 &mut child_drawn,
                 ops,
             )?;
+            for _ in 0..viewport_clips {
+                ops.push(DrawOp::EndClip);
+            }
             let span_end = child_drawn.len();
             let child_ink = crate::elements::drawn::compute_group_child_ink_bounds(
                 &ops[op_start..],
@@ -4123,6 +4186,17 @@ fn emit_element(
                         placement_frame.component_plan = Some(child_plan);
                     }
                 }
+                let viewport_clips = if layout_plan.is_some() {
+                    push_layout_child_viewport_clip(
+                        child,
+                        &eff_tf,
+                        &placement_frame,
+                        panel_clip,
+                        ops,
+                    )?
+                } else {
+                    0
+                };
                 emit_element(
                     child,
                     layer,
@@ -4142,6 +4216,9 @@ fn emit_element(
                     None,
                     ops,
                 )?;
+                for _ in 0..viewport_clips {
+                    ops.push(DrawOp::EndClip);
+                }
             }
         }
         ElementKind::Markers {

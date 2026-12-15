@@ -4,37 +4,12 @@
 //! preparation and immutable child plans under constraints during native layout.
 //! It never receives the device, output, or a scientific preparation context.
 
-use std::{
-    borrow::Borrow,
-    fmt,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
-};
+use std::{borrow::Borrow, fmt, sync::Arc};
 
+use crate::data::InstanceId;
 use crate::layout::fit::{self, FitFailure, FitKind, FitScope};
 use crate::layout::{ComponentAddress, InkExtent, Rect};
 use crate::{Error, Result};
-
-static NEXT_HOST_ID: AtomicU64 = AtomicU64::new(1);
-static NEXT_CONTEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-pub(crate) fn next_component_host_id() -> Result<u64> {
-    NEXT_HOST_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-            value.checked_add(1)
-        })
-        .map_err(|_| Error::Render("component layout host identity overflowed".into()))
-}
-
-fn next_context_id() -> Result<u64> {
-    NEXT_CONTEXT_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-            value.checked_add(1)
-        })
-        .map_err(|_| Error::Render("component layout context identity overflowed".into()))
-}
 
 /// Hard minimum and natural preferred dimensions of a component declaration.
 ///
@@ -155,9 +130,9 @@ impl Constraints {
 /// Identity of one component layout host occurrence in one Canvas operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ComponentPlanToken {
-    pub(crate) host: u64,
+    pub(crate) host: InstanceId,
     pub(crate) constraints: ConstraintKey,
-    pub(crate) context: u64,
+    pub(crate) context: InstanceId,
 }
 
 /// Canonical bits of one component measurement constraint tuple.
@@ -307,7 +282,7 @@ impl ComponentPlan {
 /// Opaque placement handle returned by ComponentMeasureContext::place.
 #[derive(Debug, Clone)]
 pub struct ComponentPlacement {
-    context: u64,
+    context: InstanceId,
     index: usize,
     position: (f64, f64),
     plan: ComponentPlan,
@@ -388,15 +363,8 @@ impl<'a> ComponentIntrinsicContext<'a> {
     }
 }
 
-/// Short name for the intrinsic component child requirements context.
-pub type IntrinsicContext<'a> = ComponentIntrinsicContext<'a>;
-
-/// Short name for the constrained component measurement context.
-pub type MeasureContext<'a> = ComponentMeasureContext<'a>;
-
 /// Context available while measuring native child plans under constraints.
 pub struct ComponentMeasureContext<'a> {
-    context_id: u64,
     token: ComponentPlanToken,
     constraints: Constraints,
     scope: FitScope,
@@ -406,24 +374,22 @@ pub struct ComponentMeasureContext<'a> {
 
 impl<'a> ComponentMeasureContext<'a> {
     pub(crate) fn new(
-        host: u64,
+        host: InstanceId,
         constraints: Constraints,
         scope: FitScope,
         backend: &'a mut dyn ComponentMeasureBackend,
     ) -> Result<Self> {
         constraints.validate()?;
-        let context_id = next_context_id()?;
         let token = ComponentPlanToken {
             host,
             constraints: constraints.key(),
-            context: context_id,
+            context: InstanceId::new(),
         };
         let count = backend.child_count();
         let mut measured = Vec::new();
         fit::reserve(&mut measured, count, "component child plan slots")?;
         measured.resize_with(count, || None);
         Ok(Self {
-            context_id,
             token,
             constraints,
             scope,
@@ -514,7 +480,7 @@ impl<'a> ComponentMeasureContext<'a> {
         }
         crate::operation::check()?;
         Ok(ComponentPlacement {
-            context: self.context_id,
+            context: self.token.context.clone(),
             index,
             position,
             plan: plan.clone(),
@@ -565,32 +531,32 @@ impl<'a> ComponentMeasureContext<'a> {
                 ),
             ));
         }
-        let iter = placements.into_iter();
-        let capacity = iter.size_hint().1.ok_or_else(|| {
-            Error::Render("component placements have no finite admission bound".into())
-        })?;
-        let mut incoming = Vec::new();
-        fit::reserve(&mut incoming, capacity, "component placements")?;
-        for placement in iter {
-            crate::operation::check()?;
-            let placement = placement.borrow();
-            if placement.context != self.context_id {
-                return Err(Error::Render(
-                    "component placement belongs to another measurement context".into(),
-                ));
-            }
-            incoming.push((placement.index, placement.position, placement.plan.clone()));
-        }
         let count = self.backend.child_count();
         let mut seen = Vec::new();
         fit::reserve(&mut seen, count, "component placed identity slots")?;
         seen.resize(count, false);
         let mut placed = Vec::new();
-        fit::reserve(&mut placed, incoming.len(), "component placed children")?;
+        fit::reserve(&mut placed, count, "component placed children")?;
         let mut ink = InkExtent::Empty;
         let mut clips = Vec::new();
         let mut baseline: Option<(usize, f64)> = None;
-        for (index, position, child) in incoming {
+        for placement in placements {
+            crate::operation::check()?;
+            let placement = placement.borrow();
+            if placed.len() >= count {
+                return Err(Error::Render(
+                    format!(
+                        "component plan places more children than the declared capacity of {count}"
+                    )
+                    .into(),
+                ));
+            }
+            if placement.context != self.token.context {
+                return Err(Error::Render(
+                    "component placement belongs to another measurement context".into(),
+                ));
+            }
+            let index = placement.index;
             if index >= count {
                 return Err(Error::Render(
                     "component placement references a missing child".into(),
@@ -601,12 +567,14 @@ impl<'a> ComponentMeasureContext<'a> {
                     "component placement repeats one child".into(),
                 ));
             }
+            let child = placement.plan.clone();
             if child.token() != &self.token {
                 return Err(Error::Render(
                     "component placement carries a child plan from another host, constraints, or context"
                         .into(),
                 ));
             }
+            let position = placement.position;
             let origin = child.origin().unwrap_or((0.0, 0.0));
             let shift = (position.0 - origin.0, position.1 - origin.1);
             let shifted_ink = shift_ink(child.ink(), position)?;
