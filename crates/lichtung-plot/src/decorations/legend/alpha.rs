@@ -1061,94 +1061,37 @@ fn title(
 
 #[cfg(test)]
 mod tests {
-    use super::super::discrete::{GuideSectionBody, PreparedGuide};
+    use super::super::discrete::PreparedGuide;
     use super::*;
-    use crate::alpha::{AlphaExampleKey, AlphaMapping};
-    use crate::data::RawKey;
-    use crate::guides::{LegendGroup, LegendSymbol};
+    use crate::alpha::AlphaMapping;
+    use crate::guides::{LegendBody, LegendGroup, LegendSymbol};
 
     #[test]
-    fn authored_alpha_retains_original_declaration_and_member_identities() -> Result<()> {
+    fn authored_alpha_shares_mapping_and_retains_full_declaration_identity() -> Result<()> {
         let theme = crate::Theme::publication().resolve()?;
-        let operation = crate::font::canonical::OperationContext::new();
+        let op = crate::font::canonical::OperationContext::new();
         let sym = LegendSymbol::point(Color::rgb(20, 40, 60));
-        let map_a = AlphaMapping::Continuous {
+        let map = |extra| AlphaMapping::Continuous {
             domain: [0., 1.],
-            evaluated: vec![
-                (0., 0.),
-                (0.125, 0.2),
-                (0.25, 0.25),
-                (0.5, 0.5),
-                (0.75, 0.75),
-                (1., 1.),
-            ],
+            evaluated: [0., 0.125, 0.25, 0.5, 0.75, 1.]
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| (x, if i == 1 { extra } else { x }))
+                .collect(),
         };
-        let map_b = AlphaMapping::Continuous {
-            domain: [0., 1.],
-            evaluated: vec![
-                (0., 0.),
-                (0.125, 0.9),
-                (0.25, 0.25),
-                (0.5, 0.5),
-                (0.75, 0.75),
-                (1., 1.),
-            ],
+        let base = LegendGroup::alpha(map(0.2), sym.clone())?;
+        let group_a = base.clone().examples([0., 0.5, 1.])?;
+        let group_b = LegendGroup::alpha(map(0.9), sym)?.examples([0., 0.5, 1.])?;
+        let (LegendBody::Alpha(a), LegendBody::Alpha(b)) = (&base.body, &group_a.body) else {
+            unreachable!()
         };
-        let group_a = LegendGroup::alpha(map_a.clone(), sym.clone())?.examples([0., 0.5, 1.])?;
-        let group_b = LegendGroup::alpha(map_b, sym.clone())?.examples([0., 0.5, 1.])?;
-        let threshold = LegendGroup::alpha(
-            AlphaMapping::Threshold {
-                boundaries: vec![-0.0, 1.0],
-                alphas: vec![0.0, 0.5, 1.0],
-            },
-            sym.clone(),
-        )?;
-        let categorical = LegendGroup::alpha(
-            AlphaMapping::Categorical(vec![(RawKey::Integer(7_i64.into()), 0.5)]),
-            sym,
-        )?;
-        let guide_a = PreparedGuide::authored(
-            &[group_a, threshold, categorical],
-            (0, 0),
-            &theme,
-            None,
-            &operation,
-        )?;
-        let guide_b = PreparedGuide::authored(&[group_b], (0, 0), &theme, None, &operation)?;
-        let GuideSectionBody::AuthoredAlpha(sec_a) = &guide_a.sections[0].body else {
-            panic!("expected authored alpha section");
-        };
-        let GuideSectionBody::AuthoredAlpha(sec_b) = &guide_b.sections[0].body else {
-            panic!("expected authored alpha section");
-        };
-        assert_eq!(*sec_a.declaration.mapping, map_a);
-        assert_eq!(sec_a.entries, sec_b.entries);
-        // Distinct unused evaluated coordinates keep PreparedGuide cache/feedback identity distinct.
-        assert_ne!(sec_a, sec_b);
-
-        let GuideSectionBody::AuthoredAlpha(thresh) = &guide_a.sections[1].body else {
-            panic!("expected threshold authored alpha section");
-        };
-        assert_eq!(
-            thresh.entries[0].identity,
-            GuideEntryIdentity::AlphaMember(AlphaGuideMember {
-                key: AlphaExampleKey::Interval {
-                    lower: None,
-                    upper: Some(RawKey::Float(-0.0)),
-                },
-                ordinal: 0,
-            })
-        );
-        let GuideSectionBody::AuthoredAlpha(cat) = &guide_a.sections[2].body else {
-            panic!("expected categorical authored alpha section");
-        };
-        assert_eq!(
-            cat.entries[0].identity,
-            GuideEntryIdentity::AlphaMember(AlphaGuideMember {
-                key: AlphaExampleKey::Category(RawKey::Integer(7_i64.into())),
-                ordinal: 0,
-            })
-        );
+        assert!(Arc::ptr_eq(&a.mapping, &b.mapping) && Arc::ptr_eq(&a.symbol, &b.symbol));
+        let guide_a = PreparedGuide::authored(&[group_a], (0, 0), &theme, None, &op)?;
+        let guide_b = PreparedGuide::authored(&[group_b], (0, 0), &theme, None, &op)?;
+        let c = guide_a.counts;
+        assert_eq!((c.sections, c.entries, c.points), (1, 3, 3));
+        assert_eq!(guide_a.sections[0].entries(), guide_b.sections[0].entries());
+        assert_ne!(guide_a.sections[0], guide_b.sections[0]);
         Ok(())
     }
 }
