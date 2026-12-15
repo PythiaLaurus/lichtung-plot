@@ -1039,3 +1039,47 @@ fn unmapped_series_uses_the_primary_symbol_and_resets_to_absence() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn legend_content_overflow_includes_preceding_sections_before_formatting() -> Result<()> {
+    use crate::guides::{LegendContent, LegendGroup, LegendSymbol};
+    use crate::scales::AlphaMapping;
+
+    let theme = crate::Theme::publication().resolve()?;
+    let op = crate::font::canonical::OperationContext::new();
+    let baseline = Arc::new(PreparedGuide {
+        composition: LegendComposition::Combined,
+        counts: GuideCounts {
+            sections: 1,
+            entries: 1,
+            fills: u32::MAX - 2,
+            ..GuideCounts::default()
+        },
+        sections: Arc::default(),
+    });
+    let alpha = LegendGroup::alpha(
+        AlphaMapping::Linear {
+            domain: [0., 1.],
+            range: [0.2, 1.0],
+        },
+        LegendSymbol::fill(crate::Color::rgb(10, 20, 30)),
+    )?
+    .examples([0., 0.5, 1.])?
+    .format(
+        crate::NumericFormat::default()
+            .set_function(|_| panic!("formatter must not run when preceding sections overflow")),
+    );
+    let content = LegendContent::append(alpha)?;
+    let err = PreparedGuide::apply_content(
+        Some(baseline),
+        &content,
+        LegendComposition::Combined,
+        AuthoredGuideOwner::shared(),
+        &theme,
+        None,
+        &op,
+        false,
+    );
+    assert!(err.is_err());
+    Ok(())
+}

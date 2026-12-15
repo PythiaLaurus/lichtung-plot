@@ -952,3 +952,322 @@ fn bare_symbol_skips_font_census_and_frame_while_keeping_transparent_extent() ->
         .all(|b| b.role() != PaintRole::Legend));
     Ok(())
 }
+
+fn trapped_colorbar(
+    font_name: &str,
+    calls: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> Result<(
+    ContinuousColorScale,
+    lichtung_plot::NumericFormat,
+    LegendGroup,
+)> {
+    let seen = calls.clone();
+    let fmt = lichtung_plot::NumericFormat::default().set_function(move |ctx| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(lichtung_plot::formatting::NumericLabels::new(vec![
+            "x".into();
+            ctx.values()
+                .len()
+        ]))
+    });
+    let missing = Text::runs(vec![TextRun::from("never").style(
+        TextRunStyle::default().family(FontStack::new([FontFamily::named(font_name)?])?),
+    )]);
+    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0., 10.)?))?;
+    let group = LegendGroup::colorbar(scale.clone())?
+        .title(missing)
+        .format(fmt.clone());
+    Ok((scale, fmt, group))
+}
+
+#[test]
+fn legend_content_shared_order_themes_routing_and_picking() -> Result<()> {
+    use lichtung_plot::formatting::NumericLabels;
+    use lichtung_plot::guides::{Legend, LegendContent};
+    use lichtung_plot::scales::AlphaMapping;
+    use lichtung_plot::{NumericFormat, Theme};
+
+    let (nature, science, base) = (Theme::nature(), Theme::science(), Theme::publication());
+    let accent = |t: &Theme| {
+        let c = t.marks().get_accents().seeds()[0];
+        (c.red(), c.green(), c.blue())
+    };
+    let (nature_accent, science_accent) = (accent(&nature), accent(&science));
+    assert_ne!(nature_accent, science_accent);
+    let g_typo = base.typography().get_guides();
+    let label = g_typo.get_legend_label().clone().font_size(15.)?;
+    let guides = g_typo.clone().legend_label(label)?;
+    let canvas_theme = base
+        .customize()
+        .typography(base.typography().clone().guides(guides)?)
+        .build()?;
+    let dup = LegendGroup::entries([LegendEntry::new(
+        "dup",
+        LegendSymbol::fill(Color::rgb(20, 40, 60)),
+    )])?;
+    let plot_with = |theme, pre: &str, mapped: bool| -> Result<_> {
+        let p = if mapped {
+            scatter()
+                .theme(theme)
+                .hue(CategoryValues::new("group", ["A", "A", "B", "B"])?)
+        } else {
+            scatter().theme(theme)
+        };
+        Ok(p.legend_content(LegendContent::extend(
+            [LegendGroup::entries([LegendEntry::new(
+                pre,
+                LegendSymbol::point(None),
+            )])?],
+            [dup.clone()],
+        )?))
+    };
+    let swatches = LegendGroup::swatches([Color::rgb(12, 34, 56), Color::rgb(90, 80, 70)])?
+        .labels(["sw-0", "sw-1"])?;
+    let alpha = LegendGroup::alpha(
+        AlphaMapping::Linear {
+            domain: [0., 10.],
+            range: [0.2, 1.0],
+        },
+        LegendSymbol::line(Color::rgb(30, 50, 70)),
+    )?
+    .examples([2., 8.])?
+    .format(NumericFormat::default().set_function(|ctx| {
+        assert!(ctx.owner().is_shared() && ctx.owner().canvas_cell().is_none());
+        Ok(NumericLabels::new(vec!["lo".into(), "hi".into()]).explanation("shared-unit"))
+    }));
+
+    // Place (0, 1) before (0, 0) to verify canonical grid row-major order, not call order.
+    let page = Canvas::grid(2, 2)?
+        .size(1200, 720)
+        .theme(canvas_theme)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::extend([swatches], [alpha])?)
+        .panel(0, 1, plot_with(science, "p1-pre", false)?)?
+        .panel(0, 0, plot_with(nature, "p0-pre", true)?)?
+        .panel(1, 1, Legend::shared())?;
+    let frame = page.render_for_picking()?;
+    let out = frame.output();
+    let dest = PanelPath::from((1, 1));
+    let mut tops = Vec::new();
+    for s in 0..7 {
+        let root_m = out.text_metrics(TextTarget::guide_entry(s, 0))?;
+        let dest_m = out.text_metrics_in(&dest, TextTarget::guide_entry(s, 0))?;
+        assert_eq!(root_m.font_size().to_bits(), 15_f64.to_bits());
+        let top = root_m.page_logical_bounds().unwrap().top();
+        assert_eq!(
+            top.to_bits(),
+            dest_m.page_logical_bounds().unwrap().top().to_bits()
+        );
+        tops.push(top);
+    }
+    assert!(tops.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(out
+        .text_metrics(TextTarget::guide_explanation(6))?
+        .visible_bounds()
+        .is_some());
+
+    let display = svg(out)?;
+    assert_eq!(display.matches(">dup</text>").count(), 2);
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let mut picked = Vec::new();
+    for circle in doc.descendants().filter(|n| n.has_tag_name("circle")) {
+        let cx: f64 = circle.attribute("cx").unwrap().parse().unwrap();
+        let cy: f64 = circle.attribute("cy").unwrap().parse().unwrap();
+        for hit in frame.hit_test((cx, cy))? {
+            if let Some(&GuideHit::Symbol { section, color, .. }) = hit.guide() {
+                if matches!(section, 1 | 2) {
+                    assert_eq!(hit.panel(), &dest);
+                    picked.push((section, (color.red(), color.green(), color.blue())));
+                }
+            }
+        }
+    }
+    assert_eq!(picked, [(1, nature_accent), (2, science_accent)]);
+    Ok(())
+}
+
+#[test]
+fn legend_content_replace_masks_children_keeps_shared_conflicts_and_gates_recipes() -> Result<()> {
+    use lichtung_plot::guides::LegendContent;
+    use lichtung_plot::recipe::{CanvasRecipeScope, PlotRecipeScope};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (scale, trap_fmt, child_trap) = trapped_colorbar("Missing Replaced Child Font", &calls)?;
+    let heat = |vals: [f64; 2]| -> Result<_> {
+        Ok(Plot::heatmap(
+            CategoryValues::new("x", ["A", "B"])?,
+            CategoryValues::new("y", ["r", "r"])?,
+            NumericValues::new("v", vals),
+        )
+        .color_label_format(trap_fmt.clone())
+        .legend_content(LegendContent::append(child_trap.clone())?))
+    };
+    let replacement = LegendGroup::colorbar(scale)?
+        .orientation(Orientation::Horizontal)
+        .title("Custom Bar");
+    let tag = LegendGroup::entries([LegendEntry::new(
+        "note",
+        LegendSymbol::fill(Color::rgb(9, 8, 7)),
+    )])?;
+
+    // Shared rejects participating Plot-level replace even if Canvas also replaces.
+    let child_replace = heat([1., 5.])?.legend_content(LegendContent::replace([tag.clone()])?);
+    assert!(Canvas::grid(1, 1)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::replace([replacement.clone()])?)
+        .panel(0, 0, child_replace)?
+        .preflight()
+        .is_err());
+
+    let out = Canvas::grid(1, 2)?
+        .size(1100, 480)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::replace([replacement])?)
+        .panel(0, 0, heat([1., 5.])?)?
+        .panel(0, 1, heat([5., 9.])?)?
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(out
+        .text_metrics(TextTarget::guide_number(0, 0))?
+        .visible_bounds()
+        .is_some());
+    assert!(out.text_metrics(TextTarget::guide_title(1)).is_err());
+
+    // Incompatible Shared scientific domains still reject under Canvas replacement.
+    let mismatch = heat([5., 9.])?.continuous_color_scale(ContinuousColorScale::sequential(
+        None,
+        Some(ColorDomain::exact(10., 20.)?),
+    )?);
+    assert!(Canvas::grid(1, 2)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::replace([tag.clone()])?)
+        .panel(0, 0, heat([1., 5.])?)?
+        .panel(0, 1, mismatch)?
+        .preflight()
+        .is_err());
+
+    // Full recipes reject non-auto LegendContent; Style, Layout and cleared Default succeed.
+    let custom_plot = scatter().legend_content(LegendContent::append(tag.clone())?);
+    assert!(custom_plot.get_recipe().is_err());
+    let plot_style = custom_plot.get_recipe_with_scope(PlotRecipeScope::Style)?;
+    assert_eq!(
+        custom_plot
+            .clone()
+            .apply_style(&plot_style)?
+            .get_legend_content(),
+        custom_plot.get_legend_content()
+    );
+    assert!(custom_plot
+        .legend_content(LegendContent::default())
+        .get_recipe()
+        .is_ok());
+
+    let portable_canvas = Canvas::grid(1, 1)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::replace([tag])?)
+        .panel(0, 0, scatter())?;
+    assert!(portable_canvas.get_recipe().is_err());
+    let canvas_style = portable_canvas.get_recipe_with_scope(CanvasRecipeScope::Style)?;
+    assert_eq!(
+        portable_canvas
+            .clone()
+            .apply_style(&canvas_style)?
+            .get_legend_content(),
+        portable_canvas.get_legend_content()
+    );
+    assert!(portable_canvas
+        .get_recipe_with_scope(CanvasRecipeScope::Layout)
+        .is_ok());
+    assert!(portable_canvas
+        .legend_content(LegendContent::default())
+        .get_recipe()
+        .is_ok());
+    Ok(())
+}
+
+#[test]
+fn legend_content_hidden_inactive_and_unmapped_baseline() -> Result<()> {
+    use lichtung_plot::guides::{Legend, LegendContent, LegendPolicy};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (_, _, trap) = trapped_colorbar("Missing Hidden Content Font", &calls)?;
+    let note = LegendGroup::entries([LegendEntry::new(
+        "unmapped",
+        LegendSymbol::line(Color::rgb(30, 60, 90)),
+    )])?;
+
+    // Hidden Plot never runs authored formatters or censuses missing fonts.
+    let out = scatter()
+        .legend(LegendPolicy::Hidden)
+        .legend_content(LegendContent::append(trap.clone())?)
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(out.text_metrics(TextTarget::guide_title(0)).is_err());
+
+    // Unmapped Plot (no automatic baseline) displays authored content; latest plan wins; Default clears.
+    let shown = scatter()
+        .legend_content(LegendContent::prepend(trap.clone())?)
+        .legend_content(LegendContent::append(note.clone())?);
+    assert_eq!(shown.get_legend_content().prepend_groups().len(), 0);
+    assert_eq!(shown.get_legend_content().append_groups().len(), 1);
+    let out = shown.clone().render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(out
+        .text_metrics(TextTarget::guide_entry(0, 0))?
+        .visible_bounds()
+        .is_some());
+    let cleared = shown.legend_content(LegendContent::default()).render()?;
+    assert!(cleared.text_metrics(TextTarget::guide_entry(0, 0)).is_err());
+
+    // Canvas Shared content stays dormant under PerPlot and Hidden, and routes PerPlot child legends.
+    let per_plot = Canvas::grid(1, 2)?
+        .size(1000, 440)
+        .legend_policy(CanvasLegendPolicy::PerPlot)
+        .legend_content(LegendContent::append(trap.clone())?)
+        .panel(
+            0,
+            0,
+            scatter().legend_content(LegendContent::append(note.clone())?),
+        )?
+        .panel(0, 1, Legend::from_panel((0, 0)))?;
+    let out = per_plot.render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(out
+        .text_metrics_in(&PanelPath::from((0, 1)), TextTarget::guide_entry(0, 0))?
+        .visible_bounds()
+        .is_some());
+    assert!(out.text_metrics(TextTarget::guide_title(0)).is_err());
+
+    // Canvas Hidden suppresses both Canvas and child authored content; Shared ignores Hidden child.
+    per_plot
+        .clone()
+        .legend_policy(CanvasLegendPolicy::Hidden)
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let shared = Canvas::grid(1, 1)?
+        .size(900, 440)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::append(note)?)
+        .panel(
+            0,
+            0,
+            scatter()
+                .legend(LegendPolicy::Hidden)
+                .legend_content(LegendContent::append(trap)?),
+        )?
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(shared
+        .text_metrics(TextTarget::guide_entry(0, 0))?
+        .visible_bounds()
+        .is_some());
+    Ok(())
+}

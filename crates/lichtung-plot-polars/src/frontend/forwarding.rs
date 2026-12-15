@@ -680,6 +680,28 @@ impl<K: kind::Legend> PlotAdapter<'_, K> {
         self.plot.get_legend_content()
     }
 }
+
+#[cfg(test)]
+mod legend_content_tests {
+    use crate::Scatter;
+    use lichtung_plot::guides::{LegendContent, LegendEntry, LegendGroup, LegendSymbol};
+    use polars_core::prelude::Column;
+
+    #[test]
+    fn forwards_legend_content_and_readback() -> lichtung_plot::Result<()> {
+        let x = Column::new("x".into(), [1., 2.]);
+        let y = Column::new("y".into(), [3., 4.]);
+        let group = LegendGroup::entries([LegendEntry::new("note", LegendSymbol::point(None))])?;
+        let content = LegendContent::append(group)?;
+        let plot = Scatter::new(&x, &y)
+            .expect("scatter")
+            .legend_content(content.clone());
+        assert_eq!(plot.get_legend_content(), &content);
+        let native: lichtung_plot::Plot<lichtung_plot::kind::Scatter> = plot.into();
+        assert_eq!(native.get_legend_content(), &content);
+        Ok(())
+    }
+}
 forward!(raw_overlay(overlay: RawOverlay) => RawOverlay);
 forward!(estimate_status(statuses: impl IntoIterator<Item = EstimateStatus>) => EstimateStatus);
 forward!(x_tick_text_layout(layout: TextLayout) => XAxisText);
