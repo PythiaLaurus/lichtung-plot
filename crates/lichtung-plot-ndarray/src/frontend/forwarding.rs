@@ -195,6 +195,21 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Forward native `component` attachment.
+    pub fn component(
+        mut self,
+        item: impl TryInto<lichtung_plot::layout::PlotComponent, Error: Into<lichtung_plot::Error>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.component(item)?;
+        Ok(self)
+    }
+
+    /// Forward native `get_grid_lines` inspection.
+    #[must_use]
+    pub fn get_grid_lines(&self) -> &[lichtung_plot::coordinates::GridLines] {
+        self.plot.get_grid_lines()
+    }
+
     /// Forward native `floating_axis` configuration.
     pub fn floating_axis(
         mut self,

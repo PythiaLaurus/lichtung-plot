@@ -398,3 +398,24 @@ fn pixel_data_components_provenance_scalar_mask_and_strided_rgba8_rebind() {
     let rgb_only = Array3::<u8>::zeros((2, 2, 3));
     assert!(recipe.build_with([(name, rgb_only.view())]).is_err());
 }
+
+#[test]
+fn plot_adapter_forwards_component_and_grid_lines_readback() {
+    use crate::coordinates::{Axis, AxisTick, GridLines, MajorTicks};
+
+    let x = array![0.0, 5.0, 10.0];
+    let y = array![1.0, 2.0, 3.0];
+    let axis = Axis::bottom((0.0, 10.0)).unwrap().major(MajorTicks::exact([
+        AxisTick::new(0.0, "0"),
+        AxisTick::new(2.0, "2"),
+        AxisTick::new(10.0, "10"),
+    ]));
+    let grid = GridLines::major(&axis);
+    let plot = crate::Scatter::new(x.view(), y.view())
+        .unwrap()
+        .size(320, 220)
+        .component(&grid)
+        .unwrap();
+    assert_eq!(plot.get_grid_lines(), &[grid]);
+    plot.render().unwrap();
+}
