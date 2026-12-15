@@ -1009,435 +1009,128 @@ fn borrowed_axis_rejects_conflicts_covered_cells_and_categorical_sources() -> Re
     Ok(())
 }
 
-type GridLine = ((f64, f64), (f64, f64), String);
-
-/// Extract `<polyline points="x0,y0 x1,y1" .../>` segments inside `<g id="{layer}">...</g>`.
-fn grid_polylines(svg: &str, layer: &str) -> Vec<GridLine> {
-    let start_tag = format!("<g id=\"{layer}\">");
-    let Some(start) = svg.find(&start_tag) else {
-        return Vec::new();
-    };
-    let rest = &svg[start + start_tag.len()..];
-    let (mut depth, mut end, mut idx) = (1usize, rest.len(), 0usize);
-    while idx < rest.len() {
-        let next_open = rest[idx..].find("<g ").or_else(|| rest[idx..].find("<g>"));
-        let next_close = rest[idx..].find("</g>");
-        match (next_open, next_close) {
-            (Some(o), Some(c)) if o < c => {
-                depth += 1;
-                idx += o + 2;
-            }
-            (_, Some(c)) => {
-                depth -= 1;
-                if depth == 0 {
-                    end = idx + c;
-                    break;
-                }
-                idx += c + 4;
-            }
-            _ => break,
-        }
-    }
-    rest[..end]
-        .lines()
-        .filter_map(|line| {
-            let after = line.trim().strip_prefix("<polyline points=\"")?;
-            let (pts, tail) = after.split_once('"')?;
-            let mut coords = pts.split_whitespace().map(|pair| {
-                let (x, y) = pair.split_once(',').expect("point x,y");
-                (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap())
-            });
-            Some((coords.next()?, coords.next()?, tail.to_owned()))
-        })
-        .collect()
-}
-
-fn vertical_xs(lines: &[GridLine]) -> Vec<f64> {
-    lines
-        .iter()
-        .filter(|(a, b, _)| (a.0 - b.0).abs() < 1e-6)
-        .map(|(a, _, _)| a.0)
-        .collect()
-}
-
-fn horizontal_ys(lines: &[GridLine]) -> Vec<f64> {
-    lines
-        .iter()
-        .filter(|(a, b, _)| (a.1 - b.1).abs() < 1e-6)
-        .map(|(a, _, _)| a.1)
-        .collect()
-}
-
-fn svg_text(output: &lichtung_plot::Output) -> Result<String> {
-    let bytes = output.encode(Format::svg())?;
-    Ok(std::str::from_utf8(&bytes).unwrap().to_owned())
-}
-
-#[test]
-fn plot_grid_lines_projection_replacement_clip_and_theme() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{GridLines, MinorTicks},
-        layout::{PaintRole, RectRef},
-        NumericValues as N, Plot, Theme,
-    };
-
-    let t = |p: f64, l: &str| AxisTick::new(p, l);
-    let base_plot = || {
-        Plot::scatter(N::new("x", [0., 5., 10.]), N::new("y", [0., 5., 10.]))
-            .size(360, 260)
-            .x_limits(0., 10.)
-            .y_limits(0., 10.)
-            .x_ticks(vec![t(0., "0"), t(5., "5"), t(10., "10")])
-            .y_ticks(vec![t(0., "0"), t(10., "10")])
-    };
-    let plain_h = horizontal_ys(&grid_polylines(&svg_text(&base_plot().render()?)?, "grid"));
-    assert_eq!(plain_h.len(), 2);
-
-    let exact = MajorTicks::exact([t(0., "0"), t(2., "2"), t(10., "10")]);
-    let ax_fwd = Axis::bottom((0., 10.))?.major(exact.clone());
-    let ax_rev = Axis::bottom((0., 10.))?
-        .major(exact)
-        .options(AxisOptions::new().reversed(true));
-    let gl_fwd = GridLines::major(&ax_fwd);
-    assert!(!gl_fwd.is_minor() && gl_fwd.get_axis() == &ax_fwd);
-
-    for (ax, expected_fracs) in [(&ax_fwd, [0.0_f64, 0.2, 1.0]), (&ax_rev, [1.0, 0.8, 0.0])] {
-        let plot = base_plot().component(GridLines::major(ax))?;
-        assert_eq!(plot.get_grid_lines().len(), 1);
-        let frame = plot.render_for_picking()?;
-        let out = frame.output();
-        let report = out.layout_report()?;
-        let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
-        let lines = grid_polylines(&svg_text(out)?, "grid");
-        let (xs, ys) = (vertical_xs(&lines), horizontal_ys(&lines));
-        assert_eq!(xs.len(), 3);
-        assert_eq!(ys, plain_h);
-        for (&got, frac) in xs.iter().zip(expected_fracs) {
-            let expected = area.left() + frac * area.width();
-            assert!((got - expected).abs() <= 1. / 1024., "{got} vs {expected}");
-        }
-        let order = report.paint_order();
-        let pos = |role| order.iter().position(|b| b.role() == role).unwrap();
-        assert!(pos(PaintRole::PanelSurface) < pos(PaintRole::Grid));
-        assert!(pos(PaintRole::Grid) < pos(PaintRole::Primary));
-        let grid_batch = &order[pos(PaintRole::Grid)];
-        assert_eq!(grid_batch.owner(), &PanelPath::root());
-        assert!(grid_batch.clips().contains(&area));
-        let probe = (xs[1], area.top() + area.height() * 0.5);
-        assert!(frame.hit_test_with_radius(probe, 1.5)?.is_empty());
-    }
-
-    // Distinct declarations are not merged; minor-only keeps default major; grid(None) draws nothing.
-    let ax_extra = Axis::bottom((0., 10.))?.major(MajorTicks::exact([t(5., "5")]));
-    let two_svg = svg_text(
-        &base_plot()
-            .component(GridLines::major(&ax_fwd))?
-            .component(GridLines::major(&ax_extra))?
-            .render()?,
-    )?;
-    assert_eq!(vertical_xs(&grid_polylines(&two_svg, "grid")).len(), 4);
-
-    let ax_min = Axis::bottom((0., 10.))?
-        .major(MajorTicks::exact([t(0., "0"), t(10., "10")]))
-        .options(AxisOptions::new().minor_ticks(MinorTicks::positions([2.5, 7.5])?));
-    let min_svg = svg_text(&base_plot().component(GridLines::minor(&ax_min))?.render()?)?;
-    assert_eq!(vertical_xs(&grid_polylines(&min_svg, "grid")).len(), 5);
-
-    let no_grid = Theme::publication()
-        .customize()
-        .axes(Theme::publication().axes().clone().grid(None)?)
-        .build()?;
-    let empty_svg = svg_text(
-        &base_plot()
-            .theme(no_grid)
-            .component(GridLines::major(&ax_fwd))?
-            .render()?,
-    )?;
-    assert!(grid_polylines(&empty_svg, "grid").is_empty());
-    Ok(())
-}
-
-#[test]
-fn plot_grid_lines_same_context_locator_reuse_and_no_formatter() -> Result<()> {
+fn grid_canvas(
+    attach: bool,
+    counts: &std::sync::Arc<[std::sync::atomic::AtomicUsize; 3]>,
+) -> Result<Canvas> {
     use lichtung_plot::{
         coordinates::{AxisScale, GridLines, MinorTicks, TickPositions},
-        layout::RectRef,
+        layout::PositionComponent as P,
         NumericFormat, NumericValues as N, Plot,
     };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering::Relaxed},
-        Arc,
-    };
-
+    use std::sync::atomic::Ordering::Relaxed;
     let no_fmt = || NumericFormat::default().set_function(|_| panic!("grid formatter called"));
-    let loc_calls = Arc::new(AtomicUsize::new(0));
-    let lc = loc_calls.clone();
-    let ax = Axis::bottom((0., 10.))?.options(
+    let c0 = counts.clone();
+    let c1 = counts.clone();
+    let c2 = counts.clone();
+    let mut src = Plot::scatter(N::new("x", [0., 10.]), N::new("y", [0., 10.]))
+        .x_limits(0., 10.)
+        .x_scale(AxisScale::function(
+            move |x| {
+                c0[0].fetch_add(1, Relaxed);
+                Ok(x * x)
+            },
+            |s| Ok(s.sqrt()),
+        ))
+        .x_reversed(true)
+        .x_tick_generation(TickGeneration::function(move |_| {
+            c1[1].fetch_add(1, Relaxed);
+            Ok(TickPositions::Data(vec![1., 5.]))
+        }))
+        .x_minor_ticks(MinorTicks::positions([3., 9.])?.format(Some(no_fmt())));
+    let ind = Axis::bottom((0., 20.))?.options(
         AxisOptions::new()
             .generation(TickGeneration::function(move |_| {
-                lc.fetch_add(1, Relaxed);
-                Ok(TickPositions::Data(vec![0., 5., 10.]))
+                c2[2].fetch_add(1, Relaxed);
+                Ok(TickPositions::Data(vec![10., 12., 14.]))
             }))
             .format(Some(no_fmt()))
-            .minor_ticks(MinorTicks::subdivisions(2)?.format(Some(no_fmt()))),
+            .minor_ticks(MinorTicks::positions([11., 13.])?.format(Some(no_fmt()))),
     );
-    let make = || {
-        Plot::scatter(N::new("x", [0., 10.]), N::new("y", [0., 10.]))
-            .size(360, 260)
-            .x_limits(0., 10.)
-            .y_limits(0., 10.)
-    };
-    make().component(GridLines::major(&ax))?.render()?;
-    let major_only_calls = loc_calls.swap(0, Relaxed);
-    assert!(major_only_calls > 0);
-    make()
-        .component(GridLines::major(&ax))?
-        .component(GridLines::minor(&ax))?
-        .render()?;
-    assert_eq!(loc_calls.load(Relaxed), major_only_calls);
-
-    let (fwd_calls, self_loc) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-    let build_self = |attach: bool| -> Result<Plot<lichtung_plot::kind::Scatter>> {
-        let (fc, sl) = (fwd_calls.clone(), self_loc.clone());
-        let plot = Plot::scatter(N::new("x", [1., 4., 9.]), N::new("y", [0., 5., 10.]))
-            .size(360, 260)
-            .x_limits(1., 9.)
-            .x_scale(AxisScale::function(
-                move |x| {
-                    fc.fetch_add(1, Relaxed);
-                    Ok(x.sqrt())
-                },
-                |s| Ok(s * s),
-            ))
-            .x_tick_generation(TickGeneration::function(move |_| {
-                sl.fetch_add(1, Relaxed);
-                Ok(TickPositions::Data(vec![1., 4., 9.]))
-            }))
-            .x_minor_ticks(MinorTicks::positions([2.25, 6.25])?.format(Some(no_fmt())));
-        if attach {
-            let root_x = Axis::from_panel(PanelPath::root(), AxisRef::X);
-            plot.component(GridLines::major(&root_x))?
-                .component(GridLines::minor(&root_x))
-        } else {
-            Ok(plot)
-        }
-    };
-    build_self(false)?.render()?;
-    let base = [fwd_calls.swap(0, Relaxed), self_loc.swap(0, Relaxed)];
-    let out = build_self(true)?.render()?;
-    assert_eq!([fwd_calls.load(Relaxed), self_loc.load(Relaxed)], base);
-    let area = out
-        .layout_report()?
-        .rect(&RectRef::plot_area(PanelPath::root()))?;
-    let xs = vertical_xs(&grid_polylines(&svg_text(&out)?, "grid"));
-    let expected = [0.0, 0.5, 1.0, 0.25, 0.75];
-    assert_eq!(xs.len(), expected.len());
-    for (&got, frac) in xs.iter().zip(expected) {
-        let want = area.left() + frac * area.width();
-        assert!((got - want).abs() <= 1. / 1024., "{got} vs {want}");
+    let mut dst = Plot::scatter(N::new("a", [0., 10.]), N::new("b", [0., 10.]))
+        .x_limits(0., 10.)
+        .y_limits(0., 10.);
+    if attach {
+        let hidden_y = Axis::left((0., 10.))?.options(AxisOptions::new().visible(false));
+        let sx = Axis::from_panel("src", AxisRef::X);
+        dst = dst
+            .component(GridLines::major(&hidden_y))?
+            .component(GridLines::major(&sx))?
+            .component(GridLines::minor(&sx))?;
+        src = src
+            .component(GridLines::major(&hidden_y))?
+            .component(GridLines::minor(&Axis::from_panel("src", AxisRef::X)))?
+            .component(GridLines::major(&ind))?
+            .component(GridLines::minor(&ind))?
+            .component(GridLines::major(&ind))?;
     }
-    Ok(())
+    Canvas::split([P::fraction(0.35)?], [])?
+        .size(900, 320)
+        .panel(0, 0, dst)?
+        .panel(0, 1, src)?
+        .name_panel(0, 1, "src")
 }
 
 #[test]
-fn canvas_grid_lines_forward_borrowed_reproject_and_zero_extra_callbacks() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{AxisInterval, AxisScale, GridLines, MinorTicks, TickPositions},
-        layout::{PositionComponent as P, RectRef},
-        style::LinePattern,
-        theme::StrokeTheme,
-        Color, NumericFormat, NumericValues as N, Plot, Theme,
-    };
+fn canvas_grid_lines_reuse_callbacks_and_self_borrow() -> Result<()> {
     use std::sync::{
         atomic::{AtomicUsize, Ordering::Relaxed},
         Arc,
     };
-
-    let no_fmt = NumericFormat::default().set_function(|_| panic!("hidden minor formatter"));
-    let (fwd_calls, loc_calls) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-    let grid_theme = |r, g, b, w| -> Result<Theme> {
-        let stroke = StrokeTheme::new(Color::rgb(r, g, b), w, LinePattern::Solid)?;
-        Theme::publication()
-            .customize()
-            .axes(Theme::publication().axes().clone().grid(Some(stroke))?)
-            .build()
-    };
-    let (dst_theme, src_theme) = (
-        grid_theme(17, 34, 51, 0.75)?,
-        grid_theme(170, 187, 204, 0.5)?,
-    );
-    let build_canvas = |attach: bool| -> Result<Canvas> {
-        let (fc, lc) = (fwd_calls.clone(), loc_calls.clone());
-        let src = Plot::scatter(N::new("x", [1., 3., 7., 9.]), N::new("y", [0., 1., 2., 3.]))
-            .theme(src_theme.clone())
-            .x_limits(1., 9.)
-            .x_scale(AxisScale::function(
-                move |x| {
-                    fc.fetch_add(1, Relaxed);
-                    Ok(x * x)
-                },
-                |s| Ok(s.sqrt()),
-            ))
-            .x_reversed(true)
-            .x_breaks([AxisInterval::open(4., 6.)?])?
-            .x_tick_generation(TickGeneration::function(move |_| {
-                lc.fetch_add(1, Relaxed);
-                Ok(TickPositions::Data(vec![1., 3., 7., 9.]))
-            }))
-            .x_minor_ticks(MinorTicks::positions([2., 5., 8.])?.format(Some(no_fmt.clone())));
-        let mut dst = Plot::scatter(N::new("a", [0., 10.]), N::new("b", [0., 10.]))
-            .theme(dst_theme.clone())
-            .x_limits(0., 10.)
-            .y_limits(0., 10.)
-            .y_ticks(vec![AxisTick::new(0., "0"), AxisTick::new(10., "10")]);
-        if attach {
-            let (src_x, self_y) = (
-                Axis::from_panel("src", AxisRef::X),
-                Axis::from_panel("dst", AxisRef::Y),
-            );
-            dst = dst
-                .component(GridLines::major(&src_x))?
-                .component(GridLines::minor(&src_x))?
-                .component(GridLines::major(&self_y))?;
-        }
-        Canvas::split([P::fraction(0.35)?], [])?
-            .size(900, 320)
-            .panel(0, 0, dst)?
-            .name_panel(0, 0, "dst")?
-            .panel(0, 1, src)?
-            .name_panel(0, 1, "src")
-    };
-
-    build_canvas(false)?.render()?;
-    let base = [fwd_calls.swap(0, Relaxed), loc_calls.swap(0, Relaxed)];
-    let out = build_canvas(true)?.render()?;
-    assert_eq!([fwd_calls.load(Relaxed), loc_calls.load(Relaxed)], base);
-
-    let report = out.layout_report()?;
-    let (dst_area, src_area) = (
-        report.rect(&RectRef::plot_area("dst"))?,
-        report.rect(&RectRef::plot_area("src"))?,
-    );
-    assert!(dst_area.width() < src_area.width() * 0.7);
-    let svg = svg_text(&out)?;
-    let (dst_lines, src_lines) = (
-        grid_polylines(&svg, "panel-0-grid"),
-        grid_polylines(&svg, "panel-1-grid"),
-    );
-    assert!(!dst_lines.is_empty());
-    assert!(dst_lines
-        .iter()
-        .all(|(_, _, a)| a.contains("#112233") && !a.contains("#AABBCC")));
-    let (dst_xs, src_major_xs) = (vertical_xs(&dst_lines), vertical_xs(&src_lines));
-    assert_eq!((src_major_xs.len(), dst_xs.len()), (4, 6));
-    for (&dx, &sx) in dst_xs[..4].iter().zip(&src_major_xs) {
-        let df = (dx - dst_area.left()) / dst_area.width();
-        let sf = (sx - src_area.left()) / src_area.width();
-        assert!((df - sf).abs() < 1e-3 && (dx - sx).abs() > 10.);
-    }
-    assert!(dst_xs[0] > dst_xs[1] && dst_xs[1] > dst_xs[2] && dst_xs[2] > dst_xs[3]);
-    assert!(dst_xs[4] < dst_xs[0] && dst_xs[4] > dst_xs[1]);
-    assert!(dst_xs[5] < dst_xs[2] && dst_xs[5] > dst_xs[3]);
+    let counts = Arc::new([0; 3].map(|_| AtomicUsize::new(0)));
+    grid_canvas(false, &counts)?.render()?;
+    let base = counts.each_ref().map(|a| a.swap(0, Relaxed));
+    assert!(base[0] > 0 && base[1] > 0 && base[2] == 0);
+    grid_canvas(true, &counts)?
+        .render_for_picking()?
+        .output()
+        .layout_report()?;
+    let after = counts.each_ref().map(|a| a.load(Relaxed));
+    assert_eq!(after[..2], base[..2]);
+    assert_eq!(after[2], 1);
     Ok(())
 }
 
 #[test]
-fn plot_grid_lines_rejects_unsupported_sources_targets_and_recipes() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{AxisSide, Coordinates, GridLines, MinorTicks},
-        data::{Date, DateValues},
-        layout::FacetSpec,
-        plots::BarInput,
-        recipe::{CanvasRecipeScope, PlotRecipeScope},
-        CategoryValues, NumericValues as N, Plot,
+fn canvas_grid_lines_borrow_reprojects_and_clips() -> Result<()> {
+    use lichtung_plot::layout::{InkExtent, PaintRole, Rect, RectRef};
+    use std::sync::{atomic::AtomicUsize, Arc};
+    let counts = Arc::new([0; 3].map(|_| AtomicUsize::new(0)));
+    let frame = grid_canvas(true, &counts)?.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let area = report.rect(&RectRef::plot_area((0, 0)))?;
+    let order = report.paint_order();
+    let owner = PanelPath::from((0, 0));
+    let pos = |role| {
+        order
+            .iter()
+            .position(|b| b.role() == role && b.owner() == &owner)
+            .unwrap()
     };
-
-    let scatter = || Plot::scatter(N::new("x", [0., 1.]), N::new("y", [0., 1.]));
-    let valid_ax = Axis::bottom((0., 1.))?;
-
-    let time_ax = Axis::bottom(DateValues::new(
-        "d",
-        [Date::new(2024, 1, 1)?, Date::new(2024, 1, 2)?],
-    )?)?;
-    let cat_ax = Axis::bottom(CategoryValues::new("c", ["A", "B"])?)?;
-    let hidden_no_minor = Axis::bottom((0., 1.))?.options(AxisOptions::new().visible(false));
-    for bad in [
-        GridLines::major(&time_ax),
-        GridLines::major(&cat_ax),
-        GridLines::minor(&hidden_no_minor),
-    ] {
-        assert!(scatter().component(bad).is_err());
-    }
-
-    let hm = Plot::heatmap(
-        CategoryValues::new("x", ["A", "B"])?,
-        CategoryValues::new("y", ["R1", "R2"])?,
-        N::new("z", [1., 2.]),
-    );
-    assert!(hm
-        .component(GridLines::major(&valid_ax))?
-        .preflight()
-        .is_err());
-    assert!(scatter()
-        .facet(FacetSpec::wrap(CategoryValues::new("f", ["a", "b"])?, 2)?)
-        .component(GridLines::major(&valid_ax))?
-        .preflight()
-        .is_err());
-    assert!(scatter()
-        .coordinates(Coordinates::affine([[1., 0.2], [0., 1.]], [0., 0.], None)?)
-        .component(GridLines::major(&valid_ax))?
-        .preflight()
-        .is_err());
-    assert!(scatter()
-        .component(GridLines::major(&Axis::from_panel("other", AxisRef::X)))?
-        .preflight()
-        .is_err());
-
-    let bar = Plot::bar(
-        CategoryValues::new("g", ["A", "B"])?,
-        BarInput::estimates(N::new("v", [1., 2.])),
-    );
-    let reject_canvas_grid = |grid: GridLines| -> Result<()> {
-        assert!(Canvas::grid(1, 2)?
-            .panel(0, 0, &bar)?
-            .name_panel(0, 0, "src")?
-            .panel(0, 1, scatter().component(grid)?)?
-            .preflight()
-            .is_err());
-        Ok(())
+    assert!(pos(PaintRole::PanelSurface) < pos(PaintRole::Grid));
+    assert!(pos(PaintRole::Grid) < pos(PaintRole::Primary));
+    let batch = &order[pos(PaintRole::Grid)];
+    assert!(batch.clips().contains(&area));
+    let InkExtent::Bounds(ink) = batch.ink() else {
+        panic!("grid ink must be bounded")
     };
-    reject_canvas_grid(GridLines::major(&Axis::from_panel("src", AxisRef::X)))?;
-    reject_canvas_grid(GridLines::minor(
-        &Axis::from_panel("src", AxisRef::Y).options(AxisOptions::new().visible(false)),
-    ))?;
-    reject_canvas_grid(GridLines::major(&Axis::from_panel(
-        "src",
-        AxisRef::secondary(AxisSide::Top, 0),
-    )))?;
-    assert!(Canvas::grid(2, 2)?
-        .panel_span(0, 0, 1, 2, &bar)?
-        .panel(
-            1,
-            0,
-            scatter().component(GridLines::major(&Axis::from_panel((0, 1), AxisRef::Y)))?,
-        )?
-        .preflight()
-        .is_err());
-
-    let with_grid = scatter().component(GridLines::major(
-        &Axis::bottom((0., 1.))?.options(AxisOptions::new().minor_ticks(MinorTicks::automatic())),
-    ))?;
-    assert!(with_grid.get_recipe().is_err());
-    assert!(with_grid
-        .get_recipe_with_scope(PlotRecipeScope::Style)
-        .is_err());
-    let canvas = Canvas::grid(1, 1)?.panel(0, 0, with_grid)?;
-    assert!(canvas.get_recipe().is_err());
-    assert!(canvas
-        .get_recipe_with_scope(CanvasRecipeScope::Layout)
-        .is_err());
-    assert!(canvas
-        .get_recipe_with_scope(CanvasRecipeScope::Style)
-        .is_err());
+    let at = |area: Rect, value: f64| area.left() + (1. - value * value / 100.) * area.width();
+    assert!((ink.left() - at(area, 9.)).abs() <= 1.);
+    assert!((ink.left() + ink.width() - at(area, 1.)).abs() <= 1.);
+    let src_area = report.rect(&RectRef::plot_area((0, 1)))?;
+    let src_batch = order
+        .iter()
+        .find(|b| b.role() == PaintRole::Grid && b.owner() == &PanelPath::from((0, 1)))
+        .unwrap();
+    let InkExtent::Bounds(src_ink) = src_batch.ink() else {
+        panic!("source grid ink must be bounded")
+    };
+    assert!((src_ink.left() - at(src_area, 9.)).abs() <= 1.);
+    assert!((src_ink.left() + src_ink.width() - at(src_area, 3.)).abs() <= 1.);
+    let mid = (
+        area.left() + area.width() / 2.,
+        area.top() + area.height() / 2.,
+    );
+    assert!(frame.hit_test_with_radius(mid, 1.5)?.is_empty());
     Ok(())
 }

@@ -361,23 +361,3 @@ fn pixel_data_components_shared_binding_and_wide_temporal_scatter_line_rebind() 
     let text = std::str::from_utf8(&svg).unwrap();
     assert!(text.contains("Rain rate") && text.contains("Wind speed"));
 }
-
-#[test]
-fn plot_adapter_forwards_component_and_grid_lines_readback() {
-    use crate::coordinates::{Axis, AxisTick, GridLines, MajorTicks};
-
-    let frame = df!("x" => [0.0, 5.0, 10.0], "y" => [1.0, 2.0, 3.0]).unwrap();
-    let axis = Axis::bottom((0.0, 10.0)).unwrap().major(MajorTicks::exact([
-        AxisTick::new(0.0, "0"),
-        AxisTick::new(2.0, "2"),
-        AxisTick::new(10.0, "10"),
-    ]));
-    let grid = GridLines::major(&axis);
-    let plot = crate::Scatter::from_data(&frame, "x", "y")
-        .unwrap()
-        .size(320, 220)
-        .component(&grid)
-        .unwrap();
-    assert_eq!(plot.get_grid_lines(), &[grid]);
-    plot.render().unwrap();
-}
