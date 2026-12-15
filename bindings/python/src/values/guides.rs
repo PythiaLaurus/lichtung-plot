@@ -105,14 +105,24 @@ impl PyLegend {
 
     /// Stack one or more independent authored groups in declaration order.
     #[staticmethod]
-    fn groups(py: Python<'_>, groups: Vec<PyRef<'_, PyLegendGroup>>) -> PyResult<Self> {
-        let native = Legend::groups(groups.iter().map(|group| group.native.clone()))
-            .map_err(crate::native_error)?;
+    fn groups(py: Python<'_>, groups: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let groups = callbacks::sequence_with_messages::<Py<PyLegendGroup>>(
+            groups,
+            "legend groups must not be str",
+            "legend groups must be an indexable sequence, not a mapping or iterator-only input",
+        )?;
+        let native = Legend::groups(
+            groups
+                .iter()
+                .map(|group| group.bind(py).get().native.clone()),
+        )
+        .map_err(crate::native_error)?;
         let mut roots = Vec::new();
         roots
             .try_reserve(groups.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for group in groups {
+            let group = group.bind(py).get();
             callbacks::ensure_live(py, &group.roots)?;
             roots.push(callbacks::clone_roots(py, &group.roots)?);
         }
@@ -417,9 +427,16 @@ impl PyLegendSymbol {
     /// Overlay a nonempty sequence of symbols, back to front.
     #[staticmethod]
     fn combine(parts: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let parts = ordered_sequence(parts)?.extract::<Vec<PyRef<'_, Self>>>()?;
-        let native = LegendSymbol::combine(parts.into_iter().map(|part| part.native.clone()))
-            .map_err(native_error)?;
+        let ordered = ordered_sequence(parts)?;
+        let py = ordered.py();
+        let parts = callbacks::sequence_with_messages::<Py<Self>>(
+            ordered.as_any(),
+            "legend symbols must not be str",
+            "legend symbols must be an indexable sequence, not a mapping or iterator-only input",
+        )?;
+        let native =
+            LegendSymbol::combine(parts.iter().map(|part| part.bind(py).get().native.clone()))
+                .map_err(native_error)?;
         Ok(Self { native })
     }
 }
@@ -491,11 +508,21 @@ impl PyLegendGroup {
     #[staticmethod]
     #[pyo3(signature = (entries, *, title=None))]
     fn entries(
-        entries: Vec<PyRef<'_, PyLegendEntry>>,
+        py: Python<'_>,
+        entries: &Bound<'_, PyAny>,
         title: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let native = LegendGroup::entries(entries.into_iter().map(|entry| entry.native.clone()))
-            .map_err(crate::native_error)?;
+        let entries = callbacks::sequence_with_messages::<Py<PyLegendEntry>>(
+            entries,
+            "legend entries must not be str",
+            "legend entries must be an indexable sequence, not a mapping or iterator-only input",
+        )?;
+        let native = LegendGroup::entries(
+            entries
+                .iter()
+                .map(|entry| entry.bind(py).get().native.clone()),
+        )
+        .map_err(crate::native_error)?;
         Self::new(native, title, Vec::new())
     }
 
@@ -513,19 +540,29 @@ impl PyLegendGroup {
         let mut native = if let Ok(palette) = palette.cast::<PyQualitativePalette>() {
             LegendGroup::swatches(&palette.get().native)
         } else {
-            let colors = ordered_sequence(palette)?
-                .try_iter()?
-                .map(|item| extract_color_any(&item?))
-                .collect::<PyResult<Vec<_>>>()?;
+            let ordered = ordered_sequence(palette)?;
+            let colors = callbacks::sequence_with_messages::<Py<PyAny>>(
+                ordered.as_any(),
+                "swatch palette must not be str",
+                "swatch palette must be an indexable sequence of colors, not a mapping or iterator-only input",
+            )?
+            .into_iter()
+            .map(|item| extract_color_any(item.bind(palette.py())))
+            .collect::<PyResult<Vec<_>>>()?;
             LegendGroup::swatches(colors)
         }
         .map_err(crate::native_error)?
         .orientation(orientation);
         if let Some(labels) = labels {
-            let labels = ordered_sequence(labels)?
-                .try_iter()?
-                .map(|item| text_value(&item?))
-                .collect::<PyResult<Vec<_>>>()?;
+            let ordered = ordered_sequence(labels)?;
+            let labels = callbacks::sequence_with_messages::<Py<PyAny>>(
+                ordered.as_any(),
+                "swatch labels must not be str",
+                "swatch labels must be an indexable sequence, not a mapping or iterator-only input",
+            )?
+            .into_iter()
+            .map(|item| text_value(item.bind(labels.py())))
+            .collect::<PyResult<Vec<_>>>()?;
             native = native.labels(labels).map_err(crate::native_error)?;
         }
         if let Some(side) = cell_size {
