@@ -529,7 +529,7 @@ impl SvgOutlinePlan {
             match &replacement.kind {
                 ReplacementKind::Fixed { content, .. } => content.validate_preserve_text()?,
                 ReplacementKind::Text(Some(outline)) => prose::validate_selectable(outline)?,
-                ReplacementKind::Text(None) => {}
+                ReplacementKind::Text(None) | ReplacementKind::InlineSurface => {}
             }
         }
         Ok(())
@@ -551,7 +551,7 @@ impl SvgOutlinePlan {
                         image.graphic.content.font_substitutions(output);
                     }
                 }
-                ReplacementKind::Text(None) => {}
+                ReplacementKind::Text(None) | ReplacementKind::InlineSurface => {}
             }
         }
     }
@@ -743,6 +743,7 @@ enum ReplacementKind {
         content: crate::composition::PlacedContent,
         index: usize,
     },
+    InlineSurface,
 }
 
 struct PlannedLineOutline {
@@ -2276,10 +2277,22 @@ impl<S: SvgSink> SvgSerializer<S> {
                 self.root_surfaces,
                 "<rect width=\"100%\" height=\"100%\" {paint}/>"
             );
+        } else if role == SurfaceRole::InlinePanel {
+            let start = self.buf().len();
+            let _ = writeln!(
+                self.buf(),
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {paint}/>",
+                bounds.x,
+                bounds.y,
+                bounds.width,
+                bounds.height,
+            );
+            self.append_replacement(start, ReplacementKind::InlineSurface)?;
         } else {
             let buffer = match role {
                 SurfaceRole::CanvasRoot => &mut self.root_surfaces,
                 SurfaceRole::PlotPanel => &mut self.panel_surfaces,
+                SurfaceRole::InlinePanel => unreachable!("handled above"),
             };
             let _ = writeln!(
                 buffer,
@@ -2818,6 +2831,11 @@ fn apply_replacements<S: SvgSink>(
             }
             ReplacementKind::Fixed { content, index } => {
                 emit_fixed_with_policy(outlined, content, *index, policy.nested())?;
+            }
+            ReplacementKind::InlineSurface => {
+                if policy.paper {
+                    let _ = outlined.write_str(&source[replacement.range.clone()]);
+                }
             }
         }
         cursor = replacement.range.end;

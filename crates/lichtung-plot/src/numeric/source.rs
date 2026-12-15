@@ -126,6 +126,7 @@ impl OwnerInfo {
             kind: self.kind,
             layer_slot: self.layer_slot,
             canvas: self.canvas,
+            free_panel: self.free_panel,
             facet: self
                 .facet
                 .as_ref()
@@ -154,6 +155,7 @@ impl OwnerInfo {
             kind: Some(source.kind()),
             layer_slot: crate::elements::LayerSlot::Primary,
             canvas: None,
+            free_panel: None,
             facet: facet.map(crate::layout::FacetCell::try_copy).transpose()?,
             original_facet: facet
                 .map(|panel| {

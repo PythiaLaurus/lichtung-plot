@@ -192,6 +192,10 @@ impl AxisSource {
         Ok((plan, None))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "standalone axis measurement carries its canonical owner path alongside projection and binding inputs"
+    )]
     pub(crate) fn measure(
         &self,
         panel: PixelRect,
@@ -199,6 +203,7 @@ impl AxisSource {
         categories: &[crate::layout::DisplayTick],
         theme: &TextRequestContext<'_, '_>,
         binding: NumericBinding<'_>,
+        owner: &crate::layout::PanelPath,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
@@ -287,7 +292,7 @@ impl AxisSource {
             tick_picking,
             theme,
             binding.operation,
-            binding.owner.canvas.expect("Canvas axis owner"),
+            owner,
             scope,
         )
     }
@@ -304,7 +309,7 @@ impl AxisSource {
         source_capture: Option<&crate::layout::panel::BorrowedAxisSource>,
         theme: &TextRequestContext<'_, '_>,
         operation: &crate::font::canonical::OperationContext,
-        cell: (usize, usize),
+        owner: &crate::layout::PanelPath,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         crate::operation::check()?;
@@ -355,7 +360,7 @@ impl AxisSource {
             built.tick_picking,
             theme,
             operation,
-            cell,
+            owner,
             scope,
         )
     }
@@ -486,7 +491,7 @@ impl AxisSource {
         tick_picking: Option<picking::AxisTickPickData>,
         theme: &TextRequestContext<'_, '_>,
         operation: &crate::font::canonical::OperationContext,
-        cell: (usize, usize),
+        owner: &crate::layout::PanelPath,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
@@ -511,8 +516,7 @@ impl AxisSource {
             axis.opposite(panel, horizontal)?;
         }
         if axis.temporal_context.is_some() {
-            let owner = crate::layout::PanelPath::root().panel(cell.0, cell.1);
-            axis.register_context_owner(operation, &owner, reference.clone())?;
+            axis.register_context_owner(operation, owner, reference.clone())?;
         }
         AxisPanelPlan::new(self.side, reference, panel, style, axis, tick_picking)
             .map(Some)

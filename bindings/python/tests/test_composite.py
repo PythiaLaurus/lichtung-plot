@@ -86,3 +86,105 @@ def test_placement_captures_actual_owner_and_pins_callbacks():
     svg = frozen.encode("svg", preserve_text=True).decode()
     assert ">Captured</text>" in svg
     assert "Edited later" not in svg
+
+
+def test_projected_point_retains_only_effective_callbacks():
+    from lichtung_plot.coordinates import AxisScale
+
+    def pair():
+        def fwd(v):
+            return v * v if v >= 0 else -(v * v)
+        def inv(v):
+            return v ** 0.5 if v >= 0 else -((-v) ** 0.5)
+        return AxisScale.function(fwd, inv), weakref.ref(fwd)
+
+    old, old_ref = pair()
+    plot = scatter(x=[1., 7.], y=[1., 2.]).x_limits(1., 7.).axis_in("x", scale=old)
+    del old
+    plot = plot.axis_in("x", scale="linear")
+    out = plot.render()
+    del plot; gc.collect()
+    assert old_ref() is None
+    del out
+
+    base, base_ref = pair(); a, a_ref = pair(); b, b_ref = pair()
+    plot = (scatter(x=[1., 2., 3., 4.], y=[1., 2., 3., 4.])
+            .facet_column(["A", "A", "B", "B"])
+            .x_scale(base)
+            .axis_in("x", facet="A", scale=a)
+            .axis_in("x", facet="B", scale=b))
+    frame = plot.render_for_picking()
+    out = frame.output
+    del plot, frame, base, a, b
+    gc.collect()
+    assert base_ref() is None and a_ref() is not None and b_ref() is not None
+    del out; gc.collect()
+    assert a_ref() is None and b_ref() is None
+
+    for facets, g_effective in ((["A", "A", "B", "B"], False),
+                                (["A", "A", "B", "B", "C", "C"], True)):
+        values = [float(i) for i in range(1, len(facets) + 1)]
+        g, g_ref = pair(); a, a_ref = pair(); b, b_ref = pair()
+        plot = (scatter(x=values, y=values).facet_column(facets)
+                .x_limits(1., float(len(facets)))
+                .axis_in("x", scale=g)
+                .axis_in("x", facet="A", scale=a)
+                .axis_in("x", facet="B", scale=b))
+        out = plot.render()
+        del plot, g, a, b
+        gc.collect()
+        assert (g_ref() is not None) is g_effective
+        assert a_ref() is not None and b_ref() is not None
+        del out; gc.collect()
+        assert g_ref() is None and a_ref() is None and b_ref() is None
+
+
+def test_projected_point_propagates_exception_and_reentrant_compose():
+    from lichtung_plot.coordinates import AxisScale
+    from lichtung_plot.layout import PlacePoint
+
+    class Outer(RuntimeError):
+        pass
+
+    class Inner(ValueError):
+        pass
+
+    outer_error, inner_error = Outer("outer"), Inner("inner")
+    state = {"mode": "ok", "out": None}
+    caught = []
+
+    def fwd(v):
+        mode = state["mode"]
+        if mode == "outer":
+            raise outer_error
+        if mode != "inner":
+            if mode.startswith("reenter"):
+                state["mode"] = "inner"
+                try:
+                    state["out"].compose(solid(4, 4, "#ff0000"),
+                                         at=PlacePoint.project((1., 1.)))
+                except Inner as error:
+                    caught.append(error)
+                finally:
+                    state["mode"] = "outer" if mode == "reenter_fail" else "ok"
+            if mode == "reenter_fail":
+                raise outer_error
+            return v
+        raise inner_error
+
+    def inv(v):
+        return v
+
+    plot = scatter(x=[0., 2.], y=[0., 2.]).x_scale(AxisScale.function(fwd, inv))
+    out = plot.render_with_results().output
+    del plot
+    state["out"] = out
+    for mode in ("outer", "reenter_ok", "reenter_fail"):
+        state["mode"] = mode
+        try:
+            out.compose(solid(4, 4, "#ff0000"), at=PlacePoint.project((1., 1.)))
+        except Outer as error:
+            assert error is outer_error
+        else:
+            assert mode == "reenter_ok"
+    assert len(caught) == 2 and all(error is inner_error for error in caught)

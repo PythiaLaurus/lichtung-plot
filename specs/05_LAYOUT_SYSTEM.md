@@ -2483,8 +2483,9 @@ preferred width, height feedback, inside clearance or final paint. Release
 the entire old track and its gap. An empty or dormant route retains the
 declared panel without guide demand, text, child or batch.
 
-Rust `Canvas` panels (including spans, splits, named fills and replacements)
-also size unhosted standalone local `Element` declarations natively—covering
+Rust `Canvas` panels (including spans, splits, named fills, replacements and
+free-panel placements) also size unhosted standalone local `Element`
+declarations natively—covering
 paths, segments, points, groups, geometry with holes, and direct `Path2D`,
 `Polygon`, `MultiPolygon` and `Geometry2D` conversions—without training a
 scientific domain or adopting default `Plot::drawing()` figure dimensions.
@@ -2498,7 +2499,8 @@ natural viewport or ink origin translates to the upper-left corner of the
 allocated cell, preserving clips, holes, paint order, `PickFrame` hits and
 `DrawnElement` extraction without fabricating a `PlotArea`. Each non-empty
 local panel registers its captured vector/image/text operations in one closed
-`Annotation` paint batch owned by its canonical anchor `PanelPath`; that batch
+`Annotation` paint batch owned by its canonical anchor `PanelPath` (grid cell or
+free panel); that batch
 and the panel report retain its real clip scopes, fill-rule-aware ink and
 frozen fragments through the same native capture and replay pass, without a
 second paint pass or synthetic empty/ink batch. Explicit sizing
@@ -2651,6 +2653,66 @@ Recipe capture rejects `Full` and `Layout` scopes for a split `Canvas` (and for
 `Placement` or `CompositionPlan` carrying one) rather than dropping cuts;
 `Style` scope capture and `apply_style` preserve declared cuts.
 
+#### Free panels and gridless canvases (Canvas::free, LayoutRect)
+
+`layout::LayoutRect` declares a panel box relative to the parent content box's
+top-left origin: `LayoutRect::fraction(left, top, width, height)?` validates
+finite coordinates with `0 <= left`, `0 <= top`, `width > 0`, `height > 0`,
+`left + width <= 1`, and `top + height <= 1`; `LayoutRect::pixels(left, top,
+width, height)?` validates finite CSS-pixel coordinates with nonnegative
+`left`/`top`, positive `width`/`height`, and finite layout-quantum bounds.
+
+`Canvas::free()` constructs an infallible gridless canvas with no grid tracks or
+slots (`slots()` is empty, `grid_cells()` is empty, and `LayoutReport` emits no
+`LayoutRole::Grid` node). Grid-only operations (`panel`, `panel_span`,
+`set_panel`, `set_panel_span`, `reserve`, `name_panel`, `column_header`,
+`row_header`, `row_title`, `panel_placement`, and
+`CanvasCategoryLabels::FirstColumnPerRow`) reject explicitly on `Canvas::free()`.
+
+`Canvas::free()`, `Canvas::grid(...)`, and `Canvas::split(...)` all accept free
+panels via `.panel_at(item, target)?` and failure-safe `.place_panel_at(item,
+target)?`, where `target` is a `LayoutRect` or `(name, rect)`. Supported native
+`PanelContent` values (`Plot` including adapter-forwarded `ndarray`/`polars`
+plots, `Text`/`TextPanel`, `ImageAsset`/`PanelImage`/frozen `Output`/drawn
+elements, standalone and borrowed `Axis`/`Ticks`, and
+`Legend`/`LegendGroup`/`LegendEntry`/`LegendSymbol` routes) participate in the
+same preparation, font census, and scientific coordination (`range_group`,
+`scale_group`, `Shared` legends and domains, `render_with_results`,
+`Axis::from_panel`, `Legend::from_panel`). Panel names
+share one uniqueness namespace across grid slots and free panels on the same
+`Canvas`; `panel_named` / `set_panel_named` address grid slots only. Each free
+panel receives a stable canonical `PanelPath` (`PanelStep::Free(id)`) independent
+of grid coordinates, readable in declaration order via `free_panels()`.
+`get_rect(path)` reads the declared `LayoutRect` by canonical path or unique
+name; `set_rect(path, rect)?` and `set_panel_rect(path, rect)?` replace the
+declared rectangle atomically without changing identity or stacking order.
+
+Both edges of each free panel quantize with origin parity against the actual
+parent content box (after root padding, root prose, and any outside shared
+legend) and recheck containment, positive quantized span, and hard component
+requirements without shrinking hard minima or searching root widths. Under
+automatic sizing, fractional and pixel free boxes solve closed-form exact linear
+bounds coupled with any sibling grid/cut tracks; under constrained widths,
+width-dependent prose and plots measure height against each free panel's exact
+assigned width. Embedded free Plots allocate their axes, ticks, local prose, and
+local legends inside their declared box rather than creating external grid
+gutters. Free panels paint in declaration order on top of any grid content, with
+panel surfaces and plot grids emitted inline and every paint batch clipped to
+the panel's assigned box so rendering, `paint_order`, and native `PickFrame`
+occlusion follow declaration order and report true panel owners. Free-panel
+Plots and standalone authored legend panels retain their real free-panel owner
+paths and numeric origins for `LegendContent`, text queries and picking, never
+synthesizing a grid cell from declaration order; under Canvas `Shared` they
+participate after row-major grid slots in free-panel declaration order.
+Free-panel Plots and standalone local `Element` panels retain canonical free
+`PanelPath` ownership for GridLines, borrowed axes, ink, paint batches, picking
+and fit misses; named GridLines sources and `Axis::from_panel` resolve free
+panel names or free paths without synthesizing grid coordinates.
+
+Recipe capture (`Full`, `Layout`, and `Style` scopes) and `apply_style`
+explicitly reject `Canvas::free()` and any `Canvas` containing free panels
+rather than silently dropping free-panel declarations.
+
 #### Independent numeric, temporal and categorical axes (Canvas)
 
 `coordinates::Axis::{bottom,top,left,right}(input)?` takes one of:
@@ -2785,17 +2847,18 @@ sources with explicit errors rather than silent degradation or placeholders.
 
 Borrowed panel axes support primary continuous numeric and temporal axes
 (`AxisRef::X` or `AxisRef::Y`) on single-panel ordinary Cartesian coordinate
-`Plot`s inside `Canvas::grid` or `Canvas::split`. Numeric axes retain automatic
-ticks, explicit/rich `exact` ticks, function and multiplicative locators, major
-and minor tick bands, logarithmic and custom scales, reversed direction, axis
-breaks, numeric units and explanations, and Canvas `range_group` domains.
-Temporal axes retain the supplier's Date, Timestamp, or Duration kind, exact
-origin-relative projection before any floating-point conversion, timezone/DST
-and nanosecond metadata, reversed direction, exact or generated ticks, frozen
-labels, title, and temporal context note, without re-running time locators or
-formatting. Categorical source axes, secondary and floating axes, `Matrix`,
-`Marginal`, faceted plots, non-Cartesian coordinate systems, and specialized
-grid families are rejected with explicit errors.
+`Plot`s inside `Canvas::grid`, `Canvas::split`, or free-panel placements.
+Numeric axes retain automatic ticks, explicit/rich `exact` ticks, function and
+multiplicative locators, major and minor tick bands, logarithmic and custom
+scales, reversed direction, axis breaks, numeric units and explanations, and
+Canvas `range_group` domains. Temporal axes retain the supplier's Date,
+Timestamp, or Duration kind, exact origin-relative projection before any
+floating-point conversion, timezone/DST and nanosecond metadata, reversed
+direction, exact or generated ticks, frozen labels, title, and temporal context
+note, without re-running time locators or formatting. Categorical source axes,
+secondary and floating axes, `Matrix`, `Marginal`, faceted plots,
+non-Cartesian coordinate systems, and specialized grid families are rejected
+with explicit errors.
 
 Admission rejects conflicting declarations on a borrowed axis: `major(...)`,
 category mutators, and any `AxisOptions` setting or reset other than
@@ -2849,16 +2912,19 @@ retained and emitted in declaration order without merging.
 Supported sources are standalone continuous numeric `Axis` declarations and
 borrowed primary continuous numeric or temporal panel axes (`Axis::from_panel(path,
 AxisRef::X | AxisRef::Y)`), on both standalone `Plot`s and `Plot`s inside
-`Canvas::grid` or `Canvas::split`. Same-panel self-reference accepts
-`PanelPath::root()` (standalone or inside `Canvas`) as well as the panel's own
-`(row, col)` or panel name inside `Canvas`, reusing that panel's accepted major
-or minor ticks directly. Cross-panel references inside `Canvas` support named
-panels, `(row, col)`, spanning anchors, and forward placement order, consuming
-the supplier Plot's already-measured domain, scale evaluations, direction,
-breaks, and major/minor or temporal ticks from the same layout round and
-re-projecting onto the target `plot_area`'s physical span (coinciding with
+`Canvas::grid`, `Canvas::split`, or free-panel placements. Same-panel
+self-reference accepts `PanelPath::root()` (standalone or inside `Canvas`) as
+well as the panel's own `(row, col)`, panel name, or free-panel path inside
+`Canvas`, reusing that panel's accepted major or minor ticks directly.
+Cross-panel references inside `Canvas` support named grid and free panels,
+`(row, col)`, free-panel paths, spanning anchors, and forward placement order,
+consuming the supplier Plot's already-measured domain, scale evaluations,
+direction, breaks, and major/minor or temporal ticks from the same layout round
+and re-projecting onto the target `plot_area`'s physical span (coinciding with
 source tick marks under matching span, direction, and transform, and
 re-projecting proportionally under different spans rather than copying pixels).
+Free-panel targets and sources retain canonical free-panel owners and fit-miss
+addresses rather than synthetic grid cells.
 
 Gridline resolution never invokes major or minor tick formatters and never
 re-runs the locator for the same source axis in the same context (including
@@ -3069,7 +3135,11 @@ The layout tree retains actual owner paths, roles, available measured size
 requirements, allocated geometry, painted extents and actual clip scopes.
 Unknown requirements stay absent. `grid_cells` retains every declared Canvas
 track cell, its own rectangle and occupancy (`Empty`, `Filled`, `Reserved`,
-`Vacant`, or `Covered` with its actual anchor). A spanning owner has a single complete
+`Vacant`, or `Covered` with its actual anchor); it is empty for standalone Plots
+and gridless `Canvas::free()` roots, which emit no `LayoutRole::Grid` node.
+Free panels appear as `Viewport` children in declaration order with canonical
+`PanelPath` owners and frozen name bindings, and `RectRef::panel`/`plot_area`
+resolve both grid and free panels by canonical path or unique name. A spanning owner has a single complete
 allocation. `RectRef::viewport`, `slot`, `panel` and `plot_area` resolve
 respectively the root viewport, the complete reserved or vacant footprint, actual content
 allocation and actual scientific projection. Ordinary holes and covered cells
@@ -3102,23 +3172,46 @@ extent is represented separately from known empty.
 `Placement` accepts a native Plot (including the two adapter captures), a
 Canvas, native text-panel content, a sealed image, or an existing frozen
 output. Choose one target: a CSS point (`at`), a box, or the complete
-allocation of an unfilled reserved or vacant slot in a frozen report. `PlacePoint` can use a rectangle anchor,
-offsets, or independent x and y references. Each `RectAxisPosition` component
-is either a fractional coordinate of an actual layout rectangle
-(`RectRef::x/y`: 0 and 1 select the left/right or top/bottom edge, with
-intermediate values selecting that share of the rectangle's span) or a finite
-fixed CSS-pixel coordinate in the same base frame. The two axes may mix
+allocation of an unfilled reserved or vacant slot in a frozen report. `PlacePoint` can use a rectangle anchor, offsets, independent x and y
+references, or a frozen scientific data projection (`PlacePoint::project`). Each
+`RectAxisPosition` component is either a fractional coordinate of an actual
+layout rectangle (`RectRef::x/y`: 0 and 1 select the left/right or top/bottom
+edge, with intermediate values selecting that share of the rectangle's span) or
+a finite fixed CSS-pixel coordinate in the same base frame. The two axes may mix
 rectangles and fixed coordinates independently; every rectangular reference
 must resolve against the same frozen base report, after which one signed
 CSS-pixel offset is applied to the combined point. Two fixed axes normalize to
-`xy`. `BoxTarget` can resolve two such corners and absolute CSS-pixel insets;
-invalid inner boxes are rejected through the same resolution path.
+`xy`.
 
-Recipe capture preserves the existing rectangle-component field table and
-encodes a fixed component as a finite CSS-pixel scalar without evaluating it
-to a computed coordinate. Pure fixed axis points use the canonical `xy`
-representation, while layout codec and schema remain projected from one
-native declaration source and round-trip with the same placement geometry.
+`PlacePoint::project((x, y))` resolves a complete finite numeric primary-axis
+point through the same frozen native base's captured winning scientific panel
+projection — honoring its actual panel, axis directions, scales (including
+nonlinear and custom transforms), axis breaks, and joint 2D coordinates without
+retraining, linear plot-area inversion, or secondary rendering — and then
+applies one signed CSS-pixel `offset`. Omitting `panel` succeeds only when the
+base contains a unique real scientific panel; an explicit `PanelPath` resolves
+canonically through the base layout report, including Canvas panel names,
+spanning anchors, and supported real scientific subregions (facets, `Marginal`,
+and `Matrix` cells). Unknown paths, covered non-anchor cells, non-scientific
+slots (text, image, frozen, axis, ticks, legend, reserved, vacant, empty, or
+blank unprojected drawings), multi-panel ambiguity, non-numeric primary axes,
+invalid domains or callback errors, open axis-break interiors, and flat PNG/SVG
+bases are rejected explicitly. Legally off-window coordinates project without
+clamping and follow normal composition clipping. `PlacePoint::project`'s target
+panel is separate from `Placement::projection_from`, which selects the source
+projection for `DrawnRef`/`Element` placements. `BoxTarget` can resolve two such
+corners (including mixed projected and layout/fixed corners) and absolute
+CSS-pixel insets; invalid inner boxes are rejected through the same resolution
+path.
+
+Recipe capture preserves the existing rectangle-component field table, encodes a
+fixed component as a finite CSS-pixel scalar, and stores `PlacePoint::project`
+with its declared numeric coordinates, optional panel path, and optional offset
+without pre-evaluating to a computed coordinate; rebuilding or running the
+recipe re-resolves it against the bound base's frozen projection. Pure fixed
+axis points use the canonical `xy` representation, while layout codec and schema
+remain projected from one native declaration source and round-trip with the same
+placement geometry.
 
 At-placement dimensions constrain newly prepared native content; fixed
 content uses its intrinsic ratio to infer an omitted dimension. The anchor
@@ -3143,9 +3236,13 @@ addition retains the outer viewport accepted when it was composed, so
 later expansion cannot uncover previously clipped material. Expansion
 uses proven visible support of the added items after their own clipping.
 Unknown support requires a proof only if it could change the resulting
-extent. The original native layout report remains in its original
-coordinate frame. A Composite used as content elsewhere has its complete
-final viewport.
+extent. The original native layout report and frozen scientific panel projections remain
+in that first base coordinate frame across frozen outputs, `PickFrame` outputs,
+and native-base `Composite` chains; Python bindings retain only callback roots
+referenced by the base's captured winning frozen panel projections (unselected and
+superseded axis overrides are released) and propagate original callback exceptions
+without swallowing or cross-frame overwriting. A Composite used as content elsewhere has
+its complete final viewport.
 
 An editable Canvas may borrow an actual reserved anchor using
 `panel_placement` (Python `panel(Placement(..., slot=...))`). This

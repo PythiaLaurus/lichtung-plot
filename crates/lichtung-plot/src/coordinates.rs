@@ -31,6 +31,25 @@ pub use transform::{
     Inverse2D, TriangulatedMesh,
 };
 
+/// Opaque identity of one custom projection transform (scale pair or custom coordinates).
+///
+/// Created only by custom transform constructors and inherited across clones; it exposes no
+/// pointer address and cannot be constructed by callers.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ProjectionTransformId(crate::data::InstanceId);
+
+impl ProjectionTransformId {
+    pub(crate) fn new() -> Self {
+        Self(crate::data::InstanceId::new())
+    }
+}
+
+impl std::fmt::Debug for ProjectionTransformId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ProjectionTransformId(..)")
+    }
+}
+
 /// Direction of a component's increasing coordinate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Orientation {

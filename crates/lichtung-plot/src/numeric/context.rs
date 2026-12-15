@@ -130,11 +130,34 @@ pub enum NumericIdentity<'a> {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CanvasPanelOrigin {
+    Grid(usize, usize),
+    Free(usize),
+}
+
+impl CanvasPanelOrigin {
+    pub(crate) const fn grid_cell(self) -> Option<(usize, usize)> {
+        match self {
+            Self::Grid(row, column) => Some((row, column)),
+            Self::Free(_) => None,
+        }
+    }
+
+    pub(crate) const fn free_panel(self) -> Option<usize> {
+        match self {
+            Self::Grid(_, _) => None,
+            Self::Free(id) => Some(id),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwnerInfo {
     pub(crate) kind: Option<PlotKind>,
     pub(crate) layer_slot: crate::elements::LayerSlot,
     pub(crate) canvas: Option<(usize, usize)>,
+    pub(crate) free_panel: Option<usize>,
     // The selection program consumes renderer levels; public occurrence
     // identities and callbacks expose the actual bound keys.
     pub(crate) facet: Option<FacetCell>,

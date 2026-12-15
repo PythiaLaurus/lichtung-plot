@@ -52,13 +52,7 @@ pub(crate) fn collect(
     let mut results = Vec::new();
     for registered in plots {
         crate::operation::checkpoint()?;
-        let mut panel = PanelPath::root();
-        if let Some((row, column)) = registered.scope.numeric_owner.canvas {
-            panel = panel.panel(row, column);
-        }
-        if let Some(facet) = &registered.scope.numeric_owner.original_facet {
-            panel = panel.facet(facet.clone());
-        }
+        let panel = registered.scope.panel_path();
         match &registered.family {
             PreparedFamily::Marginal(marks) => {
                 for (side, region) in [

@@ -263,16 +263,16 @@ impl PlacePoint {
         Ok(self)
     }
 
-    pub(crate) fn resolve(&self, rect: &impl Fn(&RectRef) -> Result<Rect>) -> Result<(f64, f64)> {
+    pub(crate) fn resolve(
+        &self,
+        rect: &impl Fn(&RectRef) -> Result<Rect>,
+        project: &impl Fn((f64, f64), Option<&super::PanelPath>) -> Result<(f64, f64)>,
+    ) -> Result<(f64, f64)> {
         let point = match &self.target {
             PointTarget::Absolute(point) => *point,
             PointTarget::On(reference, anchor) => anchor.point(rect(reference)?)?,
             PointTarget::Axes(x, y) => (x.resolve(rect)?, y.resolve(rect)?),
-            PointTarget::Project { .. } => {
-                return Err(Error::Data(
-                    "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images".into(),
-                ));
-            }
+            PointTarget::Project { point, panel } => project(*point, panel.as_ref())?,
         };
         finite_point((point.0 + self.offset.0, point.1 + self.offset.1))
     }
@@ -315,14 +315,18 @@ impl BoxTarget {
         self
     }
 
-    pub(crate) fn resolve(&self, rect: &impl Fn(&RectRef) -> Result<Rect>) -> Result<Rect> {
+    pub(crate) fn resolve(
+        &self,
+        rect: &impl Fn(&RectRef) -> Result<Rect>,
+        project: &impl Fn((f64, f64), Option<&super::PanelPath>) -> Result<(f64, f64)>,
+    ) -> Result<Rect> {
         let bounds = match &self.target {
             RectTarget::Absolute(rect) => *rect,
             RectTarget::Reference(reference) => rect(reference)?,
             RectTarget::Corners(points) => {
                 let (first, second) = points.as_ref();
-                let (left, top) = first.resolve(rect)?;
-                let (right, bottom) = second.resolve(rect)?;
+                let (left, top) = first.resolve(rect, project)?;
+                let (right, bottom) = second.resolve(rect, project)?;
                 Rect::new(left, top, right - left, bottom - top)?
             }
         };

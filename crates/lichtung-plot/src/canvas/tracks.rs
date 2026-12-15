@@ -6,8 +6,9 @@ use crate::decorations::legend::discrete::scoped::{GuideAllocation, GuideUse};
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
-    allocate_cut_axis, allocate_grid_axis, nearest_spatial_quanta, normalize_local_tracks,
-    CutAxisKind, CutRequirement, FitKind, GridRequirement, TrackSpec,
+    allocate_cut_axis, allocate_free_axis, allocate_grid_axis, nearest_spatial_quanta,
+    normalize_local_tracks, CutAxisKind, CutRequirement, FeedbackKind, FitKind,
+    FreeAxisRequirement, GridRequirement, TrackSpec,
 };
 use crate::layout::text::placement;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect, PositionComponent};
@@ -181,28 +182,45 @@ fn owner_hard_minimum(
     round: &crate::layout::kernel::FeedbackRound,
     request: &crate::text::TextRequestContext<'_, '_>,
     index: usize,
-    address: &ComponentAddress,
+    container_address: &ComponentAddress,
 ) -> Result<Option<(f64, f64)>, Error> {
     if let Some(registered) = root.canvas_plot(index) {
-        return Ok(Some(plot_minimum(
+        let mut hard = plot_minimum(
             registered,
             root.plot_intrinsic(&registered.scope.id)?,
             &root.operation,
             root.canvas_prose(&registered.scope.id),
             &crate::text::TextRequestContext::new(&registered.appearance, request.text),
             super::sizing::axis_inputs(root, registered, round, false).0,
-        )?));
+        )?;
+        if placements.free_order(index).is_some() {
+            let owner = &registered.scope.address;
+            let gutters = round.assigned_axis_gutters(owner);
+            let ink = round.insets(owner, FeedbackKind::OwnedInk);
+            let body_min = crate::layout::interior::intrinsic_body_minimum_for_ranges(
+                registered,
+                root.plot_intrinsic(&registered.scope.id)?,
+                &root.operation,
+                &crate::text::TextRequestContext::new(&registered.appearance, request.text),
+                Some(super::sizing::axis_inputs(root, registered, round, false).0),
+            )?;
+            hard.0 = hard
+                .0
+                .max(body_min.0 + gutters[0] + gutters[1] + ink[0] + ink[1]);
+            hard.1 += gutters[2] + gutters[3] + ink[2] + ink[3];
+        }
+        return Ok(Some(hard));
     }
     if let Some((guide, theme)) = root.guide_panel(index) {
         return Ok(Some(guide.intrinsics(&theme)?.0));
     }
     if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] {
-        let cell = address.under_grid(AddressRole::CanvasGrid)?;
         return Ok(Some(
-            placements
-                .axis(index)
-                .expect("prepared axis")
-                .minimum(intrinsic, &cell, round)?,
+            placements.axis(index).expect("prepared axis").minimum(
+                intrinsic,
+                container_address,
+                round,
+            )?,
         ));
     }
     if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
@@ -217,6 +235,355 @@ fn owner_hard_minimum(
     Ok(placements.reservation(index))
 }
 
+struct PreparedFreeRequirements {
+    owners: Vec<ComponentAddress>,
+    containers: Vec<ComponentAddress>,
+    axis_owners: Vec<Option<ComponentAddress>>,
+    labels: Vec<String>,
+    minima: Vec<(f64, f64)>,
+    hard_x: Vec<i64>,
+    pref_x: Vec<i64>,
+    hard_y: Vec<i64>,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "collects exact free-panel addresses, hard minima, and width preferences in one pass"
+)]
+fn prepare_free_requirements(
+    placements: &super::placement::Placements,
+    root: &Root<'_>,
+    round: Option<&crate::layout::kernel::FeedbackRound>,
+    request: &crate::text::TextRequestContext<'_, '_>,
+    content: Option<&ContentSizing<'_>>,
+) -> Result<PreparedFreeRequirements, Error> {
+    let grid_len = placements.grid_len();
+    let free_count = placements.free_count();
+    let mut owners = Vec::new();
+    let mut containers = Vec::new();
+    let mut axis_owners = Vec::new();
+    let mut labels = Vec::new();
+    let mut minima = Vec::new();
+    let mut hard_x = Vec::new();
+    let mut pref_x = Vec::new();
+    let mut hard_y = Vec::new();
+    fit::reserve(&mut owners, free_count, "Canvas free panel owners")?;
+    fit::reserve(&mut containers, free_count, "Canvas free panel containers")?;
+    fit::reserve(&mut axis_owners, free_count, "Canvas free axis owners")?;
+    fit::reserve(&mut labels, free_count, "Canvas free panel labels")?;
+    fit::reserve(&mut minima, free_count, "Canvas free panel minima")?;
+    fit::reserve(&mut hard_x, free_count, "Canvas free panel hard widths")?;
+    fit::reserve(
+        &mut pref_x,
+        free_count,
+        "Canvas free panel preferred widths",
+    )?;
+    fit::reserve(&mut hard_y, free_count, "Canvas free panel hard heights")?;
+    for (order, free_owner) in placements.free_owners().iter().enumerate() {
+        let index = grid_len + order;
+        let owner_addr = placements.owner_address(index)?;
+        let container_addr = placements.owner_container_address(index)?;
+        let axis_addr = placements
+            .axis(index)
+            .map(|axis| axis.address(&container_addr))
+            .transpose()?;
+        let (hard, preferred_width) = if let Some(registered) = root.canvas_plot(index) {
+            let round = round.expect("Plot tracks consume their root round");
+            let intrinsic = root.plot_intrinsic(&registered.scope.id)?;
+            let ranges = super::sizing::axis_inputs(
+                root,
+                registered,
+                round,
+                content.is_some_and(|value| value.initial_sizing),
+            )
+            .0;
+            let child_theme =
+                &crate::text::TextRequestContext::new(&registered.appearance, request.text);
+            let body_min = crate::layout::interior::intrinsic_body_minimum_for_ranges(
+                registered,
+                intrinsic,
+                &root.operation,
+                child_theme,
+                Some(ranges),
+            )?;
+            let mut hard = plot_minimum(
+                registered,
+                intrinsic,
+                &root.operation,
+                root.canvas_prose(&registered.scope.id),
+                child_theme,
+                ranges,
+            )?;
+            let gutters = round.assigned_axis_gutters(&owner_addr);
+            let ink = round.insets(&owner_addr, FeedbackKind::OwnedInk);
+            let gutter_w = gutters[0] + gutters[1] + ink[0] + ink[1];
+            let gutter_h = gutters[2] + gutters[3] + ink[2] + ink[3];
+            hard.0 = hard.0.max(body_min.0 + gutter_w);
+            hard.1 += gutter_h;
+            let title = root.canvas_prose(&registered.scope.id).widths();
+            let sources = registered.source.prose();
+            let present = sources.map(|value| value.is_some());
+            let preferred = if content.is_some() {
+                let body = crate::layout::interior::sizing::body_preference(
+                    registered.source,
+                    Some(registered),
+                    intrinsic,
+                    &root.operation,
+                    child_theme,
+                    body_min,
+                )?;
+                let mut width = body.0;
+                if root.canvas_guide_use(index, registered) == GuideUse::Local {
+                    if let Some(guide) = crate::layout::interior::sizing::guided_preference(
+                        registered.source,
+                        Some(registered),
+                    )? {
+                        let size = guide.preference(child_theme)?;
+                        width = if guide.horizontal() {
+                            width.max(size.0)
+                        } else {
+                            width + size.0 + guide.gap(child_theme)?
+                        };
+                    }
+                }
+                let pref_gutters = if content.is_some_and(|value| value.natural_width) {
+                    let (left, right) =
+                        crate::layout::interior::sizing::horizontal_gutter_preference(
+                            registered.source,
+                            Some(registered),
+                            &root.operation,
+                            child_theme,
+                        )?;
+                    (left + right).max(gutter_w)
+                } else {
+                    gutter_w
+                };
+                width += pref_gutters;
+                for (source, appearance) in sources.into_iter().zip(
+                    crate::decorations::title_block::plan::RootTitleBlockPlan::appearances(
+                        child_theme,
+                        sources,
+                    ),
+                ) {
+                    if let Some(source) = source {
+                        width = width.max(child_theme.root_outer_width(
+                            crate::layout::interior::sizing::text_width(
+                                child_theme,
+                                source,
+                                appearance,
+                            )?,
+                        )?);
+                    }
+                }
+                width
+            } else if present.into_iter().any(|value| value) {
+                child_theme.root_outer_width(title.1)?
+            } else {
+                title.1
+            };
+            (hard, hard.0.max(preferred))
+        } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] {
+            let axis = placements.axis(index).expect("prepared axis");
+            let hard = axis.minimum(
+                intrinsic,
+                &container_addr,
+                round.expect("Canvas axis round"),
+            )?;
+            (
+                hard,
+                if content.is_some_and(|c| c.natural_width) {
+                    intrinsic.preferred_width.max(hard.0)
+                } else {
+                    hard.0
+                },
+            )
+        } else if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
+            (text.minimum, text.preferred_width)
+        } else if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index] {
+            let size = element.size().unwrap_or((0.0, 0.0));
+            (size, size.0)
+        } else if let Some((guide, theme)) = root.guide_panel(index) {
+            guide.intrinsics(&theme)?
+        } else if let Some(image) = placements.fixed(index) {
+            (
+                image.minimum(),
+                image.preferred_width(
+                    content.is_some_and(|value| value.natural_width)
+                        && free_owner.rect.is_fraction(),
+                )?,
+            )
+        } else {
+            return Err(Error::Render(
+                "Canvas free panel has no supported content payload".into(),
+            ));
+        };
+        let raw_hard_w = required(hard.0)?;
+        let raw_pref_w = required(preferred_width.max(hard.0))?;
+        let raw_hard_h = required(hard.1)?;
+        owners.push(owner_addr);
+        containers.push(container_addr);
+        axis_owners.push(axis_addr);
+        labels.push(placements.owner_label(index));
+        minima.push((pixels(raw_hard_w), pixels(raw_hard_h)));
+        hard_x.push(raw_hard_w);
+        pref_x.push(raw_pref_w);
+        hard_y.push(raw_hard_h);
+    }
+    Ok(PreparedFreeRequirements {
+        owners,
+        containers,
+        axis_owners,
+        labels,
+        minima,
+        hard_x,
+        pref_x,
+        hard_y,
+    })
+}
+
+fn free_x_requirements<'a>(
+    placements: &super::placement::Placements,
+    prepared: &'a PreparedFreeRequirements,
+) -> Result<Vec<FreeAxisRequirement<'a>>, Error> {
+    let mut reqs = Vec::new();
+    fit::reserve(
+        &mut reqs,
+        placements.free_count(),
+        "Canvas free column requirements",
+    )?;
+    for (order, free_owner) in placements.free_owners().iter().enumerate() {
+        let (address, kind) = match &prepared.axis_owners[order] {
+            Some(axis_address) => (axis_address, FitKind::Tick),
+            None => (&prepared.owners[order], FitKind::TrackOrResidual),
+        };
+        reqs.push(FreeAxisRequirement {
+            rect: free_owner.rect,
+            hard: prepared.hard_x[order],
+            preferred: prepared.pref_x[order],
+            kind,
+            address,
+            label: &prepared.labels[order],
+        });
+    }
+    Ok(reqs)
+}
+
+fn free_y_requirements<'a>(
+    placements: &super::placement::Placements,
+    prepared: &'a PreparedFreeRequirements,
+    x_intervals: &[(i64, i64)],
+    root: &Root<'_>,
+    request: &crate::text::TextRequestContext<'_, '_>,
+    content: Option<&ContentSizing<'_>>,
+) -> Result<FitOutcome<Vec<FreeAxisRequirement<'a>>>, Error> {
+    let grid_len = placements.grid_len();
+    let mut reqs = Vec::new();
+    fit::reserve(
+        &mut reqs,
+        placements.free_count(),
+        "Canvas free row requirements",
+    )?;
+    for (order, free_owner) in placements.free_owners().iter().enumerate() {
+        let index = grid_len + order;
+        let (rel_x0, rel_x1) = x_intervals[order];
+        let width = pixels(checked(i128::from(rel_x1) - i128::from(rel_x0))?);
+        let guide = root.guide_panel(index);
+        let preferred_height = if content.is_none() && guide.is_none() {
+            0.0
+        } else if let Some((guide, theme)) = guide {
+            match guide.measure(width, None, &theme)? {
+                FitOutcome::Measured(legend) => legend.allocation_height(),
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        } else if let (Some(content), Some(registered)) = (content, root.canvas_plot(index)) {
+            let dependencies = content.source.consumed_guide_dependencies(
+                index,
+                width,
+                content.shared_allocation,
+                content.round,
+            )?;
+            super::sizing::cell_height(
+                registered,
+                &root.operation,
+                content.source,
+                &crate::text::TextRequestContext::new(&registered.appearance, request.text),
+                width,
+                root.plot_intrinsic(&registered.scope.id)?,
+                content.output_dimensions,
+                super::sizing::axis_inputs(root, registered, content.round, content.initial_sizing),
+                root.canvas_guide_use(index, registered),
+                content.round,
+                &prepared.owners[order],
+                [0; 4],
+                content.measurements,
+                &dependencies,
+            )?
+        } else if let (Some(content), Some(super::PanelIntrinsics::Axis(intrinsic))) =
+            (content, root.canvas_panels()[index])
+        {
+            placements
+                .axis(index)
+                .expect("prepared axis")
+                .preferred_height(intrinsic, &prepared.containers[order], content.round)?
+        } else if let Some(text) = placements.text(index) {
+            if free_owner.rect.is_fraction() {
+                super::text_panel::natural_height(text, width, request)?
+            } else {
+                0.0
+            }
+        } else if let Some(image) = placements.fixed(index) {
+            if free_owner.rect.is_fraction() {
+                image.preferred_height(width)?
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        let pref_q = required(preferred_height)?.max(prepared.hard_y[order]);
+        let (address, kind) = match &prepared.axis_owners[order] {
+            Some(axis_address) => (axis_address, FitKind::Tick),
+            None => (&prepared.owners[order], FitKind::TrackOrResidual),
+        };
+        reqs.push(FreeAxisRequirement {
+            rect: free_owner.rect,
+            hard: prepared.hard_y[order],
+            preferred: pref_q,
+            kind,
+            address,
+            label: &prepared.labels[order],
+        });
+    }
+    Ok(FitOutcome::Measured(reqs))
+}
+
+fn free_boxes_from_intervals(
+    content_left_q: i64,
+    content_top_q: i64,
+    x_intervals: &[(i64, i64)],
+    y_intervals: &[(i64, i64)],
+) -> Result<Vec<PixelRect>, Error> {
+    let mut boxes = Vec::new();
+    fit::reserve(&mut boxes, x_intervals.len(), "Canvas free panel boxes")?;
+    for (&(rel_left, rel_right), &(rel_top, rel_bot)) in x_intervals.iter().zip(y_intervals) {
+        let left = checked(i128::from(content_left_q) + i128::from(rel_left))?;
+        let right = checked(i128::from(content_left_q) + i128::from(rel_right))?;
+        let top = checked(i128::from(content_top_q) - i128::from(rel_top))?;
+        let bottom = checked(i128::from(content_top_q) - i128::from(rel_bot))?;
+        boxes.push(PixelRect::new(
+            pixels(left),
+            pixels(right),
+            pixels(bottom),
+            pixels(top),
+        ));
+    }
+    Ok(boxes)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "computes combined hard minima across grid tracks, split cuts, and free LayoutRect panels"
+)]
 pub(super) fn minimum(
     placements: &super::placement::Placements,
     cuts: (&[PositionComponent], &[PositionComponent]),
@@ -226,101 +593,246 @@ pub(super) fn minimum(
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
 ) -> Result<FitOutcome<(f64, f64)>, Error> {
-    let (rows, columns) = placements.shape();
-    let owners = crate::data::source::collect_source((0..placements.len()).map(|index| {
-        ComponentAddress::root().child(
-            AddressRole::CanvasCell,
-            u32::try_from(index)
-                .map_err(|_| Error::Render("Canvas minimum owner overflow".into()))?,
-        )
-    }))?;
-    let axis_owners = crate::data::source::collect_source((0..placements.len()).map(|index| {
-        placements
-            .axis(index)
-            .map(|axis| axis.address(&owners[index].under_grid(AddressRole::CanvasGrid)?))
-            .transpose()
-    }))?;
-    let mut requirements = [Vec::new(), Vec::new()];
-    let mut cut_requirements = [Vec::new(), Vec::new()];
-    for (index, address) in owners.iter().enumerate() {
-        let Some(footprint) = placements.footprint(index) else {
-            continue;
-        };
-        let Some(hard) = owner_hard_minimum(placements, root, round, request, index, address)?
-        else {
-            continue;
-        };
-        let (cut_address, cut_kind) = match &axis_owners[index] {
-            Some(axis_address) => (axis_address, FitKind::Tick),
-            None => (address, FitKind::TrackOrResidual),
-        };
-        for (axis, (start, span, hard)) in [
-            (footprint.column, footprint.column_span, hard.0),
-            (footprint.row, footprint.row_span, hard.1),
+    let mut result = [0.0; 2];
+    if placements.is_grid() {
+        let (rows, columns) = placements.shape();
+        let grid_len = placements.grid_len();
+        let owners = crate::data::source::collect_source((0..grid_len).map(|index| {
+            ComponentAddress::root().child(
+                AddressRole::CanvasCell,
+                u32::try_from(index)
+                    .map_err(|_| Error::Render("Canvas minimum owner overflow".into()))?,
+            )
+        }))?;
+        let containers = crate::data::source::collect_source(
+            (0..grid_len).map(|index| placements.owner_container_address(index)),
+        )?;
+        let axis_owners = crate::data::source::collect_source((0..grid_len).map(|index| {
+            placements
+                .axis(index)
+                .map(|axis| axis.address(&containers[index]))
+                .transpose()
+        }))?;
+        let mut requirements = [Vec::new(), Vec::new()];
+        let mut cut_requirements = [Vec::new(), Vec::new()];
+        for (index, address) in owners.iter().enumerate() {
+            let Some(footprint) = placements.footprint(index) else {
+                continue;
+            };
+            let Some(hard) =
+                owner_hard_minimum(placements, root, round, request, index, &containers[index])?
+            else {
+                continue;
+            };
+            let (cut_address, cut_kind) = match &axis_owners[index] {
+                Some(axis_address) => (axis_address, FitKind::Tick),
+                None => (address, FitKind::TrackOrResidual),
+            };
+            for (axis, (start, span, hard)) in [
+                (footprint.column, footprint.column_span, hard.0),
+                (footprint.row, footprint.row_span, hard.1),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let hard_q = required(hard)?;
+                fit::reserve(&mut requirements[axis], 1, "Canvas spanning minimum")?;
+                requirements[axis].push(GridRequirement {
+                    start,
+                    span,
+                    hard: hard_q,
+                    preferred: hard_q,
+                    fill: true,
+                    address,
+                });
+                fit::reserve(&mut cut_requirements[axis], 1, "Canvas cut minimum")?;
+                cut_requirements[axis].push(CutRequirement {
+                    start,
+                    span,
+                    hard: hard_q,
+                    preferred: hard_q,
+                    kind: cut_kind,
+                    address: cut_address,
+                });
+            }
+        }
+        let gaps = request.canvas_gaps()?;
+        for (axis, ((count, axis_cuts), (kind, origin_q))) in [columns, rows]
+            .into_iter()
+            .zip([cuts.0, cuts.1])
+            .zip([
+                (CutAxisKind::Columns, origin.0),
+                (CutAxisKind::Rows, origin.1),
+            ])
+            .enumerate()
+        {
+            let gap = required([gaps.column, gaps.row][axis])?;
+            match minimum_axis_span(
+                count,
+                gap,
+                axis_cuts,
+                kind,
+                origin_q,
+                &requirements[axis],
+                &cut_requirements[axis],
+                scope,
+            )? {
+                FitOutcome::Measured(span) => result[axis] = span,
+                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            }
+        }
+    }
+    if placements.has_free_panels() {
+        let grid_len = placements.grid_len();
+        let free_count = placements.free_count();
+        let owners = crate::data::source::collect_source(
+            (0..free_count).map(|order| placements.owner_address(grid_len + order)),
+        )?;
+        let containers = crate::data::source::collect_source(
+            (0..free_count).map(|order| placements.owner_container_address(grid_len + order)),
+        )?;
+        let axis_owners = crate::data::source::collect_source((0..free_count).map(|order| {
+            placements
+                .axis(grid_len + order)
+                .map(|axis| axis.address(&containers[order]))
+                .transpose()
+        }))?;
+        let labels = crate::data::source::collect_source(
+            (0..free_count).map(|order| Ok(placements.owner_label(grid_len + order))),
+        )?;
+        let mut free_reqs = [Vec::new(), Vec::new()];
+        fit::reserve(&mut free_reqs[0], free_count, "Canvas free minimum x")?;
+        fit::reserve(&mut free_reqs[1], free_count, "Canvas free minimum y")?;
+        for (order, free_owner) in placements.free_owners().iter().enumerate() {
+            let index = grid_len + order;
+            let Some(hard) =
+                owner_hard_minimum(placements, root, round, request, index, &containers[order])?
+            else {
+                continue;
+            };
+            let (address, kind) = match &axis_owners[order] {
+                Some(axis_address) => (axis_address, FitKind::Tick),
+                None => (&owners[order], FitKind::TrackOrResidual),
+            };
+            for (axis, span) in [hard.0, hard.1].into_iter().enumerate() {
+                let hard_q = required(span)?;
+                free_reqs[axis].push(FreeAxisRequirement {
+                    rect: free_owner.rect,
+                    hard: hard_q,
+                    preferred: hard_q,
+                    kind,
+                    address,
+                    label: &labels[order],
+                });
+            }
+        }
+        for (axis, (kind, origin_q)) in [
+            (CutAxisKind::Columns, origin.0),
+            (CutAxisKind::Rows, origin.1),
         ]
         .into_iter()
         .enumerate()
         {
-            let hard_q = required(hard)?;
-            fit::reserve(&mut requirements[axis], 1, "Canvas spanning minimum")?;
-            requirements[axis].push(GridRequirement {
-                start,
-                span,
-                hard: hard_q,
-                preferred: hard_q,
-                fill: true,
-                address,
-            });
-            fit::reserve(&mut cut_requirements[axis], 1, "Canvas cut minimum")?;
-            cut_requirements[axis].push(CutRequirement {
-                start,
-                span,
-                hard: hard_q,
-                preferred: hard_q,
-                kind: cut_kind,
-                address: cut_address,
-            });
-        }
-    }
-    let gaps = request.canvas_gaps()?;
-    let mut result = [0.0; 2];
-    for (axis, ((count, axis_cuts), (kind, origin_q))) in [columns, rows]
-        .into_iter()
-        .zip([cuts.0, cuts.1])
-        .zip([
-            (CutAxisKind::Columns, origin.0),
-            (CutAxisKind::Rows, origin.1),
-        ])
-        .enumerate()
-    {
-        let gap = required([gaps.column, gaps.row][axis])?;
-        match minimum_axis_span(
-            count,
-            gap,
-            axis_cuts,
-            kind,
-            origin_q,
-            &requirements[axis],
-            &cut_requirements[axis],
-            scope,
-        )? {
-            FitOutcome::Measured(span) => result[axis] = span,
-            FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            let min_total = placements
+                .is_grid()
+                .then(|| required(result[axis]))
+                .transpose()?;
+            match allocate_free_axis(
+                kind,
+                origin_q,
+                None,
+                min_total,
+                None,
+                &free_reqs[axis],
+                scope,
+            )? {
+                FitOutcome::Measured(alloc) => result[axis] = pixels(alloc.total),
+                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            }
         }
     }
     Ok(FitOutcome::Measured((result[0], result[1])))
 }
 
+pub(super) struct FreeAssignment {
+    pub owners: Vec<PixelRect>,
+    pub minima: Vec<(f64, f64)>,
+    pub y_upper_clamped: bool,
+}
+
 pub(super) struct CanvasGridAssignment {
     pub owners: Vec<Option<PixelRect>>,
     pub owner_minima: Vec<Option<(f64, f64)>>,
-    pub tracks: DeclaredTracks,
+    pub free: Option<Box<FreeAssignment>>,
+    pub tracks: Option<DeclaredTracks>,
     pub headers: Vec<CanvasHeaderPlan>,
     pub row_titles: Vec<CanvasHeaderPlan>,
     pub size: (f64, f64),
     pub content_insets: Vec<[i64; 4]>,
     pub y_upper_clamped: bool,
     pub y_upper_max: Option<f64>,
+}
+
+impl CanvasGridAssignment {
+    pub(super) fn free_owners(&self) -> &[PixelRect] {
+        self.free
+            .as_deref()
+            .map_or(&[], |free| free.owners.as_slice())
+    }
+
+    pub(super) fn free_owner_minima(&self) -> &[(f64, f64)] {
+        self.free
+            .as_deref()
+            .map_or(&[], |free| free.minima.as_slice())
+    }
+
+    pub(super) fn free_y_upper_clamped(&self) -> bool {
+        self.free
+            .as_deref()
+            .is_some_and(|free| free.y_upper_clamped)
+    }
+
+    pub(super) fn owner_rect(&self, index: usize) -> Option<PixelRect> {
+        if index < self.owners.len() {
+            self.owners[index]
+        } else {
+            self.free_owners().get(index - self.owners.len()).copied()
+        }
+    }
+
+    pub(super) fn all_owners(&self) -> Result<std::borrow::Cow<'_, [Option<PixelRect>]>, Error> {
+        let free_owners = self.free_owners();
+        if free_owners.is_empty() {
+            return Ok(std::borrow::Cow::Borrowed(&self.owners));
+        }
+        let total = self
+            .owners
+            .len()
+            .checked_add(free_owners.len())
+            .ok_or_else(|| Error::Render("Canvas owner count overflowed".into()))?;
+        let mut all = Vec::new();
+        fit::reserve(&mut all, total, "Canvas combined owners")?;
+        all.extend_from_slice(&self.owners);
+        all.extend(free_owners.iter().copied().map(Some));
+        Ok(std::borrow::Cow::Owned(all))
+    }
+
+    pub(super) fn observe(
+        &self,
+        round: &mut crate::layout::kernel::FeedbackRound,
+    ) -> Result<(), Error> {
+        if let Some(tracks) = &self.tracks {
+            tracks.observe(round)?;
+        }
+        let free_owners = self.free_owners();
+        if !free_owners.is_empty() {
+            round.observe_count(free_owners.len())?;
+            for &rect in free_owners {
+                round.observe_box(rect)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct DeclaredTracks {
@@ -481,6 +993,130 @@ enum Measurement {
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
+    reason = "gridless Canvas::free() layout solves X then constrained Y directly over LayoutRect declarations"
+)]
+fn measure_free_only(
+    outer: PixelRect,
+    top_origin: i64,
+    placements: &super::placement::Placements,
+    root: &Root<'_>,
+    round: Option<&crate::layout::kernel::FeedbackRound>,
+    request: &crate::text::TextRequestContext<'_, '_>,
+    scope: &FitScope,
+    content: Option<&ContentSizing<'_>>,
+    phase: Phase,
+) -> Result<FitOutcome<Measurement>, Error> {
+    if !placements.has_free_panels() {
+        return Err(Error::Render(
+            "Canvas::free() has no placed free panels".into(),
+        ));
+    }
+    let prepared = prepare_free_requirements(placements, root, round, request, content)?;
+    let column_reqs = free_x_requirements(placements, &prepared)?;
+    let content_left_q = nearest_spatial_quanta(outer.x0)?;
+    let natural_width = content.is_some_and(|value| value.natural_width);
+    let total_x = if natural_width {
+        None
+    } else {
+        let span = i128::from(nearest_spatial_quanta(outer.x1)?) - i128::from(content_left_q);
+        if span <= 0 {
+            return Ok(FitOutcome::Miss(scope.failure(
+                FitKind::TrackOrResidual,
+                "Canvas leaves no width for free panels",
+            )));
+        }
+        Some(checked(span)?)
+    };
+    let free_x = match allocate_free_axis(
+        CutAxisKind::Columns,
+        content_left_q,
+        total_x,
+        None,
+        None,
+        &column_reqs,
+        scope,
+    )? {
+        FitOutcome::Measured(value) => value,
+        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+    };
+    if phase == Phase::Columns {
+        return Ok(FitOutcome::Measured(Measurement::Columns(
+            pixels(free_x.total),
+            None,
+        )));
+    }
+    let row_reqs = match free_y_requirements(
+        placements,
+        &prepared,
+        &free_x.intervals,
+        root,
+        request,
+        content,
+    )? {
+        FitOutcome::Measured(reqs) => reqs,
+        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+    };
+    let natural_height = content.is_some_and(|value| value.natural_height);
+    let content_bottom_q = nearest_spatial_quanta(outer.y0)?;
+    let content_top_q = nearest_spatial_quanta(outer.y1)?;
+    let total_y = if natural_height {
+        None
+    } else {
+        let span = i128::from(content_top_q) - i128::from(content_bottom_q);
+        if span <= 0 {
+            return Ok(FitOutcome::Miss(scope.failure(
+                FitKind::TrackOrResidual,
+                "Canvas leaves no height for free panels",
+            )));
+        }
+        Some(checked(span)?)
+    };
+    let free_y = match allocate_free_axis(
+        CutAxisKind::Rows,
+        top_origin,
+        total_y,
+        None,
+        None,
+        &row_reqs,
+        scope,
+    )? {
+        FitOutcome::Measured(value) => value,
+        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+    };
+    let resolved_top_q = if natural_height {
+        checked(i128::from(content_bottom_q) + i128::from(free_y.total))?
+    } else {
+        content_top_q
+    };
+    let free_owners = free_boxes_from_intervals(
+        content_left_q,
+        resolved_top_q,
+        &free_x.intervals,
+        &free_y.intervals,
+    )?;
+    Ok(FitOutcome::Measured(Measurement::Complete(
+        CanvasGridAssignment {
+            owners: Vec::new(),
+            owner_minima: Vec::new(),
+            free: Some(Box::new(FreeAssignment {
+                owners: free_owners,
+                minima: prepared.minima,
+                y_upper_clamped: free_y.upper_clamped,
+            })),
+            tracks: None,
+            headers: Vec::new(),
+            row_titles: Vec::new(),
+            size: (pixels(free_x.total), pixels(free_y.total)),
+            content_insets: Vec::new(),
+            y_upper_clamped: free_y.upper_clamped,
+            y_upper_max: None,
+        },
+    )))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "one Canvas Grid owns canonical sparse topology, root TextPanels, per-Plot minima, and measured gutters"
 )]
 fn measure(
@@ -499,15 +1135,23 @@ fn measure(
     content: Option<&ContentSizing<'_>>,
     phase: Phase,
 ) -> Result<FitOutcome<Measurement>, Error> {
+    if root.canvas_topology().slots.len() != placements.len()
+        || root.canvas_panels().len() != placements.len()
+    {
+        return Err(Error::Render(
+            "Canvas layout has mismatched declared slots".into(),
+        ));
+    }
+    if !placements.is_grid() {
+        return measure_free_only(
+            outer, top_origin, placements, root, round, request, scope, content, phase,
+        );
+    }
     let (rows, columns) = placements.shape();
     let count = rows
         .checked_mul(columns)
         .ok_or_else(|| Error::Render("Canvas Grid topology overflowed".into()))?;
-    if rows == 0
-        || columns == 0
-        || root.canvas_topology().slots.len() != count
-        || root.canvas_panels().len() != count
-    {
+    if rows == 0 || columns == 0 || placements.grid_len() != count {
         return Err(Error::Render(
             "Canvas Grid has mismatched declared slots".into(),
         ));
@@ -599,18 +1243,26 @@ fn measure(
         }
         for group in &root.canvas_topology().range_groups {
             let aligned = group.iter().fold([0_i64; 2], |maximum, id| {
-                let index = usize::try_from(root.plots[id.slot].scope.address.leaf_slot_index())
-                    .expect("Canvas slot fits usize");
-                let footprint = placements.footprint(index).expect("range group owner");
+                let Some(footprint) = root.plots[id.slot]
+                    .scope
+                    .canvas_slot
+                    .and_then(|index| placements.footprint(index))
+                else {
+                    return maximum;
+                };
                 [
                     maximum[0].max(column_insets[footprint.column][0]),
                     maximum[1].max(column_insets[footprint.column + footprint.column_span - 1][1]),
                 ]
             });
             for id in group {
-                let index = usize::try_from(root.plots[id.slot].scope.address.leaf_slot_index())
-                    .expect("Canvas slot fits usize");
-                let footprint = placements.footprint(index).expect("range group owner");
+                let Some(footprint) = root.plots[id.slot]
+                    .scope
+                    .canvas_slot
+                    .and_then(|index| placements.footprint(index))
+                else {
+                    continue;
+                };
                 column_insets[footprint.column][0] = aligned[0];
                 column_insets[footprint.column + footprint.column_span - 1][1] = aligned[1];
             }
@@ -1113,7 +1765,7 @@ fn measure(
         }
         Ok(reason)
     };
-    let (columns, x_positions, grid_width, x_upper_max) = if cuts.0.is_empty() {
+    let (columns, x_positions, grid_width_q, x_upper_max_q) = if cuts.0.is_empty() {
         let columns = match allocate_grid_axis(
             &column_base,
             &widths,
@@ -1145,10 +1797,8 @@ fn measure(
                 cursor += i128::from(column_gap);
             }
         }
-        let grid_width = pixels(checked(
-            cursor - i128::from(nearest_spatial_quanta(header_outer.x0)?),
-        )?);
-        (columns, x_positions, grid_width, None)
+        let grid_width_q = checked(cursor - i128::from(nearest_spatial_quanta(header_outer.x0)?))?;
+        (columns, x_positions, grid_width_q, None)
     } else {
         let alloc = match allocate_cut_axis(
             CutAxisKind::Columns,
@@ -1177,18 +1827,68 @@ fn measure(
             )?);
         }
         let header_x0 = i128::from(nearest_spatial_quanta(header_outer.x0)?);
-        let grid_width = pixels(checked(
-            i128::from(x0) + i128::from(alloc.total) - header_x0,
-        )?);
-        let x_upper_max = alloc
+        let grid_width_q = checked(i128::from(x0) + i128::from(alloc.total) - header_x0)?;
+        let x_upper_max_q = alloc
             .upper_bound
-            .map(|limit| {
-                Ok::<_, Error>(pixels(checked(
-                    i128::from(x0) + i128::from(limit) - header_x0,
-                )?))
-            })
+            .map(|limit| checked(i128::from(x0) + i128::from(limit) - header_x0))
             .transpose()?;
-        (alloc.inner_sizes, x_positions, grid_width, x_upper_max)
+        (alloc.inner_sizes, x_positions, grid_width_q, x_upper_max_q)
+    };
+    let content_left_q = nearest_spatial_quanta(header_outer.x0)?;
+    let (prepared_free, free_x_alloc, grid_width, x_upper_max) = if placements.has_free_panels() {
+        let prepared = prepare_free_requirements(placements, root, round, request, content)?;
+        let column_reqs = free_x_requirements(placements, &prepared)?;
+        let natural_width = content.is_some_and(|value| value.natural_width);
+        let total_x = if natural_width {
+            None
+        } else {
+            Some(checked(
+                i128::from(nearest_spatial_quanta(header_outer.x1)?) - i128::from(content_left_q),
+            )?)
+        };
+        let free_x = match allocate_free_axis(
+            CutAxisKind::Columns,
+            content_left_q,
+            total_x,
+            natural_width.then_some(grid_width_q),
+            if natural_width { x_upper_max_q } else { None },
+            &column_reqs,
+            scope,
+        )? {
+            FitOutcome::Measured(value) => value,
+            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        };
+        if natural_width && !cuts.0.is_empty() && free_x.total > grid_width_q {
+            let expanded_grid_x =
+                checked(i128::from(content_left_q) + i128::from(free_x.total) - i128::from(x0))?;
+            if let FitOutcome::Miss(reason) = allocate_cut_axis(
+                CutAxisKind::Columns,
+                cuts.0,
+                x0,
+                Some(expanded_grid_x),
+                column_gap,
+                &column_insets,
+                &cut_widths,
+                Some(em),
+                &local_columns,
+                scope,
+            )? {
+                return Ok(FitOutcome::Miss(reason));
+            }
+        }
+        let width_q = if natural_width {
+            free_x.total
+        } else {
+            grid_width_q
+        };
+        (
+            Some(prepared),
+            Some(free_x),
+            pixels(width_q),
+            x_upper_max_q.map(pixels),
+        )
+    } else {
+        (None, None, pixels(grid_width_q), x_upper_max_q.map(pixels))
     };
     if phase == Phase::Columns {
         return Ok(FitOutcome::Measured(Measurement::Columns(
@@ -1376,7 +2076,7 @@ fn measure(
     let mut y1 = checked(i128::from(y1) - i128::from(header_quanta))?;
     let height = height - i128::from(header_quanta) - title_gutters;
     let natural_height = content.is_some_and(|value| value.natural_height);
-    let (rows, grid_height, y_positions, y_upper_clamped, y_upper_max) = if cuts.1.is_empty() {
+    let (rows, grid_height_q, y_positions, y_upper_clamped, y_upper_max_q) = if cuts.1.is_empty() {
         if height <= 0 && !natural_height {
             return Ok(FitOutcome::Miss(scope.failure(
                 FitKind::TrackOrResidual,
@@ -1403,7 +2103,7 @@ fn measure(
                 return Ok(FitOutcome::Miss(diagnose(&heights, height, reason)?))
             }
         };
-        let grid_height = pixels(checked(
+        let grid_height_q = checked(
             rows.iter().map(|&value| i128::from(value)).sum::<i128>()
                 + i128::from(row_gap)
                     * i128::try_from(rows.len().saturating_sub(1))
@@ -1411,10 +2111,10 @@ fn measure(
                 + vertical_gutters
                 + title_gutters
                 + i128::from(header_quanta),
-        )?);
+        )?;
         if natural_height {
             y1 = checked(
-                i128::from(nearest_spatial_quanta(header_outer.y0 + grid_height)?)
+                i128::from(nearest_spatial_quanta(header_outer.y0)?) + i128::from(grid_height_q)
                     - i128::from(header_quanta),
             )?;
         }
@@ -1429,7 +2129,7 @@ fn measure(
                 cursor -= i128::from(row_gap);
             }
         }
-        (rows, grid_height, y_positions, false, None)
+        (rows, grid_height_q, y_positions, false, None)
     } else {
         let mut y_cut_insets = Vec::new();
         crate::layout::fit::reserve(&mut y_cut_insets, rows, "Canvas cut row gutters")?;
@@ -1464,20 +2164,14 @@ fn measure(
             FitOutcome::Measured(value) => value,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
-        let grid_height = pixels(checked(
-            i128::from(alloc.total) + i128::from(header_quanta),
-        )?);
-        let y_upper_max = alloc
+        let grid_height_q = checked(i128::from(alloc.total) + i128::from(header_quanta))?;
+        let y_upper_max_q = alloc
             .upper_bound
-            .map(|limit| {
-                Ok::<_, Error>(pixels(checked(
-                    i128::from(limit) + i128::from(header_quanta),
-                )?))
-            })
+            .map(|limit| checked(i128::from(limit) + i128::from(header_quanta)))
             .transpose()?;
         if natural_height {
             y1 = checked(
-                i128::from(nearest_spatial_quanta(header_outer.y0 + grid_height)?)
+                i128::from(nearest_spatial_quanta(header_outer.y0)?) + i128::from(grid_height_q)
                     - i128::from(header_quanta),
             )?;
         }
@@ -1490,11 +2184,97 @@ fn measure(
         }
         (
             alloc.inner_sizes,
-            grid_height,
+            grid_height_q,
             y_positions,
             alloc.upper_clamped,
-            y_upper_max,
+            y_upper_max_q,
         )
+    };
+    let (free, grid_height, y_upper_max) = if let (Some(prepared), Some(free_x)) =
+        (prepared_free, free_x_alloc)
+    {
+        let row_reqs = match free_y_requirements(
+            placements,
+            &prepared,
+            &free_x.intervals,
+            root,
+            request,
+            content,
+        )? {
+            FitOutcome::Measured(reqs) => reqs,
+            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        };
+        let content_bottom_q = nearest_spatial_quanta(header_outer.y0)?;
+        let content_top_q = nearest_spatial_quanta(header_outer.y1)?;
+        let total_y = if natural_height {
+            None
+        } else {
+            Some(checked(
+                i128::from(content_top_q) - i128::from(content_bottom_q),
+            )?)
+        };
+        let free_y = match allocate_free_axis(
+            CutAxisKind::Rows,
+            top_origin,
+            total_y,
+            natural_height.then_some(grid_height_q),
+            if natural_height { y_upper_max_q } else { None },
+            &row_reqs,
+            scope,
+        )? {
+            FitOutcome::Measured(value) => value,
+            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        };
+        if natural_height && !cuts.1.is_empty() && free_y.total > grid_height_q {
+            let mut y_cut_insets = Vec::new();
+            crate::layout::fit::reserve(&mut y_cut_insets, rows.len(), "Canvas cut row gutters")?;
+            for edges in &row_insets {
+                y_cut_insets.push([edges[1], edges[0]]);
+            }
+            let y_track_top_origin = checked(i128::from(top_origin) + i128::from(header_quanta))?;
+            let expanded_grid_y = checked(i128::from(free_y.total) - i128::from(header_quanta))?;
+            if let FitOutcome::Miss(reason) = allocate_cut_axis(
+                CutAxisKind::Rows,
+                cuts.1,
+                y_track_top_origin,
+                Some(expanded_grid_y),
+                row_gap,
+                &y_cut_insets,
+                &cut_heights,
+                Some(em),
+                &local_rows,
+                scope,
+            )? {
+                return Ok(FitOutcome::Miss(reason));
+            }
+        }
+        let total_h_q = if natural_height {
+            free_y.total
+        } else {
+            grid_height_q
+        };
+        let resolved_top_q = if natural_height {
+            checked(i128::from(content_bottom_q) + i128::from(total_h_q))?
+        } else {
+            content_top_q
+        };
+        let free_owners = free_boxes_from_intervals(
+            content_left_q,
+            resolved_top_q,
+            &free_x.intervals,
+            &free_y.intervals,
+        )?;
+        (
+            Some(Box::new(FreeAssignment {
+                owners: free_owners,
+                minima: prepared.minima,
+                y_upper_clamped: free_y.upper_clamped,
+            })),
+            pixels(total_h_q),
+            y_upper_max_q.map(pixels),
+        )
+    } else {
+        (None, pixels(grid_height_q), y_upper_max_q.map(pixels))
     };
     let tracks = DeclaredTracks {
         columns: crate::data::source::collect_source(x_positions.iter().zip(&columns).map(
@@ -1632,7 +2412,8 @@ fn measure(
         CanvasGridAssignment {
             owners: assigned,
             owner_minima,
-            tracks,
+            free,
+            tracks: Some(tracks),
             headers,
             row_titles: measured_row_titles,
             size: (grid_width, grid_height),
