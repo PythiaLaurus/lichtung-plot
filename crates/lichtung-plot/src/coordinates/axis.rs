@@ -1,8 +1,8 @@
 //! A single ruler owns its domain without a paired coordinate or Plot.
 use super::time::{PreparedTemporalAxis, TemporalExactTick};
-use super::{AxisOptions, AxisSide, AxisValue, AxisWindow};
+use super::{AxisOptions, AxisRef, AxisSide, AxisValue, AxisWindow};
 use crate::data::AxisValues;
-use crate::layout::{AuthoredAxisSpec, DisplayTick, RangeProvenance};
+use crate::layout::{AuthoredAxisSpec, DisplayTick, PanelPath, RangeProvenance};
 use crate::{Error, Result, Text};
 use std::sync::Arc;
 
@@ -56,9 +56,24 @@ impl MajorTicks {
     }
 }
 
-/// A numeric, temporal or categorical axis for an independent Canvas slot.
-/// Supply typed values for automatic limits or category bands, or an explicit
-/// [`AxisWindow`] or pair of endpoints of the same type.
+/// Declared Canvas panel source and axis reference for [`Axis::from_panel`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BorrowedAxisRef {
+    pub(crate) path: PanelPath,
+    pub(crate) axis: AxisRef,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum AxisOrigin {
+    Window,
+    Data(Arc<AxisData>),
+    Panel(BorrowedAxisRef),
+}
+
+/// A numeric, temporal or categorical axis for an independent Canvas slot,
+/// or a borrowed view of another panel's effective axis via [`Axis::from_panel`].
+/// Supply typed values for automatic limits or category bands, an explicit
+/// [`AxisWindow`] or pair of endpoints of the same type, or borrow an existing panel axis.
 ///
 /// ```
 /// use lichtung_plot::{coordinates::Axis, data::TimeValues, NumericValues};
@@ -94,7 +109,7 @@ pub struct Axis {
     side: AxisSide,
     parts: parts::Parts,
     options: AxisOptions,
-    data: Option<Arc<AxisData>>,
+    origin: AxisOrigin,
 }
 
 impl Axis {
@@ -113,6 +128,47 @@ impl Axis {
     /// Vertical axis with labels to the right.
     pub fn right<K>(input: impl AxisInput<K>) -> Result<Self> {
         input.into_axis(AxisSide::Right)
+    }
+
+    /// Borrow one placed panel's effective axis in a [`Canvas`](crate::Canvas).
+    ///
+    /// Pass an anchor name, a zero-based `(row, column)`, or an actual [`PanelPath`].
+    /// Resolution runs on each Canvas layout, so the source panel may be placed later
+    /// or replaced. Borrowing reuses the source's selected domain, scale, direction,
+    /// breaks, units, title, and major/minor ticks without removing or altering the
+    /// supplier's own axis.
+    #[must_use]
+    pub fn from_panel(path: impl Into<PanelPath>, axis: AxisRef) -> Self {
+        let side = match &axis {
+            AxisRef::X | AxisRef::Floating(_) => AxisSide::Bottom,
+            AxisRef::Y => AxisSide::Left,
+            AxisRef::Secondary { side, .. } => *side,
+        };
+        Self {
+            side,
+            parts: parts::Parts::default(),
+            options: AxisOptions::default(),
+            origin: AxisOrigin::Panel(BorrowedAxisRef {
+                path: path.into(),
+                axis,
+            }),
+        }
+    }
+
+    /// Read the declared panel source and axis reference, or `None` for a standalone axis.
+    #[must_use]
+    pub fn get_source(&self) -> Option<(&PanelPath, &AxisRef)> {
+        match &self.origin {
+            AxisOrigin::Panel(source) => Some((&source.path, &source.axis)),
+            AxisOrigin::Window | AxisOrigin::Data(_) => None,
+        }
+    }
+
+    fn data(&self) -> Option<&AxisData> {
+        match &self.origin {
+            AxisOrigin::Data(data) => Some(data),
+            AxisOrigin::Window | AxisOrigin::Panel(_) => None,
+        }
     }
 
     /// Set the major labels. Direction changes only the projection, not their indices.
@@ -169,7 +225,7 @@ impl Axis {
     /// The original training vector, including null slots and source metadata.
     /// Explicit limits on a data-backed axis do not replace this vector.
     pub fn get_values(&self) -> Option<&AxisValues> {
-        self.data.as_deref().map(|data| &data.values)
+        self.data().map(|data| &data.values)
     }
 
     /// Read the declaration, before tick generation or text fitting.
@@ -205,6 +261,27 @@ impl Axis {
     }
 
     pub(crate) fn admit(self) -> Result<AxisSource> {
+        if let AxisOrigin::Panel(reference) = self.origin {
+            if self.options.has_borrowed_conflict() {
+                return Err(Error::Data(
+                    "borrowed Canvas axis cannot override domain, scale, direction, breaks, ticks, format, or unit".into(),
+                ));
+            }
+            if let Some(label) = &self.options.label {
+                label.validate_content("independent axis title")?;
+            }
+            return Ok(AxisSource {
+                side: self.side,
+                parts: self.parts,
+                minor_only: false,
+                visible: self.options.visible,
+                kind: AxisSourceKind::Borrowed {
+                    reference,
+                    title_override: self.options.label.filter(|_| self.parts.title),
+                    major_only: false,
+                },
+            });
+        }
         let mut spec = AuthoredAxisSpec::default();
         let mut title = None;
         let mut visible = true;
@@ -231,17 +308,24 @@ impl Axis {
         if let Some(label) = &title {
             label.validate_content("independent axis title")?;
         }
+        let data = match self.origin {
+            AxisOrigin::Data(data) => Some(data),
+            AxisOrigin::Window => None,
+            AxisOrigin::Panel(_) => unreachable!("borrowed axis admitted above"),
+        };
         let source = AxisSource {
             side: self.side,
             parts: self.parts,
             minor_only: false,
-            spec,
-            data: self.data,
-            temporal,
-            title: title.filter(|_| self.parts.title),
             visible,
+            kind: AxisSourceKind::Standalone(Box::new(StandaloneAxisSource {
+                spec,
+                data,
+                temporal,
+                title: title.filter(|_| self.parts.title),
+            })),
         };
-        if source.category_keys().is_none() && source.temporal.is_none() {
+        if source.category_keys().is_none() && source.temporal().is_none() {
             source.validate_numeric()?;
         }
         Ok(source)
@@ -249,7 +333,7 @@ impl Axis {
 
     fn prepare_time(&self, spec: &AuthoredAxisSpec) -> Result<Option<PreparedTemporalAxis>> {
         let window = spec.temporal_window.as_ref();
-        let temporal = match self.data.as_deref().map(|data| &data.observed) {
+        let temporal = match self.data().map(|data| &data.observed) {
             Some(Observed::Numeric(_) | Observed::Categories(_)) => return Ok(None),
             Some(Observed::Temporal(collector)) => {
                 if let Some(window) = window {
@@ -315,18 +399,91 @@ impl Axis {
 }
 
 #[derive(Clone)]
+struct StandaloneAxisSource {
+    spec: AuthoredAxisSpec,
+    data: Option<Arc<AxisData>>,
+    temporal: Option<PreparedTemporalAxis>,
+    title: Option<Text>,
+}
+
+#[derive(Clone)]
+enum AxisSourceKind {
+    Standalone(Box<StandaloneAxisSource>),
+    Borrowed {
+        reference: BorrowedAxisRef,
+        title_override: Option<Text>,
+        major_only: bool,
+    },
+}
+
+#[derive(Clone)]
 pub(crate) struct AxisSource {
     pub(crate) side: AxisSide,
     pub(crate) parts: parts::Parts,
     pub(crate) minor_only: bool,
-    pub(crate) spec: AuthoredAxisSpec,
-    data: Option<Arc<AxisData>>,
-    pub(crate) temporal: Option<PreparedTemporalAxis>,
-    pub(crate) title: Option<Text>,
     pub(crate) visible: bool,
+    kind: AxisSourceKind,
 }
 
 impl AxisSource {
+    pub(crate) const fn is_borrowed(&self) -> bool {
+        matches!(self.kind, AxisSourceKind::Borrowed { .. })
+    }
+
+    pub(crate) fn borrowed_ref(&self) -> Option<&BorrowedAxisRef> {
+        match &self.kind {
+            AxisSourceKind::Borrowed { reference, .. } => Some(reference),
+            AxisSourceKind::Standalone(_) => None,
+        }
+    }
+
+    pub(crate) fn borrowed_title_override(&self) -> Option<&Text> {
+        match &self.kind {
+            AxisSourceKind::Borrowed { title_override, .. } => title_override.as_ref(),
+            AxisSourceKind::Standalone(_) => None,
+        }
+    }
+
+    pub(crate) const fn borrowed_major_only(&self) -> bool {
+        matches!(
+            self.kind,
+            AxisSourceKind::Borrowed {
+                major_only: true,
+                ..
+            }
+        )
+    }
+
+    pub(crate) fn standalone_spec(&self) -> &AuthoredAxisSpec {
+        match &self.kind {
+            AxisSourceKind::Standalone(standalone) => &standalone.spec,
+            AxisSourceKind::Borrowed { .. } => {
+                unreachable!("borrowed axis has no standalone authored spec")
+            }
+        }
+    }
+
+    pub(crate) fn standalone_title(&self) -> Option<&Text> {
+        match &self.kind {
+            AxisSourceKind::Standalone(standalone) => standalone.title.as_ref(),
+            AxisSourceKind::Borrowed { .. } => None,
+        }
+    }
+
+    pub(crate) fn temporal(&self) -> Option<&PreparedTemporalAxis> {
+        match &self.kind {
+            AxisSourceKind::Standalone(standalone) => standalone.temporal.as_ref(),
+            AxisSourceKind::Borrowed { .. } => None,
+        }
+    }
+
+    fn standalone_data(&self) -> Option<&AxisData> {
+        match &self.kind {
+            AxisSourceKind::Standalone(standalone) => standalone.data.as_deref(),
+            AxisSourceKind::Borrowed { .. } => None,
+        }
+    }
+
     pub(crate) fn major_labels(&self, theme: &crate::text::TextRequestContext<'_, '_>) -> bool {
         self.parts.labels
             && !self.minor_only
@@ -334,7 +491,8 @@ impl AxisSource {
     }
 
     pub(crate) fn provenance(&self) -> RangeProvenance {
-        if self.spec.window.is_some() || self.spec.temporal_window.is_some() {
+        let spec = self.standalone_spec();
+        if spec.window.is_some() || spec.temporal_window.is_some() {
             RangeProvenance::Configured
         } else {
             RangeProvenance::Automatic
@@ -348,20 +506,21 @@ impl AxisSource {
                 .map_err(|_| Error::Data(format!("{NAME}: too many category bands").into()))?;
             return Ok((0., f64::from(count)));
         }
-        if let Some(temporal) = &self.temporal {
+        if let Some(temporal) = self.temporal() {
             return temporal.display_extent();
         }
-        if let Some(window) = self.spec.window {
+        let spec = self.standalone_spec();
+        if let Some(window) = spec.window {
             return Ok(window.pair());
         }
-        let Some(Observed::Numeric(bounds)) = self.data.as_deref().map(|data| &data.observed)
+        let Some(Observed::Numeric(bounds)) = self.standalone_data().map(|data| &data.observed)
         else {
             return Err(Error::Data(
                 format!("{NAME} requires values or an explicit window").into(),
             ));
         };
-        let range = self.spec.scale.auto_range(*bounds, NAME)?;
-        if let Some(ticks) = &self.spec.exact_ticks {
+        let range = spec.scale.auto_range(*bounds, NAME)?;
+        if let Some(ticks) = &spec.exact_ticks {
             crate::layout::Axis::validate_exact_ticks(
                 &crate::orchestrator::registration::ExactTicksRef {
                     raw: ticks,
@@ -375,7 +534,7 @@ impl AxisSource {
     }
 
     fn validate_numeric(&self) -> Result<()> {
-        let spec = &self.spec;
+        let spec = self.standalone_spec();
         if matches!(
             spec.minor_ticks.kind,
             super::scale::MinorTickKind::LogSubdivisions
@@ -388,7 +547,7 @@ impl AxisSource {
         }
         // A custom transform can only run in the root operation. Its automatic
         // limits (and thus break coverage) are not yet available at admission.
-        if !spec.scale.is_function() || spec.window.is_some() || self.data.is_none() {
+        if !spec.scale.is_function() || spec.window.is_some() || self.standalone_data().is_none() {
             let range = self.range()?;
             let scale = if spec.scale.is_function() {
                 &super::AxisScale::Linear

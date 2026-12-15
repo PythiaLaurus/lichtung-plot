@@ -224,6 +224,7 @@ pub(super) fn assign(
     projection: &Projection,
     side: AxisSide,
     scope: &FitScope,
+    mut record_scaled: Option<&mut Vec<f64>>,
 ) -> Result<Vec<LabelCell>, PlanError> {
     let categorical = source == TickSource::SUPPLIED;
     let mapping = projection.axis_mapping(side);
@@ -235,9 +236,16 @@ pub(super) fn assign(
     let (origin, span) = axis_quanta(origin, end)?;
     let mut cells = Vec::new();
     crate::layout::fit::reserve(&mut cells, ticks.len(), "axis label cells")?;
+    if let Some(buf) = record_scaled.as_deref_mut() {
+        crate::layout::fit::reserve(buf, ticks.len(), "borrowed axis major scaled")?;
+    }
     for (index, tick) in ticks.iter().enumerate() {
         if source == TickSource::EXACT {
-            let center = projected_center(projection, side, tick.position, index)?;
+            let (center, scaled) =
+                projected_center(projection, side, tick.position, tick.scaled, index)?;
+            if let Some(buf) = record_scaled.as_deref_mut() {
+                buf.push(scaled.unwrap_or(f64::NAN));
+            }
             cells.push(LabelCell {
                 center,
                 start: origin as f64 / 1024.,
@@ -246,13 +254,13 @@ pub(super) fn assign(
             });
             continue;
         }
-        let key = if categorical {
-            projection_key(tick.position, range, mapping.reversed)
-        } else if let Some(scaled) = tick.scaled {
-            mapping.scaled_key(scaled)
-        } else {
-            mapping.key(tick.position)?
-        }
+        let key = tick_key(
+            tick,
+            categorical,
+            range,
+            mapping,
+            record_scaled.as_deref_mut(),
+        )?
         .ok_or_else(|| {
             scope.failure(
                 FitKind::Tick,
@@ -320,18 +328,65 @@ pub(super) fn assign(
     Ok(cells)
 }
 
+fn tick_key(
+    tick: &DisplayTick,
+    categorical: bool,
+    range: (f64, f64),
+    mapping: super::projection::AxisMapping<'_>,
+    record_scaled: Option<&mut Vec<f64>>,
+) -> Result<Option<u64>, Error> {
+    if categorical {
+        return Ok(projection_key(tick.position, range, mapping.reversed));
+    }
+    if let Some(scaled) = tick.scaled {
+        if let Some(buf) = record_scaled {
+            buf.push(scaled);
+        }
+        return Ok(mapping.scaled_key(scaled));
+    }
+    if let Some(buf) = record_scaled {
+        let scaled = mapping.scale.forward(tick.position)?;
+        buf.push(scaled);
+        return Ok(mapping.scaled_key(scaled));
+    }
+    mapping.key(tick.position)
+}
+
 fn projected_center(
     projection: &Projection,
     side: AxisSide,
     position: f64,
+    scaled: Option<f64>,
     index: usize,
-) -> Result<f64, Error> {
-    let (center, name) = match side {
-        AxisSide::Bottom => (projection.project(position, projection.y_range().0).0, "x"),
-        AxisSide::Left => (projection.project(projection.x_range().0, position).1, "y"),
+) -> Result<(f64, Option<f64>), Error> {
+    let name = match side {
+        AxisSide::Bottom => "x",
+        AxisSide::Left => "y",
+    };
+    let (center, recorded) = if let Some(scaled) = scaled {
+        let panel = projection.panel_box();
+        let (start, end) = match side {
+            AxisSide::Bottom => (panel.x0, panel.x1),
+            AxisSide::Left => (panel.y0, panel.y1),
+        };
+        (
+            projection
+                .axis_mapping(side)
+                .project_scaled(scaled, start, end, None),
+            Some(scaled),
+        )
+    } else {
+        let ((px, py), (sx, sy)) = match side {
+            AxisSide::Bottom => projection.project_with_scaled(position, projection.y_range().0),
+            AxisSide::Left => projection.project_with_scaled(projection.x_range().0, position),
+        };
+        match side {
+            AxisSide::Bottom => (px, sx),
+            AxisSide::Left => (py, sy),
+        }
     };
     if center.is_finite() {
-        Ok(center)
+        Ok((center, recorded))
     } else {
         Err(Error::Data(
             format!("{name}-axis exact tick {index} cannot be projected").into(),

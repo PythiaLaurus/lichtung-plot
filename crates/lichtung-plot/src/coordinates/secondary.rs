@@ -812,6 +812,36 @@ impl AxisOptions {
         self.patch.generation || self.has_category_conflict()
     }
 
+    /// Whether any option conflicts with borrowing another panel's effective axis.
+    /// Only presentation-only controls (`visible` and title `label`) may accompany a borrowed axis.
+    #[must_use]
+    pub(crate) fn has_borrowed_conflict(&self) -> bool {
+        self.window.is_some()
+            || self.patch.window_auto
+            || self.scale.is_nonlinear()
+            || self.patch.scale
+            || self.reversed
+            || self.patch.reversed
+            || !self.breaks.is_empty()
+            || self.patch.breaks
+            || self.exact_ticks.is_some()
+            || self.inherited_ticks.is_some()
+            || self.patch.exact_ticks_clear
+            || !self.generation.is_automatic()
+            || self.patch.generation
+            || self.format.is_some()
+            || self.patch.format_clear
+            || self.minor_ticks.is_enabled()
+            || self.minor_ticks.labels_visible()
+            || self.minor_ticks.get_format().is_some()
+            || self.patch.minor_ticks
+            || self.patch.minor_format_clear
+            || self.result_unit.is_some()
+            || self.patch.result_unit_clear
+            || self.has_temporal_fields()
+            || self.patch.time_generation_clear
+    }
+
     // Unlike a temporal edit, a category axis permits explicit Automatic.
     pub(super) fn has_category_conflict(&self) -> bool {
         self.window.is_some()

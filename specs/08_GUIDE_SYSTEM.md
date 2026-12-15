@@ -23,13 +23,14 @@ is validated/admitted/measured unchanged, with no locale or rounding postprocess
 ## One Explanatory Owner
 
 A guide is one typed PreparedGuide containing ordered sections whose bodies are
-Symbols, Swatches, ContinuousColor, Alpha or AuthoredAlpha. It has one
+Symbols, Symbol, Swatches, ContinuousColor, Alpha or AuthoredAlpha. It has one
 frame/chrome envelope, one font census traversal, one placement/collision owner,
 one measurement/cache path and one frozen LegendDrawPlan. Combined/Separate is
 not a second renderer. Native color-plus-alpha is admitted within this envelope;
 categorical-RGB and continuous-color Shared contributors remain incompatible.
-Independent groups and multi-group authored legends use the same Symbols,
-Swatches, ContinuousColor or AuthoredAlpha sections and measurement path.
+Independent groups, multi-group authored legends, standalone `LegendEntry` and
+bare `LegendSymbol` panels use the same prepared guide, measurement, drawing
+and picking path.
 
 Source owners are `crates/lichtung-plot/src/decorations/legend/discrete.rs`,
 `crates/lichtung-plot/src/decorations/legend/discrete/composition.rs`,
@@ -65,7 +66,8 @@ as fit recovery.
 | Canvas PerPlot | Each Plot selection and complete resolved Theme |
 | Canvas Shared | Canvas selection/chrome/text, each source Plot's complete glyphs/neutral RGB |
 | Canvas Hidden / Hidden Plot contribution | No scientific explanatory sections/projections/aliases/font work |
-| Independent Canvas legend group | Canvas guide roles and chrome, literal keys, swatches, an explicit color scale or an explicit alpha mapping |
+| Independent Canvas legend group / entry | Canvas guide roles and chrome, literal keys, swatches, an explicit color scale or an explicit alpha mapping |
+| Independent Canvas bare `LegendSymbol` | Canvas theme key box and resolved mark styles only, with no `LegendFrame`, chrome, text target or font census |
 
 Shared ignores stored child composition without mutation or conflict; switching
 back to PerPlot restores its meaning. Explicit child legend position rejects under
@@ -254,6 +256,28 @@ occlusion apply to the painted polygon, not to the label or allocation.
 This explanation has no element, layer slot, source rows or data position
 and does not appear in `PickFrame::elements()`.
 
+Rust `Canvas` also accepts an owned or borrowed `LegendEntry` or bare
+`LegendSymbol` directly in grid, split, span, named and replacement slots.
+Placing a single `LegendEntry` prepares one section with one authored entry,
+preserving rich or math text, `TextTarget::guide_entry(0, 0)` and Canvas guide
+chrome. Placing a bare `LegendSymbol` prepares a single `Symbol` body without
+`LegendFrame`, padding, title, label placeholder, key-label gap, text target or
+implicit font census: it resolves missing parts against the Canvas theme,
+measures the theme key box unioned with every part's full structural extent
+(including strokes, widths, overhangs and transparent parts), aligns from the
+upper left of the cell, and retains the exact `GuideHit::Symbol` / lone
+outline-free `GuideHit::Swatch` picking contract (`section: 0`, `index: 0`).
+Both remain independent of `Shared`, `PerPlot` and `Hidden`, and are rejected
+by `Full`, `Style` and `Layout` Canvas recipes.
+
+Python `Canvas.panel` accepts the same `guides.LegendEntry` and bare
+`guides.LegendSymbol` values directly in positional, `plot=`, named, spanned,
+split and replacement slots. It captures their real native declaration without
+synthesizing a `LegendGroup` or empty label text; a bare symbol has no text
+target or implicit font census. Image options are rejected, and capture,
+callback-root/anchor handling, errors and picking follow the neighboring guide
+content.
+
 ### Swatch strips
 
 Python `LegendGroup.swatches(palette, *, labels=None, title=None,
@@ -341,6 +365,35 @@ Rust `LegendGroup::alpha(mapping, symbol)?` explains an explicit
 data or fabricating a scientific Plot source. Reject `AlphaMapping::Undeclared`,
 empty declarations, invalid domains, boundaries, keys or coefficients anywhere
 in the complete mapping, even when explicit examples only list a subset.
+`AlphaMapping::validate_authored()` exposes the same standalone declaration
+validation; `AlphaMapping::continuous(domain, samples, f)` collects finite
+in-domain samples (which may be empty), unions them with the native domain
+representatives and evaluates each distinct coordinate once in ascending order.
+Each coefficient is validated immediately and the first error stops evaluation;
+the callback is not retained, and the exact original domain and evaluated table
+are preserved.
+
+Python `scales.AlphaMapping.linear(domain, range)`, `log10(domain, range)`,
+`categorical(entries)`, `threshold(boundaries, alphas)` and
+`continuous(domain, evaluated_or_mapper, *, samples=())` construct validated
+standalone declarations using the same native validation. The continuous table
+form takes ordered evaluated pairs without interpolation and rejects `samples`;
+the callable form eagerly invokes the mapper once for each sorted distinct
+coordinate in the union of domain representatives and explicit in-domain samples
+(duplicates removed; the mapper is not retained and its original exception
+propagates). Ordered sequence inputs use the public `Sequence` contract
+(excluding strings, bytes, mappings, sets and iterators), validate lengths and
+items with checked capacity, reject booleans as numeric values, and preserve
+raw category keys such as True, 1 and `"1"` independently.
+
+Python `guides.LegendGroup.alpha(mapping, symbol, *, component=None, title=None,
+examples=None, format=None)` maps to the native group constructor. A single-part
+symbol defaults to flattened component 0; a multi-part symbol must supply an
+explicit nonnegative zero-based `component` (booleans rejected). Numeric
+`format` applies only to continuous mappings or thresholds with nonempty
+boundaries; captured formatter callbacks survive `Legend.groups`, source
+readback, copy, replacement and failure paths, and run only during real
+preparation.
 
 A single-part `LegendSymbol` defaults to flattened component `0`. A combined
 multi-part symbol requires `.component(zero_based_part)?`, validated against

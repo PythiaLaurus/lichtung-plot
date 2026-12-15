@@ -323,3 +323,44 @@ def test_tick_band_roots_follow_anchor_and_failed_overwrite_is_atomic():
     page.panel("slot", Text("replacement"), overwrite=True)
     gc.collect()
     assert locator() is None and formatter() is None
+
+
+def test_borrowed_panel_axis_source_readback_and_owner_lifecycle():
+    from lichtung_plot import scatter
+    from lichtung_plot.coordinates import Ticks
+
+    assert Axis.bottom(window=(0, 1)).get_source() is None
+    calls, formatted = [], []
+
+    def locate(ctx):
+        calls.append(ctx.owner.canvas_cell)
+        return [0.0, 5.0, 10.0]
+
+    def format_value(ctx):
+        formatted.append(ctx.set.owner.canvas_cell)
+        return ctx.format_builtin()
+
+    locator, formatter = weakref.ref(locate), weakref.ref(format_value)
+    source = (
+        scatter(x=[0.0, 10.0], y=[0.0, 1.0]).x_limits(0.0, 10.0)
+        .x_tick_generation(TickGeneration.function(locate))
+        .x_tick_format(NumericFormat.value_function(format_value))
+    )
+    borrowed = Axis.from_panel("source", "x")
+    expected = (PanelPath.root().panel("source"), AxisRef.x())
+    assert borrowed.get_source() == expected
+    band = Ticks.major(borrowed).show_labels(False)
+    assert band.get_axis().get_source() == expected
+    assert Ticks.minor(borrowed).get_axis().get_source() == expected
+    page = (
+        Canvas.grid(1, 2).size(800, 320)
+        .panel(0, 0, source).name_panel(0, 0, "source").panel(0, 1, borrowed)
+    )
+    del source, locate, format_value
+    gc.collect()
+    assert locator() is not None and formatter() is not None
+    page.render()
+    assert set(calls) == {(0, 0)} and set(formatted) == {(0, 0)}
+    page.panel("source", scatter(x=[0.0, 1.0], y=[0.0, 1.0]), overwrite=True)
+    gc.collect()
+    assert locator() is None and formatter() is None

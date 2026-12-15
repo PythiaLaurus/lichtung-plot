@@ -796,3 +796,215 @@ fn hidden_label_temporal_ticks_preserve_nanoseconds_and_zone_without_context() -
     assert!(note_hits[0].guide().is_none() && note_hits[0].element().is_some());
     Ok(())
 }
+
+#[test]
+fn borrowed_axis_reuses_function_scale_across_bands() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisScale, AxisValue, MinorTicks, Ticks},
+        layout::RectRef,
+        NumericValues as N, Plot,
+    };
+    use std::sync::{Arc, Mutex};
+
+    let ticks = vec![
+        (1., Text::new("A")),
+        (3.125, Text::new("B")),
+        (7., Text::new("C")),
+    ];
+    let minors = MinorTicks::positions([2., 5.])?;
+    let mut samples = Vec::new();
+    for mode in 0..3 {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let cb = log.clone();
+        let scale = AxisScale::function(
+            move |x| {
+                cb.lock().unwrap().push(x);
+                Ok(x * x)
+            },
+            |s| Ok(s.sqrt()),
+        );
+        let plot = Plot::scatter(N::new("x", [1., 2., 7.]), N::new("y", [3., 1., 2.]))
+            .x_limits(1., 7.)
+            .x_scale(scale)
+            .x_ticks(ticks.clone())
+            .x_minor_ticks(minors.clone());
+        let b = Axis::from_panel((0, 0), AxisRef::X);
+        let l = Axis::bottom((1., 7.))?
+            .major(MajorTicks::exact(ticks.clone()))
+            .options(AxisOptions::new().minor_ticks(minors.clone()));
+        let (left, right) = match mode {
+            0 => (Ticks::major(&l), Ticks::minor(&l).show_labels(false)),
+            1 => (Ticks::major(&b), Ticks::minor(&l).show_labels(false)),
+            _ => (Ticks::major(&b), Ticks::minor(&b).show_labels(false)),
+        };
+        let frame = Canvas::grid(2, 2)?
+            .size(1268, 840)
+            .panel_span(0, 0, 1, 2, plot)?
+            .panel(1, 0, left)?
+            .panel(1, 1, right)?
+            .render_for_picking()?;
+        let report = frame.output().layout_report()?;
+        let area = report.rect(&RectRef::plot_area((0, 0)))?;
+        let calls = log.lock().unwrap();
+        let at = |v: f64| {
+            calls
+                .iter()
+                .filter(|&&x| x.to_bits() == v.to_bits())
+                .count()
+        };
+        samples.push((area, calls.len(), at(3.125), at(5.)));
+        drop(calls);
+        if mode == 2 {
+            let nodes = rulers(report);
+            for (i, panel, frac, minor, val) in [
+                (1, (1, 0), (3.125 * 3.125 - 1.) / 48., false, 3.125),
+                (2, (1, 1), 24. / 48., true, 5.),
+            ] {
+                let s = nodes[i].children()[0].allocated();
+                let pt = (s.left() + s.width() * frac, s.top() + 2.);
+                let hit = panel_tick_hit(&frame, panel, pt, 1.5)?;
+                assert_eq!((hit.is_minor(), hit.source_index()), (minor, 1));
+                assert_eq!(hit.value(), Some(&AxisValue::Numeric(val)));
+            }
+        }
+    }
+    assert_eq!(samples[0], samples[1]);
+    assert_eq!(samples[0], samples[2]);
+    Ok(())
+}
+
+#[test]
+fn borrowed_axis_reprojects_reversed_callbacks_slots_and_replaces() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisScale, AxisValue, MinorTicks, TickPositions, Ticks},
+        formatting::{NumericLabels, NumericOperand, NumericUnit, NumericUnitPlacement},
+        layout::{PositionComponent as P, RectRef},
+        NumericFormat, NumericValues as N, Plot,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    };
+
+    let (loc_c, fmt_c) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (lc, fc) = (loc_c.clone(), fmt_c.clone());
+    let no_fmt = NumericFormat::default().set_function(|_| panic!("hidden"));
+    let minors = MinorTicks::positions([0.001, 0.01, 0.1, 0.1, 2.])?.format(Some(no_fmt));
+    let fmt = NumericFormat::default()
+        .unit(Some(NumericUnit::new("m", NumericUnitPlacement::Shared)))?
+        .set_function(move |ctx| {
+            fc.fetch_add(1, Relaxed);
+            let n = ctx.values().len();
+            Ok(NumericLabels::new(
+                (0..n).map(|i| format!("t{i}")).collect(),
+            ))
+        });
+    let make_plot = |rev| {
+        let lc = lc.clone();
+        Plot::scatter(N::new("x", [0.02, 0.5]), N::new("y", [1., 2.]))
+            .x_limits(0.01, 1.)
+            .x_scale(AxisScale::Log10)
+            .x_reversed(rev)
+            .x_tick_generation(TickGeneration::function(move |_| {
+                lc.fetch_add(1, Relaxed);
+                Ok(TickPositions::Log10Exponents(vec![-3., -2., -1.5, 0., 1.]))
+            }))
+            .x_tick_format(fmt.clone())
+            .x_minor_ticks(minors.clone())
+    };
+    let (xc, yc) = ([P::fraction(0.45)?], [P::fraction(0.55)?]);
+    let base_plot = make_plot(true);
+    let base_area = Canvas::split(xc, yc)?
+        .size(920, 360)
+        .panel_span(0, 0, 1, 2, &base_plot)?
+        .render()?
+        .layout_report()?
+        .rect(&RectRef::plot_area((0, 0)))?;
+    let base_counts = [loc_c.swap(0, Relaxed), fmt_c.swap(0, Relaxed)];
+    assert!(base_counts.iter().all(|&n| n > 0));
+
+    let borrowed = Axis::from_panel("hero", AxisRef::X);
+    let mut page = Canvas::split(xc, yc)?
+        .size(920, 360)
+        .panel(1, 0, &borrowed)?
+        .panel(1, 1, Ticks::major(&borrowed).show_labels(false))?
+        .panel_span(0, 0, 1, 2, &base_plot)?
+        .name_panel(0, 0, "hero")?;
+    let frame = page.render_for_picking()?;
+    let out1 = frame.output();
+    let report = out1.layout_report()?;
+    assert_eq!(report.rect(&RectRef::plot_area((0, 0)))?, base_area);
+    assert_eq!([loc_c.load(Relaxed), fmt_c.load(Relaxed)], base_counts);
+
+    let nodes = rulers(report);
+    let (s1, s2) = (
+        nodes[1].children()[0].allocated(),
+        nodes[2].children()[0].allocated(),
+    );
+    assert!(s1.width() < base_area.width() * 0.6);
+    let exp = TextTarget::axis_explanation(AxisRef::X);
+    assert!(out1.text_metrics_in(&(1, 0).into(), exp.clone()).is_ok());
+    assert!(out1.text_metrics_in(&(1, 1).into(), exp).is_err());
+    for (panel, s) in [((1, 0), s1), ((1, 1), s2)] {
+        let pt = (s.left() + s.width() * 0.75, s.top() + 2.);
+        let hit = panel_tick_hit(&frame, panel, pt, 1.5)?;
+        assert!(!hit.is_minor() && hit.source_index() == 2 && hit.value().is_none());
+        assert!(matches!(
+            hit.numeric_operand(),
+            Some(NumericOperand::PowerOfTen { exponent }) if exponent.to_bits() == f64::to_bits(-1.5)
+        ));
+    }
+    let pt = (s1.left() + s1.width() * 0.5, s1.top() + 2.);
+    let minor = panel_tick_hit(&frame, (1, 0), pt, 1.5)?;
+    assert_eq!(
+        (minor.is_minor(), minor.source_index(), minor.value()),
+        (true, 2, Some(&AxisValue::Numeric(0.1)))
+    );
+    assert!(matches!(
+        minor.numeric_operand(),
+        Some(NumericOperand::Binary64(v)) if v.to_bits() == f64::to_bits(0.1)
+    ));
+
+    page.place_panel_named("hero", make_plot(false), true)?;
+    let frame2 = page.render_for_picking()?;
+    let s1b = rulers(frame2.output().layout_report()?)[1].children()[0].allocated();
+    let unrev = panel_tick_hit(
+        &frame2,
+        (1, 0),
+        (s1b.left() + s1b.width() * 0.25, s1b.top() + 2.),
+        1.5,
+    )?;
+    assert!(!unrev.is_minor() && unrev.source_index() == 2 && out1.encode(Format::svg()).is_ok());
+    Ok(())
+}
+
+#[test]
+fn borrowed_axis_rejects_conflicts_covered_cells_and_categorical_sources() -> Result<()> {
+    use lichtung_plot::{plots::BarInput, CategoryValues, NumericValues as N, Plot};
+
+    let bar = Plot::bar(
+        CategoryValues::new("g", ["A", "B"])?,
+        BarInput::estimates(N::new("v", [3., 7.])),
+    );
+    let ax = Axis::from_panel((0, 0), AxisRef::X);
+    let conflict = ax.clone().options(AxisOptions::new().reversed(true));
+    assert!(Canvas::grid(2, 1)?
+        .panel(0, 0, &bar)?
+        .panel(1, 0, conflict)
+        .is_err());
+    assert!(Canvas::grid(2, 2)?
+        .panel_span(0, 0, 1, 2, &bar)?
+        .panel(1, 0, Axis::from_panel((0, 1), AxisRef::Y))?
+        .render()
+        .is_err());
+    assert!(Canvas::grid(2, 1)?
+        .panel(0, 0, &bar)?
+        .panel(1, 0, &ax)?
+        .render()
+        .is_err());
+    Canvas::grid(1, 2)?
+        .panel(0, 0, &bar)?
+        .panel(0, 1, Axis::from_panel((0, 0), AxisRef::Y))?
+        .render()?;
+    Ok(())
+}

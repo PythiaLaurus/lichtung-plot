@@ -43,6 +43,64 @@ impl Projection {
         cloned
     }
 
+    /// Build a scaled-space 1D projection for one borrowed axis channel on `panel`.
+    ///
+    /// Nonlinear suppliers pass already-evaluated scaled tick coordinates so the
+    /// borrowed axis projects through `scaled_range`, direction, and any piecewise
+    /// break map without invoking `AxisScale::forward` again.
+    pub(crate) fn reproject_axis(
+        &self,
+        source_side: AxisSide,
+        target_horizontal: bool,
+        panel: PixelRect,
+    ) -> Result<Self, crate::Error> {
+        let mapping = self.axis_mapping(source_side);
+        let scaled_range = mapping.scaled_range;
+        let unit = (0., 1.);
+        let (x_range, y_range) = if target_horizontal {
+            (scaled_range, unit)
+        } else {
+            (unit, scaled_range)
+        };
+        let pixel_box = panel.as_tuple();
+        let transforms = if !mapping.reversed && mapping.map.is_none() {
+            None
+        } else {
+            let mut transforms = super::ProjectionTransforms {
+                x_scale: crate::coordinates::AxisScale::Linear,
+                y_scale: crate::coordinates::AxisScale::Linear,
+                x_scaled_range: x_range,
+                y_scaled_range: y_range,
+                x_reversed: false,
+                y_reversed: false,
+                x_breaks: Vec::new(),
+                y_breaks: Vec::new(),
+                x_break_map: None,
+                y_break_map: None,
+                aspect: crate::coordinates::Aspect::Auto,
+                base_pixel_box: pixel_box,
+                coordinates: None,
+                coord_projected_ranges: None,
+                slot_remap: [None, None],
+            };
+            if target_horizontal {
+                transforms.x_reversed = mapping.reversed;
+                transforms.x_break_map = mapping.map.cloned();
+            } else {
+                transforms.y_reversed = mapping.reversed;
+                transforms.y_break_map = mapping.map.cloned();
+            }
+            Some(crate::data::source::source_arc(transforms)?)
+        };
+        Ok(Self {
+            x_range,
+            y_range,
+            pixel_box,
+            category_counts: [None; 2],
+            transforms,
+        })
+    }
+
     pub(crate) fn with_transforms_from(mut self, other: &Self) -> Self {
         if let Some(t) = &other.transforms {
             if let Ok(mut updated) = self.clone().with_axis_transforms(
@@ -227,7 +285,13 @@ impl Projection {
         let (prx, pry) = tr.coord_projected_ranges?;
         let span_x = prx.1 - prx.0;
         let span_y = pry.1 - pry.0;
-        if !cx.is_finite() || !cy.is_finite() || span_x <= 0.0 || span_y <= 0.0 {
+        if !cx.is_finite()
+            || !cy.is_finite()
+            || !span_x.is_finite()
+            || !span_y.is_finite()
+            || span_x <= 0.0
+            || span_y <= 0.0
+        {
             return None;
         }
         let mut fx = (cx - prx.0) / span_x;
@@ -504,45 +568,28 @@ impl Projection {
                 "panel has an invalid projection box".into(),
             ));
         }
-        if let Some(t) = &self.transforms {
+        let (x, y) = if let Some(t) = &self.transforms {
             let x = remap_category_slot(x, t.slot_remap[0].as_deref());
             let y = remap_category_slot(y, t.slot_remap[1].as_deref());
-            if let (Some(coords), Some(ranges)) = (&t.coordinates, t.coord_projected_ranges) {
-                return self.try_project_coordinates(t, coords, ranges, x, y);
+            if let Some(coords) = &t.coordinates {
+                return self.try_project_coordinates(t, coords, x, y);
             }
-            let px = self.axis_mapping(AxisSide::Bottom).try_project(
-                x,
-                x0,
-                x1,
-                self.category_counts[0],
-                "x-axis",
-            )?;
-            let py = self.axis_mapping(AxisSide::Left).try_project(
-                y,
-                y0,
-                y1,
-                self.category_counts[1],
-                "y-axis",
-            )?;
-            return Ok((px, py));
-        }
-
-        let px = try_project_axis(
+            (x, y)
+        } else {
+            (x, y)
+        };
+        let px = self.axis_mapping(AxisSide::Bottom).try_project(
             x,
-            (x_min, x_max),
             x0,
             x1,
             self.category_counts[0],
-            false,
             "x-axis",
         )?;
-        let py = try_project_axis(
+        let py = self.axis_mapping(AxisSide::Left).try_project(
             y,
-            (y_min, y_max),
             y0,
             y1,
             self.category_counts[1],
-            false,
             "y-axis",
         )?;
         Ok((px, py))
@@ -552,7 +599,6 @@ impl Projection {
         &self,
         t: &super::ProjectionTransforms,
         coords: &crate::coordinates::Coordinates,
-        (prx, pry): ((f64, f64), (f64, f64)),
         x: f64,
         y: f64,
     ) -> Result<(f64, f64), crate::Error> {
@@ -569,30 +615,14 @@ impl Projection {
         let sx = t.x_scale.forward(x)?;
         let sy = t.y_scale.forward(y)?;
         let [cx, cy] = coords.forward([sx, sy])?;
-        let span_x = prx.1 - prx.0;
-        let span_y = pry.1 - pry.0;
-        if !span_x.is_finite() || span_x <= 0.0 || !span_y.is_finite() || span_y <= 0.0 {
-            return Err(crate::Error::Data(
-                "coordinate projection has an invalid projected range".into(),
-            ));
-        }
-        let mut fx = (cx - prx.0) / span_x;
-        let mut fy = (cy - pry.0) / span_y;
-        if t.x_reversed {
-            fx = 1.0 - fx;
-        }
-        if t.y_reversed {
-            fy = 1.0 - fy;
-        }
-        let (x0, x1, y0, y1) = self.pixel_box;
-        let px = x0 + fx * (x1 - x0);
-        let py = y0 + fy * (y1 - y0);
-        if !px.is_finite() || !py.is_finite() {
-            return Err(crate::Error::Data(
-                "projected coordinates are not finite".into(),
-            ));
-        }
-        Ok((px, py))
+        self.project_plane_point(cx, cy)
+            .filter(|(px, py)| px.is_finite() && py.is_finite())
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "coordinate projection has an invalid projected range or non-finite result"
+                        .into(),
+                )
+            })
     }
 
     /// Project a single data point to pixel coordinates.
@@ -602,6 +632,16 @@ impl Projection {
     /// to `pixel_box.y0` (bottom). Backends perform any native coordinate
     /// conversion at the final drawing boundary.
     pub fn project(&self, x: f64, y: f64) -> (f64, f64) {
+        self.project_with_scaled(x, y).0
+    }
+
+    /// Project a single data point while retaining the unquantized 1D forward-scaled
+    /// coordinates produced along the same evaluation path.
+    pub(super) fn project_with_scaled(
+        &self,
+        x: f64,
+        y: f64,
+    ) -> ((f64, f64), (Option<f64>, Option<f64>)) {
         #[cfg(test)]
         PROJECT_CALLS.with(|calls| calls.set(calls.get() + 1));
         let (x_min, x_max) = self.x_range;
@@ -616,18 +656,18 @@ impl Projection {
                     || t.x_breaks.iter().any(|b| b.contains_open(x))
                     || t.y_breaks.iter().any(|b| b.contains_open(y))
                 {
-                    return (f64::NAN, f64::NAN);
+                    return ((f64::NAN, f64::NAN), (None, None));
                 }
                 let (Ok(sx), Ok(sy)) = (t.x_scale.forward(x), t.y_scale.forward(y)) else {
-                    return (f64::NAN, f64::NAN);
+                    return ((f64::NAN, f64::NAN), (None, None));
                 };
                 let Ok([cx, cy]) = coords.forward([sx, sy]) else {
-                    return (f64::NAN, f64::NAN);
+                    return ((f64::NAN, f64::NAN), (None, None));
                 };
                 let span_x = prx.1 - prx.0;
                 let span_y = pry.1 - pry.0;
                 if span_x <= 0.0 || span_y <= 0.0 {
-                    return (f64::NAN, f64::NAN);
+                    return ((f64::NAN, f64::NAN), (None, None));
                 }
                 let mut fx = (cx - prx.0) / span_x;
                 let mut fy = (cy - pry.0) / span_y;
@@ -637,20 +677,29 @@ impl Projection {
                 if t.y_reversed {
                     fy = 1.0 - fy;
                 }
-                return (x0 + fx * (x1 - x0), y0 + fy * (y1 - y0));
+                return ((x0 + fx * (x1 - x0), y0 + fy * (y1 - y0)), (None, None));
             }
-            let px =
-                self.axis_mapping(AxisSide::Bottom)
-                    .project(x, x0, x1, self.category_counts[0]);
-            let py = self
-                .axis_mapping(AxisSide::Left)
-                .project(y, y0, y1, self.category_counts[1]);
-            return (px, py);
+            let (sx, px) = self.axis_mapping(AxisSide::Bottom).forward_and_project(
+                x,
+                x0,
+                x1,
+                self.category_counts[0],
+            );
+            let (sy, py) = self.axis_mapping(AxisSide::Left).forward_and_project(
+                y,
+                y0,
+                y1,
+                self.category_counts[1],
+            );
+            return ((px, py), (sx, sy));
         }
 
         let px = project_axis(x, (x_min, x_max), x0, x1, self.category_counts[0], false);
         let py = project_axis(y, (y_min, y_max), y0, y1, self.category_counts[1], false);
-        (px, py)
+        (
+            (px, py),
+            (x.is_finite().then_some(x), y.is_finite().then_some(y)),
+        )
     }
 
     /// Preserve a required scientific extent before retaining quantized operands.
@@ -782,10 +831,6 @@ impl AxisMapping<'_> {
         self.breaks.iter().any(|b| b.contains_open(value))
     }
 
-    fn unit(self, value: f64) -> crate::Result<Option<f64>> {
-        Ok(self.scaled_unit(self.scale.forward(value)?))
-    }
-
     fn scaled_unit(self, scaled: f64) -> Option<f64> {
         match self.map {
             Some(map) => map.project_scaled(scaled),
@@ -814,11 +859,20 @@ impl AxisMapping<'_> {
         self.scale.inverse(scaled).map(Some)
     }
 
-    fn project(self, value: f64, start: f64, end: f64, categories: Option<usize>) -> f64 {
+    pub(super) fn project_scaled(
+        self,
+        scaled: f64,
+        start: f64,
+        end: f64,
+        categories: Option<usize>,
+    ) -> f64 {
+        if !scaled.is_finite() {
+            return f64::NAN;
+        }
         if self.map.is_none() && self.scale.is_linear() && (!self.reversed || categories.is_some())
         {
             return project_axis(
-                value,
+                scaled,
                 self.scaled_range,
                 start,
                 end,
@@ -826,7 +880,7 @@ impl AxisMapping<'_> {
                 self.reversed,
             );
         }
-        let Ok(Some(unit)) = self.unit(value) else {
+        let Some(unit) = self.scaled_unit(scaled) else {
             return f64::NAN;
         };
         if !unit.is_finite() {
@@ -865,84 +919,38 @@ impl AxisMapping<'_> {
                 format!("{axis_name} coordinate {value} lies inside an open axis break").into(),
             ));
         }
-        if self.map.is_none() && self.scale.is_linear() && (!self.reversed || categories.is_some())
-        {
-            return try_project_axis(
-                value,
-                self.scaled_range,
-                start,
-                end,
-                categories,
-                self.reversed,
-                axis_name,
-            );
-        }
         let scaled = self.scale.forward(value)?;
-        let unit = match self.map {
-            Some(map) => map.project_scaled(scaled).ok_or_else(|| {
-                crate::Error::Data(
-                    format!("{axis_name} coordinate {value} lies inside an open axis break").into(),
-                )
-            })?,
-            None => fraction(scaled, self.scaled_range),
-        };
-        if !unit.is_finite() {
+        let px = self.project_scaled(scaled, start, end, categories);
+        if !px.is_finite() {
             return Err(crate::Error::Data(
                 format!("{axis_name} coordinate {value} cannot be projected into the panel domain")
                     .into(),
             ));
         }
-        if !(0.0..=1.0).contains(&unit) {
-            let physical = if self.reversed { 1.0 - unit } else { unit };
-            let px = start + physical * (end - start);
-            if !px.is_finite() {
-                return Err(crate::Error::Data(
-                    format!("{axis_name} coordinate {value} overflowed projected coordinates")
-                        .into(),
-                ));
-            }
-            return Ok(px);
-        }
-        let key = unit_key(unit, self.reversed).ok_or_else(|| {
-            crate::Error::Data(
-                format!("{axis_name} coordinate {value} cannot be quantized in the panel domain")
-                    .into(),
-            )
-        })?;
-        let (origin, span) = axis_quanta(start, end)?;
-        let pos = ratio_position(origin, span, u128::from(key), u128::from(u64::MAX)).ok_or_else(
-            || {
-                crate::Error::Data(
-                    format!("{axis_name} coordinate {value} overflowed layout coordinates").into(),
-                )
-            },
-        )?;
-        Ok(pos as f64 / 1024.0)
+        Ok(px)
     }
-}
 
-fn try_project_axis(
-    value: f64,
-    range: (f64, f64),
-    start: f64,
-    end: f64,
-    categories: Option<usize>,
-    reversed: bool,
-    axis_name: &str,
-) -> Result<f64, crate::Error> {
-    if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
-        return Err(crate::Error::Data(
-            format!("{axis_name} has an invalid projection domain").into(),
-        ));
+    fn forward_and_project(
+        self,
+        value: f64,
+        start: f64,
+        end: f64,
+        categories: Option<usize>,
+    ) -> (Option<f64>, f64) {
+        if self.scale.is_linear() {
+            return (
+                value.is_finite().then_some(value),
+                self.project_scaled(value, start, end, categories),
+            );
+        }
+        let Ok(scaled) = self.scale.forward(value) else {
+            return (None, f64::NAN);
+        };
+        (
+            scaled.is_finite().then_some(scaled),
+            self.project_scaled(scaled, start, end, categories),
+        )
     }
-    let px = project_axis(value, range, start, end, categories, reversed);
-    if !px.is_finite() {
-        return Err(crate::Error::Data(
-            format!("{axis_name} coordinate {value} could not be projected into the panel domain")
-                .into(),
-        ));
-    }
-    Ok(px)
 }
 
 #[allow(

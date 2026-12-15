@@ -24,6 +24,7 @@ pub(super) enum Payload {
     Axis(Box<crate::coordinates::AxisSource>),
     Text(PanelProse),
     Legend(crate::guides::Legend),
+    Symbol(Arc<crate::guides::LegendSymbol>),
     Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
     Vacant,
@@ -121,6 +122,47 @@ impl TryFrom<&crate::guides::LegendGroup> for PanelContent {
 
     fn try_from(group: &crate::guides::LegendGroup) -> crate::Result<Self> {
         group.clone().try_into()
+    }
+}
+
+impl TryFrom<crate::guides::LegendEntry> for PanelContent {
+    type Error = Error;
+
+    fn try_from(entry: crate::guides::LegendEntry) -> crate::Result<Self> {
+        crate::guides::LegendGroup::entries([entry])?.try_into()
+    }
+}
+
+impl TryFrom<&crate::guides::LegendEntry> for PanelContent {
+    type Error = Error;
+
+    fn try_from(entry: &crate::guides::LegendEntry) -> crate::Result<Self> {
+        entry.clone().try_into()
+    }
+}
+
+impl TryFrom<crate::guides::LegendSymbol> for PanelContent {
+    type Error = Error;
+
+    fn try_from(symbol: crate::guides::LegendSymbol) -> crate::Result<Self> {
+        crate::operation::check()?;
+        if symbol.0.is_empty() {
+            return Err(Error::Data(
+                "a legend symbol requires at least one part".into(),
+            ));
+        }
+        Ok(Self(Payload::Symbol(crate::data::source::source_arc(
+            symbol,
+        )?)))
+    }
+}
+
+impl TryFrom<&crate::guides::LegendSymbol> for PanelContent {
+    type Error = Error;
+
+    fn try_from(symbol: &crate::guides::LegendSymbol) -> crate::Result<Self> {
+        let parts = crate::data::source::collect_source(symbol.0.iter().cloned().map(Ok))?;
+        crate::guides::LegendSymbol(parts).try_into()
     }
 }
 
@@ -508,18 +550,45 @@ impl Placements {
             .position(|owner| owner.as_ref().and_then(|owner| owner.name.as_deref()) == Some(name))
     }
 
-    pub fn named_index(&self, name: &str) -> crate::Result<usize> {
-        self.find_named(name).ok_or_else(|| {
-            Error::Data(
-                Diagnostic::new(
-                    DiagnosticKind::UnknownKey {
-                        key: Some(RawKey::from(name)),
-                    },
-                    format!("Canvas has no panel named {name:?}"),
-                )
-                .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
+    pub(super) fn unknown_name_error(name: &str) -> Error {
+        Error::Data(
+            Diagnostic::new(
+                DiagnosticKind::UnknownKey {
+                    key: Some(RawKey::from(name)),
+                },
+                format!("Canvas has no panel named {name:?}"),
             )
-        })
+            .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
+        )
+    }
+
+    pub(super) fn build_name_index(&self) -> crate::Result<std::collections::HashMap<&str, usize>> {
+        let mut count = 0usize;
+        for owner in &self.owners {
+            crate::operation::check()?;
+            if owner.as_ref().and_then(|o| o.name.as_deref()).is_some() {
+                count += 1;
+            }
+        }
+        let mut index = std::collections::HashMap::new();
+        if count == 0 {
+            return Ok(index);
+        }
+        index.try_reserve(count).map_err(|error| {
+            Error::Render(format!("Canvas panel name index reservation: {error}").into())
+        })?;
+        for (slot, owner) in self.owners.iter().enumerate() {
+            crate::operation::check()?;
+            if let Some(name) = owner.as_ref().and_then(|o| o.name.as_deref()) {
+                index.entry(name).or_insert(slot);
+            }
+        }
+        Ok(index)
+    }
+
+    pub fn named_index(&self, name: &str) -> crate::Result<usize> {
+        self.find_named(name)
+            .ok_or_else(|| Self::unknown_name_error(name))
     }
 
     pub fn anchor_index(&self, row: usize, column: usize) -> crate::Result<usize> {

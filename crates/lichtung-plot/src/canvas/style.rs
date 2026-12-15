@@ -550,6 +550,11 @@ impl Canvas {
                         legend,
                     ))
                 }
+                Payload::Symbol(_) => {
+                    return Err(super::recipe::unsupported_symbol(&format!(
+                        "panels[{ordinal}]"
+                    )))
+                }
                 Payload::Fixed(fixed) => (
                     if fixed.is_frozen() { "frozen" } else { "asset" },
                     FixedAppearance::capture(fixed),

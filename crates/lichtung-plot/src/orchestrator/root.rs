@@ -252,8 +252,19 @@ impl<'src> Root<'src> {
 #[derive(Clone, Copy)]
 pub(crate) struct GridSlot(pub(crate) usize);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BorrowedAxisTarget {
+    pub(crate) source_index: usize,
+    pub(crate) side: usize,
+}
+
+pub(crate) enum PreparedAxisAnchor {
+    Standalone(Vec<crate::layout::DisplayTick>),
+    Borrowed(BorrowedAxisTarget),
+}
+
 pub(crate) enum CanvasAnchor {
-    Axis(Vec<crate::layout::DisplayTick>),
+    Axis(PreparedAxisAnchor),
     Plot(crate::orchestrator::registration::PlotOccurrenceId),
     Text,
     Guide(Box<crate::canvas::guide_panel::GuidePanel>),

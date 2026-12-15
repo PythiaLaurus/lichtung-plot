@@ -711,22 +711,27 @@ impl PickFrame {
     }
 
     fn resolve_projection(&self, panel: Option<&PanelPath>) -> Result<&PanelProjectionRecord> {
-        if let Some(target) = panel {
-            self.projections
-                .iter()
-                .find(|p| &p.panel == target)
-                .ok_or_else(|| {
-                    Error::Data(format!("no prepared projection for panel {target:?}").into())
-                })
-        } else if self.projections.len() == 1 {
-            Ok(&self.projections[0])
-        } else if self.projections.is_empty() {
-            Err(Error::Data("this frame has no projected data panel".into()))
-        } else {
-            Err(Error::Data(
-                "multiple panels in frame; specify panel explicitly".into(),
-            ))
+        let Some(target) = panel else {
+            return if self.projections.len() == 1 {
+                Ok(&self.projections[0])
+            } else if self.projections.is_empty() {
+                Err(Error::Data("this frame has no projected data panel".into()))
+            } else {
+                Err(Error::Data(
+                    "multiple panels in frame; specify panel explicitly".into(),
+                ))
+            };
+        };
+        if let Some(record) = self.projections.iter().find(|p| &p.panel == target) {
+            return Ok(record);
         }
+        let resolved = self.output.layout_report()?.canonical_panel(target)?;
+        self.projections
+            .iter()
+            .find(|p| p.panel == resolved)
+            .ok_or_else(|| {
+                Error::Data(format!("no prepared projection for panel {target:?}").into())
+            })
     }
 
     /// Return the actual coordinate kinds `[x_kind, y_kind]` for `panel` (or the unique panel).

@@ -1,5 +1,5 @@
 //! The original vector owns source slots. The distinct raw keys own band slots.
-use super::{Axis, AxisData, AxisSource, Observed, NAME};
+use super::{Axis, AxisData, AxisOrigin, AxisSource, Observed, NAME};
 use crate::coordinates::CategoryLabelSelection;
 use crate::data::{source::collect_source, AxisValues, KeyValues, RawKey};
 use crate::formatting::Labels;
@@ -69,18 +69,26 @@ impl AxisData {
 
 impl Axis {
     pub(super) fn categories(&self) -> Option<&Categories> {
-        self.data.as_deref()?.categories()
+        self.data()?.categories()
     }
 
     fn edit_categories(&mut self) -> Result<&mut Categories> {
-        if let Some(data) = &mut self.data {
-            if let Observed::Categories(categories) = &mut Arc::make_mut(data).observed {
-                return Ok(categories);
+        match &mut self.origin {
+            AxisOrigin::Panel(_) => Err(Error::Data(
+                "borrowed Canvas axis cannot configure independent category settings".into(),
+            )),
+            AxisOrigin::Data(data) => {
+                if let Observed::Categories(categories) = &mut Arc::make_mut(data).observed {
+                    return Ok(categories);
+                }
+                Err(Error::Data(
+                    format!("{NAME}: category settings require categorical values").into(),
+                ))
             }
+            AxisOrigin::Window => Err(Error::Data(
+                format!("{NAME}: category settings require categorical values").into(),
+            )),
         }
-        Err(Error::Data(
-            format!("{NAME}: category settings require categorical values").into(),
-        ))
     }
 
     /// The exact key at each zero-based tick index, before visual reversal.
@@ -160,11 +168,11 @@ impl Axis {
 
 impl AxisSource {
     pub(crate) fn category_keys(&self) -> Option<&[RawKey]> {
-        Some(&self.data.as_deref()?.categories()?.keys)
+        Some(&self.standalone_data()?.categories()?.keys)
     }
 
     pub(crate) fn category_ticks(&self, canvas: Option<&Labels>) -> Result<Vec<DisplayTick>> {
-        let Some(categories) = self.data.as_deref().and_then(AxisData::categories) else {
+        let Some(categories) = self.standalone_data().and_then(AxisData::categories) else {
             return Ok(Vec::new());
         };
         let policy = canvas.unwrap_or(&categories.labels);

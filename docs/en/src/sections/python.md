@@ -69,15 +69,30 @@ carrying cuts), while `Style` capture and `apply_style` preserve the declared
 cuts.
 
 `coordinates.Ticks.major(axis)` and `Ticks.minor(axis)` capture standalone
-major/minor tick bands (with `show_labels(bool)`) for Canvas panels;
+major/minor tick bands (with `show_labels(bool)`) for Canvas panels.
+`coordinates.Axis.from_panel(path, axis)` borrows a placed Plot's primary
+numeric axis using an anchor name, `(row, column)` or `PanelPath` and an
+`AxisRef` or `"x"`/`"y"`; `get_source()` reads back that exact pair (`None` for
+standalone axes), while Canvas resolves it on every layout so supplier
+callbacks stay at their original anchor and frozen outputs remain unchanged.
 `guides.Legend.groups([...])` stacks independent `LegendGroup` sections in one
-panel. `guides.LegendGroup.colorbar(scale, *, domain=None, title=None,
+panel. `Canvas.panel` also accepts a standalone `guides.LegendEntry` or bare
+`guides.LegendSymbol` directly through the native entry/symbol guide path,
+without a synthetic group or implicit label, and rejects image options.
+`guides.LegendGroup.colorbar(scale, *, domain=None, title=None,
 format=None, orientation="vertical")` can supply `domain=ColorDomain(...)` for
 an automatic scale without data; the original scale stays unchanged. An
 existing domain accepts omission or exact equality without rerunning
 normalization callbacks, and a conflict raises `DataError` immediately; only
 a domainless scale runs native domain validation inside a callback-preserving
-operation frame.
+operation frame. `scales.AlphaMapping.linear/log10/categorical/threshold` and
+`continuous(domain, evaluated_or_mapper, *, samples=())` build validated
+standalone alpha declarations: the table form does not interpolate, while the
+callable form eagerly evaluates sorted distinct domain/sample coordinates once
+without retaining the mapper. `guides.LegendGroup.alpha(mapping, symbol, *,
+component=None, title=None, examples=None, format=None)` explains that mapping
+with an explicit multi-part `component` when needed; formatter callbacks are
+retained and run only during preparation.
 
 Theme, Text, numeric policies and other configuration values are immutable;
 derive them with keyword-only `.copy_with(...)`, then replace the complete parent

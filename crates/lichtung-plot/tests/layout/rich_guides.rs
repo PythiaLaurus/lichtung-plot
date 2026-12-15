@@ -908,3 +908,47 @@ fn alpha_group_rejects_invalid_declaration_and_defers_multipart_component() -> R
     .is_err());
     Ok(())
 }
+
+#[test]
+fn bare_symbol_skips_font_census_and_frame_while_keeping_transparent_extent() -> Result<()> {
+    use lichtung_plot::layout::{Insets, Length, PaintRole, RectRef, RelativeSpacing};
+    use lichtung_plot::style::StyleOverride;
+    use lichtung_plot::{theme::LegendFrameTheme, Theme};
+
+    let base = Theme::publication();
+    let frame = LegendFrameTheme::new(Color::rgb(255, 255, 255), None, RelativeSpacing::new(0.5)?)?;
+    let spacing = base
+        .legend()
+        .get_spacing()
+        .clone()
+        .padding(Insets::all(Length::px(20.)?))?
+        .key_label_gap(RelativeSpacing::new(3.)?)?;
+    let theme = base
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named("Missing Symbol Font")?])?)?
+        .legend(base.legend().clone().spacing(spacing)?.frame(Some(frame))?)
+        .build()?;
+
+    let symbol = LegendSymbol::point(Color::rgba(10, 20, 30, 0.)?)
+        .radius(10)?
+        .point_outline(StyleOverride::Disabled)?;
+    let out = Canvas::grid(1, 1)?
+        .theme(theme)
+        .panel(0, 0, &symbol)?
+        .render()?;
+    let panel = PanelPath::from((0, 0));
+    for target in [TextTarget::guide_title(0), TextTarget::guide_entry(0, 0)] {
+        assert!(out.text_metrics_in(&panel, target).is_err());
+    }
+    let report = out.layout_report()?;
+    let cell = report.rect(&RectRef::panel(panel))?;
+    assert_eq!(
+        (cell.width().to_bits(), cell.height().to_bits()),
+        (20_f64.to_bits(), 20_f64.to_bits())
+    );
+    assert!(report
+        .paint_order()
+        .iter()
+        .all(|b| b.role() != PaintRole::Legend));
+    Ok(())
+}

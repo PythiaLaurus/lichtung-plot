@@ -573,6 +573,13 @@ the anchor and retiring them when replaced. Marks and bands, including hidden
 label variants, expose the same `axis_tick` hits through
 `Canvas.render_for_picking()`.
 
+`Axis.from_panel(path, axis)` borrows one placed Plot's primary numeric axis
+using a panel name, `(row, column)` or `PanelPath`, and `"x"`, `"y"` or an
+`AxisRef`. It binds no supplier arrays or callbacks; `get_source()` returns the
+exact `(PanelPath, AxisRef)` pair, or `None` for a standalone axis. Canvas
+resolves the source on each layout, keeping supplier callbacks alive only at
+the original Plot anchor and leaving previously rendered outputs frozen.
+
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets
 and `AxisRef.y()` for vertical ones. In `Canvas.render_for_picking()`, visible
@@ -697,6 +704,13 @@ stroke, or supply `lichtung_plot.theme.PointOutlineTheme` for a point and
 `lichtung_plot.theme.OutlineTheme` for a fill. Point radius is a positive
 integer in CSS pixels. Lines accept native dash patterns without gap paint.
 
+`Canvas.panel` also accepts a single `LegendEntry` or a bare `LegendSymbol`
+directly (positionally, as `plot=`, in named, spanned, split or replacement
+slots). It uses the native one-entry or unlabelled-symbol panel path without a
+synthetic group or implicit text, rejects image options, and follows the same
+capture, copying, overwrite and picking rules. A bare symbol has no text target
+or implicit font census.
+
 The group captures a nonempty sequence in order, including duplicates. Labels
 and the optional title accept `str` or `Text`. Omit `title` or pass `None`
 for no title. Place the group itself, without image options. Replacing it with
@@ -774,6 +788,19 @@ assignments. `get_keyed()` and `get_bins()` return the actual ordered key
 columns and supplied bounds with their coefficients. Raw keys in these owned
 values preserve arbitrary-precision integers, tuples and admitted exact
 calendar/time identities independently of display labels.
+
+For a standalone alpha legend, construct a validated `AlphaMapping` with
+`linear(domain, range)`, `log10(domain, range)`, `categorical(entries)`,
+`threshold(boundaries, alphas)` or `continuous(domain, evaluated_or_mapper, *,
+samples=())`. The continuous table form uses exact evaluated pairs without
+interpolation; the callable form eagerly evaluates each sorted distinct domain
+or sample coordinate once and retains no mapper. Pass the mapping to
+`LegendGroup.alpha(mapping, symbol, *, component=None, title=None, examples=None,
+format=None)`; multi-part symbols require a zero-based flattened `component`,
+and numeric formatting requires continuous samples or nonempty threshold
+boundaries. Ordered sequence inputs reject strings, unordered containers and
+iterators, and preserve raw category keys such as `True`, `1` and `"1"`.
+
 Semantic key fields use plain raw strings or `col[original_key]` for an already
 bound pandas identity, never display labels.
 

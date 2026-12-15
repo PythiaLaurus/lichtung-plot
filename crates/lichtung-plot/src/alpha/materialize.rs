@@ -583,8 +583,11 @@ impl AlphaMapping {
         }
     }
 
-    /// Validate a standalone authored alpha legend mapping on its complete declaration.
-    pub(crate) fn validate_authored(&self) -> Result<()> {
+    /// Validate a complete authored alpha mapping without training values.
+    ///
+    /// Rejects `Undeclared`; validates domains, thresholds, category keys and
+    /// coefficients anywhere in the complete declaration.
+    pub fn validate_authored(&self) -> Result<()> {
         match self {
             Self::Undeclared => Err(Error::Data(
                 "alpha legend group requires a declared alpha mapping".into(),
@@ -595,6 +598,50 @@ impl AlphaMapping {
             | Self::Continuous { .. }
             | Self::Threshold { .. } => self.validate_declaration(),
         }
+    }
+
+    /// Materialize a continuous mapping from the domain representatives plus
+    /// explicit in-domain samples.
+    ///
+    /// The callback runs once per distinct sorted coordinate in the union of
+    /// the native representatives and `samples`; each returned coefficient is
+    /// validated immediately and the first error stops evaluation. No callback
+    /// is retained, and the mapping keeps its exact original domain and table.
+    pub fn continuous(
+        domain: (f64, f64),
+        samples: impl IntoIterator<Item = f64>,
+        mut f: impl FnMut(f64) -> f64,
+    ) -> Result<Self> {
+        let checked = self::domain(domain)?;
+        let samples = collect_source(samples.into_iter().map(|value| {
+            crate::operation::check()?;
+            if !value.is_finite() || value < checked.0 || value > checked.1 {
+                return Err(Error::Data(
+                    format!(
+                        "alpha sample {value} must be finite and within [{}, {}]",
+                        checked.0, checked.1
+                    )
+                    .into(),
+                ));
+            }
+            Ok(value)
+        }))?;
+        let mut coordinates = representatives(checked)?;
+        reserve_source(&mut coordinates, samples.len())?;
+        coordinates.extend(samples);
+        let table = evaluations(&[], &coordinates, checked, |value| {
+            validated_alpha(f(value))
+        })?;
+        let mapping = Self::Continuous {
+            domain: [domain.0, domain.1],
+            evaluated: collect_source(
+                table
+                    .into_iter()
+                    .map(|(key, alpha)| Ok((f64::from_bits(key), alpha))),
+            )?,
+        };
+        mapping.validate_authored()?;
+        Ok(mapping)
     }
 
     pub(crate) fn continuous_domain(&self) -> Result<(f64, f64)> {

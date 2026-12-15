@@ -626,6 +626,18 @@ impl Layout {
         semantics: [super::AxisSemanticInputs; 2],
         standard: impl FnOnce() -> Result<super::CoordinateLayoutInputs, Error>,
     ) -> Result<AxisSystemPlan, PlanError> {
+        self.measure_axes_with_capture(theme, scope, semantics, [None, None], standard)
+    }
+
+    pub(crate) fn measure_axes_with_capture(
+        &self,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        scope: &FitScope,
+        semantics: [super::AxisSemanticInputs; 2],
+        scaled_capture: [Option<&mut super::AxisScaledCapture>; 2],
+        standard: impl FnOnce() -> Result<super::CoordinateLayoutInputs, Error>,
+    ) -> Result<AxisSystemPlan, PlanError> {
+        let [x_capture, y_capture] = scaled_capture;
         let standard = standard()?;
         let appearance = theme.theme.clone();
         let directional = crate::text::TextRequestContext {
@@ -635,19 +647,23 @@ impl Layout {
         .reproject_text(self);
         let theme = &directional;
         // Evaluate both siblings: a later fatal error takes precedence over a fit miss.
-        let x_axis = self.x_axis.measure(
+        let x_axis = self.x_axis.measure_with_scaled(
             &self.projection,
             AxisSide::Bottom,
             theme,
             &standard,
             &scope.child(crate::layout::AddressRole::AxisBottom, 0)?,
+            None,
+            x_capture,
         );
-        let y_axis = self.y_axis.measure(
+        let y_axis = self.y_axis.measure_with_scaled(
             &self.projection,
             AxisSide::Left,
             theme,
             &standard,
             &scope.child(crate::layout::AddressRole::AxisLeft, 0)?,
+            None,
+            y_capture,
         );
         let (x_axis, y_axis) = match (x_axis, y_axis) {
             (Err(PlanError::Fatal(error)), _) | (_, Err(PlanError::Fatal(error))) => {
@@ -966,6 +982,50 @@ impl Axis {
             .gutter)
     }
 
+    fn project_minor_tick(
+        projection: &Projection,
+        side: AxisSide,
+        position: f64,
+        index: usize,
+        minor_scaled: Option<&[f64]>,
+        record_scaled: Option<&mut Vec<f64>>,
+    ) -> Result<(f64, f64), Error> {
+        let (x0, x1, y0, y1) = projection.pixel_box();
+        if let Some(scaled_values) = minor_scaled {
+            let scaled = scaled_values
+                .get(index)
+                .copied()
+                .ok_or_else(|| Error::Render("borrowed minor scaled coordinate missing".into()))?;
+            let mapping = projection.axis_mapping(side);
+            return Ok(match side {
+                AxisSide::Bottom => (mapping.project_scaled(scaled, x0, x1, None), y0),
+                AxisSide::Left => (x0, mapping.project_scaled(scaled, y0, y1, None)),
+            });
+        }
+        if let Some(buf) = record_scaled {
+            let ((px, py), (sx, sy)) = match side {
+                AxisSide::Bottom => {
+                    projection.project_with_scaled(position, projection.y_range().0)
+                }
+                AxisSide::Left => projection.project_with_scaled(projection.x_range().0, position),
+            };
+            let recorded = match side {
+                AxisSide::Bottom => sx,
+                AxisSide::Left => sy,
+            };
+            buf.push(recorded.unwrap_or(f64::NAN));
+            return Ok((px, py));
+        }
+        Ok(match side {
+            AxisSide::Bottom => projection.project(position, projection.y_range().0),
+            AxisSide::Left => projection.project(projection.x_range().0, position),
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "minor tick projection shares theme, span, optional pre-scaled borrowed values, and optional supplier capture"
+    )]
     fn measure_minor_ticks(
         &self,
         projection: &Projection,
@@ -974,6 +1034,8 @@ impl Axis {
         standard: &super::CoordinateLayoutInputs,
         minor_len: f64,
         scope: &FitScope,
+        minor_scaled: Option<&[f64]>,
+        mut record_scaled: Option<&mut Vec<f64>>,
     ) -> Result<Vec<FrozenMinorTick>, PlanError> {
         let mut minor_ticks = Vec::new();
         if !self.minor_ticks.is_empty() {
@@ -983,11 +1045,18 @@ impl Axis {
                 self.minor_ticks.len(),
                 "frozen minor ticks",
             )?;
+            if let Some(buf) = record_scaled.as_deref_mut() {
+                fit::reserve(buf, self.minor_ticks.len(), "borrowed axis minor scaled")?;
+            }
             for (index, minor) in self.minor_ticks.iter().enumerate() {
-                let (px, py) = match side {
-                    AxisSide::Bottom => projection.project(minor.position, projection.y_range().0),
-                    AxisSide::Left => projection.project(projection.x_range().0, minor.position),
-                };
+                let (px, py) = Self::project_minor_tick(
+                    projection,
+                    side,
+                    minor.position,
+                    index,
+                    minor_scaled,
+                    record_scaled.as_deref_mut(),
+                )?;
                 if !px.is_finite() || !py.is_finite() {
                     continue;
                 }
@@ -1078,7 +1147,6 @@ impl Axis {
         )
     }
 
-    #[allow(clippy::too_many_lines)]
     fn measure(
         &self,
         projection: &Projection,
@@ -1086,6 +1154,24 @@ impl Axis {
         theme: &crate::text::TextRequestContext<'_, '_>,
         standard: &super::CoordinateLayoutInputs,
         scope: &FitScope,
+    ) -> Result<FrozenAxisPlan, PlanError> {
+        self.measure_with_scaled(projection, side, theme, standard, scope, None, None)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "measurement shares optional borrowed minor scaled values and supplier scaled capture with one layout path"
+    )]
+    fn measure_with_scaled(
+        &self,
+        projection: &Projection,
+        side: AxisSide,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        standard: &super::CoordinateLayoutInputs,
+        scope: &FitScope,
+        minor_scaled: Option<&[f64]>,
+        mut record_scaled: Option<&mut super::AxisScaledCapture>,
     ) -> Result<FrozenAxisPlan, PlanError> {
         if let Some(crate::text::orientation::Orientation::Automatic(angles)) = theme
             .tick_text_appearance(side)
@@ -1113,7 +1199,15 @@ impl Axis {
                         theme: &selected_appearance,
                         ..*theme
                     };
-                    match self.measure(projection, side, &selected, standard, scope) {
+                    match self.measure_with_scaled(
+                        projection,
+                        side,
+                        &selected,
+                        standard,
+                        scope,
+                        minor_scaled,
+                        record_scaled.as_deref_mut(),
+                    ) {
                         Ok(mut plan) => {
                             for (tick, source) in plan.ticks.iter_mut().zip(&self.ticks) {
                                 if source.label.get_layout().is_some() {
@@ -1140,6 +1234,10 @@ impl Axis {
                     })
                     .into());
             }
+        }
+        if let Some(capture) = record_scaled.as_deref_mut() {
+            capture.major.clear();
+            capture.minor.clear();
         }
         let categorical = self.source == TickSource::SUPPLIED;
         let tick_text = theme.tick_text_appearance(side);
@@ -1188,6 +1286,9 @@ impl Axis {
             projection,
             side,
             scope,
+            record_scaled
+                .as_deref_mut()
+                .map(|capture| &mut capture.major),
         )?;
         let panel = projection.panel_box();
         let vertical_width = if side == AxisSide::Left && visible {
@@ -1478,8 +1579,16 @@ impl Axis {
         }
         // A minor band has no major label row. Its explanation must clear
         // the actual minor text, not just the ends of the strokes.
-        let minor_ticks =
-            self.measure_minor_ticks(projection, side, theme, standard, minor_length, scope)?;
+        let minor_ticks = self.measure_minor_ticks(
+            projection,
+            side,
+            theme,
+            standard,
+            minor_length,
+            scope,
+            minor_scaled,
+            record_scaled.map(|capture| &mut capture.minor),
+        )?;
         for (plan, placement) in minor_ticks.iter().filter_map(|tick| tick.2.as_ref()) {
             let bounds = crate::layout::text::placement::footprint(*placement, plan)?;
             let extent = ExactLength::pixels(
