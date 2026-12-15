@@ -9,7 +9,7 @@ import pytest
 from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import PanelPath
-from lichtung_plot.scales import ColorDomain, ContinuousColorScale, Normalization
+from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, Normalization
 from lichtung_plot.text import TextTarget
 
 
@@ -77,6 +77,50 @@ def test_colorbar_retains_scale_and_format_callbacks_per_placement():
     assert transform() is None and formatter() is None
     target = TextTarget.guide_number(0, 1)
     assert out.text_metrics(target, panel=PanelPath.root().panel(0, 1)).visible_bounds is not None
+
+
+def test_alpha_legend_group_validates_component_and_retains_format_callbacks():
+    calls = []
+
+    def labels(ctx):
+        calls.append(ctx.owner.canvas_cell)
+        return ctx.format_builtin()
+
+    formatter = weakref.ref(labels)
+    mapping = AlphaMapping.linear((0, 1), (0, 1))
+    symbol = LegendSymbol.fill(Color(16, 32, 48))
+    group = LegendGroup.alpha(
+        mapping, symbol, title="Opacity", examples=[0.25, 0.75],
+        format=NumericFormat.set_function(labels),
+    )
+    assert calls == []
+    multi = LegendSymbol.combine([LegendSymbol.point(), LegendSymbol.line()])
+    with pytest.raises(DataError, match="component"):
+        LegendGroup.alpha(mapping, multi)
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        LegendGroup.alpha(mapping, multi, component=True)
+
+    class Part:
+        def __index__(self):
+            return 1
+
+    LegendGroup.alpha(mapping, multi, component=Part())
+    with pytest.raises(DataError):
+        LegendGroup.alpha(AlphaMapping.categorical([("a", 0.5)]), symbol, format=NumericFormat())
+    with pytest.raises(DataError):
+        LegendGroup.alpha(AlphaMapping.threshold([], [0.5]), symbol, format=NumericFormat())
+    page = Canvas.grid(1, 1).panel(0, 0, group)
+    assert calls == []
+    legend = Legend.groups([group])
+    source = legend.source[0]
+    del group, legend, source, labels, mapping, symbol, multi
+    gc.collect()
+    assert formatter() is not None
+    page.render()
+    assert calls == [(0, 0)]
+    page.panel(0, 0, Text("replacement"), overwrite=True)
+    gc.collect()
+    assert formatter() is None
 
 
 def test_legend_groups_source_routes_sections_and_reuses_callbacks_per_section():

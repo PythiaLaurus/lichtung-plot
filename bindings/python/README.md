@@ -774,6 +774,19 @@ assignments. `get_keyed()` and `get_bins()` return the actual ordered key
 columns and supplied bounds with their coefficients. Raw keys in these owned
 values preserve arbitrary-precision integers, tuples and admitted exact
 calendar/time identities independently of display labels.
+
+For a standalone alpha legend, construct a validated `AlphaMapping` with
+`linear(domain, range)`, `log10(domain, range)`, `categorical(entries)`,
+`threshold(boundaries, alphas)` or `continuous(domain, evaluated_or_mapper, *,
+samples=())`. The continuous table form uses exact evaluated pairs without
+interpolation; the callable form eagerly evaluates each sorted distinct domain
+or sample coordinate once and retains no mapper. Pass the mapping to
+`LegendGroup.alpha(mapping, symbol, *, component=None, title=None, examples=None,
+format=None)`; multi-part symbols require a zero-based flattened `component`,
+and numeric formatting requires continuous samples or nonempty threshold
+boundaries. Ordered sequence inputs reject strings, unordered containers and
+iterators, and preserve raw category keys such as `True`, `1` and `"1"`.
+
 Semantic key fields use plain raw strings or `col[original_key]` for an already
 bound pandas identity, never display labels.
 

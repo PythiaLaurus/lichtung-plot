@@ -22,7 +22,7 @@ mod text;
 pub(crate) mod text_owners;
 mod theme;
 
-pub(crate) use alpha::PyAlphaEncoding;
+pub(crate) use alpha::{PyAlphaEncoding, PyAlphaMapping};
 pub(crate) use guides::{PyLegend, PyLegendGroup};
 pub(crate) use histogram::{PyHistogramGeometry, PyRaincloudGeometry};
 pub(crate) use labels::PyLabels;
@@ -41,6 +41,7 @@ pub(crate) use text::{
 };
 pub(crate) use theme::{PyColor, PyInsets, PyOpaqueColor, PyTextTheme, PyTheme};
 
+use pyo3::exceptions::PyMemoryError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyByteArray, PyBytes, PySequence, PyString};
@@ -57,6 +58,27 @@ pub(crate) fn ordered_sequence<'a, 'py>(
         ));
     }
     Ok(value.cast::<PySequence>()?)
+}
+
+pub(crate) fn map_ordered_sequence<'py, T>(
+    value: &Bound<'py, PyAny>,
+    mut convert: impl FnMut(&Bound<'py, PyAny>) -> PyResult<T>,
+) -> PyResult<Vec<T>> {
+    let sequence = ordered_sequence(value)?;
+    let length = sequence.len()?;
+    let mut mapped = Vec::new();
+    mapped
+        .try_reserve(length)
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for item in sequence.try_iter()? {
+        let item = item?;
+        let converted = convert(&item)?;
+        mapped
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        mapped.push(converted);
+    }
+    Ok(mapped)
 }
 
 /// A private boundary marker, never retained by a configuration value.

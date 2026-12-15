@@ -14,7 +14,7 @@ from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
-from lichtung_plot.scales import ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
+from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
     FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
@@ -251,6 +251,18 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(strip, LegendGroup)
     legend = Legend.groups([keys, strip])
     assert_type(legend, Legend)
+    mapping = AlphaMapping.linear((0., 1.), (0., 1.))
+    assert_type(AlphaMapping.log10((1., 100.), (0., 1.)), AlphaMapping)
+    assert_type(AlphaMapping.categorical([(True, 0.1), (1, 0.2), ("1", 0.3)]), AlphaMapping)
+    assert_type(AlphaMapping.threshold([0., 1.], [0., 0.5, 1.]), AlphaMapping)
+    assert_type(
+        AlphaMapping.continuous(
+            (0., 1.), [(0., 0.), (0.25, 0.25), (0.5, 0.5), (0.75, 0.75), (1., 1.)],
+        ),
+        AlphaMapping,
+    )
+    assert_type(AlphaMapping.continuous((0., 1.), lambda value: value, samples=[0.5]), AlphaMapping)
+    assert_type(LegendGroup.alpha(mapping, symbol, component=0, examples=[0.5]), LegendGroup)
     scale = ContinuousColorScale.sequential()
     assert_type(
         LegendGroup.colorbar(scale, domain=ColorDomain(0, 1), orientation="horizontal"),
