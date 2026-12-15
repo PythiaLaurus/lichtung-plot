@@ -446,6 +446,48 @@ fn prepare_free_requirements(
     })
 }
 
+fn resolve_free_width_miss(
+    placements: &super::placement::Placements,
+    prepared: &PreparedFreeRequirements,
+    root: &Root<'_>,
+    scope: &FitScope,
+    origin_q: i64,
+    total: Option<i64>,
+    fallback: crate::layout::fit::FitFailure,
+) -> Result<crate::layout::fit::FitFailure, Error> {
+    let mut least = None;
+    for (order, free_owner) in placements.free_owners().iter().enumerate() {
+        if total.is_none() && !free_owner.rect.is_pixels() {
+            continue;
+        }
+        let index = placements.grid_len() + order;
+        let Some(super::PanelIntrinsics::Element(element)) =
+            root.canvas_panels().get(index).and_then(Option::as_ref)
+        else {
+            continue;
+        };
+        if !element.is_responsive() {
+            continue;
+        }
+        let span_q = crate::layout::kernel::free_axis_span(
+            free_owner.rect,
+            CutAxisKind::Columns,
+            origin_q,
+            total.unwrap_or(0),
+        )?;
+        if span_q <= 0 || span_q >= prepared.hard_x[order] {
+            continue;
+        }
+        let owner = FitScope::new(&prepared.containers[order], scope.ordinal);
+        let constraints = crate::layout::Constraints::new(0.0, Some(pixels(span_q)), 0.0, None)?;
+        if let FitOutcome::Miss(mut failure) = element.measure_plan(constraints, &owner)? {
+            failure.message = format!("Canvas {}: {}", prepared.labels[order], failure.message);
+            crate::layout::fit::FitFailure::retain_least(&mut least, failure);
+        }
+    }
+    Ok(least.unwrap_or(fallback))
+}
+
 fn free_x_requirements<'a>(
     placements: &super::placement::Placements,
     prepared: &'a PreparedFreeRequirements,
@@ -1054,7 +1096,18 @@ fn measure_free_only(
         scope,
     )? {
         FitOutcome::Measured(value) => value,
-        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        FitOutcome::Miss(reason) => {
+            let reason = resolve_free_width_miss(
+                placements,
+                &prepared,
+                root,
+                scope,
+                content_left_q,
+                total_x,
+                reason,
+            )?;
+            return Ok(FitOutcome::Miss(reason));
+        }
     };
     if phase == Phase::Columns {
         return Ok(FitOutcome::Measured(Measurement::Columns(
@@ -1900,7 +1953,18 @@ fn measure(
             scope,
         )? {
             FitOutcome::Measured(value) => value,
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            FitOutcome::Miss(reason) => {
+                let reason = resolve_free_width_miss(
+                    placements,
+                    &prepared,
+                    root,
+                    scope,
+                    content_left_q,
+                    total_x,
+                    reason,
+                )?;
+                return Ok(FitOutcome::Miss(reason));
+            }
         };
         if natural_width && !cuts.0.is_empty() && free_x.total > grid_width_q {
             let expanded_grid_x =

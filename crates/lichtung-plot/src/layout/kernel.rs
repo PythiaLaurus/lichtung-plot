@@ -720,8 +720,8 @@ mod cuts;
 mod feedback;
 mod tracks;
 pub(crate) use cuts::{
-    allocate_cut_axis, allocate_free_axis, cut_span_positive_slope, validate_cuts, CutAxisKind,
-    CutRequirement, FreeAxisRequirement,
+    allocate_cut_axis, allocate_free_axis, cut_span_positive_slope, free_axis_span, validate_cuts,
+    CutAxisKind, CutRequirement, FreeAxisRequirement,
 };
 pub(crate) use feedback::TrialOutcome;
 pub(crate) use feedback::{ChildFeedback, ChildFeedbackInputs};
