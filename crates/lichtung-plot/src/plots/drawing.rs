@@ -532,5 +532,6 @@ pub(crate) fn measure(
         annotations: None,
         numeric_presentation: None,
         primary_context: None,
+        axis_picking: None,
     })
 }

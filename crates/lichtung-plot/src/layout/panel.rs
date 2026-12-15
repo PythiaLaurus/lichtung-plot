@@ -284,6 +284,13 @@ pub struct Projection {
     transforms: Option<std::sync::Arc<ProjectionTransforms>>,
 }
 
+/// Extra scientific tick pick metadata retained on a supplier Plot only during `render_for_picking()`.
+#[derive(Debug, Default)]
+pub(crate) struct AxisPickSource {
+    pub(crate) unlabelled_major: Option<UnlabelledOperands>,
+    pub(crate) minor_source_indices: Option<Vec<usize>>,
+}
+
 /// A complete plot layout: scales, projection, frame, grid, axes.
 #[derive(Debug, Clone)]
 pub struct Layout {

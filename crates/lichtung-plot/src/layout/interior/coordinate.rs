@@ -453,6 +453,8 @@ impl InteriorRoute {
         let assigned = context
             .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
             .axes;
+        let capture_picking = context.operation.pick_collector.is_some();
+        let mut pick_sources: [crate::layout::panel::AxisPickSource; 2] = Default::default();
         let mut axes = fit::collect(
             "native coordinate axes",
             (0..2).map(|side| {
@@ -538,6 +540,35 @@ impl InteriorRoute {
                 } else {
                     Vec::new()
                 };
+                if capture_picking && eff_visible[side] {
+                    let unlabelled_major = if ticks.unlabelled.is_some() {
+                        ticks.unlabelled
+                    } else if side == 0 && inputs.logarithmic() && has_exact_ticks {
+                        authored
+                            .exact_ticks
+                            .as_deref()
+                            .map(|raw| {
+                                Ok::<_, Error>(crate::layout::panel::UnlabelledOperands {
+                                    operands: crate::data::source::collect_source(raw.iter().map(
+                                        |tick| {
+                                            Ok(crate::numeric::operand::Operand::number(
+                                                tick.position,
+                                                false,
+                                            ))
+                                        },
+                                    ))?,
+                                    source_indices: None,
+                                })
+                            })
+                            .transpose()?
+                    } else {
+                        None
+                    };
+                    pick_sources[side] = crate::layout::panel::AxisPickSource {
+                        unlabelled_major,
+                        minor_source_indices: minor.source_indices,
+                    };
+                }
                 Ok(Axis {
                     label: inputs.copy_label(side)?,
                     ticks: axis_ticks,
@@ -590,6 +621,9 @@ impl InteriorRoute {
         [result.x_tick_keys, result.y_tick_keys] = keys;
         result.x_domain = domains[0];
         result.y_domain = domains[1];
+        if capture_picking {
+            result.axis_picking = Some(Box::new(pick_sources));
+        }
         Ok(result)
     }
 }

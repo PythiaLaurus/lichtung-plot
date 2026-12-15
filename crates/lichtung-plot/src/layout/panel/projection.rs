@@ -43,6 +43,104 @@ impl Projection {
         cloned
     }
 
+    /// Re-project one already-validated 1D coordinate channel onto a target axis panel
+    /// without re-running scale range validation or rebuilding its piecewise break map.
+    pub(crate) fn reproject_axis(
+        &self,
+        source_side: AxisSide,
+        target_horizontal: bool,
+        panel: PixelRect,
+    ) -> Result<Self, crate::Error> {
+        let range = match source_side {
+            AxisSide::Bottom => self.x_range,
+            AxisSide::Left => self.y_range,
+        };
+        let unit = (0., 1.);
+        let (x_range, y_range) = if target_horizontal {
+            (range, unit)
+        } else {
+            (unit, range)
+        };
+        let pixel_box = panel.as_tuple();
+        let mapping = self.axis_mapping(source_side);
+        let is_default =
+            mapping.scale.is_linear() && !mapping.reversed && mapping.breaks.is_empty();
+        let transforms = if is_default {
+            None
+        } else {
+            let scale = mapping.scale.clone();
+            let scaled_range = mapping.scaled_range;
+            let reversed = mapping.reversed;
+            let breaks =
+                crate::data::source::collect_source(mapping.breaks.iter().copied().map(Ok))?;
+            let break_map = mapping.map.cloned();
+            let (
+                x_scale,
+                y_scale,
+                x_scaled_range,
+                y_scaled_range,
+                x_reversed,
+                y_reversed,
+                x_breaks,
+                y_breaks,
+                x_break_map,
+                y_break_map,
+            ) = if target_horizontal {
+                (
+                    scale,
+                    crate::coordinates::AxisScale::Linear,
+                    scaled_range,
+                    unit,
+                    reversed,
+                    false,
+                    breaks,
+                    Vec::new(),
+                    break_map,
+                    None,
+                )
+            } else {
+                (
+                    crate::coordinates::AxisScale::Linear,
+                    scale,
+                    unit,
+                    scaled_range,
+                    false,
+                    reversed,
+                    Vec::new(),
+                    breaks,
+                    None,
+                    break_map,
+                )
+            };
+            Some(crate::data::source::source_arc(
+                super::ProjectionTransforms {
+                    x_scale,
+                    y_scale,
+                    x_scaled_range,
+                    y_scaled_range,
+                    x_reversed,
+                    y_reversed,
+                    x_breaks,
+                    y_breaks,
+                    x_break_map,
+                    y_break_map,
+                    aspect: crate::coordinates::Aspect::Auto,
+                    base_pixel_box: pixel_box,
+                    coordinates: None,
+                    coord_projected_ranges: None,
+                    slot_remap: [None, None],
+                },
+            )?)
+        };
+        Ok(Self {
+            x_range,
+            y_range,
+            pixel_box,
+            category_counts: [None; 2],
+            transforms,
+        })
+    }
+
     pub(crate) fn with_transforms_from(mut self, other: &Self) -> Self {
         if let Some(t) = &other.transforms {
             if let Ok(mut updated) = self.clone().with_axis_transforms(
