@@ -525,14 +525,11 @@ pub(crate) fn validate_standalone_plot_grid_lines(
         if coord_axes.categories(side).is_some() {
             return Err(fail("categorical source axes are not yet supported"));
         }
-        if coord_axes.sources()[side].temporal.is_some() {
-            return Err(fail("temporal source axes are not yet supported"));
-        }
         if grid.is_minor() {
             let (spec, _) = registered.effective_ticks(side);
-            if !spec.minor_ticks.is_enabled() {
+            if coord_axes.sources()[side].temporal.is_some() || !spec.minor_ticks.is_enabled() {
                 return Err(fail(
-                    "GridLines::minor requires enabled minor ticks on the source axis",
+                    "GridLines::minor requires enabled minor ticks on a numeric source axis",
                 ));
             }
         }

@@ -197,6 +197,29 @@ def test_legend_groups_propagates_length_errors():
     assert caught.value is failure
 
 
+def test_legend_image_key_validates_and_exports_visible_image_hits():
+    from lichtung_plot.composition import ImageAsset
+    from lichtung_plot.guides import GuideHit
+
+    asset = ImageAsset.from_svg_bytes(
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'
+        b'<rect width="20" height="20" fill="#102030"/></svg>'
+    )
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        LegendSymbol.image(asset, key_size=(True, 10))
+    symbol = LegendSymbol.image(asset, key_size=(20, 20))
+    frame = Canvas.grid(1, 1).panel(0, 0, symbol).render_for_picking()
+    root = ElementTree.fromstring(frame.output.encode("svg", preserve_text=True))
+    fixed = next(node for node in root.iter() if node.tag.endswith("svg") and "x" in node.attrib)
+    x = float(fixed.attrib["x"]) + float(fixed.attrib["width"]) / 2
+    y = float(fixed.attrib["y"]) + float(fixed.attrib["height"]) / 2
+    (hit,) = frame.hit_test(x, y)
+    guide = hit.guide
+    assert isinstance(guide, GuideHit)
+    assert (guide.kind, guide.section, guide.index, guide.part) == ("image", 0, 0, 0)
+    assert guide.color is None and guide.outline is None and guide.value is None
+
+
 def test_legend_content_reentrant_sequence_does_not_overwrite_newer_plan():
     scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
     old = LegendGroup.colorbar(scale, title="old")

@@ -75,6 +75,13 @@ numeric axis using an anchor name, `(row, column)` or `PanelPath` and an
 `AxisRef` or `"x"`/`"y"`; `get_source()` reads back that exact pair (`None` for
 standalone axes), while Canvas resolves it on every layout so supplier
 callbacks stay at their original anchor and frozen outputs remain unchanged.
+`coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture plot
+gridlines from independent or borrowed axes (`get_axis()` returns the original
+declaration with the same generic type and `is_minor` is read-only). Attach one
+with `plot.component(component)`, which returns the same plot, and read the live
+declarations in order through `plot.get_grid_lines()`. They use the native
+gridline path, so unsupported targets and types report native errors, callbacks
+stay with real plot/Canvas/readback roots, and tick formatters are never called.
 `guides.Legend.groups([...])` stacks independent `LegendGroup` sections in one
 panel. `plot.legend_content(prepend=..., append=...)` and
 `canvas.legend_content(...)` add ordered `LegendGroup` sections around the
@@ -89,6 +96,14 @@ groups retain their own callbacks. `Canvas.panel` also accepts a standalone
 `guides.LegendEntry` or bare `guides.LegendSymbol` directly through the native
 entry/symbol guide path, without a synthetic group or implicit label, and
 rejects image options.
+`guides.LegendSymbol.image(asset, *, fit="contain", position="center", key_size="native")` wraps a `composition.ImageAsset` directly without creating
+an intermediate image or reading a path. `fit` and `position` follow the fixed
+image `ObjectFit` and `PositionInput` rules; `key_size` accepts "native",
+"intrinsic" (requiring complete intrinsic CSS dimensions) or a positive
+finite CSS-pixel (width, height) pair, rejecting bool, non-finite, wrong-shape
+and string-as-sequence values. Visible image ink reports a `GuideHit` with
+kind == "image", real `section`, `index` and `part`, and `None` for color,
+outline and other inapplicable fields.
 `guides.LegendGroup.colorbar(scale, *, domain=None, title=None,
 format=None, orientation="vertical")` can supply `domain=ColorDomain(...)` for
 an automatic scale without data; the original scale stays unchanged. An
