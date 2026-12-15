@@ -510,3 +510,54 @@ fn alpha_guide_members_identify_declared_raw_samples_and_intervals() {
         }
     );
 }
+
+#[test]
+fn standalone_alpha_mappings_validate_and_evaluate_sorted_samples_once() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    assert!(AlphaMapping::Undeclared.validate_authored().is_err());
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&calls);
+    let mapping = AlphaMapping::continuous((0., 1.), [0.5, 0.125, 0.5], move |value| {
+        recorded.borrow_mut().push(value.to_bits());
+        value
+    })
+    .unwrap();
+    assert_eq!(Rc::strong_count(&calls), 1);
+    assert_eq!(
+        *calls.borrow(),
+        [0., 0.125, 0.25, 0.5, 0.75, 1.].map(f64::to_bits)
+    );
+    assert_eq!(
+        mapping,
+        AlphaMapping::Continuous {
+            domain: [0., 1.],
+            evaluated: [0., 0.125, 0.25, 0.5, 0.75, 1.]
+                .map(|value| (value, value))
+                .to_vec(),
+        }
+    );
+    mapping.validate_authored().unwrap();
+
+    let mut seen = Vec::new();
+    let error = AlphaMapping::continuous((0., 1.), [], |value| {
+        seen.push(value);
+        if value.to_bits() == 0.25_f64.to_bits() {
+            1.5
+        } else {
+            0.5
+        }
+    })
+    .unwrap_err();
+    assert!(matches!(error, Error::Data(_)));
+    assert_eq!(seen, [0., 0.25]);
+
+    let mut called = false;
+    let error = AlphaMapping::continuous((0., 1.), [2.], |_| {
+        called = true;
+        0.5
+    })
+    .unwrap_err();
+    assert!(matches!(error, Error::Data(_)) && !called);
+}
