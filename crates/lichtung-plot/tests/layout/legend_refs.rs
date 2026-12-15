@@ -176,13 +176,12 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
         .legend_policy(CanvasLegendPolicy::Shared)
         .panel(0, 0, heat([1., 5.], &format)?)?
         .panel(0, 1, heat([5., 9.], &format)?)?;
+    let valid = LegendRef::group(LegendGroupKind::Colorbar)
+        .field("temperature")
+        .channel(ScaleChannel::FillColor);
     let out = page
         .clone()
-        .legend_content(LegendContent::replace([LegendRef::group(
-            LegendGroupKind::Colorbar,
-        )
-        .field("temperature")
-        .channel(ScaleChannel::FillColor)])?)
+        .legend_content(LegendContent::replace([valid.clone()])?)
         .render()?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(out
@@ -197,7 +196,7 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
     calls.store(0, Ordering::SeqCst);
     let missing = LegendRef::group(LegendGroupKind::Colorbar).field("missing");
     let error = page
-        .legend_content(LegendContent::replace([missing])?)
+        .legend_content(LegendContent::replace([valid, missing])?)
         .render()
         .unwrap_err()
         .to_string();
