@@ -131,6 +131,7 @@ fn minimum_axis_span(
                 &zero_insets,
                 cut_requirements,
                 None,
+                &[],
                 scope,
             )? {
                 FitOutcome::Measured(assignment) => FitOutcome::Measured(pixels(assignment.total)),
@@ -147,7 +148,17 @@ fn minimum_axis_span(
         })
     }))?;
     Ok(
-        match allocate_grid_axis(&base, requirements, None, [0, 0], gap, None, true, scope)? {
+        match allocate_grid_axis(
+            &base,
+            requirements,
+            None,
+            [0, 0],
+            gap,
+            None,
+            &[],
+            true,
+            scope,
+        )? {
             FitOutcome::Measured(assignment) => {
                 let sum = assignment
                     .sizes
@@ -213,6 +224,9 @@ fn owner_hard_minimum(
     }
     if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
         return Ok(Some(text.minimum));
+    }
+    if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index] {
+        return Ok(element.size());
     }
     if let Some(image) = placements.fixed(index) {
         return Ok(Some(image.minimum()));
@@ -384,6 +398,9 @@ fn prepare_free_requirements(
             )
         } else if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
             (text.minimum, text.preferred_width)
+        } else if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index] {
+            let size = element.size().unwrap_or((0.0, 0.0));
+            (size, size.0)
         } else if let Some((guide, theme)) = root.guide_panel(index) {
             guide.intrinsics(&theme)?
         } else if let Some(image) = placements.fixed(index) {
@@ -1290,6 +1307,28 @@ fn measure(
     let mut heights = Vec::new();
     let mut cut_widths = Vec::new();
     let mut cut_heights = Vec::new();
+    let local_element_count = root
+        .canvas_panels()
+        .iter()
+        .filter(|panel| {
+            matches!(
+                panel,
+                Some(super::PanelIntrinsics::Element(element)) if element.size().is_some()
+            )
+        })
+        .count();
+    let mut local_columns = Vec::new();
+    let mut local_rows = Vec::new();
+    fit::reserve(
+        &mut local_columns,
+        local_element_count,
+        "Canvas local element column tracks",
+    )?;
+    fit::reserve(
+        &mut local_rows,
+        local_element_count,
+        "Canvas local element row tracks",
+    )?;
     let mut owner_minima = Vec::new();
     fit::reserve(&mut owner_minima, count, "Canvas owner minima")?;
     owner_minima.resize(count, None);
@@ -1405,6 +1444,8 @@ fn measure(
             ))
         } else if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
             Some((text.minimum, text.preferred_width))
+        } else if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index] {
+            element.size().map(|size| (size, size.0))
         } else if let Some((guide, theme)) = root.guide_panel(index) {
             has_guide_panels = true;
             Some(guide.intrinsics(&theme)?)
@@ -1425,6 +1466,13 @@ fn measure(
         let footprint = placements
             .footprint(index)
             .ok_or_else(|| Error::Render("Canvas intrinsic has no canonical owner".into()))?;
+        if matches!(
+            root.canvas_panels()[index],
+            Some(super::PanelIntrinsics::Element(_))
+        ) {
+            local_columns.push((footprint.column, footprint.column + footprint.column_span));
+            local_rows.push((footprint.row, footprint.row + footprint.row_span));
+        }
         let horizontal = interior_insets(
             &column_insets,
             footprint.column,
@@ -1702,6 +1750,14 @@ fn measure(
                             "Canvas {cell:?} {edge} axis cannot fit its measured span and text bands"
                         )));
                 }
+                if placements.element(index).is_some() {
+                    let owner = FitScope::new(child.address, scope.ordinal);
+                    let cell = (index / columns, index % columns);
+                    return Ok(owner.failure(
+                        FitKind::TrackOrResidual,
+                        format!("Canvas {cell:?} local element cannot fit its allocated track"),
+                    ));
+                }
             }
         }
         Ok(reason)
@@ -1718,6 +1774,7 @@ fn measure(
             [0, 0],
             column_gap,
             Some(em),
+            &local_columns,
             true,
             scope,
         )? {
@@ -1753,6 +1810,7 @@ fn measure(
             &column_insets,
             &cut_widths,
             Some(em),
+            &local_columns,
             scope,
         )? {
             FitOutcome::Measured(value) => value,
@@ -1809,6 +1867,7 @@ fn measure(
                 &column_insets,
                 &cut_widths,
                 Some(em),
+                &local_columns,
                 scope,
             )? {
                 return Ok(FitOutcome::Miss(reason));
@@ -1991,6 +2050,10 @@ fn measure(
                     .preferred_height(intrinsic, child.address, content.round)?
             } else if let Some(text) = placements.text(index) {
                 super::text_panel::natural_height(text, width, theme)?
+            } else if let Some(super::PanelIntrinsics::Element(element)) =
+                root.canvas_panels()[index]
+            {
+                element.size().map_or(0.0, |size| size.1)
             } else if let Some(image) = placements.fixed(index) {
                 image.preferred_height(width)?
             } else {
@@ -2028,6 +2091,7 @@ fn measure(
             [0, 0],
             row_gap,
             Some(em),
+            &local_rows,
             true,
             scope,
         )? {
@@ -2091,6 +2155,7 @@ fn measure(
             &y_cut_insets,
             &cut_heights,
             Some(em),
+            &local_rows,
             scope,
         )? {
             FitOutcome::Measured(value) => value,
@@ -2174,6 +2239,7 @@ fn measure(
                 &y_cut_insets,
                 &cut_heights,
                 Some(em),
+                &local_rows,
                 scope,
             )? {
                 return Ok(FitOutcome::Miss(reason));

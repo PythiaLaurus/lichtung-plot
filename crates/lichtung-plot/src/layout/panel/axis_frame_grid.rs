@@ -121,6 +121,7 @@ pub(crate) struct AxisSystemPlan {
     y_axis: FrozenAxisPlan,
     frame: Option<FramePlan>,
     grid: Option<GridPlan>,
+    extra_grid: Option<GridPlan>,
     requirements: EdgeSpaceRequirements,
 }
 
@@ -218,9 +219,58 @@ impl FramePlan {
 }
 
 #[derive(Debug, Clone)]
-struct GridPlan {
+pub(crate) struct GridPlan {
     lines: Vec<[Point2D; 2]>,
     style: LineStyle,
+}
+
+impl GridPlan {
+    fn from_axes(
+        grid: Option<&crate::theme::StrokeTheme>,
+        x_axis: &FrozenAxisPlan,
+        y_axis: &FrozenAxisPlan,
+        (x0, x1, y0, y1): (f64, f64, f64, f64),
+        replace_default: [bool; 2],
+    ) -> Result<Option<Self>, Error> {
+        let Some(grid) = grid else {
+            return Ok(None);
+        };
+        let x_ticks = if replace_default[0] {
+            &[][..]
+        } else {
+            &x_axis.ticks
+        };
+        let y_ticks = if replace_default[1] {
+            &[][..]
+        } else {
+            &y_axis.ticks
+        };
+        let count = x_ticks
+            .len()
+            .checked_add(y_ticks.len())
+            .ok_or_else(|| Error::Render("grid plan count overflow".into()))?;
+        if count == 0 {
+            return Ok(None);
+        }
+        let mut lines = Vec::new();
+        fit::reserve(&mut lines, count, "grid geometry")?;
+        for tick in x_ticks {
+            lines.push([
+                Point2D::new(tick.segment[0].x, y0),
+                Point2D::new(tick.segment[0].x, y1),
+            ]);
+        }
+        for tick in y_ticks {
+            lines.push([
+                Point2D::new(x0, tick.segment[0].y),
+                Point2D::new(x1, tick.segment[0].y),
+            ]);
+        }
+        Ok(Some(Self {
+            lines,
+            style: crate::theme::axis::stroke_style(grid)?,
+        }))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -320,13 +370,48 @@ impl AxisSystemPlan {
         self.requirements.top = self.requirements.top.max(extra.top);
     }
 
+    pub(crate) fn set_extra_grid(&mut self, grid: Option<GridPlan>) {
+        self.extra_grid = grid;
+    }
+
+    pub(crate) fn grid_theme(&self) -> Option<&crate::theme::StrokeTheme> {
+        self.standard.axes.get_grid()
+    }
+
+    fn frozen_axis(&self, side: usize) -> &FrozenAxisPlan {
+        if side == 0 {
+            &self.x_axis
+        } else {
+            &self.y_axis
+        }
+    }
+
     pub(crate) fn draw_grid(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         if let Some(grid) = &self.grid {
             for line in &grid.lines {
                 backend.draw_line(line, &grid.style)?;
             }
         }
+        if let Some(extra) = &self.extra_grid {
+            self.draw_clipped_grid(extra, backend)?;
+        }
         Ok(())
+    }
+
+    pub(crate) fn draw_clipped_grid(
+        &self,
+        grid: &GridPlan,
+        backend: &mut dyn Backend,
+    ) -> Result<(), Error> {
+        if grid.lines.is_empty() {
+            return Ok(());
+        }
+        crate::render::backend::with_clip(backend, self.projection.panel_box(), |backend| {
+            for line in &grid.lines {
+                backend.draw_line(line, &grid.style)?;
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
@@ -360,7 +445,9 @@ impl AxisSystemPlan {
     }
 }
 
+mod grid;
 mod independent;
+pub(crate) use grid::{build_plot_grid_lines, validate_standalone_plot_grid_lines};
 pub(crate) use independent::AxisPanelPlan;
 
 impl FrozenAxisPlan {
@@ -626,7 +713,7 @@ impl Layout {
         semantics: [super::AxisSemanticInputs; 2],
         standard: impl FnOnce() -> Result<super::CoordinateLayoutInputs, Error>,
     ) -> Result<AxisSystemPlan, PlanError> {
-        self.measure_axes_with_capture(theme, scope, semantics, [None, None], standard)
+        self.measure_axes_with_capture(theme, scope, semantics, [None, None], [false; 2], standard)
     }
 
     pub(crate) fn measure_axes_with_capture(
@@ -635,6 +722,7 @@ impl Layout {
         scope: &FitScope,
         semantics: [super::AxisSemanticInputs; 2],
         scaled_capture: [Option<&mut super::AxisScaledCapture>; 2],
+        replace_default_grid: [bool; 2],
         standard: impl FnOnce() -> Result<super::CoordinateLayoutInputs, Error>,
     ) -> Result<AxisSystemPlan, PlanError> {
         let [x_capture, y_capture] = scaled_capture;
@@ -672,39 +760,18 @@ impl Layout {
             (Err(error), _) | (_, Err(error)) => return Err(error),
             (Ok(x), Ok(y)) => (x, y),
         };
-        let (x0, x1, y0, y1) = self.projection.pixel_box();
         let frame = standard
             .axes
             .get_frame()
             .map(|frame| FramePlan::new(self.projection.panel_box(), frame))
             .transpose()?;
-        let grid = if let Some(grid) = standard.axes.get_grid() {
-            let mut lines = Vec::new();
-            let count = x_axis
-                .ticks
-                .len()
-                .checked_add(y_axis.ticks.len())
-                .ok_or_else(|| Error::Render("grid plan count overflow".into()))?;
-            fit::reserve(&mut lines, count, "grid geometry")?;
-            for tick in &x_axis.ticks {
-                lines.push([
-                    Point2D::new(tick.segment[0].x, y0),
-                    Point2D::new(tick.segment[0].x, y1),
-                ]);
-            }
-            for tick in &y_axis.ticks {
-                lines.push([
-                    Point2D::new(x0, tick.segment[0].y),
-                    Point2D::new(x1, tick.segment[0].y),
-                ]);
-            }
-            Some(GridPlan {
-                lines,
-                style: crate::theme::axis::stroke_style(grid)?,
-            })
-        } else {
-            None
-        };
+        let grid = GridPlan::from_axes(
+            standard.axes.get_grid(),
+            &x_axis,
+            &y_axis,
+            self.projection.pixel_box(),
+            replace_default_grid,
+        )?;
         let edges = frame.as_ref().map_or([0.0; 4], FramePlan::outward_edges);
         let mut requirements = EdgeSpaceRequirements {
             left: y_axis.gutter.max(x_axis.start_overhang).max(edges[0]),
@@ -728,6 +795,7 @@ impl Layout {
             y_axis,
             frame,
             grid,
+            extra_grid: None,
             requirements,
         })
     }

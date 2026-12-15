@@ -265,6 +265,14 @@ impl ImageAsset {
         self.intrinsics().ratio
     }
 
+    pub(crate) fn complete_intrinsic_size(&self) -> Option<(f64, f64)> {
+        self.intrinsics().complete().filter(|(width, height)| {
+            [width, height]
+                .into_iter()
+                .all(|value| value.is_finite() && *value > 0.)
+        })
+    }
+
     pub(super) fn intrinsics(&self) -> Intrinsics {
         match &*self.0 {
             Asset::Png { metadata, .. } => {
@@ -359,6 +367,12 @@ impl ImageAsset {
                 super::ink::map_ink(ink, source, object)
             }
         }
+    }
+}
+
+impl From<&ImageAsset> for ImageAsset {
+    fn from(asset: &Self) -> Self {
+        asset.clone()
     }
 }
 

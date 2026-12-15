@@ -172,3 +172,142 @@ impl Ticks {
         Ok(source)
     }
 }
+
+/// Gridlines derived from one captured independent or panel-borrowed [`Axis`].
+///
+/// Attached to a Cartesian [`crate::Plot`] via [`crate::Plot::component`],
+/// gridlines draw inside the target data area above the panel background and
+/// below data marks using the target's `AxisTheme.grid` stroke, without
+/// consuming an outside axis slot or invoking tick formatters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridLines {
+    axis: Axis,
+    minor: bool,
+}
+
+impl GridLines {
+    /// Major gridlines from `axis`. Replaces default major gridlines in the
+    /// matching direction without affecting the perpendicular axis.
+    #[must_use]
+    pub fn major(axis: &Axis) -> Self {
+        Self {
+            axis: axis.clone(),
+            minor: false,
+        }
+    }
+
+    /// Minor gridlines from `axis`. Requires a continuous numeric axis with
+    /// enabled [`crate::coordinates::MinorTicks`].
+    #[must_use]
+    pub fn minor(axis: &Axis) -> Self {
+        Self {
+            axis: axis.clone(),
+            minor: true,
+        }
+    }
+
+    /// Borrow the original captured [`Axis`] declaration.
+    #[must_use]
+    pub const fn get_axis(&self) -> &Axis {
+        &self.axis
+    }
+
+    /// Whether this component selects minor rather than major gridlines.
+    #[must_use]
+    pub const fn is_minor(&self) -> bool {
+        self.minor
+    }
+
+    /// Validate this gridline declaration by borrowing without cloning options or tick text.
+    /// Returns normalized axis breaks for standalone numeric axes (empty when none are configured).
+    pub(crate) fn validate_component(&self) -> Result<Vec<crate::coordinates::AxisInterval>> {
+        let options = self.axis.get_options();
+        if self.axis.borrowed_ref().is_some() {
+            if options.has_borrowed_conflict() {
+                return Err(Error::Data(
+                    "borrowed Canvas axis cannot override domain, scale, direction, breaks, ticks, format, or unit".into(),
+                ));
+            }
+            if let Some(label) = &options.label {
+                label.validate_content("independent axis title")?;
+            }
+            return Ok(Vec::new());
+        }
+        let observed = self.axis.data().map(|data| &data.observed);
+        if matches!(observed, Some(super::Observed::Temporal(_)))
+            || (!options.patch.window_auto && options.temporal_window.is_some())
+        {
+            return Err(Error::Data(
+                "GridLines: temporal axes are not yet supported".into(),
+            ));
+        }
+        if matches!(observed, Some(super::Observed::Categories(_))) {
+            return Err(Error::Data(
+                "GridLines: categorical axes are not yet supported".into(),
+            ));
+        }
+        options
+            .generation
+            .validate_scale(options.scale.is_log10())?;
+        let window = self.axis.numeric_window();
+        if let Some((minimum, maximum)) = window {
+            if !minimum.is_finite() || !maximum.is_finite() || minimum >= maximum {
+                return Err(Error::Data(
+                    format!(
+                        "{NAME} limits must be finite and strictly ascending; got {minimum}..{maximum}"
+                    )
+                    .into(),
+                ));
+            }
+        }
+        if let Some(ticks) = self.axis.exact_numeric_ticks() {
+            ticks.validate(window, NAME)?;
+        }
+        if options.has_temporal_fields() {
+            return Err(Error::Data(
+                format!("{NAME}: temporal options require a temporal axis").into(),
+            ));
+        }
+        if let Some(label) = &options.label {
+            label.validate_content("independent axis title")?;
+        }
+        if self.minor && !options.minor_ticks.is_enabled() {
+            return Err(Error::Data(
+                "GridLines::minor requires enabled minor ticks on a numeric axis".into(),
+            ));
+        }
+        let breaks = crate::coordinates::scale::normalize_breaks(&options.breaks, NAME)?;
+        if matches!(
+            options.minor_ticks.kind,
+            crate::coordinates::scale::MinorTickKind::LogSubdivisions
+        ) && options.scale.log_base().is_none()
+        {
+            return Err(Error::Data(
+                format!("{NAME}: logarithmic minor subdivisions require a logarithmic scale")
+                    .into(),
+            ));
+        }
+        if !options.scale.is_function() || window.is_some() || self.axis.data().is_none() {
+            let range = self.axis.numeric_range()?;
+            let scale = if options.scale.is_function() {
+                &crate::coordinates::AxisScale::Linear
+            } else {
+                options.scale.validate_range(range, NAME)?;
+                &options.scale
+            };
+            crate::coordinates::scale::PiecewiseBreakMap::build(range, scale, &breaks)?;
+        }
+        if let Some(ticks) = self.axis.exact_numeric_ticks() {
+            for index in 0..ticks.len() {
+                let position = ticks.position(index);
+                let next = breaks.partition_point(|b| b.upper() <= position);
+                if breaks.get(next).is_some_and(|b| b.contains_open(position)) {
+                    return Err(Error::Data(
+                        format!("{NAME}: exact tick {index} lies inside a break").into(),
+                    ));
+                }
+            }
+        }
+        Ok(breaks)
+    }
+}

@@ -27,6 +27,7 @@ pub(super) enum Payload {
     Text(PanelProse),
     Legend(crate::guides::Legend),
     Symbol(Arc<crate::guides::LegendSymbol>),
+    Element(Box<super::element_panel::ElementPanelSource>),
     Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
     Vacant,
@@ -235,6 +236,20 @@ fn panel_content_from_snapshot(
             return Ok(PanelContent(Payload::Plot(desc.clone())));
         }
     }
+    if let crate::elements::ElementSnapshot::Element(el) = snapshot {
+        if crate::orchestrator::elements_draw::element_is_standalone_local(&el) {
+            return Ok(PanelContent(Payload::Element(Box::new(
+                super::element_panel::ElementPanelSource::new(el)?,
+            ))));
+        }
+        return panel_content_from_hosted_snapshot(crate::elements::ElementSnapshot::Element(el));
+    }
+    panel_content_from_hosted_snapshot(snapshot)
+}
+
+fn panel_content_from_hosted_snapshot(
+    snapshot: crate::elements::ElementSnapshot,
+) -> crate::Result<PanelContent> {
     let mut layer = snapshot.into_authored_layer()?;
     let has_data = layer.from_read_element
         || crate::orchestrator::elements_draw::layer_uses_data_bindings(&layer);
@@ -649,6 +664,13 @@ impl Placements {
         let owner = &self.free_owners[order];
         matches!(owner.payload, Payload::Plot(_)).then_some(&owner.identity)
     }
+    pub fn owner_identity(&self, index: usize) -> Option<&crate::data::InstanceId> {
+        if let Some(owner) = self.owners.get(index) {
+            return owner.as_ref().map(|owner| &owner.identity);
+        }
+        let order = self.free_order(index)?;
+        Some(&self.free_owners[order].identity)
+    }
     pub fn axis(&self, index: usize) -> Option<&crate::coordinates::AxisSource> {
         match self.payload(index)? {
             Payload::Axis(axis) => Some(axis),
@@ -658,6 +680,12 @@ impl Placements {
     pub fn text(&self, index: usize) -> Option<&PanelProse> {
         match self.payload(index)? {
             Payload::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+    pub fn element(&self, index: usize) -> Option<&super::element_panel::ElementPanelSource> {
+        match self.payload(index)? {
+            Payload::Element(element) => Some(element),
             _ => None,
         }
     }
@@ -723,6 +751,11 @@ impl Placements {
     }
     pub fn texts(&self) -> impl ExactSizeIterator<Item = Option<&PanelProse>> {
         (0..self.len()).map(|index| self.text(index))
+    }
+    pub fn elements(
+        &self,
+    ) -> impl ExactSizeIterator<Item = Option<&super::element_panel::ElementPanelSource>> {
+        (0..self.len()).map(|index| self.element(index))
     }
     pub fn footprint(&self, index: usize) -> Option<Footprint> {
         self.owners

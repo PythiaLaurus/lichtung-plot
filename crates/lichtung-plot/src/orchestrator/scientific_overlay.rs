@@ -743,6 +743,7 @@ pub(crate) fn unify_canvas_temporal_axes(
             CanvasAnchor::Axis(_)
             | CanvasAnchor::Text
             | CanvasAnchor::Guide(_)
+            | CanvasAnchor::Element
             | CanvasAnchor::Fixed => None,
         }
     };

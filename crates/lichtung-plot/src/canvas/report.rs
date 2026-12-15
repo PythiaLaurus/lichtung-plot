@@ -21,6 +21,7 @@ impl Canvas {
         let mut rulers = plan.axes.iter();
         let mut text_panels = plan.text_panels.iter();
         let mut guide_panels = plan.guide_panels.iter().peekable();
+        let mut element_panels = plan.element_panels.iter();
         let mut fixed_panels = plan.fixed_panels.iter();
         let grid_count = self.placements.grid_len();
         let mut cells = Vec::new();
@@ -88,6 +89,7 @@ impl Canvas {
                         &mut rulers,
                         &mut text_panels,
                         &mut guide_panels,
+                        &mut element_panels,
                         &mut fixed_panels,
                     )?,
                     _ => {
@@ -126,6 +128,7 @@ impl Canvas {
                 &mut rulers,
                 &mut text_panels,
                 &mut guide_panels,
+                &mut element_panels,
                 &mut fixed_panels,
             )?;
             node.measured = Some(plan.grid.free_owner_minima()[order]);
@@ -140,6 +143,7 @@ impl Canvas {
             || rulers.next().is_some()
             || text_panels.next().is_some()
             || guide_panels.next().is_some()
+            || element_panels.next().is_some()
             || fixed_panels.next().is_some()
         {
             return Err(Error::Render(
@@ -151,7 +155,8 @@ impl Canvas {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "consumes the five ordered per-kind plan iterators for one filled Canvas owner"
+        clippy::too_many_lines,
+        reason = "consumes the ordered per-kind plan iterators for one filled Canvas owner"
     )]
     fn report_filled_owner<'a>(
         &self,
@@ -165,6 +170,7 @@ impl Canvas {
         guide_panels: &mut std::iter::Peekable<
             std::slice::Iter<'a, super::guide_panel::GuidePanelPlan>,
         >,
+        element_panels: &mut std::slice::Iter<'a, super::element_panel::ElementPanelPlan>,
         fixed_panels: &mut std::slice::Iter<'a, (usize, crate::composition::PlacedContent)>,
     ) -> Result<LayoutNode> {
         if let Some(source) = self.placements.plot(index) {
@@ -226,6 +232,19 @@ impl Canvas {
                 ));
             }
             Ok(node)
+        } else if self.placements.element(index).is_some() {
+            element_panels
+                .next()
+                .filter(|panel| panel.anchor == index)
+                .ok_or_else(|| {
+                    Error::Render("accepted Canvas element has no report owner".into())
+                })?;
+            Ok(LayoutNode::new(
+                owner.clone(),
+                LayoutRole::Panel,
+                allocated,
+                Some(RectRef::panel(owner)),
+            ))
         } else if let Some(fixed) = self.placements.fixed(index) {
             let (_, panel) = fixed_panels
                 .next()

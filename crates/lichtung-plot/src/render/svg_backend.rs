@@ -1136,6 +1136,7 @@ macro_rules! svg_backend_methods {
 
 svg_backend_methods! {
     fn draw_fixed_content(content: &crate::composition::PlacedContent);
+    fn draw_fixed_content_math(content: &crate::composition::PlacedContent);
     fn begin_composite_group(opacity: f64, blend: crate::style::BlendMode, isolation: crate::style::Isolation);
     fn end_composite_group();
     fn begin_path_clip(svg_d: &str, fill_rule: crate::style::FillRule);
@@ -1691,6 +1692,15 @@ impl<S: SvgSink> SvgSerializer<S> {
                 index,
             },
         )
+    }
+
+    pub(crate) fn draw_fixed_content_math(
+        &mut self,
+        content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        self.ensure_begun("draw_fixed_content")?;
+        let content = content.shifted_y(self.height)?;
+        self.draw_fixed_content(&content)
     }
 
     pub(crate) fn begin_composite_group(

@@ -1,7 +1,7 @@
 //! Legend and guide configuration.
 
 pub(crate) mod symbol;
-pub use symbol::LegendSymbol;
+pub use symbol::{KeySize, LegendSymbol};
 
 pub use crate::spec::{CanvasLegendPolicy, LegendComposition, LegendPolicy, LegendPosition};
 pub use crate::text::roles::GuideTextRole;
@@ -153,6 +153,15 @@ pub enum GuideHit {
         color: Color,
         /// Independent outline RGBA, including a structurally present transparent outline.
         outline: Option<Color>,
+    },
+    /// One visible part of an image key. Images carry no single RGBA paint.
+    Image {
+        /// Zero-based section in the guide panel.
+        section: usize,
+        /// Zero-based key ordinal in the section.
+        index: usize,
+        /// Zero-based paint order within the flattened key, including transparent parts.
+        part: usize,
     },
     /// A standalone outline-free fill in [`LegendGroup::entries`], [`LegendGroup::swatches`],
     /// [`LegendGroup::alpha`] or a standalone [`LegendEntry`] / [`LegendSymbol`].
@@ -377,6 +386,16 @@ impl LegendGroup {
         }
         mapping.validate_authored()?;
         let component = (symbol.0.len() == 1).then_some(0);
+        if let Some(part) = component {
+            if matches!(
+                symbol.0.get(part),
+                Some(crate::guides::symbol::SymbolPart::Image(_))
+            ) {
+                return Err(Error::Data(
+                    "alpha legend cannot target an image symbol part".into(),
+                ));
+            }
+        }
         Ok(Self::new(LegendBody::Alpha(
             crate::data::source::source_arc(AuthoredAlpha {
                 mapping: crate::data::source::source_arc(mapping)?,
@@ -402,6 +421,14 @@ impl LegendGroup {
                     alpha.symbol.0.len()
                 )
                 .into(),
+            ));
+        }
+        if matches!(
+            alpha.symbol.0.get(part),
+            Some(crate::guides::symbol::SymbolPart::Image(_))
+        ) {
+            return Err(Error::Data(
+                "alpha legend cannot target an image symbol part".into(),
             ));
         }
         if alpha.component != Some(part) {

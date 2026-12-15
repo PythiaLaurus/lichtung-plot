@@ -3153,6 +3153,38 @@ impl AuthoredLayer {
         mask
     }
 
+    /// True when this layer carries genuine columnar or host bindings (distinct
+    /// from inline-coordinate record counts on standalone bare elements).
+    pub(crate) fn has_column_bindings(&self) -> bool {
+        self.x.is_some()
+            || self.y.is_some()
+            || self.x0.is_some()
+            || self.y0.is_some()
+            || self.x1.is_some()
+            || self.y1.is_some()
+            || self.lower.is_some()
+            || self.upper.is_some()
+            || self.hue.is_some()
+            || self.group.is_some()
+            || self.source_rows.is_some()
+            || self.text.is_some()
+            || self.split.is_some()
+            || self.split_col.is_some()
+            || self.overlay_row_mask.is_some()
+            || self.arc_radius.is_some()
+            || self.arc_start.is_some()
+            || self.arc_end.is_some()
+            || self.point_size.is_some()
+            || self.line_width.is_some()
+            || self
+                .point_color
+                .as_ref()
+                .is_some_and(|c| !matches!(c, ColorChannel::Fixed(_)))
+            || self.x_axis.is_some()
+            || self.y_axis.is_some()
+            || self.facet_target.is_some()
+    }
+
     pub(crate) fn row_count(&self) -> Option<usize> {
         self.x
             .as_ref()

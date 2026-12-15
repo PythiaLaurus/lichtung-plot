@@ -337,6 +337,7 @@ impl TextPanelIntrinsics {
             [0, 0],
             0,
             None,
+            &[],
             true,
             owner,
         )? {
@@ -435,6 +436,7 @@ impl TextPanelPlan {
                 [0, 0],
                 0,
                 None,
+                &[],
                 false,
                 &owner,
             )

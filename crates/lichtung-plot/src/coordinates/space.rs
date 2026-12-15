@@ -406,6 +406,16 @@ impl Transform2D {
         }
     }
 
+    /// True if every base coordinate space in this transform is `CoordSpace::Local`.
+    #[must_use]
+    pub(crate) fn is_local_only(&self) -> bool {
+        match &self.kind {
+            TransformKind::Space(CoordSpace::Local) => true,
+            TransformKind::Space(_) => false,
+            TransformKind::Blend { x, y } => x.is_local_only() && y.is_local_only(),
+        }
+    }
+
     /// True if transforming a path requires nonlinear curve subdivision under `frame`.
     #[must_use]
     pub(crate) fn is_nonlinear_in(&self, frame: &FrameContext<'_>) -> bool {
@@ -511,6 +521,8 @@ impl Transform2D {
         for a in &self.after {
             css = a.apply(css);
         }
+        css.0 += frame.local_shift.0;
+        css.1 += frame.local_shift.1;
         (css.0.is_finite() && css.1.is_finite()).then_some(css)
     }
 
@@ -618,6 +630,7 @@ pub(crate) struct FrameContext<'a> {
     pub(crate) figure_width: f64,
     pub(crate) figure_height: f64,
     pub(crate) local_origin: (f64, f64),
+    pub(crate) local_shift: (f64, f64),
     pub(crate) secondary: Option<secondary::Resolver<'a>>,
     pub(crate) host_categories: [Option<&'a HostCategoryMap>; 2],
     pub(crate) host_temporal: [Option<&'a crate::coordinates::time::PreparedTemporalAxis>; 2],
@@ -645,6 +658,7 @@ impl<'a> FrameContext<'a> {
             figure_width,
             figure_height,
             local_origin: (x0, panel_top),
+            local_shift: (0.0, 0.0),
             secondary: None,
             host_categories: [None, None],
             host_temporal: [None, None],
@@ -664,6 +678,7 @@ impl<'a> FrameContext<'a> {
             figure_width: width,
             figure_height: height,
             local_origin: (0.0, 0.0),
+            local_shift: (0.0, 0.0),
             secondary: None,
             host_categories: [None, None],
             host_temporal: [None, None],
@@ -674,6 +689,18 @@ impl<'a> FrameContext<'a> {
     #[must_use]
     pub(crate) fn with_local_origin(mut self, origin: (f64, f64)) -> Self {
         self.local_origin = origin;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_local_shift(mut self, shift: (f64, f64)) -> Self {
+        self.local_shift = shift;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn without_local_shift(mut self) -> Self {
+        self.local_shift = (0.0, 0.0);
         self
     }
 

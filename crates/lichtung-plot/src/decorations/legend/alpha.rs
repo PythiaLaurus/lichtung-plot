@@ -223,6 +223,14 @@ fn reserve_authored_counts(
             "alpha legend component is out of range for symbol".into(),
         ));
     }
+    if matches!(
+        declaration.symbol.0.get(component),
+        Some(SymbolPart::Image(_))
+    ) {
+        return Err(Error::Data(
+            "alpha legend cannot target an image symbol part".into(),
+        ));
+    }
     let (entry_count, default_samples) = match declaration.mapping.as_ref() {
         AlphaMapping::Linear { .. }
         | AlphaMapping::Log10 { .. }
@@ -261,13 +269,14 @@ fn reserve_authored_counts(
         }
     };
 
-    let (mut points, mut lines, mut fills) = (0usize, 0usize, 0usize);
+    let (mut points, mut lines, mut fills, mut images) = (0usize, 0usize, 0usize, 0usize);
     for part in &declaration.symbol.0 {
         crate::operation::check()?;
         match part {
             SymbolPart::Point { .. } => points += 1,
             SymbolPart::Line { .. } => lines += 1,
             SymbolPart::Fill { .. } => fills += 1,
+            SymbolPart::Image(_) => images += 1,
         }
     }
     let add_product = |target: &mut u32, parts: usize| -> Result<()> {
@@ -284,6 +293,7 @@ fn reserve_authored_counts(
     add_product(&mut next.points, points)?;
     add_product(&mut next.lines, lines)?;
     add_product(&mut next.fills, fills)?;
+    add_product(&mut next.images, images)?;
     *counts = next;
     Ok((component, default_samples))
 }
@@ -301,6 +311,11 @@ fn format_authored_numeric(
         super::Glyph::Point(_) => crate::formatting::NumericRole::PointAlphaLabels,
         super::Glyph::Line(_) => crate::formatting::NumericRole::LineAlphaLabels,
         super::Glyph::Fill(_) => crate::formatting::NumericRole::FillAlphaLabels,
+        super::Glyph::Image(_) => {
+            return Err(Error::Data(
+                "alpha legend cannot target an image symbol part".into(),
+            ))
+        }
     };
     let owner = context.owner.numeric_owner("alpha", context.section)?;
     let binding = context.owner.numeric_binding(context.operation, &owner);
@@ -332,6 +347,11 @@ fn build_authored_entry(
         Glyph::Point(style) => style.color = style.color.with_alpha(alpha),
         Glyph::Line(style) => style.color = style.color.with_alpha(alpha),
         Glyph::Fill(style) => style.color = style.color.with_alpha(alpha),
+        Glyph::Image(_) => {
+            return Err(Error::Data(
+                "alpha legend cannot target an image symbol part".into(),
+            ))
+        }
     }
     Ok(PreparedGuideEntry {
         identity: GuideEntryIdentity::AlphaMember(AlphaGuideMember {

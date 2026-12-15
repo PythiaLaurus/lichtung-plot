@@ -416,7 +416,7 @@ impl AuthoredElementsSnapshot {
                 emit_authored_layer_captured(
                     entry.slot,
                     effective_layer,
-                    &layer_scales,
+                    Some(&layer_scales),
                     &layer_frame,
                     panel_clip,
                     root_size.1,
@@ -764,6 +764,39 @@ impl AuthoredElementsSnapshot {
     }
 }
 
+fn paint_uses_data_space(paint: &Paint) -> bool {
+    match paint {
+        Paint::Linear(g) => matches!(
+            &g.space,
+            PaintSpace::Coordinates(t) if t.uses_data_x() || t.uses_data_y()
+        ),
+        Paint::Radial(g) => matches!(
+            &g.space,
+            PaintSpace::Coordinates(t) if t.uses_data_x() || t.uses_data_y()
+        ),
+        Paint::Solid(_) | Paint::Hatch(_) | Paint::Tile(_) => false,
+    }
+}
+
+fn stroke_uses_data_space(stroke: &Stroke) -> bool {
+    paint_uses_data_space(stroke.get_paint())
+        || stroke
+            .get_pattern()
+            .get_gap_paint()
+            .is_some_and(paint_uses_data_space)
+}
+
+fn path_effect_uses_data_space(effect: &PathEffect) -> bool {
+    match effect {
+        PathEffect::Normal | PathEffect::Shadow { .. } => false,
+        PathEffect::Stroke { stroke, .. } => stroke_uses_data_space(stroke),
+        PathEffect::Paint { fill, stroke, .. } => {
+            fill.as_ref().is_some_and(paint_uses_data_space)
+                || stroke.as_ref().is_some_and(stroke_uses_data_space)
+        }
+    }
+}
+
 pub(crate) fn element_uses_data_space(el: &Element) -> bool {
     if el
         .transform
@@ -780,18 +813,97 @@ pub(crate) fn element_uses_data_space(el: &Element) -> bool {
                 ..
             }) if t.uses_data_x() || t.uses_data_y()
         )
+        || matches!(&el.fill, StyleOverride::Set(p) if paint_uses_data_space(p))
+        || matches!(&el.stroke, StyleOverride::Set(s) if stroke_uses_data_space(s))
+        || matches!(&el.point_outline, StyleOverride::Set(s) if stroke_uses_data_space(s))
+        || el.path_effects.iter().any(path_effect_uses_data_space)
     {
         return true;
     }
     match &el.kind {
         ElementKind::Markers { .. } => true,
+        ElementKind::PathText { guide, .. } => {
+            !matches!(guide.carrier, crate::elements::PathTextCarrier::Path(_))
+        }
         ElementKind::Group { children } => children.iter().any(element_uses_data_space),
         _ => false,
     }
 }
 
+fn paint_is_local_only(paint: &Paint) -> bool {
+    match paint {
+        Paint::Linear(g) => match &g.space {
+            PaintSpace::ObjectBoundingBox => true,
+            PaintSpace::Coordinates(t) => t.is_local_only(),
+        },
+        Paint::Radial(g) => match &g.space {
+            PaintSpace::ObjectBoundingBox => true,
+            PaintSpace::Coordinates(t) => t.is_local_only(),
+        },
+        Paint::Solid(_) | Paint::Hatch(_) | Paint::Tile(_) => true,
+    }
+}
+
+fn stroke_is_local_only(stroke: &Stroke) -> bool {
+    paint_is_local_only(stroke.get_paint())
+        && stroke
+            .get_pattern()
+            .get_gap_paint()
+            .is_none_or(paint_is_local_only)
+}
+
+fn path_effect_is_local_only(effect: &PathEffect) -> bool {
+    match effect {
+        PathEffect::Normal | PathEffect::Shadow { .. } => true,
+        PathEffect::Stroke { stroke, .. } => stroke_is_local_only(stroke),
+        PathEffect::Paint { fill, stroke, .. } => {
+            fill.as_ref().is_none_or(paint_is_local_only)
+                && stroke.as_ref().is_none_or(stroke_is_local_only)
+        }
+    }
+}
+
+/// True when `el` is an unhosted standalone local geometry declaration (no
+/// `read_element` environment, no scientific/host coordinate spaces, no data
+/// callbacks, no `Markers` or `PixelImage`, and no default/host-bound `PathText`).
+pub(crate) fn element_is_standalone_local(el: &Element) -> bool {
+    if el.closed_env.is_some()
+        || el.transform.as_ref().is_some_and(|t| !t.is_local_only())
+        || el.at.as_ref().is_some_and(|(_, t)| !t.is_local_only())
+        || match &el.clip {
+            Some(DataClip::Panel) => true,
+            Some(DataClip::Path {
+                transform: Some(t), ..
+            }) => !t.is_local_only(),
+            _ => false,
+        }
+        || matches!(&el.fill, StyleOverride::Set(p) if !paint_is_local_only(p))
+        || matches!(&el.stroke, StyleOverride::Set(s) if !stroke_is_local_only(s))
+        || matches!(&el.point_outline, StyleOverride::Set(s) if !stroke_is_local_only(s))
+        || !el.path_effects.iter().all(path_effect_is_local_only)
+    {
+        return false;
+    }
+    match &el.kind {
+        ElementKind::Markers { .. }
+        | ElementKind::Custom { .. }
+        | ElementKind::PixelImage { .. } => false,
+        ElementKind::PathText { guide, .. } => {
+            el.transform
+                .as_ref()
+                .is_some_and(Transform2D::is_local_only)
+                && matches!(guide.carrier, crate::elements::PathTextCarrier::Path(_))
+                && !guide.visible_only
+                && !guide.repeat_groups
+                && guide.gap.is_none()
+        }
+        ElementKind::Group { children } => children.iter().all(element_is_standalone_local),
+        _ => true,
+    }
+}
+
 pub(crate) fn layer_uses_data_bindings(layer: &AuthoredLayer) -> bool {
-    layer.row_count().is_some()
+    layer.has_column_bindings()
         || layer.has_custom_callback()
         || layer
             .transform
@@ -904,7 +1016,7 @@ fn group_child_frame<'a>(
         return *frame;
     };
     let origin = || {
-        let Some((ax, ay)) = at_tf.resolve_css(*pt, frame) else {
+        let Some((ax, ay)) = at_tf.resolve_css(*pt, &frame.without_local_shift()) else {
             return frame.local_origin;
         };
         let (ox, oy) = group.offset.unwrap_or_default();
@@ -1352,6 +1464,87 @@ pub(crate) fn collect_plot_authored_layer_text_requirements(
         }
     }
     Ok(())
+}
+
+pub(crate) fn collect_local_authored_layer_text_requirements(
+    layer: &AuthoredLayer,
+    theme: &ResolvedTheme,
+    body_address: &crate::layout::ComponentAddress,
+    requirements: &mut Vec<crate::layout::PreparedTextRequirement>,
+    prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
+) -> Result<()> {
+    let mut body_index = 0_u32;
+    let members = MemberOverrides::default();
+    let mut census = AuthoredTextCensus {
+        registration: None,
+        members: &members,
+        theme,
+        facet_cell: None,
+        operation: None,
+        requirements,
+        body_address,
+        body_index: &mut body_index,
+        prepared_stage: Some(prepared_stage),
+    };
+    collect_authored_layer_text_requirements(layer, None, &mut census)
+}
+
+pub(crate) fn emit_local_authored_layer(
+    layer: &AuthoredLayer,
+    frame: &FrameContext<'_>,
+    panel_clip: PixelRect,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    operation: Option<&crate::font::canonical::OperationContext>,
+    ops: &mut Vec<DrawOp>,
+) -> Result<()> {
+    emit_authored_layer(
+        layer,
+        None,
+        frame,
+        panel_clip,
+        request.theme,
+        request,
+        scope,
+        None,
+        operation,
+        ops,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "captures one standalone local authored layer into DrawOps, DrawnRegistry, and PickCollector"
+)]
+pub(crate) fn emit_local_authored_layer_captured(
+    layer: &AuthoredLayer,
+    frame: &FrameContext<'_>,
+    panel_clip: PixelRect,
+    root_h: f64,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    operation: Option<&crate::font::canonical::OperationContext>,
+    pick_ref: Option<PickRefContext<'_>>,
+    capturing_picks: bool,
+    ops: &mut Vec<DrawOp>,
+) -> Result<()> {
+    emit_authored_layer_captured(
+        0,
+        layer,
+        None,
+        frame,
+        panel_clip,
+        root_h,
+        theme,
+        request,
+        scope,
+        None,
+        operation,
+        pick_ref,
+        capturing_picks,
+        ops,
+    )
 }
 
 fn collect_authored_layer_text_requirements(
@@ -2247,7 +2440,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
 fn emit_authored_layer_captured(
     slot: usize,
     layer: &AuthoredLayer,
-    layer_scales: &AuthoredLayerScaleContext<'_>,
+    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
     root_h: f64,
@@ -2270,7 +2463,7 @@ fn emit_authored_layer_captured(
         .iter()
         .filter_map(|op| crate::elements::drawn::clip_op_rect(op, root_h))
         .collect();
-    let row_mask = path_text::row_mask(layer, Some(layer_scales), facet_cell);
+    let row_mask = path_text::row_mask(layer, layer_scales, facet_cell);
     let mut custom_ordinal = 0_usize;
     let mut drawn_entries = Vec::new();
     for (el_idx, element) in layer.elements.iter().enumerate() {
@@ -2314,50 +2507,83 @@ fn emit_authored_layer_captured(
     for _ in 0..clipped {
         ops.push(DrawOp::EndClip);
     }
-    if let (Some(op), Some((root_id, placement_id, decl_panel, panel_path))) = (operation, pick_ref)
-    {
-        let layer_ops: Arc<[DrawOp]> = strip_pick_ops(&ops[layer_start..], capturing_picks).into();
-        let layer_len = u32::try_from(layer_ops.len())
-            .map_err(|_| Error::Render("authored layer draw operation count overflow".into()))?;
-        let (scopes, ancestor) =
-            crate::elements::drawn_store::ScopeTable::from_open_ops(&ops[..layer_start]);
-        let layer_indexed = Arc::new(crate::elements::drawn_store::IndexedDrawnOps::new(
-            scopes,
-            ancestor,
-            layer_ops,
-            Arc::from([]),
-            std::iter::once(0..layer_len).collect(),
-            Box::new([]),
-            Box::new([]),
-            Arc::from([]),
-            Arc::from([]),
+    if let (Some(op), Some(pick)) = (operation, pick_ref) {
+        record_authored_layer_drawn(
+            slot,
+            layer,
+            layer_scales,
             root_h,
+            op,
+            pick,
+            capturing_picks,
+            layer_start,
+            ops,
+            drawn_entries,
+        )?;
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "commits one captured layer entry and its child entries to DrawnCollector"
+)]
+fn record_authored_layer_drawn(
+    slot: usize,
+    layer: &AuthoredLayer,
+    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
+    root_h: f64,
+    op: &crate::font::canonical::OperationContext,
+    (root_id, placement_id, decl_panel, panel_path): PickRefContext<'_>,
+    capturing_picks: bool,
+    layer_start: usize,
+    ops: &[DrawOp],
+    drawn_entries: Vec<crate::elements::drawn::DrawnEntry>,
+) -> Result<()> {
+    let layer_ops: Arc<[DrawOp]> = strip_pick_ops(&ops[layer_start..], capturing_picks).into();
+    let layer_len = u32::try_from(layer_ops.len())
+        .map_err(|_| Error::Render("authored layer draw operation count overflow".into()))?;
+    let (scopes, ancestor) =
+        crate::elements::drawn_store::ScopeTable::from_open_ops(&ops[..layer_start]);
+    let layer_indexed = Arc::new(crate::elements::drawn_store::IndexedDrawnOps::new(
+        scopes,
+        ancestor,
+        layer_ops,
+        Arc::from([]),
+        std::iter::once(0..layer_len).collect(),
+        Box::new([]),
+        Box::new([]),
+        Arc::from([]),
+        Arc::from([]),
+        root_h,
+    ));
+    let layer_ref = crate::elements::ElementRef::layer(
+        root_id,
+        placement_id,
+        &layer.id,
+        crate::elements::LayerSlot::Added(slot),
+        panel_path,
+        decl_panel,
+    )
+    .with_domain_revision(Some(layer.id.clone()));
+    let layer_ref = match layer_scales {
+        Some(scales) => layer_ref.with_authored_layer(scales.source, Some(layer)),
+        None => layer_ref.with_standalone_authored_layer(layer),
+    };
+    if let Ok(mut guard) = op.drawn_collector.lock() {
+        guard.push(crate::elements::drawn::DrawnEntry::indexed(
+            layer_ref,
+            layer.name.as_deref().map(std::sync::Arc::from),
+            panel_path.clone(),
+            layer.y_axis.clone().or_else(|| layer.x_axis.clone()),
+            Vec::new(),
+            layer_indexed,
+            root_h,
+            None,
+            None,
         ));
-        let layer_ref = crate::elements::ElementRef::layer(
-            root_id,
-            placement_id,
-            &layer.id,
-            crate::elements::LayerSlot::Added(slot),
-            panel_path,
-            decl_panel,
-        )
-        .with_domain_revision(Some(layer.id.clone()))
-        .with_authored_layer(layer_scales.source, Some(layer));
-        if let Ok(mut guard) = op.drawn_collector.lock() {
-            guard.push(crate::elements::drawn::DrawnEntry::indexed(
-                layer_ref,
-                layer.name.as_deref().map(std::sync::Arc::from),
-                panel_path.clone(),
-                layer.y_axis.clone().or_else(|| layer.x_axis.clone()),
-                Vec::new(),
-                layer_indexed,
-                root_h,
-                None,
-                None,
-            ));
-            for entry in drawn_entries {
-                guard.push(entry);
-            }
+        for entry in drawn_entries {
+            guard.push(entry);
         }
     }
     Ok(())
@@ -2374,7 +2600,7 @@ fn emit_element_captured(
     el_path: &[usize],
     el: &Element,
     layer: &AuthoredLayer,
-    layer_scales: &AuthoredLayerScaleContext<'_>,
+    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     row_mask: Option<&[bool]>,
     inherited_tf: &Transform2D,
     ancestor_scopes: &[DrawOp],
@@ -2395,8 +2621,8 @@ fn emit_element_captured(
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     if el.visible == Some(false) {
-        if let Some(context) = pick_ref {
-            text::HiddenCapture::new(layer, slot, context, root_h, row_mask, theme, layer_scales)
+        if let (Some(context), Some(scales)) = (pick_ref, layer_scales) {
+            text::HiddenCapture::new(layer, slot, context, root_h, row_mask, theme, scales)
                 .record(el, parent_id, el_path, drawn_entries)?;
         }
         return Ok(());
@@ -2420,7 +2646,7 @@ fn emit_element_captured(
         let child_frame = group_child_frame(
             el,
             &frame_with_secondary_temporal(frame, &eff_tf),
-            layer_scales.lines.carriers.get(layer),
+            layer_scales.and_then(|s| s.lines.carriers.get(layer)),
         );
         let mut next_scopes = ancestor_scopes.to_vec();
         let mut next_clip_rects = ancestor_clip_rects.to_vec();
@@ -2502,8 +2728,11 @@ fn emit_element_captured(
                 panel_path,
                 decl_panel,
                 Some(layer.id.clone()),
-            )
-            .with_authored_leaf(layer_scales.source, layer, el);
+            );
+            let group_ref = match layer_scales {
+                Some(scales) => group_ref.with_authored_leaf(scales.source, layer, el),
+                None => group_ref.with_standalone_authored_leaf(layer, el),
+            };
             let group_name: Option<std::sync::Arc<str>> =
                 el.name.as_deref().map(std::sync::Arc::from);
             let is_isolated_group = opacity < 1.0 || isolation == Isolation::Isolate;
@@ -2563,7 +2792,7 @@ fn emit_element_captured(
     emit_element(
         el,
         Some(layer),
-        Some(layer_scales),
+        layer_scales,
         row_mask,
         inherited_tf,
         frame,
@@ -2592,8 +2821,11 @@ fn emit_element_captured(
             panel_path,
             decl_panel,
             Some(layer.id.clone()),
-        )
-        .with_authored_leaf(layer_scales.source, layer, el);
+        );
+        let decl_ref = match layer_scales {
+            Some(scales) => decl_ref.with_authored_leaf(scales.source, layer, el),
+            None => decl_ref.with_standalone_authored_leaf(layer, el),
+        };
         let layer_axis = layer.y_axis.clone().or_else(|| layer.x_axis.clone());
         let el_name: Option<std::sync::Arc<str>> = el.name.as_deref().map(std::sync::Arc::from);
         let (inner_start, inner_end) = inner_bounds.unwrap_or((start, end));
@@ -2898,7 +3130,7 @@ fn emit_element_captured(
                         }
                     }
                 }
-                if !spliced {
+                if !spliced && (layer_scales.is_some() || (!invisible_opacity && end > start)) {
                     let picked = crate::elements::PickedElement {
                         frame_id: crate::elements::FrameId::new(),
                         panel: panel_path.clone(),
@@ -4001,6 +4233,7 @@ fn emit_element(
                 } else {
                     let (ox, oy) = el.offset.unwrap_or((0.0, 0.0));
                     let (lx, ly) = frame.local_origin;
+                    let (sx, sy) = frame.local_shift;
                     if lx != 0.0 || ly != 0.0 {
                         let (fx, fy) = fragment.origin();
                         let local_rect = crate::layout::Rect::new(
@@ -4011,9 +4244,9 @@ fn emit_element(
                         )?;
                         let (anc_x, anc_y) =
                             el.anchor.unwrap_or(Anchor::TopLeft).point(local_rect)?;
-                        Some((lx + ox - anc_x - fx, ly + oy - anc_y - fy))
+                        Some((lx + ox + sx - anc_x - fx, ly + oy + sy - anc_y - fy))
                     } else {
-                        Some((ox, oy))
+                        Some((ox + sx, oy + sy))
                     }
                 };
                 if let Some((dx, dy)) = shift {

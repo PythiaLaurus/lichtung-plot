@@ -1,8 +1,52 @@
 //! Literal keys keep their declaration order and resolve against the host at preparation.
 
+use crate::composition::{ImageAsset, ObjectFit, ObjectPosition};
 use crate::style::{LinePattern, PointShape, StyleOverride};
 use crate::theme::{OutlineTheme, PointOutlineTheme};
 use crate::{Color, Error, Result};
+
+/// Target key box for an image [`LegendSymbol`] part.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum KeySize {
+    /// Use the owning theme's native legend key box.
+    #[default]
+    Native,
+    /// Use the image's complete intrinsic CSS width and height.
+    Intrinsic,
+    /// Use explicit positive finite CSS-pixel width and height.
+    Explicit {
+        /// Key box width in CSS pixels.
+        width: f64,
+        /// Key box height in CSS pixels.
+        height: f64,
+    },
+}
+
+impl KeySize {
+    /// Use explicit positive finite CSS-pixel width and height.
+    pub fn explicit(width: f64, height: f64) -> Result<Self> {
+        validate_key_size(width, height)?;
+        Ok(Self::Explicit { width, height })
+    }
+}
+
+impl From<(f64, f64)> for KeySize {
+    fn from((width, height): (f64, f64)) -> Self {
+        Self::Explicit { width, height }
+    }
+}
+
+fn validate_key_size(width: f64, height: f64) -> Result<()> {
+    if ![width, height]
+        .into_iter()
+        .all(|value| value.is_finite() && value > 0.)
+    {
+        return Err(Error::Data(
+            "legend image key_size dimensions must be finite and positive".into(),
+        ));
+    }
+    Ok(())
+}
 
 /// One native key or an ordered overlay of keys, independent of data mappings.
 ///
@@ -13,6 +57,24 @@ pub struct LegendSymbol(pub(crate) Vec<SymbolPart>);
 
 // Only validated positive finite widths (including those in OutlineTheme) are stored.
 impl Eq for LegendSymbol {}
+
+/// One image symbol part; shared by declaration and resolution.
+#[derive(Debug, Clone)]
+pub(crate) struct ImagePart {
+    pub(crate) asset: ImageAsset,
+    pub(crate) fit: ObjectFit,
+    pub(crate) position: ObjectPosition,
+    pub(crate) key_size: KeySize,
+}
+
+impl PartialEq for ImagePart {
+    fn eq(&self, other: &Self) -> bool {
+        self.asset.same_asset(&other.asset)
+            && self.fit == other.fit
+            && self.position == other.position
+            && self.key_size == other.key_size
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SymbolPart {
@@ -31,6 +93,7 @@ pub(crate) enum SymbolPart {
         color: Option<Color>,
         outline: StyleOverride<OutlineTheme>,
     },
+    Image(ImagePart),
 }
 
 impl LegendSymbol {
@@ -67,6 +130,65 @@ impl LegendSymbol {
                 StyleOverride::Inherited
             },
         }])
+    }
+
+    /// One image key, fitted into its target key box.
+    ///
+    /// The default [`KeySize::Native`] target is the native legend key box,
+    /// fit is `ObjectFit::Contain`, and position is centered. The image is
+    /// clipped to the key box; explicit or intrinsic boxes larger than the
+    /// native box reserve their actual space during legend layout.
+    #[must_use]
+    pub fn image(asset: impl Into<ImageAsset>) -> Self {
+        Self(vec![SymbolPart::Image(ImagePart {
+            asset: asset.into(),
+            fit: ObjectFit::Contain,
+            position: ObjectPosition::center(),
+            key_size: KeySize::Native,
+        })])
+    }
+
+    /// Set one image key's object-fit policy.
+    pub fn fit(mut self, fit: ObjectFit) -> Result<Self> {
+        let [SymbolPart::Image(image)] = self.0.as_mut_slice() else {
+            return Err(Error::Data("fit requires a single legend image".into()));
+        };
+        image.fit = fit;
+        Ok(self)
+    }
+
+    /// Set one image key's alignment inside its target key box.
+    pub fn position(mut self, position: ObjectPosition) -> Result<Self> {
+        let [SymbolPart::Image(image)] = self.0.as_mut_slice() else {
+            return Err(Error::Data(
+                "position requires a single legend image".into(),
+            ));
+        };
+        image.position = position;
+        Ok(self)
+    }
+
+    /// Set one image key's target box: native, explicit CSS pixels or intrinsic.
+    pub fn key_size(mut self, size: impl Into<KeySize>) -> Result<Self> {
+        let size = size.into();
+        let [SymbolPart::Image(image)] = self.0.as_mut_slice() else {
+            return Err(Error::Data(
+                "key_size requires a single legend image".into(),
+            ));
+        };
+        match &size {
+            KeySize::Native => {}
+            KeySize::Intrinsic => {
+                if image.asset.complete_intrinsic_size().is_none() {
+                    return Err(Error::Data(
+                        "intrinsic legend image key_size requires an image with intrinsic CSS width and height".into(),
+                    ));
+                }
+            }
+            KeySize::Explicit { width, height } => validate_key_size(*width, *height)?,
+        }
+        image.key_size = size;
+        Ok(self)
     }
 
     /// Overlay a nonempty sequence at one key center, back to front.

@@ -1798,6 +1798,13 @@ impl Backend for PrimaryOverrideBackend<'_> {
         self.inner.draw_fixed_content(content)
     }
 
+    fn draw_fixed_content_math(
+        &mut self,
+        content: &crate::composition::PlacedContent,
+    ) -> Result<()> {
+        self.inner.draw_fixed_content_math(content)
+    }
+
     fn begin_composite_group(
         &mut self,
         opacity: f64,
