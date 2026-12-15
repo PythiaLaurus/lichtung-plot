@@ -41,6 +41,8 @@ pub(crate) enum CanonicalSvgPaint {
         color: Color,
         background: Option<Color>,
         origin: (f64, f64),
+        /// Optional affine applied outside the origin/angle pattern frame.
+        transform: Option<Affine2D>,
     },
     /// Repeating tile pattern carrying either an inline image data URI or child vector paths.
     Tile {

@@ -3,6 +3,7 @@
 
 mod composition;
 mod projection;
+mod reference;
 pub(crate) mod scoped;
 
 use std::sync::Arc;
@@ -111,6 +112,7 @@ pub(crate) struct GuideCounts {
     pub(crate) lines: u32,
     pub(crate) fills: u32,
     pub(crate) images: u32,
+    pub(crate) builds: u32,
     pub(crate) primary_source_keys: u32,
     pub(crate) observed_pair_source_keys: u32,
     pub(crate) labeled_layer_source_keys: u32,
@@ -293,12 +295,52 @@ impl<'a> AuthoredGuideOwner<'a> {
             plot_id: self.plot_id,
         }
     }
+
+    pub(super) fn description(&self) -> String {
+        if self.shared {
+            if let Some(kind) = self.kind {
+                return format!("faceted {kind:?} legend owner");
+            }
+            return "Canvas shared legend owner".into();
+        }
+        if let Some(cell) = self.canvas {
+            return format!("standalone legend owner at cell ({}, {})", cell.0, cell.1);
+        }
+        match (self.kind, self.plot_id) {
+            (Some(kind), Some(id)) => {
+                format!(
+                    "{kind:?} plot legend owner (slot {}, cell {:?})",
+                    id.slot, self.canvas
+                )
+            }
+            (Some(kind), None) => format!("{kind:?} plot legend owner"),
+            (None, Some(id)) => format!(
+                "plot legend owner (slot {}, cell {:?})",
+                id.slot, self.canvas
+            ),
+            (None, None) => "plot legend owner".into(),
+        }
+    }
 }
 
 pub(crate) struct SharedPlotLegendGroups<'a> {
     pub(crate) groups: &'a [crate::guides::LegendGroup],
     pub(crate) theme: &'a crate::theme::ResolvedTheme,
     pub(crate) labels: &'a crate::formatting::Labels,
+}
+
+struct AuthoredResolution<'r, 'b> {
+    resolver: &'r mut reference::ReferenceResolver<'b>,
+    entries: &'r [Option<reference::ResolvedReference>],
+}
+
+enum PlannedGroup<'a> {
+    Native(reference::ResolvedReference),
+    Authored(&'a crate::guides::LegendGroup),
+    AuthoredWithRefs(
+        &'a crate::guides::LegendGroup,
+        Vec<Option<reference::ResolvedReference>>,
+    ),
 }
 
 fn add_counts(target: &mut GuideCounts, source: GuideCounts) -> Result<()> {
@@ -308,6 +350,7 @@ fn add_counts(target: &mut GuideCounts, source: GuideCounts) -> Result<()> {
     add(&mut target.lines, source.lines)?;
     add(&mut target.fills, source.fills)?;
     add(&mut target.images, source.images)?;
+    add(&mut target.builds, source.builds)?;
     add(&mut target.primary_source_keys, source.primary_source_keys)?;
     add(
         &mut target.observed_pair_source_keys,
@@ -321,7 +364,109 @@ fn add_counts(target: &mut GuideCounts, source: GuideCounts) -> Result<()> {
     Ok(())
 }
 
+fn add_key_counts(counts: &mut GuideCounts, key: &ResolvedGuideKey) -> Result<()> {
+    use super::Glyph;
+    for glyph in key.ordered.iter() {
+        crate::operation::check()?;
+        match glyph {
+            Glyph::Point(_) => add(&mut counts.points, 1)?,
+            Glyph::Line(_) => add(&mut counts.lines, 1)?,
+            Glyph::Fill(_) => add(&mut counts.fills, 1)?,
+            Glyph::Image(_) => add(&mut counts.images, 1)?,
+            Glyph::Build(_) => add(&mut counts.builds, 1)?,
+        }
+    }
+    if key.point.is_some() {
+        add(&mut counts.points, 1)?;
+    }
+    if key.line.is_some() {
+        add(&mut counts.lines, 1)?;
+    }
+    if key.fill.is_some() {
+        add(&mut counts.fills, 1)?;
+    }
+    Ok(())
+}
+
+fn add_entry_source_counts(counts: &mut GuideCounts, entry: &PreparedGuideEntry) -> Result<()> {
+    if entry.sources.is_empty() {
+        return Ok(());
+    }
+    let sources = count(entry.sources.len())?;
+    add(&mut counts.source_occurrences, sources)?;
+    if entry.identity.primary_title().is_some() {
+        add(&mut counts.primary_source_keys, sources)?;
+    } else {
+        add(&mut counts.labeled_layer_source_keys, sources)?;
+    }
+    if matches!(entry.identity, GuideEntryIdentity::Pair { .. }) {
+        add(&mut counts.observed_pair_source_keys, sources)?;
+    }
+    Ok(())
+}
+
+fn add_entry_counts(counts: &mut GuideCounts, entry: &PreparedGuideEntry) -> Result<()> {
+    add_key_counts(counts, &entry.key)?;
+    add_entry_source_counts(counts, entry)
+}
+
+fn add_section_counts(counts: &mut GuideCounts, section: &PreparedGuideSection) -> Result<()> {
+    add(&mut counts.sections, 1)?;
+    match &section.body {
+        GuideSectionBody::Swatches(strip) => {
+            add(&mut counts.entries, count(strip.labels.len())?)?;
+            add(&mut counts.fills, count(strip.colors.len())?)?;
+        }
+        GuideSectionBody::Symbols(entries) => {
+            add(&mut counts.entries, count(entries.len())?)?;
+            for entry in entries.iter() {
+                crate::operation::check()?;
+                add_entry_counts(counts, entry)?;
+            }
+        }
+        GuideSectionBody::Symbol(key) => add_key_counts(counts, key)?,
+        GuideSectionBody::ContinuousColor(_) => {}
+        GuideSectionBody::Alpha(alpha) => {
+            add(&mut counts.entries, count(alpha.entries.len())?)?;
+            for entry in alpha.entries.iter() {
+                crate::operation::check()?;
+                add_entry_counts(counts, entry)?;
+            }
+            add(
+                &mut counts.source_occurrences,
+                count(alpha.source_occurrences()?)?,
+            )?;
+        }
+        GuideSectionBody::AuthoredAlpha(alpha) => {
+            add(&mut counts.entries, count(alpha.entries.len())?)?;
+            for entry in alpha.entries.iter() {
+                crate::operation::check()?;
+                add_entry_counts(counts, entry)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn add_member_section_counts(
+    counts: &mut GuideCounts,
+    section: &PreparedGuideSection,
+    entry_index: usize,
+) -> Result<()> {
+    add(&mut counts.sections, 1)?;
+    add(&mut counts.entries, 1)?;
+    let entry = section
+        .entries()
+        .get(entry_index)
+        .ok_or_else(|| Error::Render("legend reference member is missing".into()))?;
+    add_entry_counts(counts, entry)
+}
+
 impl PreparedGuide {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "authored group preparation keeps section storage, counts, theme, labels, operation and optional native resolver together"
+    )]
     fn push_authored_group(
         sections: &mut Vec<PreparedGuideSection>,
         counts: &mut GuideCounts,
@@ -330,9 +475,28 @@ impl PreparedGuide {
         theme: &crate::theme::ResolvedTheme,
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
+        resolution: Option<&mut AuthoredResolution<'_, '_>>,
     ) -> Result<()> {
         use crate::guides::LegendBody;
 
+        if group.native_ref().is_some() {
+            return Err(Error::Data(
+                format!(
+                    "cannot resolve native LegendRef group for {}: native group references require LegendContent::replace with an automatic baseline",
+                    owner.description()
+                )
+                .into(),
+            ));
+        }
+        if group.has_native_reference() && resolution.is_none() {
+            return Err(Error::Data(
+                format!(
+                    "cannot resolve native LegendRef entry for {}: native references require LegendContent::replace with an automatic baseline",
+                    owner.description()
+                )
+                .into(),
+            ));
+        }
         crate::operation::check()?;
         let ordinal = sections.len();
         let section_ordinal = count(ordinal)?;
@@ -346,7 +510,11 @@ impl PreparedGuide {
                     Some(group.orientation),
                 )
             }
-            LegendBody::Entries(entries) => (Self::authored_symbols(entries, theme, counts)?, None),
+            LegendBody::Entries(entries) => (
+                Self::authored_symbols(entries, theme, counts, operation, resolution)?,
+                None,
+            ),
+            LegendBody::Native(_) => unreachable!("native body rejected above"),
             LegendBody::Colorbar(scale) => (
                 GuideSectionBody::ContinuousColor(crate::data::source::source_arc(
                     super::descriptor::ContinuousDescriptor::authored(
@@ -412,6 +580,7 @@ impl PreparedGuide {
                 theme,
                 labels,
                 operation,
+                None,
             )?;
         }
         crate::data::source::source_arc(Self {
@@ -443,6 +612,134 @@ impl PreparedGuide {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "two-phase reference validation and section assembly stay in one replacement boundary"
+    )]
+    fn replace_sections(
+        baseline: Option<&Arc<Self>>,
+        groups: &[crate::guides::LegendGroup],
+        composition: LegendComposition,
+        owner: AuthoredGuideOwner<'_>,
+        theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Arc<Self>> {
+        if !groups
+            .iter()
+            .any(crate::guides::LegendGroup::has_native_reference)
+        {
+            return Self::authored_sections(groups, composition, owner, theme, labels, operation);
+        }
+        let mut resolver =
+            reference::ReferenceResolver::new(baseline.map(AsRef::as_ref), owner, operation)?;
+        let mut plan = Vec::new();
+        reserve_growth(&mut plan, groups.len())?;
+        for group in groups {
+            crate::operation::check()?;
+            if let Some(native) = group.native_ref() {
+                plan.push(PlannedGroup::Native(resolver.resolve(native)?));
+            } else if let crate::guides::LegendBody::Entries(entries) = &group.body {
+                if entries.iter().any(crate::guides::LegendEntry::is_native) {
+                    let mut entry_targets = Vec::new();
+                    reserve_growth(&mut entry_targets, entries.len())?;
+                    for entry in entries.iter() {
+                        if let Some(reference) = entry.native_ref() {
+                            let target = resolver.resolve(reference)?;
+                            if !matches!(target, reference::ResolvedReference::Member { .. }) {
+                                return Err(Error::Data(
+                                    "native legend entry reference must select a discrete member"
+                                        .into(),
+                                ));
+                            }
+                            entry_targets.push(Some(target));
+                        } else {
+                            entry_targets.push(None);
+                        }
+                    }
+                    plan.push(PlannedGroup::AuthoredWithRefs(group, entry_targets));
+                } else {
+                    plan.push(PlannedGroup::Authored(group));
+                }
+            } else {
+                plan.push(PlannedGroup::Authored(group));
+            }
+        }
+        let mut sections = Vec::new();
+        reserve_growth(&mut sections, groups.len())?;
+        let mut counts = GuideCounts::default();
+        for item in plan {
+            crate::operation::check()?;
+            let section_ordinal = count(sections.len())?;
+            match item {
+                PlannedGroup::Native(reference::ResolvedReference::Section(index)) => {
+                    add_section_counts(&mut counts, resolver.baseline_section(index))?;
+                    let section = resolver.section(index)?;
+                    reserve_growth(&mut sections, 1)?;
+                    sections.push(section);
+                }
+                PlannedGroup::Native(reference::ResolvedReference::Member { section, entry }) => {
+                    let (display_title, orientation) = {
+                        let baseline_section = resolver.baseline_section(section);
+                        (
+                            baseline_section.display_title.clone(),
+                            baseline_section.orientation,
+                        )
+                    };
+                    add_member_section_counts(
+                        &mut counts,
+                        resolver.baseline_section(section),
+                        entry,
+                    )?;
+                    let mut member = resolver.entry(section, entry)?;
+                    member.identity = GuideEntryIdentity::Authored(0);
+                    let mut entries = Vec::new();
+                    reserve_growth(&mut entries, 1)?;
+                    entries.push(member);
+                    let section = PreparedGuideSection {
+                        identity: GuideSectionIdentity::Authored(section_ordinal),
+                        display_title,
+                        orientation,
+                        body: GuideSectionBody::Symbols(shared_slice(entries)?),
+                    };
+                    reserve_growth(&mut sections, 1)?;
+                    sections.push(section);
+                }
+                PlannedGroup::Authored(group) => Self::push_authored_group(
+                    &mut sections,
+                    &mut counts,
+                    group,
+                    owner,
+                    theme,
+                    labels,
+                    operation,
+                    None,
+                )?,
+                PlannedGroup::AuthoredWithRefs(group, entry_targets) => {
+                    let mut resolution = AuthoredResolution {
+                        resolver: &mut resolver,
+                        entries: &entry_targets,
+                    };
+                    Self::push_authored_group(
+                        &mut sections,
+                        &mut counts,
+                        group,
+                        owner,
+                        theme,
+                        labels,
+                        operation,
+                        Some(&mut resolution),
+                    )?;
+                }
+            }
+        }
+        crate::data::source::source_arc(Self {
+            composition,
+            counts,
+            sections: shared_slice(sections)?,
+        })
+    }
+
     /// Apply a Plot's declarative [`LegendContent`](crate::guides::LegendContent)
     /// around an optional automatic baseline, preserving the zero-cost path when
     /// `Auto`.
@@ -468,8 +765,16 @@ impl PreparedGuide {
             };
         }
         if let Some(groups) = content.replace_groups() {
-            return Self::authored_sections(groups, composition, owner, theme, labels, operation)
-                .map(Some);
+            return Self::replace_sections(
+                baseline.as_ref(),
+                groups,
+                composition,
+                owner,
+                theme,
+                labels,
+                operation,
+            )
+            .map(Some);
         }
         let prepend = content.prepend_groups();
         let append = content.append_groups();
@@ -491,6 +796,7 @@ impl PreparedGuide {
                 theme,
                 labels,
                 operation,
+                None,
             )?;
         }
         if let Some(base) = baseline {
@@ -512,6 +818,7 @@ impl PreparedGuide {
                 theme,
                 labels,
                 operation,
+                None,
             )?;
         }
         crate::data::source::source_arc(Self {
@@ -527,6 +834,7 @@ impl PreparedGuide {
     /// merged automatic baseline in canonical order.
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "Shared composition keeps Canvas and per-Plot owners, themes, labels and baseline together"
     )]
     pub(crate) fn compose_shared(
@@ -541,7 +849,8 @@ impl PreparedGuide {
     ) -> Result<Option<Arc<Self>>> {
         let owner = AuthoredGuideOwner::shared();
         if let Some(groups) = canvas_content.replace_groups() {
-            return Self::authored_sections(
+            return Self::replace_sections(
+                merged.as_ref(),
                 groups,
                 composition,
                 owner,
@@ -587,6 +896,7 @@ impl PreparedGuide {
                 canvas_theme,
                 canvas_labels,
                 operation,
+                None,
             )?;
         }
         for plot in plot_prepend {
@@ -599,6 +909,7 @@ impl PreparedGuide {
                     plot.theme,
                     Some(plot.labels),
                     operation,
+                    None,
                 )?;
             }
         }
@@ -618,6 +929,7 @@ impl PreparedGuide {
                     plot.theme,
                     Some(plot.labels),
                     operation,
+                    None,
                 )?;
             }
         }
@@ -630,6 +942,7 @@ impl PreparedGuide {
                 canvas_theme,
                 canvas_labels,
                 operation,
+                None,
             )?;
         }
         crate::data::source::source_arc(Self {
@@ -644,6 +957,7 @@ impl PreparedGuide {
     pub(crate) fn authored_symbol(
         symbol: &crate::guides::LegendSymbol,
         theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<Self>> {
         crate::operation::check()?;
         if symbol.0.is_empty() {
@@ -655,7 +969,7 @@ impl PreparedGuide {
             sections: 1,
             ..GuideCounts::default()
         };
-        let ordered = Self::resolve_symbol_parts(symbol, theme, &mut counts)?;
+        let ordered = Self::resolve_symbol_parts(symbol, theme, &mut counts, operation)?;
         let section = PreparedGuideSection {
             identity: GuideSectionIdentity::Authored(0),
             display_title: None,
@@ -676,15 +990,17 @@ impl PreparedGuide {
         symbol: &crate::guides::LegendSymbol,
         theme: &crate::theme::ResolvedTheme,
         counts: &mut GuideCounts,
+        operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<[super::Glyph]>> {
         use super::Glyph;
         let parts = crate::data::source::collect_source(symbol.0.iter().map(|part| {
-            let glyph = Glyph::resolve(part, theme)?;
+            let glyph = Glyph::resolve(part, theme, Some(operation))?;
             let counter = match &glyph {
                 Glyph::Point(_) => &mut counts.points,
                 Glyph::Line(_) => &mut counts.lines,
                 Glyph::Fill(_) => &mut counts.fills,
                 Glyph::Image(_) => &mut counts.images,
+                Glyph::Build(_) => &mut counts.builds,
             };
             add(counter, 1)?;
             Ok(glyph)
@@ -697,22 +1013,59 @@ impl PreparedGuide {
         entries: &[crate::guides::LegendEntry],
         theme: &crate::theme::ResolvedTheme,
         counts: &mut GuideCounts,
+        operation: &crate::font::canonical::OperationContext,
+        mut resolution: Option<&mut AuthoredResolution<'_, '_>>,
     ) -> Result<GuideSectionBody> {
-        let entries = crate::data::source::collect_source(entries.iter().enumerate().map(
-            |(ordinal, entry)| {
-                let ordered = Self::resolve_symbol_parts(&entry.symbol, theme, counts)?;
-                Ok(PreparedGuideEntry {
-                    identity: GuideEntryIdentity::Authored(count(ordinal)?),
-                    display_label: Arc::clone(&entry.label),
-                    key: ResolvedGuideKey {
-                        ordered,
-                        ..ResolvedGuideKey::default()
-                    },
-                    sources: Arc::default(),
-                })
-            },
-        ))?;
-        Ok(GuideSectionBody::Symbols(shared_slice(entries)?))
+        use crate::guides::LegendEntryContent;
+        let mut prepared = Vec::new();
+        reserve_growth(&mut prepared, entries.len())?;
+        for (ordinal, entry) in entries.iter().enumerate() {
+            crate::operation::check()?;
+            match &entry.content {
+                LegendEntryContent::Authored { label, symbol } => {
+                    let ordered = Self::resolve_symbol_parts(symbol, theme, counts, operation)?;
+                    prepared.push(PreparedGuideEntry {
+                        identity: GuideEntryIdentity::Authored(count(ordinal)?),
+                        display_label: Arc::clone(label),
+                        key: ResolvedGuideKey {
+                            ordered,
+                            ..ResolvedGuideKey::default()
+                        },
+                        sources: Arc::default(),
+                    });
+                }
+                LegendEntryContent::Native(_) => {
+                    let Some(resolution) = resolution.as_deref_mut() else {
+                        return Err(Error::Data(
+                            "native legend entry references require LegendContent::replace with an available automatic baseline"
+                                .into(),
+                        ));
+                    };
+                    let Some(reference::ResolvedReference::Member { section, entry }) =
+                        resolution.entries.get(ordinal).copied().flatten()
+                    else {
+                        return Err(Error::Data(
+                            "native legend entry reference must select a discrete member".into(),
+                        ));
+                    };
+                    add_entry_counts(
+                        counts,
+                        resolution
+                            .resolver
+                            .baseline_section(section)
+                            .entries()
+                            .get(entry)
+                            .ok_or_else(|| {
+                                Error::Render("legend reference member is missing".into())
+                            })?,
+                    )?;
+                    let mut prepared_entry = resolution.resolver.entry(section, entry)?;
+                    prepared_entry.identity = GuideEntryIdentity::Authored(count(ordinal)?);
+                    prepared.push(prepared_entry);
+                }
+            }
+        }
+        Ok(GuideSectionBody::Symbols(shared_slice(prepared)?))
     }
 
     /// A shared alpha guide first merges its complete declarations and

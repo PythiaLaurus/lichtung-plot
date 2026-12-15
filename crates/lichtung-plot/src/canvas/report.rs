@@ -5,6 +5,7 @@ use super::{Canvas, OwnedCanvasPlan, OwnedCanvasPlot};
 use crate::layout::{
     GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutRole, PanelPath, Rect, RectRef,
 };
+use crate::orchestrator::root::{CanvasAnchor, Root};
 use crate::{Error, Result};
 
 impl Canvas {
@@ -14,6 +15,7 @@ impl Canvas {
     )]
     pub(crate) fn report_layout(
         &self,
+        root: &Root<'_>,
         plan: &OwnedCanvasPlan,
         root_height: f64,
     ) -> Result<(Option<LayoutNode>, Vec<LayoutNode>, Vec<GridCellReport>)> {
@@ -81,6 +83,7 @@ impl Canvas {
                         node
                     }
                     GridCellState::Filled => self.report_filled_owner(
+                        root,
                         index,
                         owner,
                         allocated,
@@ -120,6 +123,7 @@ impl Canvas {
             let owner = self.placements.owner_path(index);
             let allocated = Rect::from_panel(plan.grid.free_owners()[order], root_height)?;
             let mut node = self.report_filled_owner(
+                root,
                 index,
                 owner,
                 allocated,
@@ -160,6 +164,7 @@ impl Canvas {
     )]
     fn report_filled_owner<'a>(
         &self,
+        root: &Root<'_>,
         index: usize,
         owner: PanelPath,
         allocated: Rect,
@@ -220,16 +225,20 @@ impl Canvas {
                     root_height,
                     panel.role == crate::layout::PaintRole::SharedLegend,
                 )?);
-            } else if matches!(payload, Payload::Symbol(_))
-                || matches!(
+            } else {
+                let dormant = matches!(
+                    root.canvas_topology().slots[index].as_ref(),
+                    Some(CanvasAnchor::DormantLegend)
+                ) && matches!(
                     payload,
                     Payload::Legend(legend)
-                        if matches!(legend.source(), crate::guides::LegendSource::Groups(_))
-                )
-            {
-                return Err(Error::Render(
-                    "accepted Canvas guide has no report owner".into(),
-                ));
+                        if !matches!(legend.source(), crate::guides::LegendSource::Groups(_))
+                );
+                if !dormant {
+                    return Err(Error::Render(
+                        "accepted Canvas guide has no report owner".into(),
+                    ));
+                }
             }
             Ok(node)
         } else if self.placements.element(index).is_some() {

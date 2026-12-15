@@ -209,3 +209,57 @@ fn free_temporal_axes_keep_canonical_owner_and_context() -> lichtung_plot::Resul
     }
     Ok(())
 }
+
+#[test]
+fn free_dormant_legend_routes_keep_their_placeholder_without_callbacks_or_paint(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        guides::{CanvasLegendPolicy, Legend, LegendContent, LegendGroup},
+        layout::InkExtent,
+        scales::{ColorDomain, ContinuousColorScale},
+        NumericFormat,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let trap = LegendGroup::colorbar(ContinuousColorScale::sequential(
+        None,
+        Some(ColorDomain::exact(0., 1.)?),
+    )?)?
+    .format(NumericFormat::default().set_function(move |context| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        context.format_builtin()
+    }));
+    let canvas = Canvas::free()
+        .size(940, 440)
+        .legend_policy(CanvasLegendPolicy::Hidden)
+        .panel_at(
+            scatter().legend_content(LegendContent::append(trap)?),
+            ("plot", LayoutRect::fraction(0.0, 0.0, 0.5, 1.0).unwrap()),
+        )?
+        .panel_at(
+            Legend::shared(),
+            ("key", LayoutRect::fraction(0.5, 0.0, 0.5, 1.0).unwrap()),
+        )?;
+    let key = canvas.free_panels()[1].path().clone();
+    let out = canvas.render()?;
+    let report = out.layout_report()?;
+    let node = report.nodes()[0]
+        .children()
+        .iter()
+        .find(|node| node.owner() == &key)
+        .expect("declared dormant free panel");
+    assert!(node.children().is_empty());
+    assert_eq!(node.ink(), InkExtent::Empty);
+    assert!(report.rect(&RectRef::panel(key.clone())).is_ok());
+    assert!(report
+        .paint_order()
+        .iter()
+        .all(|batch| batch.owner() != &key));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}

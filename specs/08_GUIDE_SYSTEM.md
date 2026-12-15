@@ -238,12 +238,63 @@ without fabricating RGBA. An image part cannot be the coefficient target of
 changing other parts of a combined key. Image symbols remain unavailable in
 Canvas recipes like the other `LegendSymbol` declarations.
 
+`LegendSymbol::build(callback)` accepts `Fn() -> Result<Element> + Send + Sync + 'static`
+and adds one callback-built local key without executing the callback at declaration,
+cloning, equality, inspection or recipe capture. The callback returns a standalone
+local Element and never receives a backend, mutable scene or Output handle. When
+the key is effective, the callback runs once per clone-stable native declaration
+identity (`InstanceId`, not a pointer address) in the current operation before
+measurement. Only the validated returned local Element is cached operation-locally;
+each effective theme prepares its own local DrawOps from that frozen return, so a
+shared declaration never reuses another theme's prepared operations. Clones,
+repeated key references, layout feedback, preflight retries, picking and later
+exports reuse the same return and frozen geometry without invoking the callback
+again. Hidden, suppressed or replaced declarations are not invoked. In replacement
+content all native `LegendRef` targets are validated before authored entries are
+prepared, so an unresolved or ambiguous reference prevents even earlier build
+callbacks from executing. Callback errors are returned unchanged and remain
+retryable; no internal lock is held while invoking the callback.
+
+Returned local geometry may contain paths (including holes and fill rules),
+polygons, rectangles, inline points/lines/segments/arcs/curves/ribbons, image
+assets and nested groups with local transforms, relative group placement,
+offsets, clips, opacity/compositing and local path effects. Host/read-element
+environments, data-bound templates or markers, non-local data/panel/figure
+coordinate spaces, text/path text, PixelImage, pre-rendered frozen fragments,
+nested Element::custom callbacks (recursive callbacks), and responsive
+Element::layout component groups at any nested depth are rejected explicitly;
+callback keys do not yet implement the responsive component protocol.
+The callback key shares the image key box rules: `KeySize::Native`,
+positive finite explicit CSS dimensions, or `KeySize::Intrinsic` from an
+explicit local viewport or the measured clipped local ink (requiring visible ink
+or a viewport); `.fit(ObjectFit)` and `.position(ObjectPosition)` use the
+same sizing-before-positioning and clipping semantics without pre-rasterizing.
+Framing feeds the actual fit affine through native local-element projection rather
+than scaling serialized operands by one scalar. Geometry, clips, negative origins,
+holes and inline images transform by that same affine; screen-space stroke width,
+caps, joins and dash cycle remain true final CSS-space stroke (a 3:1 Fill keeps a
+2px butt stroke rather than tripling it), coordinate gradients, hatches and tiles
+carry composed affine matrices, and picking replays the same projected operations.
+Uniform local-space strokes scale exactly; a non-uniformly scaled
+`StrokeSpace::Local` stroke is rejected explicitly instead of being approximated
+or silently rasterized. Explicit or intrinsic larger boxes reserve real key and
+legend space before placement; viewport or frame clipping, transparent regions and
+vector publication remain exact. Visible callback-built ink returns
+`GuideHit::Custom { section, index, part }` with the real flattened part
+ordinal and no fabricated RGBA; transparent regions pass through to underlying
+keys. Callback parts are invalid alpha coefficient targets (explicit error),
+while selecting another component of a combined key preserves the callback part.
+Callback keys are unavailable in Canvas recipes like other LegendSymbol
+declarations; callback declarations are never serialized into TOML.
+
 In a Rust `PickFrame`, a point, line, outlined fill or part of an overlay
-returns `GuideHit::Symbol { section, index, part, color, outline }`. These
-are the source section, key ordinal and flattened part ordinal (zero-based),
-and the original body or line RGBA and optional outline RGBA. Body and
-outline are one pick owner. Only visible parts contribute hits, front to
-back. The panel is the actual Canvas anchor. A lone outline-free fill
+returns `GuideHit::Symbol { section, index, part, color, outline }` with the
+original body or line RGBA and optional outline RGBA. A callback key or image
+key returns `GuideHit::Custom { section, index, part }` or
+`GuideHit::Image { section, index, part }` without fabricating a color. Hits
+report the source section, key ordinal and flattened part ordinal (zero-based).
+Body and outline are one pick owner. Only visible parts contribute hits, front
+to back. The panel is the actual Canvas anchor. A lone outline-free fill
 retains the swatch contract below.
 
 In Python, import `LegendGroup`, `LegendEntry` and `LegendSymbol` from
@@ -515,11 +566,62 @@ measurement, layout, drawing, routing and picking pipeline:
   and/or after the automatic baseline. Empty sequences on both sides normalize
   to `Default`.
 - `LegendContent::replace(groups)?` requires a nonempty ordered sequence of
-  authored `LegendGroup` sections and is mutually exclusive with incremental
-  additions.
+  authored `LegendGroup` sections and native `LegendRef` groups or members
+  (accepted through `Into<LegendGroup>`) and is mutually exclusive with
+  incremental additions.
 - `is_auto()`, `is_replace()`, `prepend_groups()`, `append_groups()` and
-  `replace_groups()` read the declared plan without copying. Calling
-  `legend_content(...)` again replaces the owner's previous plan.
+  `replace_groups()` read the declared plan without copying; native
+  replacements remain visible through `LegendGroup::native_ref` and
+  `LegendEntry::native_ref`. Calling `legend_content(...)` again replaces the
+  owner's previous plan.
+
+Rust `guides::LegendRef` addresses semantic targets in the final owner's actual
+automatic baseline before suppression. `LegendRef::group(LegendGroupKind::*)`
+uses the finite kinds `Entries`, `Swatches`, `Colorbar` and `Alpha`.
+`.field(key)` or ordered `.fields(keys)?` restrict raw source fields and are
+mutually exclusive; `.channel(ScaleChannel)` restricts the actual aesthetic
+channel (with `ScaleChannel::Color` matching a unique color-family channel).
+`.entry(raw)` selects a categorical member by original key; `.entry_pair(pairs)?`
+selects a paired member by its exact ordered raw field/value pairs;
+`.alpha_sample(raw)` selects an alpha sample or categorical member; and
+`.alpha_interval(lower, upper)` selects a threshold interval by original
+boundaries (open ends use `None` or the corresponding infinity). Continuous
+colorbars and swatch strips are whole groups; their ticks/cells are never
+selectable members. `LegendGroup::entries` accepts authored `LegendEntry` and
+entry `LegendRef` values through `Into<LegendEntry>`.
+
+References are valid in `LegendContent::replace` only. Incremental
+`prepend`/`append`/`extend` declarations and independent `Legend::groups` or
+Canvas panel legends reject them explicitly without a baseline; Shared child
+Plot replacement remains rejected. Static validation checks reference structure
+without looking up targets, so Hidden and dormant owners do not resolve
+references. It recursively rejects non-finite or `Unavailable` raw keys in
+`field`, ordered `fields`, `entry`, `entry_pair` and `alpha_sample`, and
+requires `entry_pair` to contain exactly two ordered field/key pairs before any
+lookup. Active replacement resolves every reference against one baseline:
+for standalone/PerPlot that Plot's automatic guide, and under Shared the merged
+Canvas automatic guide (never a child's local filtered guide). Every reference
+and ambiguity is validated before any selected alpha or continuous colorbar
+formatter runs; missing or ambiguous references report the owning legend and
+requested raw kind, fields, channel or member, listing candidate
+fields/channels for disambiguation.
+
+Reusing a native group preserves its complete prepared section, title, glyph
+paints, sources, projection mask, numeric format scope and hit semantics;
+reusing a member preserves its prepared label, glyph/key, sources, projection
+and final section/entry order. Duplicate references and equal display names are
+retained, never deduplicated or rematched by display text. Selected members are
+placed in authored entry groups or as replacement entries with final-owner hit
+addresses; each selected alpha or continuous colorbar section materializes its
+numeric presentation once with its retained original `NumericBinding` and owner
+(local scope for a local owner, shared scope for a shared pending baseline),
+duplicates reuse that single materialization, and unselected or unreferenced
+automatic alpha/colorbar formatting remains suppressed by replacement. Reference
+resolution never retrains scales,
+marks, domains or Shared compatibility rules. The first slice exposes raw field,
+ordered fields, actual channel, raw entry keys/pairs and alpha sample/category/
+interval identity; `target`, `unit`, `owner` and `domain` limiters are
+deferred until their public source-identity contract exists.
 
 When no automatic mappings exist, active `LegendContent` still produces a real
 native legend in the owner's guide track or routed `Legend::from_panel` /
@@ -531,8 +633,9 @@ scientific marks, scale domains, or `Shared` compatibility checks.
   or replaces only its own native legend (including native Heatmap/Beeswarm
   right tracks and generic faceted Plot guides), resolving omitted symbol
   parts and categorical labels against the Plot's resolved Theme and Labels.
-  `LegendContent::replace` suppresses local automatic explanation formatting
-  without altering mark domain training.
+  `LegendContent::replace` suppresses unreferenced local automatic explanation
+  formatting without altering mark domain training; a referenced automatic
+  group retains its original local numeric scope.
 - **Canvas `Shared`**: Participating (non-Hidden) child Plots may contribute
   incremental `prepend`/`append` groups only; a participating child Plot with
   `LegendContent::replace` is rejected even when the Canvas also replaces.
@@ -543,10 +646,11 @@ scientific marks, scale domains, or `Shared` compatibility checks.
   and Canvas append. Plot-contributed authored symbols and categorical alpha
   labels resolve against their own Plot's resolved Theme and Labels, while
   guide chrome, layout and typography belong to Canvas. Canvas
-  `LegendContent::replace` completely suppresses child additions and automatic
-  explanations (including automatic colorbar/alpha formatters) while still
-  enforcing `Shared` scientific compatibility and installing merged domains on
-  marks.
+  `LegendContent::replace` suppresses unreferenced child additions and
+  automatic explanations (including automatic colorbar/alpha formatters) while
+  still enforcing `Shared` scientific compatibility and installing merged
+  domains on marks; selected native groups reuse the merged automatic baseline
+  and materialize selected numeric explanations at the shared scope.
 - **Free-panel ownership**: Free-panel Plots and standalone authored legend
   panels prepare and report authored guide sections at their real free-panel
   owner (`PanelStep::Free`), never at a grid cell synthesized from declaration

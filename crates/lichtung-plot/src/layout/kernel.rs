@@ -273,6 +273,8 @@ pub enum AddressRole {
     Text,
     /// Glyph component.
     Glyph,
+    /// Direct child of one responsive component group.
+    ComponentChild,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -427,12 +429,8 @@ impl PreparedStage<'_> {
         additional: usize,
         payload: &str,
     ) -> Result<(), Error> {
-        self.reservations.reserve_additional(
-            ReservationStage::Prepared,
-            values,
-            additional,
-            payload,
-        )
+        self.reservations
+            .reserve_growth(ReservationStage::Prepared, values, additional, payload)
     }
 
     pub(crate) fn reserve_prepared_string(
@@ -444,9 +442,12 @@ impl PreparedStage<'_> {
         self.reservations
             .enter(ReservationStage::Prepared, payload)?;
         crate::operation::check()?;
-        value
-            .try_reserve_exact(additional)
-            .map_err(|error| reservation_error(ReservationStage::Prepared, payload, error))
+        if value.try_reserve(additional).is_err() {
+            value
+                .try_reserve_exact(additional)
+                .map_err(|error| reservation_error(ReservationStage::Prepared, payload, error))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn operation(&self) -> crate::font::canonical::OperationContext {
@@ -528,6 +529,23 @@ impl ReservationDriver {
         values
             .try_reserve_exact(additional)
             .map_err(|error| reservation_error(stage, payload, error))
+    }
+
+    fn reserve_growth<T>(
+        &mut self,
+        stage: ReservationStage,
+        values: &mut Vec<T>,
+        additional: usize,
+        payload: &str,
+    ) -> Result<(), Error> {
+        self.enter(stage, payload)?;
+        crate::operation::check()?;
+        if values.try_reserve(additional).is_err() {
+            values
+                .try_reserve_exact(additional)
+                .map_err(|error| reservation_error(stage, payload, error))?;
+        }
+        Ok(())
     }
 
     fn enter(&mut self, stage: ReservationStage, payload: &str) -> Result<(), Error> {
@@ -718,8 +736,8 @@ mod cuts;
 mod feedback;
 mod tracks;
 pub(crate) use cuts::{
-    allocate_cut_axis, allocate_free_axis, cut_span_positive_slope, validate_cuts, CutAxisKind,
-    CutRequirement, FreeAxisRequirement,
+    allocate_cut_axis, allocate_free_axis, cut_span_positive_slope, free_axis_span, validate_cuts,
+    CutAxisKind, CutRequirement, FreeAxisRequirement,
 };
 pub(crate) use feedback::TrialOutcome;
 pub(crate) use feedback::{ChildFeedback, ChildFeedbackInputs};
