@@ -80,7 +80,7 @@ impl ObjectPosition {
         Self::aligned(1., 1.)
     }
 
-    fn offset(self, spare: (f64, f64)) -> (f64, f64) {
+    pub(crate) fn offset(self, spare: (f64, f64)) -> (f64, f64) {
         (self.x.resolve(spare.0), self.y.resolve(spare.1))
     }
 }
@@ -540,6 +540,18 @@ fn object_sizes(
     });
     positive_size(natural)?;
     let ratio = intrinsic.ratio.unwrap_or(natural.0 / natural.1);
+    let fit_size = fitted_object_size(natural, ratio, frame, fit)?;
+    Ok((natural, fit_size))
+}
+
+/// Fit an already measured natural object size into a target frame.
+pub(crate) fn fitted_object_size(
+    natural: (f64, f64),
+    ratio: f64,
+    frame: (f64, f64),
+    fit: ObjectFit,
+) -> Result<(f64, f64)> {
+    positive_size(natural)?;
     let fit_size = match fit {
         ObjectFit::Contain => contain(frame, ratio),
         ObjectFit::Cover => {
@@ -551,7 +563,7 @@ fn object_sizes(
         ObjectFit::ScaleDown => contain((frame.0.min(natural.0), frame.1.min(natural.1)), ratio),
     };
     positive_size(fit_size)?;
-    Ok((natural, fit_size))
+    Ok(fit_size)
 }
 
 /// The actual measured placement and sealed source view. Native frozen output

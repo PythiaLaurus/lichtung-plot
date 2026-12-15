@@ -2412,6 +2412,7 @@ impl Canvas {
                             self.placements.owner_container_address(index)?,
                             symbol,
                             root,
+                            &resources,
                         )?),
                     )),
                     Some(placement::Payload::Element(_)) => Some(CanvasAnchor::Element),
@@ -5373,6 +5374,13 @@ impl Backend for FreePanelBackend<'_> {
         content: &crate::composition::PlacedContent,
     ) -> Result<(), Error> {
         self.inner.draw_fixed_content_math(content)
+    }
+
+    fn draw_legend_ops_math(
+        &mut self,
+        ops: &[crate::orchestrator::elements_draw::DrawOp],
+    ) -> Result<(), Error> {
+        self.inner.draw_legend_ops_math(ops)
     }
 
     fn begin_composite_group(

@@ -1299,6 +1299,7 @@ fn paint_eq(a: &CanonicalSvgPaint, b: &CanonicalSvgPaint) -> bool {
                 color: c1,
                 background: bg1,
                 origin: o1,
+                transform: t1,
             },
             CanonicalSvgPaint::Hatch {
                 angle: b1,
@@ -1307,6 +1308,7 @@ fn paint_eq(a: &CanonicalSvgPaint, b: &CanonicalSvgPaint) -> bool {
                 color: c2,
                 background: bg2,
                 origin: o2,
+                transform: t2,
             },
         ) => {
             canon_bits(*a1) == canon_bits(*b1)
@@ -1316,6 +1318,7 @@ fn paint_eq(a: &CanonicalSvgPaint, b: &CanonicalSvgPaint) -> bool {
                 && bg1 == bg2
                 && canon_bits(o1.0) == canon_bits(o2.0)
                 && canon_bits(o1.1) == canon_bits(o2.1)
+                && t1 == t2
         }
         (
             CanonicalSvgPaint::Tile {

@@ -111,6 +111,7 @@ pub(crate) struct GuideCounts {
     pub(crate) lines: u32,
     pub(crate) fills: u32,
     pub(crate) images: u32,
+    pub(crate) builds: u32,
     pub(crate) primary_source_keys: u32,
     pub(crate) observed_pair_source_keys: u32,
     pub(crate) labeled_layer_source_keys: u32,
@@ -308,6 +309,7 @@ fn add_counts(target: &mut GuideCounts, source: GuideCounts) -> Result<()> {
     add(&mut target.lines, source.lines)?;
     add(&mut target.fills, source.fills)?;
     add(&mut target.images, source.images)?;
+    add(&mut target.builds, source.builds)?;
     add(&mut target.primary_source_keys, source.primary_source_keys)?;
     add(
         &mut target.observed_pair_source_keys,
@@ -346,7 +348,10 @@ impl PreparedGuide {
                     Some(group.orientation),
                 )
             }
-            LegendBody::Entries(entries) => (Self::authored_symbols(entries, theme, counts)?, None),
+            LegendBody::Entries(entries) => (
+                Self::authored_symbols(entries, theme, counts, operation)?,
+                None,
+            ),
             LegendBody::Colorbar(scale) => (
                 GuideSectionBody::ContinuousColor(crate::data::source::source_arc(
                     super::descriptor::ContinuousDescriptor::authored(
@@ -644,6 +649,7 @@ impl PreparedGuide {
     pub(crate) fn authored_symbol(
         symbol: &crate::guides::LegendSymbol,
         theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<Self>> {
         crate::operation::check()?;
         if symbol.0.is_empty() {
@@ -655,7 +661,7 @@ impl PreparedGuide {
             sections: 1,
             ..GuideCounts::default()
         };
-        let ordered = Self::resolve_symbol_parts(symbol, theme, &mut counts)?;
+        let ordered = Self::resolve_symbol_parts(symbol, theme, &mut counts, operation)?;
         let section = PreparedGuideSection {
             identity: GuideSectionIdentity::Authored(0),
             display_title: None,
@@ -676,15 +682,17 @@ impl PreparedGuide {
         symbol: &crate::guides::LegendSymbol,
         theme: &crate::theme::ResolvedTheme,
         counts: &mut GuideCounts,
+        operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<[super::Glyph]>> {
         use super::Glyph;
         let parts = crate::data::source::collect_source(symbol.0.iter().map(|part| {
-            let glyph = Glyph::resolve(part, theme)?;
+            let glyph = Glyph::resolve(part, theme, Some(operation))?;
             let counter = match &glyph {
                 Glyph::Point(_) => &mut counts.points,
                 Glyph::Line(_) => &mut counts.lines,
                 Glyph::Fill(_) => &mut counts.fills,
                 Glyph::Image(_) => &mut counts.images,
+                Glyph::Build(_) => &mut counts.builds,
             };
             add(counter, 1)?;
             Ok(glyph)
@@ -697,10 +705,11 @@ impl PreparedGuide {
         entries: &[crate::guides::LegendEntry],
         theme: &crate::theme::ResolvedTheme,
         counts: &mut GuideCounts,
+        operation: &crate::font::canonical::OperationContext,
     ) -> Result<GuideSectionBody> {
         let entries = crate::data::source::collect_source(entries.iter().enumerate().map(
             |(ordinal, entry)| {
-                let ordered = Self::resolve_symbol_parts(&entry.symbol, theme, counts)?;
+                let ordered = Self::resolve_symbol_parts(&entry.symbol, theme, counts, operation)?;
                 Ok(PreparedGuideEntry {
                     identity: GuideEntryIdentity::Authored(count(ordinal)?),
                     display_label: Arc::clone(&entry.label),
