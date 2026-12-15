@@ -63,6 +63,7 @@ impl Projection {
             (unit, scaled_range)
         };
         let pixel_box = panel.as_tuple();
+        let category_count = self.category_counts[usize::from(source_side == AxisSide::Left)];
         let transforms = if !mapping.reversed && mapping.map.is_none() {
             None
         } else {
@@ -96,7 +97,11 @@ impl Projection {
             x_range,
             y_range,
             pixel_box,
-            category_counts: [None; 2],
+            category_counts: if target_horizontal {
+                [category_count, None]
+            } else {
+                [None, category_count]
+            },
             transforms,
         })
     }
