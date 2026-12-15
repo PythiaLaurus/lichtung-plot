@@ -316,8 +316,6 @@ fn finish_selected_interior(
                 &panel_path,
                 result.layout.projection.clone(),
                 root_h,
-                [host_temporal[0].cloned(), host_temporal[1].cloned()],
-                host_cat_vecs.clone(),
                 source.layer_draw_order_spec().to_vec(),
             );
         }

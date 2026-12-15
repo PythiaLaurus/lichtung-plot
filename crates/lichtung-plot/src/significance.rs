@@ -176,24 +176,51 @@ pub(crate) fn series_keys(
     level_keys(values, chart.get_labels(), levels)
 }
 
+fn missing_level(labels: &crate::formatting::Labels, level: &str) -> Error {
+    Error::Render(
+        format!(
+            "categorical level {} has no original key",
+            labels.describe_identity(level)
+        )
+        .into(),
+    )
+}
+
 fn level_keys(
     values: Option<&CategoryValues>,
     labels: &crate::formatting::Labels,
     levels: &[String],
 ) -> Result<Vec<RawKey>, Error> {
+    if levels.is_empty() {
+        crate::operation::check()?;
+        return Ok(Vec::new());
+    }
+    let Some(values) = values else {
+        return crate::data::source::collect_source(levels.iter().map(|level| {
+            labels
+                .captured_identity(level)
+                .map(|(key, _)| key.clone())
+                .ok_or_else(|| missing_level(labels, level))
+        }));
+    };
+    let keys = values.level_keys()?;
+    let mut by_level = std::collections::HashMap::new();
+    crate::operation::check()?;
+    by_level
+        .try_reserve(values.levels().len())
+        .map_err(|error| {
+            Error::Render(format!("categorical level key index storage: {error}").into())
+        })?;
+    for (level, key) in values.levels().iter().zip(keys) {
+        crate::operation::check()?;
+        by_level.insert(level.as_str(), key);
+    }
     crate::data::source::collect_source(levels.iter().map(|level| {
-        values
-            .and_then(|values| values.key_for_level(level))
-            .or_else(|| labels.captured_identity(level).map(|(k, _)| k.clone()))
-            .ok_or_else(|| {
-                Error::Render(
-                    format!(
-                        "categorical level {} has no original key",
-                        labels.describe_identity(level)
-                    )
-                    .into(),
-                )
-            })
+        by_level
+            .get(level.as_str())
+            .cloned()
+            .or_else(|| labels.captured_identity(level).map(|(key, _)| key.clone()))
+            .ok_or_else(|| missing_level(labels, level))
     }))
 }
 

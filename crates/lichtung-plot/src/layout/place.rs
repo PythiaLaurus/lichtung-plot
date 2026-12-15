@@ -1,7 +1,7 @@
 //! Placement coordinates in a frozen scene's CSS-pixel frame.
 
 use super::{Insets, LengthUnit, Rect, RectRef};
-use crate::coordinates::AxisRef;
+use crate::coordinates::{AxisRef, DataPosition, IntoDataPosition};
 use crate::{Error, Result};
 
 /// A point of an object viewport, measured downwards from its top-left.
@@ -166,7 +166,7 @@ pub(super) enum PointTarget {
     On(RectRef, Anchor),
     Axes(RectAxisPosition, RectAxisPosition),
     Project {
-        point: (f64, f64),
+        point: DataPosition,
         panel: Option<super::PanelPath>,
     },
 }
@@ -218,11 +218,11 @@ impl PlacePoint {
         })
     }
 
-    /// Place at a scientific data coordinate `(x, y)` projected by the target panel (`04`).
-    pub fn project(point: (f64, f64)) -> Result<Self> {
+    /// Place at a typed scientific data coordinate projected by the target panel (`04`).
+    pub fn project(point: impl IntoDataPosition) -> Result<Self> {
         Ok(Self {
             target: PointTarget::Project {
-                point: finite_point(point)?,
+                point: point.into_data_position()?,
                 panel: None,
             },
             offset: (0., 0.),
@@ -244,9 +244,9 @@ impl PlacePoint {
 
     /// Inspect the projected target coordinates and optional panel path, if any.
     #[must_use]
-    pub const fn projected_target(&self) -> Option<((f64, f64), Option<&super::PanelPath>)> {
+    pub fn projected_target(&self) -> Option<(&DataPosition, Option<&super::PanelPath>)> {
         match &self.target {
-            PointTarget::Project { point, panel } => Some((*point, panel.as_ref())),
+            PointTarget::Project { point, panel } => Some((point, panel.as_ref())),
             _ => None,
         }
     }
@@ -266,13 +266,13 @@ impl PlacePoint {
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
-        project: &impl Fn((f64, f64), Option<&super::PanelPath>) -> Result<(f64, f64)>,
+        project: &impl Fn(&DataPosition, Option<&super::PanelPath>) -> Result<(f64, f64)>,
     ) -> Result<(f64, f64)> {
         let point = match &self.target {
             PointTarget::Absolute(point) => *point,
             PointTarget::On(reference, anchor) => anchor.point(rect(reference)?)?,
             PointTarget::Axes(x, y) => (x.resolve(rect)?, y.resolve(rect)?),
-            PointTarget::Project { point, panel } => project(*point, panel.as_ref())?,
+            PointTarget::Project { point, panel } => project(point, panel.as_ref())?,
         };
         finite_point((point.0 + self.offset.0, point.1 + self.offset.1))
     }
@@ -318,7 +318,7 @@ impl BoxTarget {
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
-        project: &impl Fn((f64, f64), Option<&super::PanelPath>) -> Result<(f64, f64)>,
+        project: &impl Fn(&DataPosition, Option<&super::PanelPath>) -> Result<(f64, f64)>,
     ) -> Result<Rect> {
         let bounds = match &self.target {
             RectTarget::Absolute(rect) => *rect,
