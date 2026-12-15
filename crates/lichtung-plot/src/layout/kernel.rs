@@ -427,12 +427,8 @@ impl PreparedStage<'_> {
         additional: usize,
         payload: &str,
     ) -> Result<(), Error> {
-        self.reservations.reserve_additional(
-            ReservationStage::Prepared,
-            values,
-            additional,
-            payload,
-        )
+        self.reservations
+            .reserve_growth(ReservationStage::Prepared, values, additional, payload)
     }
 
     pub(crate) fn reserve_prepared_string(
@@ -444,8 +440,19 @@ impl PreparedStage<'_> {
         self.reservations
             .enter(ReservationStage::Prepared, payload)?;
         crate::operation::check()?;
+        let needed = value.len().checked_add(additional).ok_or_else(|| {
+            reservation_error(
+                ReservationStage::Prepared,
+                payload,
+                "string capacity overflow",
+            )
+        })?;
+        if needed <= value.capacity() {
+            return Ok(());
+        }
+        let capacity = needed.max(value.capacity().saturating_mul(2));
         value
-            .try_reserve_exact(additional)
+            .try_reserve_exact(capacity - value.len())
             .map_err(|error| reservation_error(ReservationStage::Prepared, payload, error))
     }
 
@@ -527,6 +534,30 @@ impl ReservationDriver {
         crate::operation::check()?;
         values
             .try_reserve_exact(additional)
+            .map_err(|error| reservation_error(stage, payload, error))
+    }
+
+    fn reserve_growth<T>(
+        &mut self,
+        stage: ReservationStage,
+        values: &mut Vec<T>,
+        additional: usize,
+        payload: &str,
+    ) -> Result<(), Error> {
+        self.enter(stage, payload)?;
+        crate::operation::check()?;
+        let needed = values
+            .len()
+            .checked_add(additional)
+            .ok_or_else(|| reservation_error(stage, payload, "length overflow"))?;
+        if needed <= values.capacity() {
+            return Ok(());
+        }
+        // Incremental prepared producers grow geometric capacity while retaining
+        // existing spare capacity and the stage/cancellation checks above.
+        let capacity = needed.max(values.capacity().saturating_mul(2));
+        values
+            .try_reserve_exact(capacity - values.len())
             .map_err(|error| reservation_error(stage, payload, error))
     }
 
