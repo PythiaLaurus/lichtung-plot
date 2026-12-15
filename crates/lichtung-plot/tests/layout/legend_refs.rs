@@ -208,41 +208,83 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
 }
 
 #[test]
-fn replace_reuses_native_alpha_interval_members() -> Result<()> {
-    let alpha = AlphaValues::threshold(
-        NumericValues::new("confidence", [1., 4., 6., 9.]),
-        [5.],
-        [0.2, 0.8],
-    )?;
-    let out = Plot::scatter(
-        NumericValues::new("x", [1., 2., 3., 4.]),
-        NumericValues::new("y", [2., 1., 4., 3.]),
+fn replace_alpha_reference_formats_only_the_selected_channel_once() -> Result<()> {
+    use lichtung_plot::{data::Bounds, formatting::NumericLabels, NumericFormat};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let calls = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
+    let format = |kind: &'static str, counter: Arc<AtomicUsize>| {
+        NumericFormat::default().set_function(move |ctx| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(NumericLabels::new(
+                ctx.values()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| format!("{kind}-{index}"))
+                    .collect(),
+            ))
+        })
+    };
+    let plot = Plot::point_interval(
+        CategoryValues::new("category", ["a", "b", "c"])?,
+        NumericValues::new("estimate", [1., 2., 3.]),
+        Bounds::new(
+            NumericValues::new("lower", [0., 1., 2.]),
+            NumericValues::new("upper", [2., 3., 4.]),
+        ),
     )
-    .point_alpha(AlphaEncoding::observations(alpha))?
-    .legend_content(LegendContent::replace([
-        LegendRef::group(LegendGroupKind::Alpha)
-            .field("confidence")
-            .channel(ScaleChannel::PointAlpha)
-            .alpha_interval(None::<f64>, 5.),
-        LegendRef::group(LegendGroupKind::Alpha)
-            .field("confidence")
-            .alpha_interval(5., None::<f64>),
-    ])?)
-    .render()?;
-    assert!(out
-        .text_metrics(TextTarget::guide_entry(0, 0))?
-        .visible_bounds()
-        .is_some());
-    assert!(out
-        .text_metrics(TextTarget::guide_entry(1, 0))?
-        .visible_bounds()
-        .is_some());
-    assert!(out.text_metrics(TextTarget::guide_entry(0, 1)).is_err());
+    .point_alpha(AlphaEncoding::observations(AlphaValues::threshold(
+        NumericValues::new("power", [1., 2., 3.]),
+        [2.5],
+        [0.3, 0.9],
+    )?))?
+    .line_alpha(AlphaEncoding::observations(AlphaValues::threshold(
+        NumericValues::new("weight", [1., 2., 3.]),
+        [2.5],
+        [0.3, 0.9],
+    )?))?
+    .point_alpha_label_format(format("point", calls[0].clone()))
+    .line_alpha_label_format(format("line", calls[1].clone()))
+    .size(900, 520);
+    let count = || {
+        (
+            calls[0].load(Ordering::SeqCst),
+            calls[1].load(Ordering::SeqCst),
+        )
+    };
+    let run = |content: LegendContent| {
+        for call in &calls {
+            call.store(0, Ordering::SeqCst);
+        }
+        plot.clone().legend_content(content).render().is_ok()
+    };
+    let power = LegendRef::group(LegendGroupKind::Alpha).field("power");
+    assert!(run(LegendContent::replace([power.clone(), power])?));
+    assert_eq!(count(), (1, 0));
+    assert!(run(LegendContent::replace([LegendRef::group(
+        LegendGroupKind::Alpha,
+    )
+    .field("weight")])?));
+    assert_eq!(count(), (0, 1));
+    assert!(!run(LegendContent::replace([LegendRef::group(
+        LegendGroupKind::Alpha
+    )])?));
+    assert_eq!(count(), (0, 0));
+    assert!(!run(LegendContent::replace([LegendRef::group(
+        LegendGroupKind::Alpha
+    )
+    .field("weight")
+    .alpha_interval(1., 2.)])?));
+    assert_eq!(count(), (0, 0));
     Ok(())
 }
 
 #[test]
 fn native_refs_reject_missing_targets_with_owner_and_keep_hidden_structural() -> Result<()> {
+    use lichtung_plot::data::{RawKey, UnavailableKey};
     use lichtung_plot::guides::LegendPolicy;
 
     let missing = LegendRef::group(LegendGroupKind::Entries)
@@ -297,5 +339,22 @@ fn native_refs_reject_missing_targets_with_owner_and_keep_hidden_structural() ->
         .unwrap_err()
         .to_string()
         .contains("mutually exclusive"));
+    let nested = LegendRef::group(LegendGroupKind::Entries).entry((true, f64::NAN));
+    assert!(LegendContent::replace([nested])
+        .unwrap_err()
+        .to_string()
+        .contains("non-finite"));
+    let unavailable = RawKey::Unavailable(UnavailableKey::new("external")?);
+    assert!(LegendContent::replace([
+        LegendRef::group(LegendGroupKind::Alpha).alpha_sample(unavailable)
+    ])
+    .unwrap_err()
+    .to_string()
+    .contains("Unavailable"));
+    let bad_pair = LegendRef::group(LegendGroupKind::Entries).entry_pair([("arm", "a")])?;
+    assert!(LegendContent::replace([bad_pair])
+        .unwrap_err()
+        .to_string()
+        .contains("exactly two"));
     Ok(())
 }
