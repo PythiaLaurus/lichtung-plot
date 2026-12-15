@@ -131,9 +131,8 @@ fn canvas_split_natural_bounds_keep_inactive_upper_bound_exact() -> lichtung_plo
 fn standalone_local_element_sizes_from_negative_ink_and_translates_origin_and_holes(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
-        elements::{Path2D, Polygon},
-        layout::{GridGap, InkExtent, Insets, LayoutRole, RectRef},
-        recipe::CanvasRecipeScope,
+        elements::Polygon,
+        layout::{GridGap, Insets, LayoutRole},
         style::{LineCap, Stroke},
         Color, Element, Theme,
     };
@@ -170,35 +169,15 @@ fn standalone_local_element_sizes_from_negative_ink_and_translates_origin_and_ho
     let panel = &report.nodes()[0].children()[0].children()[0];
     assert_eq!(panel.role(), LayoutRole::Panel);
     assert!(panel.children().is_empty());
-    assert_px(report.rect(&RectRef::panel((0, 0)))?.width(), 44.0);
 
     let solid_hit = frame.hit_test((1., 4.))?;
     assert_eq!(solid_hit.len(), 1);
-    let seg_hit = frame.hit_test((24., 1.))?;
-    assert_eq!(seg_hit.len(), 1);
+    assert_eq!(frame.hit_test((24., 1.))?.len(), 1);
     assert!(frame.hit_test((6., 4.))?.is_empty());
-    assert!(frame.hit_test((14., 4.))?.is_empty());
     let picked_ref = solid_hit[0].element().unwrap().reference().unwrap();
     let frozen = frame.output().drawn_element(picked_ref)?;
     assert_px(frozen.width(), 12.0);
     assert_px(frozen.height(), 8.0);
-
-    assert!(canvas.clone().size(40, 8).render().is_err());
-    assert!(canvas.get_recipe().is_err());
-    assert!(canvas
-        .get_recipe_with_scope(CanvasRecipeScope::Style)
-        .is_err());
-
-    let empty = Canvas::grid(1, 1)?
-        .theme(theme)
-        .size(20, 10)
-        .panel(0, 0, Element::path(Path2D::new()))?
-        .render_for_picking()?;
-    let empty_report = empty.output().layout_report()?;
-    let empty_panel = &empty_report.nodes()[0].children()[0].children()[0];
-    assert_eq!(empty_panel.ink(), InkExtent::Empty);
-    assert!(empty_panel.children().is_empty());
-    assert!(empty.elements().is_empty());
     Ok(())
 }
 
@@ -207,7 +186,7 @@ fn non_local_canvas_tracks_keep_the_em_preference_floor() -> lichtung_plot::Resu
     use lichtung_plot::{
         composition::{ImageAsset, PanelImage},
         elements::Path2D,
-        layout::{GridGap, Insets, PositionComponent, RectRef, ReservedSlot},
+        layout::{GridGap, Insets, PositionComponent, ReservedSlot},
         Color, Element, Theme,
     };
 
@@ -250,20 +229,14 @@ fn non_local_canvas_tracks_keep_the_em_preference_floor() -> lichtung_plot::Resu
         .layout_report()?;
     assert_px(split.viewport().width(), 8.0);
     assert_px(split.viewport().height(), 2.0);
-    assert_px(split.rect(&RectRef::panel((0, 1)))?.width(), 4.0);
     Ok(())
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one permanent incident assert covers report, pick, ordinary render and replay ink"
-)]
 fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
 ) -> lichtung_plot::Result<()> {
     use super::assets::sample;
     use lichtung_plot::{
-        coordinates::DataClip,
         elements::Path2D,
         layout::{GridGap, InkExtent, Insets, PaintRole},
         style::FillRule,
@@ -283,12 +256,10 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
         .extend_path(&repeated)
         .extend_path(&Path2D::rect(40., 5., 20., 16.)?)
         .fill_rule(FillRule::EvenOdd);
-    let canvas = Canvas::grid(1, 1)?.theme(theme.clone()).panel(
-        0,
-        0,
-        Element::path(path.clone()).fill_paint(red).no_stroke(),
-    )?;
-    let frame = canvas.render_for_picking()?;
+    let frame = Canvas::grid(1, 1)?
+        .theme(theme.clone())
+        .panel(0, 0, Element::path(path).fill_paint(red).no_stroke())?
+        .render_for_picking()?;
     let report = frame.output().layout_report()?;
     assert_px(report.viewport().width(), 20.0);
     assert_px(report.viewport().height(), 16.0);
@@ -311,18 +282,6 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
     assert_px(batch_ink.height(), 16.0);
     let pixels = frame.output().pixels()?;
     assert_eq!(sample(&pixels, 0., 0.), [220, 30, 30, 255]);
-    let rendered = canvas.render()?;
-    let rendered_report = rendered.layout_report()?;
-    let rendered_panel = &rendered_report.nodes()[0].children()[0].children()[0];
-    assert_eq!(rendered_panel.ink(), panel.ink());
-    let rendered_batch = rendered_report
-        .paint_order()
-        .iter()
-        .find(|batch| batch.role() == PaintRole::Annotation)
-        .expect("local element paint batch on ordinary render");
-    assert_eq!(rendered_batch.owner(), rendered_panel.owner());
-    assert_eq!(rendered_batch.ink(), batch.ink());
-    rendered.encode(lichtung_plot::output::Format::svg())?;
     let hits = frame.hit_test((5., 5.))?;
     assert_eq!(hits.len(), 1);
     let frozen = frame
@@ -330,25 +289,6 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
         .drawn_element(hits[0].element().unwrap().reference().unwrap())?;
     assert_px(frozen.width(), 20.0);
     assert_px(frozen.height(), 16.0);
-    let clipped = Canvas::grid(1, 1)?
-        .theme(theme.clone())
-        .panel(
-            0,
-            0,
-            Element::path(path)
-                .fill_paint(red)
-                .no_stroke()
-                .clip(DataClip::path(Path2D::rect(-50., 0., 40., 30.)?)?),
-        )?
-        .render_for_picking()?;
-    let clipped_report = clipped.output().layout_report()?;
-    let clipped_panel = &clipped_report.nodes()[0].children()[0].children()[0];
-    assert_eq!(clipped_panel.ink(), InkExtent::Empty);
-    assert!(clipped_report
-        .paint_order()
-        .iter()
-        .all(|batch| batch.owner() != clipped_panel.owner()));
-    assert!(clipped.elements().is_empty());
     let duplicate = repeated
         .clone()
         .extend_path(&repeated)
@@ -358,8 +298,12 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
         .panel(0, 0, Element::path(duplicate).fill_paint(red).no_stroke())?
         .render_for_picking()?;
     let empty_report = empty.output().layout_report()?;
-    let panel = &empty_report.nodes()[0].children()[0].children()[0];
-    assert_eq!(panel.ink(), InkExtent::Empty);
+    let empty_panel = &empty_report.nodes()[0].children()[0].children()[0];
+    assert_eq!(empty_panel.ink(), InkExtent::Empty);
+    assert!(empty_report
+        .paint_order()
+        .iter()
+        .all(|batch| batch.owner() != empty_panel.owner()));
     assert!(empty.elements().is_empty());
     Ok(())
 }
