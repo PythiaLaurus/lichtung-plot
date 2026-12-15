@@ -90,7 +90,7 @@ impl Output {
         self.scene
             .drawn_registry()
             .into_iter()
-            .flat_map(|registry| registry.panels())
+            .flat_map(crate::elements::drawn::DrawnRegistry::panels)
             .flat_map(|panel| panel.projection.0.custom_transform_ids())
     }
 
