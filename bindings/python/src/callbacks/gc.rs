@@ -1,6 +1,6 @@
 //! One GC object owns each cell's one physical callable reference.
 
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use lichtung_plot as core;
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError};
@@ -41,9 +41,21 @@ impl CallbackCell {
 #[pyclass(name = "_CallbackHolder", module = "lichtung_plot._native")]
 pub(crate) struct CallbackHolder {
     cell: Arc<CallbackCell>,
+    projection_identity: OnceLock<core::coordinates::ProjectionTransformId>,
 }
 
 impl CallbackHolder {
+    pub(super) fn set_projection_identity(
+        &self,
+        identity: &core::coordinates::ProjectionTransformId,
+    ) {
+        let _ = self.projection_identity.set(identity.clone());
+    }
+
+    pub(super) fn projection_identity(&self) -> Option<core::coordinates::ProjectionTransformId> {
+        self.projection_identity.get().cloned()
+    }
+
     pub(super) fn ensure_live(&self, py: Python<'_>) -> PyResult<()> {
         if interpreter::current(py)? != self.cell.interpreter {
             return Err(PyRuntimeError::new_err(
@@ -102,6 +114,12 @@ pub(super) fn holder(
         callable: Mutex::new(Some(callable.clone().unbind())),
     });
     let target = Arc::downgrade(&cell);
-    roots.push(Py::new(py, CallbackHolder { cell })?);
+    roots.push(Py::new(
+        py,
+        CallbackHolder {
+            cell,
+            projection_identity: OnceLock::new(),
+        },
+    )?);
     Ok((target, roots))
 }

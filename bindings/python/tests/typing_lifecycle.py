@@ -6,12 +6,12 @@ from io import BytesIO
 
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
-from lichtung_plot.coordinates import Axis, AxisOptions, AxisRef, CategoryLabelSelection, MinorTicks, TickGeneration, Ticks, TimeTicks
+from lichtung_plot.coordinates import Axis, AxisOptions, AxisRef, CategoryLabelSelection, GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks
 from lichtung_plot.data import Duration, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
-from lichtung_plot.guides import GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.guides import GuideHit, Legend, LegendContent, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
@@ -215,6 +215,15 @@ def axis_panel_contract(
     assert_type(borrowed_band.get_axis(), Axis[None, float, TickGeneration])
     borrow_band = Ticks.major(Axis.from_panel((0, 0), AxisRef.y()).show_labels(False))
     assert_type(borrow_band.get_axis().get_source(), tuple[PanelPath, AxisRef] | None)
+    grid = GridLines.major(axis)
+    assert_type(grid, GridLines[tuple[float, float], float, TickGeneration])
+    assert_type(grid.is_minor, bool)
+    assert_type(grid.get_axis(), Axis[tuple[float, float], float, TickGeneration])
+    assert_type(GridLines.minor(borrowed).get_axis(), Axis[None, float, TickGeneration])
+    chart = scatter(x=[0., 1.], y=[0., 1.])
+    assert_type(chart.component(grid), Scatter)
+    assert_type(chart.get_grid_lines(), tuple[GridLines, ...])
+    chart.component(axis)  # type: ignore[arg-type]
     Axis.from_panel(PanelPath.root().panel("hero"), AxisRef.x())
     Axis.from_panel("hero", "z")  # type: ignore[arg-type]
     Axis.from_panel(1, "x")  # type: ignore[arg-type]
@@ -274,15 +283,37 @@ def guide_panel_contract(guide: GuideHit) -> None:
     )
     assert_type(AlphaMapping.continuous((0., 1.), lambda value: value, samples=[0.5]), AlphaMapping)
     assert_type(LegendGroup.alpha(mapping, symbol, component=0, examples=[0.5]), LegendGroup)
+    image_asset = ImageAsset.from_svg_bytes(b"<svg/>")
+    image_symbol = LegendSymbol.image(
+        image_asset, fit="cover", position="center", key_size=(20.0, 12.0),
+    )
+    assert_type(image_symbol, LegendSymbol)
+    LegendSymbol.image(image_asset, key_size="intrinsic")
+    LegendSymbol.image(image_asset, key_size="bad")  # type: ignore[arg-type]
+    LegendSymbol.image(image_asset, fit="stretch")  # type: ignore[arg-type]
+    LegendSymbol.image("path")  # type: ignore[arg-type]
     scale = ContinuousColorScale.sequential()
     assert_type(
         LegendGroup.colorbar(scale, domain=ColorDomain(0, 1), orientation="horizontal"),
         LegendGroup,
     )
     assert_type(legend.source, Literal["shared"] | PanelPath | tuple[LegendGroup, ...])
+    assert_type(page.legend_content(prepend=keys, append=(strip,)), Canvas)
+    assert_type(page.legend_content(replace=[keys]), Canvas)
+    assert_type(page.get_legend_content(), LegendContent)
+    content = page.get_legend_content()
+    assert_type(content.is_auto, bool)
+    assert_type(content.is_replace, bool)
+    assert_type(content.prepend_groups, tuple[LegendGroup, ...])
+    assert_type(content.append_groups, tuple[LegendGroup, ...])
+    assert_type(content.replace_groups, tuple[LegendGroup, ...] | None)
+    plot = scatter(x=[0.0], y=[1.0])
+    assert_type(plot.legend_content(append=keys), Scatter)
+    assert_type(plot.get_legend_content(), LegendContent)
+    page.legend_content(prepend=keys, replace=keys)  # type: ignore[call-overload]
     assert_type(
         guide.kind,
-        Literal["swatch", "symbol", "colorbar_tick", "colorbar_bin", "axis_tick"],
+        Literal["swatch", "symbol", "image", "colorbar_tick", "colorbar_bin", "axis_tick"],
     )
     assert_type(guide.section, int | None)
     assert_type(guide.index, int)

@@ -10,197 +10,276 @@ use crate::{Error, Result};
 impl Canvas {
     #[expect(
         clippy::too_many_lines,
-        reason = "one actual grid traversal retains all canonical cell and owner states"
+        reason = "one actual layout traversal retains all canonical grid cells and free panel owners"
     )]
-    pub(crate) fn report_grid(
+    pub(crate) fn report_layout(
         &self,
         plan: &OwnedCanvasPlan,
         root_height: f64,
-    ) -> Result<(LayoutNode, Vec<GridCellReport>)> {
-        let mut grid = LayoutNode::new(
-            PanelPath::root(),
-            LayoutRole::Grid,
-            Rect::from_panel(plan.grid.tracks.bounds(), root_height)?,
-            None,
-        );
-        let mut cells = Vec::new();
-        let count = self.placements.len();
-        crate::data::source::reserve_source(&mut cells, count)?;
-        crate::data::source::reserve_source(&mut grid.children, self.placements.slots().count())?;
+    ) -> Result<(Option<LayoutNode>, Vec<LayoutNode>, Vec<GridCellReport>)> {
         let mut plots = plan.plots.iter();
         let mut rulers = plan.axes.iter();
         let mut text_panels = plan.text_panels.iter();
         let mut guide_panels = plan.guide_panels.iter().peekable();
+        let mut element_panels = plan.element_panels.iter();
         let mut fixed_panels = plan.fixed_panels.iter();
-        for index in 0..count {
-            let row = index / self.columns;
-            let column = index % self.columns;
-            let slot = self.placements.slot(index);
-            let anchor = self
-                .placements
-                .anchor(row, column)
-                .map(|owner| (owner / self.columns, owner % self.columns));
-            let state = match &slot {
-                Some(slot) if slot.is_filled() => GridCellState::Filled,
-                Some(slot) if slot.reservation().is_some() => GridCellState::Reserved,
-                Some(_) => GridCellState::Vacant,
-                None if anchor.is_some() => GridCellState::Covered,
-                None => GridCellState::Empty,
-            };
-            cells.push(GridCellReport {
-                row,
-                column,
-                state,
-                anchor,
-                allocated: Rect::from_panel(plan.grid.tracks.cell(row, column), root_height)?,
-                slot,
-            });
-            let Some(allocation) = plan.grid.owners[index] else {
-                continue;
-            };
-            let owner = PanelPath::root().panel(row, column);
-            let allocated = Rect::from_panel(allocation, root_height)?;
-            let mut node = match state {
-                GridCellState::Reserved | GridCellState::Vacant => {
-                    let mut node = LayoutNode::new(
-                        owner,
-                        if state == GridCellState::Reserved {
-                            LayoutRole::ReservedSlot
-                        } else {
-                            LayoutRole::VacantSlot
-                        },
-                        allocated,
-                        Some(RectRef::slot(row, column)),
-                    );
-                    node.ink = InkExtent::Empty;
-                    node
-                }
-                GridCellState::Filled => {
-                    if let Some(source) = self.placements.plot(index) {
-                        let plot = plots
-                            .next()
-                            .filter(|panel| panel.anchor.0 == index)
-                            .ok_or_else(|| {
-                                Error::Render("accepted Canvas Plot has no report owner".into())
-                            })?;
-                        report_plot(plot, source, allocated, root_height)?
-                    } else if self.placements.axis(index).is_some() {
-                        let axis =
-                            rulers.next().filter(|a| a.anchor == index).ok_or_else(|| {
-                                Error::Render("accepted Canvas axis has no report owner".into())
-                            })?;
+        let grid_count = self.placements.grid_len();
+        let mut cells = Vec::new();
+        let grid = if let Some(tracks) = &plan.grid.tracks {
+            let mut grid = LayoutNode::new(
+                PanelPath::root(),
+                LayoutRole::Grid,
+                Rect::from_panel(tracks.bounds(), root_height)?,
+                None,
+            );
+            crate::data::source::reserve_source(&mut cells, grid_count)?;
+            crate::data::source::reserve_source(
+                &mut grid.children,
+                self.placements.slots().count(),
+            )?;
+            for index in 0..grid_count {
+                let row = index / self.columns;
+                let column = index % self.columns;
+                let slot = self.placements.slot(index);
+                let anchor = self
+                    .placements
+                    .anchor(row, column)
+                    .map(|owner| (owner / self.columns, owner % self.columns));
+                let state = match &slot {
+                    Some(slot) if slot.is_filled() => GridCellState::Filled,
+                    Some(slot) if slot.reservation().is_some() => GridCellState::Reserved,
+                    Some(_) => GridCellState::Vacant,
+                    None if anchor.is_some() => GridCellState::Covered,
+                    None => GridCellState::Empty,
+                };
+                cells.push(GridCellReport {
+                    row,
+                    column,
+                    state,
+                    anchor,
+                    allocated: Rect::from_panel(tracks.cell(row, column), root_height)?,
+                    slot,
+                });
+                let Some(allocation) = plan.grid.owners[index] else {
+                    continue;
+                };
+                let owner = PanelPath::root().panel(row, column);
+                let allocated = Rect::from_panel(allocation, root_height)?;
+                let mut node = match state {
+                    GridCellState::Reserved | GridCellState::Vacant => {
                         let mut node = LayoutNode::new(
-                            owner.clone(),
-                            LayoutRole::AxisPanel,
+                            owner,
+                            if state == GridCellState::Reserved {
+                                LayoutRole::ReservedSlot
+                            } else {
+                                LayoutRole::VacantSlot
+                            },
                             allocated,
-                            Some(RectRef::panel(owner.clone())),
+                            Some(RectRef::slot(row, column)),
                         );
-                        if let Some(plan) = &axis.plan {
-                            let mut spine = LayoutNode::new(
-                                owner.clone(),
-                                LayoutRole::AxisSpine,
-                                Rect::from_panel(plan.spine(), root_height)?,
-                                Some(RectRef::decoration(&owner, LayoutRole::AxisSpine, 0)),
-                            );
-                            spine.ink = plan
-                                .spine_ink()
-                                .map(|r| Rect::from_panel(r, root_height))
-                                .transpose()?
-                                .map_or(InkExtent::Empty, InkExtent::Bounds);
-                            node.children.push(spine);
-                        }
+                        node.ink = InkExtent::Empty;
                         node
-                    } else if let Some(payload @ (Payload::Legend(_) | Payload::Symbol(_))) =
-                        self.placements.payload(index)
-                    {
-                        let mut node = LayoutNode::new(
-                            owner.clone(),
-                            LayoutRole::Panel,
-                            allocated,
-                            Some(RectRef::panel(owner.clone())),
-                        );
-                        if let Some(panel) = guide_panels.next_if(|panel| panel.anchor == index) {
-                            node.children.push(panel.draw.report_node(
-                                &owner,
-                                root_height,
-                                panel.role == crate::layout::PaintRole::SharedLegend,
-                            )?);
-                        } else if matches!(payload, Payload::Symbol(_))
-                            || matches!(
-                                payload,
-                                Payload::Legend(legend)
-                                    if matches!(
-                                        legend.source(),
-                                        crate::guides::LegendSource::Groups(_)
-                                    )
-                            )
-                        {
-                            return Err(Error::Render(
-                                "accepted Canvas guide has no report owner".into(),
-                            ));
-                        }
-                        node
-                    } else if let Some(fixed) = self.placements.fixed(index) {
-                        let (_, panel) = fixed_panels
-                            .next()
-                            .filter(|(anchor, _)| *anchor == index)
-                            .ok_or_else(|| {
-                                Error::Render("accepted Canvas image has no report owner".into())
-                            })?;
-                        let role = if fixed.is_frozen() {
-                            LayoutRole::FrozenPanel
-                        } else {
-                            LayoutRole::ImagePanel
-                        };
-                        let mut node = LayoutNode::new(
-                            owner.clone(),
-                            role,
-                            allocated,
-                            Some(RectRef::panel(owner.clone())),
-                        );
-                        node.children.push(LayoutNode::new(
-                            owner.clone(),
-                            LayoutRole::ObjectFrame,
-                            panel.frame,
-                            Some(RectRef::decoration(&owner, LayoutRole::ObjectFrame, 0)),
-                        ));
-                        node
-                    } else {
-                        text_panels
-                            .next()
-                            .filter(|panel| panel.anchor == index)
-                            .ok_or_else(|| {
-                                Error::Render("accepted Canvas prose has no report owner".into())
-                            })?;
-                        LayoutNode::new(
-                            owner.clone(),
-                            LayoutRole::TextPanel,
-                            allocated,
-                            Some(RectRef::panel(owner)),
-                        )
                     }
-                }
-                _ => {
-                    return Err(Error::Render(
-                        "nonanchor Canvas cell has an allocated owner".into(),
-                    ))
-                }
-            };
-            node.measured = plan.grid.owner_minima[index];
-            grid.children.push(node);
+                    GridCellState::Filled => self.report_filled_owner(
+                        index,
+                        owner,
+                        allocated,
+                        root_height,
+                        &mut plots,
+                        &mut rulers,
+                        &mut text_panels,
+                        &mut guide_panels,
+                        &mut element_panels,
+                        &mut fixed_panels,
+                    )?,
+                    _ => {
+                        return Err(Error::Render(
+                            "nonanchor Canvas cell has an allocated owner".into(),
+                        ))
+                    }
+                };
+                node.measured = plan.grid.owner_minima[index];
+                grid.children.push(node);
+            }
+            append_grid_decorations(&mut grid, plan, root_height)?;
+            Some(grid)
+        } else {
+            None
+        };
+        let free_count = self.placements.free_count();
+        let mut free_nodes = Vec::new();
+        let extra = usize::from(grid.is_none() && plan.shared_guide.is_some());
+        crate::data::source::reserve_source(
+            &mut free_nodes,
+            free_count
+                .checked_add(extra)
+                .ok_or_else(|| Error::Render("Canvas free report count overflowed".into()))?,
+        )?;
+        for order in 0..free_count {
+            let index = grid_count + order;
+            let owner = self.placements.owner_path(index);
+            let allocated = Rect::from_panel(plan.grid.free_owners()[order], root_height)?;
+            let mut node = self.report_filled_owner(
+                index,
+                owner,
+                allocated,
+                root_height,
+                &mut plots,
+                &mut rulers,
+                &mut text_panels,
+                &mut guide_panels,
+                &mut element_panels,
+                &mut fixed_panels,
+            )?;
+            node.measured = Some(plan.grid.free_owner_minima()[order]);
+            free_nodes.push(node);
+        }
+        if grid.is_none() {
+            if let Some(guide) = &plan.shared_guide {
+                free_nodes.push(guide.report_node(&PanelPath::root(), root_height, true)?);
+            }
         }
         if plots.next().is_some()
             || rulers.next().is_some()
             || text_panels.next().is_some()
             || guide_panels.next().is_some()
+            || element_panels.next().is_some()
             || fixed_panels.next().is_some()
         {
             return Err(Error::Render(
                 "accepted Canvas has unmatched report owners".into(),
             ));
         }
-        append_grid_decorations(&mut grid, plan, root_height)?;
-        Ok((grid, cells))
+        Ok((grid, free_nodes, cells))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "consumes the ordered per-kind plan iterators for one filled Canvas owner"
+    )]
+    fn report_filled_owner<'a>(
+        &self,
+        index: usize,
+        owner: PanelPath,
+        allocated: Rect,
+        root_height: f64,
+        plots: &mut std::slice::Iter<'a, OwnedCanvasPlot>,
+        rulers: &mut std::slice::Iter<'a, super::axis::AxisPanel>,
+        text_panels: &mut std::slice::Iter<'a, super::TextPanelPlan>,
+        guide_panels: &mut std::iter::Peekable<
+            std::slice::Iter<'a, super::guide_panel::GuidePanelPlan>,
+        >,
+        element_panels: &mut std::slice::Iter<'a, super::element_panel::ElementPanelPlan>,
+        fixed_panels: &mut std::slice::Iter<'a, (usize, crate::composition::PlacedContent)>,
+    ) -> Result<LayoutNode> {
+        if let Some(source) = self.placements.plot(index) {
+            let plot = plots
+                .next()
+                .filter(|panel| panel.anchor.0 == index)
+                .ok_or_else(|| Error::Render("accepted Canvas Plot has no report owner".into()))?;
+            report_plot(plot, source, allocated, root_height)
+        } else if self.placements.axis(index).is_some() {
+            let axis = rulers
+                .next()
+                .filter(|a| a.anchor == index)
+                .ok_or_else(|| Error::Render("accepted Canvas axis has no report owner".into()))?;
+            let mut node = LayoutNode::new(
+                owner.clone(),
+                LayoutRole::AxisPanel,
+                allocated,
+                Some(RectRef::panel(owner.clone())),
+            );
+            if let Some(plan) = &axis.plan {
+                let mut spine = LayoutNode::new(
+                    owner.clone(),
+                    LayoutRole::AxisSpine,
+                    Rect::from_panel(plan.spine(), root_height)?,
+                    Some(RectRef::decoration(&owner, LayoutRole::AxisSpine, 0)),
+                );
+                spine.ink = plan
+                    .spine_ink()
+                    .map(|r| Rect::from_panel(r, root_height))
+                    .transpose()?
+                    .map_or(InkExtent::Empty, InkExtent::Bounds);
+                node.children.push(spine);
+            }
+            Ok(node)
+        } else if let Some(payload @ (Payload::Legend(_) | Payload::Symbol(_))) =
+            self.placements.payload(index)
+        {
+            let mut node = LayoutNode::new(
+                owner.clone(),
+                LayoutRole::Panel,
+                allocated,
+                Some(RectRef::panel(owner.clone())),
+            );
+            if let Some(panel) = guide_panels.next_if(|panel| panel.anchor == index) {
+                node.children.push(panel.draw.report_node(
+                    &owner,
+                    root_height,
+                    panel.role == crate::layout::PaintRole::SharedLegend,
+                )?);
+            } else if matches!(payload, Payload::Symbol(_))
+                || matches!(
+                    payload,
+                    Payload::Legend(legend)
+                        if matches!(legend.source(), crate::guides::LegendSource::Groups(_))
+                )
+            {
+                return Err(Error::Render(
+                    "accepted Canvas guide has no report owner".into(),
+                ));
+            }
+            Ok(node)
+        } else if self.placements.element(index).is_some() {
+            element_panels
+                .next()
+                .filter(|panel| panel.anchor == index)
+                .ok_or_else(|| {
+                    Error::Render("accepted Canvas element has no report owner".into())
+                })?;
+            Ok(LayoutNode::new(
+                owner.clone(),
+                LayoutRole::Panel,
+                allocated,
+                Some(RectRef::panel(owner)),
+            ))
+        } else if let Some(fixed) = self.placements.fixed(index) {
+            let (_, panel) = fixed_panels
+                .next()
+                .filter(|(anchor, _)| *anchor == index)
+                .ok_or_else(|| Error::Render("accepted Canvas image has no report owner".into()))?;
+            let role = if fixed.is_frozen() {
+                LayoutRole::FrozenPanel
+            } else {
+                LayoutRole::ImagePanel
+            };
+            let mut node = LayoutNode::new(
+                owner.clone(),
+                role,
+                allocated,
+                Some(RectRef::panel(owner.clone())),
+            );
+            node.children.push(LayoutNode::new(
+                owner.clone(),
+                LayoutRole::ObjectFrame,
+                panel.frame,
+                Some(RectRef::decoration(&owner, LayoutRole::ObjectFrame, 0)),
+            ));
+            Ok(node)
+        } else {
+            text_panels
+                .next()
+                .filter(|panel| panel.anchor == index)
+                .ok_or_else(|| Error::Render("accepted Canvas prose has no report owner".into()))?;
+            Ok(LayoutNode::new(
+                owner.clone(),
+                LayoutRole::TextPanel,
+                allocated,
+                Some(RectRef::panel(owner)),
+            ))
+        }
     }
 }
 

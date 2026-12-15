@@ -36,6 +36,7 @@ pub(crate) fn assign(
         [0, 0],
         gap,
         None,
+        &[],
         true,
         scope,
     ))?;

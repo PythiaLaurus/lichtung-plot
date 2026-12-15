@@ -341,6 +341,7 @@ fn measure(
         [0, 0],
         column_gap,
         Some(em),
+        &[],
         true,
         scope,
     )? {
@@ -477,6 +478,7 @@ fn measure(
         [0, 0],
         row_gap,
         Some(em),
+        &[],
         true,
         scope,
     )? {

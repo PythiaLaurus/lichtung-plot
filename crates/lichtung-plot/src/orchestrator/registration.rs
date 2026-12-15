@@ -173,6 +173,7 @@ impl EffectiveScaleOverrides {
 pub(crate) struct Scope {
     pub(crate) id: PlotOccurrenceId,
     pub(crate) address: crate::layout::ComponentAddress,
+    pub(crate) canvas_slot: Option<usize>,
     pub(crate) numeric_owner: crate::numeric::context::OwnerInfo,
     pub(crate) axis_numeric_owner: crate::numeric::context::OwnerInfo,
     pub(crate) rows: RowSelection,
@@ -193,6 +194,8 @@ impl Scope {
         let mut panel = crate::layout::PanelPath::root();
         if let Some((row, column)) = self.numeric_owner.canvas {
             panel = panel.panel(row, column);
+        } else if let Some(id) = self.numeric_owner.free_panel {
+            panel = panel.free_panel(id);
         }
         if let Some(facet) = &self.numeric_owner.original_facet {
             panel = panel.facet(facet.clone());
@@ -228,6 +231,7 @@ impl Scope {
                 layer_slot: None,
             },
             address,
+            canvas_slot: None,
             numeric_owner,
             axis_numeric_owner,
             rows,
@@ -633,6 +637,7 @@ impl<'src> PlotRegistryBuilder<'src> {
                 layer_slot: None,
             },
             address,
+            canvas_slot: None,
             numeric_owner,
             axis_numeric_owner,
             rows,

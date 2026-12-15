@@ -424,6 +424,8 @@ impl<'src, 'op> PlotData<'src, 'op> {
         let mut panel = PanelPath::root();
         if let Some((row, column)) = self.scope.numeric_owner.canvas {
             panel = panel.panel(row, column);
+        } else if let Some(id) = self.scope.numeric_owner.free_panel {
+            panel = panel.free_panel(id);
         }
         if let Some(facet) = self.numeric_facet {
             panel = panel.facet(facet.clone());

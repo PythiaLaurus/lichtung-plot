@@ -1001,12 +1001,15 @@ impl PreparedTextRequirement {
                         }
                     }
                 } else if let Some(guide) = root_guide {
-                    let guide_parent =
-                        if plot.has_facets() || base.leaf_role() == AddressRole::CanvasCell {
-                            base.clone()
-                        } else {
-                            base.child(AddressRole::PlotBody, 0)?
-                        };
+                    let guide_parent = if plot.has_facets()
+                        || matches!(
+                            base.leaf_role(),
+                            AddressRole::CanvasCell | AddressRole::CanvasFreePanel
+                        ) {
+                        base.clone()
+                    } else {
+                        base.child(AddressRole::PlotBody, 0)?
+                    };
                     let role = if kind == PlotKind::Matrix {
                         AddressRole::InsideGuide
                     } else if matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm) {

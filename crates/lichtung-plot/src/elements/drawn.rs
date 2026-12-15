@@ -619,6 +619,15 @@ impl DrawnEntry {
     }
 }
 
+/// Coordinate domain kind of one captured primary panel axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PanelAxisKind {
+    Numeric,
+    Temporal(crate::coordinates::time::TemporalKind),
+    Categorical,
+    Unprojected,
+}
+
 /// Recorded winning-pass projection metadata for one rendered native panel.
 #[derive(Debug)]
 pub(crate) struct CapturedPanelProjection {
@@ -626,6 +635,7 @@ pub(crate) struct CapturedPanelProjection {
     pub(crate) projection: std::panic::AssertUnwindSafe<Projection>,
     pub(crate) root_size: (f64, f64),
     pub(crate) root_id: InstanceId,
+    pub(crate) axis_kinds: [PanelAxisKind; 2],
 }
 
 impl Clone for CapturedPanelProjection {
@@ -635,7 +645,59 @@ impl Clone for CapturedPanelProjection {
             projection: std::panic::AssertUnwindSafe(self.projection.0.clone()),
             root_size: self.root_size,
             root_id: self.root_id.clone(),
+            axis_kinds: self.axis_kinds,
         }
+    }
+}
+
+impl CapturedPanelProjection {
+    pub(crate) const fn is_scientific(&self) -> bool {
+        !matches!(self.axis_kinds[0], PanelAxisKind::Unprojected)
+            && !matches!(self.axis_kinds[1], PanelAxisKind::Unprojected)
+    }
+
+    pub(crate) fn project_numeric_css(&self, point: (f64, f64)) -> Result<(f64, f64)> {
+        for (axis_name, kind) in ["x-axis", "y-axis"].into_iter().zip(self.axis_kinds) {
+            match kind {
+                PanelAxisKind::Numeric => {}
+                PanelAxisKind::Temporal(temp) => {
+                    return Err(Error::Data(
+                        format!(
+                            "PlacePoint::project requires numeric primary axes; {axis_name} at {:?} is temporal ({})",
+                            self.panel,
+                            temp.label()
+                        )
+                        .into(),
+                    ));
+                }
+                PanelAxisKind::Categorical => {
+                    return Err(Error::Data(
+                        format!(
+                            "PlacePoint::project requires numeric primary axes; {axis_name} at {:?} is categorical",
+                            self.panel
+                        )
+                        .into(),
+                    ));
+                }
+                PanelAxisKind::Unprojected => {
+                    return Err(Error::Data(
+                        format!(
+                            "panel {:?} has no scientific {axis_name} projection",
+                            self.panel
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+        let (px, py_up) = self.projection.0.try_project(point.0, point.1)?;
+        let css_y = self.root_size.1 - py_up;
+        if !px.is_finite() || !css_y.is_finite() {
+            return Err(Error::Data(
+                "projected placement coordinates are not finite".into(),
+            ));
+        }
+        Ok((px, css_y))
     }
 }
 
@@ -654,26 +716,9 @@ impl DrawnCollector {
         Self::default()
     }
 
-    /// Record or replace the active panel's frozen projection for this trial round.
-    pub(crate) fn record_panel(
-        &mut self,
-        panel: &PanelPath,
-        projection: Projection,
-        root_size: (f64, f64),
-        root_id: InstanceId,
-    ) {
-        if let Some(slot) = self.panels.iter_mut().find(|p| &p.panel == panel) {
-            slot.projection = std::panic::AssertUnwindSafe(projection);
-            slot.root_size = root_size;
-            slot.root_id = root_id;
-        } else {
-            self.panels.push(CapturedPanelProjection {
-                panel: panel.clone(),
-                projection: std::panic::AssertUnwindSafe(projection),
-                root_size,
-                root_id,
-            });
-        }
+    /// Install the accepted winning-pass panel projections once during final capture.
+    pub(crate) fn set_panels(&mut self, panels: Vec<CapturedPanelProjection>) {
+        self.panels = panels;
     }
 
     /// Discard prior fit-trial primary entries for `panel` before recording final primary marks.
@@ -734,6 +779,47 @@ impl DrawnRegistry {
             self.panels.first()
         } else {
             None
+        }
+    }
+
+    /// Resolve one scientific panel projection for [`crate::layout::PlacePoint::project`].
+    pub(crate) fn scientific_panel_projection(
+        &self,
+        path: Option<&PanelPath>,
+    ) -> Result<&CapturedPanelProjection> {
+        if let Some(target) = path {
+            let captured = self
+                .panels
+                .iter()
+                .find(|p| &p.panel == target)
+                .ok_or_else(|| {
+                    Error::Data(
+                        format!("target output has no scientific panel at path {target:?}").into(),
+                    )
+                })?;
+            if !captured.is_scientific() {
+                return Err(Error::Data(
+                    format!("panel {target:?} has no scientific projection").into(),
+                ));
+            }
+            Ok(captured)
+        } else {
+            let mut scientific = self.panels.iter().filter(|p| p.is_scientific());
+            let Some(first) = scientific.next() else {
+                return Err(Error::Data(
+                    "target output has no scientific panel with a projection".into(),
+                ));
+            };
+            if scientific.next().is_some() {
+                let total = 2 + scientific.count();
+                return Err(Error::Data(
+                    format!(
+                        "target output has {total} scientific panels; specify PlacePoint::panel explicitly"
+                    )
+                    .into(),
+                ));
+            }
+            Ok(first)
         }
     }
 
@@ -1302,7 +1388,18 @@ fn clipped_ink_bounds_inner(
                     continue;
                 };
                 let stroke = vp.stroke.as_ref().filter(|_| stroke_pad.is_some());
-                match crate::render::ink::frozen_path(&path, has_fill, stroke, clip) {
+                let resolved = if let Some(active_clip) = clip.filter(|_| !paths.is_empty()) {
+                    crate::render::ink::frozen_path_masked(
+                        &path,
+                        has_fill,
+                        stroke,
+                        active_clip,
+                        &paths,
+                    )
+                } else {
+                    crate::render::ink::frozen_path(&path, has_fill, stroke, clip)
+                };
+                match resolved {
                     Ok(crate::layout::InkExtent::Empty) => continue,
                     Ok(crate::layout::InkExtent::Bounds(b)) => {
                         include_box(

@@ -604,6 +604,68 @@ pub(super) fn unsupported_symbol(path: &str) -> crate::Error {
     invalid(format!("{path}: LegendSymbol recipes are unsupported"))
 }
 
+pub(super) fn unsupported_element(path: &str) -> crate::Error {
+    invalid(format!(
+        "{path}: standalone local Element recipes are unsupported"
+    ))
+}
+
+fn capture_panel_payload(
+    payload: &placement::Payload,
+    origin: Option<&crate::data::DataSourceInfo>,
+    layout: bool,
+    panel: &mut InlineTable,
+    context: &mut Capture,
+    panel_path: &str,
+) -> Result<()> {
+    match payload {
+        placement::Payload::Axis(_) => return Err(unsupported_axis(panel_path)),
+        placement::Payload::Vacant => {
+            panel.insert("vacant", true.into());
+        }
+        placement::Payload::Plot(_) | placement::Payload::Text(_) if origin.is_some() => {
+            panel.insert(
+                "native",
+                context.content_reference(
+                    origin.expect("actual content binding"),
+                    "native",
+                    &format!("{panel_path}.native"),
+                )?,
+            );
+        }
+        placement::Payload::Plot(plot) => {
+            panel.insert(
+                "plot",
+                plot.capture_recipe(context, &format!("{panel_path}.plot"))?,
+            );
+        }
+        placement::Payload::Text(text) => {
+            panel.insert(
+                "text",
+                crate::recipe::boxes::capture(context, |_| Ok(text.encode()))?,
+            );
+        }
+        placement::Payload::Legend(legend) => return Err(unsupported_legend(panel_path, legend)),
+        placement::Payload::Symbol(_) => return Err(unsupported_symbol(panel_path)),
+        placement::Payload::Element(_) if !layout && origin.is_some() => {
+            panel.insert(
+                "native",
+                context.content_reference(
+                    origin.expect("actual content binding"),
+                    "native",
+                    &format!("{panel_path}.native"),
+                )?,
+            );
+        }
+        placement::Payload::Element(_) => return Err(unsupported_element(panel_path)),
+        placement::Payload::Fixed(fixed) => {
+            capture_fixed_panel(fixed, panel, context, origin, panel_path)?;
+        }
+        placement::Payload::Reserved(_) => unreachable!("actual reservation"),
+    }
+    Ok(())
+}
+
 impl Canvas {
     fn validate_recipe_topology(&self) -> Result<()> {
         self.root_size.validate()?;
@@ -611,6 +673,20 @@ impl Canvas {
         // preparation. An empty grid may be a legitimate editable layout.
         if self.placements.slots().next().is_some() {
             self.validate_structure()?;
+        }
+        Ok(())
+    }
+
+    fn validate_recipe_canvas(&self, path: &str) -> Result<()> {
+        if !self.placements.is_grid() || self.placements.has_free_panels() {
+            return Err(invalid(format!(
+                "{path}: Canvas::free() and free LayoutRect panels are not supported in recipes"
+            )));
+        }
+        if !self.x_cuts.is_empty() || !self.y_cuts.is_empty() {
+            return Err(invalid(format!(
+                "{path}: Canvas::split cut declarations are not supported in recipes"
+            )));
         }
         Ok(())
     }
@@ -640,11 +716,7 @@ impl Canvas {
         if scope == CanvasRecipeScope::Style {
             return self.capture_style(true);
         }
-        if !self.x_cuts.is_empty() || !self.y_cuts.is_empty() {
-            return Err(invalid(format!(
-                "{path}: Canvas::split cut declarations are not supported in recipes"
-            )));
-        }
+        self.validate_recipe_canvas(path)?;
         let layout = scope == CanvasRecipeScope::Layout;
         if !layout {
             self.validate_recipe_text()?;
@@ -682,51 +754,18 @@ impl Canvas {
                     placement::Payload::Axis(_)
                         | placement::Payload::Legend(_)
                         | placement::Payload::Symbol(_)
+                        | placement::Payload::Element(_)
                 )
             {
                 context.owner(&prefix, |context| {
-                    let origin = self.placements.content_origin(index);
-                    match payload {
-                        placement::Payload::Axis(_) => return Err(unsupported_axis(&panel_path)),
-                        placement::Payload::Vacant => {
-                            panel.insert("vacant", true.into());
-                        }
-                        placement::Payload::Plot(_) | placement::Payload::Text(_)
-                            if origin.is_some() =>
-                        {
-                            panel.insert(
-                                "native",
-                                context.content_reference(
-                                    origin.expect("actual content binding"),
-                                    "native",
-                                    &format!("{panel_path}.native"),
-                                )?,
-                            );
-                        }
-                        placement::Payload::Plot(plot) => {
-                            panel.insert(
-                                "plot",
-                                plot.capture_recipe(context, &format!("{panel_path}.plot"))?,
-                            );
-                        }
-                        placement::Payload::Text(text) => {
-                            panel.insert(
-                                "text",
-                                crate::recipe::boxes::capture(context, |_| Ok(text.encode()))?,
-                            );
-                        }
-                        placement::Payload::Legend(legend) => {
-                            return Err(unsupported_legend(&panel_path, legend))
-                        }
-                        placement::Payload::Symbol(_) => {
-                            return Err(unsupported_symbol(&panel_path))
-                        }
-                        placement::Payload::Fixed(fixed) => {
-                            capture_fixed_panel(fixed, &mut panel, context, origin, &panel_path)?;
-                        }
-                        placement::Payload::Reserved(_) => unreachable!("actual reservation"),
-                    }
-                    Ok(())
+                    capture_panel_payload(
+                        payload,
+                        self.placements.content_origin(index),
+                        layout,
+                        &mut panel,
+                        context,
+                        &panel_path,
+                    )
                 })?;
             }
             panels.push(Value::from(panel));

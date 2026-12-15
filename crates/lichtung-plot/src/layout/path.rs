@@ -17,6 +17,7 @@ pub enum MarginalRegion {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum PanelStep {
     Cell(usize, usize),
+    Free(usize),
     Named(String),
     Facet(FacetCell),
     Matrix(RawKey, RawKey),
@@ -73,6 +74,11 @@ impl PanelPath {
         self
     }
 
+    pub(crate) fn free_panel(mut self, id: usize) -> Self {
+        self.0.push(PanelStep::Free(id));
+        self
+    }
+
     pub(crate) fn steps(&self) -> &[PanelStep] {
         &self.0
     }
@@ -97,5 +103,11 @@ impl From<&str> for PanelPath {
 impl From<String> for PanelPath {
     fn from(name: String) -> Self {
         Self::root().panel_named(name)
+    }
+}
+
+impl From<&PanelPath> for PanelPath {
+    fn from(path: &PanelPath) -> Self {
+        path.clone()
     }
 }

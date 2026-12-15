@@ -292,6 +292,7 @@ fn build_overlay_scope(
             layer_slot: Some(entry_slot),
         },
         address: host_scope.address.child(AddressRole::MarkLayer, slot_u32)?,
+        canvas_slot: host_scope.canvas_slot,
         numeric_owner,
         axis_numeric_owner,
         rows,
@@ -742,6 +743,7 @@ pub(crate) fn unify_canvas_temporal_axes(
             CanvasAnchor::Axis(_)
             | CanvasAnchor::Text
             | CanvasAnchor::Guide(_)
+            | CanvasAnchor::Element
             | CanvasAnchor::Fixed => None,
         }
     };

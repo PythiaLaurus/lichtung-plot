@@ -3,6 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use super::ProjectionTransformId;
 use crate::numeric::binary::{units, SegmentParameter};
 use crate::numeric::format::NumericFormat;
 use crate::{Error, Result};
@@ -14,6 +15,7 @@ type ScaleFn = dyn Fn(f64) -> Result<f64> + Send + Sync + 'static;
 pub struct ScaleFunction {
     forward: Arc<ScaleFn>,
     inverse: Arc<ScaleFn>,
+    identity: ProjectionTransformId,
 }
 
 impl ScaleFunction {
@@ -26,7 +28,14 @@ impl ScaleFunction {
         Self {
             forward: Arc::new(forward),
             inverse: Arc::new(inverse),
+            identity: ProjectionTransformId::new(),
         }
+    }
+
+    /// Opaque identity of this custom transform, preserved across clones.
+    #[must_use]
+    pub fn transform_identity(&self) -> &ProjectionTransformId {
+        &self.identity
     }
 
     /// Evaluate the forward transform `data -> scale`.
@@ -223,6 +232,15 @@ impl AxisScale {
         I: Fn(f64) -> Result<f64> + Send + Sync + 'static,
     {
         Self::Function(ScaleFunction::new(forward, inverse))
+    }
+
+    /// Opaque identity of this custom transform, if it carries user callbacks.
+    #[must_use]
+    pub fn transform_identity(&self) -> Option<&ProjectionTransformId> {
+        match self {
+            Self::Function(function) => Some(function.transform_identity()),
+            _ => None,
+        }
     }
 
     /// Validate parameters of a directly constructed variant.

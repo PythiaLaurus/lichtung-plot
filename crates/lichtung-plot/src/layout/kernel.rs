@@ -153,6 +153,8 @@ pub enum AddressRole {
     CanvasRangeGroup,
     /// Canvas cell component.
     CanvasCell,
+    /// Canvas free panel component.
+    CanvasFreePanel,
     /// Facet header component.
     FacetHeader,
     /// Facet row title component.
@@ -716,14 +718,18 @@ mod cuts;
 mod feedback;
 mod tracks;
 pub(crate) use cuts::{
-    allocate_cut_axis, cut_span_positive_slope, validate_cuts, CutAxisKind, CutRequirement,
+    allocate_cut_axis, allocate_free_axis, cut_span_positive_slope, validate_cuts, CutAxisKind,
+    CutRequirement, FreeAxisRequirement,
 };
 pub(crate) use feedback::TrialOutcome;
 pub(crate) use feedback::{ChildFeedback, ChildFeedbackInputs};
 pub(crate) use feedback::{
     FeedbackKind, FeedbackRequestId, FeedbackRound, FitKind, FrameRequirements,
 };
-pub(crate) use tracks::{allocate_grid_axis, allocate_tracks, GridRequirement, TrackSpec};
+pub(crate) use tracks::{
+    allocate_grid_axis, allocate_tracks, normalize_local_tracks, GridRequirement, LocalTrackCursor,
+    TrackSpec,
+};
 
 pub(crate) fn required_length(value: f64) -> Result<f64, Error> {
     let length = LayoutScalar::from_css_pixels(value, SpatialRounding::Ceil)?;

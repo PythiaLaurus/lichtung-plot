@@ -1010,9 +1010,11 @@ fn plan_plot_attempt(
     let mut gutters = result.grid_axis_gutters.unwrap_or([0.0; 4]);
     if let Some(axes) = &panel_axes {
         let required = axes.requirements();
-        if factory.registered.policy.gutter_owner
-            == crate::orchestrator::registration::GutterOwner::Root
-        {
+        if matches!(
+            factory.registered.policy.gutter_owner,
+            crate::orchestrator::registration::GutterOwner::Root
+                | crate::orchestrator::registration::GutterOwner::FreePanel
+        ) {
             // The root cell excludes only root-owned padding/title/caption.
             // Replace the entire axis reserve, allowing contraction as well as
             // growth without spending another component's reserved space.
@@ -1312,7 +1314,15 @@ fn plan_plot_attempt(
         payload.observe_sources(round)?;
     }
     if let Some(chrome) = &chrome {
-        let (width, height) = selected.dimensions.canvas_size().layout_dimensions()?;
+        let (bound_left, bound_right, bound_bottom, bound_top) =
+            if factory.registered.policy.gutter_owner
+                == crate::orchestrator::registration::GutterOwner::FreePanel
+            {
+                (cell.x0, cell.x1, cell.y0, cell.y1)
+            } else {
+                let (width, height) = selected.dimensions.canvas_size().layout_dimensions()?;
+                (0.0, width, 0.0, height)
+            };
         let mut overflow = [0.0_f64; 4];
         for bounds in chrome.bounds() {
             round.observe_box(PixelRect::new(
@@ -1321,10 +1331,10 @@ fn plan_plot_attempt(
                 bounds.bottom,
                 bounds.top,
             ))?;
-            overflow[0] = overflow[0].max(-bounds.left);
-            overflow[1] = overflow[1].max(bounds.right - width);
-            overflow[2] = overflow[2].max(-bounds.bottom);
-            overflow[3] = overflow[3].max(bounds.top - height);
+            overflow[0] = overflow[0].max(bound_left - bounds.left);
+            overflow[1] = overflow[1].max(bounds.right - bound_right);
+            overflow[2] = overflow[2].max(bound_bottom - bounds.bottom);
+            overflow[3] = overflow[3].max(bounds.top - bound_top);
         }
         // Measured composition axes are reserved by their parent grid, including
         // overflow from its provisional cell. A child reserve would count it twice.
@@ -1336,9 +1346,11 @@ fn plan_plot_attempt(
             *extra = (*extra - (next_axis_gutters[index] - current_axis_gutters[index]).max(0.0))
                 .max(0.0);
         }
-        if factory.registered.policy.gutter_owner
-            == crate::orchestrator::registration::GutterOwner::Root
-            && overflow.iter().any(|value| *value > 0.0)
+        if matches!(
+            factory.registered.policy.gutter_owner,
+            crate::orchestrator::registration::GutterOwner::Root
+                | crate::orchestrator::registration::GutterOwner::FreePanel
+        ) && overflow.iter().any(|value| *value > 0.0)
         {
             let mut reserves = owned_ink;
             for (reserve, extra) in reserves.iter_mut().zip(overflow) {

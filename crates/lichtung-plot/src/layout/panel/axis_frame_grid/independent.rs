@@ -192,6 +192,10 @@ impl AxisSource {
         Ok((plan, None))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "standalone axis measurement carries its canonical owner path alongside projection and binding inputs"
+    )]
     pub(crate) fn measure(
         &self,
         panel: PixelRect,
@@ -199,6 +203,7 @@ impl AxisSource {
         categories: &[crate::layout::DisplayTick],
         theme: &TextRequestContext<'_, '_>,
         binding: NumericBinding<'_>,
+        owner: &crate::layout::PanelPath,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
@@ -286,7 +291,8 @@ impl AxisSource {
             None,
             tick_picking,
             theme,
-            Some(binding),
+            binding.operation,
+            owner,
             scope,
         )
     }
@@ -303,6 +309,7 @@ impl AxisSource {
         source_capture: Option<&crate::layout::panel::BorrowedAxisSource>,
         theme: &TextRequestContext<'_, '_>,
         operation: &crate::font::canonical::OperationContext,
+        owner: &crate::layout::PanelPath,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         crate::operation::check()?;
@@ -352,7 +359,8 @@ impl AxisSource {
             built.minor_scaled,
             built.tick_picking,
             theme,
-            None,
+            operation,
+            owner,
             scope,
         )
     }
@@ -400,6 +408,15 @@ impl AxisSource {
             source_nonlinear,
             "minor",
         )?;
+        let temporal_context = if labels && source_axis.tick_labels_visible {
+            source_axis
+                .temporal_context
+                .as_ref()
+                .map(crate::Text::try_copy)
+                .transpose()?
+        } else {
+            None
+        };
         admit_borrowed_text(
             theme,
             side,
@@ -410,6 +427,7 @@ impl AxisSource {
             numeric.as_deref(),
             &minor_ticks,
             minor_numeric.as_deref(),
+            temporal_context.as_ref(),
         )?;
         let title = if self.parts.title {
             self.borrowed_title_override()
@@ -419,9 +437,17 @@ impl AxisSource {
         } else {
             None
         };
+        let temporal_major = if capture_picking {
+            source_capture
+                .and_then(|capture| capture.temporal_major.as_deref())
+                .map(|values| crate::data::source::collect_source(values.iter().cloned().map(Ok)))
+                .transpose()?
+        } else {
+            None
+        };
         let tick_picking = picking::AxisTickPickData::capture(
             capture_picking,
-            None,
+            temporal_major,
             None,
             unlabelled_major,
             unlabelled_minor,
@@ -441,7 +467,7 @@ impl AxisSource {
             assigned_cells: None,
             source: source_axis.source,
             numeric,
-            temporal_context: None,
+            temporal_context,
         };
         Ok(BuiltBorrowedAxis {
             axis,
@@ -464,7 +490,8 @@ impl AxisSource {
         minor_scaled: Option<&[f64]>,
         tick_picking: Option<picking::AxisTickPickData>,
         theme: &TextRequestContext<'_, '_>,
-        temporal_binding: Option<NumericBinding<'_>>,
+        operation: &crate::font::canonical::OperationContext,
+        owner: &crate::layout::PanelPath,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
@@ -489,10 +516,7 @@ impl AxisSource {
             axis.opposite(panel, horizontal)?;
         }
         if axis.temporal_context.is_some() {
-            let binding = temporal_binding.expect("temporal axis retains numeric binding");
-            let (row, column) = binding.owner.canvas.expect("Canvas axis owner");
-            let owner = crate::layout::PanelPath::root().panel(row, column);
-            axis.register_context_owner(binding.operation, &owner, reference.clone())?;
+            axis.register_context_owner(operation, owner, reference.clone())?;
         }
         AxisPanelPlan::new(self.side, reference, panel, style, axis, tick_picking)
             .map(Some)
@@ -654,6 +678,7 @@ fn admit_borrowed_text(
     numeric: Option<&crate::numeric::set::FormattedSet>,
     minor_ticks: &[crate::layout::AxisTick],
     minor_numeric: Option<&crate::numeric::set::FormattedSet>,
+    temporal_context: Option<&crate::Text>,
 ) -> Result<()> {
     if major_labels && !ticks.is_empty() {
         if let Some(set) = numeric {
@@ -679,6 +704,24 @@ fn admit_borrowed_text(
                         )
                         .map_err(Error::from)?;
                 }
+            }
+        }
+    }
+    if major_labels {
+        if let Some(context) = temporal_context {
+            let tick_role = theme.tick_text_appearance(side);
+            if context.needs_prose() || context.get_style().is_some() {
+                theme.text.admit_explanation(context, tick_role.theme)?;
+            } else {
+                let environment = theme.text.prepared_font_environment()?;
+                environment
+                    .admit_text(
+                        tick_role.theme.get_stack(),
+                        tick_role.theme.get_weight().into(),
+                        context.as_str(),
+                        None,
+                    )
+                    .map_err(Error::from)?;
             }
         }
     }

@@ -272,8 +272,7 @@ fn finish_selected_interior(
     .transpose()?;
     let ref_ctx = context
         .canvas
-        .zip(context.registered.scope.numeric_owner.canvas)
-        .and_then(|(canvas, (r, c))| canvas.panel_ref_context(r, c))
+        .and_then(|canvas| canvas.panel_ref_context_for(&context.registered.scope))
         .unwrap_or_else(|| {
             (
                 source.identity.clone(),
@@ -281,14 +280,6 @@ fn finish_selected_interior(
                 crate::layout::PanelPath::root(),
             )
         });
-    if let Ok(mut guard) = context.operation.drawn_collector.lock() {
-        guard.record_panel(
-            &panel_path,
-            result.layout.projection.clone(),
-            (root_w, root_h),
-            ref_ctx.0.clone(),
-        );
-    }
     let mut host_cat_vecs: [Option<Vec<(crate::data::RawKey, f64)>>; 2] = [None, None];
     let mut host_temporal: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2] =
         [None, None];

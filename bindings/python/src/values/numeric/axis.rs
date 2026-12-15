@@ -27,7 +27,7 @@ use crate::values::{
     PyLabels,
 };
 use crate::{input, native_error};
-pub(crate) use bands::PyTicks;
+pub(crate) use bands::{PyGridLines, PyTicks};
 
 /// Keep policies separate: reading back a locator must not pin a formatter.
 #[derive(Default)]
@@ -39,14 +39,15 @@ pub(crate) struct AxisRoots {
 }
 
 impl AxisRoots {
-    pub(crate) fn into_roots(self) -> CallbackRoots {
-        [self.scale, self.generation, self.format, self.minor]
+    pub(crate) fn into_split_roots(self) -> (CallbackRoots, CallbackRoots) {
+        let extra = [self.generation, self.format, self.minor]
             .into_iter()
             .flatten()
-            .collect()
+            .collect();
+        (extra, self.scale)
     }
 
-    fn groups(&self) -> [&CallbackRoots; 4] {
+    pub(crate) fn groups(&self) -> [&CallbackRoots; 4] {
         [&self.scale, &self.generation, &self.format, &self.minor]
     }
 
@@ -57,12 +58,21 @@ impl AxisRoots {
         Ok(())
     }
 
-    fn snapshot(&self, py: Python<'_>) -> PyResult<Self> {
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<Self> {
         Ok(Self {
             scale: policy_roots(py, &self.scale)?,
             generation: policy_roots(py, &self.generation)?,
             format: policy_roots(py, &self.format)?,
             minor: policy_roots(py, &self.minor)?,
+        })
+    }
+
+    pub(crate) fn clone_refs(&self, py: Python<'_>) -> PyResult<Self> {
+        Ok(Self {
+            scale: callbacks::clone_roots(py, &self.scale)?,
+            generation: callbacks::clone_roots(py, &self.generation)?,
+            format: callbacks::clone_roots(py, &self.format)?,
+            minor: callbacks::clone_roots(py, &self.minor)?,
         })
     }
 
@@ -429,5 +439,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyCategoryLabelSelection>()?;
     module.add_class::<PyAxis>()?;
     module.add_class::<PyTicks>()?;
+    module.add_class::<PyGridLines>()?;
     module.add_class::<PyAxisOptions>()
 }

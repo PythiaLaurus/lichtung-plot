@@ -86,6 +86,7 @@ pub(crate) fn native_right(
         [0, 0],
         crate::layout::kernel::ceil_spatial_quanta(guide.metrics.outside_gap)?,
         None,
+        &[],
         true,
         scope,
     ))?;
