@@ -26,10 +26,11 @@ use crate::theme::spacing::{ExactLength, LocalMetric};
 use crate::Error;
 
 pub(crate) mod alpha;
+pub(crate) mod build;
 mod continuous;
 pub(crate) mod discrete;
 mod glyph;
-use glyph::{Glyph, KeyAddress};
+use glyph::{BuildCall, Glyph, KeyAddress};
 mod identity;
 mod measurement;
 pub(crate) mod source;
@@ -58,6 +59,7 @@ pub(crate) enum LegendCall {
     Line([Point2D; 2], LineStyle, Option<KeyAddress>),
     Point([Point2D; 1], PointStyle, Option<KeyAddress>),
     Image(crate::composition::PlacedContent, Option<KeyAddress>),
+    Build(BuildCall, Option<KeyAddress>),
     Text(usize, GuideText, crate::render::backend::PlacedText),
     Hidden(usize, GuideText, f64),
 }
@@ -98,6 +100,7 @@ impl LegendCall {
                 (style.stroke_width > 0.).then_some(style.stroke),
             ))),
             Self::Image(_, Some(key)) => Ok(Some(key.image_hit())),
+            Self::Build(_, Some(key)) => Ok(Some(key.custom_hit())),
             Self::Sample {
                 section,
                 index,
@@ -155,6 +158,19 @@ impl LegendCall {
                     None,
                 )
             }
+            Self::Build(call, _) => {
+                let frame = call.frame();
+                geometry.record(
+                    Some(crate::render::geometry::GeometryBox {
+                        left: frame.left(),
+                        right: frame.left() + frame.width(),
+                        bottom: -(frame.top() + frame.height()),
+                        top: -frame.top(),
+                        weight: 1.,
+                    }),
+                    None,
+                )
+            }
             Self::Hidden(..) => Ok(()),
             Self::Text(_, _, text) => geometry.text(text.placement, &text.plan, None),
         }
@@ -174,6 +190,7 @@ impl LegendCall {
             Self::Line(points, style, _) => backend.draw_line(points, style),
             Self::Point(points, style, _) => backend.draw_scatter(points, style),
             Self::Image(content, _) => backend.draw_fixed_content_math(content),
+            Self::Build(call, _) => call.draw(backend),
             Self::Text(section, role, text) => backend.draw_layout_text(
                 LayoutTextSlot::Guide(*section, *role),
                 text.placement,
@@ -1111,6 +1128,7 @@ impl Legend {
             keys.lines,
             keys.fills,
             keys.images,
+            keys.builds,
         ]
         .into_iter()
         .map(u64::from)

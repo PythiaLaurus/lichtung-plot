@@ -1,17 +1,21 @@
 //! Literal keys keep their declaration order and resolve against the host at preparation.
 
+use std::fmt;
+use std::sync::Arc;
+
 use crate::composition::{ImageAsset, ObjectFit, ObjectPosition};
+use crate::data::InstanceId;
 use crate::style::{LinePattern, PointShape, StyleOverride};
 use crate::theme::{OutlineTheme, PointOutlineTheme};
-use crate::{Color, Error, Result};
+use crate::{Color, Element, Error, Result};
 
-/// Target key box for an image [`LegendSymbol`] part.
+/// Target key box for an image or callback-built legend key part.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum KeySize {
     /// Use the owning theme's native legend key box.
     #[default]
     Native,
-    /// Use the image's complete intrinsic CSS width and height.
+    /// Use complete intrinsic CSS width and height from the image or local element.
     Intrinsic,
     /// Use explicit positive finite CSS-pixel width and height.
     Explicit {
@@ -58,21 +62,86 @@ pub struct LegendSymbol(pub(crate) Vec<SymbolPart>);
 // Only validated positive finite widths (including those in OutlineTheme) are stored.
 impl Eq for LegendSymbol {}
 
-/// One image symbol part; shared by declaration and resolution.
-#[derive(Debug, Clone)]
-pub(crate) struct ImagePart {
-    pub(crate) asset: ImageAsset,
+/// Shared key-box controls for image and callback-built parts.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeySpec {
     pub(crate) fit: ObjectFit,
     pub(crate) position: ObjectPosition,
     pub(crate) key_size: KeySize,
 }
 
+impl KeySpec {
+    pub(crate) fn new() -> Self {
+        Self {
+            fit: ObjectFit::Contain,
+            position: ObjectPosition::center(),
+            key_size: KeySize::Native,
+        }
+    }
+}
+
+/// One image symbol part; shared by declaration and resolution.
+#[derive(Debug, Clone)]
+pub(crate) struct ImagePart {
+    pub(crate) asset: ImageAsset,
+    pub(crate) key: KeySpec,
+}
+
 impl PartialEq for ImagePart {
     fn eq(&self, other: &Self) -> bool {
-        self.asset.same_asset(&other.asset)
-            && self.fit == other.fit
-            && self.position == other.position
-            && self.key_size == other.key_size
+        self.asset.same_asset(&other.asset) && self.key == other.key
+    }
+}
+
+type BuildFn = dyn Fn() -> Result<Element> + Send + Sync + 'static;
+
+/// Opaque callback backing one LegendSymbol::build declaration.
+#[derive(Clone)]
+pub(crate) struct BuildCallback {
+    func: Arc<BuildFn>,
+    identity: InstanceId,
+}
+
+impl BuildCallback {
+    fn new(func: impl Fn() -> Result<Element> + Send + Sync + 'static) -> Self {
+        let func: Arc<BuildFn> = Arc::new(func);
+        Self {
+            func,
+            identity: InstanceId::new(),
+        }
+    }
+
+    pub(crate) fn call(&self) -> Result<Element> {
+        (self.func)()
+    }
+
+    pub(crate) fn identity(&self) -> &InstanceId {
+        &self.identity
+    }
+}
+
+impl PartialEq for BuildCallback {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity
+    }
+}
+impl Eq for BuildCallback {}
+
+impl fmt::Debug for BuildCallback {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("BuildCallback(<fn>)")
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct BuildPart {
+    pub(crate) callback: BuildCallback,
+    pub(crate) key: KeySpec,
+}
+
+impl PartialEq for BuildPart {
+    fn eq(&self, other: &Self) -> bool {
+        self.callback == other.callback && self.key == other.key
     }
 }
 
@@ -94,6 +163,7 @@ pub(crate) enum SymbolPart {
         outline: StyleOverride<OutlineTheme>,
     },
     Image(ImagePart),
+    Build(BuildPart),
 }
 
 impl LegendSymbol {
@@ -142,52 +212,82 @@ impl LegendSymbol {
     pub fn image(asset: impl Into<ImageAsset>) -> Self {
         Self(vec![SymbolPart::Image(ImagePart {
             asset: asset.into(),
-            fit: ObjectFit::Contain,
-            position: ObjectPosition::center(),
-            key_size: KeySize::Native,
+            key: KeySpec::new(),
         })])
     }
 
-    /// Set one image key's object-fit policy.
-    pub fn fit(mut self, fit: ObjectFit) -> Result<Self> {
-        let [SymbolPart::Image(image)] = self.0.as_mut_slice() else {
-            return Err(Error::Data("fit requires a single legend image".into()));
-        };
-        image.fit = fit;
-        Ok(self)
+    /// One callback-built local key, evaluated once per declaration identity per operation.
+    ///
+    /// The returned local Element is retained only for that operation and prepared
+    /// anew for each effective theme. The callback runs before measurement with no
+    /// backend or mutable scene reference and must return a standalone local Element.
+    /// Returned text, markers, custom callbacks, frozen fragments, host-bound
+    /// elements and data-bound or non-local geometry are rejected explicitly.
+    #[must_use]
+    pub fn build(callback: impl Fn() -> Result<Element> + Send + Sync + 'static) -> Self {
+        Self(vec![SymbolPart::Build(BuildPart {
+            callback: BuildCallback::new(callback),
+            key: KeySpec::new(),
+        })])
     }
 
-    /// Set one image key's alignment inside its target key box.
-    pub fn position(mut self, position: ObjectPosition) -> Result<Self> {
-        let [SymbolPart::Image(image)] = self.0.as_mut_slice() else {
+    fn single_key(&mut self, operation: &str) -> Result<&mut KeySpec> {
+        let [part] = self.0.as_mut_slice() else {
             return Err(Error::Data(
-                "position requires a single legend image".into(),
+                format!("{operation} requires a single legend image or callback key").into(),
             ));
         };
-        image.position = position;
+        match part {
+            SymbolPart::Image(image) => Ok(&mut image.key),
+            SymbolPart::Build(build) => Ok(&mut build.key),
+            _ => Err(Error::Data(
+                format!("{operation} requires a single legend image or callback key").into(),
+            )),
+        }
+    }
+
+    /// Set one image or callback key's object-fit policy.
+    pub fn fit(mut self, fit: ObjectFit) -> Result<Self> {
+        self.single_key("fit")?.fit = fit;
         Ok(self)
     }
 
-    /// Set one image key's target box: native, explicit CSS pixels or intrinsic.
+    /// Set one image or callback key's alignment inside its target key box.
+    pub fn position(mut self, position: ObjectPosition) -> Result<Self> {
+        self.single_key("position")?.position = position;
+        Ok(self)
+    }
+
+    /// Set one image or callback key's target box: native, explicit CSS pixels or intrinsic.
     pub fn key_size(mut self, size: impl Into<KeySize>) -> Result<Self> {
         let size = size.into();
-        let [SymbolPart::Image(image)] = self.0.as_mut_slice() else {
+        if let KeySize::Explicit { width, height } = size {
+            validate_key_size(width, height)?;
+        }
+        let [part] = self.0.as_mut_slice() else {
             return Err(Error::Data(
-                "key_size requires a single legend image".into(),
+                "key_size requires a single legend image or callback key".into(),
             ));
         };
-        match &size {
-            KeySize::Native => {}
-            KeySize::Intrinsic => {
-                if image.asset.complete_intrinsic_size().is_none() {
+        let key = match part {
+            SymbolPart::Image(image) => {
+                if matches!(size, KeySize::Intrinsic)
+                    && image.asset.complete_intrinsic_size().is_none()
+                {
                     return Err(Error::Data(
                         "intrinsic legend image key_size requires an image with intrinsic CSS width and height".into(),
                     ));
                 }
+                &mut image.key
             }
-            KeySize::Explicit { width, height } => validate_key_size(*width, *height)?,
-        }
-        image.key_size = size;
+            SymbolPart::Build(build) => &mut build.key,
+            _ => {
+                return Err(Error::Data(
+                    "key_size requires a single legend image or callback key".into(),
+                ))
+            }
+        };
+        key.key_size = size;
         Ok(self)
     }
 

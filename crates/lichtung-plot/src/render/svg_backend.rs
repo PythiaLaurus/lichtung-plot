@@ -1137,6 +1137,7 @@ macro_rules! svg_backend_methods {
 svg_backend_methods! {
     fn draw_fixed_content(content: &crate::composition::PlacedContent);
     fn draw_fixed_content_math(content: &crate::composition::PlacedContent);
+    fn draw_legend_ops_math(ops: &[crate::orchestrator::elements_draw::DrawOp]);
     fn begin_composite_group(opacity: f64, blend: crate::style::BlendMode, isolation: crate::style::Isolation);
     fn end_composite_group();
     fn begin_path_clip(svg_d: &str, fill_rule: crate::style::FillRule);
@@ -1703,6 +1704,46 @@ impl<S: SvgSink> SvgSerializer<S> {
         self.draw_fixed_content(&content)
     }
 
+    pub(crate) fn draw_legend_ops_math(
+        &mut self,
+        ops: &[crate::orchestrator::elements_draw::DrawOp],
+    ) -> Result<(), Error> {
+        self.ensure_begun("draw_legend_ops_math")?;
+        let shifted =
+            crate::orchestrator::elements_draw::translate_legend_draw_ops(ops, 0.0, self.height)?;
+        for op in &shifted {
+            crate::operation::check()?;
+            match op {
+                crate::orchestrator::elements_draw::DrawOp::BeginPathClip { svg_d, fill_rule } => {
+                    self.begin_path_clip(svg_d, *fill_rule)?;
+                }
+                crate::orchestrator::elements_draw::DrawOp::EndClip => self.end_clip()?,
+                crate::orchestrator::elements_draw::DrawOp::BeginGroup {
+                    opacity,
+                    blend,
+                    isolation,
+                } => self.begin_composite_group(*opacity, *blend, *isolation)?,
+                crate::orchestrator::elements_draw::DrawOp::EndGroup => {
+                    self.end_composite_group()?;
+                }
+                crate::orchestrator::elements_draw::DrawOp::Path(path) => {
+                    self.draw_vector_path(path)?;
+                }
+                crate::orchestrator::elements_draw::DrawOp::Image(image) => {
+                    self.draw_inline_image(image)?;
+                }
+                crate::orchestrator::elements_draw::DrawOp::BeginPickOwner(_)
+                | crate::orchestrator::elements_draw::DrawOp::EndPickOwner => {}
+                _ => {
+                    return Err(Error::Render(
+                        "unsupported legend build draw op in SVG publication".into(),
+                    ))
+                }
+            }
+        }
+        self.check_buffers()
+    }
+
     pub(crate) fn begin_composite_group(
         &mut self,
         opacity: f64,
@@ -1884,11 +1925,20 @@ impl<S: SvgSink> SvgSerializer<S> {
                 color,
                 background,
                 origin,
+                transform,
             } => {
                 let id = self.alloc_paint_def()?;
                 let _ = write!(
                     self.gradient_defs,
-                    "<pattern id=\"paint-{id}\" width=\"{spacing}\" height=\"{spacing}\" patternUnits=\"userSpaceOnUse\" patternTransform=\"translate({},{}) rotate({angle})\">",
+                    "<pattern id=\"paint-{id}\" width=\"{spacing}\" height=\"{spacing}\" patternUnits=\"userSpaceOnUse\" patternTransform=\""
+                );
+                if let Some(tf) = transform {
+                    let [a, b, c, d, tx, ty] = tf.coeffs();
+                    let _ = write!(self.gradient_defs, "matrix({a} {b} {c} {d} {tx} {ty}) ");
+                }
+                let _ = write!(
+                    self.gradient_defs,
+                    "translate({},{}) rotate({angle})\">",
                     origin.0, origin.1
                 );
                 if let Some(bg) = background {

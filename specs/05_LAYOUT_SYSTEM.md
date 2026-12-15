@@ -2421,6 +2421,19 @@ key, entry and panel sizes before placement, while `fit` and `position` size and
 align the object inside that box and clip it there. Image keys reuse fixed-image
 inline publication, outline/preserve-text handling and visible-alpha picking
 without enlarging a frozen base canvas or adding label placeholders.
+Callback-built symbols share the same native key box, fit/position sizing,
+clipping and part counting: their callback runs once per clone-stable declaration
+identity in the active operation before measurement, and only its validated
+standalone local Element return is cached there; each effective theme prepares
+its own DrawOps from that return. Fit/position framing uses one actual affine
+through native local-element projection, preserving stroke-space semantics
+(explicitly diagnosing unsupported non-uniformly scaled local-space strokes),
+clips, caps and vector fidelity; returned responsive Element::layout groups are
+rejected explicitly at any depth because callback keys do not yet implement the
+component protocol. Larger explicit/intrinsic key boxes participate
+in key, entry and panel measurement before placement while remaining clipped to
+the key frame and never enlarging a frozen base canvas. Transparent holes or
+regions pass through picking.
 Python `canvas.panel` accepts the whole `LegendGroup`, a standalone
 `LegendEntry` or a bare `LegendSymbol` through the same native `PanelContent`
 path. As with prose, image options are invalid. Each anchor has its own grid
@@ -2506,6 +2519,53 @@ default or host-bound `PathText`, and `Plot::drawing()` retain their existing
 scientific-domain semantics. Direct standalone local `Element` panels reject
 Full, Style and Layout recipe capture (while existing `native` binding
 round-trips remain valid in Full scope).
+
+A local `Element::group(children)` may declare a responsive layout through
+`Element::layout(BadgeLayout)?`; non-group elements reject. The public
+`layout::ComponentLayout: Send + Sync + 'static` protocol provides
+`intrinsic(ctx) -> Result<Requirements>` with hard minima, natural preferred
+dimensions and width dependence, and
+`measure(ctx, constraints) -> Result<ComponentOutcome>` returning an immutable
+`ComponentPlan` or a typed fit miss carrying its actual component address.
+`ctx.child(i)` exposes the real measured requirements of direct child `i`;
+`ctx.measure_child(i, constraints)` selects an immutable child plan under
+those constraints, fulfilling both lower and upper bounds (expanding a fixed
+local child box without stretching its actual ink, or returning a locatable
+miss); `ctx.place(i, position)` records its box placement; and
+`ctx.finish(size, placements)` builds the plan preserving size, baseline, real
+ink bounds, rectangular clip scopes and original child identities. Host and
+measurement-context identities reuse the native declaration `InstanceId`.
+Finishing reserves the declared direct-child count, consumes the placement
+iterator once without trusting its size hint, rejects extra or duplicate
+placements immediately and rejects omissions. Plans and placements are bound to their native host, context
+and constraints; foreign plans or misses, unmeasured children, invalid sizes,
+cross-context placements and unvalidated child content reject explicitly.
+Children are measured in declaration order without scanning all siblings per
+child.
+
+For an unhosted standalone local `Element` panel in a Canvas Grid, split cell
+or free panel, `intrinsic` runs during post-census preparation and `measure`
+runs in native layout and height measurement under the actual owner
+width/height constraints and canonical owner address. Width-dependent height
+participates in track and root sizing; explicit height and width limits produce
+real fit misses at the Canvas owner and offending direct child address. The
+built-in `BadgeLayout` is a left-to-right flow with a 4 CSS px gap: two
+unstroked 12×8 and 28×8 children prefer 44×8, wrap at width 28 to 28×20, and
+reject width 27 at child 1's hard requirement. A responsive plan preserves its
+logical layout origin and internal whitespace instead of normalizing to tight
+ink; root transforms and clips apply to that plan. A direct child with an
+explicit positive `.viewport(...)` keeps that logical box and clip as its
+requirement, plan size and clip scope, with its clipped ink positioned relative
+to the viewport origin; child placement and emission preserve that offset. Only
+identical host/constraint/dependency results are reused within one operation;
+accepted plans freeze into the native draw, picking, report and
+`DrawnElement` operations, so publication and hit queries never re-enter
+layout callbacks. A responsive group keeps its declared transforms, clips,
+opacity, child order and child identities. Declarations are immutable and
+unchanged by measurement. Plot layers, overlays, markers and other old paths,
+portable recipes, and currently unsupported text children or nested responsive
+groups reject this declaration explicitly rather than treating it as an
+ordinary group.
 
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.
