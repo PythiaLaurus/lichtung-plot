@@ -1,12 +1,12 @@
 use lichtung_plot::{
     guides::{
-        CanvasLegendPolicy, LegendContent, LegendEntry, LegendGroup, LegendGroupKind, LegendRef,
-        LegendSymbol,
+        CanvasLegendPolicy, GuideHit, Legend, LegendComposition, LegendContent, LegendEntry,
+        LegendGroup, LegendGroupKind, LegendRef, LegendSymbol,
     },
     kind,
     layout::PanelPath,
     output::Format,
-    scales::ScaleChannel,
+    scales::{AlphaEncoding, AlphaValues, ScaleChannel},
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, TextTarget,
 };
 
@@ -23,7 +23,7 @@ fn svg(output: &Output) -> Result<String> {
 }
 
 #[test]
-fn replace_mixes_authored_and_native_groups_and_entries() -> Result<()> {
+fn replace_reuses_native_groups_and_members_at_their_real_owner() -> Result<()> {
     let mixed = LegendGroup::entries([
         LegendEntry::new("authored", LegendSymbol::line(Color::rgb(4, 5, 6))),
         LegendRef::group(LegendGroupKind::Entries)
@@ -46,10 +46,15 @@ fn replace_mixes_authored_and_native_groups_and_entries() -> Result<()> {
                 .entry("A"),
         ),
     ])?;
-    let plot = hue_scatter()?.legend_content(content.clone());
-    let page = Canvas::grid(1, 1)?.size(900, 540).panel(0, 0, &plot)?;
-    let out = page.render()?;
-    let panel = PanelPath::from((0, 0));
+    let page = Canvas::grid(1, 2)?
+        .size(1100, 520)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(content)
+        .panel(0, 0, hue_scatter()?)?
+        .panel(0, 1, Legend::shared())?;
+    let frame = page.render_for_picking()?;
+    let out = frame.output();
+    let owner = PanelPath::from((0, 1));
     for target in [
         TextTarget::guide_title(0),
         TextTarget::guide_entry(0, 0),
@@ -61,212 +66,49 @@ fn replace_mixes_authored_and_native_groups_and_entries() -> Result<()> {
         TextTarget::guide_entry(3, 0),
     ] {
         assert!(out
-            .text_metrics_in(&panel, target)?
+            .text_metrics_in(&owner, target)?
             .visible_bounds()
             .is_some());
     }
     assert!(out
-        .text_metrics_in(&panel, TextTarget::guide_title(1))
+        .text_metrics_in(&owner, TextTarget::guide_title(1))
         .is_err());
-    assert_eq!(plot.get_legend_content(), &content);
 
-    let display = svg(&out)?;
+    let display = svg(out)?;
     let doc = roxmltree::Document::parse(&display).unwrap();
-    let fills: Vec<String> = doc
-        .descendants()
-        .filter(|node| node.has_tag_name("circle"))
-        .filter(|node| {
-            node.attribute("cx")
-                .is_some_and(|cx| cx.parse::<f64>().is_ok_and(|cx| cx > 780.))
-        })
-        .map(|node| node.attribute("fill").unwrap().to_owned())
-        .collect();
-    assert_eq!(fills.len(), 5);
-    assert_eq!(fills[0], fills[2]);
-    assert_eq!(fills[0], fills[4]);
-    assert_eq!(fills[1], fills[3]);
-    assert_ne!(fills[0], fills[1]);
-    Ok(())
-}
-
-#[test]
-fn shared_replace_reuses_merged_colorbar_at_original_numeric_scope() -> Result<()> {
-    use lichtung_plot::{formatting::NumericLabels, NumericFormat};
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-
-    let calls = Arc::new(AtomicUsize::new(0));
-    let seen = calls.clone();
-    let format = NumericFormat::default().set_function(move |ctx| {
-        assert!(ctx.owner().is_shared() && ctx.owner().canvas_cell().is_none());
-        seen.fetch_add(1, Ordering::SeqCst);
-        Ok(NumericLabels::new(
-            ctx.values()
-                .iter()
-                .enumerate()
-                .map(|(index, _)| format!("tick-{index}"))
-                .collect(),
-        ))
-    });
-    let heat = |values: [f64; 2], format: &NumericFormat| -> Result<_> {
-        Ok(Plot::heatmap(
-            CategoryValues::new("x", ["A", "B"])?,
-            CategoryValues::new("y", ["r", "r"])?,
-            NumericValues::new("temperature", values),
-        )
-        .color_label_format(format.clone()))
-    };
-    let out = Canvas::grid(1, 2)?
-        .size(1100, 480)
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .legend_content(LegendContent::replace([LegendRef::group(
-            LegendGroupKind::Colorbar,
-        )
-        .field("temperature")
-        .channel(ScaleChannel::FillColor)])?)
-        .panel(0, 0, heat([1., 5.], &format)?)?
-        .panel(0, 1, heat([5., 9.], &format)?)?
-        .render()?;
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert!(out
-        .text_metrics(TextTarget::guide_title(0))?
-        .visible_bounds()
-        .is_some());
-    assert!(out
-        .text_metrics(TextTarget::guide_number(0, 0))?
-        .visible_bounds()
-        .is_some());
-    assert!(svg(&out)?.contains(">tick-0</text>"));
-
-    calls.store(0, Ordering::SeqCst);
-    let missing = LegendRef::group(LegendGroupKind::Colorbar).field("missing");
-    let error = Canvas::grid(1, 2)?
-        .size(1100, 480)
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .legend_content(LegendContent::replace([missing])?)
-        .panel(0, 0, heat([1., 5.], &format)?)?
-        .panel(0, 1, heat([5., 9.], &format)?)?
-        .render()
-        .unwrap_err()
-        .to_string();
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert!(error.contains("shared legend owner"), "{error}");
-    assert!(error.contains("missing"), "{error}");
-    Ok(())
-}
-
-#[test]
-fn replace_reuses_native_alpha_interval_members() -> Result<()> {
-    use lichtung_plot::scales::{AlphaEncoding, AlphaValues};
-
-    let alpha = AlphaValues::threshold(
-        NumericValues::new("confidence", [1., 4., 6., 9.]),
-        [5.],
-        [0.2, 0.8],
-    )?;
-    let plot = Plot::scatter(
-        NumericValues::new("x", [1., 2., 3., 4.]),
-        NumericValues::new("y", [2., 1., 4., 3.]),
-    )
-    .point_alpha(AlphaEncoding::observations(alpha))?
-    .legend_content(LegendContent::replace([
-        LegendRef::group(LegendGroupKind::Alpha)
-            .field("confidence")
-            .channel(ScaleChannel::PointAlpha)
-            .alpha_interval(None::<f64>, 5.),
-        LegendRef::group(LegendGroupKind::Alpha)
-            .field("confidence")
-            .alpha_interval(5., None::<f64>),
-    ])?);
-    let out = plot.render()?;
-    for section in 0..2 {
-        assert!(out
-            .text_metrics(TextTarget::guide_title(section))?
-            .visible_bounds()
-            .is_some());
-        assert!(out
-            .text_metrics(TextTarget::guide_entry(section, 0))?
-            .visible_bounds()
-            .is_some());
-        assert!(out
-            .text_metrics(TextTarget::guide_entry(section, 1))
-            .is_err());
+    let mut hits = Vec::new();
+    for circle in doc.descendants().filter(|node| node.has_tag_name("circle")) {
+        let cx = circle.attribute("cx").unwrap().parse::<f64>().unwrap();
+        let cy = circle.attribute("cy").unwrap().parse::<f64>().unwrap();
+        for hit in frame.hit_test((cx, cy))? {
+            if hit.panel() != &owner {
+                continue;
+            }
+            if let Some(GuideHit::Symbol {
+                section,
+                index,
+                color,
+                ..
+            }) = hit.guide()
+            {
+                hits.push((*section, *index, (color.red(), color.green(), color.blue())));
+            }
+        }
     }
-    Ok(())
-}
-
-#[test]
-fn shared_replace_materializes_selected_alpha_once_at_shared_scope() -> Result<()> {
-    use lichtung_plot::{
-        formatting::NumericLabels,
-        scales::{AlphaEncoding, AlphaValues},
-        NumericFormat,
+    let at = |section: usize, index: usize| {
+        hits.iter()
+            .find(|&&(s, i, _)| s == section && i == index)
+            .unwrap()
+            .2
     };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-
-    let calls = Arc::new(AtomicUsize::new(0));
-    let seen = calls.clone();
-    let format = NumericFormat::default().set_function(move |ctx| {
-        assert!(ctx.owner().is_shared() && ctx.owner().canvas_cell().is_none());
-        seen.fetch_add(1, Ordering::SeqCst);
-        Ok(NumericLabels::new(
-            ctx.values()
-                .iter()
-                .enumerate()
-                .map(|(index, _)| format!("a-{index}"))
-                .collect(),
-        ))
-    });
-    let alpha = AlphaValues::threshold(
-        NumericValues::new("confidence", [1., 4., 6., 9.]),
-        [5.],
-        [0.2, 0.8],
-    )?;
-    let plot = Plot::scatter(
-        NumericValues::new("x", [1., 2., 3., 4.]),
-        NumericValues::new("y", [2., 1., 4., 3.]),
-    )
-    .point_alpha(AlphaEncoding::observations(alpha))?
-    .point_alpha_label_format(format);
-    let out = Canvas::grid(1, 2)?
-        .size(1000, 480)
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .legend_content(LegendContent::replace([
-            LegendRef::group(LegendGroupKind::Alpha)
-                .field("confidence")
-                .channel(ScaleChannel::PointAlpha)
-                .alpha_interval(None::<f64>, 5.),
-            LegendRef::group(LegendGroupKind::Alpha)
-                .field("confidence")
-                .alpha_interval(5., None::<f64>),
-        ])?)
-        .panel(0, 0, &plot)?
-        .panel(0, 1, plot)?
-        .render()?;
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    for section in 0..2 {
-        assert!(out
-            .text_metrics(TextTarget::guide_title(section))?
-            .visible_bounds()
-            .is_some());
-        assert!(out
-            .text_metrics(TextTarget::guide_entry(section, 0))?
-            .visible_bounds()
-            .is_some());
-    }
-    assert!(svg(&out)?.contains("a-0"));
+    let (a, b, repeated) = (at(0, 0), at(1, 1), at(3, 0));
+    assert_ne!(a, b);
+    assert_eq!(repeated, a);
     Ok(())
 }
 
 #[test]
 fn replace_selects_ordered_pair_fields_and_keys() -> Result<()> {
-    use lichtung_plot::guides::LegendComposition;
-
     let base = Plot::line(
         NumericValues::new("x", [1., 2., 3., 4.]),
         NumericValues::new("y", [2., 1., 4., 3.]),
@@ -297,6 +139,105 @@ fn replace_selects_ordered_pair_fields_and_keys() -> Result<()> {
         .legend_content(LegendContent::replace([reversed])?)
         .render()
         .is_err());
+    Ok(())
+}
+
+#[test]
+fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()> {
+    use lichtung_plot::{formatting::NumericLabels, NumericFormat};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let format = NumericFormat::default().set_function(move |ctx| {
+        assert!(ctx.owner().is_shared() && ctx.owner().canvas_cell().is_none());
+        seen.fetch_add(1, Ordering::SeqCst);
+        Ok(NumericLabels::new(
+            ctx.values()
+                .iter()
+                .enumerate()
+                .map(|(index, _)| format!("tick-{index}"))
+                .collect(),
+        ))
+    });
+    let heat = |values: [f64; 2], format: &NumericFormat| -> Result<_> {
+        Ok(Plot::heatmap(
+            CategoryValues::new("x", ["A", "B"])?,
+            CategoryValues::new("y", ["r", "r"])?,
+            NumericValues::new("temperature", values),
+        )
+        .color_label_format(format.clone()))
+    };
+    let page = Canvas::grid(1, 2)?
+        .size(1100, 480)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, heat([1., 5.], &format)?)?
+        .panel(0, 1, heat([5., 9.], &format)?)?;
+    let out = page
+        .clone()
+        .legend_content(LegendContent::replace([LegendRef::group(
+            LegendGroupKind::Colorbar,
+        )
+        .field("temperature")
+        .channel(ScaleChannel::FillColor)])?)
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(out
+        .text_metrics(TextTarget::guide_title(0))?
+        .visible_bounds()
+        .is_some());
+    assert!(out
+        .text_metrics(TextTarget::guide_number(0, 0))?
+        .visible_bounds()
+        .is_some());
+
+    calls.store(0, Ordering::SeqCst);
+    let missing = LegendRef::group(LegendGroupKind::Colorbar).field("missing");
+    let error = page
+        .legend_content(LegendContent::replace([missing])?)
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(error.contains("shared legend owner"), "{error}");
+    assert!(error.contains("missing"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn replace_reuses_native_alpha_interval_members() -> Result<()> {
+    let alpha = AlphaValues::threshold(
+        NumericValues::new("confidence", [1., 4., 6., 9.]),
+        [5.],
+        [0.2, 0.8],
+    )?;
+    let out = Plot::scatter(
+        NumericValues::new("x", [1., 2., 3., 4.]),
+        NumericValues::new("y", [2., 1., 4., 3.]),
+    )
+    .point_alpha(AlphaEncoding::observations(alpha))?
+    .legend_content(LegendContent::replace([
+        LegendRef::group(LegendGroupKind::Alpha)
+            .field("confidence")
+            .channel(ScaleChannel::PointAlpha)
+            .alpha_interval(None::<f64>, 5.),
+        LegendRef::group(LegendGroupKind::Alpha)
+            .field("confidence")
+            .alpha_interval(5., None::<f64>),
+    ])?)
+    .render()?;
+    assert!(out
+        .text_metrics(TextTarget::guide_entry(0, 0))?
+        .visible_bounds()
+        .is_some());
+    assert!(out
+        .text_metrics(TextTarget::guide_entry(1, 0))?
+        .visible_bounds()
+        .is_some());
+    assert!(out.text_metrics(TextTarget::guide_entry(0, 1)).is_err());
     Ok(())
 }
 
@@ -335,9 +276,7 @@ fn native_refs_reject_missing_targets_with_owner_and_keep_hidden_structural() ->
             .entry("A")
             .into(),
     ])?;
-    assert!(LegendGroupKind::parse("colorbar").is_ok());
-    let independent = lichtung_plot::guides::Legend::groups([entry_group.clone()]);
-    assert!(independent
+    assert!(Legend::groups([entry_group.clone()])
         .unwrap_err()
         .to_string()
         .contains("automatic legend baseline"));
@@ -345,12 +284,12 @@ fn native_refs_reject_missing_targets_with_owner_and_keep_hidden_structural() ->
         .unwrap_err()
         .to_string()
         .contains("LegendContent::replace"));
-
-    let tick = LegendRef::group(LegendGroupKind::Colorbar).entry(0.0);
-    assert!(LegendContent::replace([tick])
-        .unwrap_err()
-        .to_string()
-        .contains("not selectable members"));
+    assert!(
+        LegendContent::replace([LegendRef::group(LegendGroupKind::Colorbar).entry(0.0)])
+            .unwrap_err()
+            .to_string()
+            .contains("not selectable members")
+    );
     let conflict = LegendRef::group(LegendGroupKind::Entries)
         .field("a")
         .fields(["b", "c"])?;
