@@ -544,9 +544,13 @@ References are valid in `LegendContent::replace` only. Incremental
 Canvas panel legends reject them explicitly without a baseline; Shared child
 Plot replacement remains rejected. Static validation checks reference structure
 without looking up targets, so Hidden and dormant owners do not resolve
-references. Active replacement resolves every reference against one baseline:
+references. It recursively rejects non-finite or `Unavailable` raw keys in
+`field`, ordered `fields`, `entry`, `entry_pair` and `alpha_sample`, and
+requires `entry_pair` to contain exactly two ordered field/key pairs before any
+lookup. Active replacement resolves every reference against one baseline:
 for standalone/PerPlot that Plot's automatic guide, and under Shared the merged
-Canvas automatic guide (never a child's local filtered guide). Missing and
+Canvas automatic guide (never a child's local filtered guide). Every reference
+and ambiguity is validated before any selected alpha formatter runs; missing or
 ambiguous references report the owning legend and requested raw kind, fields,
 channel or member, listing candidate fields/channels for disambiguation.
 
@@ -556,8 +560,10 @@ reusing a member preserves its prepared label, glyph/key, sources, projection
 and final section/entry order. Duplicate references and equal display names are
 retained, never deduplicated or rematched by display text. Selected members are
 placed in authored entry groups or as replacement entries with final-owner hit
-addresses; shared pending alpha formatting is finalized once at its original
-shared numeric scope only when selected, and unreferenced automatic formatting
+addresses; each selected alpha section materializes its numeric explanation once
+with its retained original `NumericBinding` and owner (local scope for a local
+owner, shared scope for a shared pending baseline), duplicates reuse that single
+materialization, and unselected or unreferenced automatic alpha formatting
 remains suppressed by replacement. Reference resolution never retrains scales,
 marks, domains or Shared compatibility rules. The first slice exposes raw field,
 ordered fields, actual channel, raw entry keys/pairs and alpha sample/category/
