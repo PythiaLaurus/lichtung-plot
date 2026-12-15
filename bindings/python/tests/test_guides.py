@@ -7,9 +7,11 @@ from xml.etree import ElementTree
 import pytest
 
 from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text, scatter
-from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendRef, LegendSymbol
 from lichtung_plot.layout import PanelPath
-from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, Normalization
+from lichtung_plot.scales import (
+    AlphaMapping, ColorDomain, ContinuousColorScale, Normalization, ScaleChannel,
+)
 from lichtung_plot.text import TextTarget
 
 
@@ -263,3 +265,114 @@ def test_legend_content_getter_and_slot_replace_independent_groups():
     del kept
     gc.collect()
     assert a_ref() is None
+
+
+def test_legend_ref_raw_keys_readback_and_sequence_errors():
+    reference = LegendRef.group(
+        "entries", field=True, channel=ScaleChannel.POINT_COLOR,
+    ).entry((True, 1, "1"))
+    assert reference.kind == "entries"
+    assert reference.field_key is True and type(reference.field_key) is bool
+    assert reference.fields_keys is None
+    assert reference.channel_value is ScaleChannel.POINT_COLOR
+    assert reference.entry_value == (True, 1, "1")
+    assert [type(value) for value in reference.entry_value] == [bool, int, str]
+    assert reference.entry_pairs is None
+    assert reference.alpha_sample_value is None
+    assert reference.alpha_interval_bounds is None
+    base = LegendRef.group("entries", field="site")
+    assert base.entry_value is None and base.entry("A").entry_value == "A"
+    fields = ["arm", "site"]
+    captured = LegendRef.group("entries", fields=fields)
+    fields.append("extra")
+    assert captured.fields_keys == ("arm", "site")
+
+    paired = LegendRef.group("entries", fields=("arm", "site")).entry_pair(
+        [(True, 1), ("site", "A")]
+    )
+    assert paired.field_key is None
+    assert paired.fields_keys == ("arm", "site")
+    assert paired.entry_value is None
+    assert paired.entry_pairs == ((True, 1), ("site", "A"))
+    assert [type(value) for value in paired.entry_pairs[0]] == [bool, int]
+    assert reference != LegendRef.group(
+        "entries", field=True, channel=ScaleChannel.POINT_COLOR,
+    ).entry((1, 1, "1"))
+
+    alpha = LegendRef.group("alpha", field="power").alpha_sample(True)
+    assert alpha.kind == "alpha"
+    assert alpha.alpha_sample_value is True and type(alpha.alpha_sample_value) is bool
+    assert LegendRef.group("alpha").alpha_interval(None, 2.5).alpha_interval_bounds == (None, 2.5)
+    assert LegendRef.group("alpha").alpha_interval(float("-inf"), float("inf")).alpha_interval_bounds == (None, None)
+
+    plot = scatter(x=[0.0, 1.0], y=[0.0, 1.0])
+    with pytest.raises(DataError, match="mutually exclusive"):
+        plot.legend_content(replace=LegendRef.group("entries", field="a", fields=("b",)))
+    with pytest.raises(DataError, match="exactly two"):
+        plot.legend_content(replace=LegendRef.group("entries").entry_pair([("a", "b")]))
+    with pytest.raises(DataError, match="not selectable members"):
+        plot.legend_content(replace=LegendRef.group("colorbar").entry(0.0))
+    with pytest.raises(DataError, match="Unavailable"):
+        plot.legend_content(replace=[LegendRef.group("entries").entry({})])
+    with pytest.raises(TypeError, match="str"):
+        LegendRef.group("entries", fields="field")
+
+    failure = LookupError("length refused")
+
+    class BadLength(list):
+        def __len__(self):
+            raise failure
+
+    with pytest.raises(LookupError) as caught:
+        LegendRef.group("entries", fields=BadLength(["a"]))
+    assert caught.value is failure
+    with pytest.raises(LookupError) as caught:
+        LegendRef.group("entries").entry_pair(BadLength([("a", "b")]))
+    assert caught.value is failure
+
+    group = LegendGroup.entries([
+        LegendEntry("authored", LegendSymbol.fill(Color(16, 32, 48))),
+        LegendRef.group("entries", field="group").entry("A"),
+    ])
+    plot.legend_content(replace=[reference, group])
+    read = plot.get_legend_content().replace_groups
+    assert isinstance(read[0], LegendRef) and read[0] == reference
+    assert isinstance(read[1], LegendGroup) and read[1] == group
+    with pytest.raises(DataError, match="automatic legend baseline"):
+        Canvas.grid(1, 1).panel(0, 0, group)
+    with pytest.raises(DataError, match="requires LegendContent::replace"):
+        plot.legend_content(prepend=group)
+
+
+def test_legend_ref_replace_preserves_callbacks_copy_and_frozen_output():
+    calls = []
+
+    def labels(ctx):
+        calls.append(ctx.owner.canvas_cell)
+        return ctx.format_builtin()
+
+    labels_ref = weakref.ref(labels)
+    scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
+    bar = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels))
+    plot = scatter(x=[0.0, 1.0, 2.0, 3.0], y=[1.0, 2.0, 1.0, 2.0]).hue(
+        ["A", "A", "B", "B"]
+    )
+    selected = LegendRef.group(
+        "entries", field="hue", channel=ScaleChannel.POINT_COLOR,
+    ).entry("B")
+    plot.legend_content(replace=[selected, bar])
+    page = Canvas.grid(1, 1).size(640, 400).panel(0, 0, plot)
+    out = page.render()
+    assert calls == [(0, 0)]
+    display = out.encode("svg", preserve_text=True).decode()
+    assert ">B</text>" in display and ">A</text>" not in display
+    kept = plot.get_legend_content().replace_groups[1]
+    branch = plot.copy()
+    del plot, bar, scale, selected, labels
+    page.panel(0, 0, Text("replacement"), overwrite=True)
+    gc.collect()
+    assert labels_ref() is not None
+    del branch, kept
+    gc.collect()
+    assert labels_ref() is None
+    assert out.encode("svg", preserve_text=True).decode() == display

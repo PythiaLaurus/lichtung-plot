@@ -606,6 +606,24 @@ formatter runs; missing or ambiguous references report the owning legend and
 requested raw kind, fields, channel or member, listing candidate
 fields/channels for disambiguation.
 
+Python `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None)`
+exposes the same four lowercase `kind` literals (`"entries"`, `"swatches"`,
+`"colorbar"`, `"alpha"`), mutually exclusive raw `field` or ordered `fields`,
+and the existing `scales.ScaleChannel`. `.entry(value)`, `.entry_pair(pairs)`,
+`.alpha_sample(raw)` and `.alpha_interval(lo, hi)` select members with the same
+structural validation and native errors. Raw keys use the existing Python
+`RawKey` protocol, preserving Boolean/integer/string/tuple identities and
+ordered field/key pairs. Read-only `kind`, `field_key`, `fields_keys`,
+`channel_value`, `entry_value`, `entry_pairs`, `alpha_sample_value` and
+`alpha_interval_bounds` mirror the native declaration. Python
+`Plot`/`Canvas.legend_content(replace=...)` accepts `LegendRef` mixed with
+`LegendGroup`, and `LegendGroup.entries(...)` accepts `LegendEntry` mixed with
+entry `LegendRef`; readback returns actual `LegendRef` or `LegendGroup` values.
+Independent groups, panel placement, `Legend.groups` and incremental
+`prepend`/`append` continue to reject native references without an automatic
+baseline. Incremental edit operations and the deferred
+`target`/`unit`/`domain`/`owner` limiters are not exposed in Python yet.
+
 Reusing a native group preserves its complete prepared section, title, glyph
 paints, sources, projection mask, numeric format scope and hit semantics;
 reusing a member preserves its prepared label, glyph/key, sources, projection

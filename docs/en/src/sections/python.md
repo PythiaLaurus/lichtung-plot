@@ -103,7 +103,24 @@ generation. Canvas content applies to the `Shared` legend and stays dormant
 under `per_plot`/`hidden`. `get_legend_content()` returns a read-only
 `guides.LegendContent` with `is_auto`, `is_replace`, `prepend_groups`,
 `append_groups` and `replace_groups` (`None` unless replacement); returned
-groups retain their own callbacks. `Canvas.panel` also accepts a standalone
+groups retain their own callbacks, and direct `LegendRef` replacement items
+remain actual `LegendRef` values.
+`guides.LegendRef.group(kind, *, field=None, fields=None, channel=None)`
+addresses native legend groups or members in `replace=` plans. `kind` is one of
+`"entries"`, `"swatches"`, `"colorbar"` or `"alpha"`; raw `field` and ordered
+`fields` are mutually exclusive; `channel` is a `scales.ScaleChannel`. Chain
+`.entry(value)`, `.entry_pair(pairs)`, `.alpha_sample(raw)` or
+`.alpha_interval(lo, hi)` to select a member. Read-only `kind`, `field_key`,
+`fields_keys`, `channel_value`, `entry_value`, `entry_pairs`,
+`alpha_sample_value` and `alpha_interval_bounds` mirror the native declaration,
+preserving raw Boolean/integer/string/tuple keys and ordered field/key pairs.
+`replace=` accepts `LegendRef` mixed with `LegendGroup`, and
+`LegendGroup.entries(...)` accepts `LegendEntry` mixed with entry `LegendRef`.
+References require the owner's automatic baseline: independent groups, panels,
+`Legend.groups` and incremental `prepend=`/`append=` reject them, while hidden
+or dormant owners keep structural validation without target lookup. Incremental
+edit operations and the `target`/`unit`/`domain`/`owner` limiters are not
+exposed yet. `Canvas.panel` also accepts a standalone
 `guides.LegendEntry` or bare `guides.LegendSymbol` directly through the native
 entry/symbol guide path, without a synthetic group or implicit label, and
 rejects image options.

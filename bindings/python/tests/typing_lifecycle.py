@@ -11,7 +11,7 @@ from lichtung_plot.data import Duration, RawKey, RawKeyValues, TimeValues, Times
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
-from lichtung_plot.guides import GuideHit, Legend, LegendContent, LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.guides import GuideHit, Legend, LegendContent, LegendEntry, LegendGroup, LegendRef, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
@@ -267,6 +267,24 @@ def guide_panel_contract(guide: GuideHit) -> None:
     entry = LegendEntry(Text("Control"), symbol)
     keys = LegendGroup.entries([entry, LegendEntry("Other", symbol)], title="Sample")
     assert_type(keys, LegendGroup)
+    reference = LegendRef.group(
+        "entries", field=True, channel=ScaleChannel.POINT_COLOR,
+    ).entry((True, 1))
+    assert_type(reference, LegendRef)
+    assert_type(LegendRef.group("alpha", fields=("site", True)).alpha_sample(1), LegendRef)
+    assert_type(LegendRef.group("alpha").alpha_interval(None, 2.5), LegendRef)
+    assert_type(LegendRef.group("entries").entry_pair([(True, 1), ("site", "A")]), LegendRef)
+    assert_type(reference.kind, Literal["entries", "swatches", "colorbar", "alpha"])
+    assert_type(reference.field_key, RawKey | None)
+    assert_type(reference.fields_keys, tuple[RawKey, ...] | None)
+    assert_type(reference.channel_value, ScaleChannel | None)
+    assert_type(reference.entry_value, RawKey | None)
+    assert_type(reference.entry_pairs, tuple[tuple[RawKey, RawKey], ...] | None)
+    assert_type(reference.alpha_sample_value, RawKey | None)
+    assert_type(reference.alpha_interval_bounds, tuple[float | None, float | None] | None)
+    LegendRef.group("bad")  # type: ignore[arg-type]
+    LegendRef.group("entries", channel="point_color")  # type: ignore[arg-type]
+    assert_type(LegendGroup.entries([entry, reference]), LegendGroup)
     page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2)
     assert_type(page.name_panel(0, 0, "key").panel("key", keys, overwrite=True), Canvas)
     assert_type(LegendGroup.entries((entry,), title=Text("Sample")), LegendGroup)
@@ -300,13 +318,14 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(legend.source, Literal["shared"] | PanelPath | tuple[LegendGroup, ...])
     assert_type(page.legend_content(prepend=keys, append=(strip,)), Canvas)
     assert_type(page.legend_content(replace=[keys]), Canvas)
+    assert_type(page.legend_content(replace=[reference, keys]), Canvas)
     assert_type(page.get_legend_content(), LegendContent)
     content = page.get_legend_content()
     assert_type(content.is_auto, bool)
     assert_type(content.is_replace, bool)
     assert_type(content.prepend_groups, tuple[LegendGroup, ...])
     assert_type(content.append_groups, tuple[LegendGroup, ...])
-    assert_type(content.replace_groups, tuple[LegendGroup, ...] | None)
+    assert_type(content.replace_groups, tuple[LegendGroup | LegendRef, ...] | None)
     plot = scatter(x=[0.0], y=[1.0])
     assert_type(plot.legend_content(append=keys), Scatter)
     assert_type(plot.get_legend_content(), LegendContent)
