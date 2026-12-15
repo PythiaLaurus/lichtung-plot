@@ -615,6 +615,22 @@ impl Canvas {
         Ok(())
     }
 
+    fn append_slot_placements(
+        &self,
+        context: &mut Capture,
+        path: &str,
+        panels: &mut toml_edit::Array,
+    ) -> Result<()> {
+        for (index, placement) in self.slot_placements.iter().enumerate() {
+            let panel_path = format!("{path}.panels[{}]", panels.len());
+            let value = context.owner(&format!("placement_{index}"), |context| {
+                placement.capture_recipe(context, &panel_path)
+            })?;
+            panels.push(value);
+        }
+        Ok(())
+    }
+
     pub(crate) fn capture_recipe(
         &self,
         context: &mut Capture,
@@ -716,13 +732,7 @@ impl Canvas {
             panels.push(Value::from(panel));
         }
         if !layout {
-            for (index, placement) in self.slot_placements.iter().enumerate() {
-                let panel_path = format!("{path}.panels[{}]", panels.len());
-                let value = context.owner(&format!("placement_{index}"), |context| {
-                    placement.capture_recipe(context, &panel_path)
-                })?;
-                panels.push(value);
-            }
+            self.append_slot_placements(context, path, &mut panels)?;
         }
         fields.insert("panels", panels.into());
         Ok(fields.into())
