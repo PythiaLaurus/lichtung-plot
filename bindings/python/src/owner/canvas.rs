@@ -148,9 +148,9 @@ fn native_panel_content(
     } else if let Ok(group) = content.cast::<values::PyLegendGroup>() {
         group.get().panel_content(py)
     } else if let Ok(entry) = content.cast::<values::PyLegendEntry>() {
-        Ok((entry.get().panel_content()?, Vec::new()))
+        entry.get().panel_content(py)
     } else if let Ok(symbol) = content.cast::<values::PyLegendSymbol>() {
-        Ok((symbol.get().panel_content()?, Vec::new()))
+        symbol.get().panel_content(py)
     } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
         let (native, roots) = layer.snapshot_parts(py)?;
         Ok((

@@ -41,6 +41,28 @@ pub(crate) fn ensure_live(py: Python<'_>, roots: &[Py<CallbackHolder>]) -> PyRes
     Ok(())
 }
 
+/// Snapshot every source once, handing off owned natives and cloned roots separately.
+pub(crate) fn snapshot_many<Source, T>(
+    py: Python<'_>,
+    sources: &[Source],
+    mut snapshot: impl FnMut(&Source, Python<'_>) -> PyResult<(T, CallbackRoots)>,
+) -> PyResult<(Vec<T>, CallbackRoots)> {
+    let mut natives = Vec::new();
+    natives
+        .try_reserve(sources.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    let mut roots = Vec::new();
+    for source in sources {
+        let (native, incoming) = snapshot(source, py)?;
+        roots
+            .try_reserve(incoming.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        roots.extend(incoming);
+        natives.push(native);
+    }
+    Ok((natives, roots))
+}
+
 /// Associate every root of one custom projection transform with its opaque identity.
 pub(crate) fn bind_projection_identity(
     py: Python<'_>,
@@ -595,6 +617,31 @@ pub(crate) fn custom_element_function(
         )
     });
     Ok((cb, roots))
+}
+
+pub(crate) fn legend_build_function(
+    py: Python<'_>,
+    callback: &Bound<'_, PyAny>,
+) -> PyResult<(core::guides::LegendSymbol, CallbackRoots)> {
+    let (target, roots) = gc::holder(py, callback)?;
+    let native = core::guides::LegendSymbol::build(move || {
+        invoke(
+            &target,
+            CallbackKind::LegendBuild,
+            CallbackSite::legend_build(),
+            |py, callable| {
+                let returned = callable.call0()?;
+                let element = returned
+                    .extract::<PyRef<'_, crate::values::elements::PyElement>>()
+                    .map_err(|_| {
+                        PyTypeError::new_err("LegendSymbol.build callback must return Element")
+                    })?;
+                let (native, _) = element.snapshot(py)?;
+                Ok(native)
+            },
+        )
+    });
+    Ok((native, roots))
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
