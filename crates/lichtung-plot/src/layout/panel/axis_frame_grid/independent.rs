@@ -365,6 +365,174 @@ impl AxisSource {
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "consumes the supplier Plot's frozen secondary axis on the destination panel span"
+    )]
+    pub(crate) fn measure_borrowed_secondary(
+        &self,
+        panel: PixelRect,
+        supplier: &crate::spec::PlotRenderResult,
+        reference: &AxisRef,
+        theme: &TextRequestContext<'_, '_>,
+        operation: &crate::font::canonical::OperationContext,
+        owner: &crate::layout::PanelPath,
+        scope: &FitScope,
+    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
+        crate::operation::check()?;
+        if !self.visible {
+            return Ok(None);
+        }
+        let AxisRef::Secondary {
+            side: sec_side,
+            index,
+        } = reference
+        else {
+            return Err(Error::Render(
+                "secondary measurement requires a secondary axis reference".into(),
+            )
+            .into());
+        };
+        let source = supplier
+            .borrowed_secondary
+            .as_deref()
+            .and_then(|axes| {
+                axes.iter()
+                    .find(|axis| axis.side == *sec_side && axis.index == *index)
+            })
+            .ok_or_else(|| {
+                Error::Render("borrowed secondary axis source was not captured".into())
+            })?;
+        if !source.visible {
+            return Ok(None);
+        }
+        let horizontal = self.side.is_horizontal();
+        let side = self.orientation();
+        let labels = self.parts.labels && !theme.tick_text_appearance(side).hidden();
+        let major_labels = self.major_labels(theme);
+        let capture_picking = operation.pick_collector.is_some();
+        let major_source: &[crate::layout::panel::BorrowedSecondaryTick] =
+            if self.minor_only { &[] } else { &source.major };
+        let ticks = crate::data::source::collect_source(major_source.iter().map(|tick| {
+            Ok(crate::layout::DisplayTick {
+                position: tick.position,
+                scaled: Some(tick.scaled),
+                label: crate::Text::new(tick.label.as_str()),
+            })
+        }))?;
+        let minor_source: &[crate::layout::panel::BorrowedSecondaryTick] =
+            if self.borrowed_major_only() {
+                &[]
+            } else {
+                &source.minor
+            };
+        let minor_ticks = crate::data::source::collect_source(minor_source.iter().map(|tick| {
+            let label = if labels {
+                crate::data::source::copy_source_string(&tick.label)?
+            } else {
+                String::new()
+            };
+            Ok(crate::layout::AxisTick::new(tick.position, label))
+        }))?;
+        let minor_scaled =
+            crate::data::source::collect_source(minor_source.iter().map(|tick| Ok(tick.scaled)))?;
+        let major_numeric = if major_labels && !ticks.is_empty() {
+            source.major_numeric.clone()
+        } else {
+            None
+        };
+        let minor_numeric = if labels && !minor_ticks.is_empty() {
+            source.minor_numeric.clone()
+        } else {
+            None
+        };
+        admit_borrowed_text(
+            theme,
+            side,
+            source.explicit_ticks,
+            major_labels,
+            labels,
+            &ticks,
+            major_numeric.as_deref(),
+            &minor_ticks,
+            minor_numeric.as_deref(),
+            None,
+            None,
+        )?;
+        let title = if self.parts.title {
+            self.borrowed_title_override()
+                .or(source.title.as_ref())
+                .map(crate::Text::try_copy)
+                .transpose()?
+        } else {
+            None
+        };
+        let unlabelled_major = if capture_picking && !major_source.is_empty() {
+            Some(crate::layout::panel::UnlabelledOperands {
+                operands: crate::data::source::collect_source(
+                    major_source.iter().map(|tick| Ok(tick.operand.clone())),
+                )?,
+                source_indices: Some(crate::data::source::collect_source(
+                    major_source.iter().map(|tick| Ok(tick.source_index)),
+                )?),
+            })
+        } else {
+            None
+        };
+        let unlabelled_minor = if capture_picking && !minor_source.is_empty() {
+            Some(crate::layout::panel::UnlabelledOperands {
+                operands: crate::data::source::collect_source(
+                    minor_source.iter().map(|tick| Ok(tick.operand.clone())),
+                )?,
+                source_indices: Some(crate::data::source::collect_source(
+                    minor_source.iter().map(|tick| Ok(tick.source_index)),
+                )?),
+            })
+        } else {
+            None
+        };
+        let tick_picking = picking::AxisTickPickData::capture(
+            capture_picking,
+            None,
+            None,
+            unlabelled_major,
+            unlabelled_minor,
+            &minor_ticks,
+            minor_numeric.as_deref(),
+            None,
+        )?;
+        let axis = Axis {
+            label: title,
+            ticks,
+            minor_ticks,
+            minor_numeric,
+            tick_labels_visible: labels,
+            category_labels: crate::coordinates::CategoryLabelSelection::all(),
+            explicit_ticks: source.explicit_ticks,
+            assigned_tick_width: None,
+            assigned_cells: None,
+            source: source.source,
+            numeric: major_numeric,
+            temporal_context: None,
+        };
+        let projection = Projection::from_borrowed_mapping(horizontal, panel, &source.mapping)?;
+        let minor_scaled = (!minor_scaled.is_empty()).then_some(minor_scaled.as_slice());
+        self.freeze_panel_plan(
+            panel,
+            &projection,
+            side,
+            reference.clone(),
+            &axis,
+            minor_scaled,
+            tick_picking,
+            theme,
+            operation,
+            owner,
+            scope,
+        )
+    }
+
     fn build_borrowed_axis<'a>(
         &self,
         source_axis: &Axis,

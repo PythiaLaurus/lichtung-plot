@@ -1254,6 +1254,36 @@ impl PlotDescription {
         (spec, label_override, visible, touched)
     }
 
+    /// Resolve a declared secondary axis with panel-local `axis_in` overrides merged,
+    /// borrowing the declaration when no override applies instead of cloning its options.
+    pub(crate) fn effective_secondary_axis_cow<'a>(
+        &'a self,
+        sec: &'a crate::coordinates::SecondaryAxis,
+        index: usize,
+        original_facet: Option<&crate::layout::FacetCell>,
+        panel_path: &crate::layout::PanelPath,
+    ) -> crate::Result<std::borrow::Cow<'a, crate::coordinates::SecondaryAxis>> {
+        let target_axis = crate::coordinates::AxisRef::Secondary {
+            side: sec.side(),
+            index,
+        };
+        let mut opts = None;
+        for (target, axis, edit) in self.local_axis_overrides_spec() {
+            if *axis == target_axis && target.matches_panel(original_facet, panel_path) {
+                crate::builder::merge_axis_options(
+                    opts.get_or_insert_with(|| sec.get_options().clone()),
+                    edit,
+                );
+            }
+        }
+        match opts {
+            Some(opts) => sec
+                .with_effective_options(opts)
+                .map(std::borrow::Cow::Owned),
+            None => Ok(std::borrow::Cow::Borrowed(sec)),
+        }
+    }
+
     /// Resolve a declared secondary axis with panel-local `axis_in` overrides merged.
     pub(crate) fn effective_secondary_axis(
         &self,
@@ -1262,22 +1292,8 @@ impl PlotDescription {
         original_facet: Option<&crate::layout::FacetCell>,
         panel_path: &crate::layout::PanelPath,
     ) -> crate::Result<crate::coordinates::SecondaryAxis> {
-        let target_axis = crate::coordinates::AxisRef::Secondary {
-            side: sec.side(),
-            index,
-        };
-        let mut opts = sec.get_options().clone();
-        let mut touched = false;
-        for (target, axis, edit) in self.local_axis_overrides_spec() {
-            if *axis == target_axis && target.matches_panel(original_facet, panel_path) {
-                crate::builder::merge_axis_options(&mut opts, edit);
-                touched = true;
-            }
-        }
-        if !touched {
-            return Ok(sec.clone());
-        }
-        sec.clone().options(opts)
+        self.effective_secondary_axis_cow(sec, index, original_facet, panel_path)
+            .map(std::borrow::Cow::into_owned)
     }
 
     /// Resolve a declared floating axis with panel-local `axis_in` overrides merged.

@@ -5,6 +5,7 @@ pub(crate) struct PlotScopePolicy {
     pub(crate) significance_indices: Vec<usize>,
     pub(crate) axis_text: AxisTextVisibility,
     pub(crate) borrowed_axes: [bool; 2],
+    pub(crate) borrowed_secondary_axes: Vec<(crate::coordinates::AxisSide, usize)>,
     pub(crate) replace_default_grid: [bool; 2],
     pub(crate) defer_grid_lines: bool,
     pub(crate) gutter_owner: GutterOwner,
@@ -65,6 +66,7 @@ impl PlotScopePolicy {
                 titles: [!source.has_facets(); 2],
             },
             borrowed_axes: [false; 2],
+            borrowed_secondary_axes: Vec::new(),
             replace_default_grid: [false; 2],
             defer_grid_lines: false,
             gutter_owner: if source.has_facets() {

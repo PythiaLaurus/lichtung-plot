@@ -1321,3 +1321,114 @@ fn canvas_grid_lines_borrow_reprojects_and_clips() -> Result<()> {
     assert!(frame.hit_test_with_radius(mid, 1.5)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn borrowed_converted_secondary_keeps_quantity_slots_and_callbacks() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisSide, AxisValue, SecondaryAxis, TickPositions, UnitTransform},
+        layout::PositionComponent as P,
+        NumericValues as N, Plot,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    };
+    let calls = Arc::new([0; 3].map(|_| AtomicUsize::new(0)));
+    let (fwd, inv, loc) = (calls.clone(), calls.clone(), calls.clone());
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let source = Plot::scatter(N::new("x", [0., 10.]), N::new("y", [0., 1.]))
+        .x_limits(0., 10.)
+        .y_limits(0., 1.)
+        .secondary_axis(
+            SecondaryAxis::converted(
+                AxisSide::Top,
+                UnitTransform::function(
+                    move |x| {
+                        fwd[0].fetch_add(1, Relaxed);
+                        Ok(20. - 2. * x)
+                    },
+                    move |s| {
+                        inv[1].fetch_add(1, Relaxed);
+                        Ok((20. - s) / 2.)
+                    },
+                ),
+            )?
+            .generation(TickGeneration::function(move |_| {
+                loc[2].fetch_add(1, Relaxed);
+                Ok(TickPositions::Data(vec![24., 4., 12.]))
+            })),
+        )?;
+    let (xc, yc) = ([P::fraction(0.5)?], [P::fraction(0.5)?]);
+    let base = Canvas::split(xc, yc)?
+        .size(900, 600)
+        .panel_span(0, 0, 1, 2, &source)?
+        .render()?;
+    base.layout_report()?;
+    let expected = calls.each_ref().map(|c| c.swap(0, Relaxed));
+    assert!(expected.iter().all(|&n| n > 0));
+    let borrowed = Axis::from_panel("src", top.clone());
+    let frame = Canvas::split(xc, yc)?
+        .size(900, 600)
+        .panel_span(0, 0, 1, 2, &source)?
+        .panel(1, 0, &borrowed)?
+        .name_panel(0, 0, "src")?
+        .render_for_picking()?;
+    assert_eq!(calls.each_ref().map(|c| c.load(Relaxed)), expected);
+    let out = frame.output();
+    let panel = PanelPath::from((1, 0));
+    let ink = out
+        .text_metrics_in(&panel, TextTarget::tick_label(top.clone(), 0))?
+        .page_ink_bounds()
+        .unwrap();
+    let hit = panel_tick_hit(
+        &frame,
+        (1, 0),
+        (
+            ink.left() + ink.width() * 0.5,
+            ink.top() + ink.height() * 0.5,
+        ),
+        4.0,
+    )?;
+    assert_eq!(hit.axis(), &top);
+    assert_eq!(hit.value(), Some(&AxisValue::Numeric(4.0)));
+    assert_eq!(hit.source_index(), 1);
+    Ok(())
+}
+
+#[test]
+fn borrowed_independent_secondary_projects_true_nonlinear_scale() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisScale, AxisSide, SecondaryAxis, TickPositions},
+        layout::{PositionComponent as P, RectRef},
+        NumericValues as N, Plot,
+    };
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let source = Plot::scatter(N::new("x", [0., 1.]), N::new("y", [0., 1.]))
+        .x_limits(0., 1.)
+        .y_limits(0., 1.)
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .limits(1., 10000.)?
+                .scale(AxisScale::function(|x| Ok(x.sqrt()), |s| Ok(s * s)))?
+                .generation(TickGeneration::function(|_| {
+                    Ok(TickPositions::Data(vec![1., 1600., 10000.]))
+                })),
+        )?;
+    let (xc, yc) = ([P::fraction(0.5)?], [P::fraction(0.5)?]);
+    let out = Canvas::split(xc, yc)?
+        .size(900, 600)
+        .panel_span(0, 0, 1, 2, &source)?
+        .panel(1, 0, Axis::from_panel("src", top.clone()))?
+        .name_panel(0, 0, "src")?
+        .render()?;
+    let panel = PanelPath::from((1, 0));
+    let ink = out
+        .text_metrics_in(&panel, TextTarget::tick_label(top, 1))?
+        .page_ink_bounds()
+        .unwrap();
+    let area = out.layout_report()?.rect(&RectRef::panel((1, 0)))?;
+    let center = ink.left() + ink.width() * 0.5;
+    assert!(center > area.left() + area.width() * 0.34);
+    assert!(center < area.left() + area.width() * 0.46);
+    Ok(())
+}
