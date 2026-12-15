@@ -308,9 +308,6 @@ def test_tick_band_roots_follow_anchor_and_failed_overwrite_is_atomic():
     del original, restored, band, locate, format_value
     gc.collect()
     assert locator() is not None and formatter() is not None
-    page.render()
-    assert set(calls) == {(0, 0)}
-    assert set(formatted) == {(0, 0)}
 
     # A rejected minor band overwrite leaves the previous Ticks content and roots intact.
     with pytest.raises(DataError):
@@ -319,6 +316,8 @@ def test_tick_band_roots_follow_anchor_and_failed_overwrite_is_atomic():
     assert locator() is not None and formatter() is not None
     anchor = PanelPath.root().panel("slot")
     out = page.render()
+    assert set(calls) == {(0, 0)}
+    assert set(formatted) == {(0, 0)}
     assert out.text_metrics(TextTarget.tick_label(AxisRef.x(), 1), panel=anchor).visible_bounds is not None
 
     page.panel("slot", Text("replacement"), overwrite=True)
