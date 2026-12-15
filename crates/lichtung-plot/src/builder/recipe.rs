@@ -1438,6 +1438,11 @@ impl PlotDescription {
         key_from_overlay: bool,
     ) -> Result<Value> {
         self.validate_recipe_text()?;
+        if !self.legend_content_spec().is_auto() {
+            return Err(invalid(format!(
+                "{path}.legend_content: LegendContent recipes are unsupported"
+            )));
+        }
         context.begin_plot();
         let payload = &self.payload;
         let mut fields = InlineTable::new();

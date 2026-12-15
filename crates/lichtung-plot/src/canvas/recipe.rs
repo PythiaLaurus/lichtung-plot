@@ -759,6 +759,11 @@ impl Canvas {
             fields.insert("guide_text_layouts", guides.into());
         }
         if !layout {
+            if !self.legend_content.is_auto() {
+                return Err(invalid(format!(
+                    "{path}.legend_content: LegendContent recipes are unsupported"
+                )));
+            }
             for (key, value) in [
                 ("title", &self.title),
                 ("subtitle", &self.subtitle),

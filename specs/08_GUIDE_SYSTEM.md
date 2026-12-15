@@ -49,6 +49,9 @@ to [property ownership](04_VISUAL_PROPERTY_OWNERSHIP.md), source/precision to
 LegendPolicy is automatic, Hidden or explicitly visible at one typed position.
 LegendComposition is closed Combined(default)/Separate, attached by consuming
 Plot::legend_composition on all 25 exact Legend families or Canvas for Shared.
+LegendContent is attached with the same ownership and exact `kind::Legend`
+family scope (including ndarray and polars adapters) via `Plot::legend_content`
+and `Canvas::legend_content`, with `get_legend_content` readback.
 Both store concrete complete choices. Any has no Legend configuration. Repeated
 setters replace their own input, independently of Theme, Labels, visibility,
 placement, sizing or setter order.
@@ -455,6 +458,65 @@ still emit no swatch or observation hit. Authored legends remain independent of
 `Shared`, `PerPlot` and `Hidden`, neither contributing to nor splitting
 scientific guides, and are explicitly rejected by `Full`, `Style` and `Layout`
 Canvas recipes until a restorable recipe representation is defined.
+
+### Native legend content
+
+Rust `guides::LegendContent` augments or replaces an owning Plot or Canvas
+Shared legend within the same native `PreparedGuide` preparation, font census,
+measurement, layout, drawing, routing and picking pipeline:
+
+- `LegendContent::default()` restores pure automatic generation.
+- `LegendContent::prepend(group)?`, `LegendContent::append(group)?` and
+  `LegendContent::extend(prepend, append)?` declare ordered authored
+  `LegendGroup` sections (entries, swatches, colorbars and alpha groups) before
+  and/or after the automatic baseline. Empty sequences on both sides normalize
+  to `Default`.
+- `LegendContent::replace(groups)?` requires a nonempty ordered sequence of
+  authored `LegendGroup` sections and is mutually exclusive with incremental
+  additions.
+- `is_auto()`, `is_replace()`, `prepend_groups()`, `append_groups()` and
+  `replace_groups()` read the declared plan without copying. Calling
+  `legend_content(...)` again replaces the owner's previous plan.
+
+When no automatic mappings exist, active `LegendContent` still produces a real
+native legend in the owner's guide track or routed `Legend::from_panel` /
+`Legend::shared()` slot. Authored groups are never deduplicated against each
+other or against automatic sections, never train data domains, and never alter
+scientific marks, scale domains, or `Shared` compatibility checks.
+
+- **Standalone Plot and Canvas `PerPlot`**: The Plot's `LegendContent` extends
+  or replaces only its own native legend (including native Heatmap/Beeswarm
+  right tracks and generic faceted Plot guides), resolving omitted symbol
+  parts and categorical labels against the Plot's resolved Theme and Labels.
+  `LegendContent::replace` suppresses local automatic explanation formatting
+  without altering mark domain training.
+- **Canvas `Shared`**: Participating (non-Hidden) child Plots may contribute
+  incremental `prepend`/`append` groups only; a participating child Plot with
+  `LegendContent::replace` is rejected even when the Canvas also replaces.
+  Without Canvas replacement, final section order is: Canvas prepend,
+  participating Plot prepend in canonical row-major grid order, finalized
+  merged automatic baseline, participating Plot append in canonical row-major
+  grid order, and Canvas append. Plot-contributed authored symbols and
+  categorical alpha labels resolve against their own Plot's resolved Theme and
+  Labels, while guide chrome, layout and typography belong to Canvas. Canvas
+  `LegendContent::replace` completely suppresses child additions and automatic
+  explanations (including automatic colorbar/alpha formatters) while still
+  enforcing `Shared` scientific compatibility and installing merged domains on
+  marks.
+- **Dormancy and suppression**: Canvas `legend_content` stays stored but
+  dormant under `PerPlot` and `Hidden`, never propagating to children and
+  reactivating when switched back to `Shared`. Hidden Plots, `CanvasLegendPolicy::Hidden`,
+  dormant Canvas content, and child additions masked by Canvas `replace` are
+  validated structurally without running authored formatters or font census.
+- **Preparation and recipes**: Every active authored group is prepared at its
+  final owner and zero-based section index with checked running counts
+  (including preceding sections) before formatter invocation, honoring operation
+  cancellation and emitting `TextTarget::guide_*`, explanations, and routed
+  `GuideHit::*` consistently with independent authored legends. Non-auto
+  `LegendContent` is rejected by `PlotRecipeScope::Full` and
+  `CanvasRecipeScope::Full`; `Default` restores full recipe capture, and
+  `Style`/`Layout` recipes succeed while `apply_style` preserves the receiver's
+  declared `LegendContent`.
 
 ### Colorbar picking in Canvas panels
 
@@ -926,12 +988,15 @@ structure; outlined SVG/PNG use retained glyph geometry from the same operation.
 
 For [placed text metrics](05_LAYOUT_SYSTEM.md#placed-text-metrics), use the
 consumed `LegendSection` ordinal and its own `LegendEntry` ordinal. For
-scientific guides, count sections after composition and shared union: Combined
-or GroupStyle, Joint, HueColor, Literal, SupplementalSeries, ContinuousColor,
-then Point/Line/Fill alpha, stable within each class. Skip absent sections.
-Authored `Legend::groups` and single `LegendGroup` panels index sections
-zero-based in declaration order. Entries follow the prepared domain and stable
-contribution order above, including hidden labels.
+scientific guides, automatic sections are ordered after composition and shared
+union: Combined or GroupStyle, Joint, HueColor, Literal, SupplementalSeries,
+ContinuousColor, then Point/Line/Fill alpha, stable within each class, skipping
+absent sections. When active `LegendContent` applies, indices follow the final
+prepared sequence (Canvas prepend, participating Plot prepend in row-major
+order, automatic baseline, participating Plot append, Canvas append; or the
+declared `replace` sequence). Authored `Legend::groups` and single `LegendGroup`
+panels index sections zero-based in declaration order. Entries follow the
+prepared domain and stable contribution order above, including hidden labels.
 Whole-series and added-layer keys are actual entries, not layer indices:
 a merged key occupies one slot; a suppressed contribution occupies none.
 

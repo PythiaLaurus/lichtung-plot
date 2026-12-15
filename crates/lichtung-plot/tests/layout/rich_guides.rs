@@ -952,3 +952,131 @@ fn bare_symbol_skips_font_census_and_frame_while_keeping_transparent_extent() ->
         .all(|b| b.role() != PaintRole::Legend));
     Ok(())
 }
+
+fn trapped_colorbar(
+    font_name: &str,
+    calls: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> Result<LegendGroup> {
+    let seen = calls.clone();
+    let fmt = lichtung_plot::NumericFormat::default().set_function(move |ctx| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(lichtung_plot::formatting::NumericLabels::new(vec![
+            "x".into();
+            ctx.values().len()
+        ]))
+    });
+    let title = Text::runs(vec![TextRun::from("never").style(
+        TextRunStyle::default().family(FontStack::new([FontFamily::named(font_name)?])?),
+    )]);
+    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0., 10.)?))?;
+    Ok(LegendGroup::colorbar(scale)?.title(title).format(fmt))
+}
+
+#[test]
+fn legend_content_shared_order_keeps_child_groups_and_duplicates() -> Result<()> {
+    use lichtung_plot::guides::LegendContent;
+    let note = |label: &str| -> Result<LegendGroup> {
+        LegendGroup::entries([LegendEntry::new(label, LegendSymbol::point(None))])
+    };
+    let child = |prefix: &str| -> Result<_> {
+        Ok(scatter()
+            .hue(CategoryValues::new("group", ["A", "A", "B", "B"])?)
+            .legend_content(LegendContent::extend(
+                [note(&format!("{prefix}-pre"))?],
+                [note("note")?],
+            )?))
+    };
+    let out = Canvas::grid(1, 2)?
+        .size(1100, 520)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::extend(
+            [note("canvas-pre")?],
+            [note("canvas-post")?],
+        )?)
+        .panel(0, 1, child("p1")?)?
+        .panel(0, 0, child("p0")?)?
+        .render()?;
+    let display = svg(&out)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let order: Vec<&str> = doc
+        .descendants()
+        .filter(|node| node.has_tag_name("text"))
+        .filter_map(|node| node.text())
+        .filter(|text| {
+            matches!(
+                *text,
+                "canvas-pre" | "p0-pre" | "p1-pre" | "A" | "B" | "note" | "canvas-post"
+            )
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "canvas-pre",
+            "p0-pre",
+            "p1-pre",
+            "A",
+            "B",
+            "note",
+            "note",
+            "canvas-post"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn legend_content_shared_replace_suppresses_children_and_auto() -> Result<()> {
+    use lichtung_plot::guides::LegendContent;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let trap = trapped_colorbar("Missing Replaced Child Font", &calls)?;
+    let child = || -> Result<_> {
+        Ok(scatter()
+            .hue(CategoryValues::new("group", ["A", "A", "B", "B"])?)
+            .legend_content(LegendContent::append(trap.clone())?))
+    };
+    let replacement = LegendGroup::entries([LegendEntry::new(
+        "replacement",
+        LegendSymbol::fill(Color::rgb(9, 8, 7)),
+    )])?;
+    let out = Canvas::grid(1, 2)?
+        .size(1000, 440)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::replace([replacement.clone()])?)
+        .panel(0, 0, child()?)?
+        .panel(0, 1, child()?)?
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let display = svg(&out)?;
+    assert_eq!(display.matches(">replacement</text>").count(), 1);
+    assert!(out.text_metrics(TextTarget::guide_entry(1, 0)).is_err());
+    let child_replace = scatter().legend_content(LegendContent::replace([replacement])?);
+    assert!(Canvas::grid(1, 1)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, child_replace)?
+        .preflight()
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn legend_content_hidden_skips_formatters_and_font_census() -> Result<()> {
+    use lichtung_plot::guides::{LegendContent, LegendPolicy};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let trap = trapped_colorbar("Missing Hidden Font", &calls)?;
+    let out = scatter()
+        .legend(LegendPolicy::Hidden)
+        .legend_content(LegendContent::append(trap)?)
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(out.text_metrics(TextTarget::guide_title(0)).is_err());
+    Ok(())
+}
