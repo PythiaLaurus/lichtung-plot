@@ -328,6 +328,20 @@ pub(crate) struct SharedPlotLegendGroups<'a> {
     pub(crate) labels: &'a crate::formatting::Labels,
 }
 
+struct AuthoredResolution<'r, 'b> {
+    resolver: &'r mut reference::ReferenceResolver<'b>,
+    entries: &'r [Option<reference::ResolvedReference>],
+}
+
+enum PlannedGroup<'a> {
+    Native(reference::ResolvedReference),
+    Authored(&'a crate::guides::LegendGroup),
+    AuthoredWithRefs(
+        &'a crate::guides::LegendGroup,
+        Vec<Option<reference::ResolvedReference>>,
+    ),
+}
+
 fn add_counts(target: &mut GuideCounts, source: GuideCounts) -> Result<()> {
     add(&mut target.sections, source.sections)?;
     add(&mut target.entries, source.entries)?;
@@ -458,7 +472,7 @@ impl PreparedGuide {
         theme: &crate::theme::ResolvedTheme,
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
-        resolver: Option<&mut reference::ReferenceResolver<'_>>,
+        resolution: Option<&mut AuthoredResolution<'_, '_>>,
     ) -> Result<()> {
         use crate::guides::LegendBody;
 
@@ -471,7 +485,7 @@ impl PreparedGuide {
                 .into(),
             ));
         }
-        if group.has_native_reference() && resolver.is_none() {
+        if group.has_native_reference() && resolution.is_none() {
             return Err(Error::Data(
                 format!(
                     "cannot resolve native LegendRef entry for {}: native references require LegendContent::replace with an automatic baseline",
@@ -494,7 +508,7 @@ impl PreparedGuide {
                 )
             }
             LegendBody::Entries(entries) => (
-                Self::authored_symbols(entries, theme, counts, resolver)?,
+                Self::authored_symbols(entries, theme, counts, resolution)?,
                 None,
             ),
             LegendBody::Native(_) => unreachable!("native body rejected above"),
@@ -595,6 +609,10 @@ impl PreparedGuide {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "two-phase reference validation and section assembly stay in one replacement boundary"
+    )]
     fn replace_sections(
         baseline: Option<&Arc<Self>>,
         groups: &[crate::guides::LegendGroup],
@@ -612,50 +630,79 @@ impl PreparedGuide {
         }
         let mut resolver =
             reference::ReferenceResolver::new(baseline.map(AsRef::as_ref), owner, operation)?;
+        let mut plan = Vec::new();
+        reserve_growth(&mut plan, groups.len())?;
+        for group in groups {
+            crate::operation::check()?;
+            if let Some(native) = group.native_ref() {
+                plan.push(PlannedGroup::Native(resolver.resolve(native)?));
+            } else if let crate::guides::LegendBody::Entries(entries) = &group.body {
+                if entries.iter().any(crate::guides::LegendEntry::is_native) {
+                    let mut entry_targets = Vec::new();
+                    reserve_growth(&mut entry_targets, entries.len())?;
+                    for entry in entries.iter() {
+                        if let Some(reference) = entry.native_ref() {
+                            let target = resolver.resolve(reference)?;
+                            if !matches!(target, reference::ResolvedReference::Member { .. }) {
+                                return Err(Error::Data(
+                                    "native legend entry reference must select a discrete member"
+                                        .into(),
+                                ));
+                            }
+                            entry_targets.push(Some(target));
+                        } else {
+                            entry_targets.push(None);
+                        }
+                    }
+                    plan.push(PlannedGroup::AuthoredWithRefs(group, entry_targets));
+                } else {
+                    plan.push(PlannedGroup::Authored(group));
+                }
+            } else {
+                plan.push(PlannedGroup::Authored(group));
+            }
+        }
         let mut sections = Vec::new();
         reserve_growth(&mut sections, groups.len())?;
         let mut counts = GuideCounts::default();
-        for group in groups {
+        for item in plan {
             crate::operation::check()?;
             let section_ordinal = count(sections.len())?;
-            if let Some(native) = group.native_ref() {
-                match resolver.resolve(native)? {
-                    reference::ResolvedReference::Section(index) => {
-                        add_section_counts(&mut counts, resolver.baseline_section(index))?;
-                        let section = resolver.section(index)?;
-                        reserve_growth(&mut sections, 1)?;
-                        sections.push(section);
-                    }
-                    reference::ResolvedReference::Member { section, entry } => {
-                        let (display_title, orientation) = {
-                            let baseline_section = resolver.baseline_section(section);
-                            (
-                                baseline_section.display_title.clone(),
-                                baseline_section.orientation,
-                            )
-                        };
-                        add_member_section_counts(
-                            &mut counts,
-                            resolver.baseline_section(section),
-                            entry,
-                        )?;
-                        let mut member = resolver.entry(section, entry)?;
-                        member.identity = GuideEntryIdentity::Authored(0);
-                        let mut entries = Vec::new();
-                        reserve_growth(&mut entries, 1)?;
-                        entries.push(member);
-                        let section = PreparedGuideSection {
-                            identity: GuideSectionIdentity::Authored(section_ordinal),
-                            display_title,
-                            orientation,
-                            body: GuideSectionBody::Symbols(shared_slice(entries)?),
-                        };
-                        reserve_growth(&mut sections, 1)?;
-                        sections.push(section);
-                    }
+            match item {
+                PlannedGroup::Native(reference::ResolvedReference::Section(index)) => {
+                    add_section_counts(&mut counts, resolver.baseline_section(index))?;
+                    let section = resolver.section(index)?;
+                    reserve_growth(&mut sections, 1)?;
+                    sections.push(section);
                 }
-            } else {
-                Self::push_authored_group(
+                PlannedGroup::Native(reference::ResolvedReference::Member { section, entry }) => {
+                    let (display_title, orientation) = {
+                        let baseline_section = resolver.baseline_section(section);
+                        (
+                            baseline_section.display_title.clone(),
+                            baseline_section.orientation,
+                        )
+                    };
+                    add_member_section_counts(
+                        &mut counts,
+                        resolver.baseline_section(section),
+                        entry,
+                    )?;
+                    let mut member = resolver.entry(section, entry)?;
+                    member.identity = GuideEntryIdentity::Authored(0);
+                    let mut entries = Vec::new();
+                    reserve_growth(&mut entries, 1)?;
+                    entries.push(member);
+                    let section = PreparedGuideSection {
+                        identity: GuideSectionIdentity::Authored(section_ordinal),
+                        display_title,
+                        orientation,
+                        body: GuideSectionBody::Symbols(shared_slice(entries)?),
+                    };
+                    reserve_growth(&mut sections, 1)?;
+                    sections.push(section);
+                }
+                PlannedGroup::Authored(group) => Self::push_authored_group(
                     &mut sections,
                     &mut counts,
                     group,
@@ -663,8 +710,24 @@ impl PreparedGuide {
                     theme,
                     labels,
                     operation,
-                    Some(&mut resolver),
-                )?;
+                    None,
+                )?,
+                PlannedGroup::AuthoredWithRefs(group, entry_targets) => {
+                    let mut resolution = AuthoredResolution {
+                        resolver: &mut resolver,
+                        entries: &entry_targets,
+                    };
+                    Self::push_authored_group(
+                        &mut sections,
+                        &mut counts,
+                        group,
+                        owner,
+                        theme,
+                        labels,
+                        operation,
+                        Some(&mut resolution),
+                    )?;
+                }
             }
         }
         crate::data::source::source_arc(Self {
@@ -944,7 +1007,7 @@ impl PreparedGuide {
         entries: &[crate::guides::LegendEntry],
         theme: &crate::theme::ResolvedTheme,
         counts: &mut GuideCounts,
-        mut resolver: Option<&mut reference::ReferenceResolver<'_>>,
+        mut resolution: Option<&mut AuthoredResolution<'_, '_>>,
     ) -> Result<GuideSectionBody> {
         use crate::guides::LegendEntryContent;
         let mut prepared = Vec::new();
@@ -964,15 +1027,15 @@ impl PreparedGuide {
                         sources: Arc::default(),
                     });
                 }
-                LegendEntryContent::Native(reference) => {
-                    let Some(resolver) = resolver.as_deref_mut() else {
+                LegendEntryContent::Native(_) => {
+                    let Some(resolution) = resolution.as_deref_mut() else {
                         return Err(Error::Data(
                             "native legend entry references require LegendContent::replace with an available automatic baseline"
                                 .into(),
                         ));
                     };
-                    let reference::ResolvedReference::Member { section, entry } =
-                        resolver.resolve(reference)?
+                    let Some(reference::ResolvedReference::Member { section, entry }) =
+                        resolution.entries.get(ordinal).copied().flatten()
                     else {
                         return Err(Error::Data(
                             "native legend entry reference must select a discrete member".into(),
@@ -980,7 +1043,8 @@ impl PreparedGuide {
                     };
                     add_entry_counts(
                         counts,
-                        resolver
+                        resolution
+                            .resolver
                             .baseline_section(section)
                             .entries()
                             .get(entry)
@@ -988,7 +1052,7 @@ impl PreparedGuide {
                                 Error::Render("legend reference member is missing".into())
                             })?,
                     )?;
-                    let mut prepared_entry = resolver.entry(section, entry)?;
+                    let mut prepared_entry = resolution.resolver.entry(section, entry)?;
                     prepared_entry.identity = GuideEntryIdentity::Authored(count(ordinal)?);
                     prepared.push(prepared_entry);
                 }

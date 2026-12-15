@@ -20,7 +20,7 @@ use crate::guides::{LegendGroupKind, LegendRef};
 use crate::scales::ScaleChannel;
 use crate::{Error, Result};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResolvedReference {
     Section(usize),
     Member { section: usize, entry: usize },
@@ -437,7 +437,7 @@ impl<'a> ReferenceResolver<'a> {
         if let (GuideSectionIdentity::Alpha(identity), GuideSectionBody::Alpha(alpha)) =
             (&section.identity, &mut section.body)
         {
-            Arc::make_mut(alpha).materialize_shared(self.operation, identity)?;
+            Arc::make_mut(alpha).materialize_pending(self.operation, identity)?;
         }
         self.materialized[index] = Some(Arc::new(section));
         Ok(())

@@ -864,19 +864,6 @@ impl LegendContent {
         })
     }
 
-    pub(crate) fn references_alpha_matching(
-        &self,
-        field: &crate::data::RawKey,
-        channel: crate::scales::ScaleChannel,
-    ) -> bool {
-        let LegendContentPlan::Replace(groups) = &self.plan else {
-            return false;
-        };
-        groups
-            .iter()
-            .any(|group| group_references_matching(group, LegendGroupKind::Alpha, field, channel))
-    }
-
     pub(crate) fn validate(&self) -> Result<()> {
         crate::operation::check()?;
         match &self.plan {

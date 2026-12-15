@@ -150,13 +150,26 @@ pub(crate) struct PreparedAlphaInputs {
     pub(crate) sources: Arc<[AlphaGuideSource]>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AlphaMaterialization {
+    Immediate,
+    DeferredLocal,
+    Shared,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingAlphaOwner {
+    owner: crate::numeric::context::OwnerInfo,
+    plot_id: Option<crate::orchestrator::registration::PlotOccurrenceId>,
+}
+
 impl PreparedAlphaInputs {
     pub(crate) fn sections(
         &self,
         labels: &crate::formatting::Labels,
         plot: &PlotDescription,
         binding: crate::numeric::source::NumericBinding<'_>,
-        shared: bool,
+        mode: AlphaMaterialization,
     ) -> Result<Vec<PreparedGuideSection>> {
         let mut sections = Vec::new();
         reserve_source(&mut sections, self.sources.len())?;
@@ -171,7 +184,7 @@ impl PreparedAlphaInputs {
                 values,
                 plot.alpha_label_formats()[source.target.index()].as_ref(),
                 binding,
-                shared,
+                mode,
             )?);
         }
         Ok(sections)
@@ -185,6 +198,7 @@ pub(crate) struct PreparedAlphaSection {
     pub(crate) sources: Arc<[AlphaGuideSource]>,
     format: Option<Arc<crate::NumericFormat>>,
     pub(crate) numeric: Option<Arc<crate::numeric::set::FormattedSet>>,
+    pending_owner: Option<Arc<PendingAlphaOwner>>,
 }
 
 /// Complete prepared state of an independent authored [`LegendGroup::alpha`](crate::guides::LegendGroup::alpha)
@@ -556,6 +570,26 @@ impl PreparedAlphaSection {
         Ok(())
     }
 
+    pub(crate) fn materialize_pending(
+        &mut self,
+        operation: &crate::font::canonical::OperationContext,
+        identity: &AlphaSectionIdentity,
+    ) -> Result<()> {
+        if !self.pending_numeric() {
+            return Ok(());
+        }
+        if let Some(pending) = self.pending_owner.clone() {
+            let binding = crate::numeric::source::NumericBinding {
+                operation,
+                owner: &pending.owner,
+                plot_id: pending.plot_id.as_ref(),
+            };
+            self.materialize_numeric(binding, identity)
+        } else {
+            self.materialize_shared(operation, identity)
+        }
+    }
+
     pub(super) fn materialize_shared(
         &mut self,
         operation: &crate::font::canonical::OperationContext,
@@ -626,12 +660,18 @@ impl PreparedAlphaSection {
         let mut sources = collect_source(self.sources.iter().cloned().map(Ok))?;
         reserve_source(&mut sources, other.sources.len())?;
         sources.extend_from_slice(&other.sources);
+        let pending_owner = if self.pending_owner == other.pending_owner {
+            self.pending_owner.clone()
+        } else {
+            None
+        };
         source_arc(Self {
             declaration: self.declaration.clone(),
             entries: shared_slice(entries)?,
             sources: shared_slice(sources)?,
             format: self.format.clone(),
             numeric: self.numeric.clone(),
+            pending_owner,
         })
     }
 }
@@ -950,7 +990,7 @@ fn alpha_section(
     values: &AlphaValues,
     format: Option<&Arc<crate::NumericFormat>>,
     binding: crate::numeric::source::NumericBinding<'_>,
-    shared: bool,
+    mode: AlphaMaterialization,
 ) -> Result<PreparedGuideSection> {
     let examples = values.guide_examples(
         source
@@ -987,14 +1027,22 @@ fn alpha_section(
         unit: source.unit,
     };
     let title = title(labels, values.raw_name(), source.target, source.unit)?;
+    let pending_owner = match mode {
+        AlphaMaterialization::DeferredLocal => Some(Arc::new(PendingAlphaOwner {
+            owner: binding.owner.try_copy()?,
+            plot_id: binding.plot_id.cloned(),
+        })),
+        AlphaMaterialization::Immediate | AlphaMaterialization::Shared => None,
+    };
     let mut body = PreparedAlphaSection {
         declaration: values.clone(),
         entries: shared_slice(entries)?,
         sources: shared_slice(collect_source(std::iter::once(Ok(source.clone())))?)?,
         format: format.filter(|_| values.has_numeric_guide()).cloned(),
         numeric: None,
+        pending_owner,
     };
-    if !shared {
+    if mode == AlphaMaterialization::Immediate {
         body.materialize_numeric(binding, &identity)?;
     }
     Ok(PreparedGuideSection {

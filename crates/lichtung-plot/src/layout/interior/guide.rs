@@ -527,26 +527,20 @@ pub(crate) fn prepare_guide_contribution(
             &mut keys,
         )?;
         let continuous = continuous_source(source, scope, family, appearance)?;
-        let defer_alpha = policy.discrete_guide_use
+        let alpha_mode = if policy.discrete_guide_use
             == crate::decorations::legend::discrete::scoped::GuideUse::Local
             && content.is_replace()
-            && !alpha.sources.iter().any(|source| {
-                let Some(values) = source.input.mapped_values() else {
-                    return false;
-                };
-                if values.semantics() == crate::alpha::AlphaSemantics::Undeclared {
-                    return false;
-                }
-                let Ok(field) = values.guide_field() else {
-                    return false;
-                };
-                let channel = match source.target {
-                    crate::alpha::AlphaTarget::Point => crate::scales::ScaleChannel::PointAlpha,
-                    crate::alpha::AlphaTarget::Line => crate::scales::ScaleChannel::LineAlpha,
-                    crate::alpha::AlphaTarget::Fill => crate::scales::ScaleChannel::FillAlpha,
-                };
-                content.references_alpha_matching(field.key(), channel)
-            });
+        {
+            crate::decorations::legend::alpha::AlphaMaterialization::DeferredLocal
+        } else if policy.discrete_guide_use
+            == crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
+            || (source.has_facets()
+                && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm))
+        {
+            crate::decorations::legend::alpha::AlphaMaterialization::Shared
+        } else {
+            crate::decorations::legend::alpha::AlphaMaterialization::Immediate
+        };
         let alpha_sections = alpha.sections(
             &policy.labels,
             source,
@@ -555,11 +549,7 @@ pub(crate) fn prepare_guide_contribution(
                 owner: &scope.numeric_owner,
                 plot_id: Some(&scope.id),
             },
-            defer_alpha
-                || policy.discrete_guide_use
-                    == crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
-                || (source.has_facets()
-                    && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)),
+            alpha_mode,
         )?;
         PreparedGuide::prepare(
             source,
