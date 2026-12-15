@@ -550,9 +550,10 @@ requires `entry_pair` to contain exactly two ordered field/key pairs before any
 lookup. Active replacement resolves every reference against one baseline:
 for standalone/PerPlot that Plot's automatic guide, and under Shared the merged
 Canvas automatic guide (never a child's local filtered guide). Every reference
-and ambiguity is validated before any selected alpha formatter runs; missing or
-ambiguous references report the owning legend and requested raw kind, fields,
-channel or member, listing candidate fields/channels for disambiguation.
+and ambiguity is validated before any selected alpha or continuous colorbar
+formatter runs; missing or ambiguous references report the owning legend and
+requested raw kind, fields, channel or member, listing candidate
+fields/channels for disambiguation.
 
 Reusing a native group preserves its complete prepared section, title, glyph
 paints, sources, projection mask, numeric format scope and hit semantics;
@@ -560,11 +561,12 @@ reusing a member preserves its prepared label, glyph/key, sources, projection
 and final section/entry order. Duplicate references and equal display names are
 retained, never deduplicated or rematched by display text. Selected members are
 placed in authored entry groups or as replacement entries with final-owner hit
-addresses; each selected alpha section materializes its numeric explanation once
-with its retained original `NumericBinding` and owner (local scope for a local
-owner, shared scope for a shared pending baseline), duplicates reuse that single
-materialization, and unselected or unreferenced automatic alpha formatting
-remains suppressed by replacement. Reference resolution never retrains scales,
+addresses; each selected alpha or continuous colorbar section materializes its
+numeric presentation once with its retained original `NumericBinding` and owner
+(local scope for a local owner, shared scope for a shared pending baseline),
+duplicates reuse that single materialization, and unselected or unreferenced
+automatic alpha/colorbar formatting remains suppressed by replacement. Reference
+resolution never retrains scales,
 marks, domains or Shared compatibility rules. The first slice exposes raw field,
 ordered fields, actual channel, raw entry keys/pairs and alpha sample/category/
 interval identity; `target`, `unit`, `owner` and `domain` limiters are
