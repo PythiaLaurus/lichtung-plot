@@ -526,6 +526,60 @@ impl PyPlotOwner {
         result
     }
 
+    fn update_extra_and_projection(
+        slf: &Bound<'_, Self>,
+        extra: CallbackRoots,
+        projection: CallbackRoots,
+        edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
+    ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let incoming = Arc::new(edit(expected.as_ref().clone())?);
+        let mut incoming_extra = Some(extra);
+        let mut incoming_projection = Some(projection);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            owner.roots.prepare_slot(
+                &CallbackSlot::AppendExtra,
+                incoming_extra.as_ref().expect("prepared extra roots"),
+            )?;
+            owner.roots.prepare_slot(
+                &CallbackSlot::AppendProjection,
+                incoming_projection
+                    .as_ref()
+                    .expect("prepared projection roots"),
+            )?;
+            let native = owner.native.replace(incoming);
+            let old_extra = owner.roots.replace(
+                CallbackSlot::AppendExtra,
+                incoming_extra
+                    .take()
+                    .expect("prepared extra roots are committed once"),
+            );
+            let old_projection = owner.roots.replace(
+                CallbackSlot::AppendProjection,
+                incoming_projection
+                    .take()
+                    .expect("prepared projection roots are committed once"),
+            );
+            retired = Some((native, old_extra, old_projection));
+            Ok(())
+        })();
+        drop(retired);
+        drop(incoming_extra);
+        drop(incoming_projection);
+        result
+    }
+
     fn active_layer_slots(native: &NativePlot) -> Vec<usize> {
         macro_rules! slots_all {
             ([$($kind:ident),+] $val:expr) => {
@@ -1804,7 +1858,8 @@ owner_api! {
             result_unit,
             clear_result_unit,
         )?;
-        Self::update_callback(slf, CallbackSlot::AppendExtra, roots.into_roots(), |native| {
+        let (extra_roots, projection_roots) = roots.into_split_roots();
+        Self::update_extra_and_projection(slf, extra_roots, projection_roots, |native| {
             macro_rules! edit_axis {
                 ([$($kind:ident),+] $val:expr) => {
                     match $val {
@@ -3760,8 +3815,9 @@ owner_api! {
     fn render_with_results(
         slf: &Bound<'_, Self>, cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<values::results::PyRenderWithResults> {
+        let out_roots = slf.try_borrow()?.projection_pins(slf.py())?;
         let native = Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_results_with_operation(options)))?;
-        Ok(values::results::PyRenderWithResults { native })
+        Ok(values::results::PyRenderWithResults::with_roots(native, out_roots))
     }
 
     #[pyo3(signature = (*, panel=None, group=None, cancel=None))]

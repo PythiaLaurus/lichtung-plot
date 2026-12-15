@@ -86,3 +86,197 @@ def test_placement_captures_actual_owner_and_pins_callbacks():
     svg = frozen.encode("svg", preserve_text=True).decode()
     assert ">Captured</text>" in svg
     assert "Edited later" not in svg
+
+
+def test_projected_point_nonlinear_callbacks_lifetime_and_recipes(tmp_path):
+    import numpy as np
+    from lichtung_plot.composition import CompositionPlan
+    from lichtung_plot.coordinates import AxisScale, Coordinates, Domain2D
+    from lichtung_plot.layout import BoxTarget, PlacePoint
+    from lichtung_plot.recipe import Recipe
+
+    for bad in ((True, 1.0), (1.0, np.bool_(False)), (1.0,), [1.0, 2.0]):
+        with pytest.raises(TypeError):
+            PlacePoint.project(bad)
+
+    def x_fwd(v):
+        return (v * v) if v >= 0.0 else -(v * v)
+
+    def x_inv(v):
+        return (v ** 0.5) if v >= 0.0 else -((-v) ** 0.5)
+
+    def fmt_x(ctx):
+        return ctx.format_builtin()
+
+    def coord_fwd(u, v):
+        return u, v + 0.15 * u
+
+    def coord_inv(x, y):
+        return x, y - 0.15 * x
+
+    scale_ref = weakref.ref(x_fwd)
+    fmt_ref = weakref.ref(fmt_x)
+    coord_ref = weakref.ref(coord_fwd)
+
+    plot = (
+        scatter(x=[0.0, 1.0, 2.0, 3.0], y=[0.0, 1.0, 2.0, 3.0])
+        .size(320, 240)
+        .axis_in(
+            "x",
+            scale=AxisScale.function(x_fwd, x_inv),
+            format=NumericFormat.value_function(fmt_x),
+        )
+        .coordinates(
+            Coordinates.curvilinear(
+                domain=Domain2D.rect((-20.0, 20.0), (-20.0, 20.0)),
+                forward=coord_fwd,
+                inverse=coord_inv,
+            )
+        )
+    )
+    pick = plot.render_for_picking()
+    del plot, x_fwd, x_inv, fmt_x, coord_fwd, coord_inv
+    gc.collect()
+    assert fmt_ref() is None
+    assert scale_ref() is not None and coord_ref() is not None
+
+    expected = pick.project(2.0, 1.5)
+    assert expected is not None
+
+    def badge_fwd(v):
+        return v
+
+    def badge_inv(v):
+        return v
+
+    badge_scale_ref = weakref.ref(badge_fwd)
+    badge = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).size(220, 160).x_scale(
+        AxisScale.function(badge_fwd, badge_inv)
+    )
+    comp = pick.output.compose(
+        badge,
+        at=PlacePoint.project((2.0, 1.5)).offset(8.0, -6.0),
+        anchor="top_left",
+        width=220,
+        height=160,
+    )
+    del badge, badge_fwd, badge_inv, pick
+    gc.collect()
+    assert badge_scale_ref() is None
+    assert scale_ref() is not None and coord_ref() is not None
+
+    # Chain on native Composite with mixed corners and TOML recipe round-trip.
+    comp2 = comp.compose(
+        solid(10, 10, "#0000ff"),
+        box=BoxTarget.corners(
+            PlacePoint.project((1.0, 1.0)),
+            PlacePoint.xy(expected[0] + 18.0, expected[1] + 18.0),
+        ),
+    )
+    mark_img = solid(12, 12, "#00ff00")
+    marker = Placement(
+        mark_img,
+        at=PlacePoint.project((2.0, 1.5)).offset(8.0, -6.0),
+        anchor="center",
+    )
+    recipe_path = tmp_path / "projected_comp.toml"
+    CompositionPlan(comp2, [marker]).recipe(recipe_path)
+    loaded = Recipe.read(recipe_path)
+    bindings = {
+        b.name: comp2 if any(r.role == "base.frozen" for r in b.requirements) else mark_img
+        for b in loaded.bindings()
+    }
+    rerun = loaded.run(
+        bindings=bindings,
+        action="image",
+        output=tmp_path / "rerun.svg",
+    )
+    del comp, comp2, marker, loaded, bindings
+    gc.collect()
+    assert scale_ref() is not None and coord_ref() is not None
+
+    rgba = np.asarray(rerun.pixels(scale=1.0).view)
+    px, py = round(expected[0] + 8.0), round(expected[1] - 6.0)
+    r, g, b, a = rgba[py, px].tolist()
+    assert (r, g, b, a) == (0, 255, 0, 255)
+
+    # Returned Output from recipe.run retains base projection callbacks for further chaining.
+    chained = rerun.compose(solid(6, 6, "#ff0000"), at=PlacePoint.project((2.0, 1.5)))
+    assert chained.width == rerun.width
+    del rerun, chained
+    gc.collect()
+    assert scale_ref() is None and coord_ref() is None
+
+
+def test_projected_point_propagates_python_exception_and_reentrant_compose():
+    from lichtung_plot.coordinates import AxisScale
+    from lichtung_plot.layout import PlacePoint
+
+    class BoomError(RuntimeError):
+        pass
+
+    class InnerError(ValueError):
+        pass
+
+    state = {"mode": "normal", "out": None}
+    outer_err = BoomError("exact-scale-failure")
+    inner_err = InnerError("inner-reentrant-failure")
+    caught_inner = []
+
+    def fwd(v):
+        mode = state["mode"]
+        if mode == "fail":
+            raise outer_err
+        if mode == "reenter_ok":
+            state["mode"] = "inner_fail"
+            try:
+                state["out"].compose(solid(6, 6, "#ff0000"), at=PlacePoint.project((1.0, 1.0)))
+            except InnerError as exc:
+                caught_inner.append(exc)
+            finally:
+                state["mode"] = "normal"
+            return v * 2.0
+        if mode == "reenter_fail":
+            state["mode"] = "inner_fail"
+            try:
+                state["out"].compose(solid(6, 6, "#ff0000"), at=PlacePoint.project((1.0, 1.0)))
+            except InnerError as exc:
+                caught_inner.append(exc)
+            finally:
+                state["mode"] = "normal"
+            raise outer_err
+        if mode == "inner_fail":
+            raise inner_err
+        return v * 2.0
+
+    def inv(v):
+        return v / 2.0
+
+    plot = scatter(x=[0.0, 2.0], y=[0.0, 2.0]).size(240, 180).x_scale(
+        AxisScale.function(fwd, inv)
+    )
+    rwr = plot.render_with_results()
+    out = rwr.output
+    del plot, rwr
+    gc.collect()
+
+    state["out"] = out
+    state["mode"] = "fail"
+    with pytest.raises(BoomError) as exc_info:
+        out.compose(solid(6, 6, "#ff0000"), at=PlacePoint.project((1.5, 1.5)))
+    assert exc_info.value is outer_err
+
+    state["mode"] = "reenter_ok"
+    ok_comp = out.compose(solid(6, 6, "#00ff00"), at=PlacePoint.project((1.5, 1.5)))
+    assert ok_comp.width == out.width
+    assert caught_inner == [inner_err] and caught_inner[0] is inner_err
+
+    caught_inner.clear()
+    state["mode"] = "reenter_fail"
+    with pytest.raises(BoomError) as exc_info2:
+        out.compose(solid(6, 6, "#ff0000"), at=PlacePoint.project((1.5, 1.5)))
+    assert exc_info2.value is outer_err
+    assert caught_inner == [inner_err] and caught_inner[0] is inner_err
+
+    with pytest.raises(Exception, match="native target output"):
+        compose(solid(40, 40, "white"), solid(6, 6, "red"), at=PlacePoint.project((1.0, 1.0)))

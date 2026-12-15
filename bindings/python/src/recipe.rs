@@ -326,9 +326,10 @@ impl PyRecipe {
         let output = output
             .map(pyo3::types::PyAnyMethods::extract::<PathBuf>)
             .transpose()?;
-        let result = evaluate(
+        let (result, retained) = evaluate(
             slf,
             bindings,
+            RetainMode::BaseOutput,
             operation::options(cancel),
             move |recipe, bindings, operation| {
                 let mut options = RunOptions::default().bindings(bindings);
@@ -342,9 +343,11 @@ impl PyRecipe {
             },
         )?;
         match result {
-            RunResult::Image(native) => {
-                Ok(Py::new(slf.py(), crate::output::PyOutput::new(native))?.into_any())
-            }
+            RunResult::Image(native) => Ok(Py::new(
+                slf.py(),
+                crate::output::PyOutput::with_roots(native, retained.base_proj),
+            )?
+            .into_any()),
             RunResult::Layout(native) => Ok(Py::new(
                 slf.py(),
                 crate::values::layout_report::PyLayoutReport { native },
@@ -435,9 +438,10 @@ impl PyRecipe {
             Figure(Box<RecipeFigure>),
             Composition(lichtung_plot::composition::CompositionPlan),
         }
-        let built = evaluate(
+        let (built, retained) = evaluate(
             slf,
             bindings,
+            RetainMode::Plan,
             operation::options(cancel),
             |recipe, bindings, operation| {
                 if recipe.is_composition_document() {
@@ -457,7 +461,11 @@ impl PyRecipe {
             Rebuilt::Composition(plan) => {
                 return Ok(Py::new(
                     slf.py(),
-                    crate::owner::composition::PyCompositionPlan::from_recipe(plan),
+                    crate::owner::composition::PyCompositionPlan::from_recipe(
+                        plan,
+                        retained.plan_roots,
+                        retained.base_proj,
+                    ),
                 )?
                 .into_any())
             }
@@ -466,9 +474,12 @@ impl PyRecipe {
             RecipeFigure::Theme(theme) => {
                 Ok(Py::new(slf.py(), PyTheme { native: *theme })?.into_any())
             }
-            RecipeFigure::Canvas(canvas) => {
-                crate::owner::PyCanvasOwner::from_recipe(slf.py(), canvas)
-            }
+            RecipeFigure::Canvas(canvas) => crate::owner::PyCanvasOwner::from_recipe(
+                slf.py(),
+                canvas,
+                retained.plan_roots,
+                retained.base_proj,
+            ),
             figure => crate::owner::PyPlotOwner::from_recipe(slf.py(), figure),
         }
     }
@@ -479,14 +490,17 @@ impl PyRecipe {
         bindings: Option<&Bound<'_, PyAny>>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<crate::owner::composition::PyCompositionPlan> {
-        let native = evaluate(
+        let (native, retained) = evaluate(
             slf,
             bindings,
+            RetainMode::Plan,
             operation::options(cancel),
             |recipe, bindings, options| recipe.composition_with_operation(bindings, options),
         )?;
         Ok(crate::owner::composition::PyCompositionPlan::from_recipe(
             native,
+            retained.plan_roots,
+            retained.base_proj,
         ))
     }
 
@@ -496,15 +510,24 @@ impl PyRecipe {
         bindings: Option<&Bound<'_, PyAny>>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Vec<crate::owner::composition::PyPlacement>> {
-        let native = evaluate(
+        let (native, mut retained) = evaluate(
             slf,
             bindings,
+            RetainMode::Placements,
             operation::options(cancel),
             |recipe, bindings, options| recipe.placements_with_operation(bindings, options),
         )?;
         Ok(native
             .into_iter()
-            .map(crate::owner::composition::PyPlacement::from_recipe)
+            .enumerate()
+            .map(|(index, placement)| {
+                let (roots, proj) = retained
+                    .placement_roots
+                    .get_mut(index)
+                    .map(std::mem::take)
+                    .unwrap_or_default();
+                crate::owner::composition::PyPlacement::from_recipe(placement, roots, proj)
+            })
             .collect())
     }
 
@@ -517,9 +540,11 @@ impl PyRecipe {
         evaluate(
             slf,
             bindings,
+            RetainMode::None,
             operation::options(cancel),
             |recipe, bindings, operation| recipe.check_with_operation(bindings, operation),
         )
+        .map(|((), _)| ())
     }
 
     #[pyo3(signature=(path,*,cancel=None))]
@@ -678,9 +703,205 @@ impl PyRecipe {
     }
 }
 
+#[derive(Clone, Copy)]
+enum RetainMode {
+    None,
+    BaseOutput,
+    Plan,
+    Placements,
+}
+
+#[derive(Default)]
+struct RetainedRoots {
+    plan_roots: callbacks::CallbackRoots,
+    base_proj: callbacks::CallbackRoots,
+    placement_roots: Vec<(callbacks::CallbackRoots, callbacks::CallbackRoots)>,
+}
+
+fn is_base_projection_role(req: &BindingRequirement) -> bool {
+    let role = req.role();
+    role == "base.frozen"
+        || role == "base.native"
+        || (req.value_type() == lichtung_plot::recipe::BindingValueType::Native
+            && (role.starts_with("base.canvas.panels[") || role.starts_with("canvas.panels[")))
+}
+
+fn placement_role_index(role: &str) -> Option<usize> {
+    role.strip_prefix("placements[")?
+        .split(']')
+        .next()?
+        .parse::<usize>()
+        .ok()
+}
+
+fn resolve_binding_member<'py>(
+    value: &Bound<'py, PyAny>,
+    req: &BindingRequirement,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let mut current = value.clone();
+    for selector in req.selectors() {
+        match selector {
+            BindingSelector::Whole => {}
+            BindingSelector::Key(target) => {
+                let Ok(dict) = current.cast::<PyDict>() else {
+                    return Ok(None);
+                };
+                let mut found = None;
+                for (k, v) in dict.iter() {
+                    if capture_key(&k).is_ok_and(|key| key == *target) {
+                        found = Some(v);
+                        break;
+                    }
+                }
+                let Some(next) = found else {
+                    return Ok(None);
+                };
+                current = next;
+            }
+            BindingSelector::Index(index) => {
+                if !current.is_instance_of::<PyList>() && !current.is_instance_of::<PyTuple>() {
+                    return Ok(None);
+                }
+                let Ok(len) = isize::try_from(current.len()?) else {
+                    return Ok(None);
+                };
+                let pos = if *index < 0 { len + *index } else { *index };
+                let Ok(pos) = usize::try_from(pos) else {
+                    return Ok(None);
+                };
+                if pos >= current.len()? {
+                    return Ok(None);
+                }
+                current = current.get_item(pos)?;
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some(current))
+}
+
+fn retain_for_requirement(
+    py: Python<'_>,
+    mode: RetainMode,
+    retained: &mut RetainedRoots,
+    non_proj: &callbacks::CallbackRoots,
+    proj: &callbacks::CallbackRoots,
+    reqs: &[BindingRequirement],
+) -> PyResult<()> {
+    match mode {
+        RetainMode::None => {}
+        RetainMode::BaseOutput => {
+            if reqs.iter().any(is_base_projection_role) {
+                retained.base_proj.extend(callbacks::clone_roots(py, proj)?);
+            }
+        }
+        RetainMode::Plan => {
+            if !reqs.is_empty() {
+                retained
+                    .plan_roots
+                    .extend(callbacks::clone_roots(py, non_proj)?);
+                if reqs.iter().any(is_base_projection_role) {
+                    retained.base_proj.extend(callbacks::clone_roots(py, proj)?);
+                } else {
+                    retained
+                        .plan_roots
+                        .extend(callbacks::clone_roots(py, proj)?);
+                }
+            }
+        }
+        RetainMode::Placements => {
+            let mut seen = Vec::new();
+            for index in reqs
+                .iter()
+                .filter_map(|req| placement_role_index(req.role()))
+            {
+                if seen.contains(&index) {
+                    continue;
+                }
+                seen.push(index);
+                if retained.placement_roots.len() <= index {
+                    retained
+                        .placement_roots
+                        .resize_with(index + 1, Default::default);
+                }
+                retained.placement_roots[index]
+                    .0
+                    .extend(callbacks::clone_roots(py, non_proj)?);
+                retained.placement_roots[index]
+                    .1
+                    .extend(callbacks::clone_roots(py, proj)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn collect_recipe_pins(
+    py: Python<'_>,
+    native: &Recipe,
+    sources: &[(String, Py<PyAny>)],
+    mode: RetainMode,
+) -> PyResult<(callbacks::CallbackRoots, RetainedRoots)> {
+    use lichtung_plot::recipe::BindingValueType;
+    let mut pins = Vec::new();
+    let mut retained = RetainedRoots::default();
+    for (name, value) in sources {
+        let bound = value.bind(py);
+        let (non_proj, proj) = crate::owner::composition::recipe_binding_split_pins(bound)?;
+        let info = native.bindings().iter().find(|b| b.name() == name);
+        if !non_proj.is_empty() || !proj.is_empty() {
+            if let Some(info) = info {
+                retain_for_requirement(
+                    py,
+                    mode,
+                    &mut retained,
+                    &non_proj,
+                    &proj,
+                    info.requirements(),
+                )?;
+            }
+            pins.extend(non_proj);
+            pins.extend(proj);
+        } else if let Some(info) = info {
+            if bound.is_instance_of::<PyDict>()
+                || bound.is_instance_of::<PyList>()
+                || bound.is_instance_of::<PyTuple>()
+            {
+                for req in info.requirements() {
+                    if !matches!(
+                        req.value_type(),
+                        BindingValueType::Frozen | BindingValueType::Native
+                    ) {
+                        continue;
+                    }
+                    let Some(member) = resolve_binding_member(bound, req)? else {
+                        continue;
+                    };
+                    let (m_non_proj, m_proj) =
+                        crate::owner::composition::recipe_binding_split_pins(&member)?;
+                    if !m_non_proj.is_empty() || !m_proj.is_empty() {
+                        retain_for_requirement(
+                            py,
+                            mode,
+                            &mut retained,
+                            &m_non_proj,
+                            &m_proj,
+                            std::slice::from_ref(req),
+                        )?;
+                        pins.extend(m_non_proj);
+                        pins.extend(m_proj);
+                    }
+                }
+            }
+        }
+    }
+    Ok((pins, retained))
+}
+
 fn evaluate<T: Send>(
     slf: &Bound<'_, PyRecipe>,
     bindings: Option<&Bound<'_, PyAny>>,
+    mode: RetainMode,
     options: lichtung_plot::operation::OperationOptions,
     call: impl FnOnce(
             &Recipe,
@@ -688,7 +909,7 @@ fn evaluate<T: Send>(
             &lichtung_plot::operation::OperationOptions,
         ) -> lichtung_plot::Result<T>
         + Send,
-) -> PyResult<T> {
+) -> PyResult<(T, RetainedRoots)> {
     let native = slf.borrow().native.clone();
     let mut sources = Vec::new();
     if let Some(bindings) = bindings {
@@ -705,11 +926,7 @@ fn evaluate<T: Send>(
             ));
         }
     }
-    let mut pins = Vec::new();
-    for (_, value) in &sources {
-        let extra = crate::owner::composition::recipe_binding_pins(value.bind(slf.py()))?;
-        pins.extend(extra);
-    }
+    let (pins, retained) = collect_recipe_pins(slf.py(), &native, &sources, mode)?;
     let failures: Failures = Arc::new(Mutex::new(None));
     let errors = Arc::clone(&failures);
     let result = callbacks::with_operation(slf.py(), pins, None, options, move |operation| {
@@ -726,7 +943,7 @@ fn evaluate<T: Send>(
     if let Some(error) = error {
         return Err(error);
     }
-    result
+    Ok((result?, retained))
 }
 
 fn keys_from(value: &Bound<'_, PyAny>) -> PyResult<Vec<RawKey>> {
