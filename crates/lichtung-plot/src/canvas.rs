@@ -1892,13 +1892,20 @@ impl Canvas {
                 "Canvas shared legend cannot honor explicit per-Plot placement".into(),
             ));
         }
-        if plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
-            && plot.legend_content_spec().is_replace()
-        {
-            return Err(Error::Data(
-                "Canvas shared legend cannot honor per-Plot LegendContent::replace; declare replacement on the Canvas instead"
-                    .into(),
-            ));
+        if plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden {
+            let content = plot.legend_content_spec();
+            if content.is_replace() {
+                return Err(Error::Data(
+                    "Canvas shared legend cannot honor per-Plot LegendContent::replace; declare replacement on the Canvas instead"
+                        .into(),
+                ));
+            }
+            if content.has_edits() {
+                return Err(Error::Data(
+                    "Canvas shared legend cannot honor per-Plot LegendContent edits anchored to a local guide; declare Canvas LegendContent::edit on the merged shared baseline, or use prepend/append for explicit legend ends"
+                        .into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -2064,12 +2071,16 @@ impl Canvas {
                 })?;
             contributors.push(contributor);
         }
-        let ticks_mode = if !self.legend_content.is_replace() {
-            crate::decorations::legend::descriptor::SharedTicksMaterialization::Immediate
-        } else if self.legend_content.has_native_refs() {
+        let ticks_mode = if self.legend_content.is_replace() {
+            if self.legend_content.has_native_refs() {
+                crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
+            } else {
+                crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed
+            }
+        } else if self.legend_content.has_edits() {
             crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
         } else {
-            crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Immediate
         };
         crate::decorations::legend::descriptor::merge_continuous(
             &operation.root_identity(),

@@ -270,10 +270,12 @@ pub(crate) fn prepare(
             .or_else(|| chart.color_label_format_spec().cloned());
         numeric.check_data(data)?;
         let content = chart.legend_content_spec();
-        let defer_colorbar = materialization
-            == crate::orchestrator::registration::ContinuousMaterialization::Local
-            && content.is_replace()
-            && content.has_native_refs();
+        let local_colorbar =
+            materialization == crate::orchestrator::registration::ContinuousMaterialization::Local;
+        let suppress_colorbar =
+            local_colorbar && content.is_replace() && !content.has_native_refs();
+        let defer_colorbar = local_colorbar
+            && (content.has_edits() || (content.is_replace() && content.has_native_refs()));
         let origin = if selection.get_domain().is_some() {
             crate::formatting::NumericRangeOrigin::Explicit
         } else {
@@ -285,10 +287,10 @@ pub(crate) fn prepare(
                     .map(std::sync::Arc::new)
             })
             .transpose()?;
-        let values = if materialization
-            == crate::orchestrator::registration::ContinuousMaterialization::Local
-        {
-            if content.is_replace() {
+        let values = if local_colorbar {
+            if suppress_colorbar {
+                None
+            } else if defer_colorbar {
                 pending.as_ref().map(|_| std::sync::Arc::default())
             } else {
                 Some(

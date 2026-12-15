@@ -527,15 +527,16 @@ pub(crate) fn prepare_guide_contribution(
             &mut keys,
         )?;
         let continuous = continuous_source(source, scope, family, appearance)?;
-        let alpha_mode = if policy.discrete_guide_use
+        let facet_shared_alpha =
+            source.has_facets() && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm);
+        let defer_local_alpha = policy.discrete_guide_use
             == crate::decorations::legend::discrete::scoped::GuideUse::Local
-            && content.is_replace()
-        {
+            && (content.is_replace() || (content.has_edits() && !facet_shared_alpha));
+        let alpha_mode = if defer_local_alpha {
             crate::decorations::legend::alpha::AlphaMaterialization::DeferredLocal
         } else if policy.discrete_guide_use
             == crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
-            || (source.has_facets()
-                && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm))
+            || facet_shared_alpha
         {
             crate::decorations::legend::alpha::AlphaMaterialization::Shared
         } else {

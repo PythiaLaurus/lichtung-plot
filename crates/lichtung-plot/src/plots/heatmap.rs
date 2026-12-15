@@ -1191,6 +1191,8 @@ pub(crate) fn measure(
             ) != crate::decorations::legend::discrete::scoped::GuideUse::Local
             || context.guides.use_kind
                 != crate::decorations::legend::discrete::scoped::GuideUse::Local
+            || crate::orchestrator::registration::guide_descriptor(Some(context.registered))?
+                .is_none()
         {
             (context.assignment.local.body, None)
         } else {
@@ -1798,10 +1800,11 @@ pub(crate) fn prepare(
         .or_else(|| chart.color_label_format_spec().cloned());
     numeric.check_data(data)?;
     let content = chart.legend_content_spec();
-    let defer_colorbar = materialization
-        == crate::orchestrator::registration::ContinuousMaterialization::Local
-        && content.is_replace()
-        && content.has_native_refs();
+    let local_colorbar =
+        materialization == crate::orchestrator::registration::ContinuousMaterialization::Local;
+    let suppress_colorbar = local_colorbar && content.is_replace() && !content.has_native_refs();
+    let defer_colorbar = local_colorbar
+        && (content.has_edits() || (content.is_replace() && content.has_native_refs()));
     let origin = if color.selection.get_domain().is_some() {
         crate::formatting::NumericRangeOrigin::Explicit
     } else {
@@ -1813,25 +1816,26 @@ pub(crate) fn prepare(
                 .map(std::sync::Arc::new)
         })
         .transpose()?;
-    let colorbar_values =
-        if materialization == crate::orchestrator::registration::ContinuousMaterialization::Local {
-            if content.is_replace() {
-                pending_colorbar.as_ref().map(|_| std::sync::Arc::default())
-            } else {
-                Some(
-                    crate::decorations::legend::descriptor::domain_presentation_for_selection(
-                        (domain.minimum, domain.maximum),
-                        domain.center,
-                        Some(&color.selection),
-                        color_format
-                            .as_deref()
-                            .map(|format| (format, numeric, origin)),
-                    )?,
-                )
-            }
-        } else {
+    let colorbar_values = if local_colorbar {
+        if suppress_colorbar {
             None
-        };
+        } else if defer_colorbar {
+            pending_colorbar.as_ref().map(|_| std::sync::Arc::default())
+        } else {
+            Some(
+                crate::decorations::legend::descriptor::domain_presentation_for_selection(
+                    (domain.minimum, domain.maximum),
+                    domain.center,
+                    Some(&color.selection),
+                    color_format
+                        .as_deref()
+                        .map(|format| (format, numeric, origin)),
+                )?,
+            )
+        }
+    } else {
+        None
+    };
     let colorbar = color
         .scale
         .guide_paint(&HeatmapData::present_samples(&cells)?)?;
