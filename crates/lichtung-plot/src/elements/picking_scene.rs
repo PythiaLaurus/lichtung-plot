@@ -1038,7 +1038,7 @@ fn decode_placed_content(content: &PlacedContent) -> Option<DecodedFixed> {
         let tree = resvg::usvg::Tree::from_data(&bytes, &opts).ok()?;
         return Some(DecodedFixed::Svg(Box::new(tree)));
     }
-    let href = content.href(true).or_else(|_| content.href(false)).ok()?;
+    let href = content.href(true).ok()?;
     let nearest = matches!(
         content.rendering,
         crate::composition::ImageRendering::CrispEdges

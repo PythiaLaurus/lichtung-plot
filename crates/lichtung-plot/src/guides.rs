@@ -389,7 +389,7 @@ impl LegendGroup {
         if let Some(part) = component {
             if matches!(
                 symbol.0.get(part),
-                Some(crate::guides::symbol::SymbolPart::Image { .. })
+                Some(crate::guides::symbol::SymbolPart::Image(_))
             ) {
                 return Err(Error::Data(
                     "alpha legend cannot target an image symbol part".into(),
@@ -425,7 +425,7 @@ impl LegendGroup {
         }
         if matches!(
             alpha.symbol.0.get(part),
-            Some(crate::guides::symbol::SymbolPart::Image { .. })
+            Some(crate::guides::symbol::SymbolPart::Image(_))
         ) {
             return Err(Error::Data(
                 "alpha legend cannot target an image symbol part".into(),

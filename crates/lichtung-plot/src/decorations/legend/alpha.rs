@@ -225,7 +225,7 @@ fn reserve_authored_counts(
     }
     if matches!(
         declaration.symbol.0.get(component),
-        Some(SymbolPart::Image { .. })
+        Some(SymbolPart::Image(_))
     ) {
         return Err(Error::Data(
             "alpha legend cannot target an image symbol part".into(),
@@ -276,7 +276,7 @@ fn reserve_authored_counts(
             SymbolPart::Point { .. } => points += 1,
             SymbolPart::Line { .. } => lines += 1,
             SymbolPart::Fill { .. } => fills += 1,
-            SymbolPart::Image { .. } => images += 1,
+            SymbolPart::Image(_) => images += 1,
         }
     }
     let add_product = |target: &mut u32, parts: usize| -> Result<()> {

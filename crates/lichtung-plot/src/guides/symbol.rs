@@ -23,27 +23,10 @@ pub enum KeySize {
 }
 
 impl KeySize {
-    /// Use the owning theme's native legend key box.
-    #[must_use]
-    pub const fn native() -> Self {
-        Self::Native
-    }
-
-    /// Use the image's complete intrinsic CSS width and height.
-    #[must_use]
-    pub const fn intrinsic() -> Self {
-        Self::Intrinsic
-    }
-
     /// Use explicit positive finite CSS-pixel width and height.
     pub fn explicit(width: f64, height: f64) -> Result<Self> {
         validate_key_size(width, height)?;
         Ok(Self::Explicit { width, height })
-    }
-
-    /// Alias for [`Self::explicit`], emphasizing CSS pixels.
-    pub fn css(width: f64, height: f64) -> Result<Self> {
-        Self::explicit(width, height)
     }
 }
 
@@ -75,7 +58,25 @@ pub struct LegendSymbol(pub(crate) Vec<SymbolPart>);
 // Only validated positive finite widths (including those in OutlineTheme) are stored.
 impl Eq for LegendSymbol {}
 
+/// One image symbol part; shared by declaration and resolution.
 #[derive(Debug, Clone)]
+pub(crate) struct ImagePart {
+    pub(crate) asset: ImageAsset,
+    pub(crate) fit: ObjectFit,
+    pub(crate) position: ObjectPosition,
+    pub(crate) key_size: KeySize,
+}
+
+impl PartialEq for ImagePart {
+    fn eq(&self, other: &Self) -> bool {
+        self.asset.same_asset(&other.asset)
+            && self.fit == other.fit
+            && self.position == other.position
+            && self.key_size == other.key_size
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SymbolPart {
     Point {
         color: Option<Color>,
@@ -92,89 +93,7 @@ pub(crate) enum SymbolPart {
         color: Option<Color>,
         outline: StyleOverride<OutlineTheme>,
     },
-    Image {
-        asset: ImageAsset,
-        fit: ObjectFit,
-        position: ObjectPosition,
-        key_size: KeySize,
-    },
-}
-
-impl PartialEq for SymbolPart {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (
-                Self::Point {
-                    color: ac,
-                    shape: ash,
-                    radius: ar,
-                    outline: ao,
-                },
-                Self::Point {
-                    color: bc,
-                    shape: bsh,
-                    radius: br,
-                    outline: bo,
-                },
-            ) => ac == bc && ash == bsh && ar == br && ao == bo,
-            (
-                Self::Line {
-                    color: ac,
-                    width: aw,
-                    pattern: ap,
-                },
-                Self::Line {
-                    color: bc,
-                    width: bw,
-                    pattern: bp,
-                },
-            ) => ac == bc && aw.map(f32::to_bits) == bw.map(f32::to_bits) && ap == bp,
-            (
-                Self::Fill {
-                    color: ac,
-                    outline: ao,
-                },
-                Self::Fill {
-                    color: bc,
-                    outline: bo,
-                },
-            ) => ac == bc && ao == bo,
-            (
-                Self::Image {
-                    asset: aa,
-                    fit: af,
-                    position: ap,
-                    key_size: ak,
-                },
-                Self::Image {
-                    asset: ba,
-                    fit: bf,
-                    position: bp,
-                    key_size: bk,
-                },
-            ) => aa.same_asset(ba) && af == bf && ap == bp && key_size_eq(ak, bk),
-            _ => false,
-        }
-    }
-}
-
-impl Eq for SymbolPart {}
-
-pub(crate) fn key_size_eq(left: &KeySize, right: &KeySize) -> bool {
-    match (*left, *right) {
-        (KeySize::Native, KeySize::Native) | (KeySize::Intrinsic, KeySize::Intrinsic) => true,
-        (
-            KeySize::Explicit {
-                width: lw,
-                height: lh,
-            },
-            KeySize::Explicit {
-                width: rw,
-                height: rh,
-            },
-        ) => lw.to_bits() == rw.to_bits() && lh.to_bits() == rh.to_bits(),
-        _ => false,
-    }
+    Image(ImagePart),
 }
 
 impl LegendSymbol {
@@ -221,46 +140,38 @@ impl LegendSymbol {
     /// native box reserve their actual space during legend layout.
     #[must_use]
     pub fn image(asset: impl Into<ImageAsset>) -> Self {
-        Self(vec![SymbolPart::Image {
+        Self(vec![SymbolPart::Image(ImagePart {
             asset: asset.into(),
             fit: ObjectFit::Contain,
             position: ObjectPosition::center(),
             key_size: KeySize::Native,
-        }])
+        })])
     }
 
     /// Set one image key's object-fit policy.
     pub fn fit(mut self, fit: ObjectFit) -> Result<Self> {
-        let [SymbolPart::Image { fit: target, .. }] = self.0.as_mut_slice() else {
+        let [SymbolPart::Image(image)] = self.0.as_mut_slice() else {
             return Err(Error::Data("fit requires a single legend image".into()));
         };
-        *target = fit;
+        image.fit = fit;
         Ok(self)
     }
 
     /// Set one image key's alignment inside its target key box.
     pub fn position(mut self, position: ObjectPosition) -> Result<Self> {
-        let [SymbolPart::Image {
-            position: target, ..
-        }] = self.0.as_mut_slice()
-        else {
+        let [SymbolPart::Image(image)] = self.0.as_mut_slice() else {
             return Err(Error::Data(
                 "position requires a single legend image".into(),
             ));
         };
-        *target = position;
+        image.position = position;
         Ok(self)
     }
 
     /// Set one image key's target box: native, explicit CSS pixels or intrinsic.
     pub fn key_size(mut self, size: impl Into<KeySize>) -> Result<Self> {
         let size = size.into();
-        let [SymbolPart::Image {
-            asset,
-            key_size: target,
-            ..
-        }] = self.0.as_mut_slice()
-        else {
+        let [SymbolPart::Image(image)] = self.0.as_mut_slice() else {
             return Err(Error::Data(
                 "key_size requires a single legend image".into(),
             ));
@@ -268,7 +179,7 @@ impl LegendSymbol {
         match &size {
             KeySize::Native => {}
             KeySize::Intrinsic => {
-                if asset.complete_intrinsic_size().is_none() {
+                if image.asset.complete_intrinsic_size().is_none() {
                     return Err(Error::Data(
                         "intrinsic legend image key_size requires an image with intrinsic CSS width and height".into(),
                     ));
@@ -276,7 +187,7 @@ impl LegendSymbol {
             }
             KeySize::Explicit { width, height } => validate_key_size(*width, *height)?,
         }
-        *target = size;
+        image.key_size = size;
         Ok(self)
     }
 

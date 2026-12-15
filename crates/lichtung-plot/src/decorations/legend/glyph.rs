@@ -4,10 +4,8 @@
 use super::{
     FillStyle, LegendCall, LegendMetrics, LineStyle, Point2D, PointStyle, ResolvedGuideKey,
 };
-use crate::composition::{
-    FixedSource, ImageAsset, ImageRendering, ObjectFit, ObjectPosition, PlacedContent,
-};
-use crate::guides::symbol::{check_pattern, check_shape, key_size_eq, KeySize, SymbolPart};
+use crate::composition::{FixedSource, ImageRendering, PlacedContent};
+use crate::guides::symbol::{check_pattern, check_shape, ImagePart, KeySize, SymbolPart};
 use crate::style::StyleOverride;
 use crate::theme::ResolvedTheme;
 use crate::{Color, Error, Result};
@@ -17,18 +15,10 @@ pub(super) enum Glyph {
     Fill(FillStyle),
     Line(LineStyle),
     Point(PointStyle),
-    Image(ImageGlyph),
+    Image(ImagePart),
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct ImageGlyph {
-    asset: ImageAsset,
-    fit: ObjectFit,
-    position: ObjectPosition,
-    key_size: KeySize,
-}
-
-impl ImageGlyph {
+impl ImagePart {
     fn frame_size(&self, metrics: &LegendMetrics) -> Result<(f64, f64)> {
         let size = match self.key_size {
             KeySize::Native => {
@@ -71,15 +61,6 @@ impl ImageGlyph {
             self.position,
             ImageRendering::Auto,
         )
-    }
-}
-
-impl PartialEq for ImageGlyph {
-    fn eq(&self, other: &Self) -> bool {
-        self.asset.same_asset(&other.asset)
-            && self.fit == other.fit
-            && self.position == other.position
-            && key_size_eq(&self.key_size, &other.key_size)
     }
 }
 
@@ -150,17 +131,7 @@ impl Glyph {
                     StyleOverride::Set(stroke) => stroke.backend_style(color),
                 })
             }
-            SymbolPart::Image {
-                asset,
-                fit,
-                position,
-                key_size,
-            } => Self::Image(ImageGlyph {
-                asset: asset.clone(),
-                fit: *fit,
-                position: *position,
-                key_size: *key_size,
-            }),
+            SymbolPart::Image(image) => Self::Image(image.clone()),
         })
     }
 
