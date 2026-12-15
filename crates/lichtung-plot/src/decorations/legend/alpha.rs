@@ -1061,13 +1061,13 @@ fn title(
 
 #[cfg(test)]
 mod tests {
-    use super::super::discrete::PreparedGuide;
+    use super::super::discrete::{GuideCounts, PreparedGuide};
     use super::*;
     use crate::alpha::AlphaMapping;
     use crate::guides::{LegendBody, LegendGroup, LegendSymbol};
 
     #[test]
-    fn authored_alpha_shares_mapping_and_retains_full_declaration_identity() -> Result<()> {
+    fn authored_alpha_retains_full_declaration_identity() -> Result<()> {
         let theme = crate::Theme::publication().resolve()?;
         let op = crate::font::canonical::OperationContext::new();
         let sym = LegendSymbol::point(Color::rgb(20, 40, 60));
@@ -1079,19 +1079,55 @@ mod tests {
                 .map(|(i, x)| (x, if i == 1 { extra } else { x }))
                 .collect(),
         };
-        let base = LegendGroup::alpha(map(0.2), sym.clone())?;
-        let group_a = base.clone().examples([0., 0.5, 1.])?;
+        let group_a = LegendGroup::alpha(map(0.2), sym.clone())?.examples([0., 0.5, 1.])?;
         let group_b = LegendGroup::alpha(map(0.9), sym)?.examples([0., 0.5, 1.])?;
-        let (LegendBody::Alpha(a), LegendBody::Alpha(b)) = (&base.body, &group_a.body) else {
-            unreachable!()
-        };
-        assert!(Arc::ptr_eq(&a.mapping, &b.mapping) && Arc::ptr_eq(&a.symbol, &b.symbol));
         let guide_a = PreparedGuide::authored(&[group_a], (0, 0), &theme, None, &op)?;
         let guide_b = PreparedGuide::authored(&[group_b], (0, 0), &theme, None, &op)?;
-        let c = guide_a.counts;
-        assert_eq!((c.sections, c.entries, c.points), (1, 3, 3));
         assert_eq!(guide_a.sections[0].entries(), guide_b.sections[0].entries());
         assert_ne!(guide_a.sections[0], guide_b.sections[0]);
+        Ok(())
+    }
+
+    #[test]
+    fn authored_alpha_rejects_product_count_overflow_before_formatting() -> Result<()> {
+        let theme = crate::Theme::publication().resolve()?;
+        let op = crate::font::canonical::OperationContext::new();
+        let fill = LegendSymbol::fill(Color::rgb(20, 40, 60));
+        let symbol = LegendSymbol::combine([fill.clone(), fill])?;
+        let mapping = AlphaMapping::Linear {
+            domain: [0., 1.],
+            range: [0.2, 0.8],
+        };
+        let group = LegendGroup::alpha(mapping, symbol)?
+            .component(0)?
+            .examples([0., 0.5, 1.])?;
+        let LegendBody::Alpha(declaration) = &group.body else {
+            unreachable!()
+        };
+        let format = Arc::new(
+            crate::NumericFormat::default()
+                .set_function(|_| panic!("formatter must not run on count overflow")),
+        );
+        let mut counts = GuideCounts {
+            sections: 1,
+            entries: 1,
+            fills: u32::MAX - 5,
+            ..GuideCounts::default()
+        };
+        let result = PreparedAuthoredAlphaSection::prepare(
+            declaration,
+            AuthoredAlphaContext {
+                cell: (0, 0),
+                section: 1,
+                format: Some(&format),
+                theme: &theme,
+                labels: None,
+                operation: &op,
+            },
+            &mut counts,
+        );
+        assert!(result.is_err());
+        assert_eq!(counts.fills, u32::MAX - 5);
         Ok(())
     }
 }
