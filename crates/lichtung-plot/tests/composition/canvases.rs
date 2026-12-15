@@ -201,3 +201,55 @@ fn standalone_local_element_sizes_from_negative_ink_and_translates_origin_and_ho
     assert!(empty.elements().is_empty());
     Ok(())
 }
+
+#[test]
+fn non_local_canvas_tracks_keep_the_em_preference_floor() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ImageAsset, PanelImage},
+        elements::Path2D,
+        layout::{GridGap, Insets, PositionComponent, RectRef, ReservedSlot},
+        Color, Element, Theme,
+    };
+
+    let base = Theme::publication();
+    let comp = base
+        .composition()
+        .clone()
+        .root_padding(Insets::zero())?
+        .canvas_grid_gap(GridGap::zero())?;
+    let theme = base.customize().composition(comp).build()?;
+    let image = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="red"/></svg>"#,
+    )?;
+    let canvases = [
+        Canvas::grid(1, 1)?
+            .theme(theme.clone())
+            .reserve(0, 0, ReservedSlot::at_least(4., 2.)?)?,
+        Canvas::grid(1, 1)?.theme(theme.clone()).panel(
+            0,
+            0,
+            PanelImage::new(image).size(4., 2.),
+        )?,
+    ];
+    for canvas in canvases {
+        let report = canvas.layout_report()?;
+        assert_px(report.viewport().width(), 20.0);
+        assert_px(report.viewport().height(), 20.0);
+    }
+
+    let red = Color::rgb(220, 30, 30);
+    let small = || {
+        Element::path(Path2D::rect(0., 0., 4., 2.).unwrap())
+            .fill_paint(red)
+            .no_stroke()
+    };
+    let split = Canvas::split([PositionComponent::fraction(0.5)?], [])?
+        .theme(theme)
+        .panel(0, 0, small())?
+        .panel(0, 1, small())?
+        .layout_report()?;
+    assert_px(split.viewport().width(), 8.0);
+    assert_px(split.viewport().height(), 2.0);
+    assert_px(split.rect(&RectRef::panel((0, 1)))?.width(), 4.0);
+    Ok(())
+}

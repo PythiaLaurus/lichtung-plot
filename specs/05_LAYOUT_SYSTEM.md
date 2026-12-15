@@ -205,13 +205,16 @@ misses. Recheck spans after shrink; failure does not invoke another allocator.
 Natural dimension uses preferred/content vector, not surplus up to a bound.
 
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
-Declared Canvas/facet empty/trailing tracks have hard 1 quantum and preferred
-one owner-local font-size em: Canvas `composition_header`, Plot `facet_header`.
-Occupied/spanning tracks retain hard 1 quantum and use their occupying
-requirements rather than raising smaller fixed geometry to 1em. Other unoccupied
-tracks have no implicit floor; empty-slot children stay zero-size. No repacking.
-Natural n-track extent is `sum(final_preferences)+(n-1)*gap`, with actual
-bands/gutters added once.
+Declared Canvas/facet tracks have hard 1 quantum and preferred one
+owner-local font-size em: Canvas `composition_header`, Plot `facet_header`;
+occupied/spanning requirements can raise them. On both Canvas Grid and split
+axes, tracks occupied by a sized standalone local `Element` instead use that
+element's measured natural requirements without the em preference floor, so
+small local geometry sizes exactly; all other owners—including empty tracks,
+reservations, images, legends, plots and facets—retain the em floor. Other
+unoccupied tracks have no implicit floor; empty-slot children stay zero-size.
+No repacking. Natural n-track extent is
+`sum(final_preferences)+(n-1)*gap`, with actual bands/gutters added once.
 
 Vertical sequence natural size is `(l+max(w)+r,t+sum(h)+sum(gaps)+b)`.
 Horizontal size is `(l+sum(w)+sum(gaps)+r,t+max(N,BA+BD)+b)`, where BA/BD are
