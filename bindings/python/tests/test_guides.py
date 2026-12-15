@@ -6,7 +6,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from lichtung_plot import Canvas, Color, NumericFormat, Text
+from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ColorDomain, ContinuousColorScale, Normalization
@@ -45,9 +45,17 @@ def test_colorbar_retains_scale_and_format_callbacks_per_placement():
 
     transform, formatter = weakref.ref(normalize), weakref.ref(labels)
     scale = ContinuousColorScale.sequential(
-        domain=ColorDomain(0, 1), normalization=Normalization.function(normalize, lambda x: x),
+        normalization=Normalization.function(normalize, lambda x: x),
     )
-    bar = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels))
+    bar = LegendGroup.colorbar(
+        scale, domain=ColorDomain(0, 1), format=NumericFormat.set_function(labels),
+    )
+    assert scale.domain is None
+    explicit = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
+    LegendGroup.colorbar(explicit, domain=ColorDomain(0, 1))
+    with pytest.raises(DataError, match="domain"):
+        LegendGroup.colorbar(explicit, domain=ColorDomain(2, 3))
+    assert explicit.domain == ColorDomain(0, 1)
     del scale, normalize, labels
     page = Canvas.grid(1, 2).panel(0, 0, bar).panel(0, 1, bar)
     del bar

@@ -71,7 +71,11 @@ cuts.
 `coordinates.Ticks.major(axis)` and `Ticks.minor(axis)` capture standalone
 major/minor tick bands (with `show_labels(bool)`) for Canvas panels;
 `guides.Legend.groups([...])` stacks independent `LegendGroup` sections in one
-panel.
+panel. `guides.LegendGroup.colorbar(scale, *, domain=None, title=None,
+format=None, orientation="vertical")` can supply `domain=ColorDomain(...)` for
+an automatic scale without data; the original scale stays unchanged, an
+existing domain accepts omission or exact equality, and a conflict raises
+`DataError` while native validation and callbacks are preserved.
 
 Theme, Text, numeric policies and other configuration values are immutable;
 derive them with keyword-only `.copy_with(...)`, then replace the complete parent

@@ -611,7 +611,11 @@ outputs keep their original legends.
 Use a `LegendGroup` for a colorbar or literal keys in a Canvas grid. It needs
 no data plot and stays independent of any shared legend.
 
-For a colorbar, give the scale its own domain. Values increase upwards by
+For a colorbar, give the scale its own domain or pass `domain=` to
+`LegendGroup.colorbar`; an automatic scale without data accepts the supplied
+domain without changing the original scale. An existing scale domain may be
+omitted or passed equal, while a conflicting domain raises `DataError` after
+the same native color and binned validation. Values increase upwards by
 default (`"vertical"`) or to the right (`"horizontal"`).
 
 ```python

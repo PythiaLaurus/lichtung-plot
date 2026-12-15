@@ -18,7 +18,7 @@ use super::{
     numeric::{coords::PyAxisRef, PyNumericFormat},
     omitted, ordered_sequence, text_value,
     theme::{PyOutlineTheme, PyPointOutlineTheme, PyQualitativePalette},
-    PyColor, PyContinuousColorScale,
+    PyColor, PyColorDomain, PyContinuousColorScale,
 };
 use crate::callbacks::{self, CallbackRoots, PyNumericOperand};
 use crate::{input::numeric_argument, native_error};
@@ -576,18 +576,43 @@ impl PyLegendGroup {
         Self::new(native, title, Vec::new())
     }
 
-    /// Explain a continuous scale with its own domain, increasing upwards or to the right.
+    /// Explain a continuous scale, optionally supplying its exact domain.
     #[staticmethod]
-    #[pyo3(signature = (scale, *, title=None, orientation="vertical", format=None))]
+    #[pyo3(signature = (scale, *, domain=None, title=None, format=None, orientation="vertical"))]
     fn colorbar(
         py: Python<'_>,
         scale: &PyContinuousColorScale,
+        domain: Option<&PyColorDomain>,
         title: Option<&Bound<'_, PyAny>>,
-        orientation: &str,
         format: Option<&PyNumericFormat>,
+        orientation: &str,
     ) -> PyResult<Self> {
         let orientation = guide_orientation(orientation)?;
+        let requested = domain.map(|domain| domain.native.clone());
         let (scale, mut roots) = scale.snapshot(py)?;
+        let scale = if let Some(domain) = requested {
+            if let Some(existing) = scale.get_domain() {
+                if existing != &domain {
+                    return Err(crate::data_error(format!(
+                        "colorbar domain [{}, {}] conflicts with the scale's existing domain [{}, {}]",
+                        domain.minimum(),
+                        domain.maximum(),
+                        existing.minimum(),
+                        existing.maximum(),
+                    )));
+                }
+            }
+            let pins = callbacks::clone_roots(py, &roots)?;
+            callbacks::with_operation(
+                py,
+                pins,
+                None,
+                lichtung_plot::operation::OperationOptions::default(),
+                move |_| scale.domain(Some(domain)),
+            )?
+        } else {
+            scale
+        };
         let mut native = LegendGroup::colorbar(scale)
             .map_err(crate::native_error)?
             .orientation(orientation);

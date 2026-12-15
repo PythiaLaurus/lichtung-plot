@@ -4670,9 +4670,9 @@ class LegendGroup:
     ) -> LegendGroup: ...
     @staticmethod
     def colorbar(
-        scale: ContinuousColorScale, *, title: _Text | None = None,
+        scale: ContinuousColorScale, *, domain: ColorDomain | None = None,
+        title: _Text | None = None, format: NumericFormat | None = None,
         orientation: Literal["vertical", "horizontal"] = "vertical",
-        format: NumericFormat | None = None,
     ) -> LegendGroup: ...
 
 @final

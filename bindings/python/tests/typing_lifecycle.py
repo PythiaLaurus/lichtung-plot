@@ -14,7 +14,7 @@ from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import GuideHit, Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
-from lichtung_plot.scales import ScaleChannel, ScaleRef
+from lichtung_plot.scales import ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
     FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
@@ -251,6 +251,12 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(strip, LegendGroup)
     legend = Legend.groups([keys, strip])
     assert_type(legend, Legend)
+    scale = ContinuousColorScale.sequential()
+    assert_type(LegendGroup.colorbar(scale), LegendGroup)
+    assert_type(
+        LegendGroup.colorbar(scale, domain=ColorDomain(0, 1), orientation="horizontal"),
+        LegendGroup,
+    )
     assert_type(legend.source, Literal["shared"] | PanelPath | tuple[LegendGroup, ...])
     assert_type(
         guide.kind,
