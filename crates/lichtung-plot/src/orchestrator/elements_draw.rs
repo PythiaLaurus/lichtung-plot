@@ -1007,6 +1007,26 @@ fn fit_layer_viewport(
     Ok(Some((fitted, clip)))
 }
 
+fn component_group_plan<'a>(
+    el: &Element,
+    frame: &FrameContext<'a>,
+) -> Result<Option<&'a crate::layout::ComponentPlan>> {
+    if !el.has_component_layout() {
+        return Ok(None);
+    }
+    let plan = frame.component_plan.ok_or_else(|| {
+        Error::Render(
+            "responsive Element group layout requires a native Canvas local Element plan".into(),
+        )
+    })?;
+    if !plan.is_finished_group() {
+        return Err(Error::Render(
+            "responsive Element group requires a finished group component plan".into(),
+        ));
+    }
+    Ok(Some(plan))
+}
+
 fn group_child_frame<'a>(
     group: &Element,
     frame: &FrameContext<'a>,
@@ -2629,6 +2649,7 @@ fn emit_element_captured(
     }
     let invisible_opacity = el.opacity.is_some_and(|o| o <= 0.0);
     if let ElementKind::Group { children } = &el.kind {
+        let layout_plan = component_group_plan(el, frame)?;
         let group_start = ops.len();
         let opacity = el.opacity.unwrap_or(1.0);
         let blend = el.blend.unwrap_or(BlendMode::Normal);
@@ -2669,6 +2690,18 @@ fn emit_element_captured(
             BlendMode,
         )> = Vec::with_capacity(children.len());
         for (child_idx, child) in children.iter().enumerate() {
+            let mut placement_frame = child_frame;
+            placement_frame.component_plan = None;
+            if let Some(plan) = layout_plan {
+                let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
+                    continue;
+                };
+                placement_frame.local_origin.0 += shift.0;
+                placement_frame.local_origin.1 += shift.1;
+                if child.has_component_layout() {
+                    placement_frame.component_plan = Some(child_plan);
+                }
+            }
             let mut child_path = el_path.to_vec();
             child_path.push(child_idx);
             let span_start = child_drawn.len();
@@ -2684,7 +2717,7 @@ fn emit_element_captured(
                 &eff_tf,
                 &next_scopes,
                 &next_clip_rects,
-                &child_frame,
+                &placement_frame,
                 panel_clip,
                 root_h,
                 theme,
@@ -4068,6 +4101,7 @@ fn emit_element(
             }
         }
         ElementKind::Group { children } => {
+            let layout_plan = component_group_plan(el, frame)?;
             let child_frame = group_child_frame(
                 el,
                 frame,
@@ -4076,14 +4110,26 @@ fn emit_element(
                     .and_then(|(ctx, l)| ctx.lines.carriers.get(l)),
             );
             let child_in_local = in_local_symbol || el.at.is_some();
-            for child in children {
+            for (child_idx, child) in children.iter().enumerate() {
+                let mut placement_frame = child_frame;
+                placement_frame.component_plan = None;
+                if let Some(plan) = layout_plan {
+                    let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
+                        continue;
+                    };
+                    placement_frame.local_origin.0 += shift.0;
+                    placement_frame.local_origin.1 += shift.1;
+                    if child.has_component_layout() {
+                        placement_frame.component_plan = Some(child_plan);
+                    }
+                }
                 emit_element(
                     child,
                     layer,
                     layer_scales,
                     row_mask,
                     &eff_tf,
-                    &child_frame,
+                    &placement_frame,
                     panel_clip,
                     theme,
                     request,

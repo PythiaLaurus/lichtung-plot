@@ -88,7 +88,7 @@ pub(crate) struct OwnedCanvasPlan {
     shared_guide: Option<crate::decorations::legend::LegendDrawPlan>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum PanelIntrinsics {
     Text(text_panel::TextPanelIntrinsics),
     Axis(axis::AxisIntrinsics),
@@ -4500,7 +4500,8 @@ impl Canvas {
             let Some(text_panel) = text_panel else {
                 continue;
             };
-            let Some(PanelIntrinsics::Text(intrinsic)) = root.canvas_panels()[index] else {
+            let Some(PanelIntrinsics::Text(intrinsic)) = root.canvas_panels()[index].as_ref()
+            else {
                 unreachable!("configured TextPanel retains prepared intrinsics");
             };
             match fit::outcome(TextPanelPlan::measure(
@@ -4508,7 +4509,7 @@ impl Canvas {
                 index,
                 cells[index].expect("configured TextPanel assignment"),
                 request,
-                intrinsic,
+                *intrinsic,
                 &scope,
             ))? {
                 FitOutcome::Measured(plan) => text_panels.push(plan),
@@ -4588,7 +4589,8 @@ impl Canvas {
             let Some(element) = element else {
                 continue;
             };
-            let Some(PanelIntrinsics::Element(intrinsic)) = root.canvas_panels()[index] else {
+            let Some(PanelIntrinsics::Element(intrinsic)) = root.canvas_panels()[index].as_ref()
+            else {
                 unreachable!("configured Element panel retains prepared intrinsics");
             };
             let cell = cells[index].expect("element panel allocation");
@@ -4610,6 +4612,7 @@ impl Canvas {
                 &root.operation,
                 &scope,
                 round,
+                self.root_size.automatic_height(),
             )? {
                 FitOutcome::Measured(plan) => element_panels.push(plan),
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),

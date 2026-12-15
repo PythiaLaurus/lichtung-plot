@@ -271,6 +271,8 @@ pub enum AddressRole {
     Text,
     /// Glyph component.
     Glyph,
+    /// Direct child of one responsive component group.
+    ComponentChild,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
