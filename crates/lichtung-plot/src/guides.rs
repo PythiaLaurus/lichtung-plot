@@ -225,8 +225,8 @@ impl Eq for AlphaSamples {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AuthoredAlpha {
-    pub(crate) mapping: AlphaMapping,
-    pub(crate) symbol: LegendSymbol,
+    pub(crate) mapping: Arc<AlphaMapping>,
+    pub(crate) symbol: Arc<LegendSymbol>,
     pub(crate) component: Option<usize>,
     pub(crate) examples: Option<AlphaSamples>,
 }
@@ -379,8 +379,8 @@ impl LegendGroup {
         let component = (symbol.0.len() == 1).then_some(0);
         Ok(Self::new(LegendBody::Alpha(
             crate::data::source::source_arc(AuthoredAlpha {
-                mapping,
-                symbol,
+                mapping: crate::data::source::source_arc(mapping)?,
+                symbol: crate::data::source::source_arc(symbol)?,
                 component,
                 examples: None,
             })?,
@@ -404,7 +404,9 @@ impl LegendGroup {
                 .into(),
             ));
         }
-        Arc::make_mut(alpha).component = Some(part);
+        if alpha.component != Some(part) {
+            Arc::make_mut(alpha).component = Some(part);
+        }
         Ok(self)
     }
 
@@ -450,7 +452,7 @@ impl LegendGroup {
                 LegendBody::Colorbar(_) => {}
                 LegendBody::Alpha(alpha) if alpha.mapping.has_numeric_guide() => {}
                 LegendBody::Alpha(alpha)
-                    if matches!(alpha.mapping, AlphaMapping::Categorical(_)) =>
+                    if matches!(alpha.mapping.as_ref(), AlphaMapping::Categorical(_)) =>
                 {
                     return Err(Error::Data(
                         "numeric format is not supported for categorical alpha legend groups"

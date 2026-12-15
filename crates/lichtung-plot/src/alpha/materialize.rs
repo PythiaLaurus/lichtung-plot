@@ -617,9 +617,9 @@ impl AlphaMapping {
         samples: impl IntoIterator<Item = f64>,
     ) -> Result<Vec<f64>> {
         let bounds = match self {
-            Self::Linear { domain: [a, b], .. }
-            | Self::Log10 { domain: [a, b], .. }
-            | Self::Continuous { domain: [a, b], .. } => domain((*a, *b))?,
+            Self::Linear { .. } | Self::Log10 { .. } | Self::Continuous { .. } => {
+                self.continuous_domain()?
+            }
             Self::Categorical(_) | Self::Threshold { .. } | Self::Undeclared => {
                 return Err(Error::Data(
                     "examples require a continuous alpha mapping".into(),
@@ -654,53 +654,48 @@ impl AlphaMapping {
         Ok(samples)
     }
 
-    pub(crate) fn evaluate_continuous_sample(&self, value: f64) -> Result<f64> {
+    pub(crate) fn evaluate_continuous_samples(&self, samples: &[f64]) -> Result<Vec<f64>> {
+        let bounds = match self {
+            Self::Linear { .. } | Self::Log10 { .. } | Self::Continuous { .. } => {
+                self.continuous_domain()?
+            }
+            Self::Categorical(_) | Self::Threshold { .. } | Self::Undeclared => {
+                return Err(Error::Render(
+                    "continuous alpha sample evaluation requires a continuous mapping".into(),
+                ));
+            }
+        };
+        let check_sample = |value: f64| -> Result<f64> {
+            if !value.is_finite() || value < bounds.0 || value > bounds.1 {
+                return Err(Error::Data(
+                    "alpha legend sample lies outside its declared domain".into(),
+                ));
+            }
+            Ok(value)
+        };
         match self {
-            Self::Linear {
-                domain: [a, b],
-                range,
-            } => {
-                let bounds = domain((*a, *b))?;
-                if !value.is_finite() || value < bounds.0 || value > bounds.1 {
-                    return Err(Error::Data(
-                        "alpha legend sample lies outside its declared domain".into(),
-                    ));
-                }
+            Self::Linear { range, .. } | Self::Log10 { range, .. } => {
+                let logarithmic = matches!(self, Self::Log10 { .. });
+                let coordinates = continuous_coordinates(bounds, logarithmic)?;
                 let range = (validated_alpha(range[0])?, validated_alpha(range[1])?);
-                evaluate_builtin_sample(bounds, bounds, range, false, value)
+                collect_source(samples.iter().map(|&value| {
+                    evaluate_builtin_sample(
+                        bounds,
+                        coordinates,
+                        range,
+                        logarithmic,
+                        check_sample(value)?,
+                    )
+                }))
             }
-            Self::Log10 {
-                domain: [a, b],
-                range,
-            } => {
-                let bounds = domain((*a, *b))?;
-                if !value.is_finite() || value < bounds.0 || value > bounds.1 {
-                    return Err(Error::Data(
-                        "alpha legend sample lies outside its declared domain".into(),
-                    ));
-                }
-                let coordinates = continuous_coordinates(bounds, true)?;
-                let range = (validated_alpha(range[0])?, validated_alpha(range[1])?);
-                evaluate_builtin_sample(bounds, coordinates, range, true, value)
-            }
-            Self::Continuous {
-                domain: [a, b],
-                evaluated,
-            } => {
-                let bounds = domain((*a, *b))?;
-                if !value.is_finite() || value < bounds.0 || value > bounds.1 {
-                    return Err(Error::Data(
-                        "alpha legend sample lies outside its declared domain".into(),
-                    ));
-                }
+            Self::Continuous { evaluated, .. } => collect_source(samples.iter().map(|&value| {
+                let value = check_sample(value)?;
                 let alpha = lookup_evaluated(evaluated, value).ok_or_else(|| {
                     Error::Data(format!("alpha mapping has no declared value for {value}").into())
                 })?;
                 validated_alpha(alpha)
-            }
-            Self::Categorical(_) | Self::Threshold { .. } | Self::Undeclared => Err(Error::Render(
-                "continuous alpha sample evaluation requires a continuous mapping".into(),
-            )),
+            })),
+            Self::Categorical(_) | Self::Threshold { .. } | Self::Undeclared => unreachable!(),
         }
     }
 }

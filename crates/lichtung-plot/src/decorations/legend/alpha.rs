@@ -197,141 +197,264 @@ pub(crate) struct PreparedAuthoredAlphaSection {
     pub(crate) numeric: Option<Arc<crate::numeric::set::FormattedSet>>,
 }
 
-impl PreparedAuthoredAlphaSection {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "authored alpha preparation consumes its validated declaration, optional format, Canvas cell/section identity, Theme, Labels, operation context and checked guide counts"
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "keeps continuous, threshold and categorical authored alpha preparation under one shared glyph materializer"
-    )]
-    pub(super) fn prepare(
-        declaration: &Arc<crate::guides::AuthoredAlpha>,
-        format: Option<&Arc<crate::NumericFormat>>,
-        cell: (usize, usize),
-        section: usize,
-        theme: &crate::theme::ResolvedTheme,
-        labels: Option<&crate::formatting::Labels>,
-        operation: &crate::font::canonical::OperationContext,
-        counts: &mut super::discrete::GuideCounts,
-    ) -> Result<Arc<Self>> {
-        use super::discrete::{add, count};
-        use super::Glyph;
-        use crate::alpha::{validated_alpha, AlphaExampleKey, AlphaMapping};
-        use crate::data::RawKey;
+#[derive(Clone, Copy)]
+pub(super) struct AuthoredAlphaContext<'a> {
+    pub(super) cell: (usize, usize),
+    pub(super) section: usize,
+    pub(super) format: Option<&'a Arc<crate::NumericFormat>>,
+    pub(super) theme: &'a crate::theme::ResolvedTheme,
+    pub(super) labels: Option<&'a crate::formatting::Labels>,
+    pub(super) operation: &'a crate::font::canonical::OperationContext,
+}
 
-        crate::operation::check()?;
-        let component = declaration.component.ok_or_else(|| {
-            Error::Data("multi-part alpha legend symbol requires explicit component".into())
-        })?;
-        if component >= declaration.symbol.0.len() {
+fn reserve_authored_counts(
+    declaration: &crate::guides::AuthoredAlpha,
+    counts: &mut super::discrete::GuideCounts,
+) -> Result<(usize, Option<Vec<f64>>)> {
+    use super::discrete::{add, count};
+    use crate::alpha::AlphaMapping;
+    use crate::guides::symbol::SymbolPart;
+
+    let component = declaration.component.ok_or_else(|| {
+        Error::Data("multi-part alpha legend symbol requires explicit component".into())
+    })?;
+    if component >= declaration.symbol.0.len() {
+        return Err(Error::Data(
+            "alpha legend component is out of range for symbol".into(),
+        ));
+    }
+    let (entry_count, default_samples) = match declaration.mapping.as_ref() {
+        AlphaMapping::Linear { .. }
+        | AlphaMapping::Log10 { .. }
+        | AlphaMapping::Continuous { .. } => match &declaration.examples {
+            Some(explicit) if !explicit.as_slice().is_empty() => (explicit.as_slice().len(), None),
+            Some(_) => {
+                return Err(Error::Data(
+                    "alpha legend examples require at least one sample".into(),
+                ));
+            }
+            None => {
+                let defaults = declaration.mapping.default_continuous_examples()?;
+                (defaults.len(), Some(defaults))
+            }
+        },
+        AlphaMapping::Threshold { boundaries, alphas } => {
+            if boundaries.len().checked_add(1) != Some(alphas.len()) {
+                return Err(Error::Data(
+                    "alpha thresholds require one more coefficient than boundaries".into(),
+                ));
+            }
+            (alphas.len(), None)
+        }
+        AlphaMapping::Categorical(table) => {
+            if table.is_empty() {
+                return Err(Error::Data(
+                    "categorical alpha mapping requires at least one entry".into(),
+                ));
+            }
+            (table.len(), None)
+        }
+        AlphaMapping::Undeclared => {
             return Err(Error::Data(
-                "alpha legend component is out of range for symbol".into(),
+                "alpha legend group requires a declared alpha mapping".into(),
             ));
         }
+    };
+
+    let (mut points, mut lines, mut fills) = (0usize, 0usize, 0usize);
+    for part in &declaration.symbol.0 {
+        crate::operation::check()?;
+        match part {
+            SymbolPart::Point { .. } => points += 1,
+            SymbolPart::Line { .. } => lines += 1,
+            SymbolPart::Fill { .. } => fills += 1,
+        }
+    }
+    let add_product = |target: &mut u32, parts: usize| -> Result<()> {
+        let total = entry_count
+            .checked_mul(parts)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| Error::Render("discrete guide count overflow".into()))?;
+        add(target, total)
+    };
+    let mut next = *counts;
+    let (mut next_sections, mut next_entries) = (next.sections, next.entries);
+    add(&mut next_sections, 1)?;
+    add(&mut next_entries, count(entry_count)?)?;
+    add_product(&mut next.points, points)?;
+    add_product(&mut next.lines, lines)?;
+    add_product(&mut next.fills, fills)?;
+    *counts = next;
+    Ok((component, default_samples))
+}
+
+fn format_authored_numeric(
+    values: &[f64],
+    domain: Option<(f64, f64)>,
+    target: &super::Glyph,
+    context: AuthoredAlphaContext<'_>,
+) -> Result<crate::numeric::set::FormattedSet> {
+    use std::fmt::Write as _;
+
+    let Some(format) = context.format else {
+        return crate::numeric::set::guide_presentation(values, None);
+    };
+    let role = match target {
+        super::Glyph::Point(_) => crate::formatting::NumericRole::PointAlphaLabels,
+        super::Glyph::Line(_) => crate::formatting::NumericRole::LineAlphaLabels,
+        super::Glyph::Fill(_) => crate::formatting::NumericRole::FillAlphaLabels,
+    };
+    let mut scope = String::new();
+    reserve_source_string(&mut scope, 48)?;
+    write!(scope, "standalone alpha section {}", context.section)
+        .expect("admitted standalone alpha scope");
+    let owner = crate::numeric::context::OwnerInfo {
+        kind: None,
+        layer_slot: crate::elements::LayerSlot::Primary,
+        canvas: Some(context.cell),
+        facet: None,
+        original_facet: None,
+        shared: false,
+        scope: Some(scope),
+        alpha_guide: None,
+        matrix_variable: None,
+    };
+    let binding = crate::numeric::source::NumericBinding {
+        operation: context.operation,
+        owner: &owner,
+        plot_id: None,
+    };
+    crate::numeric::set::guide_presentation_with_domain(
+        values,
+        Some((
+            format,
+            binding,
+            crate::formatting::NumericRangeOrigin::Explicit,
+            role,
+        )),
+        domain,
+    )
+}
+
+fn build_authored_entry(
+    ordinal: usize,
+    key: crate::alpha::AlphaExampleKey,
+    label: String,
+    alpha: f64,
+    base_parts: &[super::Glyph],
+    component: usize,
+) -> Result<PreparedGuideEntry> {
+    use super::Glyph;
+
+    let alpha = crate::alpha::validated_alpha(alpha)?;
+    let mut parts = collect_source(base_parts.iter().cloned().map(Ok))?;
+    match &mut parts[component] {
+        Glyph::Point(style) => style.color = style.color.with_alpha(alpha),
+        Glyph::Line(style) => style.color = style.color.with_alpha(alpha),
+        Glyph::Fill(style) => style.color = style.color.with_alpha(alpha),
+    }
+    Ok(PreparedGuideEntry {
+        identity: GuideEntryIdentity::AlphaMember(AlphaGuideMember {
+            key,
+            ordinal: super::discrete::count(ordinal)?,
+        }),
+        display_label: source_arc(crate::Text::from(label))?,
+        key: ResolvedGuideKey {
+            ordered: shared_slice(parts)?,
+            ..ResolvedGuideKey::default()
+        },
+        sources: Arc::default(),
+    })
+}
+
+fn prepare_authored_threshold(
+    boundaries: &[f64],
+    alphas: &[f64],
+    base_parts: &[super::Glyph],
+    component: usize,
+    context: AuthoredAlphaContext<'_>,
+) -> Result<(
+    Vec<PreparedGuideEntry>,
+    Option<Arc<crate::numeric::set::FormattedSet>>,
+)> {
+    use crate::alpha::AlphaExampleKey;
+    use crate::data::RawKey;
+
+    if boundaries.is_empty() {
+        let entry = build_authored_entry(
+            0,
+            AlphaExampleKey::Interval {
+                lower: None,
+                upper: None,
+            },
+            copy_source_string("all values")?,
+            alphas[0],
+            base_parts,
+            component,
+        )?;
+        return Ok((collect_source(std::iter::once(Ok(entry)))?, None));
+    }
+    let formatted = if context.format.is_some() {
+        format_authored_numeric(boundaries, None, &base_parts[component], context)?
+    } else {
+        let display_boundaries = collect_source(
+            boundaries
+                .iter()
+                .map(|&value| Ok(if value == 0.0 { 0.0 } else { value })),
+        )?;
+        crate::numeric::set::guide_presentation(&display_boundaries, None)?
+    };
+    let interval_labels = crate::alpha::threshold_labels(&formatted.labels)?;
+    let entries = collect_source(interval_labels.into_iter().zip(alphas).enumerate().map(
+        |(ordinal, (label, &alpha))| {
+            let key = AlphaExampleKey::Interval {
+                lower: ordinal
+                    .checked_sub(1)
+                    .and_then(|index| boundaries.get(index))
+                    .copied()
+                    .map(RawKey::Float),
+                upper: boundaries.get(ordinal).copied().map(RawKey::Float),
+            };
+            build_authored_entry(ordinal, key, label, alpha, base_parts, component)
+        },
+    ))?;
+    Ok((entries, Some(source_arc(formatted)?)))
+}
+
+impl PreparedAuthoredAlphaSection {
+    pub(super) fn prepare(
+        declaration: &Arc<crate::guides::AuthoredAlpha>,
+        context: AuthoredAlphaContext<'_>,
+        counts: &mut super::discrete::GuideCounts,
+    ) -> Result<Arc<Self>> {
+        use super::Glyph;
+        use crate::alpha::{AlphaExampleKey, AlphaMapping};
+
+        crate::operation::check()?;
+        let (component, default_samples) = reserve_authored_counts(declaration, counts)?;
         let base_parts = collect_source(
             declaration
                 .symbol
                 .0
                 .iter()
-                .map(|part| Glyph::resolve(part, theme)),
+                .map(|part| Glyph::resolve(part, context.theme)),
         )?;
-        let role = match &base_parts[component] {
-            Glyph::Point(_) => crate::formatting::NumericRole::PointAlphaLabels,
-            Glyph::Line(_) => crate::formatting::NumericRole::LineAlphaLabels,
-            Glyph::Fill(_) => crate::formatting::NumericRole::FillAlphaLabels,
-        };
-        let format_numeric = |values: &[f64],
-                              domain: Option<(f64, f64)>|
-         -> Result<crate::numeric::set::FormattedSet> {
-            if let Some(format) = format {
-                use std::fmt::Write as _;
-                let mut scope = String::new();
-                reserve_source_string(&mut scope, 48)?;
-                write!(scope, "standalone alpha section {section}")
-                    .expect("admitted standalone alpha scope");
-                let owner = crate::numeric::context::OwnerInfo {
-                    kind: None,
-                    layer_slot: crate::elements::LayerSlot::Primary,
-                    canvas: Some(cell),
-                    facet: None,
-                    original_facet: None,
-                    shared: false,
-                    scope: Some(scope),
-                    alpha_guide: None,
-                    matrix_variable: None,
-                };
-                let binding = crate::numeric::source::NumericBinding {
-                    operation,
-                    owner: &owner,
-                    plot_id: None,
-                };
-                crate::numeric::set::guide_presentation_with_domain(
-                    values,
-                    Some((
-                        format,
-                        binding,
-                        crate::formatting::NumericRangeOrigin::Explicit,
-                        role,
-                    )),
-                    domain,
-                )
-            } else {
-                crate::numeric::set::guide_presentation(values, None)
-            }
-        };
-
-        let mut make_entry = |ordinal: usize,
-                              key: AlphaExampleKey,
-                              label: String,
-                              alpha: f64|
-         -> Result<PreparedGuideEntry> {
-            let alpha = validated_alpha(alpha)?;
-            let mut parts = collect_source(base_parts.iter().cloned().map(Ok))?;
-            match &mut parts[component] {
-                Glyph::Point(style) => style.color = style.color.with_alpha(alpha),
-                Glyph::Line(style) => style.color = style.color.with_alpha(alpha),
-                Glyph::Fill(style) => style.color = style.color.with_alpha(alpha),
-            }
-            for part in &parts {
-                let counter = match part {
-                    Glyph::Point(_) => &mut counts.points,
-                    Glyph::Line(_) => &mut counts.lines,
-                    Glyph::Fill(_) => &mut counts.fills,
-                };
-                add(counter, 1)?;
-            }
-            Ok(PreparedGuideEntry {
-                identity: GuideEntryIdentity::AlphaMember(AlphaGuideMember {
-                    key,
-                    ordinal: count(ordinal)?,
-                }),
-                display_label: source_arc(crate::Text::from(label))?,
-                key: ResolvedGuideKey {
-                    ordered: shared_slice(parts)?,
-                    ..ResolvedGuideKey::default()
-                },
-                sources: Arc::default(),
-            })
-        };
-
-        let (entries, numeric) = match &declaration.mapping {
+        let (entries, numeric) = match declaration.mapping.as_ref() {
             AlphaMapping::Linear { .. }
             | AlphaMapping::Log10 { .. }
             | AlphaMapping::Continuous { .. } => {
                 let domain = declaration.mapping.continuous_domain()?;
-                let samples = if let Some(explicit) = &declaration.examples {
-                    collect_source(explicit.as_slice().iter().copied().map(Ok))?
-                } else {
-                    declaration.mapping.default_continuous_examples()?
-                };
-                let alphas = collect_source(
-                    samples
-                        .iter()
-                        .map(|&sample| declaration.mapping.evaluate_continuous_sample(sample)),
+                let samples = declaration.examples.as_ref().map_or_else(
+                    || default_samples.as_deref().unwrap_or(&[]),
+                    |s| s.as_slice(),
+                );
+                let alphas = declaration.mapping.evaluate_continuous_samples(samples)?;
+                let formatted = format_authored_numeric(
+                    samples,
+                    Some(domain),
+                    &base_parts[component],
+                    context,
                 )?;
-                let formatted = format_numeric(&samples, Some(domain))?;
                 let entries = collect_source(
                     samples
                         .iter()
@@ -339,89 +462,48 @@ impl PreparedAuthoredAlphaSection {
                         .zip(&formatted.labels)
                         .enumerate()
                         .map(|(ordinal, ((&raw, &alpha), label))| {
-                            make_entry(
+                            build_authored_entry(
                                 ordinal,
-                                AlphaExampleKey::Sample(RawKey::Float(raw)),
+                                AlphaExampleKey::Sample(crate::data::RawKey::Float(raw)),
                                 copy_source_string(label)?,
                                 alpha,
+                                &base_parts,
+                                component,
                             )
                         }),
                 )?;
                 (entries, Some(source_arc(formatted)?))
             }
             AlphaMapping::Threshold { boundaries, alphas } => {
-                if boundaries.is_empty() {
-                    let &[alpha] = alphas.as_slice() else {
-                        return Err(Error::Data(
-                            "alpha thresholds require one more coefficient than boundaries".into(),
-                        ));
-                    };
-                    let entry = make_entry(
-                        0,
-                        AlphaExampleKey::Interval {
-                            lower: None,
-                            upper: None,
-                        },
-                        copy_source_string("all values")?,
-                        alpha,
-                    )?;
-                    (collect_source(std::iter::once(Ok(entry)))?, None)
-                } else {
-                    let formatted = if format.is_some() {
-                        format_numeric(boundaries, None)?
-                    } else {
-                        let display_boundaries = collect_source(
-                            boundaries
-                                .iter()
-                                .map(|&value| Ok(if value == 0.0 { 0.0 } else { value })),
-                        )?;
-                        crate::numeric::set::guide_presentation(&display_boundaries, None)?
-                    };
-                    let interval_labels = crate::alpha::threshold_labels(&formatted.labels)?;
-                    let entries =
-                        collect_source(interval_labels.into_iter().zip(alphas).enumerate().map(
-                            |(ordinal, (label, &alpha))| {
-                                let key = AlphaExampleKey::Interval {
-                                    lower: ordinal
-                                        .checked_sub(1)
-                                        .and_then(|index| boundaries.get(index))
-                                        .copied()
-                                        .map(RawKey::Float),
-                                    upper: boundaries.get(ordinal).copied().map(RawKey::Float),
-                                };
-                                make_entry(ordinal, key, label, alpha)
-                            },
-                        ))?;
-                    (entries, Some(source_arc(formatted)?))
-                }
+                prepare_authored_threshold(boundaries, alphas, &base_parts, component, context)?
             }
             AlphaMapping::Categorical(table) => {
                 let default_labels = crate::formatting::Labels::default();
-                let policy = labels.unwrap_or(&default_labels);
-                let resolved = policy.resolve_alpha_categories(table)?;
+                let resolved = context
+                    .labels
+                    .unwrap_or(&default_labels)
+                    .resolve_alpha_categories(table)?;
                 let entries = collect_source(table.iter().zip(resolved).enumerate().map(
                     |(ordinal, ((key, alpha), label))| {
-                        make_entry(
+                        build_authored_entry(
                             ordinal,
                             AlphaExampleKey::Category(key.clone()),
                             label,
                             *alpha,
+                            &base_parts,
+                            component,
                         )
                     },
                 ))?;
                 (entries, None)
             }
-            AlphaMapping::Undeclared => {
-                return Err(Error::Data(
-                    "alpha legend group requires a declared alpha mapping".into(),
-                ));
-            }
+            AlphaMapping::Undeclared => unreachable!("undeclared mapping rejected before prepare"),
         };
 
         source_arc(Self {
             declaration: Arc::clone(declaration),
             entries: shared_slice(entries)?,
-            format: format.cloned(),
+            format: context.format.cloned(),
             numeric,
         })
     }
@@ -1039,7 +1121,7 @@ mod tests {
         let GuideSectionBody::AuthoredAlpha(sec_b) = &guide_b.sections[0].body else {
             panic!("expected authored alpha section");
         };
-        assert_eq!(sec_a.declaration.mapping, map_a);
+        assert_eq!(*sec_a.declaration.mapping, map_a);
         assert_eq!(sec_a.entries, sec_b.entries);
         // Distinct unused evaluated coordinates keep PreparedGuide cache/feedback identity distinct.
         assert_ne!(sec_a, sec_b);

@@ -197,12 +197,14 @@ impl PreparedGuide {
                 LegendBody::Alpha(alpha) => GuideSectionBody::AuthoredAlpha(
                     super::alpha::PreparedAuthoredAlphaSection::prepare(
                         alpha,
-                        group.format.as_ref(),
-                        cell,
-                        ordinal,
-                        theme,
-                        labels,
-                        operation,
+                        super::alpha::AuthoredAlphaContext {
+                            cell,
+                            section: ordinal,
+                            format: group.format.as_ref(),
+                            theme,
+                            labels,
+                            operation,
+                        },
                         &mut counts,
                     )?,
                 ),
