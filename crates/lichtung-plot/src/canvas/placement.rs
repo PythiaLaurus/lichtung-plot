@@ -417,6 +417,7 @@ pub(super) struct Placements {
     occupancy: Vec<Option<usize>>,
     free_owners: Vec<FreeOwner>,
     next_free_id: usize,
+    name_index: Option<std::collections::HashMap<Arc<str>, usize>>,
 }
 impl Placements {
     pub fn new(rows: usize, columns: usize) -> Result<Self, Error> {
@@ -431,6 +432,7 @@ impl Placements {
             occupancy: crate::data::source::collect_source((0..count).map(|_| Ok(None)))?,
             free_owners: Vec::new(),
             next_free_id: 0,
+            name_index: None,
         })
     }
 
@@ -443,6 +445,7 @@ impl Placements {
             occupancy: Vec::new(),
             free_owners: Vec::new(),
             next_free_id: 0,
+            name_index: None,
         }
     }
 
@@ -489,20 +492,24 @@ impl Placements {
     }
 
     pub fn free_order_by_id(&self, decl_id: usize) -> Option<usize> {
+        // Free panels are append-only and ids are allocated consecutively, so
+        // canonical declaration order is the identity itself.
         self.free_owners
-            .iter()
-            .position(|owner| owner.decl_id == decl_id)
+            .get(decl_id)
+            .filter(|owner| owner.decl_id == decl_id)
+            .map(|_| decl_id)
     }
 
     pub fn free_index_by_id(&self, decl_id: usize) -> Option<usize> {
-        self.free_order_by_id(decl_id)
-            .map(|order| self.owners.len() + order)
+        self.owners
+            .len()
+            .checked_add(self.free_order_by_id(decl_id)?)
     }
 
     pub fn free_rect_bits_by_id(&self, decl_id: usize) -> Option<[u64; 5]> {
         self.free_owners
-            .iter()
-            .find(|owner| owner.decl_id == decl_id)
+            .get(decl_id)
+            .filter(|owner| owner.decl_id == decl_id)
             .map(|owner| owner.rect.bits())
     }
 
@@ -697,11 +704,23 @@ impl Placements {
     }
 
     pub fn named_free_panels(&self) -> Result<Vec<(Arc<str>, usize)>, Error> {
+        let mut count = 0usize;
+        for owner in &self.free_owners {
+            crate::operation::check()?;
+            if owner.name.is_some() {
+                count = count.checked_add(1).ok_or_else(|| {
+                    Error::Render("Canvas named free panel count overflowed".into())
+                })?;
+            }
+        }
         let mut names = Vec::new();
+        if count == 0 {
+            return Ok(names);
+        }
+        crate::data::source::reserve_source(&mut names, count)?;
         for owner in &self.free_owners {
             crate::operation::check()?;
             if let Some(name) = &owner.name {
-                crate::data::source::reserve_source(&mut names, 1)?;
                 names.push((Arc::clone(name), owner.decl_id));
             }
         }
@@ -713,18 +732,34 @@ impl Placements {
     }
 
     fn find_named_grid(&self, name: &str) -> Option<usize> {
+        if let Some(index) = &self.name_index {
+            return index
+                .get(name)
+                .copied()
+                .filter(|&owner| owner < self.owners.len());
+        }
         self.owners
             .iter()
             .position(|owner| owner.as_ref().and_then(|owner| owner.name.as_deref()) == Some(name))
     }
 
     fn find_named_free(&self, name: &str) -> Option<usize> {
+        if let Some(index) = &self.name_index {
+            return index
+                .get(name)
+                .copied()
+                .and_then(|owner| owner.checked_sub(self.owners.len()))
+                .filter(|&order| order < self.free_owners.len());
+        }
         self.free_owners
             .iter()
             .position(|owner| owner.name.as_deref() == Some(name))
     }
 
     fn find_named(&self, name: &str) -> Option<usize> {
+        if let Some(index) = &self.name_index {
+            return index.get(name).copied();
+        }
         self.find_named_grid(name).or_else(|| {
             self.find_named_free(name)
                 .map(|order| self.owners.len() + order)
@@ -743,20 +778,29 @@ impl Placements {
         )
     }
 
-    pub(super) fn build_name_index(&self) -> crate::Result<std::collections::HashMap<&str, usize>> {
+    fn named_owner_count(&self) -> crate::Result<usize> {
         let mut count = 0usize;
         for owner in &self.owners {
             crate::operation::check()?;
-            if owner.as_ref().and_then(|o| o.name.as_deref()).is_some() {
-                count += 1;
+            if owner.as_ref().is_some_and(|o| o.name.is_some()) {
+                count = count
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Render("Canvas panel name count overflowed".into()))?;
             }
         }
         for owner in &self.free_owners {
             crate::operation::check()?;
             if owner.name.is_some() {
-                count += 1;
+                count = count
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Render("Canvas panel name count overflowed".into()))?;
             }
         }
+        Ok(count)
+    }
+
+    pub(super) fn build_name_index(&self) -> crate::Result<std::collections::HashMap<&str, usize>> {
+        let count = self.named_owner_count()?;
         let mut index = std::collections::HashMap::new();
         if count == 0 {
             return Ok(index);
@@ -774,6 +818,35 @@ impl Placements {
             crate::operation::check()?;
             if let Some(name) = owner.name.as_deref() {
                 index.entry(name).or_insert(self.owners.len() + order);
+            }
+        }
+        Ok(index)
+    }
+
+    fn build_owned_name_index(
+        &self,
+        additional: usize,
+    ) -> crate::Result<std::collections::HashMap<Arc<str>, usize>> {
+        let count = self.named_owner_count()?;
+        let total = count
+            .checked_add(additional)
+            .ok_or_else(|| Error::Render("Canvas panel name count overflowed".into()))?;
+        let mut index = std::collections::HashMap::new();
+        if total > 0 {
+            index.try_reserve(total).map_err(|error| {
+                Error::Render(format!("Canvas panel name index reservation: {error}").into())
+            })?;
+        }
+        for (slot, owner) in self.owners.iter().enumerate() {
+            crate::operation::check()?;
+            if let Some(name) = owner.as_ref().and_then(|o| o.name.as_ref()) {
+                index.insert(Arc::clone(name), slot);
+            }
+        }
+        for (order, owner) in self.free_owners.iter().enumerate() {
+            crate::operation::check()?;
+            if let Some(name) = owner.name.as_ref() {
+                index.insert(Arc::clone(name), self.owners.len() + order);
             }
         }
         Ok(index)
@@ -922,7 +995,42 @@ impl Placements {
             )?;
         }
         let name = name.map(Arc::<str>::from);
-        crate::data::source::reserve_source(&mut self.free_owners, 1)?;
+        let owner_index = self
+            .owners
+            .len()
+            .checked_add(decl_id)
+            .ok_or_else(|| Error::Render("Canvas panel index overflowed".into()))?;
+        let rebuilt_index = match (self.name_index.is_none(), name.as_ref()) {
+            (true, Some(owner_name)) => {
+                let mut index = self.build_owned_name_index(1)?;
+                index.insert(Arc::clone(owner_name), owner_index);
+                Some(index)
+            }
+            (false, Some(_)) => {
+                crate::operation::check()?;
+                self.name_index
+                    .as_mut()
+                    .expect("existing name index")
+                    .try_reserve(1)
+                    .map_err(|error| {
+                        Error::Render(
+                            format!("Canvas panel name index reservation: {error}").into(),
+                        )
+                    })?;
+                None
+            }
+            _ => None,
+        };
+        crate::operation::check()?;
+        if self.free_owners.len() == self.free_owners.capacity() {
+            let additional = self.free_owners.len().max(1);
+            crate::data::source::reserve_source(&mut self.free_owners, additional)?;
+        }
+        if let Some(index) = rebuilt_index {
+            self.name_index = Some(index);
+        } else if let (Some(index), Some(owner_name)) = (self.name_index.as_mut(), &name) {
+            index.insert(Arc::clone(owner_name), owner_index);
+        }
         self.free_owners.push(FreeOwner {
             decl_id,
             identity,
@@ -957,8 +1065,23 @@ impl Placements {
                 format!("Canvas panel name {name:?} already belongs to a free panel").into(),
             ));
         }
-        self.owners[index].as_mut().expect("declared anchor").name =
-            Some(Arc::from(crate::data::source::copy_source_string(name)?));
+        let new_name = Arc::<str>::from(crate::data::source::copy_source_string(name)?);
+        let old_name = self.owners[index]
+            .as_ref()
+            .and_then(|owner| owner.name.clone());
+        if let Some(names) = self.name_index.as_mut() {
+            crate::operation::check()?;
+            names.try_reserve(1).map_err(|error| {
+                Error::Render(format!("Canvas panel name index reservation: {error}").into())
+            })?;
+            if let Some(old_name) = old_name.as_ref() {
+                if names.get(old_name.as_ref()) == Some(&index) {
+                    names.remove(old_name.as_ref());
+                }
+            }
+            names.insert(Arc::clone(&new_name), index);
+        }
+        self.owners[index].as_mut().expect("declared anchor").name = Some(new_name);
         Ok(())
     }
 
@@ -1059,6 +1182,14 @@ impl Placements {
                 },
             )?;
         }
+        if name.is_some() {
+            if let Some(index) = self.name_index.as_mut() {
+                crate::operation::check()?;
+                index.try_reserve(1).map_err(|error| {
+                    Error::Render(format!("Canvas panel name index reservation: {error}").into())
+                })?;
+            }
+        }
         // All validation and fallible resources precede mutation. Removing a
         // whole owner clears repeated occupancy hits without a second index.
         if let Some(index) = vacant {
@@ -1071,6 +1202,9 @@ impl Placements {
                     }
                 }
             }
+        }
+        if let (Some(index), Some(name)) = (self.name_index.as_mut(), name.as_ref()) {
+            index.insert(Arc::clone(name), anchor);
         }
         self.owners[anchor] = Some(Owner {
             identity,
@@ -1091,6 +1225,13 @@ impl Placements {
         let owner = self.owners[anchor]
             .take()
             .expect("occupied slot has an owner");
+        if let Some(name) = owner.name.as_ref() {
+            if let Some(index) = self.name_index.as_mut() {
+                if index.get(name.as_ref()) == Some(&anchor) {
+                    index.remove(name.as_ref());
+                }
+            }
+        }
         let footprint = owner.footprint;
         for row in footprint.row..footprint.row + footprint.row_span {
             for column in footprint.column..footprint.column + footprint.column_span {
