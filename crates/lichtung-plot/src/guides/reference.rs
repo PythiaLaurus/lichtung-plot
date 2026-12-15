@@ -86,6 +86,28 @@ fn bound_value(bits: Option<u64>) -> Option<f64> {
     bits.map(f64::from_bits)
 }
 
+fn validate_raw_key(key: &RawKey, context: &str) -> Result<()> {
+    match key {
+        RawKey::Float(value) if !value.is_finite() => Err(Error::Data(
+            format!("LegendRef {context} key must not contain a non-finite float").into(),
+        )),
+        RawKey::Unavailable(_) => Err(Error::Data(
+            format!("LegendRef {context} key must be transferable, not Unavailable").into(),
+        )),
+        RawKey::Tuple(keys) => {
+            for key in keys {
+                validate_raw_key(key, context)?;
+            }
+            Ok(())
+        }
+        RawKey::Interval(interval) => {
+            validate_raw_key(interval.left(), context)?;
+            validate_raw_key(interval.right(), context)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// A semantic reference to an automatic legend group or one of its members.
 ///
 /// References resolve against the final owning Plot or Canvas Shared automatic
@@ -298,7 +320,35 @@ impl LegendRef {
                 "LegendRef fields require at least one field".into(),
             ));
         }
+        if let Some(field) = &self.field {
+            validate_raw_key(field, "field")?;
+        }
+        if let Some(fields) = &self.fields {
+            for field in fields.iter() {
+                validate_raw_key(field, "field")?;
+            }
+        }
         if let Some(selector) = &self.selector {
+            match selector {
+                LegendRefSelector::Entry(value) => validate_raw_key(value, "entry")?,
+                LegendRefSelector::EntryPair(pairs) => {
+                    if pairs.len() != 2 {
+                        return Err(Error::Data(
+                            format!(
+                                "LegendRef entry_pair requires exactly two ordered (field, key) pairs; got {}",
+                                pairs.len()
+                            )
+                            .into(),
+                        ));
+                    }
+                    for (field, value) in pairs.iter() {
+                        validate_raw_key(field, "entry_pair field")?;
+                        validate_raw_key(value, "entry_pair")?;
+                    }
+                }
+                LegendRefSelector::AlphaSample(raw) => validate_raw_key(raw, "alpha_sample")?,
+                LegendRefSelector::AlphaInterval { .. } => {}
+            }
             match (self.kind, selector) {
                 (LegendGroupKind::Colorbar | LegendGroupKind::Swatches, _) => {
                     return Err(Error::Data(format!(
