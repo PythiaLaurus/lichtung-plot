@@ -35,11 +35,11 @@ impl Canvas {
     pub fn plot_anchor(&self, panel: &PanelPath) -> Option<(usize, usize)> {
         self.panel_index(panel)
             .ok()
-            .map(|idx| (idx / self.columns, idx % self.columns))
+            .and_then(|idx| self.placements.grid_coord(idx))
     }
 
     fn canonical_panel_paths(&self, index: usize, panel: &PanelPath) -> (PanelPath, PanelPath) {
-        let declaring = PanelPath::root().panel(index / self.columns, index % self.columns);
+        let declaring = self.placements.owner_path(index);
         let mut steps = declaring.steps().to_vec();
         steps.extend_from_slice(&panel.steps()[1..]);
         (declaring, PanelPath::from_steps(&steps))
@@ -92,7 +92,7 @@ impl Canvas {
         let mut references = Vec::new();
         for index in 0..self.placements.len() {
             if self.placements.plot(index).is_some() {
-                let panel = PanelPath::root().panel(index / self.columns, index % self.columns);
+                let panel = self.placements.owner_path(index);
                 references.extend(self.query_placed(index, &panel, &query)?);
             }
         }
@@ -206,10 +206,9 @@ impl Canvas {
             by_panel.entry(idx).or_default().push(r);
         }
         let root_id = staged.placements.root_id.clone();
-        let cols = staged.columns;
         for (idx, group) in by_panel {
             let id = staged.placements.plot_identity(idx).expect("id").clone();
-            let declaring = PanelPath::root().panel(idx / cols, idx % cols);
+            let declaring = staged.placements.owner_path(idx);
             let plot = std::sync::Arc::make_mut(&mut staged.placements)
                 .plot_mut(idx)
                 .expect("plot");
@@ -234,7 +233,7 @@ impl Canvas {
     ) -> Result<Self> {
         let idx = self.panel_index(reference.panel())?;
         let id = self.placements.plot_identity(idx).expect("id").clone();
-        let declaring = PanelPath::root().panel(idx / self.columns, idx % self.columns);
+        let declaring = self.placements.owner_path(idx);
         let root_id = self.placements.root_id.clone();
         let plot = std::sync::Arc::make_mut(&mut self.placements)
             .plot_mut(idx)
@@ -274,7 +273,7 @@ impl Canvas {
             }
         }
         let id = self.placements.plot_identity(idx).expect("id").clone();
-        let declaring = PanelPath::root().panel(idx / self.columns, idx % self.columns);
+        let declaring = self.placements.owner_path(idx);
         let root_id = self.placements.root_id.clone();
         let plot = std::sync::Arc::make_mut(&mut self.placements)
             .plot_mut(idx)
@@ -300,10 +299,9 @@ impl Canvas {
             by_panel.entry(idx).or_default().push(r);
         }
         let root_id = staged.placements.root_id.clone();
-        let cols = staged.columns;
         for (idx, group) in by_panel {
             let id = staged.placements.plot_identity(idx).expect("id").clone();
-            let declaring = PanelPath::root().panel(idx / cols, idx % cols);
+            let declaring = staged.placements.owner_path(idx);
             let plot = std::sync::Arc::make_mut(&mut staged.placements)
                 .plot_mut(idx)
                 .expect("plot");

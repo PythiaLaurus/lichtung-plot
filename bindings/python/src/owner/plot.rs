@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::operation::{self, PyCancelToken};
 use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{self as core, kind};
-use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
@@ -20,7 +20,8 @@ use crate::input::{
 use crate::output::PyOutput;
 use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
 use crate::values::numeric::{
-    PyAxisInterval, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks,
+    AxisRoots, PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration,
+    PyTimeTicks,
 };
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
@@ -521,6 +522,99 @@ impl PyPlotOwner {
             Ok(())
         })();
         // A released callable may run a finalizer which reenters this owner.
+        drop(retired);
+        drop(incoming_roots);
+        result
+    }
+
+    fn update_axis_in(
+        slf: &Bound<'_, Self>,
+        extra: CallbackRoots,
+        projection: CallbackRoots,
+        scale_present: bool,
+        axis: core::coordinates::AxisRef,
+        target: core::elements::ViewTarget,
+        edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
+    ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let incoming = Arc::new(edit(expected.as_ref().clone())?);
+        let mut incoming_extra = Some(extra);
+        let mut incoming_projection = Some(projection);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            owner.roots.prepare_slot(
+                &CallbackSlot::AppendExtra,
+                incoming_extra.as_ref().expect("prepared extra roots"),
+            )?;
+            let prepared_projection = if scale_present {
+                Some(owner.roots.prepare_axis_scale_override()?)
+            } else {
+                None
+            };
+            let native = owner.native.replace(incoming);
+            let old_extra = owner.roots.replace(
+                CallbackSlot::AppendExtra,
+                incoming_extra
+                    .take()
+                    .expect("prepared extra roots are committed once"),
+            );
+            let old_projection = if let Some(retired) = prepared_projection {
+                owner.roots.replace_axis_scale_override(
+                    axis,
+                    target,
+                    incoming_projection
+                        .take()
+                        .expect("prepared projection roots are committed once"),
+                    retired,
+                )
+            } else {
+                Vec::new()
+            };
+            retired = Some((native, old_extra, old_projection));
+            Ok(())
+        })();
+        drop(retired);
+        drop(incoming_extra);
+        drop(incoming_projection);
+        result
+    }
+
+    fn commit_grid_line(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<NativePlot>,
+        incoming: Arc<NativePlot>,
+        roots: AxisRoots,
+    ) -> PyResult<()> {
+        let mut incoming_roots = Some(roots);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            owner.roots.prepare_grid_line()?;
+            let native = owner.native.replace(incoming);
+            owner.roots.push_grid_line(
+                incoming_roots
+                    .take()
+                    .expect("prepared gridline roots are committed once"),
+            );
+            retired = Some(native);
+            Ok(())
+        })();
         drop(retired);
         drop(incoming_roots);
         result
@@ -1786,6 +1880,9 @@ owner_api! {
         }
         let view_target = values::object_model::extract_view_target(facet, target)?
             .unwrap_or_else(core::elements::ViewTarget::each);
+        let scale_present = scale.is_some();
+        let update_axis = axis_ref.clone();
+        let update_target = view_target.clone();
         let (edit, roots) = values::object_model::extract_axis_options(
             window,
             scale,
@@ -1804,7 +1901,15 @@ owner_api! {
             result_unit,
             clear_result_unit,
         )?;
-        Self::update_callback(slf, CallbackSlot::AppendExtra, roots.into_roots(), |native| {
+        let (extra_roots, projection_roots) = roots.into_split_roots();
+        Self::update_axis_in(
+            slf,
+            extra_roots,
+            projection_roots,
+            scale_present,
+            update_axis,
+            update_target,
+            |native| {
             macro_rules! edit_axis {
                 ([$($kind:ident),+] $val:expr) => {
                     match $val {
@@ -2267,6 +2372,8 @@ owner_api! {
         let frame = Self::with_snapshot(slf, operation::options(cancel), move |native, options| {
             all_families!(call_configs, native, config => config.native.render_for_picking_with_operation(options))
         })?;
+        let frame_roots =
+            callbacks::retain_frozen_projection_roots(py, frame_roots, frame.output())?;
         Ok(values::object_model::PyPickFrame::with_roots(frame, frame_roots))
     }
 
@@ -3104,6 +3211,51 @@ owner_api! {
         ))
     }
 
+    fn component(slf: &Bound<'_, Self>, item: &Bound<'_, PyAny>) -> PyResult<()> {
+        let Ok(grid) = item.extract::<PyRef<'_, PyGridLines>>() else {
+            return Err(PyTypeError::new_err(
+                "Plot.component expects a coordinates.GridLines component",
+            ));
+        };
+        let (grid_native, grid_roots) = grid.snapshot(slf.py())?;
+        drop(grid);
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let incoming = all_families!(map_configs, expected.as_ref().clone(), config => {
+            let mut config = config;
+            config.native = config
+                .native
+                .component(grid_native)
+                .map_err(crate::native_error)?;
+            config
+        });
+        Self::commit_grid_line(slf, &expected, Arc::new(incoming), grid_roots)
+    }
+
+    fn get_grid_lines<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let declarations = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_grid_lines());
+        if declarations.len() != self.roots.grid_lines.len() {
+            return Err(PyRuntimeError::new_err(
+                "plot gridline declarations do not match retained callback roots",
+            ));
+        }
+        let mut items = Vec::new();
+        items
+            .try_reserve(declarations.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (declaration, roots) in declarations.iter().zip(&self.roots.grid_lines) {
+            items.push(PyGridLines::from_parts(
+                declaration.clone(),
+                roots.snapshot(py)?,
+            ));
+        }
+        PyTuple::new(py, items)
+    }
+
     #[allow(clippy::too_many_arguments, reason = "overlay coordinate grid parameters")]
     fn coordinate_grid(
         slf: &Bound<'_, Self>,
@@ -3802,16 +3954,23 @@ owner_api! {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        let out_roots = slf.try_borrow()?.projection_pins(slf.py())?;
-        Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_operation(options))).map(|out| PyOutput::with_roots(out, out_roots))
+        let py = slf.py();
+        let out_roots = slf.try_borrow()?.projection_pins(py)?;
+        let out = Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_operation(options)))?;
+        let out_roots = callbacks::retain_frozen_projection_roots(py, out_roots, &out)?;
+        Ok(PyOutput::with_roots(out, out_roots))
     }
 
     #[pyo3(signature = (*, cancel=None))]
     fn render_with_results(
         slf: &Bound<'_, Self>, cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<values::results::PyRenderWithResults> {
+        let py = slf.py();
+        let out_roots = slf.try_borrow()?.projection_pins(py)?;
         let native = Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_results_with_operation(options)))?;
-        Ok(values::results::PyRenderWithResults { native })
+        let out_roots =
+            callbacks::retain_frozen_projection_roots(py, out_roots, native.output())?;
+        Ok(values::results::PyRenderWithResults::with_roots(native, out_roots))
     }
 
     #[pyo3(signature = (*, panel=None, group=None, cancel=None))]

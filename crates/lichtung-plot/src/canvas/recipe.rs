@@ -677,6 +677,20 @@ impl Canvas {
         Ok(())
     }
 
+    fn validate_recipe_canvas(&self, path: &str) -> Result<()> {
+        if !self.placements.is_grid() || self.placements.has_free_panels() {
+            return Err(invalid(format!(
+                "{path}: Canvas::free() and free LayoutRect panels are not supported in recipes"
+            )));
+        }
+        if !self.x_cuts.is_empty() || !self.y_cuts.is_empty() {
+            return Err(invalid(format!(
+                "{path}: Canvas::split cut declarations are not supported in recipes"
+            )));
+        }
+        Ok(())
+    }
+
     fn append_slot_placements(
         &self,
         context: &mut Capture,
@@ -702,11 +716,7 @@ impl Canvas {
         if scope == CanvasRecipeScope::Style {
             return self.capture_style(true);
         }
-        if !self.x_cuts.is_empty() || !self.y_cuts.is_empty() {
-            return Err(invalid(format!(
-                "{path}: Canvas::split cut declarations are not supported in recipes"
-            )));
-        }
+        self.validate_recipe_canvas(path)?;
         let layout = scope == CanvasRecipeScope::Layout;
         if !layout {
             self.validate_recipe_text()?;

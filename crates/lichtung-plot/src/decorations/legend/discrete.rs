@@ -177,6 +177,7 @@ pub(crate) fn reserve_growth<T>(values: &mut Vec<T>, additional: usize) -> Resul
 pub(crate) struct AuthoredGuideOwner<'a> {
     kind: Option<crate::plots::PlotKind>,
     canvas: Option<(usize, usize)>,
+    free_panel: Option<usize>,
     facet: Option<&'a crate::layout::FacetCell>,
     original_facet: Option<&'a crate::layout::FacetCell>,
     shared: bool,
@@ -185,10 +186,11 @@ pub(crate) struct AuthoredGuideOwner<'a> {
 }
 
 impl<'a> AuthoredGuideOwner<'a> {
-    pub(crate) const fn standalone(cell: (usize, usize)) -> Self {
+    pub(crate) const fn standalone(origin: crate::numeric::context::CanvasPanelOrigin) -> Self {
         Self {
             kind: None,
-            canvas: Some(cell),
+            canvas: origin.grid_cell(),
+            free_panel: origin.free_panel(),
             facet: None,
             original_facet: None,
             shared: false,
@@ -201,6 +203,7 @@ impl<'a> AuthoredGuideOwner<'a> {
         Self {
             kind: scope.numeric_owner.kind,
             canvas: scope.numeric_owner.canvas,
+            free_panel: scope.numeric_owner.free_panel,
             facet: scope.numeric_owner.facet.as_ref(),
             original_facet: scope.numeric_owner.original_facet.as_ref(),
             shared: false,
@@ -213,6 +216,7 @@ impl<'a> AuthoredGuideOwner<'a> {
         Self {
             kind: Some(kind),
             canvas: None,
+            free_panel: None,
             facet: None,
             original_facet: None,
             shared: true,
@@ -225,6 +229,7 @@ impl<'a> AuthoredGuideOwner<'a> {
         Self {
             kind: None,
             canvas: None,
+            free_panel: None,
             facet: None,
             original_facet: None,
             shared: true,
@@ -258,6 +263,7 @@ impl<'a> AuthoredGuideOwner<'a> {
             kind: self.kind,
             layer_slot: crate::elements::LayerSlot::Primary,
             canvas: self.canvas,
+            free_panel: self.free_panel,
             facet: self
                 .facet
                 .map(crate::layout::FacetCell::try_copy)
@@ -417,7 +423,7 @@ impl PreparedGuide {
 
     pub(crate) fn authored(
         groups: &[crate::guides::LegendGroup],
-        cell: (usize, usize),
+        origin: crate::numeric::context::CanvasPanelOrigin,
         theme: &crate::theme::ResolvedTheme,
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
@@ -430,7 +436,7 @@ impl PreparedGuide {
         Self::authored_sections(
             groups,
             LegendComposition::Separate,
-            AuthoredGuideOwner::standalone(cell),
+            AuthoredGuideOwner::standalone(origin),
             theme,
             labels,
             operation,

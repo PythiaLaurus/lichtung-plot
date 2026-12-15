@@ -38,12 +38,20 @@ macro_rules! record {
     };
 }
 
-record!(
-    PyRenderWithResults,
-    "RenderWithResults",
-    "lichtung_plot.stats",
-    RenderWithResults
-);
+#[pyclass(name = "RenderWithResults", module = "lichtung_plot.stats", weakref)]
+pub(crate) struct PyRenderWithResults {
+    pub(crate) native: RenderWithResults,
+    pub(crate) roots: crate::callbacks::CallbackRoots,
+}
+
+impl PyRenderWithResults {
+    pub(crate) fn with_roots(
+        native: RenderWithResults,
+        roots: crate::callbacks::CallbackRoots,
+    ) -> Self {
+        Self { native, roots }
+    }
+}
 record!(
     PyScientificResultEntry,
     "ScientificResultEntry",
@@ -312,8 +320,9 @@ pub(super) fn domains_object<'py>(
 #[pymethods]
 impl PyRenderWithResults {
     #[getter]
-    fn output(&self) -> PyOutput {
-        PyOutput::new(self.native.output().clone())
+    fn output(&self, py: Python<'_>) -> PyResult<PyOutput> {
+        let roots = crate::callbacks::clone_roots(py, &self.roots)?;
+        Ok(PyOutput::with_roots(self.native.output().clone(), roots))
     }
 
     #[getter]
@@ -326,6 +335,26 @@ impl PyRenderWithResults {
                 .cloned()
                 .map(|native| PyScientificResultEntry { native }),
         )
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some(std::mem::take(&mut inner.roots))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 

@@ -61,6 +61,11 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 `(row, column)` 或 `PanelPath`，轴可为 `AxisRef` 或 `"x"`／`"y"`；`get_source()`
 读回精确来源（独立轴为 `None`），Canvas 每次布局重新解析，供方回调仍只由原锚保活，
 已冻结输出保持不变。
+`coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
+Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
+`plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`
+按声明顺序读回存活组件。它们走原生网格线通路：不支持的目标与类型报告原生错误，
+回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 `guides.Legend.groups([...])`
 将多个独立 `LegendGroup` 区段叠放在同一面板。
 `plot.legend_content(prepend=..., append=...)`／`canvas.legend_content(...)`
@@ -71,7 +76,15 @@ Canvas 内容作用于 `Shared` 图例，在 `per_plot`／`hidden` 下保持休�
 `is_replace`、`prepend_groups`、`append_groups` 与 `replace_groups`（非替换为 `None`）；
 返回的组各自保活其回调。`Canvas.panel` 也可直接接受单个
 `guides.LegendEntry` 或裸 `guides.LegendSymbol`，沿原生单条目／无标签符号指南面板
-放置，不构造伪组或隐式标签，并拒绝图片选项。`guides.LegendGroup.colorbar(scale, *,
+放置，不构造伪组或隐式标签，并拒绝图片选项。
+`guides.LegendSymbol.image(asset, *, fit="contain", position="center",
+key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图也不隐式读取路径。
+`fit` 与 `position` 沿用固定图片的 `ObjectFit`／`PositionInput` 规则；`key_size`
+可为 "native"、"intrinsic"（要求完整固有 CSS 尺寸）或正有限 CSS 像素
+(width, height) 二元组，拒绝布尔值、非有限值、错误维数及字符串冒充序列。
+图片可见墨迹返回 kind == "image" 的 `GuideHit`，带真实 `section`、`index`、`part`，
+颜色、轮廓及其他不适用字段为 None。
+`guides.LegendGroup.colorbar(scale, *,
 domain=None, title=None, format=None, orientation="vertical")` 可为无数据的自动
 色标传入 `domain=ColorDomain(...)`；原 scale 保持不变。已有域只能省略或传入完全
 相等的 `ColorDomain`（仅核对并复用，不重复执行归一化回调），矛盾时立即抛出

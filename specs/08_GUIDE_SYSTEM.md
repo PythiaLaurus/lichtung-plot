@@ -266,6 +266,16 @@ literal RGBA.
   `LegendSymbol` values. A `"symbol"` hit exposes `section`, `index`,
   `part`, `color` and optional `outline` on `hit.guide`. Other kinds have
   `part` and `outline` set to `None`.
+- `LegendSymbol.image(asset, *, fit="contain", position="center",
+  key_size="native")` takes a `composition.ImageAsset` directly, with no
+  intermediate image or implicit path read. `fit` follows `ObjectFit` and
+  `position` follows `PositionInput` including their strict validation.
+  `key_size` accepts "native", "intrinsic" (requiring complete intrinsic
+  CSS dimensions), or a positive finite CSS-pixel (width, height) pair;
+  bool, non-finite, string-as-sequence and wrong-shape inputs are rejected.
+  A visible "image" hit exposes the real zero-based `section`, `index` and
+  `part`, with `color`, `outline`, `value` and other inapplicable fields
+  `None`. Image parts remain invalid alpha coefficient targets.
 
 Use the [Canvas grid anchor](05_LAYOUT_SYSTEM.md) as the owner.
 
@@ -527,15 +537,22 @@ scientific marks, scale domains, or `Shared` compatibility checks.
   incremental `prepend`/`append` groups only; a participating child Plot with
   `LegendContent::replace` is rejected even when the Canvas also replaces.
   Without Canvas replacement, final section order is: Canvas prepend,
-  participating Plot prepend in canonical row-major grid order, finalized
-  merged automatic baseline, participating Plot append in canonical row-major
-  grid order, and Canvas append. Plot-contributed authored symbols and
-  categorical alpha labels resolve against their own Plot's resolved Theme and
-  Labels, while guide chrome, layout and typography belong to Canvas. Canvas
+  participating Plot prepend in canonical Canvas panel order (row-major grid
+  slots, then free panels in declaration order), finalized merged automatic
+  baseline, participating Plot append in the same canonical Canvas panel order,
+  and Canvas append. Plot-contributed authored symbols and categorical alpha
+  labels resolve against their own Plot's resolved Theme and Labels, while
+  guide chrome, layout and typography belong to Canvas. Canvas
   `LegendContent::replace` completely suppresses child additions and automatic
   explanations (including automatic colorbar/alpha formatters) while still
   enforcing `Shared` scientific compatibility and installing merged domains on
   marks.
+- **Free-panel ownership**: Free-panel Plots and standalone authored legend
+  panels prepare and report authored guide sections at their real free-panel
+  owner (`PanelStep::Free`), never at a grid cell synthesized from declaration
+  order. Free panels retain declaration order after row-major grid slots in
+  Canvas `Shared` participant order; Canvas `Shared` authored content retains
+  the shared legend owner rather than a destination cell.
 - **Dormancy and suppression**: Canvas `legend_content` stays stored but
   dormant under `PerPlot` and `Hidden`, never propagating to children and
   reactivating when switched back to `Shared`. Hidden Plots, `CanvasLegendPolicy::Hidden`,
@@ -555,8 +572,9 @@ scientific marks, scale domains, or `Shared` compatibility checks.
 
 Rust `Canvas::render_for_picking()` binds guide owners to the selected paint
 commands of an independent colorbar, `Legend::from_panel` or `Legend::shared()`.
-`Hit::panel()` identifies the destination's canonical grid anchor, even when
-text queries also accept a source path. `Hit::guide()` reports:
+`Hit::panel()` identifies the destination's canonical panel anchor (grid cell
+or free panel), even when text queries also accept a source path. `Hit::guide()`
+reports:
 
 - `GuideHit::ColorbarTick { section, index, value }` for visible numeric
   glyph ink. Read the original binary64 member of the complete source set,
@@ -587,8 +605,11 @@ Python `hit.guide` returns the same read-only `GuideHit` as for swatches.
 `"colorbar_tick"` exposes the unformatted `value` as a Python `float`. A
 `"colorbar_bin"` exposes `lower`, `upper`, `closed` (using `IntervalKey.closed`
 spellings) and `color`. Both bins and `"swatch"` hits retain the original RGBA
-`Color`. Fields that do not apply to the current kind—including `axis`,
-`is_minor`, `numeric_operand` and `category_key` on legend hits—return `None`.
+`Color`. A `"symbol"` hit preserves `part`, `color` and optional `outline`; an
+`"image"` hit preserves the real `section`, `index` and `part` and has no
+fabricated paint, so `color` and `outline` are `None`. Fields that do not apply
+to the current kind—including `axis`, `is_minor`, `numeric_operand` and
+`category_key` on legend hits—return `None`.
 
 ## Typed Identities And Provenance
 
@@ -790,8 +811,9 @@ still coordinate palette indices but cannot leak absent keys/font requirements
 through another panel's global color list. Filter actual member contributions,
 then order by coordinated domain. Facets prepare parent category domains before
 slicing and order by parent ordinal; native color guides retain actual scoped
-owners/domains for census. Canvas traverses declared row-major slots, then source
-order. Literal order is signs nondecreasing/decreasing, endpoints left/right,
+owners/domains for census. Canvas traverses declared row-major grid slots, then
+free panels in declaration order, then source order. Literal order is signs
+nondecreasing/decreasing, endpoints left/right,
 Regression observation/fit, layers append, then first-contribution stable union.
 
 Combined Shared requires one compatible typed primary title+resolved title.
@@ -1025,9 +1047,10 @@ scientific guides, automatic sections are ordered after composition and shared
 union: Combined or GroupStyle, Joint, HueColor, Literal, SupplementalSeries,
 ContinuousColor, then Point/Line/Fill alpha, stable within each class, skipping
 absent sections. When active `LegendContent` applies, indices follow the final
-prepared sequence (Canvas prepend, participating Plot prepend in row-major
-order, automatic baseline, participating Plot append, Canvas append; or the
-declared `replace` sequence). Authored `Legend::groups` and single `LegendGroup`
+prepared sequence (Canvas prepend, participating Plot prepend in canonical Canvas
+panel order, automatic baseline, participating Plot append in canonical Canvas
+panel order, Canvas append; or the declared `replace` sequence). Authored
+`Legend::groups` and single `LegendGroup`
 panels index sections zero-based in declaration order. Entries follow the
 prepared domain and stable contribution order above, including hidden labels.
 Whole-series and added-layer keys are actual entries, not layer indices:

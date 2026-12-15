@@ -28,11 +28,7 @@ pub(crate) struct LegendRoutes(BTreeMap<Source, usize>);
 impl Canvas {
     pub(super) fn legend_routes(&self) -> Result<LegendRoutes> {
         let mut routes = LegendRoutes::default();
-        let location = |index| {
-            let slot = self.placements.slot(index).expect("declared legend anchor");
-            let name = slot.name().map_or_else(String::new, |s| format!(" {s:?}"));
-            format!("({}, {}){name}", slot.row(), slot.column())
-        };
+        let location = |index| self.placements.owner_label(index);
         for destination in 0..self.placements.len() {
             let Some(Payload::Legend(legend)) = self.placements.payload(destination) else {
                 continue;
@@ -123,7 +119,7 @@ impl Root<'_> {
         let RootSource::Canvas(canvas) = self.source else {
             return Ok(destinations);
         };
-        let path = |index: usize| PanelPath::from((index / canvas.columns, index % canvas.columns));
+        let path = |index: usize| canvas.placements.owner_path(index);
         let topology = self.canvas_topology();
         for (&source, &destination) in &topology.legend_routes.0 {
             if !matches!(topology.slots[destination], Some(CanvasAnchor::Guide(_))) {
@@ -201,39 +197,25 @@ pub(crate) struct GuidePanel {
 
 impl GuidePanel {
     pub(super) fn authored(
-        index: usize,
-        columns: usize,
+        owner: crate::layout::ComponentAddress,
+        origin: crate::numeric::context::CanvasPanelOrigin,
         groups: &[crate::guides::LegendGroup],
         theme: &crate::theme::ResolvedTheme,
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Self> {
-        let owner = FitScope::root()
-            .child(AddressRole::CanvasGrid, 0)?
-            .child(AddressRole::CanvasCell, index)?
-            .address;
         let slot = GuideSlot {
-            descriptor: PreparedGuide::authored(
-                groups,
-                (index / columns, index % columns),
-                theme,
-                labels,
-                operation,
-            )?,
+            descriptor: PreparedGuide::authored(groups, origin, theme, labels, operation)?,
             owner,
         };
         Ok(Self::from_slot(slot, Orientation::Vertical, None))
     }
 
     pub(super) fn symbol(
-        index: usize,
+        owner: crate::layout::ComponentAddress,
         symbol: &crate::guides::LegendSymbol,
         theme: &crate::theme::ResolvedTheme,
     ) -> Result<Self> {
-        let owner = FitScope::root()
-            .child(AddressRole::CanvasGrid, 0)?
-            .child(AddressRole::CanvasCell, index)?
-            .address;
         let slot = GuideSlot {
             descriptor: PreparedGuide::authored_symbol(symbol, theme)?,
             owner,

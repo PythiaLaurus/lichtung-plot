@@ -6,7 +6,7 @@ use std::sync::Arc;
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::coordinates::{
-    AxisInterval, AxisOptions, AxisRef, AxisTick, MinorTicks, TickGeneration,
+    AxisInterval, AxisOptions, AxisRef, AxisTick, MinorTicks, ProjectionTransformId, TickGeneration,
 };
 use crate::numeric::format::NumericFormat;
 use crate::recipe::codec::{field, invalid, table, Codec};
@@ -766,7 +766,10 @@ enum CoordinatesInner {
         domain: Option<Domain2D>,
     },
     Triangulated(Arc<TriangulatedMesh>),
-    Custom(Arc<dyn CustomProjection>),
+    Custom {
+        projection: Arc<dyn CustomProjection>,
+        identity: ProjectionTransformId,
+    },
 }
 
 impl PartialEq for CoordinatesInner {
@@ -796,7 +799,9 @@ impl PartialEq for CoordinatesInner {
                     && da == db
             }
             (Self::Triangulated(a), Self::Triangulated(b)) => a == b,
-            (Self::Custom(a), Self::Custom(b)) => Arc::ptr_eq(a, b),
+            (Self::Custom { projection: a, .. }, Self::Custom { projection: b, .. }) => {
+                Arc::ptr_eq(a, b)
+            }
             _ => false,
         }
     }
@@ -818,7 +823,7 @@ impl fmt::Debug for CoordinatesInner {
                 .field("domain", domain)
                 .finish(),
             Self::Triangulated(mesh) => f.debug_tuple("Triangulated").field(mesh).finish(),
-            Self::Custom(_) => f.write_str("Custom(..)"),
+            Self::Custom { .. } => f.write_str("Custom(..)"),
         }
     }
 }
@@ -851,7 +856,16 @@ impl Coordinates {
     /// True if this coordinate system retains user callback closures.
     #[must_use]
     pub(crate) const fn has_callbacks(&self) -> bool {
-        matches!(self.inner, CoordinatesInner::Custom(_))
+        matches!(self.inner, CoordinatesInner::Custom { .. })
+    }
+
+    /// Opaque identity of this custom coordinate transform, if it carries user callbacks.
+    #[must_use]
+    pub fn transform_identity(&self) -> Option<&ProjectionTransformId> {
+        match &self.inner {
+            CoordinatesInner::Custom { identity, .. } => Some(identity),
+            _ => None,
+        }
     }
 
     /// Invertible 2D affine coordinate system `[x, y] = matrix * [u, v] + translation`.
@@ -902,11 +916,14 @@ impl Coordinates {
         I: Fn([f64; 2]) -> Result<Inverse2D> + Send + Sync + 'static,
     {
         Ok(Self {
-            inner: CoordinatesInner::Custom(Arc::new(ClosureProjection {
-                domain,
-                forward: Arc::new(forward),
-                inverse: Some(Arc::new(inverse)),
-            })),
+            inner: CoordinatesInner::Custom {
+                projection: Arc::new(ClosureProjection {
+                    domain,
+                    forward: Arc::new(forward),
+                    inverse: Some(Arc::new(inverse)),
+                }),
+                identity: ProjectionTransformId::new(),
+            },
             frame: CoordinateFrame::Panel,
             projected_window: None,
         })
@@ -918,11 +935,14 @@ impl Coordinates {
         F: Fn([f64; 2]) -> Result<[f64; 2]> + Send + Sync + 'static,
     {
         Ok(Self {
-            inner: CoordinatesInner::Custom(Arc::new(ClosureProjection {
-                domain,
-                forward: Arc::new(forward),
-                inverse: None,
-            })),
+            inner: CoordinatesInner::Custom {
+                projection: Arc::new(ClosureProjection {
+                    domain,
+                    forward: Arc::new(forward),
+                    inverse: None,
+                }),
+                identity: ProjectionTransformId::new(),
+            },
             frame: CoordinateFrame::Panel,
             projected_window: None,
         })
@@ -932,7 +952,10 @@ impl Coordinates {
     #[must_use]
     pub fn custom(projection: impl CustomProjection) -> Self {
         Self {
-            inner: CoordinatesInner::Custom(Arc::new(projection)),
+            inner: CoordinatesInner::Custom {
+                projection: Arc::new(projection),
+                identity: ProjectionTransformId::new(),
+            },
             frame: CoordinateFrame::Panel,
             projected_window: None,
         }
@@ -1004,7 +1027,7 @@ impl Coordinates {
             CoordinatesInner::Cartesian => "cartesian",
             CoordinatesInner::Affine { .. } => "affine",
             CoordinatesInner::Triangulated(_) => "triangulated",
-            CoordinatesInner::Custom(_) => "curvilinear",
+            CoordinatesInner::Custom { .. } => "curvilinear",
         }
     }
 
@@ -1015,7 +1038,9 @@ impl Coordinates {
             CoordinatesInner::Cartesian => None,
             CoordinatesInner::Affine { domain, .. } => domain.as_ref(),
             CoordinatesInner::Triangulated(mesh) => Some(mesh.domain()),
-            CoordinatesInner::Custom(proj) => Some(proj.domain()),
+            CoordinatesInner::Custom {
+                projection: proj, ..
+            } => Some(proj.domain()),
         }
     }
 
@@ -1023,7 +1048,9 @@ impl Coordinates {
     #[must_use]
     pub fn is_forward_only(&self) -> bool {
         match &self.inner {
-            CoordinatesInner::Custom(proj) => proj.is_forward_only(),
+            CoordinatesInner::Custom {
+                projection: proj, ..
+            } => proj.is_forward_only(),
             _ => false,
         }
     }
@@ -1071,7 +1098,9 @@ impl Coordinates {
                 ]
             }
             CoordinatesInner::Triangulated(mesh) => mesh.forward(uv)?,
-            CoordinatesInner::Custom(proj) => {
+            CoordinatesInner::Custom {
+                projection: proj, ..
+            } => {
                 if !proj.domain().contains(uv) {
                     return Err(Error::Data(
                         format!(
@@ -1121,7 +1150,9 @@ impl Coordinates {
                 return Ok(Inverse2D::Unique(uv));
             }
             CoordinatesInner::Triangulated(mesh) => return Ok(mesh.inverse(xy)),
-            CoordinatesInner::Custom(proj) => {
+            CoordinatesInner::Custom {
+                projection: proj, ..
+            } => {
                 if proj.is_forward_only() {
                     return Ok(Inverse2D::Unsupported);
                 }
@@ -1214,7 +1245,9 @@ impl Coordinates {
                 }
                 return Ok(pad_degenerate((xmin, xmax), (ymin, ymax)));
             }
-            CoordinatesInner::Custom(proj) => {
+            CoordinatesInner::Custom {
+                projection: proj, ..
+            } => {
                 if let Some((xr, yr)) = proj.projected_bounds() {
                     if !xr.0.is_finite()
                         || !xr.1.is_finite()
@@ -1245,7 +1278,10 @@ impl Coordinates {
                 ymax = ymax.max(y);
             }
         };
-        if let CoordinatesInner::Custom(proj) = &self.inner {
+        if let CoordinatesInner::Custom {
+            projection: proj, ..
+        } = &self.inner
+        {
             for uv in proj.must_pass_points() {
                 if proj.domain().contains(uv) {
                     observe(uv);
@@ -1387,7 +1423,7 @@ impl Coordinates {
                 out.insert("x", mesh.x.encode());
                 out.insert("y", mesh.y.encode());
             }
-            CoordinatesInner::Custom(_) => {
+            CoordinatesInner::Custom { .. } => {
                 return Err(Error::Data(
                     "custom function Coordinates cannot be exported in a portable recipe".into(),
                 ));

@@ -171,9 +171,18 @@ impl CompositionSource {
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
         projection_from: Option<&crate::layout::PanelPath>,
+        base_report: Option<&crate::layout::LayoutReport>,
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
+        let canonical_projection_from = || {
+            projection_from
+                .map(|path| {
+                    base_report
+                        .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
+                })
+                .transpose()
+        };
         match self.0 {
             Source::Fixed(source) => {
                 if projection_from.is_some() {
@@ -186,7 +195,8 @@ impl CompositionSource {
             Source::Drawn(piece) => {
                 if projection_from.is_some() {
                     return Err(Error::Data(
-                        "projection_from cannot be applied to an already frozen DrawnElement".into(),
+                        "projection_from cannot be applied to an already frozen DrawnElement"
+                            .into(),
                     ));
                 }
                 Ok(match piece.to_output()? {
@@ -201,16 +211,18 @@ impl CompositionSource {
                             .into(),
                     )
                 })?;
-                let piece = registry.get(&reference, projection_from)?;
+                let canonical = canonical_projection_from()?;
+                let piece = registry.get(&reference, canonical.as_ref())?;
                 Ok(match piece.to_output()? {
                     Some(out) => FixedSource::Frozen(out),
                     None => FixedSource::Empty,
                 })
             }
             Source::Element(snapshot) => {
+                let canonical = canonical_projection_from()?;
                 crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
                     *snapshot,
-                    projection_from,
+                    canonical.as_ref(),
                     base_registry,
                     constraint,
                     parent_theme,
@@ -261,7 +273,7 @@ impl CompositionSource {
                 // A standalone text panel reuses the real one-panel layout.
                 // The internal wrapper has no construction-context default.
                 let canvas = Canvas::grid(1, 1)?.default_theme(None).panel(0, 0, text)?;
-                Self::from(canvas).prepare(constraint, parent_theme, None, None)
+                Self::from(canvas).prepare(constraint, parent_theme, None, None, None)
             }
         }
     }
@@ -467,7 +479,9 @@ impl Placement {
     pub(crate) fn prepare(
         self,
         resolve: impl Fn(&RectRef) -> Result<Rect>,
+        project: impl Fn((f64, f64), Option<&crate::layout::PanelPath>) -> Result<(f64, f64)>,
         parent_theme: Option<&crate::Theme>,
+        base_report: Option<&crate::layout::LayoutReport>,
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
     ) -> Result<PlacedContent> {
         self.validate()?;
@@ -476,7 +490,7 @@ impl Placement {
         let proj_from = self.projection_from.as_ref();
         let placed = match self.target {
             Target::Box(target) => {
-                let frame = target.resolve(&resolve)?;
+                let frame = target.resolve(&resolve, &project)?;
                 let is_bare_element = matches!(
                     &self.source.0,
                     Source::Element(snap)
@@ -488,9 +502,13 @@ impl Placement {
                 );
                 let request = (!fixed && !is_bare_element && self.fit.is_none())
                     .then(|| RootRequest::size(frame.width(), frame.height()));
-                let source =
-                    self.source
-                        .prepare(request, parent_theme, proj_from, base_registry)?;
+                let source = self.source.prepare(
+                    request,
+                    parent_theme,
+                    proj_from,
+                    base_report,
+                    base_registry,
+                )?;
                 PlacedContent::boxed(
                     source,
                     frame,
@@ -504,7 +522,7 @@ impl Placement {
                 )?
             }
             Target::At(target) => {
-                let point = target.resolve(&resolve)?;
+                let point = target.resolve(&resolve, &project)?;
                 let request = match self.requested {
                     [Some(w), Some(h)] => Some(RootRequest::size(w, h)),
                     [Some(w), None] => Some(RootRequest::width(w)),
@@ -516,6 +534,7 @@ impl Placement {
                     if fixed || is_element { None } else { request },
                     parent_theme,
                     proj_from,
+                    base_report,
                     base_registry,
                 )?;
                 PlacedContent::at(

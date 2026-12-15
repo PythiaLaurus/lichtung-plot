@@ -1,8 +1,9 @@
 //! Legend routes, authored guide declarations and their native picking results.
 
+use lichtung_plot::composition::ObjectFit;
 use lichtung_plot::coordinates::Orientation;
 use lichtung_plot::guides::{
-    GuideHit, Legend, LegendContent, LegendEntry, LegendGroup, LegendSource, LegendSymbol,
+    GuideHit, KeySize, Legend, LegendContent, LegendEntry, LegendGroup, LegendSource, LegendSymbol,
 };
 use lichtung_plot::layout::PanelContent;
 use lichtung_plot::style::StyleOverride;
@@ -11,6 +12,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyFloat, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
+use super::composition::PyImageAsset;
 use super::{
     color_scales::extract_color_any,
     elements::{extract_line_pattern, extract_point_shape},
@@ -31,6 +33,31 @@ fn guide_orientation(value: &str) -> PyResult<Orientation> {
             "orientation must be 'vertical' or 'horizontal'",
         )),
     }
+}
+
+fn guide_key_size(value: &Bound<'_, PyAny>) -> PyResult<KeySize> {
+    if let Ok(text) = value.cast::<PyString>() {
+        return match text.to_str()? {
+            "native" => Ok(KeySize::Native),
+            "intrinsic" => Ok(KeySize::Intrinsic),
+            other => Err(native_error(lichtung_plot::Error::Data(
+                format!(
+                    "key_size must be 'native', 'intrinsic' or a (width, height) pair; got {other:?}"
+                )
+                .into(),
+            ))),
+        };
+    }
+    let tuple = value.cast::<PyTuple>()?;
+    if tuple.len() != 2 {
+        return Err(PyTypeError::new_err(format!(
+            "key_size requires a (width, height) pair; got {} elements",
+            tuple.len()
+        )));
+    }
+    let width = numeric_argument::<f64>(&tuple.get_item(0)?)?;
+    let height = numeric_argument::<f64>(&tuple.get_item(1)?)?;
+    KeySize::explicit(width, height).map_err(native_error)
 }
 
 /// Move or combine complete scientific legends at a Canvas panel.
@@ -439,8 +466,9 @@ impl PyLegendContent {
 /// Legend hits have an integer section; independent axis tick hits have
 /// section=None and expose axis, is_minor, value, numeric_operand and
 /// category_key. Colorbar ticks have a float value, bins have lower, upper and
-/// closed, and symbols have a part and optional outline. Swatches, symbols and
-/// bins have a color. Inapplicable attributes return None.
+/// closed, and symbols and image keys have a part. Symbols have an optional
+/// outline. Swatches, symbols and bins have a color; image keys have none.
+/// Inapplicable attributes return None.
 #[pyclass(
     name = "GuideHit",
     module = "lichtung_plot.guides",
@@ -456,6 +484,7 @@ impl PyGuideHit {
         match &self.0 {
             GuideHit::Swatch { section, index, .. } => Ok(("swatch", Some(*section), *index)),
             GuideHit::Symbol { section, index, .. } => Ok(("symbol", Some(*section), *index)),
+            GuideHit::Image { section, index, .. } => Ok(("image", Some(*section), *index)),
             GuideHit::ColorbarTick { section, index, .. } => {
                 Ok(("colorbar_tick", Some(*section), *index))
             }
@@ -511,7 +540,7 @@ impl PyGuideHit {
     #[getter]
     fn part(&self) -> Option<usize> {
         match &self.0 {
-            GuideHit::Symbol { part, .. } => Some(*part),
+            GuideHit::Symbol { part, .. } | GuideHit::Image { part, .. } => Some(*part),
             _ => None,
         }
     }
@@ -691,6 +720,40 @@ impl PyLegendSymbol {
                 });
             native = native.fill_outline(style).map_err(native_error)?;
         }
+        Ok(Self { native })
+    }
+
+    /// One image key from composition.ImageAsset with CSS fit, position and key_size.
+    #[staticmethod]
+    #[pyo3(signature = (asset, *, fit="contain", position=omitted(), key_size=omitted()),
+        text_signature = "(asset, *, fit='contain', position='center', key_size='native')")]
+    fn image(
+        py: Python<'_>,
+        asset: &PyImageAsset,
+        fit: &str,
+        position: Py<PyAny>,
+        key_size: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let fit: ObjectFit = fit.parse().map_err(native_error)?;
+        let position = position.into_bound(py);
+        let position = if is_omitted(&position) {
+            lichtung_plot::composition::ObjectPosition::center()
+        } else {
+            super::composition::position(&position)?
+        };
+        let key_size = key_size.into_bound(py);
+        let key_size = if is_omitted(&key_size) {
+            KeySize::Native
+        } else {
+            guide_key_size(&key_size)?
+        };
+        let native = LegendSymbol::image(&asset.native)
+            .fit(fit)
+            .map_err(native_error)?
+            .position(position)
+            .map_err(native_error)?
+            .key_size(key_size)
+            .map_err(native_error)?;
         Ok(Self { native })
     }
 

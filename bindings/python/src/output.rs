@@ -103,13 +103,6 @@ pub(crate) struct PyOutput {
 }
 
 impl PyOutput {
-    pub(crate) fn new(native: Output) -> Self {
-        Self {
-            native,
-            roots: Vec::new(),
-        }
-    }
-
     pub(crate) fn with_roots(native: Output, roots: crate::callbacks::CallbackRoots) -> Self {
         Self { native, roots }
     }

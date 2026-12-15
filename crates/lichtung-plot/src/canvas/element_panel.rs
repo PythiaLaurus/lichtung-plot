@@ -592,6 +592,7 @@ impl ElementPanelPlan {
         request: &TextRequestContext<'_, '_>,
         operation: &OperationContext,
         scope: &FitScope,
+        owner_address: &crate::layout::ComponentAddress,
         round: &mut FeedbackRound,
         automatic_height: bool,
     ) -> Result<FitOutcome<Self>> {
@@ -752,7 +753,7 @@ impl ElementPanelPlan {
         let avail_w = nearest_spatial_quanta(cell.width())?;
         let avail_h = nearest_spatial_quanta(cell.height())?;
         if avail_w < req_w || avail_h < req_h {
-            let owner_scope = scope.child(AddressRole::CanvasCell, anchor)?;
+            let owner_scope = FitScope::new(owner_address, scope.ordinal);
             return Ok(FitOutcome::Miss(owner_scope.failure(
                 FitKind::TrackOrResidual,
                 "Canvas local element does not fit its allocated cell",
