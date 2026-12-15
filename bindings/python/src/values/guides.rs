@@ -6,18 +6,19 @@ use lichtung_plot::layout::PanelContent;
 use lichtung_plot::style::StyleOverride;
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyFloat;
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
     color_scales::extract_color_any,
     elements::{extract_line_pattern, extract_point_shape},
     is_omitted,
-    numeric::PyNumericFormat,
+    numeric::{coords::PyAxisRef, PyNumericFormat},
     omitted, ordered_sequence, text_value,
     theme::{PyOutlineTheme, PyPointOutlineTheme, PyQualitativePalette},
     PyColor, PyContinuousColorScale,
 };
-use crate::callbacks::{self, CallbackRoots};
+use crate::callbacks::{self, CallbackRoots, PyNumericOperand};
 use crate::{input::numeric_argument, native_error};
 
 fn guide_orientation(value: &str) -> PyResult<Orientation> {
@@ -62,11 +63,13 @@ impl PyLegend {
     }
 }
 
-/// Visible guide ink. Read kind, section and index first.
+/// Visible guide ink or independent axis tick. Read kind, section and index first.
 ///
-/// Ticks have a value, bins have lower, upper and closed, and symbols have
-/// a part and optional outline. All but ticks have a color. Inapplicable
-/// attributes return None.
+/// Legend hits have an integer section; independent axis tick hits have
+/// section=None and expose axis, is_minor, value, numeric_operand and
+/// category_key. Colorbar ticks have a float value, bins have lower, upper and
+/// closed, and symbols have a part and optional outline. Swatches, symbols and
+/// bins have a color. Inapplicable attributes return None.
 #[pyclass(
     name = "GuideHit",
     module = "lichtung_plot.guides",
@@ -78,14 +81,17 @@ impl PyLegend {
 pub(super) struct PyGuideHit(pub(super) GuideHit);
 
 impl PyGuideHit {
-    fn identity(&self) -> PyResult<(&'static str, usize, usize)> {
+    fn identity(&self) -> PyResult<(&'static str, Option<usize>, usize)> {
         match &self.0 {
-            GuideHit::Swatch { section, index, .. } => Ok(("swatch", *section, *index)),
-            GuideHit::Symbol { section, index, .. } => Ok(("symbol", *section, *index)),
+            GuideHit::Swatch { section, index, .. } => Ok(("swatch", Some(*section), *index)),
+            GuideHit::Symbol { section, index, .. } => Ok(("symbol", Some(*section), *index)),
             GuideHit::ColorbarTick { section, index, .. } => {
-                Ok(("colorbar_tick", *section, *index))
+                Ok(("colorbar_tick", Some(*section), *index))
             }
-            GuideHit::ColorbarBin { section, index, .. } => Ok(("colorbar_bin", *section, *index)),
+            GuideHit::ColorbarBin { section, index, .. } => {
+                Ok(("colorbar_bin", Some(*section), *index))
+            }
+            GuideHit::AxisTick(tick) => Ok(("axis_tick", None, tick.source_index())),
             _ => Err(pyo3::exceptions::PyTypeError::new_err(
                 "unsupported native guide hit",
             )),
@@ -101,13 +107,33 @@ impl PyGuideHit {
     }
 
     #[getter]
-    fn section(&self) -> PyResult<usize> {
+    fn section(&self) -> PyResult<Option<usize>> {
         Ok(self.identity()?.1)
     }
 
     #[getter]
     fn index(&self) -> PyResult<usize> {
         Ok(self.identity()?.2)
+    }
+
+    /// Coordinate axis owning an independent axis tick, or None for legend hits.
+    #[getter]
+    fn axis(&self) -> Option<PyAxisRef> {
+        match &self.0 {
+            GuideHit::AxisTick(tick) => Some(PyAxisRef {
+                native: tick.axis().clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether an independent axis tick hit belongs to a minor tick, or None.
+    #[getter]
+    fn is_minor(&self) -> Option<bool> {
+        match &self.0 {
+            GuideHit::AxisTick(tick) => Some(tick.is_minor()),
+            _ => None,
+        }
     }
 
     /// Zero-based position in the flattened key, counted back to front.
@@ -128,12 +154,42 @@ impl PyGuideHit {
         }
     }
 
-    /// Original tick value before formatting.
+    /// Original tick value before formatting, or None when mathematical, categorical or inapplicable.
     #[getter]
-    fn value(&self) -> Option<f64> {
+    fn value(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         match &self.0 {
-            GuideHit::ColorbarTick { value, .. } => Some(*value),
-            _ => None,
+            GuideHit::ColorbarTick { value, .. } => {
+                Ok(Some(PyFloat::new(py, *value).into_any().unbind()))
+            }
+            GuideHit::AxisTick(tick) => tick
+                .value()
+                .map(|value| super::data::axis_value_object(py, value))
+                .transpose(),
+            _ => Ok(None),
+        }
+    }
+
+    /// Lossless numeric operand for a numeric independent axis tick, detached from callbacks and frames.
+    #[getter]
+    fn numeric_operand(&self) -> PyResult<Option<PyNumericOperand>> {
+        match &self.0 {
+            GuideHit::AxisTick(tick) => tick
+                .numeric_operand()
+                .map(PyNumericOperand::from_native)
+                .transpose(),
+            _ => Ok(None),
+        }
+    }
+
+    /// Original category key before display aliasing for a categorical independent axis tick.
+    #[getter]
+    fn category_key(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        match &self.0 {
+            GuideHit::AxisTick(tick) => tick
+                .category_key()
+                .map(|key| super::data::key_object(py, key))
+                .transpose(),
+            _ => Ok(None),
         }
     }
 

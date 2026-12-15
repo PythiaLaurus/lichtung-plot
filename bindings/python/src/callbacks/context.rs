@@ -69,6 +69,7 @@ pub(super) struct OwnedDomain {
     origin: &'static str,
 }
 
+#[derive(Clone)]
 pub(super) enum OwnedOperand {
     Binary64(f64),
     PowerOfTen(f64),
@@ -665,10 +666,10 @@ impl PyNumericValue {
     #[getter]
     fn operand(&self, py: Python<'_>) -> PyResult<PyNumericOperand> {
         self.key.check(py)?;
-        Ok(PyNumericOperand {
-            key: self.key.clone(),
-            source: OperandSource::Value(self.index),
-        })
+        Ok(PyNumericOperand::scoped(
+            self.key.clone(),
+            OperandSource::Value(self.index),
+        ))
     }
 
     #[getter]
@@ -681,15 +682,40 @@ impl PyNumericValue {
     }
 }
 
+enum NumericOperandBacking {
+    Scoped {
+        key: ContextKey,
+        source: OperandSource,
+    },
+    Owned(OwnedOperand),
+}
+
 #[pyclass(name = "NumericOperand", module = "lichtung_plot.formatting", frozen)]
 pub(crate) struct PyNumericOperand {
-    key: ContextKey,
-    source: OperandSource,
+    backing: NumericOperandBacking,
 }
 
 impl PyNumericOperand {
+    fn scoped(key: ContextKey, source: OperandSource) -> Self {
+        Self {
+            backing: NumericOperandBacking::Scoped { key, source },
+        }
+    }
+
+    pub(crate) fn from_native(value: core::formatting::NumericOperand<'_>) -> PyResult<Self> {
+        let owned = operand(value).map_err(crate::native_error)?;
+        Ok(Self {
+            backing: NumericOperandBacking::Owned(owned),
+        })
+    }
+
     fn snapshot(&self, py: Python<'_>) -> PyResult<OwnedOperand> {
-        Ok(reply!(self.key, py, Request::Operand(self.source), Operand))
+        match &self.backing {
+            NumericOperandBacking::Scoped { key, source } => {
+                Ok(reply!(key, py, Request::Operand(*source), Operand))
+            }
+            NumericOperandBacking::Owned(owned) => Ok(owned.clone()),
+        }
     }
 }
 
@@ -819,19 +845,19 @@ impl PyNumericDomain {
     fn lower(&self, py: Python<'_>) -> PyResult<PyNumericOperand> {
         // Reading this snapshot also verifies that the optional domain exists.
         drop(self.snapshot(py)?.lower);
-        Ok(PyNumericOperand {
-            key: self.key.clone(),
-            source: OperandSource::Lower(self.source),
-        })
+        Ok(PyNumericOperand::scoped(
+            self.key.clone(),
+            OperandSource::Lower(self.source),
+        ))
     }
 
     #[getter]
     fn upper(&self, py: Python<'_>) -> PyResult<PyNumericOperand> {
         drop(self.snapshot(py)?.upper);
-        Ok(PyNumericOperand {
-            key: self.key.clone(),
-            source: OperandSource::Upper(self.source),
-        })
+        Ok(PyNumericOperand::scoped(
+            self.key.clone(),
+            OperandSource::Upper(self.source),
+        ))
     }
 
     #[getter]

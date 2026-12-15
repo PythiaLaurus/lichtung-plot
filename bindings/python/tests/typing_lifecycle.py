@@ -1,17 +1,17 @@
 """Static contracts for the installed lifecycle package; these functions do not run."""
 
 from typing_extensions import assert_type
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from io import BytesIO
 
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.coordinates import Axis, AxisRef, CategoryLabelSelection, MinorTicks, TimeTicks
-from lichtung_plot.data import Duration, RawKeyValues, TimeValues, Timestamp
+from lichtung_plot.data import Duration, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
-from lichtung_plot.formatting import NumericExplanation
-from lichtung_plot.guides import LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.formatting import NumericExplanation, NumericOperand
+from lichtung_plot.guides import GuideHit, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import ScaleChannel, ScaleRef
@@ -222,7 +222,9 @@ def category_axis_contract() -> None:
     Axis.top(values=groups, category_label={1: "one"})  # type: ignore[call-overload]
 
 
-def guide_panel_contract() -> None:
+def guide_panel_contract(guide: GuideHit) -> None:
+    from typing import Literal
+
     symbol = LegendSymbol.fill(Color.hex("#3B6FB6"))
     entry = LegendEntry(Text("Control"), symbol)
     keys = LegendGroup.entries([entry, LegendEntry("Other", symbol)], title="Sample")
@@ -230,6 +232,18 @@ def guide_panel_contract() -> None:
     page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2)
     assert_type(page.name_panel(0, 0, "key").panel("key", keys, overwrite=True), Canvas)
     assert_type(LegendGroup.entries((entry,), title=Text("Sample")), LegendGroup)
+    assert_type(
+        guide.kind,
+        Literal["swatch", "symbol", "colorbar_tick", "colorbar_bin", "axis_tick"],
+    )
+    assert_type(guide.section, int | None)
+    assert_type(guide.index, int)
+    assert_type(guide.axis, AxisRef | None)
+    assert_type(guide.is_minor, bool | None)
+    assert_type(guide.value, float | date | Timestamp | Duration | None)
+    assert_type(guide.numeric_operand, NumericOperand | None)
+    assert_type(guide.category_key, RawKey | None)
+    guide.axis = AxisRef.x()  # type: ignore[misc]
     LegendSymbol.fill("blue")  # type: ignore[arg-type]
     LegendGroup.entries([symbol])  # type: ignore[list-item]
     page.panel(0, 0, entry)  # type: ignore[call-overload]

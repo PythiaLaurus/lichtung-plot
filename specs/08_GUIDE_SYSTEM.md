@@ -372,11 +372,14 @@ Ordinary rendering builds no pick index. Unrouted Plot and automatic Shared
 colorbars participate only in occlusion.
 
 Python `hit.guide` returns the same read-only `GuideHit` as for swatches.
-`kind`, `section` and `index` identify every guide hit. A `"colorbar_tick"`
-exposes the unformatted `value` as a Python `float`. A `"colorbar_bin"`
-exposes `lower`, `upper`, `closed` (using `IntervalKey.closed` spellings)
-and `color`. Both bins and `"swatch"` hits retain the original RGBA `Color`.
-Fields that do not apply to the current kind return `None`.
+`kind` and `index` identify every guide hit, and `section` is the zero-based
+`int` section for legend hits (`None` for independent `"axis_tick"` hits; see
+[independent axis picking](05_LAYOUT_SYSTEM.md#axis-panel-layout)). A
+`"colorbar_tick"` exposes the unformatted `value` as a Python `float`. A
+`"colorbar_bin"` exposes `lower`, `upper`, `closed` (using `IntervalKey.closed`
+spellings) and `color`. Both bins and `"swatch"` hits retain the original RGBA
+`Color`. Fields that do not apply to the current kind—including `axis`,
+`is_minor`, `numeric_operand` and `category_key` on legend hits—return `None`.
 
 ## Typed Identities And Provenance
 

@@ -537,7 +537,11 @@ falling back to UTC unless you override it with `zone=`.
 
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets
-and `AxisRef.y()` for vertical ones. See `specs/05_LAYOUT_SYSTEM.md`.
+and `AxisRef.y()` for vertical ones. In `Canvas.render_for_picking()`, visible
+independent axis tick marks and labels return `hit.guide` with
+`kind == "axis_tick"`, `section is None`, `index`, `axis`, `is_minor`,
+`value`, detached `numeric_operand` and `category_key`. See
+`specs/05_LAYOUT_SYSTEM.md`.
 
 ## Move a legend into the grid
 

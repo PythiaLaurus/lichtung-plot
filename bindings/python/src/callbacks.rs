@@ -14,6 +14,7 @@ mod interpreter;
 mod operation;
 mod scope;
 
+pub(crate) use context::PyNumericOperand;
 pub(crate) use gc::CallbackHolder;
 pub(crate) use operation::with_operation;
 

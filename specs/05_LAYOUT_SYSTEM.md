@@ -2784,6 +2784,19 @@ element, layer slot, source rows and data position `None` and do not enter
 `PickFrame::elements()`. Spines, break marks, titles and numeric explanations
 remain non-pickable chrome, while any temporal context note retains its text
 element hit. Plot's ordinary axes are unaffected.
+In Python, `Canvas.render_for_picking()` exposes visible ticks on existing
+independent `Axis` panels through the same read-only `hit.guide`
+(`lichtung_plot.guides.GuideHit`, without adding a Python `Ticks` factory):
+`kind == "axis_tick"`, `section is None`, `index` equals `source_index()`,
+`axis` is the existing `AxisRef`, `is_minor` is `bool`, `value` uses the
+existing `AxisValue` conversion (`float`, `datetime.date`, `Timestamp` or
+`Duration`, or `None` for mathematical operands and categories),
+`numeric_operand` is an owned `NumericOperand` readable outside callbacks and
+frames (or `None` for temporal/categorical ticks), `category_key` is the
+original Python `RawKey` (or `None`), and inapplicable legend fields (`part`,
+`outline`, `lower`, `upper`, `closed`, `color`) are `None`. Legend hits retain
+their existing fields with `axis`, `is_minor`, `numeric_operand` and
+`category_key` set to `None`.
 Panel-derived domains, Plot attachment and grid components are outside this
 declaration. Canvas recipe capture with an independent axis or tick band
 returns an explicit unsupported error until the component has a restorable
