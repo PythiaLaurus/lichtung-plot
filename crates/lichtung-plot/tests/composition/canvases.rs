@@ -68,6 +68,30 @@ fn canvas_split_midpoint_origin_quantization_and_span() -> lichtung_plot::Result
 }
 
 #[test]
+fn named_canvas_projection_resolves_through_frozen_report() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::PanelPath;
+
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    );
+    let frame = Canvas::grid(1, 2)?
+        .size(600, 300)
+        .panel_span(0, 0, 1, 2, plot)?
+        .name_panel(0, 0, "nano")?
+        .render_for_picking()?;
+    let named = PanelPath::from("nano");
+    let numeric = PanelPath::from((0, 0));
+    let point = frame.project_in(&named, (0.5, 0.5))?;
+    assert!(point.is_some());
+    assert_eq!(point, frame.project_in(&numeric, (0.5, 0.5))?);
+    assert!(frame
+        .project_in(&named.panel_named("child"), (0.5, 0.5))
+        .is_err());
+    Ok(())
+}
+
+#[test]
 fn canvas_split_natural_bounds_keep_inactive_upper_bound_exact() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         layout::{GridGap, Insets, PositionComponent, RectRef, ReservedSlot},
