@@ -2408,6 +2408,12 @@ one-section, one-entry path with its real rich or math label and
 font census: its hard and preferred dimensions equal the Canvas theme's key box
 unioned with all parts' full structural extents (including strokes, line widths,
 overhangs and transparent parts), placed from the upper left of the allocation.
+An image part's key box is the native box by default or its explicit/intrinsic
+`key_size`; larger boxes contribute their actual extent to hard and preferred
+key, entry and panel sizes before placement, while `fit` and `position` size and
+align the object inside that box and clip it there. Image keys reuse fixed-image
+inline publication, outline/preserve-text handling and visible-alpha picking
+without enlarging a frozen base canvas or adding label placeholders.
 Python `canvas.panel` accepts the whole `LegendGroup`, a standalone
 `LegendEntry` or a bare `LegendSymbol` through the same native `PanelContent`
 path. As with prose, image options are invalid. Each anchor has its own grid

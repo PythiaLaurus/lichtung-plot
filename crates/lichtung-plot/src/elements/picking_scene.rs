@@ -1038,7 +1038,7 @@ fn decode_placed_content(content: &PlacedContent) -> Option<DecodedFixed> {
         let tree = resvg::usvg::Tree::from_data(&bytes, &opts).ok()?;
         return Some(DecodedFixed::Svg(Box::new(tree)));
     }
-    let href = content.href(true).ok()?;
+    let href = content.href(true).or_else(|_| content.href(false)).ok()?;
     let nearest = matches!(
         content.rendering,
         crate::composition::ImageRendering::CrispEdges
@@ -2873,6 +2873,11 @@ impl Backend for PickSceneBuilder {
             },
         });
         Ok(())
+    }
+
+    fn draw_fixed_content_math(&mut self, content: &PlacedContent) -> Result<()> {
+        let content = content.shifted_y(self.height)?;
+        self.draw_fixed_content(&content)
     }
 }
 

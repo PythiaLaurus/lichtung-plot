@@ -110,6 +110,7 @@ pub(crate) struct GuideCounts {
     pub(crate) points: u32,
     pub(crate) lines: u32,
     pub(crate) fills: u32,
+    pub(crate) images: u32,
     pub(crate) primary_source_keys: u32,
     pub(crate) observed_pair_source_keys: u32,
     pub(crate) labeled_layer_source_keys: u32,
@@ -274,6 +275,7 @@ impl PreparedGuide {
                 Glyph::Point(_) => &mut counts.points,
                 Glyph::Line(_) => &mut counts.lines,
                 Glyph::Fill(_) => &mut counts.fills,
+                Glyph::Image(_) => &mut counts.images,
             };
             add(counter, 1)?;
             Ok(glyph)

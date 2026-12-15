@@ -57,6 +57,7 @@ pub(crate) enum LegendCall {
     },
     Line([Point2D; 2], LineStyle, Option<KeyAddress>),
     Point([Point2D; 1], PointStyle, Option<KeyAddress>),
+    Image(crate::composition::PlacedContent, Option<KeyAddress>),
     Text(usize, GuideText, crate::render::backend::PlacedText),
     Hidden(usize, GuideText, f64),
 }
@@ -96,6 +97,7 @@ impl LegendCall {
                 style.color,
                 (style.stroke_width > 0.).then_some(style.stroke),
             ))),
+            Self::Image(_, Some(key)) => Ok(Some(key.image_hit())),
             Self::Sample {
                 section,
                 index,
@@ -140,6 +142,19 @@ impl LegendCall {
             }
             Self::Line(points, style, _) => geometry.line(points, style, None),
             Self::Point(points, style, _) => geometry.scatter_with_clip(points, style, None),
+            Self::Image(content, _) => {
+                let frame = content.frame;
+                geometry.record(
+                    Some(crate::render::geometry::GeometryBox {
+                        left: frame.left(),
+                        right: frame.left() + frame.width(),
+                        bottom: -(frame.top() + frame.height()),
+                        top: -frame.top(),
+                        weight: 1.,
+                    }),
+                    None,
+                )
+            }
             Self::Hidden(..) => Ok(()),
             Self::Text(_, _, text) => geometry.text(text.placement, &text.plan, None),
         }
@@ -158,6 +173,7 @@ impl LegendCall {
             }
             Self::Line(points, style, _) => backend.draw_line(points, style),
             Self::Point(points, style, _) => backend.draw_scatter(points, style),
+            Self::Image(content, _) => backend.draw_fixed_content_math(content),
             Self::Text(section, role, text) => backend.draw_layout_text(
                 LayoutTextSlot::Guide(*section, *role),
                 text.placement,
@@ -1089,10 +1105,16 @@ impl Legend {
         // Each prepared key primitive, swatch and entry label emits once.
         // The remaining operands belong to the selected section layouts.
         let keys = self.descriptor.counts;
-        let fixed = [keys.entries, keys.points, keys.lines, keys.fills]
-            .into_iter()
-            .map(u64::from)
-            .sum::<u64>()
+        let fixed = [
+            keys.entries,
+            keys.points,
+            keys.lines,
+            keys.fills,
+            keys.images,
+        ]
+        .into_iter()
+        .map(u64::from)
+        .sum::<u64>()
             + u64::from(self.metrics.frame.is_some());
         let overflow = || Error::Render("legend call count overflow".into());
         let mut count = usize::try_from(fixed).map_err(|_| overflow())?;

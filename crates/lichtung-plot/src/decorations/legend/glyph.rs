@@ -4,16 +4,83 @@
 use super::{
     FillStyle, LegendCall, LegendMetrics, LineStyle, Point2D, PointStyle, ResolvedGuideKey,
 };
-use crate::guides::symbol::{check_pattern, check_shape, SymbolPart};
+use crate::composition::{
+    FixedSource, ImageAsset, ImageRendering, ObjectFit, ObjectPosition, PlacedContent,
+};
+use crate::guides::symbol::{check_pattern, check_shape, key_size_eq, KeySize, SymbolPart};
 use crate::style::StyleOverride;
 use crate::theme::ResolvedTheme;
-use crate::{Color, Result};
+use crate::{Color, Error, Result};
 
 #[derive(Debug, Clone)]
 pub(super) enum Glyph {
     Fill(FillStyle),
     Line(LineStyle),
     Point(PointStyle),
+    Image(ImageGlyph),
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ImageGlyph {
+    asset: ImageAsset,
+    fit: ObjectFit,
+    position: ObjectPosition,
+    key_size: KeySize,
+}
+
+impl ImageGlyph {
+    fn frame_size(&self, metrics: &LegendMetrics) -> Result<(f64, f64)> {
+        let size = match self.key_size {
+            KeySize::Native => {
+                let half_height = metrics.font_size * 0.32;
+                (metrics.handle_w, half_height * 2.0)
+            }
+            KeySize::Intrinsic => self.asset.complete_intrinsic_size().ok_or_else(|| {
+                Error::Data(
+                    "intrinsic legend image key_size requires an image with intrinsic CSS width and height"
+                        .into(),
+                )
+            })?,
+            KeySize::Explicit { width, height } => (width, height),
+        };
+        if ![size.0, size.1]
+            .into_iter()
+            .all(|value| value.is_finite() && value > 0.)
+        {
+            return Err(Error::Data(
+                "legend image key_size dimensions must be finite and positive".into(),
+            ));
+        }
+        Ok(size)
+    }
+
+    fn content(&self, metrics: &LegendMetrics, center: Point2D) -> Result<PlacedContent> {
+        let (width, height) = self.frame_size(metrics)?;
+        // Legend coordinates are y-up; this stored frame is top-down around
+        // zero, ready for the backend's root-height translation at draw time.
+        let frame = crate::layout::Rect::new(
+            center.x - width / 2.,
+            -(center.y + height / 2.),
+            width,
+            height,
+        )?;
+        PlacedContent::boxed(
+            FixedSource::Image(self.asset.clone()),
+            frame,
+            self.fit,
+            self.position,
+            ImageRendering::Auto,
+        )
+    }
+}
+
+impl PartialEq for ImageGlyph {
+    fn eq(&self, other: &Self) -> bool {
+        self.asset.same_asset(&other.asset)
+            && self.fit == other.fit
+            && self.position == other.position
+            && key_size_eq(&self.key_size, &other.key_size)
+    }
 }
 
 impl PartialEq for Glyph {
@@ -22,6 +89,7 @@ impl PartialEq for Glyph {
             (Self::Fill(a), Self::Fill(b)) => super::optional_fill_style_eq(Some(a), Some(b)),
             (Self::Line(a), Self::Line(b)) => super::optional_line_style_eq(Some(a), Some(b)),
             (Self::Point(a), Self::Point(b)) => super::optional_point_style_eq(Some(a), Some(b)),
+            (Self::Image(a), Self::Image(b)) => a == b,
             _ => false,
         }
     }
@@ -82,6 +150,17 @@ impl Glyph {
                     StyleOverride::Set(stroke) => stroke.backend_style(color),
                 })
             }
+            SymbolPart::Image {
+                asset,
+                fit,
+                position,
+                key_size,
+            } => Self::Image(ImageGlyph {
+                asset: asset.clone(),
+                fit: *fit,
+                position: *position,
+                key_size: *key_size,
+            }),
         })
     }
 
@@ -99,6 +178,7 @@ impl Glyph {
                     outline.color = outline.color.with_alpha(1.);
                 }
             }
+            Self::Image(_) => {}
         }
     }
 
@@ -107,11 +187,11 @@ impl Glyph {
         metrics: &LegendMetrics,
         center: Point2D,
         address: Option<KeyAddress>,
-    ) -> LegendCall {
+    ) -> Result<LegendCall> {
         let half_width = metrics.handle_w / 2.;
         let left = center.x - half_width;
         let right = center.x + half_width;
-        match self {
+        Ok(match self {
             Self::Fill(style) => {
                 let half_height = metrics.font_size * 0.32;
                 let bottom = center.y - half_height;
@@ -130,7 +210,8 @@ impl Glyph {
                 address,
             ),
             Self::Point(style) => LegendCall::Point([center], style, address),
-        }
+            Self::Image(image) => LegendCall::Image(image.content(metrics, center)?, address),
+        })
     }
 }
 
@@ -154,6 +235,19 @@ impl KeyAddress {
             part,
             color,
             outline,
+        }
+    }
+
+    pub(super) fn image_hit(self) -> super::GuideHit {
+        let Self {
+            section,
+            index,
+            part,
+        } = self;
+        super::GuideHit::Image {
+            section,
+            index,
+            part,
         }
     }
 }
@@ -182,6 +276,7 @@ impl ResolvedGuideKey {
                 Glyph::Fill(style) => round.observe_legend_glyph(None, None, Some(style))?,
                 Glyph::Line(style) => round.observe_legend_glyph(None, Some(style), None)?,
                 Glyph::Point(style) => round.observe_legend_glyph(Some(style), None, None)?,
+                Glyph::Image(_) => round.observe_legend_glyph(None, None, None)?,
             }
         }
         Ok(())
@@ -204,7 +299,7 @@ impl ResolvedGuideKey {
             crate::operation::check()?;
             part.occupy();
             let mut ink = crate::render::geometry::GeometrySnapshot::new();
-            part.call(metrics, Point2D::new(0., 0.), None)
+            part.call(metrics, Point2D::new(0., 0.), None)?
                 .geometry(&mut ink)?;
             for &fragment in ink.bounds() {
                 bounds = bounds.union(fragment);
@@ -224,7 +319,7 @@ impl ResolvedGuideKey {
             crate::operation::check()?;
             part.occupy();
             let mut ink = crate::render::geometry::GeometrySnapshot::new();
-            part.call(metrics, Point2D::new(shift, shift), None)
+            part.call(metrics, Point2D::new(shift, shift), None)?
                 .geometry(&mut ink)?;
             for fragment in ink.bounds() {
                 bounds = bounds.union(crate::render::geometry::GeometryBox {
@@ -253,7 +348,7 @@ impl ResolvedGuideKey {
                 index,
                 part,
             });
-            let call = glyph.call(metrics, center, address);
+            let call = glyph.call(metrics, center, address)?;
             // A lone, outline-free swatch retains the literal color-sample contract.
             match call {
                 LegendCall::Fill(points, style, Some(KeyAddress { section, index, .. }))

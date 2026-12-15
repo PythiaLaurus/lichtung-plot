@@ -202,6 +202,26 @@ full structural extents reserve space; actual ink and picking follow the
 selected native commands, including stroke overhang, holes and clipping.
 Scientific keys retain their own role order.
 
+`LegendSymbol::image(asset)` accepts an admitted `ImageAsset` as one literal
+part. Its target key box defaults to the theme's native key box
+(`KeySize::Native`); it may instead be an explicit positive finite CSS-pixel
+width and height (`KeySize::explicit(width, height)`, `.key_size((width,
+height))`) or the image's complete intrinsic CSS width and height
+(`KeySize::Intrinsic`, rejected with an explicit error when the asset has no
+absolute intrinsic dimensions). `.fit(ObjectFit)` and
+`.position(ObjectPosition)` reuse the fixed-image CSS semantics, defaulting to
+`contain` and centered; the object is sized before positioning and clipped to
+the key box. Larger explicit or intrinsic boxes enlarge measured key and
+legend allocation before placement, while ordinary native keys keep their
+default appearance. Image keys retain the admitted source's inline
+vector/raster publication, SVG preserve-text and outline handling, and
+transparent structural occupancy rather than flattening to a pre-rasterized
+bitmap. Visible image ink returns `GuideHit::Image { section, index, part }`
+without fabricating RGBA. An image part cannot be the coefficient target of
+`LegendGroup::alpha` or `.component`, which return an explicit error without
+changing other parts of a combined key. Image symbols remain unavailable in
+Canvas recipes like the other `LegendSymbol` declarations.
+
 In a Rust `PickFrame`, a point, line, outlined fill or part of an overlay
 returns `GuideHit::Symbol { section, index, part, color, outline }`. These
 are the source section, key ordinal and flattened part ordinal (zero-based),

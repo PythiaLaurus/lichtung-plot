@@ -952,3 +952,75 @@ fn bare_symbol_skips_font_census_and_frame_while_keeping_transparent_extent() ->
         .all(|b| b.role() != PaintRole::Legend));
     Ok(())
 }
+
+#[test]
+fn image_key_clips_and_picks_only_visible_parts() -> Result<()> {
+    use lichtung_plot::composition::{ImageAsset, ObjectFit, ObjectPosition};
+    let asset = ImageAsset::from_svg_bytes(
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect x="0" width="20" height="20" fill="#102030"/><rect x="20" width="20" height="20" fill="#afafaf" fill-opacity="0"/></svg>"##,
+    )?;
+    let key = LegendSymbol::image(asset)
+        .fit(ObjectFit::None)?
+        .position(ObjectPosition::top_left())?
+        .key_size((32., 12.))?;
+    let symbol = LegendSymbol::combine([LegendSymbol::fill(Color::rgba(1, 2, 3, 0.)?), key])?;
+    let frame = Canvas::grid(1, 1)?
+        .panel(0, 0, symbol)?
+        .render_for_picking()?;
+    let display = svg(frame.output())?;
+    assert!(display.contains("data:image/svg+xml"));
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let fixed = doc
+        .descendants()
+        .find(|n| n.has_tag_name("svg") && n.attribute("x").is_some())
+        .unwrap();
+    let coord = |node: roxmltree::Node<'_, '_>, name: &str| {
+        node.attribute(name).unwrap().parse::<f64>().unwrap()
+    };
+    let (x, y) = (coord(fixed, "x"), coord(fixed, "y"));
+    assert_eq!((coord(fixed, "width"), coord(fixed, "height")), (32., 12.));
+    let hit = frame.hit_test((x + 4., y + 6.))?;
+    assert_eq!(
+        hit.iter()
+            .map(lichtung_plot::elements::Hit::guide)
+            .collect::<Vec<_>>(),
+        [Some(&GuideHit::Image {
+            section: 0,
+            index: 0,
+            part: 1
+        })]
+    );
+    assert!(frame.hit_test((x + 24., y + 6.))?.is_empty());
+    assert!(frame.hit_test((x + 36., y + 6.))?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn image_key_reserves_explicit_and_intrinsic_dimensions() -> Result<()> {
+    use lichtung_plot::composition::ImageAsset;
+    use lichtung_plot::guides::KeySize;
+    use lichtung_plot::layout::RectRef;
+    let asset = ImageAsset::from_svg_bytes(
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24"><rect width="48" height="24" fill="#123456"/></svg>"##,
+    )?;
+    let panel = |symbol: LegendSymbol| -> Result<(f64, f64)> {
+        let out = Canvas::grid(1, 1)?.panel(0, 0, symbol)?.render()?;
+        let rect = out
+            .layout_report()?
+            .rect(&RectRef::panel(PanelPath::from((0, 0))))?;
+        Ok((rect.width(), rect.height()))
+    };
+    let native = panel(LegendSymbol::image(&asset))?;
+    let intrinsic = panel(LegendSymbol::image(&asset).key_size(KeySize::Intrinsic)?)?;
+    let explicit = panel(LegendSymbol::image(&asset).key_size(KeySize::explicit(30., 24.)?)?)?;
+    assert!(native.0 < intrinsic.0 && native.1 < intrinsic.1);
+    assert_eq!(intrinsic, (48., 24.));
+    assert_eq!(explicit, (30., 24.));
+    let ratio_only = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24"/>"#,
+    )?;
+    assert!(LegendSymbol::image(ratio_only)
+        .key_size(KeySize::Intrinsic)
+        .is_err());
+    Ok(())
+}
