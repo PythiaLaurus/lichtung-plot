@@ -493,21 +493,28 @@ impl InteriorRoute {
                 let has_exact_ticks = eff_specs[side].has_exact();
                 let tick_labels_visible =
                     eff_visible[side] && context.registered.policy.axis_text.tick_labels[side];
-                let ticks = if side == 0
+                let capture_temporal = base.source.temporal.is_some()
+                    && borrowed_channels[side]
+                    && capture_picking
+                    && eff_visible[side];
+                let (ticks, temporal_values) = if side == 0
                     && inputs.logarithmic()
                     && !has_exact_ticks
                     && authored_override.is_none()
                 {
-                    crate::plots::interval_estimate::log_tick_plan(
-                        projection.x_range(),
-                        assigned,
-                        panel,
-                        request,
-                        context.fit_scope(),
-                        context.registered.axis_numeric_binding(context.operation)?,
-                    )?
+                    (
+                        crate::plots::interval_estimate::log_tick_plan(
+                            projection.x_range(),
+                            assigned,
+                            panel,
+                            request,
+                            context.fit_scope(),
+                            context.registered.axis_numeric_binding(context.operation)?,
+                        )?,
+                        Vec::new(),
+                    )
                 } else {
-                    assigned.layout_ticks_with_override(
+                    assigned.layout_ticks_with_override_values(
                         supplied,
                         &projection,
                         if side == 0 {
@@ -520,6 +527,7 @@ impl InteriorRoute {
                         context.registered.axis_numeric_binding(context.operation)?,
                         authored_override,
                         tick_labels_visible,
+                        capture_temporal,
                     )?
                 };
                 let authored = authored_override
@@ -566,10 +574,15 @@ impl InteriorRoute {
                     } else {
                         None
                     };
-                    if unlabelled_major.is_some() || minor.source_indices.is_some() {
+                    let temporal_major = capture_temporal.then_some(temporal_values);
+                    if unlabelled_major.is_some()
+                        || minor.source_indices.is_some()
+                        || temporal_major.is_some()
+                    {
                         borrowed_sources[side] = Some(crate::layout::panel::BorrowedAxisSource {
                             major_scaled: None,
                             minor_scaled: None,
+                            temporal_major,
                             unlabelled_major,
                             minor_source_indices: minor.source_indices,
                         });

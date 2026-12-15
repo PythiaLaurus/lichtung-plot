@@ -979,6 +979,110 @@ fn borrowed_axis_reprojects_reversed_callbacks_slots_and_replaces() -> Result<()
 }
 
 #[test]
+fn borrowed_time_axis_preserves_nanoseconds_zone_reverse_and_gridlines() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisValue, GridLines, TimeFormat, TimeTickPositions, TimeTicks},
+        data::{TimeValues, TimeZone, Timestamp},
+        layout::{InkExtent, PaintRole, PositionComponent as P, RectRef},
+        NumericValues as N, Plot,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    };
+
+    let base_ns = 1_800_000_000_000_000_123_i128;
+    let ny = TimeZone::iana("America/New_York")?;
+    let at = |delta: i128| -> Result<Timestamp> {
+        Timestamp::from_unix_ns(base_ns + delta)?.with_zone(Some(ny.clone()))
+    };
+    let loc_calls = Arc::new(AtomicUsize::new(0));
+    let build = |attach: bool| -> Result<Canvas> {
+        let lc = loc_calls.clone();
+        let zone = ny.clone();
+        let ticks = TimeTicks::function(move |_| {
+            lc.fetch_add(1, Relaxed);
+            let mk = |delta: i128| -> Result<Timestamp> {
+                Timestamp::from_unix_ns(base_ns + delta)?.with_zone(Some(zone.clone()))
+            };
+            Ok(TimeTickPositions::Instants(vec![mk(2)?, mk(5)?, mk(8)?]))
+        })
+        .format(TimeFormat::concise());
+        let source = Plot::scatter(
+            TimeValues::unix_ns("t", [Some(base_ns), Some(base_ns + 10)])?,
+            N::new("y", [0., 1.]),
+        )
+        .x_limits(at(0)?, at(10)?)
+        .x_reversed(true)
+        .x_label("Clock")
+        .x_tick_generation(ticks);
+        let xc = [P::fraction(0.45)?];
+        let yc = [P::fraction(0.55)?];
+        let mut page = Canvas::split(xc, yc)?
+            .size(1600, 640)
+            .panel_span(0, 0, 1, 2, source)?
+            .name_panel(0, 0, "clock")?;
+        if attach {
+            let hidden_y = Axis::left((0., 10.))?.options(AxisOptions::new().visible(false));
+            let target = Plot::scatter(N::new("a", [0., 10.]), N::new("b", [0., 10.]))
+                .x_limits(0., 10.)
+                .y_limits(0., 10.)
+                .component(GridLines::major(&hidden_y))?
+                .component(GridLines::major(&Axis::from_panel("clock", AxisRef::X)))?;
+            page = page
+                .panel(1, 0, Axis::from_panel("clock", AxisRef::X))?
+                .panel(1, 1, target)?;
+        }
+        Ok(page)
+    };
+
+    build(false)?.render()?;
+    let base_calls = loc_calls.swap(0, Relaxed);
+    assert!(base_calls > 0);
+    let frame = build(true)?.render_for_picking()?;
+    assert_eq!(loc_calls.load(Relaxed), base_calls);
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let owner = PanelPath::from((1, 0));
+    let panel = rulers(report)
+        .iter()
+        .find(|node| node.owner() == &owner)
+        .unwrap();
+    let spine = panel.children()[0].allocated();
+    assert!(out
+        .text_metrics_in(&owner, TextTarget::axis_title(AxisRef::X))
+        .is_ok());
+    assert!(out
+        .text_metrics_in(&owner, TextTarget::time_context(AxisRef::X))
+        .is_ok());
+    for (fraction, index, delta) in [(0.8, 0, 2), (0.2, 2, 8)] {
+        let hit = panel_tick_hit(
+            &frame,
+            (1, 0),
+            (spine.left() + spine.width() * fraction, spine.top() + 2.),
+            1.5,
+        )?;
+        assert!(!hit.is_minor() && hit.source_index() == index);
+        assert_eq!(hit.value(), Some(&AxisValue::Instant(at(delta)?)));
+        assert!(hit.numeric_operand().is_none() && hit.category_key().is_none());
+    }
+    let area = report.rect(&RectRef::plot_area((1, 1)))?;
+    let batch = report
+        .paint_order()
+        .iter()
+        .find(|b| b.role() == PaintRole::Grid && b.owner() == &PanelPath::from((1, 1)))
+        .unwrap();
+    assert!(batch.clips().contains(&area));
+    let InkExtent::Bounds(ink) = batch.ink() else {
+        panic!("grid ink must be bounded")
+    };
+    let line = |fraction: f64| area.left() + fraction * area.width();
+    assert!((ink.left() - line(0.2)).abs() <= 1.);
+    assert!((ink.left() + ink.width() - line(0.8)).abs() <= 1.);
+    Ok(())
+}
+
+#[test]
 fn borrowed_axis_rejects_conflicts_covered_cells_and_categorical_sources() -> Result<()> {
     use lichtung_plot::{plots::BarInput, CategoryValues, NumericValues as N, Plot};
 
