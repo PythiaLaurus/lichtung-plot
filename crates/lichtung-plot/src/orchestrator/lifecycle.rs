@@ -204,7 +204,12 @@ pub(crate) fn capture_selected(
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
     let winning_panels = capture_winning_panel_projections(root, &plan)?;
-    if let Ok(mut guard) = root.operation.drawn_collector.lock() {
+    {
+        let mut guard = root
+            .operation
+            .drawn_collector
+            .lock()
+            .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
         guard.set_panels(winning_panels);
     }
     let report = crate::layout::LayoutReport::capture(root, &plan)?;
@@ -234,6 +239,18 @@ fn capture_winning_panel_projections(
     use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
     use crate::layout::interior::MarkPayload;
 
+    fn push_panel(
+        panels: &mut Vec<CapturedPanelProjection>,
+        panel: CapturedPanelProjection,
+    ) -> Result<(), Error> {
+        if panels.len() == panels.capacity() {
+            let additional = panels.len().max(8);
+            crate::data::source::reserve_source(panels, additional)?;
+        }
+        panels.push(panel);
+        Ok(())
+    }
+
     let root_size = plan.size.layout_dimensions()?;
     let mut panels = Vec::new();
     let mut push_plot = |plot: &MeasuredPlotPlan| -> Result<(), Error> {
@@ -245,37 +262,45 @@ fn capture_winning_panel_projections(
         match plot.result.marks.as_deref().map(|marks| &marks.payload) {
             Some(MarkPayload::Matrix(mp)) => {
                 for (xk, yk, proj) in mp.region_projections() {
-                    crate::data::source::reserve_source(&mut panels, 1)?;
-                    panels.push(CapturedPanelProjection {
-                        panel: plot.panel_path.clone().matrix(xk.clone(), yk.clone()),
-                        projection: std::panic::AssertUnwindSafe(proj.clone()),
-                        root_size,
-                        root_id: root_id.clone(),
-                        axis_kinds: [PanelAxisKind::Numeric; 2],
-                    });
+                    push_panel(
+                        &mut panels,
+                        CapturedPanelProjection {
+                            panel: plot.panel_path.clone().matrix(xk.clone(), yk.clone()),
+                            projection: std::panic::AssertUnwindSafe(proj.clone()),
+                            root_size,
+                            root_id: root_id.clone(),
+                            axis_kinds: [PanelAxisKind::Numeric; 2],
+                        },
+                    )?;
                 }
             }
             Some(MarkPayload::Marginal(mp)) => {
                 for (region, proj) in mp.region_projections() {
-                    crate::data::source::reserve_source(&mut panels, 1)?;
-                    panels.push(CapturedPanelProjection {
-                        panel: plot.panel_path.clone().marginal(region),
-                        projection: std::panic::AssertUnwindSafe(proj.clone()),
-                        root_size,
-                        root_id: root_id.clone(),
-                        axis_kinds: [PanelAxisKind::Numeric; 2],
-                    });
+                    push_panel(
+                        &mut panels,
+                        CapturedPanelProjection {
+                            panel: plot.panel_path.clone().marginal(region),
+                            projection: std::panic::AssertUnwindSafe(proj.clone()),
+                            root_size,
+                            root_id: root_id.clone(),
+                            axis_kinds: [PanelAxisKind::Numeric; 2],
+                        },
+                    )?;
                 }
             }
             _ => {
-                crate::data::source::reserve_source(&mut panels, 1)?;
-                panels.push(CapturedPanelProjection {
-                    panel: plot.panel_path.clone(),
-                    projection: std::panic::AssertUnwindSafe(plot.result.layout.projection.clone()),
-                    root_size,
-                    root_id,
-                    axis_kinds: panel_axis_kinds(registered, plot),
-                });
+                push_panel(
+                    &mut panels,
+                    CapturedPanelProjection {
+                        panel: plot.panel_path.clone(),
+                        projection: std::panic::AssertUnwindSafe(
+                            plot.result.layout.projection.clone(),
+                        ),
+                        root_size,
+                        root_id,
+                        axis_kinds: panel_axis_kinds(registered, plot),
+                    },
+                )?;
             }
         }
         Ok(())
