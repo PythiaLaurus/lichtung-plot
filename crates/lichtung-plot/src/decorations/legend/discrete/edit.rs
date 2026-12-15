@@ -906,6 +906,7 @@ impl<'a> EditPlan<'a> {
                             emit_baseline_section(
                                 source,
                                 theme,
+                                operation,
                                 &mut resolver,
                                 &group_states,
                                 &entry_states,
@@ -945,6 +946,7 @@ impl<'a> EditPlan<'a> {
                 emit_baseline_section(
                     baseline_index,
                     theme,
+                    operation,
                     &mut resolver,
                     &group_states,
                     &entry_states,
@@ -993,6 +995,7 @@ fn apply_entry_updates(
     entry: &mut PreparedGuideEntry,
     state: &EntrySlotState<'_>,
     theme: &crate::theme::ResolvedTheme,
+    operation: &crate::font::canonical::OperationContext,
 ) -> Result<()> {
     crate::operation::check()?;
     if let Some((_, label)) = &state.update_label {
@@ -1000,7 +1003,8 @@ fn apply_entry_updates(
     }
     if let Some((_, symbol)) = &state.update_symbol {
         let mut temporary = GuideCounts::default();
-        let ordered = PreparedGuide::resolve_symbol_parts(symbol, theme, &mut temporary)?;
+        let ordered =
+            PreparedGuide::resolve_symbol_parts(symbol, theme, &mut temporary, operation)?;
         entry.key = ResolvedGuideKey {
             ordered,
             ..ResolvedGuideKey::default()
@@ -1015,13 +1019,15 @@ fn prepare_entry_item(
     resolver: &mut ReferenceResolver<'_>,
     theme: &crate::theme::ResolvedTheme,
     ordinal: usize,
+    operation: &crate::font::canonical::OperationContext,
 ) -> Result<PreparedGuideEntry> {
     crate::operation::check()?;
     match item {
         ResolvedEntryItem::Authored(entry) => match &entry.content {
             LegendEntryContent::Authored { label, symbol } => {
                 let mut temporary = GuideCounts::default();
-                let ordered = PreparedGuide::resolve_symbol_parts(symbol, theme, &mut temporary)?;
+                let ordered =
+                    PreparedGuide::resolve_symbol_parts(symbol, theme, &mut temporary, operation)?;
                 Ok(PreparedGuideEntry {
                     identity: GuideEntryIdentity::Authored(count(ordinal)?),
                     display_label: Arc::clone(label),
@@ -1048,7 +1054,11 @@ fn prepare_entry_item(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one order-preserving entry assembly builds the raw count skeleton and final materialized section from the same edit plan"
+)]
 fn build_entries_section(
     source: usize,
     materialized: bool,
@@ -1058,6 +1068,7 @@ fn build_entries_section(
     entry_placements: &[Vec<(usize, EntryPlacement<'_>)>],
     final_count: usize,
     theme: &crate::theme::ResolvedTheme,
+    operation: &crate::font::canonical::OperationContext,
 ) -> Result<PreparedGuideSection> {
     let mut section = if materialized {
         resolver.section(source)?
@@ -1079,9 +1090,14 @@ fn build_entries_section(
         while placement_index < placements.len() && placements[placement_index].0 == position {
             crate::operation::check()?;
             let entry = match &placements[placement_index].1 {
-                EntryPlacement::Item(item) => {
-                    prepare_entry_item(item, materialized, resolver, theme, entries.len())?
-                }
+                EntryPlacement::Item(item) => prepare_entry_item(
+                    item,
+                    materialized,
+                    resolver,
+                    theme,
+                    entries.len(),
+                    operation,
+                )?,
                 EntryPlacement::Moved { section, entry } => {
                     let mut moved = if materialized {
                         resolver.entry(*section, *entry)?
@@ -1093,7 +1109,7 @@ fn build_entries_section(
                         .and_then(Option::as_ref)
                         .and_then(|slots| slots.get(*entry))
                     {
-                        apply_entry_updates(&mut moved, state, theme)?;
+                        apply_entry_updates(&mut moved, state, theme, operation)?;
                     }
                     moved
                 }
@@ -1114,11 +1130,18 @@ fn build_entries_section(
                     .replacement
                     .as_ref()
                     .ok_or_else(|| Error::Render("legend edit replacement entry missing".into()))?;
-                let entry = prepare_entry_item(item, materialized, resolver, theme, entries.len())?;
+                let entry = prepare_entry_item(
+                    item,
+                    materialized,
+                    resolver,
+                    theme,
+                    entries.len(),
+                    operation,
+                )?;
                 entries.push(entry);
             } else {
                 let mut entry = baseline_entries[position].clone();
-                apply_entry_updates(&mut entry, slot, theme)?;
+                apply_entry_updates(&mut entry, slot, theme, operation)?;
                 entries.push(entry);
             }
         } else {
@@ -1157,6 +1180,7 @@ fn build_entries_section(
 fn emit_baseline_section(
     source: usize,
     theme: &crate::theme::ResolvedTheme,
+    operation: &crate::font::canonical::OperationContext,
     resolver: &mut ReferenceResolver<'_>,
     group_states: &[GroupState<'_>],
     entry_states: &[Option<Vec<EntrySlotState<'_>>>],
@@ -1209,6 +1233,7 @@ fn emit_baseline_section(
         entry_placements,
         final_count,
         theme,
+        operation,
     )?;
     add_section_counts(counts, &skeleton)?;
     crate::operation::check()?;
@@ -1221,6 +1246,7 @@ fn emit_baseline_section(
         entry_placements,
         final_count,
         theme,
+        operation,
     )?;
     sections.push(actual);
     Ok(())
