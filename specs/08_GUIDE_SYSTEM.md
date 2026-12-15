@@ -23,13 +23,14 @@ is validated/admitted/measured unchanged, with no locale or rounding postprocess
 ## One Explanatory Owner
 
 A guide is one typed PreparedGuide containing ordered sections whose bodies are
-Symbols, Swatches, ContinuousColor, Alpha or AuthoredAlpha. It has one
+Symbols, Symbol, Swatches, ContinuousColor, Alpha or AuthoredAlpha. It has one
 frame/chrome envelope, one font census traversal, one placement/collision owner,
 one measurement/cache path and one frozen LegendDrawPlan. Combined/Separate is
 not a second renderer. Native color-plus-alpha is admitted within this envelope;
 categorical-RGB and continuous-color Shared contributors remain incompatible.
-Independent groups and multi-group authored legends use the same Symbols,
-Swatches, ContinuousColor or AuthoredAlpha sections and measurement path.
+Independent groups, multi-group authored legends, standalone `LegendEntry` and
+bare `LegendSymbol` panels use the same prepared guide, measurement, drawing
+and picking path.
 
 Source owners are `crates/lichtung-plot/src/decorations/legend/discrete.rs`,
 `crates/lichtung-plot/src/decorations/legend/discrete/composition.rs`,
@@ -65,7 +66,8 @@ as fit recovery.
 | Canvas PerPlot | Each Plot selection and complete resolved Theme |
 | Canvas Shared | Canvas selection/chrome/text, each source Plot's complete glyphs/neutral RGB |
 | Canvas Hidden / Hidden Plot contribution | No scientific explanatory sections/projections/aliases/font work |
-| Independent Canvas legend group | Canvas guide roles and chrome, literal keys, swatches, an explicit color scale or an explicit alpha mapping |
+| Independent Canvas legend group / entry | Canvas guide roles and chrome, literal keys, swatches, an explicit color scale or an explicit alpha mapping |
+| Independent Canvas bare `LegendSymbol` | Canvas theme key box and resolved mark styles only, with no `LegendFrame`, chrome, text target or font census |
 
 Shared ignores stored child composition without mutation or conflict; switching
 back to PerPlot restores its meaning. Explicit child legend position rejects under
@@ -253,6 +255,20 @@ retains its ordinal but contributes no visible ink. Ordinary clipping and
 occlusion apply to the painted polygon, not to the label or allocation.
 This explanation has no element, layer slot, source rows or data position
 and does not appear in `PickFrame::elements()`.
+
+Rust `Canvas` also accepts an owned or borrowed `LegendEntry` or bare
+`LegendSymbol` directly in grid, split, span, named and replacement slots.
+Placing a single `LegendEntry` prepares one section with one authored entry,
+preserving rich or math text, `TextTarget::guide_entry(0, 0)` and Canvas guide
+chrome. Placing a bare `LegendSymbol` prepares a single `Symbol` body without
+`LegendFrame`, padding, title, label placeholder, key-label gap, text target or
+implicit font census: it resolves missing parts against the Canvas theme,
+measures the theme key box unioned with every part's full structural extent
+(including strokes, widths, overhangs and transparent parts), aligns from the
+upper left of the cell, and retains the exact `GuideHit::Symbol` / lone
+outline-free `GuideHit::Swatch` picking contract (`section: 0`, `index: 0`).
+Both remain independent of `Shared`, `PerPlot` and `Hidden`, and are rejected
+by `Full`, `Style` and `Layout` Canvas recipes.
 
 ### Swatch strips
 
