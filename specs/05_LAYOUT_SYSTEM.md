@@ -2624,9 +2624,10 @@ target)?`, where `target` is a `LayoutRect` or `(name, rect)`. Supported native
 `PanelContent` values (`Plot` including adapter-forwarded `ndarray`/`polars`
 plots, `Text`/`TextPanel`, `ImageAsset`/`PanelImage`/frozen `Output`/drawn
 elements, standalone and borrowed `Axis`/`Ticks`, and
-`Legend`/`LegendGroup`/`LegendEntry`/`LegendSymbol` routes) participate in the same preparation, font census, and scientific
-coordination (`range_group`, `scale_group`, `Shared` legends and domains,
-`render_with_results`, `Axis::from_panel`, `Legend::from_panel`). Panel names
+`Legend`/`LegendGroup`/`LegendEntry`/`LegendSymbol` routes) participate in the
+same preparation, font census, and scientific coordination (`range_group`,
+`scale_group`, `Shared` legends and domains, `render_with_results`,
+`Axis::from_panel`, `Legend::from_panel`). Panel names
 share one uniqueness namespace across grid slots and free panels on the same
 `Canvas`; `panel_named` / `set_panel_named` address grid slots only. Each free
 panel receives a stable canonical `PanelPath` (`PanelStep::Free(id)`) independent
@@ -2647,7 +2648,11 @@ local legends inside their declared box rather than creating external grid
 gutters. Free panels paint in declaration order on top of any grid content, with
 panel surfaces and plot grids emitted inline and every paint batch clipped to
 the panel's assigned box so rendering, `paint_order`, and native `PickFrame`
-occlusion follow declaration order and report true panel owners.
+occlusion follow declaration order and report true panel owners. Free-panel
+Plots and standalone authored legend panels retain their real free-panel owner
+paths and numeric origins for `LegendContent`, text queries and picking, never
+synthesizing a grid cell from declaration order; under Canvas `Shared` they
+participate after row-major grid slots in free-panel declaration order.
 
 Recipe capture (`Full`, `Layout`, and `Style` scopes) and `apply_style`
 explicitly reject `Canvas::free()` and any `Canvas` containing free panels

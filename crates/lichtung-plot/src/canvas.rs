@@ -355,6 +355,7 @@ pub struct Canvas {
     default_theme: Option<Arc<Theme>>,
     legend_policy: CanvasLegendPolicy,
     legend_composition: LegendComposition,
+    legend_content: crate::guides::LegendContent,
     root_size: crate::layout::RootRequest,
     title: crate::Text,
     subtitle: crate::Text,
@@ -404,6 +405,7 @@ impl Canvas {
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
             legend_composition: LegendComposition::Combined,
+            legend_content: crate::guides::LegendContent::default(),
             root_size: crate::layout::RootRequest::Natural,
             title: crate::Text::UNSET,
             subtitle: crate::Text::UNSET,
@@ -441,6 +443,7 @@ impl Canvas {
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
             legend_composition: LegendComposition::Combined,
+            legend_content: crate::guides::LegendContent::default(),
             root_size: crate::layout::RootRequest::Natural,
             title: crate::Text::UNSET,
             subtitle: crate::Text::UNSET,
@@ -942,6 +945,41 @@ impl Canvas {
     pub const fn legend_composition(mut self, composition: LegendComposition) -> Self {
         self.legend_composition = composition;
         self
+    }
+
+    /// Replace the declarative content plan for this Canvas's
+    /// [`Shared`](CanvasLegendPolicy::Shared) legend.
+    ///
+    /// Pass [`LegendContent::default()`](crate::guides::LegendContent::default)
+    /// to restore automatic Shared legend generation. Under `PerPlot` or
+    /// `Hidden`, the stored plan is preserved without taking effect or
+    /// forwarding to child Plots, and becomes active again when switching back
+    /// to `Shared`.
+    /// ```
+    /// use lichtung_plot::{
+    ///     Canvas, Color,
+    ///     guides::{CanvasLegendPolicy, LegendContent, LegendEntry, LegendGroup, LegendSymbol},
+    /// };
+    /// let note = LegendGroup::entries([LegendEntry::new(
+    ///     "threshold",
+    ///     LegendSymbol::line(Color::rgb(20, 40, 80)),
+    /// )])?;
+    /// let canvas = Canvas::grid(1, 2)?
+    ///     .legend_content(LegendContent::append(note)?)
+    ///     .legend_policy(CanvasLegendPolicy::Shared);
+    /// assert_eq!(canvas.get_legend_content().append_groups().len(), 1);
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    #[must_use]
+    pub fn legend_content(mut self, content: crate::guides::LegendContent) -> Self {
+        self.legend_content = content;
+        self
+    }
+
+    /// Borrow this Canvas's declared [`LegendContent`](crate::guides::LegendContent) plan.
+    #[must_use]
+    pub const fn get_legend_content(&self) -> &crate::guides::LegendContent {
+        &self.legend_content
     }
 
     /// Set the title alignment default for embedded Plots, independently of Canvas prose.
@@ -1815,6 +1853,30 @@ impl Canvas {
             .map_err(|error| Self::prefer_text_diagnostic(error, self.placements.plots().flatten()))
     }
 
+    fn validate_shared_child(&self, plot: &crate::builder::PlotDescription) -> Result<(), Error> {
+        if self.legend_policy != CanvasLegendPolicy::Shared {
+            return Ok(());
+        }
+        if matches!(
+            plot.legend_policy_spec(),
+            crate::guides::LegendPolicy::Visible(position)
+                if position != crate::guides::LegendPosition::Auto
+        ) {
+            return Err(Error::Data(
+                "Canvas shared legend cannot honor explicit per-Plot placement".into(),
+            ));
+        }
+        if plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
+            && plot.legend_content_spec().is_replace()
+        {
+            return Err(Error::Data(
+                "Canvas shared legend cannot honor per-Plot LegendContent::replace; declare replacement on the Canvas instead"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn validate_structure(&self) -> Result<Vec<Vec<usize>>, Error> {
         self.validate_canvas_text(false).map_err(|error| {
             Self::prefer_text_diagnostic(error, self.placements.plots().flatten())
@@ -1834,6 +1896,7 @@ impl Canvas {
                 "canvas requires at least one configured panel or reservation".into(),
             ));
         }
+        self.legend_content.validate()?;
         let mut plots = self.placements.plots().flatten();
         while let Some(plot) = plots.next() {
             let kind = plot.kind();
@@ -1841,16 +1904,7 @@ impl Canvas {
                 return Err(Self::prefer_text_diagnostic(error, plots));
             }
             crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
-            if self.legend_policy == CanvasLegendPolicy::Shared
-                && matches!(
-                    plot.legend_policy_spec(),
-                    crate::guides::LegendPolicy::Visible(position) if position != crate::guides::LegendPosition::Auto
-                )
-            {
-                return Err(Error::Data(
-                    "Canvas shared legend cannot honor explicit per-Plot placement".into(),
-                ));
-            }
+            self.validate_shared_child(plot)?;
         }
         for group in &self.x_range_groups {
             let mut shared_scale = None;
@@ -1988,6 +2042,7 @@ impl Canvas {
             &operation.root_identity(),
             operation,
             contributors,
+            self.legend_content.is_replace(),
         )
     }
 
@@ -2128,6 +2183,7 @@ impl Canvas {
         &self,
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        root_theme: &ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
         let mut contributions = Vec::new();
@@ -2154,8 +2210,72 @@ impl Canvas {
                 }
             }
         }
-        PreparedGuide::finalize_shared_alpha(
-            PreparedGuide::merge(&contributions, &[], "shared canvas legend")?,
+        if self.legend_policy != CanvasLegendPolicy::Shared {
+            return Ok(None);
+        }
+        let merged = PreparedGuide::merge(&contributions, &[], "shared canvas legend")?;
+        if self.legend_content.is_replace() {
+            return PreparedGuide::compose_shared(
+                None,
+                &self.legend_content,
+                &[],
+                &[],
+                self.legend_composition,
+                root_theme,
+                self.labels.as_ref(),
+                resources,
+            );
+        }
+        let mut plot_prepend = Vec::new();
+        let mut plot_append = Vec::new();
+        for (index, plot) in self.placements.plots().enumerate() {
+            let Some(source) = plot else {
+                continue;
+            };
+            if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+                continue;
+            }
+            let content = source.legend_content_spec();
+            if content.is_auto() {
+                continue;
+            }
+            let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
+                return Err(Error::Render(
+                    "Canvas shared legend contributor is missing prepared semantics".into(),
+                ));
+            };
+            let registered = &registry.panels[id.slot];
+            let prepend = content.prepend_groups();
+            if !prepend.is_empty() {
+                crate::decorations::legend::discrete::reserve_growth(&mut plot_prepend, 1)?;
+                plot_prepend.push(
+                    crate::decorations::legend::discrete::SharedPlotLegendGroups {
+                        groups: prepend,
+                        theme: &registered.appearance,
+                        labels: &registered.policy.labels,
+                    },
+                );
+            }
+            let append = content.append_groups();
+            if !append.is_empty() {
+                crate::decorations::legend::discrete::reserve_growth(&mut plot_append, 1)?;
+                plot_append.push(
+                    crate::decorations::legend::discrete::SharedPlotLegendGroups {
+                        groups: append,
+                        theme: &registered.appearance,
+                        labels: &registered.policy.labels,
+                    },
+                );
+            }
+        }
+        PreparedGuide::compose_shared(
+            merged,
+            &self.legend_content,
+            &plot_prepend,
+            &plot_append,
+            self.legend_composition,
+            root_theme,
+            self.labels.as_ref(),
             resources,
         )
     }
@@ -2930,7 +3050,9 @@ impl Canvas {
         if let Some(descriptor) = &continuous {
             self.install_shared_continuous_domain(&mut registry, slots, descriptor)?;
         }
-        if let Some(descriptor) = self.prepare_discrete_guides(&mut registry, slots, &operation)? {
+        if let Some(descriptor) =
+            self.prepare_discrete_guides(&mut registry, slots, root, &operation)?
+        {
             topology.shared_guide = Some(GuideSlot {
                 descriptor,
                 owner: crate::layout::ComponentAddress::root()

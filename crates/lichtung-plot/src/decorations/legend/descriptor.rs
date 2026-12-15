@@ -97,13 +97,11 @@ impl ContinuousDescriptor {
     pub(super) fn authored(
         scale: &ContinuousColorScale,
         format: Option<Arc<NumericFormat>>,
-        origin: crate::numeric::context::CanvasPanelOrigin,
+        owner_spec: super::discrete::AuthoredGuideOwner<'_>,
         section: usize,
         theme: &crate::theme::ResolvedTheme,
         operation: &crate::font::canonical::OperationContext,
     ) -> crate::Result<Self> {
-        use std::fmt::Write as _;
-
         let selection = scale.resolved_in(theme.color_scales())?;
         let domain = selection
             .prepared_domain(&[], "standalone colorbar")?
@@ -111,27 +109,8 @@ impl ContinuousDescriptor {
         let center = selection.get_center();
         let paint =
             crate::theme::ContinuousColors::selected(domain, &selection)?.guide_paint(&[])?;
-        let mut scope = String::new();
-        crate::data::source::reserve_source_string(&mut scope, 48)?;
-        write!(scope, "standalone colorbar section {section}")
-            .expect("admitted standalone colorbar scope");
-        let owner = crate::numeric::context::OwnerInfo {
-            kind: None,
-            layer_slot: crate::elements::LayerSlot::Primary,
-            canvas: origin.grid_cell(),
-            free_panel: origin.free_panel(),
-            facet: None,
-            original_facet: None,
-            shared: false,
-            scope: Some(scope),
-            alpha_guide: None,
-            matrix_variable: None,
-        };
-        let binding = crate::numeric::source::NumericBinding {
-            operation,
-            owner: &owner,
-            plot_id: None,
-        };
+        let owner = owner_spec.numeric_owner("colorbar", section)?;
+        let binding = owner_spec.numeric_binding(operation, &owner);
         let ticks = domain_presentation_for_selection(
             domain,
             center,
@@ -246,6 +225,7 @@ pub(crate) fn merge_continuous<'v>(
     root: &crate::orchestrator::registration::RootIdentity,
     operation: &crate::font::canonical::OperationContext,
     contributors: impl IntoIterator<Item = ContinuousContributor<'v>>,
+    suppress_ticks: bool,
 ) -> Result<Option<ContinuousDescriptor>, Error> {
     let mut combined: Option<ContinuousDescriptor> = None;
     let mut automatic = None;
@@ -336,7 +316,7 @@ pub(crate) fn merge_continuous<'v>(
         let owner = numeric_owner
             .as_mut()
             .ok_or_else(|| Error::Render("shared guide source identity missing".into()))?;
-        finish_shared(root, operation, existing, &samples, owner)?;
+        finish_shared(root, operation, existing, &samples, owner, suppress_ticks)?;
     }
     Ok(combined)
 }
@@ -347,6 +327,7 @@ fn finish_shared(
     existing: &mut ContinuousDescriptor,
     samples: &[f64],
     owner: &mut crate::numeric::context::OwnerInfo,
+    suppress_ticks: bool,
 ) -> crate::Result<()> {
     existing.selection = existing.selection.clone().domain(
         existing
@@ -357,6 +338,9 @@ fn finish_shared(
     existing.paint =
         crate::theme::ContinuousColors::selected(existing.domain, &existing.selection)?
             .guide_paint(samples)?;
+    if suppress_ticks {
+        return Ok(());
+    }
     owner.shared = true;
     owner.canvas = None;
     owner.facet = None;
