@@ -2408,11 +2408,12 @@ one-section, one-entry path with its real rich or math label and
 font census: its hard and preferred dimensions equal the Canvas theme's key box
 unioned with all parts' full structural extents (including strokes, line widths,
 overhangs and transparent parts), placed from the upper left of the allocation.
-Python `canvas.panel(0, 1, group)` accepts the whole `LegendGroup`, not a
-bare entry or symbol. As with prose, image options are invalid.
-It has its own grid allocation, including when named, spanned or replaced.
-The anchor owns one `Panel` with one `Legend` child and one `Legend` paint
-batch, without a PlotArea. Sections stack top to bottom in declaration order
+Python `canvas.panel` accepts the whole `LegendGroup`, a standalone
+`LegendEntry` or a bare `LegendSymbol` through the same native `PanelContent`
+path. As with prose, image options are invalid. Each anchor has its own grid
+allocation, including when named, spanned or replaced. The anchor owns one
+`Panel` with one `Legend` child and one `Legend` paint batch, without a
+PlotArea. Sections stack top to bottom in declaration order
 while each keeps its own declared orientation; finite allocations partition
 vertical capacity across vertical sections without rotating horizontal
 sections. A symbol group requires at least its tallest key plus

@@ -62,7 +62,9 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 读回精确来源（独立轴为 `None`），Canvas 每次布局重新解析，供方回调仍只由原锚保活，
 已冻结输出保持不变。
 `guides.Legend.groups([...])`
-将多个独立 `LegendGroup` 区段叠放在同一面板。`guides.LegendGroup.colorbar(scale, *,
+将多个独立 `LegendGroup` 区段叠放在同一面板。`Canvas.panel` 也可直接接受单个
+`guides.LegendEntry` 或裸 `guides.LegendSymbol`，沿原生单条目／无标签符号指南面板
+放置，不构造伪组或隐式标签，并拒绝图片选项。`guides.LegendGroup.colorbar(scale, *,
 domain=None, title=None, format=None, orientation="vertical")` 可为无数据的自动
 色标传入 `domain=ColorDomain(...)`；原 scale 保持不变。已有域只能省略或传入完全
 相等的 `ColorDomain`（仅核对并复用，不重复执行归一化回调），矛盾时立即抛出

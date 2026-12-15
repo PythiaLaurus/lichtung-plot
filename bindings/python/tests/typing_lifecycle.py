@@ -294,8 +294,9 @@ def guide_panel_contract(guide: GuideHit) -> None:
     guide.axis = AxisRef.x()  # type: ignore[misc]
     LegendSymbol.fill("blue")  # type: ignore[arg-type]
     LegendGroup.entries([symbol])  # type: ignore[list-item]
-    page.panel(0, 0, entry)  # type: ignore[call-overload]
-    page.panel("key", symbol)  # type: ignore[call-overload]
+    assert_type(page.panel(0, 0, entry), Canvas)
+    assert_type(page.panel("key", symbol), Canvas)
+    assert_type(page.panel("key", plot=entry), Canvas)
     page.panel("key", plot=keys, fit="contain")  # type: ignore[call-overload]
 
 

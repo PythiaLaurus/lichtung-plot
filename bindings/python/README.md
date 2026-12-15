@@ -704,6 +704,13 @@ stroke, or supply `lichtung_plot.theme.PointOutlineTheme` for a point and
 `lichtung_plot.theme.OutlineTheme` for a fill. Point radius is a positive
 integer in CSS pixels. Lines accept native dash patterns without gap paint.
 
+`Canvas.panel` also accepts a single `LegendEntry` or a bare `LegendSymbol`
+directly (positionally, as `plot=`, in named, spanned, split or replacement
+slots). It uses the native one-entry or unlabelled-symbol panel path without a
+synthetic group or implicit text, rejects image options, and follows the same
+capture, copying, overwrite and picking rules. A bare symbol has no text target
+or implicit font census.
+
 The group captures a nonempty sequence in order, including duplicates. Labels
 and the optional title accept `str` or `Text`. Omit `title` or pass `None`
 for no title. Place the group itself, without image options. Replacing it with

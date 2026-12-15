@@ -348,8 +348,14 @@ impl PyGuideHit {
     skip_from_py_object
 )]
 #[derive(PartialEq, Eq)]
-struct PyLegendSymbol {
+pub(crate) struct PyLegendSymbol {
     native: LegendSymbol,
+}
+
+impl PyLegendSymbol {
+    pub(crate) fn panel_content(&self) -> PyResult<PanelContent> {
+        PanelContent::try_from(&self.native).map_err(crate::native_error)
+    }
 }
 
 #[pymethods]
@@ -450,8 +456,14 @@ impl PyLegendSymbol {
     skip_from_py_object
 )]
 #[derive(PartialEq, Eq)]
-struct PyLegendEntry {
+pub(crate) struct PyLegendEntry {
     native: LegendEntry,
+}
+
+impl PyLegendEntry {
+    pub(crate) fn panel_content(&self) -> PyResult<PanelContent> {
+        PanelContent::try_from(&self.native).map_err(crate::native_error)
+    }
 }
 
 #[pymethods]

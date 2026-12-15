@@ -76,7 +76,10 @@ numeric axis using an anchor name, `(row, column)` or `PanelPath` and an
 standalone axes), while Canvas resolves it on every layout so supplier
 callbacks stay at their original anchor and frozen outputs remain unchanged.
 `guides.Legend.groups([...])` stacks independent `LegendGroup` sections in one
-panel. `guides.LegendGroup.colorbar(scale, *, domain=None, title=None,
+panel. `Canvas.panel` also accepts a standalone `guides.LegendEntry` or bare
+`guides.LegendSymbol` directly through the native entry/symbol guide path,
+without a synthetic group or implicit label, and rejects image options.
+`guides.LegendGroup.colorbar(scale, *, domain=None, title=None,
 format=None, orientation="vertical")` can supply `domain=ColorDomain(...)` for
 an automatic scale without data; the original scale stays unchanged. An
 existing domain accepts omission or exact equality without rerunning

@@ -270,6 +270,14 @@ outline-free `GuideHit::Swatch` picking contract (`section: 0`, `index: 0`).
 Both remain independent of `Shared`, `PerPlot` and `Hidden`, and are rejected
 by `Full`, `Style` and `Layout` Canvas recipes.
 
+Python `Canvas.panel` accepts the same `guides.LegendEntry` and bare
+`guides.LegendSymbol` values directly in positional, `plot=`, named, spanned,
+split and replacement slots. It captures their real native declaration without
+synthesizing a `LegendGroup` or empty label text; a bare symbol has no text
+target or implicit font census. Image options are rejected, and capture,
+callback-root/anchor handling, errors and picking follow the neighboring guide
+content.
+
 ### Swatch strips
 
 Python `LegendGroup.swatches(palette, *, labels=None, title=None,
