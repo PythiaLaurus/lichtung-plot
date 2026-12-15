@@ -2511,8 +2511,13 @@ and the panel report retain its real clip scopes, fill-rule-aware ink and
 frozen fragments through the same native capture and replay pass, without a
 second paint pass or synthetic empty/ink batch. Explicit sizing
 smaller than the hard requirement fails with a locatable fit miss at that cell.
-Zero-ink local geometry without an explicit viewport produces an empty `Panel`
-with `InkExtent::Empty` and no fabricated `1×1` plot or pick hits. Hosted
+Direct standalone local `Element::text(Text)` panels use the prepared font
+census and native text layout under the Canvas theme: logical advance widths
+and block height, never tight ink, determine the panel box, preserving side
+bearings, leading, reliable baseline, actual ink, viewport/clip scopes and
+frozen text commands. Zero-ink local geometry without an explicit viewport
+produces an empty `Panel` with `InkExtent::Empty` and no fabricated `1×1` plot
+or pick hits. Hosted
 `read_element` snapshots, data-bound `Layer` declarations, explicit scientific
 or non-local host transforms, `Markers`, callbacks, scientific `PixelData`,
 default or host-bound `PathText`, and `Plot::drawing()` retain their existing
@@ -2560,12 +2565,19 @@ to the viewport origin; child placement and emission preserve that offset. Only
 identical host/constraint/dependency results are reused within one operation;
 accepted plans freeze into the native draw, picking, report and
 `DrawnElement` operations, so publication and hit queries never re-enter
-layout callbacks. A responsive group keeps its declared transforms, clips,
-opacity, child order and child identities. Declarations are immutable and
-unchanged by measurement. Plot layers, overlays, markers and other old paths,
-portable recipes, and currently unsupported text children or nested responsive
-groups reject this declaration explicitly rather than treating it as an
-ordinary group.
+layout callbacks. Direct `Element::text(Text)` children are measured through
+the same prepared text census, shaping, wrapping, constrained width/height and
+font-fit rules as other native text owners; their logical advance and line
+height, not ink, define child requirements and boxes, while actual ink,
+baseline, viewport/clip scopes and the frozen text command follow the measured
+plan. Width-dependent text height participates in Canvas sizing, and the
+accepted text plan is replayed without re-measuring during capture,
+publication or picking. A responsive group keeps its declared transforms,
+clips, opacity, child order and child identities. Declarations are immutable
+and unchanged by measurement. Plot layers, overlays, markers and other old
+paths, portable recipes, `PathText` children, text inside nested groups, and
+nested responsive groups reject this declaration explicitly rather than
+treating it as an ordinary group.
 
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.

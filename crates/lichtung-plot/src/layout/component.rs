@@ -144,6 +144,12 @@ pub(crate) struct ConstraintKey {
     max_height: Option<u64>,
 }
 
+/// Frozen resolved text carried by a leaf child plan for native replay.
+#[derive(Clone)]
+pub(crate) struct LeafTextPlan {
+    pub(crate) plan: crate::layout::ResolvedTextPlan,
+}
+
 /// Native child data behind an immutable leaf component plan.
 pub(crate) struct LeafChildPlan {
     pub(crate) size: (f64, f64),
@@ -151,6 +157,7 @@ pub(crate) struct LeafChildPlan {
     pub(crate) ink: InkExtent,
     pub(crate) baseline: Option<f64>,
     pub(crate) clips: Vec<Rect>,
+    pub(crate) text: Option<LeafTextPlan>,
 }
 
 /// Result of measuring one native child under constraints.
@@ -191,6 +198,7 @@ struct ComponentPlanData {
     ink: InkExtent,
     clips: Vec<Rect>,
     placements: Vec<PlacedPlan>,
+    leaf_text: Option<LeafTextPlan>,
 }
 
 /// Immutable measured plan of one responsive component.
@@ -228,6 +236,7 @@ impl ComponentPlan {
                 ink: child.ink,
                 clips: child.clips,
                 placements: Vec::new(),
+                leaf_text: child.text,
             }),
         }
     }
@@ -265,6 +274,10 @@ impl ComponentPlan {
             PlanKind::Leaf { origin } => Some(origin),
             PlanKind::Finished => None,
         }
+    }
+
+    pub(crate) fn text_plan(&self) -> Option<&crate::layout::ResolvedTextPlan> {
+        self.inner.leaf_text.as_ref().map(|text| &text.plan)
     }
 
     pub(crate) fn placement_for_child(&self, index: usize) -> Option<((f64, f64), &Self)> {
@@ -510,6 +523,10 @@ impl<'a> ComponentMeasureContext<'a> {
     }
 
     /// Finish this component plan from its measured size and placed children.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single-pass placement validation, clip admission, ink union and baseline selection stay together"
+    )]
     pub fn finish<I, P>(&mut self, size: (f64, f64), placements: I) -> Result<ComponentOutcome>
     where
         I: IntoIterator<Item = P>,
@@ -581,9 +598,7 @@ impl<'a> ComponentMeasureContext<'a> {
             ink = ink.union(shifted_ink);
             clip_count = clip_count
                 .checked_add(child.clips().len())
-                .ok_or_else(|| {
-                    Error::Render("component placed clip count overflowed".into())
-                })?;
+                .ok_or_else(|| Error::Render("component placed clip count overflowed".into()))?;
             let child_baseline = child.baseline().map(|value| value + position.1);
             if let Some(value) = child_baseline {
                 if baseline.is_none_or(|(prior, _)| index < prior) {
@@ -621,6 +636,7 @@ impl<'a> ComponentMeasureContext<'a> {
                 ink,
                 clips,
                 placements: placed,
+                leaf_text: None,
             }),
         }))
     }

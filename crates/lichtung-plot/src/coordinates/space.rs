@@ -643,6 +643,7 @@ pub(crate) struct FrameContext<'a> {
         &'a std::collections::HashMap<AxisRef, crate::coordinates::time::PreparedTemporalAxis>,
     >,
     pub(crate) component_plan: Option<&'a crate::layout::ComponentPlan>,
+    pub(crate) component_text: Option<&'a crate::layout::ResolvedTextPlan>,
 }
 
 impl<'a> FrameContext<'a> {
@@ -671,6 +672,7 @@ impl<'a> FrameContext<'a> {
             host_temporal: [None, None],
             secondary_temporal: None,
             component_plan: None,
+            component_text: None,
         }
     }
 
@@ -693,6 +695,7 @@ impl<'a> FrameContext<'a> {
             host_temporal: [None, None],
             secondary_temporal: None,
             component_plan: None,
+            component_text: None,
         }
     }
 
@@ -732,6 +735,15 @@ impl<'a> FrameContext<'a> {
         plan: Option<&'a crate::layout::ComponentPlan>,
     ) -> Self {
         self.component_plan = plan;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_component_text(
+        mut self,
+        plan: Option<&'a crate::layout::ResolvedTextPlan>,
+    ) -> Self {
+        self.component_text = plan;
         self
     }
 

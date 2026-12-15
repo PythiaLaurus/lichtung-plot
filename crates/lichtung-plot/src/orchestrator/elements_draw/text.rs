@@ -96,6 +96,20 @@ pub(super) fn edited_row(
     Some(row)
 }
 
+pub(super) fn alignment(el: &Element, appearance: TextAppearance<'_>) -> TextAlignment {
+    let instructions = appearance.layout.map(crate::text::TextLayout::instructions);
+    let anchor = instructions.and_then(|r| r.anchor);
+    let fallback = el.anchor.unwrap_or(Anchor::Center);
+    match fallback {
+        _ if anchor.is_some() => TextAlignment::Start,
+        Anchor::Left | Anchor::TopLeft | Anchor::BottomLeft | Anchor::Local(..) => {
+            TextAlignment::Start
+        }
+        Anchor::Center | Anchor::Top | Anchor::Bottom => TextAlignment::Center,
+        Anchor::Right | Anchor::TopRight | Anchor::BottomRight => TextAlignment::End,
+    }
+}
+
 fn measure(
     el: &Element,
     text: &Text,
@@ -112,34 +126,31 @@ fn measure(
     let instructions = appearance.layout.map(crate::text::TextLayout::instructions);
     let anchor = instructions.and_then(|r| r.anchor);
     let fallback = el.anchor.unwrap_or(Anchor::Center);
-    let alignment = match fallback {
-        _ if anchor.is_some() => TextAlignment::Start,
-        Anchor::Left | Anchor::TopLeft | Anchor::BottomLeft | Anchor::Local(..) => {
-            TextAlignment::Start
-        }
-        Anchor::Center | Anchor::Top | Anchor::Bottom => TextAlignment::Center,
-        Anchor::Right | Anchor::TopRight | Anchor::BottomRight => TextAlignment::End,
-    };
-    let width = frame.figure_width.max(200.);
-    let owner = "authored element text";
     // A replacement for one column label is still a member of the same
     // visibility and fit group, even when it brings its own inline tree.
     if column.is_none() {
         appearance.require_single()?;
     }
-    let authored = request.authored(text, appearance)?;
-    let (bound, display) = authored.bind(request);
-    let source = column.filter(|_| is_text_template(text)).unwrap_or(display);
-    let plan = fit::measured(fit::text(
-        &bound,
-        source,
-        appearance,
-        width,
-        alignment.into(),
-        owner,
-        scope,
-    ))
-    .map_err(fit::PlanError::into_error)?;
+    let plan = if let Some(plan) = frame.component_text {
+        plan.without_analysis()
+    } else {
+        let alignment = alignment(el, appearance);
+        let width = frame.figure_width.max(200.);
+        let owner = "authored element text";
+        let authored = request.authored(text, appearance)?;
+        let (bound, display) = authored.bind(request);
+        let source = column.filter(|_| is_text_template(text)).unwrap_or(display);
+        fit::measured(fit::text(
+            &bound,
+            source,
+            appearance,
+            width,
+            alignment.into(),
+            owner,
+            scope,
+        ))
+        .map_err(fit::PlanError::into_error)?
+    };
     if plan.lines.is_empty() {
         return Ok(None);
     }

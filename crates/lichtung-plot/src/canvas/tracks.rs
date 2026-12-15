@@ -508,11 +508,16 @@ fn prepare_free_requirements(
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "free-panel width diagnosis needs requirements, owner, source, text request and allocation inputs"
+)]
 fn resolve_free_width_miss(
     placements: &super::placement::Placements,
     prepared: &PreparedFreeRequirements,
     root: &Root<'_>,
     scope: &FitScope,
+    request: &crate::text::TextRequestContext<'_, '_>,
     origin_q: i64,
     total: Option<i64>,
     fallback: crate::layout::fit::FitFailure,
@@ -542,7 +547,7 @@ fn resolve_free_width_miss(
         }
         let owner = FitScope::new(&prepared.containers[order], scope.ordinal);
         let constraints = crate::layout::Constraints::new(0.0, Some(pixels(span_q)), 0.0, None)?;
-        if let FitOutcome::Miss(mut failure) = element.measure_plan(constraints, &owner)? {
+        if let FitOutcome::Miss(mut failure) = element.measure_plan(constraints, &owner, request)? {
             failure.message = format!("Canvas {}: {}", prepared.labels[order], failure.message);
             crate::layout::fit::FitFailure::retain_least(&mut least, failure);
         }
@@ -645,7 +650,7 @@ fn free_y_requirements<'a>(
         {
             if free_owner.rect.is_fraction() {
                 let scope = FitScope::new(&prepared.containers[order], 0);
-                match element.natural_height(width, &scope)? {
+                match element.natural_height(width, &scope, request)? {
                     FitOutcome::Measured(height) => height,
                     FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
                 }
@@ -1173,6 +1178,7 @@ fn measure_free_only(
                 &prepared,
                 root,
                 scope,
+                request,
                 content_left_q,
                 total_x,
                 reason,
@@ -1920,7 +1926,7 @@ fn measure(
                                 None,
                             )?;
                             if let FitOutcome::Miss(mut failure) =
-                                element.measure_plan(constraints, &owner)?
+                                element.measure_plan(constraints, &owner, request)?
                             {
                                 failure.message = format!("Canvas {cell:?}: {}", failure.message);
                                 return Ok(failure);
@@ -2033,6 +2039,7 @@ fn measure(
                     &prepared,
                     root,
                     scope,
+                    request,
                     content_left_q,
                     total_x,
                     reason,
@@ -2239,7 +2246,7 @@ fn measure(
                 root.canvas_panels()[index].as_ref()
             {
                 let scope = FitScope::new(child.address, 0);
-                match element.natural_height(width, &scope)? {
+                match element.natural_height(width, &scope, request)? {
                     FitOutcome::Measured(height) => height,
                     FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
                 }

@@ -1156,7 +1156,14 @@ fn frame_with_secondary_temporal<'a>(
     el_frame
 }
 
-fn is_text_template(text: &crate::Text) -> bool {
+pub(crate) fn authored_text_alignment(
+    el: &Element,
+    appearance: crate::text::TextAppearance<'_>,
+) -> crate::text::TextAlignment {
+    text::alignment(el, appearance)
+}
+
+pub(crate) fn is_text_template(text: &crate::Text) -> bool {
     !text.needs_prose() && text.as_str().is_empty()
 }
 
@@ -2735,6 +2742,7 @@ fn emit_element_captured(
         for (child_idx, child) in children.iter().enumerate() {
             let mut placement_frame = child_frame;
             placement_frame.component_plan = None;
+            placement_frame.component_text = None;
             if let Some(plan) = layout_plan {
                 let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
                     continue;
@@ -2743,6 +2751,8 @@ fn emit_element_captured(
                 placement_frame.local_origin.1 += shift.1;
                 if child.has_component_layout() {
                     placement_frame.component_plan = Some(child_plan);
+                } else {
+                    placement_frame.component_text = child_plan.text_plan();
                 }
             }
             let mut child_path = el_path.to_vec();
@@ -4192,6 +4202,7 @@ fn emit_element(
             for (child_idx, child) in children.iter().enumerate() {
                 let mut placement_frame = child_frame;
                 placement_frame.component_plan = None;
+                placement_frame.component_text = None;
                 if let Some(plan) = layout_plan {
                     let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
                         continue;
@@ -4200,6 +4211,8 @@ fn emit_element(
                     placement_frame.local_origin.1 += shift.1;
                     if child.has_component_layout() {
                         placement_frame.component_plan = Some(child_plan);
+                    } else {
+                        placement_frame.component_text = child_plan.text_plan();
                     }
                 }
                 let viewport_clips = if layout_plan.is_some() {
