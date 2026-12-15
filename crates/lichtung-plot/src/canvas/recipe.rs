@@ -609,15 +609,7 @@ impl Canvas {
         Ok(())
     }
 
-    pub(crate) fn capture_recipe(
-        &self,
-        context: &mut Capture,
-        path: &str,
-        scope: CanvasRecipeScope,
-    ) -> Result<Value> {
-        if scope == CanvasRecipeScope::Style {
-            return self.capture_style(true);
-        }
+    fn validate_recipe_canvas(&self, path: &str) -> Result<()> {
         if !self.placements.is_grid() || self.placements.has_free_panels() {
             return Err(invalid(format!(
                 "{path}: Canvas::free() and free LayoutRect panels are not supported in recipes"
@@ -628,6 +620,19 @@ impl Canvas {
                 "{path}: Canvas::split cut declarations are not supported in recipes"
             )));
         }
+        Ok(())
+    }
+
+    pub(crate) fn capture_recipe(
+        &self,
+        context: &mut Capture,
+        path: &str,
+        scope: CanvasRecipeScope,
+    ) -> Result<Value> {
+        if scope == CanvasRecipeScope::Style {
+            return self.capture_style(true);
+        }
+        self.validate_recipe_canvas(path)?;
         let layout = scope == CanvasRecipeScope::Layout;
         if !layout {
             self.validate_recipe_text()?;

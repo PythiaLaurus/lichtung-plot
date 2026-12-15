@@ -820,6 +820,22 @@ impl Placements {
         )
     }
 
+    fn reserve_name_index(&mut self, additional: usize) -> crate::Result<()> {
+        if let Some(index) = self.name_index.as_mut() {
+            crate::operation::check()?;
+            index.try_reserve(additional).map_err(|error| {
+                Error::Render(format!("Canvas panel name index reservation: {error}").into())
+            })?;
+        }
+        Ok(())
+    }
+
+    fn record_name_index(&mut self, name: Option<&Arc<str>>, owner: usize) {
+        if let (Some(index), Some(name)) = (self.name_index.as_mut(), name) {
+            index.insert(Arc::clone(name), owner);
+        }
+    }
+
     fn named_owner_count(&self) -> crate::Result<usize> {
         let mut count = 0usize;
         for owner in &self.owners {
@@ -1225,12 +1241,7 @@ impl Placements {
             )?;
         }
         if name.is_some() {
-            if let Some(index) = self.name_index.as_mut() {
-                crate::operation::check()?;
-                index.try_reserve(1).map_err(|error| {
-                    Error::Render(format!("Canvas panel name index reservation: {error}").into())
-                })?;
-            }
+            self.reserve_name_index(1)?;
         }
         // All validation and fallible resources precede mutation. Removing a
         // whole owner clears repeated occupancy hits without a second index.
@@ -1245,9 +1256,7 @@ impl Placements {
                 }
             }
         }
-        if let (Some(index), Some(name)) = (self.name_index.as_mut(), name.as_ref()) {
-            index.insert(Arc::clone(name), anchor);
-        }
+        self.record_name_index(name.as_ref(), anchor);
         self.owners[anchor] = Some(Owner {
             identity,
             footprint,
