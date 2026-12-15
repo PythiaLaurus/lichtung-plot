@@ -203,6 +203,10 @@ pub(crate) fn capture_selected(
     verifier: &crate::font::canonical::SealedTextVerifier<'_>,
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
+    let winning_panels = capture_winning_panel_projections(root, &plan)?;
+    if let Ok(mut guard) = root.operation.drawn_collector.lock() {
+        guard.set_panels(winning_panels);
+    }
     let report = crate::layout::LayoutReport::capture(root, &plan)?;
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
     let capture = Some((report, texts));
@@ -221,6 +225,125 @@ pub(crate) fn capture_selected(
             ),
         }
     })
+}
+
+fn capture_winning_panel_projections(
+    root: &Root<'_>,
+    plan: &MeasuredOwnedPlan,
+) -> Result<Vec<crate::elements::drawn::CapturedPanelProjection>, Error> {
+    use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
+    use crate::layout::interior::MarkPayload;
+
+    let root_size = plan.size.layout_dimensions()?;
+    let mut panels = Vec::new();
+    let mut push_plot = |plot: &MeasuredPlotPlan| -> Result<(), Error> {
+        let registered = root.plot(&plot.plot_id)?;
+        let root_id = plot.result.primary_context.as_ref().map_or_else(
+            || registered.source.identity.clone(),
+            |ctx| ctx.root_id.clone(),
+        );
+        match plot.result.marks.as_deref().map(|marks| &marks.payload) {
+            Some(MarkPayload::Matrix(mp)) => {
+                for (xk, yk, proj) in mp.region_projections() {
+                    crate::data::source::reserve_source(&mut panels, 1)?;
+                    panels.push(CapturedPanelProjection {
+                        panel: plot.panel_path.clone().matrix(xk.clone(), yk.clone()),
+                        projection: std::panic::AssertUnwindSafe(proj.clone()),
+                        root_size,
+                        root_id: root_id.clone(),
+                        axis_kinds: [PanelAxisKind::Numeric; 2],
+                    });
+                }
+            }
+            Some(MarkPayload::Marginal(mp)) => {
+                for (region, proj) in mp.region_projections() {
+                    crate::data::source::reserve_source(&mut panels, 1)?;
+                    panels.push(CapturedPanelProjection {
+                        panel: plot.panel_path.clone().marginal(region),
+                        projection: std::panic::AssertUnwindSafe(proj.clone()),
+                        root_size,
+                        root_id: root_id.clone(),
+                        axis_kinds: [PanelAxisKind::Numeric; 2],
+                    });
+                }
+            }
+            _ => {
+                crate::data::source::reserve_source(&mut panels, 1)?;
+                panels.push(CapturedPanelProjection {
+                    panel: plot.panel_path.clone(),
+                    projection: std::panic::AssertUnwindSafe(plot.result.layout.projection.clone()),
+                    root_size,
+                    root_id,
+                    axis_kinds: panel_axis_kinds(registered, plot),
+                });
+            }
+        }
+        Ok(())
+    };
+    match &plan.content {
+        MeasuredRootContent::Single { plot, .. } => push_plot(plot)?,
+        MeasuredRootContent::Facets(facets) => {
+            for plot in facets.plots() {
+                push_plot(plot)?;
+            }
+        }
+        MeasuredRootContent::Canvas(canvas) => {
+            for plot in canvas.plots() {
+                push_plot(plot)?;
+            }
+        }
+    }
+    Ok(panels)
+}
+
+fn panel_axis_kinds(
+    registered: &PlotRegistration<'_>,
+    plot: &MeasuredPlotPlan,
+) -> [crate::elements::drawn::PanelAxisKind; 2] {
+    use crate::elements::drawn::PanelAxisKind;
+
+    let mut axis_kinds = [PanelAxisKind::Numeric; 2];
+    if let Some(axes_owner) = registered.axes.coordinate() {
+        let srcs = axes_owner.sources();
+        for side in 0..2 {
+            if let Some(temp) = &srcs[side].temporal {
+                axis_kinds[side] = PanelAxisKind::Temporal(temp.kind);
+            } else if srcs[side].categories.is_some() {
+                axis_kinds[side] = PanelAxisKind::Categorical;
+            }
+        }
+    }
+    let domains = [plot.result.x_domain, plot.result.y_domain];
+    let cat_counts = plot.result.layout.projection.category_counts();
+    for side in 0..2 {
+        if domains[side] == crate::spec::AxisDomain::Categorical || cat_counts[side].is_some() {
+            axis_kinds[side] = PanelAxisKind::Categorical;
+        }
+    }
+    if let super::registration::FamilyRef::Drawing(prepared) = registered.family.as_ref() {
+        let orig_facet = registered.scope.numeric_owner.original_facet.as_ref();
+        let (horiz_spec, _, _, _) =
+            registered
+                .source
+                .effective_primary_axis_spec(0, orig_facet, &plot.panel_path);
+        let (vert_spec, _, _, _) =
+            registered
+                .source
+                .effective_primary_axis_spec(1, orig_facet, &plot.panel_path);
+        if horiz_spec.window.is_none() && prepared.x_range.is_none() {
+            axis_kinds[0] = PanelAxisKind::Unprojected;
+        }
+        if vert_spec.window.is_none() && prepared.y_range.is_none() {
+            axis_kinds[1] = PanelAxisKind::Unprojected;
+        }
+        if prepared.x_categories.is_some() {
+            axis_kinds[0] = PanelAxisKind::Categorical;
+        }
+        if prepared.y_categories.is_some() {
+            axis_kinds[1] = PanelAxisKind::Categorical;
+        }
+    }
+    axis_kinds
 }
 
 pub(super) fn measure_plot_root(

@@ -476,6 +476,125 @@ impl Projection {
         (px.is_finite() && py.is_finite()).then_some((px, py))
     }
 
+    /// Fallibly project a numeric data coordinate `(x, y)` into math-style canvas space,
+    /// propagating scale/coordinate errors and rejecting open breaks and invalid domains.
+    pub(crate) fn try_project(&self, x: f64, y: f64) -> Result<(f64, f64), crate::Error> {
+        #[cfg(test)]
+        PROJECT_CALLS.with(|calls| calls.set(calls.get() + 1));
+        if !x.is_finite() || !y.is_finite() {
+            return Err(crate::Error::Data(
+                "projected placement coordinates must be finite".into(),
+            ));
+        }
+        let (x_min, x_max) = self.x_range;
+        let (y_min, y_max) = self.y_range;
+        let (x0, x1, y0, y1) = self.pixel_box;
+        if !x_min.is_finite() || !x_max.is_finite() || x_min >= x_max {
+            return Err(crate::Error::Data(
+                "x-axis has an invalid projection domain".into(),
+            ));
+        }
+        if !y_min.is_finite() || !y_max.is_finite() || y_min >= y_max {
+            return Err(crate::Error::Data(
+                "y-axis has an invalid projection domain".into(),
+            ));
+        }
+        if ![x0, x1, y0, y1].into_iter().all(f64::is_finite) || x1 <= x0 || y1 <= y0 {
+            return Err(crate::Error::Data(
+                "panel has an invalid projection box".into(),
+            ));
+        }
+        if let Some(t) = &self.transforms {
+            let x = remap_category_slot(x, t.slot_remap[0].as_deref());
+            let y = remap_category_slot(y, t.slot_remap[1].as_deref());
+            if let (Some(coords), Some(ranges)) = (&t.coordinates, t.coord_projected_ranges) {
+                return self.try_project_coordinates(t, coords, ranges, x, y);
+            }
+            let px = self.axis_mapping(AxisSide::Bottom).try_project(
+                x,
+                x0,
+                x1,
+                self.category_counts[0],
+                "x-axis",
+            )?;
+            let py = self.axis_mapping(AxisSide::Left).try_project(
+                y,
+                y0,
+                y1,
+                self.category_counts[1],
+                "y-axis",
+            )?;
+            return Ok((px, py));
+        }
+
+        let px = try_project_axis(
+            x,
+            (x_min, x_max),
+            x0,
+            x1,
+            self.category_counts[0],
+            false,
+            "x-axis",
+        )?;
+        let py = try_project_axis(
+            y,
+            (y_min, y_max),
+            y0,
+            y1,
+            self.category_counts[1],
+            false,
+            "y-axis",
+        )?;
+        Ok((px, py))
+    }
+
+    fn try_project_coordinates(
+        &self,
+        t: &super::ProjectionTransforms,
+        coords: &crate::coordinates::Coordinates,
+        (prx, pry): ((f64, f64), (f64, f64)),
+        x: f64,
+        y: f64,
+    ) -> Result<(f64, f64), crate::Error> {
+        if t.x_breaks.iter().any(|b| b.contains_open(x)) {
+            return Err(crate::Error::Data(
+                format!("x-axis coordinate {x} lies inside an open axis break").into(),
+            ));
+        }
+        if t.y_breaks.iter().any(|b| b.contains_open(y)) {
+            return Err(crate::Error::Data(
+                format!("y-axis coordinate {y} lies inside an open axis break").into(),
+            ));
+        }
+        let sx = t.x_scale.forward(x)?;
+        let sy = t.y_scale.forward(y)?;
+        let [cx, cy] = coords.forward([sx, sy])?;
+        let span_x = prx.1 - prx.0;
+        let span_y = pry.1 - pry.0;
+        if !span_x.is_finite() || span_x <= 0.0 || !span_y.is_finite() || span_y <= 0.0 {
+            return Err(crate::Error::Data(
+                "coordinate projection has an invalid projected range".into(),
+            ));
+        }
+        let mut fx = (cx - prx.0) / span_x;
+        let mut fy = (cy - pry.0) / span_y;
+        if t.x_reversed {
+            fx = 1.0 - fx;
+        }
+        if t.y_reversed {
+            fy = 1.0 - fy;
+        }
+        let (x0, x1, y0, y1) = self.pixel_box;
+        let px = x0 + fx * (x1 - x0);
+        let py = y0 + fy * (y1 - y0);
+        if !px.is_finite() || !py.is_finite() {
+            return Err(crate::Error::Data(
+                "projected coordinates are not finite".into(),
+            ));
+        }
+        Ok((px, py))
+    }
+
     /// Project a single data point to pixel coordinates.
     ///
     /// Returns `(px, py)` in math-style canvas space: data `y_max` maps
@@ -724,6 +843,106 @@ impl AxisMapping<'_> {
         })();
         position.map_or(f64::NAN, |pos| pos as f64 / 1024.0)
     }
+
+    fn try_project(
+        self,
+        value: f64,
+        start: f64,
+        end: f64,
+        categories: Option<usize>,
+        axis_name: &str,
+    ) -> Result<f64, crate::Error> {
+        if !self.scaled_range.0.is_finite()
+            || !self.scaled_range.1.is_finite()
+            || self.scaled_range.0 >= self.scaled_range.1
+        {
+            return Err(crate::Error::Data(
+                format!("{axis_name} has an invalid projection domain").into(),
+            ));
+        }
+        if self.in_break(value) {
+            return Err(crate::Error::Data(
+                format!("{axis_name} coordinate {value} lies inside an open axis break").into(),
+            ));
+        }
+        if self.map.is_none() && self.scale.is_linear() && (!self.reversed || categories.is_some())
+        {
+            return try_project_axis(
+                value,
+                self.scaled_range,
+                start,
+                end,
+                categories,
+                self.reversed,
+                axis_name,
+            );
+        }
+        let scaled = self.scale.forward(value)?;
+        let unit = match self.map {
+            Some(map) => map.project_scaled(scaled).ok_or_else(|| {
+                crate::Error::Data(
+                    format!("{axis_name} coordinate {value} lies inside an open axis break").into(),
+                )
+            })?,
+            None => fraction(scaled, self.scaled_range),
+        };
+        if !unit.is_finite() {
+            return Err(crate::Error::Data(
+                format!("{axis_name} coordinate {value} cannot be projected into the panel domain")
+                    .into(),
+            ));
+        }
+        if !(0.0..=1.0).contains(&unit) {
+            let physical = if self.reversed { 1.0 - unit } else { unit };
+            let px = start + physical * (end - start);
+            if !px.is_finite() {
+                return Err(crate::Error::Data(
+                    format!("{axis_name} coordinate {value} overflowed projected coordinates")
+                        .into(),
+                ));
+            }
+            return Ok(px);
+        }
+        let key = unit_key(unit, self.reversed).ok_or_else(|| {
+            crate::Error::Data(
+                format!("{axis_name} coordinate {value} cannot be quantized in the panel domain")
+                    .into(),
+            )
+        })?;
+        let (origin, span) = axis_quanta(start, end)?;
+        let pos = ratio_position(origin, span, u128::from(key), u128::from(u64::MAX)).ok_or_else(
+            || {
+                crate::Error::Data(
+                    format!("{axis_name} coordinate {value} overflowed layout coordinates").into(),
+                )
+            },
+        )?;
+        Ok(pos as f64 / 1024.0)
+    }
+}
+
+fn try_project_axis(
+    value: f64,
+    range: (f64, f64),
+    start: f64,
+    end: f64,
+    categories: Option<usize>,
+    reversed: bool,
+    axis_name: &str,
+) -> Result<f64, crate::Error> {
+    if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
+        return Err(crate::Error::Data(
+            format!("{axis_name} has an invalid projection domain").into(),
+        ));
+    }
+    let px = project_axis(value, range, start, end, categories, reversed);
+    if !px.is_finite() {
+        return Err(crate::Error::Data(
+            format!("{axis_name} coordinate {value} could not be projected into the panel domain")
+                .into(),
+        ));
+    }
+    Ok(px)
 }
 
 #[allow(

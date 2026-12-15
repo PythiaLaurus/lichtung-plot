@@ -281,14 +281,6 @@ fn finish_selected_interior(
                 crate::layout::PanelPath::root(),
             )
         });
-    if let Ok(mut guard) = context.operation.drawn_collector.lock() {
-        guard.record_panel(
-            &panel_path,
-            result.layout.projection.clone(),
-            (root_w, root_h),
-            ref_ctx.0.clone(),
-        );
-    }
     let mut host_cat_vecs: [Option<Vec<(crate::data::RawKey, f64)>>; 2] = [None, None];
     let mut host_temporal: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2] =
         [None, None];
