@@ -1302,7 +1302,23 @@ fn clipped_ink_bounds_inner(
                     continue;
                 };
                 let stroke = vp.stroke.as_ref().filter(|_| stroke_pad.is_some());
-                match crate::render::ink::frozen_path(&path, has_fill, stroke, clip) {
+                let resolved = if let Some(active_clip) = clip.filter(|_| !paths.is_empty()) {
+                    match crate::render::ink::frozen_path_masked(
+                        &path,
+                        has_fill,
+                        stroke,
+                        active_clip,
+                        &paths,
+                    ) {
+                        Ok(crate::layout::InkExtent::Unknown) => {
+                            crate::render::ink::frozen_path(&path, has_fill, stroke, clip)
+                        }
+                        other => other,
+                    }
+                } else {
+                    crate::render::ink::frozen_path(&path, has_fill, stroke, clip)
+                };
+                match resolved {
                     Ok(crate::layout::InkExtent::Empty) => continue,
                     Ok(crate::layout::InkExtent::Bounds(b)) => {
                         include_box(

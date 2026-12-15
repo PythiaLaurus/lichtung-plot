@@ -43,6 +43,7 @@ use crate::{
 mod axis;
 mod data_access;
 mod dependencies;
+pub(crate) mod element_panel;
 pub(crate) mod guide_panel;
 mod placement;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
@@ -81,6 +82,7 @@ pub(crate) struct OwnedCanvasPlan {
     plots: Vec<OwnedCanvasPlot>,
     text_panels: Vec<TextPanelPlan>,
     guide_panels: Vec<guide_panel::GuidePanelPlan>,
+    element_panels: Vec<element_panel::ElementPanelPlan>,
     fixed_panels: Vec<(usize, crate::composition::PlacedContent)>,
     shared_guide: Option<crate::decorations::legend::LegendDrawPlan>,
 }
@@ -89,6 +91,7 @@ pub(crate) struct OwnedCanvasPlan {
 pub(crate) enum PanelIntrinsics {
     Text(text_panel::TextPanelIntrinsics),
     Axis(axis::AxisIntrinsics),
+    Element(element_panel::ElementPanelIntrinsics),
 }
 
 impl Root<'_> {
@@ -142,6 +145,7 @@ fn plot_at<'v, 'src>(
         CanvasAnchor::Axis(_)
         | CanvasAnchor::Guide(_)
         | CanvasAnchor::Text
+        | CanvasAnchor::Element
         | CanvasAnchor::Fixed => None,
     }
 }
@@ -2104,6 +2108,7 @@ impl Canvas {
                     Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(
                         Box::new(guide_panel::GuidePanel::symbol(index, symbol, root)?),
                     )),
+                    Some(placement::Payload::Element(_)) => Some(CanvasAnchor::Element),
                     Some(placement::Payload::Fixed(_)) => Some(CanvasAnchor::Fixed),
                     _ => None,
                 });
@@ -3009,6 +3014,10 @@ impl Canvas {
                 Some(PanelIntrinsics::Text(
                     text_panel::TextPanelIntrinsics::prepare(panel, request)?,
                 ))
+            } else if let Some(element) = self.placements.element(index) {
+                Some(PanelIntrinsics::Element(
+                    element_panel::ElementPanelIntrinsics::prepare(element, request, operation)?,
+                ))
             } else {
                 None
             })
@@ -3202,6 +3211,22 @@ impl Canvas {
                     request,
                     &guide.slot.owner,
                     Some(prepared_stage),
+                )?;
+            } else if let Some(element) = self.placements.element(index) {
+                let cell = root
+                    .child(crate::layout::AddressRole::CanvasGrid, 0)?
+                    .child(
+                        crate::layout::AddressRole::CanvasCell,
+                        u32::try_from(index).map_err(|_| {
+                            Error::Render("Canvas element census index overflow".into())
+                        })?,
+                    )?;
+                crate::orchestrator::elements_draw::collect_local_authored_layer_text_requirements(
+                    &element.layer,
+                    request.theme,
+                    &cell,
+                    &mut requirements,
+                    prepared_stage,
                 )?;
             }
             let Some(panel) = panel else { continue };
@@ -4399,7 +4424,40 @@ impl Canvas {
             canvas_layout.panel_box.y1 + canvas_layout.insets.top,
             content_sizing,
         )?;
-        let height = size.layout_dimensions()?.1;
+        let (width, height) = size.layout_dimensions()?;
+        let mut element_panels = Vec::new();
+        for (index, element) in self.placements.elements().enumerate() {
+            let Some(element) = element else {
+                continue;
+            };
+            let Some(PanelIntrinsics::Element(intrinsic)) = root.canvas_panels()[index] else {
+                unreachable!("configured Element panel retains prepared intrinsics");
+            };
+            let cell = cells[index].expect("element panel allocation");
+            let placement_id = self
+                .placements
+                .owner_identity(index)
+                .expect("element owner identity");
+            let panel_path = PanelPath::root().panel(index / self.columns, index % self.columns);
+            fit::reserve(&mut element_panels, 1, "Canvas element panels")?;
+            match element_panel::ElementPanelPlan::select(
+                index,
+                element,
+                intrinsic,
+                cell,
+                (width, height),
+                &self.placements.root_id,
+                placement_id,
+                &panel_path,
+                request,
+                &root.operation,
+                &scope,
+                round,
+            )? {
+                FitOutcome::Measured(plan) => element_panels.push(plan),
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        }
         let fixed_panels = crate::data::source::collect_source(
             (0..self.placements.len())
                 .filter_map(|index| self.placements.fixed(index).map(|panel| (index, panel)))
@@ -4415,6 +4473,7 @@ impl Canvas {
             plots: panels,
             text_panels,
             guide_panels,
+            element_panels,
             fixed_panels,
             shared_guide: shared_legend
                 .as_ref()
@@ -4426,7 +4485,7 @@ impl Canvas {
             size,
             frame: canvas_layout.into_shared(),
             root_paint: request.surfaces.canvas_root,
-            content: MeasuredRootContent::Canvas(content),
+            content: MeasuredRootContent::Canvas(Box::new(content)),
         };
         let MeasuredRootContent::Canvas(content) = &plan.content else {
             unreachable!("measured Canvas content")
@@ -4450,6 +4509,9 @@ impl Canvas {
         }
         for panel in &content.guide_panels {
             panel.draw.geometry(&mut geometry)?;
+        }
+        for panel in &content.element_panels {
+            panel.observe_geometry(&mut geometry)?;
         }
         if let Some(legend) = &content.shared_guide {
             legend.geometry(&mut geometry)?;
@@ -4533,29 +4595,7 @@ impl Canvas {
                 })?;
             }
         }
-        for panel in &content.text_panels {
-            let owner =
-                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
-            with_paint(backend, &owner, PaintRole::TextPanel, None, |backend| {
-                draw_text_panel(panel, backend)
-            })?;
-        }
-        for panel in &content.guide_panels {
-            let owner =
-                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
-            panel.paint(backend, &owner, picking)?;
-        }
-        for (index, panel) in &content.fixed_panels {
-            let owner = PanelPath::root().panel(index / self.columns, index % self.columns);
-            let role = if panel.is_frozen() {
-                PaintRole::FrozenPanel
-            } else {
-                PaintRole::ImagePanel
-            };
-            with_paint(backend, &owner, role, None, |backend| {
-                backend.draw_fixed_content(panel)
-            })?;
-        }
+        self.render_non_plot_panels(content, backend, picking)?;
         if !content.grid.row_titles.is_empty() {
             with_paint(backend, &root, PaintRole::RowTitles, None, |backend| {
                 draw_canvas_headers("canvas-row-titles", &content.grid.row_titles, backend)
@@ -4576,6 +4616,43 @@ impl Canvas {
         with_paint(backend, &root, PaintRole::RootProse, None, |backend| {
             plan.frame.root_text.draw_retained(backend)
         })
+    }
+
+    fn render_non_plot_panels(
+        &self,
+        content: &OwnedCanvasPlan,
+        backend: &mut dyn Backend,
+        picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
+    ) -> Result<(), Error> {
+        for panel in &content.text_panels {
+            let owner =
+                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
+            with_paint(backend, &owner, PaintRole::TextPanel, None, |backend| {
+                draw_text_panel(panel, backend)
+            })?;
+        }
+        for panel in &content.guide_panels {
+            let owner =
+                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
+            panel.paint(backend, &owner, picking)?;
+        }
+        for panel in &content.element_panels {
+            let owner =
+                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
+            panel.paint(backend, &owner)?;
+        }
+        for (index, panel) in &content.fixed_panels {
+            let owner = PanelPath::root().panel(index / self.columns, index % self.columns);
+            let role = if panel.is_frozen() {
+                PaintRole::FrozenPanel
+            } else {
+                PaintRole::ImagePanel
+            };
+            with_paint(backend, &owner, role, None, |backend| {
+                backend.draw_fixed_content(panel)
+            })?;
+        }
+        Ok(())
     }
 
     fn preflight_shared_legend(

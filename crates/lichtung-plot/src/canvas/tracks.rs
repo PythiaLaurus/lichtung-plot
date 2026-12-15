@@ -197,6 +197,9 @@ fn owner_hard_minimum(
     if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
         return Ok(Some(text.minimum));
     }
+    if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index] {
+        return Ok(element.size());
+    }
     if let Some(image) = placements.fixed(index) {
         return Ok(Some(image.minimum()));
     }
@@ -757,6 +760,8 @@ fn measure(
             ))
         } else if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
             Some((text.minimum, text.preferred_width))
+        } else if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index] {
+            element.size().map(|size| (size, size.0))
         } else if let Some((guide, theme)) = root.guide_panel(index) {
             has_guide_panels = true;
             Some(guide.intrinsics(&theme)?)
@@ -1054,6 +1059,14 @@ fn measure(
                             "Canvas {cell:?} {edge} axis cannot fit its measured span and text bands"
                         )));
                 }
+                if placements.element(index).is_some() {
+                    let owner = FitScope::new(child.address, scope.ordinal);
+                    let cell = (index / columns, index % columns);
+                    return Ok(owner.failure(
+                        FitKind::TrackOrResidual,
+                        format!("Canvas {cell:?} local element cannot fit its allocated track"),
+                    ));
+                }
             }
         }
         Ok(reason)
@@ -1296,6 +1309,10 @@ fn measure(
                     .preferred_height(intrinsic, child.address, content.round)?
             } else if let Some(text) = placements.text(index) {
                 super::text_panel::natural_height(text, width, theme)?
+            } else if let Some(super::PanelIntrinsics::Element(element)) =
+                root.canvas_panels()[index]
+            {
+                element.size().map_or(0.0, |size| size.1)
             } else if let Some(image) = placements.fixed(index) {
                 image.preferred_height(width)?
             } else {

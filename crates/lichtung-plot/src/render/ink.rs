@@ -412,7 +412,16 @@ fn outlined_stroke(
         stroke.miter_limit,
     );
     if outline.is_empty() {
-        return Ok(InkExtent::Empty);
+        return Ok(
+            if stroke.cap != LineCap::Butt
+                && stroke.dasharray.is_none()
+                && !path.elements().is_empty()
+            {
+                InkExtent::Unknown
+            } else {
+                InkExtent::Empty
+            },
+        );
     }
     let Some(bounds) = geometry::path_bounds(&outline)? else {
         return Ok(InkExtent::Unknown);
@@ -433,25 +442,82 @@ pub(crate) fn frozen_path(
     stroke: Option<&super::vector::CanonicalSvgStroke>,
     clip: Option<Rect>,
 ) -> Result<InkExtent> {
-    if has_fill && (clip.is_none() || !path.has_closed_contour()) {
-        return Ok(InkExtent::Unknown);
+    let bez = path.to_kurbo();
+    let mut ink = InkExtent::Empty;
+    if has_fill {
+        let closed = geometry::close_for_fill(&bez);
+        if !closed.is_empty() {
+            let Some(bounds) = geometry::path_bounds(&closed)? else {
+                return Ok(InkExtent::Unknown);
+            };
+            if clip.is_none_or(|c| c.contains(bounds)) {
+                if bounds.width() > 0. && bounds.height() > 0. {
+                    ink = ink.union(InkExtent::Bounds(bounds));
+                }
+            } else {
+                let clip = clip.expect("clipped fill");
+                ink = ink.union(geometry::filled_path(
+                    &closed,
+                    path.get_fill_rule(),
+                    clip,
+                    Precision::Continuous,
+                )?);
+            }
+        }
+    }
+    if let Some(stroke) = stroke {
+        ink = ink.union(stroke_ink(&bez, stroke, clip)?);
+    }
+    Ok(ink)
+}
+
+/// Exact clipped extent for a frozen path under straight-edged path clip masks.
+pub(crate) fn frozen_path_masked(
+    path: &crate::elements::Path2D,
+    has_fill: bool,
+    stroke: Option<&super::vector::CanonicalSvgStroke>,
+    clip: Rect,
+    masks: &[geometry::ClipPath],
+) -> Result<InkExtent> {
+    if masks.is_empty() {
+        return frozen_path(path, has_fill, stroke, Some(clip));
     }
     let bez = path.to_kurbo();
     let mut ink = InkExtent::Empty;
     if has_fill {
-        let clip = clip.expect("clipped fill");
-        if geometry::path_bounds(&bez)?.is_some_and(|bounds| clip.contains(bounds)) {
-            return Ok(InkExtent::Unknown);
+        let closed = geometry::close_for_fill(&bez);
+        if !closed.is_empty() {
+            ink = ink.union(geometry::intersect_fill(
+                &closed,
+                path.get_fill_rule(),
+                clip,
+                masks,
+            )?);
         }
-        ink = geometry::filled_path(
-            &geometry::close_for_fill(&bez),
-            path.get_fill_rule(),
-            clip,
-            Precision::Continuous,
-        )?;
     }
     if let Some(stroke) = stroke {
-        ink = ink.union(stroke_ink(&bez, stroke, clip)?);
+        if stroke.gap_paint.is_some() || stroke.dasharray.is_some() {
+            return Ok(InkExtent::Unknown);
+        }
+        let outline = stroke_outline(
+            bez.iter(),
+            stroke.width,
+            stroke.cap,
+            stroke.join,
+            stroke.miter_limit,
+        );
+        if outline.is_empty() {
+            if stroke.cap != LineCap::Butt && !bez.elements().is_empty() {
+                return Ok(InkExtent::Unknown);
+            }
+        } else {
+            ink = ink.union(geometry::intersect_fill(
+                &outline,
+                FillRule::NonZero,
+                clip,
+                masks,
+            )?);
+        }
     }
     Ok(ink)
 }
@@ -463,8 +529,14 @@ fn stroke_ink(
     stroke: &super::vector::CanonicalSvgStroke,
     clip: Option<Rect>,
 ) -> Result<InkExtent> {
-    if stroke.cap != LineCap::Butt || stroke.gap_paint.is_some() {
+    if stroke.gap_paint.is_some() {
         return Ok(InkExtent::Unknown);
+    }
+    if stroke.cap != LineCap::Butt {
+        if stroke.dasharray.is_some() {
+            return Ok(InkExtent::Unknown);
+        }
+        return outlined_stroke(path, stroke, clip);
     }
     if path.iter().any(|e| {
         matches!(

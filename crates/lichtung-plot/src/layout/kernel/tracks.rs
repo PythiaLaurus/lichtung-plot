@@ -310,9 +310,20 @@ pub(crate) fn allocate_grid_axis(
     let mut tracks = admitted(base.len())?;
     tracks.extend_from_slice(base);
     if let Some(em) = declared_em {
-        for track in &mut tracks {
+        let mut occupied = admitted(base.len())?;
+        occupied.resize(base.len(), false);
+        for child in children {
+            for slot in &mut occupied[child.start..child.start + child.span] {
+                *slot = true;
+            }
+        }
+        for (track, &is_occupied) in tracks.iter_mut().zip(&occupied) {
             track.min = track.min.max(1);
-            track.preferred = track.preferred.max(track.min).max(em);
+            track.preferred = if is_occupied {
+                track.preferred.max(track.min)
+            } else {
+                track.preferred.max(track.min).max(em)
+            };
             track.flexible = true;
         }
     }

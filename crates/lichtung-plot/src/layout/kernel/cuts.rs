@@ -759,15 +759,23 @@ pub(crate) fn allocate_cut_axis(
         .ok_or_else(|| Error::Render("Canvas cut constraint count overflowed".into()))?;
     let mut constraints = admitted(constraint_count)?;
     let track_pref = i128::from(declared_em.unwrap_or(1).max(1));
+    let mut occupied = admitted(track_count)?;
+    occupied.resize(track_count, false);
+    for child in children {
+        for slot in &mut occupied[child.start..child.start + child.span] {
+            *slot = true;
+        }
+    }
     for (track, edges) in insets.iter().enumerate() {
         crate::operation::check()?;
         let inset_sum = i128::from(edges[0]) + i128::from(edges[1]);
         let (rate, constant) = linear_span(track, track);
+        let pref = if occupied[track] { 1 } else { track_pref };
         constraints.push(AxisConstraint {
             start: track,
             end: track,
             hard_total: 1 + inset_sum,
-            pref_total: track_pref + inset_sum,
+            pref_total: pref + inset_sum,
             kind: FitKind::TrackOrResidual,
             address: &scope.address,
             slope: rate,
