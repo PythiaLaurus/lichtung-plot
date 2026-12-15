@@ -151,8 +151,8 @@ impl PyImageAsset {
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq)]
-struct PyPositionComponent {
-    native: PositionComponent,
+pub(crate) struct PyPositionComponent {
+    pub(crate) native: PositionComponent,
 }
 
 #[pymethods]
@@ -169,6 +169,13 @@ impl PyPositionComponent {
     }
 
     #[staticmethod]
+    fn fraction(#[pyo3(from_py_with=crate::input::numeric_argument)] value: f64) -> PyResult<Self> {
+        Ok(Self {
+            native: PositionComponent::fraction(value).map_err(crate::native_error)?,
+        })
+    }
+
+    #[staticmethod]
     fn percent(#[pyo3(from_py_with=crate::input::numeric_argument)] value: f64) -> PyResult<Self> {
         Ok(Self {
             native: PositionComponent::percent(value).map_err(crate::native_error)?,
@@ -180,6 +187,14 @@ impl PyPositionComponent {
         Ok(Self {
             native: PositionComponent::px(value).map_err(crate::native_error)?,
         })
+    }
+
+    fn get_fraction(&self) -> f64 {
+        self.native.get_fraction()
+    }
+
+    fn get_offset(&self) -> f64 {
+        self.native.get_offset()
     }
 }
 

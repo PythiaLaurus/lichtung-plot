@@ -42,7 +42,7 @@ from .elements import (
     SignificanceTarget,
 )
 from .formatting import NumericTarget, _FixedNumericTarget
-from .layout import BoundaryRef, FacetCell, LayoutReport, PanelPath, PanelSlot
+from .layout import BoundaryRef, FacetCell, LayoutReport, PanelPath, PanelSlot, PositionComponent
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -3566,6 +3566,24 @@ class Canvas:
     @staticmethod
     def grid(rows: int, columns: int) -> Canvas:
         return Canvas._from_owner(_native._CanvasOwner.grid(rows, columns))
+
+    @staticmethod
+    def split(
+        *, x_cuts: Sequence[PositionComponent | float] = (),
+        y_cuts: Sequence[PositionComponent | float] = (),
+    ) -> Canvas:
+        """Create a zero-based grid partitioned by explicit CSS-pixel or fraction cuts."""
+        return Canvas._from_owner(
+            _native._CanvasOwner.split(x_cuts=x_cuts, y_cuts=y_cuts)
+        )
+
+    def get_x_cuts(self) -> tuple[PositionComponent, ...]:
+        """Read declared horizontal cuts in declaration order."""
+        return self._owner.get_x_cuts()
+
+    def get_y_cuts(self) -> tuple[PositionComponent, ...]:
+        """Read declared vertical cuts in declaration order."""
+        return self._owner.get_y_cuts()
 
     def get_recipe(self, *, scope: Literal["full", "style", "layout"] = "full",
                    cancel: CancelToken | None = None) -> _native.Recipe:

@@ -108,6 +108,16 @@ insertion, without keeping the external Python Plot alive. `panel` takes
 keyword-only `row_span`, `column_span` and `overwrite`; overwrite removes entire
 intersecting owners, not just the covered cells.
 
+`Canvas.split(*, x_cuts=(), y_cuts=())` returns an ordinary `Canvas` grid cut at
+an ordered `Sequence` of CSS-pixel numbers (excluding bool) or
+`layout.PositionComponent` values (`fraction(f)`, `percent(v)`, `px(v)` or the
+two-argument constructor). Cuts keep
+declaration order and the same default-theme, panel, copy, overwrite and native
+recipe rules as `Canvas.grid`; `get_x_cuts()` and `get_y_cuts()` return
+`PositionComponent` tuples, whose `get_fraction()` and `get_offset()` read the
+declaration. Out-of-bounds, coincident or inverted cuts fail rather than being
+sorted or ignored, and Full/Layout recipes reject split canvases.
+
 `with Theme.context(theme): ...` sets the default for new figures in that
 Python context. Plot and Canvas expose separate `theme` and `default_theme`
 slots with matching getters; either can be cleared using `None`. A child
