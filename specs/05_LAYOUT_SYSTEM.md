@@ -2902,8 +2902,22 @@ extent is represented separately from known empty.
 Canvas, native text-panel content, a sealed image, or an existing frozen
 output. Choose one target: a CSS point (`at`), a box, or the complete
 allocation of an unfilled reserved or vacant slot in a frozen report. `PlacePoint` can use a rectangle anchor,
-offsets, or independent fractional x and y references. `BoxTarget` can
-resolve two corners and absolute CSS-pixel insets.
+offsets, or independent x and y references. Each `RectAxisPosition` component
+is either a fractional coordinate of an actual layout rectangle
+(`RectRef::x/y`: 0 and 1 select the left/right or top/bottom edge, with
+intermediate values selecting that share of the rectangle's span) or a finite
+fixed CSS-pixel coordinate in the same base frame. The two axes may mix
+rectangles and fixed coordinates independently; every rectangular reference
+must resolve against the same frozen base report, after which one signed
+CSS-pixel offset is applied to the combined point. Two fixed axes normalize to
+`xy`. `BoxTarget` can resolve two such corners and absolute CSS-pixel insets;
+invalid inner boxes are rejected through the same resolution path.
+
+Recipe capture preserves the existing rectangle-component field table and
+encodes a fixed component as a finite CSS-pixel scalar without evaluating it
+to a computed coordinate. Pure fixed axis points use the canonical `xy`
+representation, while layout codec and schema remain projected from one
+native declaration source and round-trip with the same placement geometry.
 
 At-placement dimensions constrain newly prepared native content; fixed
 content uses its intrinsic ratio to infer an omitted dimension. The anchor

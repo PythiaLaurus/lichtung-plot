@@ -44795,24 +44795,31 @@
       "type": "object"
     },
     "RectAxisPosition": {
-      "additionalProperties": false,
-      "properties": {
-        "axis": {
-          "$ref": "#/$defs/AxisRef"
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "$ref": "#/$defs/AxisRef"
+            },
+            "fraction": {
+              "$ref": "#/$defs/f64"
+            },
+            "rect": {
+              "$ref": "#/$defs/RectRef"
+            }
+          },
+          "required": [
+            "rect",
+            "axis",
+            "fraction"
+          ],
+          "type": "object"
         },
-        "fraction": {
+        {
           "$ref": "#/$defs/f64"
-        },
-        "rect": {
-          "$ref": "#/$defs/RectRef"
         }
-      },
-      "required": [
-        "rect",
-        "axis",
-        "fraction"
-      ],
-      "type": "object"
+      ]
     },
     "RectRef": {
       "oneOf": [

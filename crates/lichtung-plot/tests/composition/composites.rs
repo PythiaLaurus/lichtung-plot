@@ -239,3 +239,45 @@ fn extending_a_native_chain_preserves_physical_size_until_viewport_changes(
     assert_eq!(second.layout_report()?, base.layout_report()?);
     Ok(())
 }
+
+#[test]
+fn mixed_axes_keep_direction_offset_and_recipe_target() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::PlacePoint;
+    use lichtung_plot::recipe::{Bindings, Recipe};
+
+    let base = image(100, 80, [255; 4]);
+    let green = image(10, 10, [0, 255, 0, 255]);
+    let blue = image(10, 10, [0, 0, 255, 255]);
+    let viewport = RectRef::viewport();
+    let x_from_rect = PlacePoint::axes(viewport.x(0.5)?, 60.)?.offset(15., -16.)?;
+    let y_from_rect = PlacePoint::axes(12., viewport.y(0.5)?)?.offset(15., -16.)?;
+
+    let placement = Placement::at(&green, x_from_rect)?;
+    let recipe = placement.get_recipe()?;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("placement.toml");
+    recipe.write(&path)?;
+    let declaration = std::fs::read_to_string(&path)?;
+    let document: toml_edit::DocumentMut = declaration.parse().expect("recipe TOML");
+    let at = &document["placements"][0]["at"];
+    assert_eq!(at["y"].as_float(), Some(60.));
+    assert_eq!(at["x"]["axis"].as_str(), Some("x"));
+    assert_eq!(at["x"]["fraction"].as_float(), Some(0.5));
+    let offset = at["offset"].as_array().expect("offset array");
+    assert_eq!(
+        offset.get(0).and_then(toml_edit::Value::as_float),
+        Some(15.)
+    );
+    assert_eq!(
+        offset.get(1).and_then(toml_edit::Value::as_float),
+        Some(-16.)
+    );
+
+    let bindings = Bindings::new().bind("placement_0_asset", &green)?;
+    let mut items = Recipe::read(&path)?.placements_with(&bindings)?;
+    items.push(Placement::at(&blue, y_from_rect)?);
+    let pixels = base.compose(items)?.pixels()?;
+    assert_eq!(sample(&pixels, 70., 49.), [0, 255, 0, 255]);
+    assert_eq!(sample(&pixels, 32., 29.), [0, 0, 255, 255]);
+    Ok(())
+}

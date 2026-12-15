@@ -14,7 +14,9 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     paint::{BoundaryRef, PaintBatchRef, PaintRole},
-    place::{Anchor, BoxTarget, PlacePoint, PointTarget, RectAxisPosition, RectTarget},
+    place::{
+        Anchor, AxisPosition, BoxTarget, PlacePoint, PointTarget, RectAxisPosition, RectTarget,
+    },
     report::{LayoutRole, Rect, RectRef, RefKind},
     FacetCell, Insets, MarginalRegion, PanelPath, PanelStep,
 };
@@ -496,18 +498,33 @@ const RECT_AXIS_FIELDS: &[grammar::Field] = &[
 
 impl Codec for RectAxisPosition {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, RECT_AXIS_FIELDS)
+        grammar::any_of([
+            grammar::record(ctx, RECT_AXIS_FIELDS),
+            ctx.reference::<f64>(),
+        ])
     }
 
     fn encode(&self) -> Value {
-        let mut fields = InlineTable::new();
-        fields.insert("rect", self.reference.encode());
-        fields.insert("axis", self.axis.encode());
-        fields.insert("fraction", self.fraction.encode());
-        fields.into()
+        match &self.source {
+            AxisPosition::Fixed(value) => value.encode(),
+            AxisPosition::Rect {
+                reference,
+                axis,
+                fraction,
+            } => {
+                let mut fields = InlineTable::new();
+                fields.insert("rect", reference.encode());
+                fields.insert("axis", axis.encode());
+                fields.insert("fraction", fraction.encode());
+                fields.into()
+            }
+        }
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if item.is_float() || item.is_integer() {
+            return RectAxisPosition::try_from(f64::decode(item, None)?);
+        }
         let fields = grammar::record_fields(item, RECT_AXIS_FIELDS)?;
         let rect: RectRef = field(fields, "rect", None)?;
         let fraction = field(fields, "fraction", None)?;
@@ -612,7 +629,9 @@ impl Codec for PlacePoint {
             p
         } else {
             grammar::record_fields(item, POINT_AXES)?;
-            Self::axes(field(fields, "x", None)?, field(fields, "y", None)?)?
+            let x: RectAxisPosition = field(fields, "x", None)?;
+            let y: RectAxisPosition = field(fields, "y", None)?;
+            Self::axes(x, y)?
         };
         if let Some(offset) = fields.get("offset") {
             let [x, y] = exact_pair(offset)?;

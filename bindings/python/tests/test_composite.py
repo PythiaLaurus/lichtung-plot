@@ -45,6 +45,19 @@ def test_flat_chain_origin_shared_entry_points_and_png_defaults(tmp_path):
     assert page.render().width == 260
 
 
+def test_place_point_axes_converts_mixed_components_and_rejects_booleans():
+    import numpy as np
+    from lichtung_plot.layout import PlacePoint, RectRef
+
+    viewport = RectRef.viewport()
+    assert PlacePoint.axes(12, 60) == PlacePoint.xy(12., 60.)
+    PlacePoint.axes(viewport.x(0.5), 20.).offset(3., -4.)
+    PlacePoint.axes(12., viewport.y(0.5)).offset(3., -4.)
+    for bad in (True, np.bool_(True), "12"):
+        with pytest.raises(TypeError):
+            PlacePoint.axes(bad, 20.)
+
+
 def test_placement_captures_actual_owner_and_pins_callbacks():
     plot = scatter(x=[0, 1, 2], y=[2, 1, 2]).size(520, 360).title("Captured")
 
