@@ -764,6 +764,39 @@ impl AuthoredElementsSnapshot {
     }
 }
 
+fn paint_uses_data_space(paint: &Paint) -> bool {
+    match paint {
+        Paint::Linear(g) => matches!(
+            &g.space,
+            PaintSpace::Coordinates(t) if t.uses_data_x() || t.uses_data_y()
+        ),
+        Paint::Radial(g) => matches!(
+            &g.space,
+            PaintSpace::Coordinates(t) if t.uses_data_x() || t.uses_data_y()
+        ),
+        Paint::Solid(_) | Paint::Hatch(_) | Paint::Tile(_) => false,
+    }
+}
+
+fn stroke_uses_data_space(stroke: &Stroke) -> bool {
+    paint_uses_data_space(stroke.get_paint())
+        || stroke
+            .get_pattern()
+            .get_gap_paint()
+            .is_some_and(paint_uses_data_space)
+}
+
+fn path_effect_uses_data_space(effect: &PathEffect) -> bool {
+    match effect {
+        PathEffect::Normal | PathEffect::Shadow { .. } => false,
+        PathEffect::Stroke { stroke, .. } => stroke_uses_data_space(stroke),
+        PathEffect::Paint { fill, stroke, .. } => {
+            fill.as_ref().is_some_and(paint_uses_data_space)
+                || stroke.as_ref().is_some_and(stroke_uses_data_space)
+        }
+    }
+}
+
 pub(crate) fn element_uses_data_space(el: &Element) -> bool {
     if el
         .transform
@@ -780,18 +813,25 @@ pub(crate) fn element_uses_data_space(el: &Element) -> bool {
                 ..
             }) if t.uses_data_x() || t.uses_data_y()
         )
+        || matches!(&el.fill, StyleOverride::Set(p) if paint_uses_data_space(p))
+        || matches!(&el.stroke, StyleOverride::Set(s) if stroke_uses_data_space(s))
+        || matches!(&el.point_outline, StyleOverride::Set(s) if stroke_uses_data_space(s))
+        || el.path_effects.iter().any(path_effect_uses_data_space)
     {
         return true;
     }
     match &el.kind {
         ElementKind::Markers { .. } => true,
+        ElementKind::PathText { guide, .. } => {
+            !matches!(guide.carrier, crate::elements::PathTextCarrier::Path(_))
+        }
         ElementKind::Group { children } => children.iter().any(element_uses_data_space),
         _ => false,
     }
 }
 
 pub(crate) fn layer_uses_data_bindings(layer: &AuthoredLayer) -> bool {
-    layer.row_count().is_some()
+    layer.has_column_bindings()
         || layer.has_custom_callback()
         || layer
             .transform

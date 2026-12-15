@@ -281,3 +281,23 @@ fn mixed_axes_keep_direction_offset_and_recipe_target() -> lichtung_plot::Result
     assert_eq!(sample(&pixels, 32., 29.), [0, 0, 255, 255]);
     Ok(())
 }
+
+#[test]
+fn bare_segment_composes_in_local_space_without_data_binding_misclassification(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        style::{LineCap, Stroke},
+        Color, Element,
+    };
+
+    let red = Color::rgb(255, 0, 0);
+    let seg = Element::segment(-5., 0., 15., 0.)?.stroke(Stroke::new(red, 2.)?.cap(LineCap::Butt));
+    let out = image(70, 40, [255; 4]).compose([Placement::at(seg, (5., 5.))?])?;
+    let pixels = out.pixels()?;
+    assert_eq!(sample(&pixels, 5.5, 5.5), [255, 0, 0, 255]);
+    assert_eq!(sample(&pixels, 24.5, 6.5), [255, 0, 0, 255]);
+    assert_eq!(sample(&pixels, 4.5, 5.5), [255, 255, 255, 255]);
+    assert_eq!(sample(&pixels, 25.5, 5.5), [255, 255, 255, 255]);
+    assert_eq!(sample(&pixels, 15.0, 7.5), [255, 255, 255, 255]);
+    Ok(())
+}
