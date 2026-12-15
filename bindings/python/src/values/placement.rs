@@ -118,7 +118,7 @@ impl PyPlacePoint {
         if pair.len() != 2 {
             return Err(PyTypeError::new_err("projected point requires x and y"));
         }
-        let coords = (
+        let coords: (f64, f64) = (
             crate::input::numeric_argument(&pair.get_item(0)?)?,
             crate::input::numeric_argument(&pair.get_item(1)?)?,
         );

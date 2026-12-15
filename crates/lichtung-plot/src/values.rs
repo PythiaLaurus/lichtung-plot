@@ -734,6 +734,41 @@ impl CategoryValues {
         self.key_at(self.iter().position(|value| value == Some(level))?)
     }
 
+    /// Resolve every distinct level to its original identity in one row scan.
+    pub(crate) fn level_keys(&self) -> crate::Result<Vec<RawKey>> {
+        if self.original_keys.is_none() {
+            return collect_source(
+                self.levels
+                    .iter()
+                    .map(|level| Ok(RawKey::from(level.as_str()))),
+            );
+        }
+        let mut keys = Vec::new();
+        reserve_source(&mut keys, self.levels.len())?;
+        keys.resize(self.levels.len(), None);
+        for (row, &code) in self.codes.iter().enumerate() {
+            crate::operation::check()?;
+            if !self.validity.is_valid(row) {
+                continue;
+            }
+            let index = usize::try_from(code).map_err(|_| {
+                Error::Data("categorical level index exceeds machine capacity".into())
+            })?;
+            if let Some(slot) = keys.get_mut(index) {
+                if slot.is_none() {
+                    *slot = self.key_at(row);
+                }
+            }
+        }
+        collect_source(self.levels.iter().enumerate().map(|(index, level)| {
+            Ok(keys
+                .get(index)
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| RawKey::from(level.as_str())))
+        }))
+    }
+
     pub(crate) fn key_at(&self, slot: usize) -> Option<RawKey> {
         match self.original_keys.as_deref() {
             None => self.get(slot)?.map(RawKey::from),

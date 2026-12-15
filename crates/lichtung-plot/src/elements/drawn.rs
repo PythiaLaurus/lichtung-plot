@@ -14,6 +14,7 @@ use std::sync::{Arc, OnceLock};
 use crate::coordinates::AxisRef;
 use crate::data::{GroupKey, InstanceId};
 use crate::elements::drawn_store::HiddenMember;
+use crate::elements::projection::PanelProjectionMetadata;
 use crate::elements::{
     ElementRef, ElementRole, ElementSelection, ElementSide, LayerSlot, MemberKey, Path2D,
 };
@@ -636,6 +637,7 @@ pub(crate) struct CapturedPanelProjection {
     pub(crate) root_size: (f64, f64),
     pub(crate) root_id: InstanceId,
     pub(crate) axis_kinds: [PanelAxisKind; 2],
+    pub(crate) metadata: PanelProjectionMetadata,
 }
 
 impl Clone for CapturedPanelProjection {
@@ -646,6 +648,7 @@ impl Clone for CapturedPanelProjection {
             root_size: self.root_size,
             root_id: self.root_id.clone(),
             axis_kinds: self.axis_kinds,
+            metadata: self.metadata.clone(),
         }
     }
 }
@@ -656,41 +659,38 @@ impl CapturedPanelProjection {
             && !matches!(self.axis_kinds[1], PanelAxisKind::Unprojected)
     }
 
-    pub(crate) fn project_numeric_css(&self, point: (f64, f64)) -> Result<(f64, f64)> {
+    pub(crate) fn project_position_css(
+        &self,
+        point: &crate::coordinates::DataPosition,
+    ) -> Result<(f64, f64)> {
         for (axis_name, kind) in ["x-axis", "y-axis"].into_iter().zip(self.axis_kinds) {
-            match kind {
-                PanelAxisKind::Numeric => {}
-                PanelAxisKind::Temporal(temp) => {
-                    return Err(Error::Data(
-                        format!(
-                            "PlacePoint::project requires numeric primary axes; {axis_name} at {:?} is temporal ({})",
-                            self.panel,
-                            temp.label()
-                        )
-                        .into(),
-                    ));
-                }
-                PanelAxisKind::Categorical => {
-                    return Err(Error::Data(
-                        format!(
-                            "PlacePoint::project requires numeric primary axes; {axis_name} at {:?} is categorical",
-                            self.panel
-                        )
-                        .into(),
-                    ));
-                }
-                PanelAxisKind::Unprojected => {
-                    return Err(Error::Data(
-                        format!(
-                            "panel {:?} has no scientific {axis_name} projection",
-                            self.panel
-                        )
-                        .into(),
-                    ));
-                }
+            if matches!(kind, PanelAxisKind::Unprojected) {
+                return Err(Error::Data(
+                    format!(
+                        "panel {:?} has no scientific {axis_name} projection",
+                        self.panel
+                    )
+                    .into(),
+                ));
             }
         }
-        let (px, py_up) = self.projection.0.try_project(point.0, point.1)?;
+        let x = self
+            .metadata
+            .resolve_side(0, point.get_x(), "x-axis")?
+            .ok_or_else(|| {
+                Error::Data(
+                    "project x-axis: coordinate is absent from the frozen panel axis".into(),
+                )
+            })?;
+        let y = self
+            .metadata
+            .resolve_side(1, point.get_y(), "y-axis")?
+            .ok_or_else(|| {
+                Error::Data(
+                    "project y-axis: coordinate is absent from the frozen panel axis".into(),
+                )
+            })?;
+        let (px, py_up) = self.projection.0.try_project(x, y)?;
         let css_y = self.root_size.1 - py_up;
         if !px.is_finite() || !css_y.is_finite() {
             return Err(Error::Data(

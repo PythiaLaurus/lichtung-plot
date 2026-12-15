@@ -237,6 +237,7 @@ fn capture_winning_panel_projections(
     plan: &MeasuredOwnedPlan,
 ) -> Result<Vec<crate::elements::drawn::CapturedPanelProjection>, Error> {
     use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
+    use crate::elements::projection::PanelProjectionMetadata;
     use crate::layout::interior::MarkPayload;
 
     fn push_panel(
@@ -270,6 +271,7 @@ fn capture_winning_panel_projections(
                             root_size,
                             root_id: root_id.clone(),
                             axis_kinds: [PanelAxisKind::Numeric; 2],
+                            metadata: PanelProjectionMetadata::default(),
                         },
                     )?;
                 }
@@ -284,11 +286,16 @@ fn capture_winning_panel_projections(
                             root_size,
                             root_id: root_id.clone(),
                             axis_kinds: [PanelAxisKind::Numeric; 2],
+                            metadata: PanelProjectionMetadata::default(),
                         },
                     )?;
                 }
             }
             _ => {
+                let metadata = crate::elements::projection::PanelProjectionMetadata::capture(
+                    registered,
+                    &plot.result.layout,
+                )?;
                 push_panel(
                     &mut panels,
                     CapturedPanelProjection {
@@ -299,6 +306,7 @@ fn capture_winning_panel_projections(
                         root_size,
                         root_id,
                         axis_kinds: panel_axis_kinds(registered, plot),
+                        metadata,
                     },
                 )?;
             }

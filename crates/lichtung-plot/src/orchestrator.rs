@@ -311,13 +311,16 @@ fn finish_selected_interior(
         }
     }
     if let Some(pick_arc) = &context.operation.pick_collector {
+        let metadata = crate::elements::projection::PanelProjectionMetadata::capture(
+            context.registered,
+            &result.layout,
+        )?;
         if let Ok(mut guard) = pick_arc.lock() {
             guard.ensure_panel_projection(
                 &panel_path,
                 result.layout.projection.clone(),
                 root_h,
-                [host_temporal[0].cloned(), host_temporal[1].cloned()],
-                host_cat_vecs.clone(),
+                metadata,
                 source.layer_draw_order_spec().to_vec(),
             );
         }

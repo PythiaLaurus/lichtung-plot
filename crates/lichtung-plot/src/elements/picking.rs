@@ -282,8 +282,7 @@ pub(crate) struct PanelProjectionRecord {
     pub(crate) panel: PanelPath,
     pub(crate) projection: Projection,
     pub(crate) root_height: f64,
-    pub(crate) temporal: [Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
-    pub(crate) categories: [Option<Vec<(crate::data::RawKey, f64)>>; 2],
+    pub(crate) metadata: crate::elements::projection::PanelProjectionMetadata,
 }
 
 /// Per-render collector stored inside `OperationContext` only during `render_for_picking()`.
@@ -402,8 +401,7 @@ impl PickCollector {
         panel: &PanelPath,
         projection: Projection,
         root_height: f64,
-        temporal: [Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
-        categories: [Option<Vec<(crate::data::RawKey, f64)>>; 2],
+        metadata: crate::elements::projection::PanelProjectionMetadata,
         layer_order: Vec<LayerSlot>,
     ) {
         let bucket = self.panels.entry(panel.clone()).or_default();
@@ -411,8 +409,7 @@ impl PickCollector {
             panel: panel.clone(),
             projection,
             root_height,
-            temporal,
-            categories,
+            metadata,
         });
         bucket.layer_order = layer_order;
     }
@@ -425,18 +422,15 @@ impl PickCollector {
         layer_order: Vec<LayerSlot>,
     ) {
         let bucket = self.panels.entry(panel.clone()).or_default();
-        let (temporal, categories) = bucket
+        let metadata = bucket
             .projection
             .take()
-            .map_or(([None, None], [None, None]), |prev| {
-                (prev.temporal, prev.categories)
-            });
+            .map_or_else(Default::default, |prev| prev.metadata);
         bucket.projection = Some(PanelProjectionRecord {
             panel: panel.clone(),
             projection,
             root_height,
-            temporal,
-            categories,
+            metadata,
         });
         bucket.primary_owners.clear();
         bucket.layer_order = layer_order;
@@ -738,13 +732,13 @@ impl PickFrame {
     pub fn axis_kinds(&self, panel: Option<&PanelPath>) -> Result<[PickAxisKind; 2]> {
         let rec = self.resolve_projection(panel)?;
         Ok(std::array::from_fn(|side| {
-            if let Some(temp) = &rec.temporal[side] {
+            if let Some(temp) = &rec.metadata.temporal[side] {
                 match temp.kind {
                     crate::coordinates::time::TemporalKind::Date => PickAxisKind::Date,
                     crate::coordinates::time::TemporalKind::Instant => PickAxisKind::Instant,
                     crate::coordinates::time::TemporalKind::Duration => PickAxisKind::Duration,
                 }
-            } else if rec.categories[side].is_some() {
+            } else if rec.metadata.categories[side].is_some() {
                 PickAxisKind::Categorical
             } else {
                 PickAxisKind::Numeric
@@ -770,49 +764,6 @@ impl PickFrame {
         self.project_with(Some(panel), &point.into_data_position()?)
     }
 
-    fn resolve_side_coord(
-        rec: &PanelProjectionRecord,
-        side: usize,
-        coord: &crate::coordinates::DataCoordinate,
-    ) -> Result<Option<f64>> {
-        use crate::coordinates::time::TemporalKind;
-        use crate::text::position::DataValue;
-        let axis_name = if side == 0 { "x-axis" } else { "y-axis" };
-        if let Some(temp) = &rec.temporal[side] {
-            let raw = match (&coord.0, temp.kind) {
-                (DataValue::Date(d), TemporalKind::Date) => i128::from(d.days_since_epoch()),
-                (DataValue::Instant(ts), TemporalKind::Instant) => ts.unix_ns(),
-                (DataValue::Duration(dur), TemporalKind::Duration) => dur.nanoseconds(),
-                _ => {
-                    return Err(Error::Data(
-                        format!(
-                            "project {axis_name}: expected {} coordinate matching the actual temporal axis",
-                            temp.kind.label()
-                        )
-                        .into(),
-                    ));
-                }
-            };
-            return Ok(Some(temp.to_display(raw)?));
-        }
-        if let Some(cats) = &rec.categories[side] {
-            return match &coord.0 {
-                DataValue::Category(key) => Ok(cats
-                    .iter()
-                    .find_map(|(hk, pos)| (hk == key.as_ref()).then_some(*pos))),
-                _ => Err(Error::Data(
-                    format!("project {axis_name}: expected categorical key coordinate matching the actual axis").into(),
-                )),
-            };
-        }
-        match &coord.0 {
-            DataValue::Numeric(v) => Ok(Some(v.get())),
-            _ => Err(Error::Data(
-                format!("project {axis_name}: expected finite numeric coordinate matching the actual axis").into(),
-            )),
-        }
-    }
-
     fn unproject_side_coord(
         rec: &PanelProjectionRecord,
         side: usize,
@@ -823,7 +774,7 @@ impl PickFrame {
         if !display.is_finite() {
             return Ok(None);
         }
-        if let Some(temp) = &rec.temporal[side] {
+        if let Some(temp) = &rec.metadata.temporal[side] {
             let Some(mut raw) = temp.display_to_nearest_exact(display) else {
                 return Ok(None);
             };
@@ -848,13 +799,13 @@ impl PickFrame {
             };
             return Ok(Some(coord));
         }
-        if let Some(cats) = &rec.categories[side] {
-            if cats.is_empty() {
+        if let Some(cats) = &rec.metadata.categories[side] {
+            if cats.positions.is_empty() {
                 return Ok(None);
             }
             // Pick nearest category slot center within half-band width (supports non-uniform tracks).
             let mut best: Option<(usize, f64)> = None;
-            for (idx, (_, pos)) in cats.iter().enumerate() {
+            for (idx, (_, pos)) in cats.positions.iter().enumerate() {
                 let dist = (display - *pos).abs();
                 if best.is_none_or(|(_, bd)| dist < bd) {
                     best = Some((idx, dist));
@@ -864,9 +815,10 @@ impl PickFrame {
                 return Ok(None);
             };
             let mut half_band = 0.5_f64;
-            if cats.len() > 1 {
-                let center = cats[idx].1;
+            if cats.positions.len() > 1 {
+                let center = cats.positions[idx].1;
                 let nearest_neighbor = cats
+                    .positions
                     .iter()
                     .enumerate()
                     .filter(|(j, _)| *j != idx)
@@ -877,7 +829,7 @@ impl PickFrame {
                 }
             }
             if dist <= half_band + 1e-9 {
-                return Ok(Some(DataCoordinate::key(cats[idx].0.clone())));
+                return Ok(Some(DataCoordinate::key(cats.positions[idx].0.clone())));
             }
             return Ok(None);
         }
@@ -890,10 +842,10 @@ impl PickFrame {
         point: &DataPosition,
     ) -> Result<Option<(f64, f64)>> {
         let rec = self.resolve_projection(panel)?;
-        let Some(dx) = Self::resolve_side_coord(rec, 0, point.get_x())? else {
+        let Some(dx) = rec.metadata.resolve_side(0, point.get_x(), "x-axis")? else {
             return Ok(None);
         };
-        let Some(dy) = Self::resolve_side_coord(rec, 1, point.get_y())? else {
+        let Some(dy) = rec.metadata.resolve_side(1, point.get_y(), "y-axis")? else {
             return Ok(None);
         };
         if !dx.is_finite() || !dy.is_finite() {

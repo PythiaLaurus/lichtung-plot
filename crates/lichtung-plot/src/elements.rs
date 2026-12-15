@@ -22,6 +22,7 @@ pub use path_text::{PathText, PathTextCarrier, PathTextGuide};
 pub(crate) mod picking;
 pub(crate) mod picking_scene;
 pub(crate) mod point_labels;
+pub(crate) mod projection;
 pub use point_labels::PointLabels;
 pub(crate) mod primary_emit;
 mod reference;
