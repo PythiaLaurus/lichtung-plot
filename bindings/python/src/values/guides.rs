@@ -33,6 +33,27 @@ fn guide_orientation(value: &str) -> PyResult<Orientation> {
     }
 }
 
+fn map_ordered_sequence<'py, T>(
+    value: &Bound<'py, PyAny>,
+    mut convert: impl FnMut(&Bound<'py, PyAny>) -> PyResult<T>,
+) -> PyResult<Vec<T>> {
+    let sequence = ordered_sequence(value)?;
+    let length = sequence.len()?;
+    let mut mapped = Vec::new();
+    mapped
+        .try_reserve(length)
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for item in sequence.try_iter()? {
+        let item = item?;
+        let converted = convert(&item)?;
+        mapped
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        mapped.push(converted);
+    }
+    Ok(mapped)
+}
+
 /// Move or combine complete scientific legends at a Canvas panel.
 #[pyclass(
     name = "Legend",
@@ -540,29 +561,13 @@ impl PyLegendGroup {
         let mut native = if let Ok(palette) = palette.cast::<PyQualitativePalette>() {
             LegendGroup::swatches(&palette.get().native)
         } else {
-            let ordered = ordered_sequence(palette)?;
-            let colors = callbacks::sequence_with_messages::<Py<PyAny>>(
-                ordered.as_any(),
-                "swatch palette must not be str",
-                "swatch palette must be an indexable sequence of colors, not a mapping or iterator-only input",
-            )?
-            .into_iter()
-            .map(|item| extract_color_any(item.bind(palette.py())))
-            .collect::<PyResult<Vec<_>>>()?;
+            let colors = map_ordered_sequence(palette, extract_color_any)?;
             LegendGroup::swatches(colors)
         }
         .map_err(crate::native_error)?
         .orientation(orientation);
         if let Some(labels) = labels {
-            let ordered = ordered_sequence(labels)?;
-            let labels = callbacks::sequence_with_messages::<Py<PyAny>>(
-                ordered.as_any(),
-                "swatch labels must not be str",
-                "swatch labels must be an indexable sequence, not a mapping or iterator-only input",
-            )?
-            .into_iter()
-            .map(|item| text_value(item.bind(labels.py())))
-            .collect::<PyResult<Vec<_>>>()?;
+            let labels = map_ordered_sequence(labels, text_value)?;
             native = native.labels(labels).map_err(crate::native_error)?;
         }
         if let Some(side) = cell_size {

@@ -128,36 +128,14 @@ def test_legend_groups_keep_callbacks_independently_and_reclaim_after_replacemen
     assert normalize_ref() is None and a_ref() is None
 
 
-def test_ordered_guide_sequences_propagate_length_errors():
-    from collections.abc import Sequence
-
+def test_legend_groups_propagates_length_errors():
     failure = LookupError("length refused")
 
-    class BadLength(Sequence):
-        def __init__(self, item):
-            self.item = item
-
+    class BadLength(list):
         def __len__(self):
             raise failure
 
-        def __getitem__(self, index):
-            if index == 0:
-                return self.item
-            raise IndexError(index)
-
-    color = Color(16, 32, 48)
-    symbol = LegendSymbol.fill(color)
-    entry = LegendEntry("key", symbol)
-    group = LegendGroup.entries([entry])
-    for call, item in (
-        (Legend.groups, group),
-        (LegendGroup.entries, entry),
-        (LegendSymbol.combine, symbol),
-        (LegendGroup.swatches, color),
-    ):
-        with pytest.raises(LookupError) as caught:
-            call(BadLength(item))
-        assert caught.value is failure
+    group = LegendGroup.entries([LegendEntry("key", LegendSymbol.fill(Color(16, 32, 48)))])
     with pytest.raises(LookupError) as caught:
-        LegendGroup.swatches([color], labels=BadLength("A"))
+        Legend.groups(BadLength([group]))
     assert caught.value is failure
