@@ -41,6 +41,53 @@ pub(crate) fn ensure_live(py: Python<'_>, roots: &[Py<CallbackHolder>]) -> PyRes
     Ok(())
 }
 
+/// Associate every root of one custom projection transform with its opaque identity.
+pub(crate) fn bind_projection_identity(
+    py: Python<'_>,
+    roots: &[Py<CallbackHolder>],
+    identity: Option<&core::coordinates::ProjectionTransformId>,
+) -> PyResult<()> {
+    if let Some(identity) = identity {
+        for root in roots {
+            root.try_borrow(py)?.set_projection_identity(identity);
+        }
+    }
+    Ok(())
+}
+
+/// Retain only roots whose custom projection identity is referenced by the frozen output.
+pub(crate) fn retain_frozen_projection_roots(
+    py: Python<'_>,
+    roots: CallbackRoots,
+    output: &core::Output,
+) -> PyResult<CallbackRoots> {
+    if roots.is_empty() {
+        return Ok(roots);
+    }
+    let mut wanted = std::collections::HashSet::new();
+    wanted
+        .try_reserve(roots.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for identity in output.projection_transform_ids() {
+        wanted.insert(identity.clone());
+    }
+    let mut kept = Vec::new();
+    kept.try_reserve(roots.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for root in roots {
+        let keep = {
+            let holder = root.try_borrow(py)?;
+            holder
+                .projection_identity()
+                .is_some_and(|identity| wanted.contains(&identity))
+        };
+        if keep {
+            kept.push(root);
+        }
+    }
+    Ok(kept)
+}
+
 /// Callback result conversion must not suppress a sequence's Python length
 /// exception or panic on an unchecked first-party capacity hint.
 pub(crate) fn sequence<'py, T: FromPyObjectOwned<'py>>(
@@ -307,6 +354,7 @@ pub(crate) fn scale_functions(
             )
         },
     );
+    bind_projection_identity(py, &roots, native.transform_identity())?;
     Ok((native, roots))
 }
 
@@ -481,6 +529,7 @@ pub(crate) fn curvilinear_functions(
         core::coordinates::Coordinates::curvilinear_forward_only(domain, fwd)
             .map_err(crate::native_error)?
     };
+    bind_projection_identity(py, &roots, coords.transform_identity())?;
     Ok((coords, roots))
 }
 

@@ -80,6 +80,20 @@ impl Output {
         self.scene.layout_report()
     }
 
+    /// Lazily yield custom projection transform identities referenced by captured winning panels.
+    ///
+    /// The iterator allocates nothing, preserves panel order, may repeat an identity used by
+    /// multiple panels, and can be invoked repeatedly for the same frozen output.
+    pub fn projection_transform_ids(
+        &self,
+    ) -> impl Iterator<Item = &crate::coordinates::ProjectionTransformId> + '_ {
+        self.scene
+            .drawn_registry()
+            .into_iter()
+            .flat_map(crate::elements::drawn::DrawnRegistry::panels)
+            .flat_map(|panel| panel.projection.0.custom_transform_ids())
+    }
+
     /// Read the selected local metrics and page geometry of a native root
     /// slot (including Canvas headers), text element or layer with one
     /// unambiguous text placement. Narrow repeated labels by original row

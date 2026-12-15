@@ -283,6 +283,40 @@ fn mixed_axes_keep_direction_offset_and_recipe_target() -> lichtung_plot::Result
 }
 
 #[test]
+fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Result<()> {
+    use lichtung_plot::coordinates::{AxisInterval, AxisScale};
+    use lichtung_plot::layout::{Anchor, PanelPath, PlacePoint};
+
+    let green = image(6, 6, [0, 255, 0, 255]);
+    let frame = Plot::scatter(
+        NumericValues::new("x", [1., 10., 100.]),
+        NumericValues::new("y", [0., 1., 6.]),
+    )
+    .x_scale(AxisScale::Log10)
+    .x_limits(1., 100.)
+    .y_limits(0., 10.)
+    .y_reversed(true)
+    .y_breaks([AxisInterval::open(2., 4.)?])?
+    .size(420, 260)
+    .render_for_picking()?;
+    let (px, py) = frame.project((10., 6.))?.expect("projected point");
+    let area = frame
+        .output()
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    assert!((px - (area.left() + area.width() * 0.5)).abs() < 1.0);
+    let raster = frame
+        .output()
+        .compose([
+            Placement::at(&green, PlacePoint::project((10., 6.))?.offset(8., -6.)?)?
+                .anchor(Anchor::Center),
+        ])?
+        .pixels()?;
+    assert_eq!(sample(&raster, px + 8., py - 6.), [0, 255, 0, 255]);
+    Ok(())
+}
+
+#[test]
 fn bare_segment_composes_in_local_space_without_data_binding_misclassification(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{

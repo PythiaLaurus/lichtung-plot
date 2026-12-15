@@ -7,7 +7,7 @@ use crate::elements::AuthoredLayer;
 use crate::font::canonical::OperationContext;
 use crate::layout::fit::{FitOutcome, FitScope};
 use crate::layout::kernel::{nearest_spatial_quanta, required_length, FeedbackRound, FitKind};
-use crate::layout::{AddressRole, PaintRole, PanelPath, PixelRect, Rect};
+use crate::layout::{PaintRole, PanelPath, PixelRect, Rect};
 use crate::orchestrator::elements_draw::{
     emit_local_authored_layer, emit_local_authored_layer_captured, replay_draw_ops, DrawOp,
 };
@@ -132,6 +132,7 @@ impl ElementPanelPlan {
         request: &TextRequestContext<'_, '_>,
         operation: &OperationContext,
         scope: &FitScope,
+        owner_address: &crate::layout::ComponentAddress,
         round: &mut FeedbackRound,
     ) -> Result<FitOutcome<Self>> {
         if let Ok(mut guard) = operation.drawn_collector.lock() {
@@ -154,7 +155,7 @@ impl ElementPanelPlan {
         let avail_w = nearest_spatial_quanta(cell.width())?;
         let avail_h = nearest_spatial_quanta(cell.height())?;
         if avail_w < req_w || avail_h < req_h {
-            let owner_scope = scope.child(AddressRole::CanvasCell, anchor)?;
+            let owner_scope = FitScope::new(owner_address, scope.ordinal);
             return Ok(FitOutcome::Miss(owner_scope.failure(
                 FitKind::TrackOrResidual,
                 "Canvas local element does not fit its allocated cell",

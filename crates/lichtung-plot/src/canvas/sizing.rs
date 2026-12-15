@@ -20,6 +20,7 @@ use crate::Error;
 #[derive(Default)]
 pub(crate) struct HeightMeasurements {
     records: Vec<Option<HeightMeasurement>>,
+    free_records: Vec<Option<HeightMeasurement>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,8 +111,7 @@ impl HeightInputs {
         })?;
         let ranges = ranges.map(|range| [range.0.to_bits(), range.1.to_bits()]);
         let source = registered.source;
-        let child =
-            ComponentAddress::root().child(AddressRole::CanvasCell, owner.leaf_slot_index())?;
+        let child = ComponentAddress::root().child(owner.leaf_role(), owner.leaf_slot_index())?;
         let own_insets = [
             round.assigned_axis_gutters_quanta(&child),
             round.insets_quanta(&child, FeedbackKind::OwnedInk),
@@ -165,7 +165,12 @@ impl HeightMeasurements {
     ) -> Result<Option<f64>, Error> {
         let index = usize::try_from(owner.leaf_slot_index())
             .map_err(|_| Error::Render("content height slot overflowed".into()))?;
-        let Some(Some(entry)) = self.records.get(index) else {
+        let entries = if owner.leaf_role() == AddressRole::CanvasFreePanel {
+            &self.free_records
+        } else {
+            &self.records
+        };
+        let Some(Some(entry)) = entries.get(index) else {
             return Ok(None);
         };
         if entry.inputs.matches_assignment(inputs) && entry.inputs.guides.stable(round) {
@@ -209,7 +214,11 @@ impl HeightMeasurements {
         )?;
         let index = usize::try_from(owner.leaf_slot_index())
             .map_err(|_| Error::Render("content height slot overflowed".into()))?;
-        let entries = &mut self.records;
+        let entries = if owner.leaf_role() == AddressRole::CanvasFreePanel {
+            &mut self.free_records
+        } else {
+            &mut self.records
+        };
         let needed = index
             .checked_add(1)
             .ok_or_else(|| Error::Render("content height slot count overflowed".into()))?;
@@ -525,14 +534,14 @@ pub(super) fn grid_gutters(
     root: &Root<'_>,
     round: &FeedbackRound,
 ) -> Result<Vec<(usize, usize, EdgeSpaceRequirements)>, Error> {
+    if !source.placements.is_grid() {
+        return Ok(Vec::new());
+    }
     let grid_owner = ComponentAddress::root().child(AddressRole::CanvasGrid, 0)?;
+    let grid_len = source.placements.grid_len();
     let mut gutters = Vec::new();
-    fit::reserve(
-        &mut gutters,
-        source.placements.len(),
-        "Canvas content gutters",
-    )?;
-    for index in 0..source.placements.len() {
+    fit::reserve(&mut gutters, grid_len, "Canvas content gutters")?;
+    for index in 0..grid_len {
         let owner = grid_owner.child(
             AddressRole::CanvasCell,
             u32::try_from(index)
@@ -559,8 +568,13 @@ pub(super) fn grid_gutters(
         )?;
         let alignment = round.insets(&owner, FeedbackKind::SharedAlignment);
         for id in group {
-            let index = usize::try_from(root.plots[id.slot].scope.address.leaf_slot_index())
-                .expect("Canvas slot fits usize");
+            let Some(index) = root.plots[id.slot]
+                .scope
+                .canvas_slot
+                .filter(|&slot| slot < grid_len)
+            else {
+                continue;
+            };
             gutters[index].2.left = gutters[index].2.left.max(alignment[0]);
             gutters[index].2.right = gutters[index].2.right.max(alignment[1]);
         }
@@ -650,46 +664,7 @@ pub(super) fn measure(
             .validate(panel)?;
     }
     source.coordinate_domains(prepared, round)?;
-    let grid_owner = ComponentAddress::root().child(AddressRole::CanvasGrid, 0)?;
-    let mut gutters = Vec::new();
-    fit::reserve(
-        &mut gutters,
-        source.placements.len(),
-        "Canvas content gutters",
-    )?;
-    for index in 0..source.placements.len() {
-        let owner = grid_owner.child(
-            AddressRole::CanvasCell,
-            u32::try_from(index)
-                .map_err(|_| Error::Render("Canvas content address overflow".into()))?,
-        )?;
-        let [left, right, bottom, top] = round.assigned_axis_gutters(&owner);
-        let ink = round.insets(&owner, FeedbackKind::OwnedInk);
-        gutters.push((
-            index / source.columns,
-            index % source.columns,
-            EdgeSpaceRequirements {
-                left,
-                right,
-                bottom,
-                top: top + ink[3],
-            },
-        ));
-    }
-    for (index, group) in prepared.canvas_topology().range_groups.iter().enumerate() {
-        let owner = grid_owner.child(
-            AddressRole::CanvasRangeGroup,
-            u32::try_from(index)
-                .map_err(|_| Error::Render("Canvas range group address overflow".into()))?,
-        )?;
-        let alignment = round.insets(&owner, FeedbackKind::SharedAlignment);
-        for id in group {
-            let index = usize::try_from(prepared.plots[id.slot].scope.address.leaf_slot_index())
-                .expect("Canvas slot fits usize");
-            gutters[index].2.left = gutters[index].2.left.max(alignment[0]);
-            gutters[index].2.right = gutters[index].2.right.max(alignment[1]);
-        }
-    }
+    let gutters = grid_gutters(source, prepared, round)?;
     let (guide, guide_gap) = if let Some(slot) = &prepared.canvas_topology().shared_guide {
         use crate::decorations::legend::Legend;
         (
