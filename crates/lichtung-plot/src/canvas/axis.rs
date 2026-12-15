@@ -95,6 +95,72 @@ impl AxisSource {
             .or_else(|| supplier.axes.label(side))
     }
 
+    fn borrowed_secondary(
+        &self,
+        supplier: &PlotRegistration<'_>,
+    ) -> Result<Option<(AxisRef, crate::coordinates::SecondaryAxis)>> {
+        let Some(reference) = self.borrowed_ref() else {
+            return Ok(None);
+        };
+        let AxisRef::Secondary { side, index } = &reference.axis else {
+            return Ok(None);
+        };
+        let declaration = supplier
+            .source
+            .secondary_axes_spec()
+            .iter()
+            .filter(|axis| axis.side() == *side)
+            .nth(*index)
+            .ok_or_else(|| {
+                Error::Data(
+                    format!(
+                        "borrowed secondary axis {}[{}] does not exist on the source Plot",
+                        side.as_str(),
+                        index
+                    )
+                    .into(),
+                )
+            })?;
+        let effective = supplier.source.effective_secondary_axis(
+            declaration,
+            *index,
+            None,
+            &supplier.scope.panel_path(),
+        )?;
+        Ok(Some((reference.axis.clone(), effective)))
+    }
+
+    fn borrowed_secondary_title<'a>(
+        &'a self,
+        secondary: &'a crate::coordinates::SecondaryAxis,
+    ) -> Option<&'a crate::Text> {
+        if !self.parts.title {
+            return None;
+        }
+        self.borrowed_title_override()
+            .or(secondary.get_options().label.as_ref())
+    }
+
+    fn borrowed_secondary_labels(
+        options: &crate::coordinates::AxisOptions,
+    ) -> Result<Option<Vec<crate::Text>>> {
+        if let Some(ticks) = &options.exact_ticks {
+            return crate::data::source::collect_source(
+                ticks
+                    .iter()
+                    .map(|tick| Ok(crate::Text::new(tick.label.as_str()))),
+            )
+            .map(Some);
+        }
+        if options.has_display_ticks() {
+            return crate::data::source::collect_source(
+                options.display_labels().map(crate::Text::try_copy),
+            )
+            .map(Some);
+        }
+        Ok(None)
+    }
+
     pub(super) fn census(
         &self,
         cell: &ComponentAddress,
@@ -143,6 +209,40 @@ impl AxisSource {
             return Ok(());
         }
         let owner = self.address(cell)?;
+        if let Some((_, secondary)) = self.borrowed_secondary(supplier)? {
+            let options = secondary.get_options();
+            if !options.visible {
+                return Ok(());
+            }
+            PreparedTextRequirement::push_authored(
+                requirements,
+                owner.clone(),
+                PreparedTextRole::AxisTitle,
+                if self.parts.title {
+                    self.borrowed_title_override().or(options.label.as_ref())
+                } else {
+                    None
+                },
+                &theme.typography.axes.axis_title,
+                false,
+                Some(stage),
+            )?;
+            if !self.major_labels(theme) {
+                return Ok(());
+            }
+            let Some(exact_labels) = Self::borrowed_secondary_labels(options)? else {
+                return Ok(());
+            };
+            let role = theme.tick_text_appearance(self.orientation());
+            let labels = DisplayTick::visible_labels(exact_labels.iter(), role)?;
+            return crate::layout::text::push_tick_labels(
+                requirements,
+                &owner,
+                labels,
+                role,
+                Some(stage),
+            );
+        }
         PreparedTextRequirement::push_authored(
             requirements,
             owner.clone(),
@@ -306,6 +406,9 @@ impl AxisSource {
         if !self.visible {
             return Ok(intrinsic);
         }
+        if let Some((_, secondary)) = self.borrowed_secondary(supplier)? {
+            return self.borrowed_secondary_intrinsics(theme, &secondary, root_request);
+        }
         let vertical = !self.side.is_horizontal();
         let role = theme.tick_text_appearance(self.orientation());
         let title = self.borrowed_title(supplier, channel);
@@ -369,6 +472,92 @@ impl AxisSource {
                     title,
                     fixed_labels: spec.has_exact(),
                     has_minor_format: spec.minor_ticks.get_format().is_some(),
+                },
+            )?;
+        } else {
+            intrinsic.preferred_width = intrinsic.preferred_span;
+        }
+        Ok(intrinsic)
+    }
+
+    fn borrowed_secondary_intrinsics(
+        &self,
+        theme: &TextRequestContext<'_, '_>,
+        secondary: &crate::coordinates::SecondaryAxis,
+        root_request: crate::layout::RootRequest,
+    ) -> Result<AxisIntrinsics> {
+        let mut hard = MINIMUM_PANEL_SPAN;
+        let mut intrinsic = AxisIntrinsics {
+            range: (0., 1.),
+            hard,
+            preferred_span: hard,
+            preferred_width: hard,
+        };
+        let options = secondary.get_options();
+        if !options.visible {
+            return Ok(intrinsic);
+        }
+        let vertical = !self.side.is_horizontal();
+        let role = theme.tick_text_appearance(self.orientation());
+        let title = self.borrowed_secondary_title(secondary);
+        if let Some(title) = title {
+            hard = Axis::title_minimum(theme, title, vertical)?.max(hard);
+        }
+        let major_labels = self.major_labels(theme);
+        let exact_labels = Self::borrowed_secondary_labels(options)?;
+        let has_exact = exact_labels.is_some();
+        if major_labels && has_exact {
+            hard = hard.max(Axis::exact_minimum(
+                theme,
+                exact_labels.iter().flatten(),
+                role,
+                usize::from(vertical),
+            )?);
+        }
+        intrinsic.hard = hard;
+        let natural_width = root_request.exact_width().is_none();
+        let natural_span = if vertical {
+            root_request.automatic_height()
+        } else {
+            natural_width
+        };
+        if !natural_span && !natural_width {
+            return Ok(intrinsic);
+        }
+        let labels = if major_labels && has_exact {
+            DisplayTick::visible_labels(exact_labels.iter().flatten(), role)?
+        } else {
+            Vec::new()
+        };
+        let deferred = major_labels && !has_exact;
+        if natural_span {
+            let ch = self.character_width(theme, &labels, title)?;
+            intrinsic.preferred_span = hard.max(
+                if ch == 0. && (deferred || !major_labels && (self.parts.ticks || self.parts.spine))
+                {
+                    66. * role.theme.get_font_size() / 2.
+                } else {
+                    66. * ch
+                },
+            );
+        }
+        if vertical && natural_width {
+            let extent = if !major_labels {
+                0.
+            } else if deferred {
+                self.deferred_gutter(theme)?
+            } else {
+                Axis::label_gutter(theme, labels, self.orientation())?
+            };
+            intrinsic.preferred_width = self.vertical_preference(
+                theme,
+                &VerticalPreference {
+                    ticks: true,
+                    label_extent: extent,
+                    explanation: None,
+                    title,
+                    fixed_labels: has_exact,
+                    has_minor_format: options.minor_ticks.get_format().is_some(),
                 },
             )?;
         } else {
@@ -653,21 +842,39 @@ impl AxisSource {
         source_side: usize,
         scope: &FitScope,
     ) -> Result<FitOutcome<Option<AxisPanelPlan>>> {
-        let source_capture = supplier
-            .borrowed_axes
-            .as_deref()
-            .and_then(|pair| pair[source_side].as_ref());
-        fit::outcome(self.measure_borrowed(
-            panel,
-            &supplier.layout,
-            source_side,
-            source_capture,
-            &root.request(),
-            &root.operation,
-            owner_path,
-            scope,
-        ))
-        .map_err(|error| error.with_prefix(&format!("Canvas {label} {} axis", self.side.as_str())))
+        let secondary_reference = self
+            .borrowed_ref()
+            .map(|source| &source.axis)
+            .filter(|reference| matches!(reference, AxisRef::Secondary { .. }));
+        let geometry = if let Some(reference) = secondary_reference {
+            self.measure_borrowed_secondary(
+                panel,
+                supplier,
+                reference,
+                &root.request(),
+                &root.operation,
+                owner_path,
+                scope,
+            )
+        } else {
+            let source_capture = supplier
+                .borrowed_axes
+                .as_deref()
+                .and_then(|pair| pair[source_side].as_ref());
+            self.measure_borrowed(
+                panel,
+                &supplier.layout,
+                source_side,
+                source_capture,
+                &root.request(),
+                &root.operation,
+                owner_path,
+                scope,
+            )
+        };
+        fit::outcome(geometry).map_err(|error| {
+            error.with_prefix(&format!("Canvas {label} {} axis", self.side.as_str()))
+        })
     }
 
     pub(super) fn minimum(
@@ -727,6 +934,22 @@ fn resolve_borrowed_step<'a>(
     }
 }
 
+fn request_borrowed_secondary(
+    plots: &mut [PlotRegistration<'_>],
+    source_slot: usize,
+    reference: &AxisRef,
+) -> Result<()> {
+    let AxisRef::Secondary { side, index } = *reference else {
+        return Ok(());
+    };
+    let policy = &mut plots[source_slot].policy;
+    if !policy.borrowed_secondary_axes.contains(&(side, index)) {
+        crate::data::source::reserve_source(&mut policy.borrowed_secondary_axes, 1)?;
+        policy.borrowed_secondary_axes.push((side, index));
+    }
+    Ok(())
+}
+
 impl Canvas {
     fn validate_borrowed_panel_axis(
         &self,
@@ -740,11 +963,11 @@ impl Canvas {
         let Some(plot) = self.placements.plot(source_index) else {
             return Err(fail("target panel must be a placed Plot"));
         };
-        let side = match reference {
-            AxisRef::X => 0,
-            AxisRef::Y => 1,
-            AxisRef::Secondary { .. } => {
-                return Err(fail("secondary axes are not yet supported"));
+        let (side, secondary) = match reference {
+            AxisRef::X => (0, None),
+            AxisRef::Y => (1, None),
+            AxisRef::Secondary { side, index } => {
+                (usize::from(!side.is_horizontal()), Some((*side, *index)))
             }
             AxisRef::Floating(_) => {
                 return Err(fail("floating axes are not yet supported"));
@@ -776,7 +999,53 @@ impl Canvas {
             .axes
             .coordinate()
             .ok_or_else(|| fail("target Plot has no primary coordinate axes"))?;
-        if let Some(minor_label) = minor_label {
+        if let Some((secondary_side, index)) = secondary {
+            let reference = AxisRef::secondary(secondary_side, index);
+            let decl = plot
+                .secondary_axes_spec()
+                .iter()
+                .filter(|axis| axis.side() == secondary_side)
+                .nth(index)
+                .ok_or_else(|| {
+                    fail(&format!(
+                        "secondary axis {}[{}] does not exist on the source Plot",
+                        secondary_side.as_str(),
+                        index
+                    ))
+                })?;
+            let effective =
+                plot.effective_secondary_axis(decl, index, None, &registered.scope.panel_path())?;
+            let options = effective.get_options();
+            if axes.sources()[side].temporal.is_some()
+                || registered.secondary_temporal.contains_key(&reference)
+                || options.time_generation.is_some()
+                || options.temporal_window.is_some()
+                || options.temporal_exact_ticks.is_some()
+            {
+                return Err(fail("temporal secondary axes are not yet supported"));
+            }
+            if matches!(
+                effective.kind(),
+                crate::coordinates::SecondaryAxisKind::Converted(_)
+            ) && axes.categories(side).is_some()
+            {
+                return Err(fail(
+                    "converted secondary axes require a continuous primary axis",
+                ));
+            }
+            if options.inherited_ticks.is_some() {
+                return Err(fail(
+                    "secondary axes with inherited exact ticks are not yet supported",
+                ));
+            }
+            if let Some(minor_label) = minor_label {
+                if !options.minor_ticks.is_enabled() {
+                    return Err(fail(&format!(
+                        "{minor_label} requires enabled minor ticks on a numeric source axis"
+                    )));
+                }
+            }
+        } else if let Some(minor_label) = minor_label {
             let (spec, _) = registered.effective_ticks(side);
             if axes.sources()[side].temporal.is_some()
                 || axes.categories(side).is_some()
@@ -871,7 +1140,11 @@ impl Canvas {
                 fail,
             )?;
             if axis_source.visible {
-                plots[source_slot].policy.borrowed_axes[side] = true;
+                if matches!(reference.axis, AxisRef::Secondary { .. }) {
+                    request_borrowed_secondary(plots, source_slot, &reference.axis)?;
+                } else {
+                    plots[source_slot].policy.borrowed_axes[side] = true;
+                }
             }
             slots[destination] = Some(CanvasAnchor::Axis(PreparedAxisAnchor::Borrowed(
                 BorrowedAxisTarget { source_index, side },
@@ -954,12 +1227,17 @@ impl Canvas {
                     grid.is_minor().then_some("GridLines::minor"),
                     fail,
                 )?;
-                if source_index == destination {
-                    resolved.push(PreparedGridLineSource::SelfAxis { side });
-                } else {
-                    if axis.get_options().visible {
+                let secondary = matches!(reference.axis, AxisRef::Secondary { .. });
+                if axis.get_options().visible {
+                    if secondary {
+                        request_borrowed_secondary(plots, source_slot, &reference.axis)?;
+                    } else if source_index != destination {
                         plots[source_slot].policy.borrowed_axes[side] = true;
                     }
+                }
+                if source_index == destination && !secondary {
+                    resolved.push(PreparedGridLineSource::SelfAxis { side });
+                } else {
                     resolved.push(PreparedGridLineSource::CanvasPlot { source_index, side });
                 }
             }
