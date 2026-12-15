@@ -21,7 +21,7 @@ mod ticks;
 pub(crate) mod time;
 mod unit;
 
-pub(crate) use axis::{AxisRoots, PyAxis};
+pub(crate) use axis::{AxisRoots, PyAxis, PyTicks};
 pub(crate) use scale::{PyAxisInterval, PyMinorTicks};
 pub(crate) use time::PyTimeTicks;
 

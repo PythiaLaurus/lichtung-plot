@@ -2,11 +2,12 @@
 
 use lichtung_plot::coordinates::{Axis, AxisOptions, MajorTicks};
 use lichtung_plot::layout::PanelContent;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
+mod bands;
 mod categories;
 
 use self::categories::PyCategoryLabelSelection;
@@ -25,6 +26,7 @@ use crate::values::{
     PyLabels,
 };
 use crate::{input, native_error};
+pub(crate) use bands::PyTicks;
 
 /// Keep policies separate: reading back a locator must not pin a formatter.
 #[derive(Default)]
@@ -46,6 +48,44 @@ impl AxisRoots {
     fn groups(&self) -> [&CallbackRoots; 4] {
         [&self.scale, &self.generation, &self.format, &self.minor]
     }
+
+    fn check_live(&self, py: Python<'_>) -> PyResult<()> {
+        for group in self.groups() {
+            callbacks::ensure_live(py, group)?;
+        }
+        Ok(())
+    }
+
+    fn snapshot(&self, py: Python<'_>) -> PyResult<Self> {
+        Ok(Self {
+            scale: policy_roots(py, &self.scale)?,
+            generation: policy_roots(py, &self.generation)?,
+            format: policy_roots(py, &self.format)?,
+            minor: policy_roots(py, &self.minor)?,
+        })
+    }
+
+    fn pinned_roots(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        let count = self
+            .groups()
+            .into_iter()
+            .try_fold(0_usize, |count, group| {
+                count
+                    .checked_add(group.len())
+                    .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
+            })?;
+        let mut roots = Vec::new();
+        roots
+            .try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for group in self.groups() {
+            callbacks::ensure_live(py, group)?;
+            for root in group {
+                roots.push(root.clone_ref(py));
+            }
+        }
+        Ok(roots)
+    }
 }
 
 fn policy_roots(py: Python<'_>, roots: &CallbackRoots) -> PyResult<CallbackRoots> {
@@ -63,12 +103,11 @@ pub(crate) struct PyAxis {
 impl PyAxis {
     pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
         let content = PanelContent::try_from(&self.native).map_err(native_error)?;
-        let mut roots = Vec::new();
-        for group in self.roots.groups() {
-            callbacks::ensure_live(py, group)?;
-            roots.extend(group.iter().map(|root| root.clone_ref(py)));
-        }
-        Ok((content, roots))
+        Ok((content, self.roots.pinned_roots(py)?))
+    }
+
+    pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Axis, AxisRoots)> {
+        Ok((self.native.clone(), self.roots.snapshot(py)?))
     }
 }
 
@@ -172,6 +211,66 @@ macro_rules! axis_factories {
             /// Read the immutable declaration, before tick selection and layout.
             fn get_options(slf: &Bound<'_, Self>) -> PyAxisOptions {
                 PyAxisOptions { axis: slf.clone().unbind() }
+            }
+
+            /// Return a new declaration with tick labels requested or hidden.
+            fn show_labels(&self, py: Python<'_>, visible: bool) -> PyResult<Self> {
+                let (native, roots) = self.snapshot(py)?;
+                Ok(Self {
+                    native: native.show_labels(visible),
+                    roots,
+                })
+            }
+
+            /// Whether tick labels are requested, before whole-axis visibility.
+            #[getter]
+            fn labels_visible(&self) -> bool {
+                self.native.labels_visible()
+            }
+
+            /// Return a new declaration with tick strokes requested or hidden.
+            fn show_ticks(&self, py: Python<'_>, visible: bool) -> PyResult<Self> {
+                let (native, roots) = self.snapshot(py)?;
+                Ok(Self {
+                    native: native.show_ticks(visible),
+                    roots,
+                })
+            }
+
+            /// Whether tick strokes are requested, before whole-axis visibility.
+            #[getter]
+            fn ticks_visible(&self) -> bool {
+                self.native.ticks_visible()
+            }
+
+            /// Return a new declaration with the spine and break marks requested or hidden.
+            fn show_spine(&self, py: Python<'_>, visible: bool) -> PyResult<Self> {
+                let (native, roots) = self.snapshot(py)?;
+                Ok(Self {
+                    native: native.show_spine(visible),
+                    roots,
+                })
+            }
+
+            /// Whether the spine and break marks are requested, before whole-axis visibility.
+            #[getter]
+            fn spine_visible(&self) -> bool {
+                self.native.spine_visible()
+            }
+
+            /// Return a new declaration with the title requested or hidden.
+            fn show_title(&self, py: Python<'_>, visible: bool) -> PyResult<Self> {
+                let (native, roots) = self.snapshot(py)?;
+                Ok(Self {
+                    native: native.show_title(visible),
+                    roots,
+                })
+            }
+
+            /// Whether the title is requested, before whole-axis visibility.
+            #[getter]
+            fn title_visible(&self) -> bool {
+                self.native.title_visible()
             }
 
             #[allow(clippy::needless_pass_by_value, reason = "PyO3 traversal signature")]
@@ -306,5 +405,6 @@ impl PyAxisOptions {
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyCategoryLabelSelection>()?;
     module.add_class::<PyAxis>()?;
+    module.add_class::<PyTicks>()?;
     module.add_class::<PyAxisOptions>()
 }
