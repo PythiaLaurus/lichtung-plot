@@ -1,6 +1,6 @@
-//! Standalone tick bands captured from an independent Python axis.
+//! Standalone tick bands and plot gridlines captured from Python axes.
 
-use lichtung_plot::coordinates::Ticks;
+use lichtung_plot::coordinates::{GridLines, Ticks};
 use lichtung_plot::layout::PanelContent;
 use pyo3::prelude::*;
 use pyo3::{PyTraverseError, PyVisit};
@@ -83,6 +83,104 @@ impl PyTicks {
     }
 
     /// The original axis declaration, before applying this band's visibility.
+    fn get_axis(&self, py: Python<'_>) -> PyResult<PyAxis> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(PyAxis {
+            native: native.get_axis().clone(),
+            roots,
+        })
+    }
+
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(other) = other.extract::<PyRef<'_, Self>>() else {
+            return Ok(false);
+        };
+        Ok(self.live_native(py)? == other.live_native(py)?)
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for group in self.roots.groups() {
+            for root in group {
+                visit.call(root)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) -> PyResult<()> {
+        let retired = {
+            let mut value = slf.try_borrow_mut()?;
+            (value.native.take(), std::mem::take(&mut value.roots))
+        };
+        drop(retired);
+        Ok(())
+    }
+}
+
+/// Gridlines derived from one captured independent or panel-borrowed axis.
+#[pyclass(name = "GridLines", module = "lichtung_plot.coordinates", weakref)]
+pub(crate) struct PyGridLines {
+    native: Option<GridLines>,
+    roots: AxisRoots,
+}
+
+impl PyGridLines {
+    pub(crate) fn from_parts(native: GridLines, roots: AxisRoots) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(GridLines, AxisRoots)> {
+        let native = self
+            .native
+            .as_ref()
+            .ok_or_else(super::super::cleared)?
+            .clone();
+        Ok((native, self.roots.snapshot(py)?))
+    }
+
+    fn live_native(&self, py: Python<'_>) -> PyResult<&GridLines> {
+        let native = self.native.as_ref().ok_or_else(super::super::cleared)?;
+        self.roots.check_live(py)?;
+        Ok(native)
+    }
+}
+
+#[pymethods]
+impl PyGridLines {
+    /// Capture major gridlines from the original axis declaration.
+    #[staticmethod]
+    fn major(py: Python<'_>, axis: &PyAxis) -> PyResult<Self> {
+        let (native, roots) = axis.snapshot(py)?;
+        Ok(Self {
+            native: Some(GridLines::major(&native)),
+            roots,
+        })
+    }
+
+    /// Capture minor gridlines; attachment requires enabled numeric minor ticks.
+    #[staticmethod]
+    fn minor(py: Python<'_>, axis: &PyAxis) -> PyResult<Self> {
+        let (native, roots) = axis.snapshot(py)?;
+        Ok(Self {
+            native: Some(GridLines::minor(&native)),
+            roots,
+        })
+    }
+
+    /// Whether this component selects minor rather than major gridlines.
+    #[getter]
+    fn is_minor(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.live_native(py)?.is_minor())
+    }
+
+    /// The original axis declaration, before gridline selection.
     fn get_axis(&self, py: Python<'_>) -> PyResult<PyAxis> {
         let (native, roots) = self.snapshot(py)?;
         Ok(PyAxis {

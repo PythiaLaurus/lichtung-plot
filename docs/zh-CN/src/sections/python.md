@@ -61,6 +61,11 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 `(row, column)` 或 `PanelPath`，轴可为 `AxisRef` 或 `"x"`／`"y"`；`get_source()`
 读回精确来源（独立轴为 `None`），Canvas 每次布局重新解析，供方回调仍只由原锚保活，
 已冻结输出保持不变。
+`coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
+Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
+`plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`
+按声明顺序读回存活组件。它们走原生网格线通路：不支持的目标与类型报告原生错误，
+回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 `guides.Legend.groups([...])`
 将多个独立 `LegendGroup` 区段叠放在同一面板。
 `plot.legend_content(prepend=..., append=...)`／`canvas.legend_content(...)`

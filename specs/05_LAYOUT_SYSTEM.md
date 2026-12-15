@@ -2903,6 +2903,23 @@ declaration with the same generic type. Both axis panels and tick bands use
 the ordinary panel and named replacement operations, keeping bound callbacks
 pinned at the actual anchor and retiring them with replacement.
 
+Python mirrors Plot gridlines through `coordinates.GridLines.major(axis)` and
+`GridLines.minor(axis)`, capturing the original independent or borrowed axis and
+its callbacks; `get_axis()` returns that declaration with the same generic type,
+and `is_minor` is read-only. Gridlines expose no label or part controls and are
+not Canvas panel content. Attach one with `plot.component(item)` (returning the
+same plot receiver) on supported coordinate families and read the attached
+declarations in native declaration order as a tuple from
+`plot.get_grid_lines()`. Attachment and rendering use the native
+`Plot::component` gridline path without a Python layout implementation:
+unsupported types, sources, positions, families, facets, coordinate systems or
+minor ticks report the shared explicit errors, and a failed attachment leaves
+existing declarations and callbacks unchanged. Gridlines never invoke tick
+formatters, and major/minor gridlines from one axis retain its native identity
+so the shared standalone projection cache is reused. Callback roots are owned
+by the real Plot and Canvas owners, plot/canvas copies and readback wrappers
+(including `get_axis()`), and retire with replacement or GC.
+
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
 selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`, and the
@@ -2910,8 +2927,9 @@ returned declaration is typed `Axis[None, float, TickGeneration]`.
 `get_source()` returns the exact `(PanelPath, AxisRef)` pair, or `None` for a
 standalone axis. The declaration binds no supplier arrays or callbacks and does
 not guess a Plot type; `get_values()` remains `None`, while `get_options()`,
-the part switches, `Ticks.major` / `Ticks.minor` and `get_axis()` preserve the
-source declaration and generic type. Canvas preparation and failure follow the
+the part switches, `Ticks.major` / `Ticks.minor`, `GridLines.major` /
+`GridLines.minor` and `get_axis()` preserve the source declaration and generic
+type. Canvas preparation and failure follow the
 shared borrowed-panel contract above with no separate Python path: supplier
 callbacks are kept alive only by the original Plot anchor, rejected panel
 placement leaves the previous owner and its callbacks intact, replacing the
