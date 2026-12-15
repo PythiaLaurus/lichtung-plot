@@ -239,8 +239,10 @@ pub enum LayerRole {
 pub(crate) enum SurfaceRole {
     /// Canvas-owned root surface.
     CanvasRoot,
-    /// Plot-owned panel surface.
+    /// Plot-owned panel surface emitted in the shared panel-surface buffer.
     PlotPanel,
+    /// Plot-owned panel surface emitted inline in the active body/clip scope.
+    InlinePanel,
 }
 
 /// Orientation of a pairwise significance bracket.

@@ -272,8 +272,7 @@ fn finish_selected_interior(
     .transpose()?;
     let ref_ctx = context
         .canvas
-        .zip(context.registered.scope.numeric_owner.canvas)
-        .and_then(|(canvas, (r, c))| canvas.panel_ref_context(r, c))
+        .and_then(|canvas| canvas.panel_ref_context_for(&context.registered.scope))
         .unwrap_or_else(|| {
             (
                 source.identity.clone(),

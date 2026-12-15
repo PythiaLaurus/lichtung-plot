@@ -2422,6 +2422,7 @@ impl Backend for PickSceneBuilder {
         match role {
             SurfaceRole::CanvasRoot => self.root_surfaces.push(node),
             SurfaceRole::PlotPanel => self.panel_surfaces.push(node),
+            SurfaceRole::InlinePanel => self.push_node_to_active(node),
         }
         Ok(())
     }

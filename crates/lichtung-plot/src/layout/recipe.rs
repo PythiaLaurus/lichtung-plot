@@ -215,6 +215,7 @@ impl Codec for PanelPath {
             .map(|step| match step {
                 PanelStep::Named(name) => record_value("panel", name.encode()),
                 PanelStep::Cell(row, column) => record_value("panel", array(&[*row, *column])),
+                PanelStep::Free(id) => record_value("free_panel", id.encode()),
                 PanelStep::Facet(cell) => {
                     let value = if let Some(key) = cell.get_single() {
                         key.encode()

@@ -97,7 +97,7 @@ impl ContinuousDescriptor {
     pub(super) fn authored(
         scale: &ContinuousColorScale,
         format: Option<Arc<NumericFormat>>,
-        cell: (usize, usize),
+        origin: crate::numeric::context::CanvasPanelOrigin,
         section: usize,
         theme: &crate::theme::ResolvedTheme,
         operation: &crate::font::canonical::OperationContext,
@@ -118,7 +118,8 @@ impl ContinuousDescriptor {
         let owner = crate::numeric::context::OwnerInfo {
             kind: None,
             layer_slot: crate::elements::LayerSlot::Primary,
-            canvas: Some(cell),
+            canvas: origin.grid_cell(),
+            free_panel: origin.free_panel(),
             facet: None,
             original_facet: None,
             shared: false,

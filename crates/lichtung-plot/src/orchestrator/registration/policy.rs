@@ -16,6 +16,7 @@ pub(crate) struct PlotScopePolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GutterOwner {
     Root,
+    FreePanel,
     Composition,
 }
 

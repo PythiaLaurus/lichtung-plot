@@ -6,7 +6,9 @@ use crate::{
     data::RawKey,
     errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
     kind::ExactFamily,
-    layout::{PanelStep, TextPanel},
+    layout::{
+        AddressRole, ComponentAddress, FreePanel, LayoutRect, PanelPath, PanelStep, TextPanel,
+    },
     Error, Plot,
 };
 use std::sync::Arc;
@@ -373,6 +375,33 @@ impl Owner {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct FreeOwner {
+    pub(super) decl_id: usize,
+    pub(super) identity: crate::data::InstanceId,
+    pub(super) rect: LayoutRect,
+    pub(super) payload: Payload,
+    pub(super) content_origin: Option<crate::data::DataSourceInfo>,
+    pub(super) name: Option<Arc<str>>,
+}
+
+impl FreeOwner {
+    fn descriptor(&self) -> FreePanel {
+        FreePanel::new(
+            PanelPath::root().free_panel(self.decl_id),
+            self.name.clone(),
+            self.rect,
+        )
+    }
+
+    pub(super) fn label(&self) -> String {
+        match self.name.as_deref() {
+            Some(name) => format!("{name:?} (#{})", self.decl_id),
+            None => format!("#{}", self.decl_id),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Overlap {
     Reject,
@@ -386,6 +415,8 @@ pub(super) struct Placements {
     columns: usize,
     owners: Vec<Option<Owner>>,
     occupancy: Vec<Option<usize>>,
+    free_owners: Vec<FreeOwner>,
+    next_free_id: usize,
 }
 impl Placements {
     pub fn new(rows: usize, columns: usize) -> Result<Self, Error> {
@@ -398,28 +429,175 @@ impl Placements {
             columns,
             owners: crate::data::source::collect_source((0..count).map(|_| Ok(None)))?,
             occupancy: crate::data::source::collect_source((0..count).map(|_| Ok(None)))?,
+            free_owners: Vec::new(),
+            next_free_id: 0,
         })
     }
-    pub fn len(&self) -> usize {
+
+    pub fn free() -> Self {
+        Self {
+            root_id: crate::data::InstanceId::new(),
+            rows: 0,
+            columns: 0,
+            owners: Vec::new(),
+            occupancy: Vec::new(),
+            free_owners: Vec::new(),
+            next_free_id: 0,
+        }
+    }
+
+    pub const fn is_grid(&self) -> bool {
+        self.rows > 0 && self.columns > 0
+    }
+
+    pub fn grid_len(&self) -> usize {
         self.owners.len()
     }
+
+    pub fn free_count(&self) -> usize {
+        self.free_owners.len()
+    }
+
+    pub fn has_free_panels(&self) -> bool {
+        !self.free_owners.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.owners.len() + self.free_owners.len()
+    }
+
     pub fn shape(&self) -> (usize, usize) {
         (self.rows, self.columns)
     }
+
+    pub fn grid_coord(&self, index: usize) -> Option<(usize, usize)> {
+        if index < self.owners.len() && self.columns > 0 {
+            Some((index / self.columns, index % self.columns))
+        } else {
+            None
+        }
+    }
+
+    pub fn free_order(&self, index: usize) -> Option<usize> {
+        index
+            .checked_sub(self.owners.len())
+            .filter(|&order| order < self.free_owners.len())
+    }
+
+    pub fn free_owners(&self) -> &[FreeOwner] {
+        &self.free_owners
+    }
+
+    pub fn free_order_by_id(&self, decl_id: usize) -> Option<usize> {
+        self.free_owners
+            .iter()
+            .position(|owner| owner.decl_id == decl_id)
+    }
+
+    pub fn free_index_by_id(&self, decl_id: usize) -> Option<usize> {
+        self.free_order_by_id(decl_id)
+            .map(|order| self.owners.len() + order)
+    }
+
+    pub fn free_rect_bits_by_id(&self, decl_id: usize) -> Option<[u64; 5]> {
+        self.free_owners
+            .iter()
+            .find(|owner| owner.decl_id == decl_id)
+            .map(|owner| owner.rect.bits())
+    }
+
+    pub fn owner_origin(&self, index: usize) -> crate::numeric::context::CanvasPanelOrigin {
+        if let Some((row, column)) = self.grid_coord(index) {
+            crate::numeric::context::CanvasPanelOrigin::Grid(row, column)
+        } else {
+            let order = self.free_order(index).expect("valid free owner index");
+            crate::numeric::context::CanvasPanelOrigin::Free(self.free_owners[order].decl_id)
+        }
+    }
+
+    pub fn owner_path(&self, index: usize) -> PanelPath {
+        if let Some((row, column)) = self.grid_coord(index) {
+            PanelPath::root().panel(row, column)
+        } else {
+            let order = self.free_order(index).expect("valid free owner index");
+            PanelPath::root().free_panel(self.free_owners[order].decl_id)
+        }
+    }
+
+    pub fn owner_label(&self, index: usize) -> String {
+        if let Some((row, column)) = self.grid_coord(index) {
+            let name = self.owners[index]
+                .as_ref()
+                .and_then(|owner| owner.name.as_deref())
+                .map_or_else(String::new, |s| format!(" {s:?}"));
+            format!("({row}, {column}){name}")
+        } else if let Some(order) = self.free_order(index) {
+            format!("free panel {}", self.free_owners[order].label())
+        } else {
+            format!("panel #{index}")
+        }
+    }
+
+    pub fn owner_address(&self, index: usize) -> Result<ComponentAddress, Error> {
+        if index < self.owners.len() {
+            ComponentAddress::root().child(
+                AddressRole::CanvasCell,
+                u32::try_from(index)
+                    .map_err(|_| Error::Render("canvas address overflowed".into()))?,
+            )
+        } else {
+            let order = self.free_order(index).expect("valid free owner index");
+            let decl_id = self.free_owners[order].decl_id;
+            ComponentAddress::root().child(
+                AddressRole::CanvasFreePanel,
+                u32::try_from(decl_id)
+                    .map_err(|_| Error::Render("canvas free-panel address overflowed".into()))?,
+            )
+        }
+    }
+
+    pub fn owner_container_address(&self, index: usize) -> Result<ComponentAddress, Error> {
+        if index < self.owners.len() {
+            ComponentAddress::root()
+                .child(AddressRole::CanvasGrid, 0)?
+                .child(
+                    AddressRole::CanvasCell,
+                    u32::try_from(index)
+                        .map_err(|_| Error::Render("canvas grid address overflowed".into()))?,
+                )
+        } else {
+            let order = self.free_order(index).expect("valid free owner index");
+            let decl_id = self.free_owners[order].decl_id;
+            ComponentAddress::root()
+                .child(AddressRole::CanvasBody, 0)?
+                .child(
+                    AddressRole::CanvasFreePanel,
+                    u32::try_from(decl_id).map_err(|_| {
+                        Error::Render("canvas free-panel address overflowed".into())
+                    })?,
+                )
+        }
+    }
+
     pub fn plot(&self, index: usize) -> Option<&PlotDescription> {
-        match &self.owners.get(index)?.as_ref()?.payload {
+        match self.payload(index)? {
             Payload::Plot(plot) => Some(plot),
             _ => None,
         }
     }
     pub fn plot_mut(&mut self, index: usize) -> Option<&mut PlotDescription> {
-        match &mut self.owners.get_mut(index)?.as_mut()?.payload {
+        match self.payload_mut(index)? {
             Payload::Plot(plot) => Some(plot),
             _ => None,
         }
     }
     pub fn plot_identity(&self, index: usize) -> Option<&crate::data::InstanceId> {
-        let owner = self.owners.get(index)?.as_ref()?;
+        if let Some(owner) = self.owners.get(index) {
+            let owner = owner.as_ref()?;
+            return matches!(owner.payload, Payload::Plot(_)).then_some(&owner.identity);
+        }
+        let order = self.free_order(index)?;
+        let owner = &self.free_owners[order];
         matches!(owner.payload, Payload::Plot(_)).then_some(&owner.identity)
     }
     pub fn axis(&self, index: usize) -> Option<&crate::coordinates::AxisSource> {
@@ -429,40 +607,56 @@ impl Placements {
         }
     }
     pub fn text(&self, index: usize) -> Option<&PanelProse> {
-        match &self.owners.get(index)?.as_ref()?.payload {
+        match self.payload(index)? {
             Payload::Text(text) => Some(text),
             _ => None,
         }
     }
     pub fn fixed(&self, index: usize) -> Option<&crate::composition::FixedPanel> {
-        match &self.owners.get(index)?.as_ref()?.payload {
+        match self.payload(index)? {
             Payload::Fixed(image) => Some(image),
             _ => None,
         }
     }
     pub(super) fn payload(&self, index: usize) -> Option<&Payload> {
-        self.owners.get(index)?.as_ref().map(|owner| &owner.payload)
+        if let Some(owner) = self.owners.get(index) {
+            return owner.as_ref().map(|owner| &owner.payload);
+        }
+        self.free_order(index)
+            .map(|order| &self.free_owners[order].payload)
     }
 
     pub(super) fn payload_mut(&mut self, index: usize) -> Option<&mut Payload> {
-        self.owners
-            .get_mut(index)?
-            .as_mut()
+        if index < self.owners.len() {
+            return self.owners[index].as_mut().map(|owner| &mut owner.payload);
+        }
+        let order = index - self.owners.len();
+        self.free_owners
+            .get_mut(order)
             .map(|owner| &mut owner.payload)
     }
 
     pub(super) fn content_origin(&self, index: usize) -> Option<&crate::data::DataSourceInfo> {
-        self.owners.get(index)?.as_ref()?.content_origin.as_ref()
+        if let Some(owner) = self.owners.get(index) {
+            return owner.as_ref()?.content_origin.as_ref();
+        }
+        self.free_order(index)
+            .and_then(|order| self.free_owners[order].content_origin.as_ref())
     }
     pub(super) fn set_content_origin(
         &mut self,
         index: usize,
         origin: Option<crate::data::DataSourceInfo>,
     ) {
-        self.owners[index]
-            .as_mut()
-            .expect("actual content owner")
-            .content_origin = origin;
+        if index < self.owners.len() {
+            self.owners[index]
+                .as_mut()
+                .expect("actual content owner")
+                .content_origin = origin;
+        } else {
+            let order = index - self.owners.len();
+            self.free_owners[order].content_origin = origin;
+        }
     }
 
     pub(super) fn vacant(&self, index: usize) -> bool {
@@ -470,8 +664,8 @@ impl Placements {
     }
 
     pub fn reservation(&self, index: usize) -> Option<(f64, f64)> {
-        match self.owners.get(index)?.as_ref()?.payload {
-            Payload::Reserved(minimum) => Some(minimum),
+        match self.payload(index)? {
+            Payload::Reserved(minimum) => Some(*minimum),
             _ => None,
         }
     }
@@ -498,14 +692,43 @@ impl Placements {
         self.owners.iter().flatten().map(Owner::slot)
     }
 
+    pub fn free_panels(&self) -> impl Iterator<Item = FreePanel> + '_ {
+        self.free_owners.iter().map(FreeOwner::descriptor)
+    }
+
+    pub fn named_free_panels(&self) -> Result<Vec<(Arc<str>, usize)>, Error> {
+        let mut names = Vec::new();
+        for owner in &self.free_owners {
+            crate::operation::check()?;
+            if let Some(name) = &owner.name {
+                crate::data::source::reserve_source(&mut names, 1)?;
+                names.push((Arc::clone(name), owner.decl_id));
+            }
+        }
+        Ok(names)
+    }
+
     pub fn slot(&self, index: usize) -> Option<PanelSlot> {
         self.owners.get(index)?.as_ref().map(Owner::slot)
     }
 
-    fn find_named(&self, name: &str) -> Option<usize> {
+    fn find_named_grid(&self, name: &str) -> Option<usize> {
         self.owners
             .iter()
             .position(|owner| owner.as_ref().and_then(|owner| owner.name.as_deref()) == Some(name))
+    }
+
+    fn find_named_free(&self, name: &str) -> Option<usize> {
+        self.free_owners
+            .iter()
+            .position(|owner| owner.name.as_deref() == Some(name))
+    }
+
+    fn find_named(&self, name: &str) -> Option<usize> {
+        self.find_named_grid(name).or_else(|| {
+            self.find_named_free(name)
+                .map(|order| self.owners.len() + order)
+        })
     }
 
     pub(super) fn unknown_name_error(name: &str) -> Error {
@@ -528,6 +751,12 @@ impl Placements {
                 count += 1;
             }
         }
+        for owner in &self.free_owners {
+            crate::operation::check()?;
+            if owner.name.is_some() {
+                count += 1;
+            }
+        }
         let mut index = std::collections::HashMap::new();
         if count == 0 {
             return Ok(index);
@@ -541,6 +770,12 @@ impl Placements {
                 index.entry(name).or_insert(slot);
             }
         }
+        for (order, owner) in self.free_owners.iter().enumerate() {
+            crate::operation::check()?;
+            if let Some(name) = owner.name.as_deref() {
+                index.entry(name).or_insert(self.owners.len() + order);
+            }
+        }
         Ok(index)
     }
 
@@ -549,7 +784,22 @@ impl Placements {
             .ok_or_else(|| Self::unknown_name_error(name))
     }
 
+    pub fn named_grid_index(&self, name: &str) -> crate::Result<usize> {
+        if let Some(index) = self.find_named_grid(name) {
+            return Ok(index);
+        }
+        if self.find_named_free(name).is_some() {
+            return Err(Error::Data(
+                format!("Canvas panel {name:?} is a free panel, not a grid slot").into(),
+            ));
+        }
+        Err(Self::unknown_name_error(name))
+    }
+
     pub fn anchor_index(&self, row: usize, column: usize) -> crate::Result<usize> {
+        if !self.is_grid() {
+            return Err(Error::Data("Canvas::free() has no grid cells".into()));
+        }
         let index = self.anchor(row, column).ok_or_else(|| {
             Error::Data(format!("Canvas has no declared slot at ({row}, {column})").into())
         })?;
@@ -570,10 +820,119 @@ impl Placements {
         match step {
             PanelStep::Cell(row, column) => self.anchor_index(*row, *column),
             PanelStep::Named(name) => self.named_index(name),
+            PanelStep::Free(id) => self
+                .free_index_by_id(*id)
+                .ok_or_else(|| Error::Data(format!("Canvas has no free panel #{id}").into())),
             _ => Err(Error::Data(
-                format!("expected a direct Canvas grid anchor, got {step:?}").into(),
+                format!("expected a direct Canvas panel address, got {step:?}").into(),
             )),
         }
+    }
+
+    pub fn resolve_free_order(&self, path: &PanelPath) -> crate::Result<usize> {
+        let [step] = path.steps() else {
+            return Err(Error::Data(
+                format!("expected a direct Canvas free panel path, got {path:?}").into(),
+            ));
+        };
+        match step {
+            PanelStep::Free(id) => self
+                .free_order_by_id(*id)
+                .ok_or_else(|| Error::Data(format!("Canvas has no free panel #{id}").into())),
+            PanelStep::Named(name) => {
+                if let Some(order) = self.find_named_free(name) {
+                    Ok(order)
+                } else if self.find_named_grid(name).is_some() {
+                    Err(Error::Data(
+                        format!("Canvas panel {name:?} is a grid panel, not a free panel").into(),
+                    ))
+                } else {
+                    Err(Self::unknown_name_error(name))
+                }
+            }
+            PanelStep::Cell(row, column) => Err(Error::Data(
+                format!("Canvas cell ({row}, {column}) is a grid panel, not a free panel").into(),
+            )),
+            _ => Err(Error::Data(
+                format!("expected a direct Canvas free panel path, got {path:?}").into(),
+            )),
+        }
+    }
+
+    pub fn get_free_rect(&self, path: &PanelPath) -> Option<LayoutRect> {
+        self.resolve_free_order(path)
+            .ok()
+            .map(|order| self.free_owners[order].rect)
+    }
+
+    pub fn set_free_rect(&mut self, path: &PanelPath, rect: LayoutRect) -> crate::Result<()> {
+        let order = self.resolve_free_order(path)?;
+        self.free_owners[order].rect = rect;
+        Ok(())
+    }
+
+    pub fn validate_new_free_name(&self, name: &str) -> crate::Result<()> {
+        if name.is_empty() {
+            return Err(Error::Data("Canvas panel name must not be empty".into()));
+        }
+        if let Some(other) = self.find_named_grid(name) {
+            let footprint = self.footprint(other).expect("named owner");
+            return Err(Error::Data(
+                format!(
+                    "Canvas panel name {name:?} already belongs to anchor ({}, {})",
+                    footprint.row, footprint.column
+                )
+                .into(),
+            ));
+        }
+        if self.find_named_free(name).is_some() {
+            return Err(Error::Data(
+                format!("Canvas panel name {name:?} already belongs to a free panel").into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn insert_free(
+        &mut self,
+        name: Option<String>,
+        rect: LayoutRect,
+        mut payload: Payload,
+    ) -> crate::Result<PanelPath> {
+        if let Some(name) = name.as_deref() {
+            self.validate_new_free_name(name)?;
+        }
+        let decl_id = self.next_free_id;
+        if u32::try_from(decl_id).is_err() {
+            return Err(Error::Data("Canvas free-panel identity overflowed".into()));
+        }
+        let next_id = decl_id
+            .checked_add(1)
+            .ok_or_else(|| Error::Data("Canvas free-panel identity overflowed".into()))?;
+        let identity = crate::data::InstanceId::new();
+        let panel = PanelPath::root().free_panel(decl_id);
+        if let Payload::Plot(plot) = &mut payload {
+            crate::elements::ops::path_text::install(
+                plot,
+                crate::elements::ops::path_text::Scope {
+                    root: &self.root_id,
+                    placement: &identity,
+                    declaring_panel: &panel,
+                },
+            )?;
+        }
+        let name = name.map(Arc::<str>::from);
+        crate::data::source::reserve_source(&mut self.free_owners, 1)?;
+        self.free_owners.push(FreeOwner {
+            decl_id,
+            identity,
+            rect,
+            payload,
+            content_origin: None,
+            name,
+        });
+        self.next_free_id = next_id;
+        Ok(panel)
     }
 
     pub fn name(&mut self, row: usize, column: usize, name: &str) -> crate::Result<()> {
@@ -581,7 +940,7 @@ impl Placements {
         if name.is_empty() {
             return Err(Error::Data("Canvas panel name must not be empty".into()));
         }
-        if let Some(other) = self.find_named(name) {
+        if let Some(other) = self.find_named_grid(name) {
             if other != index {
                 let footprint = self.footprint(other).expect("named owner");
                 return Err(Error::Data(
@@ -592,6 +951,11 @@ impl Placements {
                     .into(),
                 ));
             }
+        }
+        if self.find_named_free(name).is_some() {
+            return Err(Error::Data(
+                format!("Canvas panel name {name:?} already belongs to a free panel").into(),
+            ));
         }
         self.owners[index].as_mut().expect("declared anchor").name =
             Some(Arc::from(crate::data::source::copy_source_string(name)?));
@@ -624,6 +988,11 @@ impl Placements {
         mut payload: Payload,
         overlap: Overlap,
     ) -> Result<(), Error> {
+        if !self.is_grid() {
+            return Err(Error::Data(
+                "Canvas::free() has no grid cells; use panel_at() to place free panels".into(),
+            ));
+        }
         // Filling an empty declared anchor consumes its whole slot; an explicit
         // different spanning rectangle still follows the normal overlap rules.
         let vacant = if matches!(overlap, Overlap::Reject)

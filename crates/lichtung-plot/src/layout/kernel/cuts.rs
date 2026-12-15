@@ -6,7 +6,8 @@ use num_bigint::BigInt;
 
 use crate::layout::fit::{FitFailure, FitOutcome, FitScope};
 use crate::layout::kernel::FitKind;
-use crate::layout::{ComponentAddress, PositionComponent};
+use crate::layout::layout_rect::LayoutRectKind;
+use crate::layout::{ComponentAddress, LayoutRect, PositionComponent};
 use crate::Error;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +28,13 @@ impl CutAxisKind {
         match self {
             Self::Columns => "column",
             Self::Rows => "row",
+        }
+    }
+
+    const fn dimension_name(self) -> &'static str {
+        match self {
+            Self::Columns => "width",
+            Self::Rows => "height",
         }
     }
 }
@@ -1004,6 +1012,424 @@ pub(crate) fn allocate_cut_axis(
     }
 }
 
+/// One free panel's requirement on one parent content axis.
+pub(crate) struct FreeAxisRequirement<'a> {
+    pub rect: LayoutRect,
+    pub hard: i64,
+    pub preferred: i64,
+    pub kind: FitKind,
+    pub address: &'a ComponentAddress,
+    pub label: &'a str,
+}
+
+#[derive(Debug)]
+pub(crate) struct FreeAxisAllocation {
+    /// Total parent content span `S_q` in layout quanta.
+    pub total: i64,
+    /// Per-panel `(rel_start, rel_end)` relative to `origin_q`, in input order.
+    pub intervals: Vec<(i64, i64)>,
+    /// True when natural sizing was clamped by an external upper bound.
+    pub upper_clamped: bool,
+}
+
+enum DecodedFreeAxis {
+    Fraction {
+        start_f: Rational,
+        end_f: Rational,
+        slope: Rational,
+    },
+    Pixels {
+        start_q: Rational,
+        end_q: Rational,
+    },
+}
+
+impl DecodedFreeAxis {
+    fn decode(rect: LayoutRect, axis: CutAxisKind) -> Result<Self, Error> {
+        let (pos, ext) = match axis {
+            CutAxisKind::Columns => (rect.left(), rect.width()),
+            CutAxisKind::Rows => (rect.top(), rect.height()),
+        };
+        match rect.kind() {
+            LayoutRectKind::Fraction => {
+                let start_f = Rational::from_f64_shifted(pos, 0)?;
+                let sum = start_f.add(&Rational::from_f64_shifted(ext, 0)?);
+                let end_f = if sum > Rational::one() {
+                    Rational::one()
+                } else {
+                    sum
+                };
+                let slope = end_f.sub(&start_f);
+                if !slope.is_positive() {
+                    return Err(Error::Render(
+                        "LayoutRect::fraction must have positive axis slope".into(),
+                    ));
+                }
+                Ok(Self::Fraction {
+                    start_f,
+                    end_f,
+                    slope,
+                })
+            }
+            LayoutRectKind::Pixels => {
+                let start_q = Rational::from_f64_shifted(pos, 10)?;
+                let end_q = start_q.add(&Rational::from_f64_shifted(ext, 10)?);
+                Ok(Self::Pixels { start_q, end_q })
+            }
+        }
+    }
+
+    fn quantize(&self, origin_q: i64, span_q: i64) -> Result<(i128, i128), Error> {
+        let origin = Rational::from_i128(i128::from(origin_q));
+        let (abs_start, abs_end) = match self {
+            Self::Fraction { start_f, end_f, .. } => (
+                origin
+                    .add(&start_f.mul_i128(i128::from(span_q)))
+                    .round_nearest_even_i64()?,
+                origin
+                    .add(&end_f.mul_i128(i128::from(span_q)))
+                    .round_nearest_even_i64()?,
+            ),
+            Self::Pixels { start_q, end_q } => (
+                origin.add(start_q).round_nearest_even_i64()?,
+                origin.add(end_q).round_nearest_even_i64()?,
+            ),
+        };
+        Ok((
+            i128::from(abs_start) - i128::from(origin_q),
+            i128::from(abs_end) - i128::from(origin_q),
+        ))
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "verifying quantized free-panel edges consumes axis identity, decoded rects, origin, span, and canonical order"
+)]
+fn evaluate_free_at_span(
+    axis: CutAxisKind,
+    decoded: &[DecodedFreeAxis],
+    origin_q: i64,
+    span_q: i64,
+    children: &[FreeAxisRequirement<'_>],
+    order: &[usize],
+    scope: &FitScope,
+    upper_clamped: bool,
+) -> Result<FitOutcome<FreeAxisAllocation>, Error> {
+    let dim = axis.dimension_name();
+    if span_q <= 0 {
+        return Ok(FitOutcome::Miss(scope.failure(
+            FitKind::TrackOrResidual,
+            format!("Canvas free panels have no positive parent content {dim}"),
+        )));
+    }
+    let mut intervals = admitted(children.len())?;
+    intervals.resize(children.len(), (0_i64, 0_i64));
+    let mut least_miss = None;
+    for &index in order {
+        crate::operation::check()?;
+        let child = &children[index];
+        let (rel_start, rel_end) = decoded[index].quantize(origin_q, span_q)?;
+        let owner_scope = FitScope::new(child.address, scope.ordinal);
+        if rel_start < 0 || rel_end > i128::from(span_q) {
+            FitFailure::retain_least(
+                &mut least_miss,
+                owner_scope.failure(
+                    FitKind::TrackOrResidual,
+                    format!(
+                        "Canvas {} {dim} lies outside the parent content span",
+                        child.label
+                    ),
+                ),
+            );
+            continue;
+        }
+        let allocated = rel_end - rel_start;
+        if allocated <= 0 {
+            FitFailure::retain_least(
+                &mut least_miss,
+                owner_scope.failure(
+                    FitKind::TrackOrResidual,
+                    format!(
+                        "Canvas {} {dim} collapses to zero after quantization",
+                        child.label
+                    ),
+                ),
+            );
+            continue;
+        }
+        if allocated < i128::from(child.hard.max(1)) {
+            FitFailure::retain_least(
+                &mut least_miss,
+                owner_scope.failure(
+                    child.kind,
+                    format!(
+                        "Canvas {} {dim} cannot satisfy its hard requirement",
+                        child.label
+                    ),
+                ),
+            );
+            continue;
+        }
+        intervals[index] = (checked_i64(rel_start)?, checked_i64(rel_end)?);
+    }
+    if let Some(failure) = least_miss {
+        return Ok(FitOutcome::Miss(failure));
+    }
+    Ok(FitOutcome::Measured(FreeAxisAllocation {
+        total: span_q,
+        intervals,
+        upper_clamped,
+    }))
+}
+
+fn free_satisfies_preferences(
+    alloc: &FreeAxisAllocation,
+    decoded: &[DecodedFreeAxis],
+    children: &[FreeAxisRequirement<'_>],
+) -> Result<bool, Error> {
+    for (index, item) in decoded.iter().enumerate() {
+        crate::operation::check()?;
+        if matches!(item, DecodedFreeAxis::Fraction { .. }) {
+            let (start, end) = alloc.intervals[index];
+            let span = i128::from(end) - i128::from(start);
+            if span < i128::from(children[index].preferred.max(children[index].hard).max(1)) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Allocate free-panel intervals along one parent content axis.
+///
+/// When `total` is `Some(span_q)`, quantizes both edges of every free panel
+/// against `(origin_q, span_q)` and rechecks containment, positive size, and
+/// hard requirements without resizing. When `total` is `None`, solves exact
+/// closed-form linear bounds (incorporating optional `floor_q` and `upper_q`
+/// from sibling grid/cut tracks) and verifies all quantized hard constraints
+/// at `origin_q` without root-width search.
+#[expect(
+    clippy::too_many_lines,
+    reason = "free-panel edge decoding, closed-form linear solving, and origin-quantized verification share one axis model"
+)]
+pub(crate) fn allocate_free_axis(
+    axis: CutAxisKind,
+    origin_q: i64,
+    total: Option<i64>,
+    floor_q: Option<i64>,
+    upper_q: Option<i64>,
+    children: &[FreeAxisRequirement<'_>],
+    scope: &FitScope,
+) -> Result<FitOutcome<FreeAxisAllocation>, Error> {
+    if children.is_empty() {
+        let span = total.unwrap_or_else(|| floor_q.unwrap_or(1).max(1));
+        return Ok(FitOutcome::Measured(FreeAxisAllocation {
+            total: span,
+            intervals: Vec::new(),
+            upper_clamped: false,
+        }));
+    }
+    let mut order = admitted(children.len())?;
+    for (index, child) in children.iter().enumerate() {
+        crate::operation::check()?;
+        if child.hard < 0 || child.preferred < child.hard {
+            return Err(Error::Render(
+                "Canvas free panel has invalid requirement bounds".into(),
+            ));
+        }
+        order.push(index);
+    }
+    order.sort_unstable_by(|&left, &right| children[left].address.cmp(children[right].address));
+    for pair in order.windows(2) {
+        crate::operation::check()?;
+        if children[pair[0]].address == children[pair[1]].address {
+            return Err(Error::Render(
+                "Canvas free panel address is duplicated".into(),
+            ));
+        }
+    }
+    let mut decoded = admitted(children.len())?;
+    for child in children {
+        crate::operation::check()?;
+        decoded.push(DecodedFreeAxis::decode(child.rect, axis)?);
+    }
+    if let Some(span_q) = total {
+        return evaluate_free_at_span(
+            axis, &decoded, origin_q, span_q, children, &order, scope, false,
+        );
+    }
+
+    let dim = axis.dimension_name();
+    let min_span = i128::from(floor_q.unwrap_or(1).max(1));
+    let mut h_lo = Rational::from_i128(min_span);
+    let mut h_lo_owner: Option<(FitKind, &ComponentAddress, &str)> = None;
+    let mut fixed_miss = None;
+
+    for &index in &order {
+        crate::operation::check()?;
+        let child = &children[index];
+        let hard = i128::from(child.hard.max(1));
+        let owner_scope = FitScope::new(child.address, scope.ordinal);
+        match &decoded[index] {
+            DecodedFreeAxis::Pixels { .. } => {
+                let (rel_start, rel_end) = decoded[index].quantize(origin_q, 0)?;
+                if rel_start < 0 {
+                    FitFailure::retain_least(
+                        &mut fixed_miss,
+                        owner_scope.failure(
+                            FitKind::TrackOrResidual,
+                            format!(
+                                "Canvas free panel {} fixed pixel {dim} lies before parent content start",
+                                child.label
+                            ),
+                        ),
+                    );
+                } else if rel_end <= rel_start {
+                    FitFailure::retain_least(
+                        &mut fixed_miss,
+                        owner_scope.failure(
+                            FitKind::TrackOrResidual,
+                            format!(
+                                "Canvas {} fixed pixel {dim} collapses to zero after quantization",
+                                child.label
+                            ),
+                        ),
+                    );
+                } else if rel_end - rel_start < hard {
+                    FitFailure::retain_least(
+                        &mut fixed_miss,
+                        owner_scope.failure(
+                            child.kind,
+                            format!(
+                                "Canvas {} fixed pixel {dim} cannot satisfy its hard requirement",
+                                child.label
+                            ),
+                        ),
+                    );
+                } else {
+                    let bound = Rational::from_i128(rel_end);
+                    if bound > h_lo {
+                        h_lo = bound;
+                        h_lo_owner = Some((child.kind, child.address, child.label));
+                    }
+                }
+            }
+            DecodedFreeAxis::Fraction { slope, .. } => {
+                let bound = Rational::from_i128(hard).div(slope)?;
+                if bound > h_lo {
+                    h_lo = bound;
+                    h_lo_owner = Some((child.kind, child.address, child.label));
+                }
+            }
+        }
+    }
+    if let Some(failure) = fixed_miss {
+        return Ok(FitOutcome::Miss(failure));
+    }
+    if let Some(upper) = upper_q {
+        let upper_r = Rational::from_i128(i128::from(upper));
+        if h_lo > upper_r {
+            let failure = if let Some((kind, address, label)) = h_lo_owner {
+                FitScope::new(address, scope.ordinal).failure(
+                    kind,
+                    format!("Canvas {label} {dim} conflicts with parent {dim} upper bound"),
+                )
+            } else {
+                scope.failure(
+                    FitKind::TrackOrResidual,
+                    format!("Canvas free panels conflict with parent {dim} upper bound"),
+                )
+            };
+            return Ok(FitOutcome::Miss(failure));
+        }
+    }
+
+    let mut p_lo = h_lo;
+    for &index in &order {
+        crate::operation::check()?;
+        if let DecodedFreeAxis::Fraction { slope, .. } = &decoded[index] {
+            let pref = i128::from(children[index].preferred.max(children[index].hard).max(1));
+            let bound = Rational::from_i128(pref).div(slope)?;
+            if bound > p_lo {
+                p_lo = bound;
+            }
+        }
+    }
+
+    let (s_exact, upper_clamped) = match upper_q {
+        Some(limit) if p_lo > Rational::from_i128(i128::from(limit)) => {
+            (Rational::from_i128(i128::from(limit)), true)
+        }
+        _ => (p_lo, false),
+    };
+    let floor_i64 = checked_i64(min_span)?;
+    let s_floor = s_exact.floor_i64()?.max(floor_i64);
+    let s_ceil = s_exact.ceil_i64()?.max(floor_i64);
+    let mut floor_feasible = None;
+
+    if s_floor < s_ceil {
+        if let FitOutcome::Measured(alloc) = evaluate_free_at_span(
+            axis,
+            &decoded,
+            origin_q,
+            s_floor,
+            children,
+            &order,
+            scope,
+            upper_clamped,
+        )? {
+            if upper_clamped || free_satisfies_preferences(&alloc, &decoded, children)? {
+                return Ok(FitOutcome::Measured(alloc));
+            }
+            floor_feasible = Some(alloc);
+        }
+    }
+
+    match evaluate_free_at_span(
+        axis,
+        &decoded,
+        origin_q,
+        s_ceil,
+        children,
+        &order,
+        scope,
+        upper_clamped,
+    )? {
+        FitOutcome::Measured(alloc) => Ok(FitOutcome::Measured(alloc)),
+        FitOutcome::Miss(reason) => {
+            if let Some(mut alloc) = floor_feasible {
+                alloc.upper_clamped = true;
+                return Ok(FitOutcome::Measured(alloc));
+            }
+            let adjacent = if !upper_clamped {
+                s_ceil
+                    .checked_add(1)
+                    .filter(|&candidate| upper_q.is_none_or(|limit| candidate <= limit))
+            } else if s_floor == s_ceil && s_floor > floor_i64 {
+                Some(s_floor - 1)
+            } else {
+                None
+            };
+            if let Some(candidate) = adjacent {
+                if let FitOutcome::Measured(alloc) = evaluate_free_at_span(
+                    axis,
+                    &decoded,
+                    origin_q,
+                    candidate,
+                    children,
+                    &order,
+                    scope,
+                    upper_clamped,
+                )? {
+                    return Ok(FitOutcome::Measured(alloc));
+                }
+            }
+            Ok(FitOutcome::Miss(reason))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1044,5 +1470,85 @@ mod tests {
         };
         assert_eq!(alloc.total, 7);
         assert_eq!(alloc.inner_sizes[1], 3);
+    }
+
+    #[test]
+    fn free_axis_double_half_tie_and_exact_fraction_edges() {
+        let addr = ComponentAddress::root()
+            .child(AddressRole::CanvasFreePanel, 0)
+            .unwrap();
+        // Fraction [0.25, 0.75] at origin 0 and S = 6 lands on 1.5 and 4.5 (even -> 2, 4 -> span 2 < 3).
+        let FitOutcome::Measured(alloc) = allocate_free_axis(
+            CutAxisKind::Columns,
+            0,
+            None,
+            None,
+            None,
+            &[FreeAxisRequirement {
+                rect: LayoutRect::fraction(0.25, 0.0, 0.5, 1.0).unwrap(),
+                hard: 3,
+                preferred: 3,
+                kind: FitKind::TrackOrResidual,
+                address: &addr,
+                label: "#0",
+            }],
+            &FitScope::root(),
+        )
+        .unwrap() else {
+            panic!("double half-tie must step by one quantum");
+        };
+        assert_eq!(alloc.total, 7);
+        assert_eq!(alloc.intervals[0], (2, 5));
+
+        // 0.2 + 0.8 = 1.0 in f64 must land flush on span without rejecting or overflowing.
+        let FitOutcome::Measured(flush) = allocate_free_axis(
+            CutAxisKind::Columns,
+            16 * 1024,
+            Some(500 * 1024),
+            None,
+            None,
+            &[FreeAxisRequirement {
+                rect: LayoutRect::fraction(0.2, 0.0, 0.8, 1.0).unwrap(),
+                hard: 100 * 1024,
+                preferred: 100 * 1024,
+                kind: FitKind::TrackOrResidual,
+                address: &addr,
+                label: "#0",
+            }],
+            &FitScope::root(),
+        )
+        .unwrap() else {
+            panic!("0.2 + 0.8 must fit flush inside parent content span");
+        };
+        assert_eq!(flush.intervals[0], (100 * 1024, 500 * 1024));
+    }
+
+    #[test]
+    fn free_axis_pixel_box_rejects_hard_overflow_even_under_natural_sizing() {
+        let addr = ComponentAddress::root()
+            .child(AddressRole::CanvasFreePanel, 0)
+            .unwrap();
+        let outcome = allocate_free_axis(
+            CutAxisKind::Columns,
+            0,
+            None,
+            None,
+            None,
+            &[FreeAxisRequirement {
+                rect: LayoutRect::pixels(10.0, 0.0, 80.0, 100.0).unwrap(),
+                hard: 90 * 1024,
+                preferred: 90 * 1024,
+                kind: FitKind::TrackOrResidual,
+                address: &addr,
+                label: "\"fixed\"",
+            }],
+            &FitScope::root(),
+        )
+        .unwrap();
+        let FitOutcome::Miss(miss) = outcome else {
+            panic!("fixed 80px box must fail hard 90px requirement");
+        };
+        assert_eq!(miss.reason.address, addr);
+        assert!(miss.message.contains("\"fixed\""));
     }
 }

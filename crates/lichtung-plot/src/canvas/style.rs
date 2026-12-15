@@ -433,6 +433,11 @@ impl CanvasStyle {
         floating: Vec<PlacementStyle>,
         canvas: &mut Canvas,
     ) -> Result<()> {
+        if !canvas.placements.is_grid() || canvas.placements.has_free_panels() {
+            return Err(invalid(
+                "Canvas styles do not support Canvas::free() or free LayoutRect panels",
+            ));
+        }
         let placements = Arc::make_mut(&mut canvas.placements);
         if placements
             .slots()
@@ -498,6 +503,11 @@ impl CanvasStyle {
 
 impl Canvas {
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
+        if !self.placements.is_grid() || self.placements.has_free_panels() {
+            return Err(invalid(
+                "Canvas style recipes do not support Canvas::free() or free LayoutRect panels",
+            ));
+        }
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
         let fallback = Theme::publication();

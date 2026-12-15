@@ -366,7 +366,8 @@ impl LayoutNode {
         match self.role {
             LayoutRole::Viewport => true,
             LayoutRole::Grid => {
-                !batch.owner().is_root()
+                (!batch.owner().is_root()
+                    && !matches!(batch.owner().steps().first(), Some(PanelStep::Free(_))))
                     || matches!(
                         batch.role(),
                         Headers | RowTitles | SharedAxes | SharedLegend
@@ -621,6 +622,7 @@ pub struct LayoutReport {
     root_paper: crate::Color,
     nodes: std::sync::Arc<[LayoutNode]>,
     grid_cells: std::sync::Arc<[GridCellReport]>,
+    named_free_panels: std::sync::Arc<[(std::sync::Arc<str>, usize)]>,
     paint_order: std::sync::Arc<[PaintBatch]>,
     boundaries: std::sync::Arc<[BoundaryRef]>,
 }
@@ -639,6 +641,7 @@ impl LayoutReport {
             root_paper,
             nodes: std::sync::Arc::from([root]),
             grid_cells: grid_cells.into(),
+            named_free_panels: std::sync::Arc::from([]),
             paint_order: std::sync::Arc::from([]),
             boundaries: std::sync::Arc::from([]),
         }
@@ -659,6 +662,7 @@ impl LayoutReport {
             Some(RectRef::viewport()),
         );
         let mut cells = Vec::new();
+        let mut named_free_panels = Vec::new();
         match (&plan.content, root.source) {
             (MeasuredRootContent::Single { plot, legend }, RootSource::Plot(source)) => {
                 let mut panel = LayoutNode::from_plot(
@@ -680,9 +684,13 @@ impl LayoutReport {
                 node.children.push(plan.report_grid(root, height)?);
             }
             (MeasuredRootContent::Canvas(plan), RootSource::Canvas(source)) => {
-                let (grid, grid_cells) = source.report_grid(plan, height)?;
-                node.children.push(grid);
+                let (grid, free_nodes, grid_cells) = source.report_layout(plan, height)?;
+                if let Some(grid) = grid {
+                    node.children.push(grid);
+                }
+                node.children.extend(free_nodes);
                 cells = grid_cells;
+                named_free_panels = source.named_free_panels()?;
             }
             _ => {
                 return Err(Error::Render(
@@ -695,13 +703,15 @@ impl LayoutReport {
                 .root_text
                 .report_nodes(&PanelPath::root(), height)?,
         );
-        Ok(Self::new(
+        let mut report = Self::new(
             viewport,
             node,
             cells,
             plan.frame.root_padding,
             plan.root_paint,
-        ))
+        );
+        report.named_free_panels = named_free_panels.into();
+        Ok(report)
     }
 
     /// The root's actual frozen viewport.
@@ -796,20 +806,27 @@ impl LayoutReport {
         let Some(PanelStep::Named(name)) = panel.steps().first() else {
             return Ok(panel.clone());
         };
-        let cell = self
+        let first = if let Some(cell) = self
             .grid_cells
             .iter()
             .find(|cell| cell.slot.as_ref().and_then(PanelSlot::name) == Some(name))
-            .ok_or_else(|| {
-                crate::errors::Diagnostic::new(
-                    crate::errors::DiagnosticKind::UnknownKey {
-                        key: Some(crate::data::RawKey::from(name.as_str())),
-                    },
-                    format!("frozen Canvas has no panel named {name:?}"),
-                )
-            })
-            .map_err(Error::Data)?;
-        let mut steps = vec![PanelStep::Cell(cell.row, cell.column)];
+        {
+            PanelStep::Cell(cell.row, cell.column)
+        } else if let Some(&(_, decl_id)) = self
+            .named_free_panels
+            .iter()
+            .find(|(panel_name, _)| panel_name.as_ref() == name.as_str())
+        {
+            PanelStep::Free(decl_id)
+        } else {
+            return Err(Error::Data(crate::errors::Diagnostic::new(
+                crate::errors::DiagnosticKind::UnknownKey {
+                    key: Some(crate::data::RawKey::from(name.as_str())),
+                },
+                format!("frozen Canvas has no panel named {name:?}"),
+            )));
+        };
+        let mut steps = vec![first];
         steps.extend_from_slice(&panel.steps()[1..]);
         Ok(PanelPath::from_steps(&steps))
     }

@@ -157,7 +157,7 @@ pub(crate) fn shared_slice<T>(values: Vec<T>) -> Result<Arc<[T]>> {
 impl PreparedGuide {
     pub(crate) fn authored(
         groups: &[crate::guides::LegendGroup],
-        cell: (usize, usize),
+        origin: crate::numeric::context::CanvasPanelOrigin,
         theme: &crate::theme::ResolvedTheme,
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
@@ -187,7 +187,7 @@ impl PreparedGuide {
                         super::descriptor::ContinuousDescriptor::authored(
                             scale,
                             group.format.clone(),
-                            cell,
+                            origin,
                             ordinal,
                             theme,
                             operation,
@@ -198,7 +198,7 @@ impl PreparedGuide {
                     super::alpha::PreparedAuthoredAlphaSection::prepare(
                         alpha,
                         super::alpha::AuthoredAlphaContext {
-                            cell,
+                            origin,
                             section: ordinal,
                             format: group.format.as_ref(),
                             theme,

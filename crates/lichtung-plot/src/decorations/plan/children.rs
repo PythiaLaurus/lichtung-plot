@@ -50,10 +50,10 @@ impl PlotEntryInputs {
         let request = context.request();
         let theme = request.theme.clone();
         let direction = request.reference.map(|reference| reference.snapshot());
-        let grid_role = if owner.leaf_role() == AddressRole::CanvasCell {
-            AddressRole::CanvasGrid
-        } else {
-            AddressRole::FacetGrid
+        let grid_role = match owner.leaf_role() {
+            AddressRole::CanvasCell => AddressRole::CanvasGrid,
+            AddressRole::CanvasFreePanel => AddressRole::CanvasBody,
+            _ => AddressRole::FacetGrid,
         };
         let grid_owner = owner.under_grid(grid_role)?;
         let owners = [owner.clone(), grid_owner];
@@ -187,7 +187,10 @@ impl ChildPlans {
     }
 
     fn validate_owner(&self, owner: &ComponentAddress) -> Result<(), Error> {
-        if owner.leaf_role() != self.source {
+        let role = owner.leaf_role();
+        let valid = role == self.source
+            || (self.source == AddressRole::CanvasCell && role == AddressRole::CanvasFreePanel);
+        if !valid {
             return Err(Error::Render(
                 "child result belongs to a different root topology".into(),
             ));

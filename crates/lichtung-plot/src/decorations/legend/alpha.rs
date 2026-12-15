@@ -199,7 +199,7 @@ pub(crate) struct PreparedAuthoredAlphaSection {
 
 #[derive(Clone, Copy)]
 pub(super) struct AuthoredAlphaContext<'a> {
-    pub(super) cell: (usize, usize),
+    pub(super) origin: crate::numeric::context::CanvasPanelOrigin,
     pub(super) section: usize,
     pub(super) format: Option<&'a Arc<crate::NumericFormat>>,
     pub(super) theme: &'a crate::theme::ResolvedTheme,
@@ -311,7 +311,8 @@ fn format_authored_numeric(
     let owner = crate::numeric::context::OwnerInfo {
         kind: None,
         layer_slot: crate::elements::LayerSlot::Primary,
-        canvas: Some(context.cell),
+        canvas: context.origin.grid_cell(),
+        free_panel: context.origin.free_panel(),
         facet: None,
         original_facet: None,
         shared: false,
@@ -570,6 +571,7 @@ impl PreparedAlphaSection {
                 .then_some(kind),
             layer_slot: crate::elements::LayerSlot::Primary,
             canvas: None,
+            free_panel: None,
             facet: None,
             original_facet: None,
             shared: true,
@@ -1081,8 +1083,20 @@ mod tests {
         };
         let group_a = LegendGroup::alpha(map(0.2), sym.clone())?.examples([0., 0.5, 1.])?;
         let group_b = LegendGroup::alpha(map(0.9), sym)?.examples([0., 0.5, 1.])?;
-        let guide_a = PreparedGuide::authored(&[group_a], (0, 0), &theme, None, &op)?;
-        let guide_b = PreparedGuide::authored(&[group_b], (0, 0), &theme, None, &op)?;
+        let guide_a = PreparedGuide::authored(
+            &[group_a],
+            crate::numeric::context::CanvasPanelOrigin::Grid(0, 0),
+            &theme,
+            None,
+            &op,
+        )?;
+        let guide_b = PreparedGuide::authored(
+            &[group_b],
+            crate::numeric::context::CanvasPanelOrigin::Grid(0, 0),
+            &theme,
+            None,
+            &op,
+        )?;
         assert_eq!(guide_a.sections[0].entries(), guide_b.sections[0].entries());
         assert_ne!(guide_a.sections[0], guide_b.sections[0]);
         Ok(())
@@ -1117,7 +1131,7 @@ mod tests {
         let result = PreparedAuthoredAlphaSection::prepare(
             declaration,
             AuthoredAlphaContext {
-                cell: (0, 0),
+                origin: crate::numeric::context::CanvasPanelOrigin::Grid(0, 0),
                 section: 1,
                 format: Some(&format),
                 theme: &theme,

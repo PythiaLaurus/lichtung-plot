@@ -171,7 +171,7 @@ impl AxisSource {
         categories: &[DisplayTick],
         size: crate::layout::RootRequest,
         operation: &crate::font::canonical::OperationContext,
-        cell: (usize, usize),
+        origin: crate::numeric::context::CanvasPanelOrigin,
     ) -> Result<AxisIntrinsics> {
         let mut hard = MINIMUM_PANEL_SPAN;
         let mut intrinsic = AxisIntrinsics {
@@ -225,7 +225,7 @@ impl AxisSource {
             return Ok(intrinsic);
         }
 
-        let owner = Self::owner(cell);
+        let owner = Self::owner(origin);
         let probe = self.probe(
             theme,
             intrinsic.range,
@@ -589,10 +589,11 @@ impl AxisSource {
             })
     }
 
-    fn owner(cell: (usize, usize)) -> OwnerInfo {
+    fn owner(origin: crate::numeric::context::CanvasPanelOrigin) -> OwnerInfo {
         OwnerInfo {
             kind: None,
-            canvas: Some(cell),
+            canvas: origin.grid_cell(),
+            free_panel: origin.free_panel(),
             shared: false,
             layer_slot: crate::elements::LayerSlot::Primary,
             facet: None,
@@ -606,13 +607,13 @@ impl AxisSource {
     fn plan(
         &self,
         root: &Root<'_>,
-        cell: (usize, usize),
+        (origin, label): (crate::numeric::context::CanvasPanelOrigin, &str),
         panel: PixelRect,
         range: (f64, f64),
         categories: &[DisplayTick],
         scope: &FitScope,
     ) -> Result<FitOutcome<Option<AxisPanelPlan>>> {
-        let owner = Self::owner(cell);
+        let owner = Self::owner(origin);
         let binding = NumericBinding {
             operation: &root.operation,
             owner: &owner,
@@ -620,14 +621,14 @@ impl AxisSource {
         };
         fit::outcome(self.measure(panel, range, categories, &root.request(), binding, scope))
             .map_err(|error| {
-                error.with_prefix(&format!("Canvas {cell:?} {} axis", self.side.as_str()))
+                error.with_prefix(&format!("Canvas {label} {} axis", self.side.as_str()))
             })
     }
 
     fn plan_borrowed(
         &self,
         root: &Root<'_>,
-        cell: (usize, usize),
+        label: &str,
         panel: PixelRect,
         supplier: &crate::spec::PlotRenderResult,
         source_side: usize,
@@ -646,7 +647,7 @@ impl AxisSource {
             &root.operation,
             scope,
         ))
-        .map_err(|error| error.with_prefix(&format!("Canvas {cell:?} {} axis", self.side.as_str())))
+        .map_err(|error| error.with_prefix(&format!("Canvas {label} {} axis", self.side.as_str())))
     }
 
     pub(super) fn minimum(
@@ -724,17 +725,11 @@ impl Canvas {
                 .borrowed_ref()
                 .expect("collected borrowed axis source");
             let prefix = || {
-                let slot = self
-                    .placements
-                    .slot(destination)
-                    .expect("declared axis anchor");
-                let name = slot.name().map_or_else(String::new, |s| format!(" {s:?}"));
                 format!(
-                    "Axis::from_panel({:?}, {:?}) at ({}, {}){name}",
+                    "Axis::from_panel({:?}, {:?}) at {}",
                     reference.path,
                     reference.axis,
-                    slot.row(),
-                    slot.column()
+                    self.placements.owner_label(destination),
                 )
             };
             let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
@@ -820,7 +815,6 @@ impl Canvas {
         root: &Root<'_>,
         cells: &[Option<PixelRect>],
         supplier: impl Fn(usize) -> Option<&'a crate::spec::PlotRenderResult>,
-        grid: &ComponentAddress,
         round: &mut FeedbackRound,
         content_sizing: bool,
     ) -> Result<FitOutcome<Vec<AxisPanel>>> {
@@ -829,13 +823,7 @@ impl Canvas {
             let Some(source) = self.placements.axis(index) else {
                 continue;
             };
-            let address = source.address(
-                &grid.child(
-                    AddressRole::CanvasCell,
-                    u32::try_from(index)
-                        .map_err(|_| Error::Render("Canvas axis index overflow".into()))?,
-                )?,
-            )?;
+            let address = source.address(&self.placements.owner_container_address(index)?)?;
             let scope = FitScope::new(&address, 0);
             let cell = cell.expect("independent axis allocation");
             round.begin_owner(&address)?;
@@ -858,16 +846,22 @@ impl Canvas {
             let Some(CanvasAnchor::Axis(anchor)) = &root.canvas_topology().slots[index] else {
                 unreachable!("independent axis source prepared before allocation")
             };
-            let coord = (index / self.columns, index % self.columns);
+            let origin = self.placements.owner_origin(index);
+            let label = self.placements.owner_label(index);
             let outcome = match anchor {
-                PreparedAxisAnchor::Standalone(categories) => {
-                    source.plan(root, coord, inset, intrinsic.range, categories, &scope)?
-                }
+                PreparedAxisAnchor::Standalone(categories) => source.plan(
+                    root,
+                    (origin, &label),
+                    inset,
+                    intrinsic.range,
+                    categories,
+                    &scope,
+                )?,
                 PreparedAxisAnchor::Borrowed(target) => {
                     let measured = supplier(target.source_index).ok_or_else(|| {
                         Error::Render("borrowed axis source Plot was not measured".into())
                     })?;
-                    source.plan_borrowed(root, coord, inset, measured, target.side, &scope)?
+                    source.plan_borrowed(root, &label, inset, measured, target.side, &scope)?
                 }
             };
             let plan = match outcome {

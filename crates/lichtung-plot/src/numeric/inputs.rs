@@ -8,6 +8,12 @@ use super::format::NumericFormat;
 use crate::orchestrator::registration::PlotRegistration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum CanvasOwnerTopology {
+    Grid([usize; 6]),
+    Free(usize, [u64; 5]),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NumericInputs {
     scale: crate::coordinates::AxisScale,
     y_scale: crate::coordinates::AxisScale,
@@ -19,15 +25,24 @@ pub(crate) struct NumericInputs {
     totals: Option<Arc<NumericFormat>>,
     alpha: [Option<Arc<NumericFormat>>; 3],
     matrix: std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
-    owner: Option<[usize; 6]>,
+    owner: Option<CanvasOwnerTopology>,
 }
 
 impl NumericInputs {
     fn owner(
         registered: &PlotRegistration<'_>,
         canvas: Option<&crate::Canvas>,
-    ) -> Option<[usize; 6]> {
-        canvas?.owner_topology_at(registered.scope.numeric_owner.canvas?)
+    ) -> Option<CanvasOwnerTopology> {
+        let canvas = canvas?;
+        if let Some(cell) = registered.scope.numeric_owner.canvas {
+            return canvas
+                .owner_topology_at(cell)
+                .map(CanvasOwnerTopology::Grid);
+        }
+        let id = registered.scope.numeric_owner.free_panel?;
+        canvas
+            .free_owner_rect_bits(id)
+            .map(|bits| CanvasOwnerTopology::Free(id, bits))
     }
 
     pub(crate) fn new(registered: &PlotRegistration<'_>, canvas: Option<&crate::Canvas>) -> Self {
