@@ -514,15 +514,39 @@ measurement, layout, drawing, routing and picking pipeline:
   `LegendGroup` sections (entries, swatches, colorbars and alpha groups) before
   and/or after the automatic baseline. Empty sequences on both sides normalize
   to `Default`.
+- `LegendContent::edit(edits)?` declares ordered incremental
+  `LegendEdit` operations over the unedited automatic baseline;
+  `LegendContent::extend_with_edits(prepend, append, edits)?` places the same
+  edits in one plan with incremental authored prepend/append groups. All
+  incremental fields coexist and normalize to `Default` when empty.
 - `LegendContent::replace(groups)?` requires a nonempty ordered sequence of
   authored `LegendGroup` sections and native `LegendRef` groups or members
-  (accepted through `Into<LegendGroup>`) and is mutually exclusive with
-  incremental additions.
-- `is_auto()`, `is_replace()`, `prepend_groups()`, `append_groups()` and
-  `replace_groups()` read the declared plan without copying; native
-  replacements remain visible through `LegendGroup::native_ref` and
-  `LegendEntry::native_ref`. Calling `legend_content(...)` again replaces the
-  owner's previous plan.
+  (accepted through `Into<LegendGroup>`) and is mutually exclusive with all
+  incremental additions and edits.
+- `is_auto()`, `is_replace()`, `prepend_groups()`, `append_groups()`,
+  `edits()` and `replace_groups()` read the exact declared plan without
+  copying; native replacements remain visible through `LegendGroup::native_ref`
+  and `LegendEntry::native_ref`, and `LegendEdit`/`LegendAnchor`/`LegendEditItem`
+  expose their actual inserted, removed, moved, updated or replaced
+  declarations. Calling `legend_content(...)` again replaces the owner's
+  previous plan.
+
+Rust `guides::LegendEdit` factories are `insert(LegendAnchor::before/after(ref),
+items)`, `remove(ref)`, `move_to(ref, anchor)`, `update(ref).label(...)` /
+`.symbol(...)`, and `replace(ref, item)`. `LegendAnchor` names an original
+baseline gap: adjacent `after(a)` and `before(b)` are the same gap, and
+multiple insertions or moves at one gap retain declaration order in a single
+batched pass, never hash iteration or per-edit vector shifting. Group anchors
+accept `LegendGroup` items; discrete entry anchors accept `LegendEntry` items.
+Every edit, anchor and inserted/replaced native reference resolves against the
+same unedited baseline before any selected formatter runs; no edit observes
+another edit's mutation. A moved target may also receive independent label or
+symbol updates, and separate updates writing different fields are compatible.
+Duplicate writes of one field, remove/replace combined with target edits,
+deleted/replaced groups combined with child entry edits or anchors, and anchors
+that refer to moved, removed or replaced objects are explicit conflicts.
+Unmodified automatic sections and entries continue to materialize their actual
+current data categories and mappings; colorbars have no discrete ticks.
 
 Rust `guides::LegendRef` addresses semantic targets in the final owner's actual
 automatic baseline before suppression. `LegendRef::group(LegendGroupKind::*)`
@@ -539,21 +563,23 @@ colorbars and swatch strips are whole groups; their ticks/cells are never
 selectable members. `LegendGroup::entries` accepts authored `LegendEntry` and
 entry `LegendRef` values through `Into<LegendEntry>`.
 
-References are valid in `LegendContent::replace` only. Incremental
-`prepend`/`append`/`extend` declarations and independent `Legend::groups` or
-Canvas panel legends reject them explicitly without a baseline; Shared child
-Plot replacement remains rejected. Static validation checks reference structure
-without looking up targets, so Hidden and dormant owners do not resolve
-references. It recursively rejects non-finite or `Unavailable` raw keys in
-`field`, ordered `fields`, `entry`, `entry_pair` and `alpha_sample`, and
-requires `entry_pair` to contain exactly two ordered field/key pairs before any
-lookup. Active replacement resolves every reference against one baseline:
-for standalone/PerPlot that Plot's automatic guide, and under Shared the merged
-Canvas automatic guide (never a child's local filtered guide). Every reference
-and ambiguity is validated before any selected alpha or continuous colorbar
-formatter runs; missing or ambiguous references report the owning legend and
-requested raw kind, fields, channel or member, listing candidate
-fields/channels for disambiguation.
+References are valid in `LegendContent::replace` and in `LegendEdit` targets,
+anchors and inserted/replaced items. Authored incremental
+`prepend`/`append`/`extend` groups themselves still reject native references
+without a baseline, as do independent `Legend::groups` and Canvas panel
+legends; Shared child Plot replacement and child local edits remain rejected.
+Static validation checks reference and edit structure without looking up
+targets, so Hidden and dormant owners do not resolve references or run
+formatters/font census. It recursively rejects non-finite or `Unavailable` raw
+keys in `field`, ordered `fields`, `entry`, `entry_pair` and
+`alpha_sample`, and requires `entry_pair` to contain exactly two ordered
+field/key pairs before any lookup. Active replacement and edits resolve every
+reference against one baseline: for standalone/PerPlot that Plot's automatic
+guide, and under Shared the merged Canvas automatic guide (never a child's
+local filtered guide). Every target, anchor, ambiguity and conflict is validated
+before any selected alpha or continuous colorbar formatter runs; missing or
+ambiguous references report the owning legend and requested raw kind, fields,
+channel or member, listing candidate fields/channels for disambiguation.
 
 Reusing a native group preserves its complete prepared section, title, glyph
 paints, sources, projection mask, numeric format scope and hit semantics;
@@ -565,8 +591,12 @@ addresses; each selected alpha or continuous colorbar section materializes its
 numeric presentation once with its retained original `NumericBinding` and owner
 (local scope for a local owner, shared scope for a shared pending baseline),
 duplicates reuse that single materialization, and unselected or unreferenced
-automatic alpha/colorbar formatting remains suppressed by replacement. Reference
-resolution never retrains scales,
+automatic alpha/colorbar formatting remains suppressed by replacement and by
+incremental removal/replacement. Incremental edits retain untouched automatic
+entries, owners, binding scopes, duplicate/same-name items and existing
+projection identities; only selected retained or newly inserted native content
+materializes its formatter once after validation. Reference resolution never
+retrains scales,
 marks, domains or Shared compatibility rules. The first slice exposes raw field,
 ordered fields, actual channel, raw entry keys/pairs and alpha sample/category/
 interval identity; `target`, `unit`, `owner` and `domain` limiters are
@@ -586,20 +616,25 @@ scientific marks, scale domains, or `Shared` compatibility checks.
   formatting without altering mark domain training; a referenced automatic
   group retains its original local numeric scope.
 - **Canvas `Shared`**: Participating (non-Hidden) child Plots may contribute
-  incremental `prepend`/`append` groups only; a participating child Plot with
-  `LegendContent::replace` is rejected even when the Canvas also replaces.
-  Without Canvas replacement, final section order is: Canvas prepend,
-  participating Plot prepend in canonical Canvas panel order (row-major grid
-  slots, then free panels in declaration order), finalized merged automatic
-  baseline, participating Plot append in the same canonical Canvas panel order,
-  and Canvas append. Plot-contributed authored symbols and categorical alpha
-  labels resolve against their own Plot's resolved Theme and Labels, while
-  guide chrome, layout and typography belong to Canvas. Canvas
+  explicit whole-legend `prepend`/`append` groups only; a participating child
+  Plot with `LegendContent::replace` or local anchor `LegendContent::edit` is
+  rejected even when anchored at a local end or when the Canvas also edits.
+  Canvas edits resolve only against the merged automatic baseline, never a
+  child's local filtered order. Without Canvas replacement, final section order
+  is: Canvas prepend, participating Plot prepend in canonical Canvas panel order
+  (row-major grid slots, then free panels in declaration order), merged automatic
+  baseline edited by Canvas `LegendContent::edit` (with group insertions at the
+  specified original gaps), participating Plot append in the same canonical
+  Canvas panel order, and Canvas append. Plot-contributed authored symbols and
+  categorical alpha labels resolve against their own Plot's resolved Theme and
+  Labels, while guide chrome, layout and typography belong to Canvas. Canvas
   `LegendContent::replace` suppresses unreferenced child additions and
   automatic explanations (including automatic colorbar/alpha formatters) while
   still enforcing `Shared` scientific compatibility and installing merged
   domains on marks; selected native groups reuse the merged automatic baseline
-  and materialize selected numeric explanations at the shared scope.
+  and materialize selected numeric explanations at the shared scope. PerPlot
+  restores each Plot's local edits and never applies dormant Canvas edits to
+  children.
 - **Free-panel ownership**: Free-panel Plots and standalone authored legend
   panels prepare and report authored guide sections at their real free-panel
   owner (`PanelStep::Free`), never at a grid cell synthesized from declaration
@@ -611,15 +646,19 @@ scientific marks, scale domains, or `Shared` compatibility checks.
   reactivating when switched back to `Shared`. Hidden Plots, `CanvasLegendPolicy::Hidden`,
   dormant Canvas content, and child additions masked by Canvas `replace` are
   validated structurally without running authored formatters or font census.
-- **Preparation and recipes**: Every active authored group is prepared at its
-  final owner and zero-based section index with checked running counts
-  (including preceding sections) before formatter invocation, honoring operation
-  cancellation and emitting `TextTarget::guide_*`, explanations, and routed
-  `GuideHit::*` consistently with independent authored legends. Non-auto
-  `LegendContent` is rejected by `PlotRecipeScope::Full` and
-  `CanvasRecipeScope::Full`; `Default` restores full recipe capture, and
-  `Style`/`Layout` recipes succeed while `apply_style` preserves the receiver's
-  declared `LegendContent`.
+- **Preparation and recipes**: Every active authored group and edited section
+  is prepared at its final owner and zero-based section index with checked
+  running counts (including preceding sections) before formatter invocation,
+  honoring operation cancellation and emitting `TextTarget::guide_*`,
+  explanations, and routed `GuideHit::*` consistently with independent
+  authored legends. Edit resolution and ordered-gap planning are skipped on the
+  unreferenced automatic/extend-only paths; when edits are present, references
+  resolve once, original gaps batch into one ordered assembly pass with exact
+  checked reservations and no full entry scan per edit. Non-auto
+  `LegendContent` (including edits and combined incremental plans) is rejected
+  by `PlotRecipeScope::Full` and `CanvasRecipeScope::Full`; `Default`
+  restores full recipe capture, and `Style`/`Layout` recipes succeed while
+  `apply_style` preserves the receiver's declared `LegendContent`.
 
 ### Colorbar picking in Canvas panels
 
@@ -1101,11 +1140,13 @@ union: Combined or GroupStyle, Joint, HueColor, Literal, SupplementalSeries,
 ContinuousColor, then Point/Line/Fill alpha, stable within each class, skipping
 absent sections. When active `LegendContent` applies, indices follow the final
 prepared sequence (Canvas prepend, participating Plot prepend in canonical Canvas
-panel order, automatic baseline, participating Plot append in canonical Canvas
-panel order, Canvas append; or the declared `replace` sequence). Authored
-`Legend::groups` and single `LegendGroup`
-panels index sections zero-based in declaration order. Entries follow the
-prepared domain and stable contribution order above, including hidden labels.
+panel order, the merged automatic baseline after Canvas incremental edits,
+participating Plot append in canonical Canvas panel order, Canvas append;
+edited standalone sequences keep prepend, edited baseline and append; or the
+declared `replace` sequence). Authored `Legend::groups` and single
+`LegendGroup` panels index sections zero-based in declaration order. Entries
+follow the final edited or prepared domain order and stable contribution order
+above, including hidden labels and moved/inserted entries.
 Whole-series and added-layer keys are actual entries, not layer indices:
 a merged key occupies one slot; a suppressed contribution occupies none.
 

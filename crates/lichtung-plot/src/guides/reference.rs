@@ -113,7 +113,8 @@ fn validate_raw_key(key: &RawKey, context: &str) -> Result<()> {
 /// References resolve against the final owning Plot or Canvas Shared automatic
 /// baseline, never against display labels, private ordinals or another Plot's
 /// local guide. Use [`LegendContent::replace`](super::LegendContent::replace)
-/// to mix native groups or members with authored content; independent authored
+/// to mix native groups or members with authored content, or [`LegendContent::edit`](super::LegendContent::edit)
+/// to address targets, anchors and inserted/replaced items; independent authored
 /// legends have no automatic baseline and reject references.
 ///
 /// ```
