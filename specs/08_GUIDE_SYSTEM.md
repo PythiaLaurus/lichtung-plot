@@ -296,13 +296,15 @@ end caps. There is no missing-observation row.
 Python `lichtung_plot.guides.LegendGroup.colorbar(scale, *, domain=None,
 title=None, format=None, orientation="vertical")` captures a
 `ContinuousColorScale` without mutating it. `domain` is a `ColorDomain` or
-`None`: it supplies the exact domain for an automatic scale, and when the
-scale already has a domain it must be omitted or exactly equal; a conflicting
-domain raises `DataError`. A supplied domain is applied through the native
+`None`: it supplies the exact domain for an automatic scale. When the scale
+has no domain, the supplied domain is applied through the native
 `ContinuousColorScale::domain(Some(...))` validation and existing colorbar
-construction, preserving native color normalization and binned-boundary
-checks as well as captured normalization and formatting callbacks. The
-optional title accepts `str` or `Text`; orientation is `"vertical"` or
+construction with captured callbacks kept live, preserving native color
+normalization and binned-boundary checks. When the scale already has a domain,
+the argument is only checked for exact equality and reused without invoking
+normalization callbacks; a conflicting domain raises `DataError` immediately
+before colorbar construction. The optional title accepts `str` or `Text`;
+orientation is `"vertical"` or
 `"horizontal"`. Pass a `NumericFormat` or leave the native default. Each
 Canvas anchor retains both normalization and formatting callbacks for its
 own placement.

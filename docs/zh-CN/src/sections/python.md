@@ -59,8 +59,9 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）；`guides.Legend.groups([...])`
 将多个独立 `LegendGroup` 区段叠放在同一面板。`guides.LegendGroup.colorbar(scale, *,
 domain=None, title=None, format=None, orientation="vertical")` 可为无数据的自动
-色标传入 `domain=ColorDomain(...)`；原 scale 保持不变，已有域只能省略或传入完全
-相等的 `ColorDomain`，矛盾时抛出 `DataError`，原生校验与回调保活不变。
+色标传入 `domain=ColorDomain(...)`；原 scale 保持不变。已有域只能省略或传入完全
+相等的 `ColorDomain`（仅核对并复用，不重复执行归一化回调），矛盾时立即抛出
+`DataError`；仅无域 scale 才执行原生 `domain(Some(...))` 校验与回调操作帧。
 
 Theme、Text、数值策略等配置值不可变。用关键字形式的 `.copy_with(...)` 派生新值，
 再替换完整父值，不修改嵌套句柄。省略保留原字段；只有接口允许清除时 `None` 才表示清除，

@@ -252,7 +252,6 @@ def guide_panel_contract(guide: GuideHit) -> None:
     legend = Legend.groups([keys, strip])
     assert_type(legend, Legend)
     scale = ContinuousColorScale.sequential()
-    assert_type(LegendGroup.colorbar(scale), LegendGroup)
     assert_type(
         LegendGroup.colorbar(scale, domain=ColorDomain(0, 1), orientation="horizontal"),
         LegendGroup,

@@ -601,15 +601,17 @@ impl PyLegendGroup {
                         existing.maximum(),
                     )));
                 }
+                scale
+            } else {
+                let pins = callbacks::clone_roots(py, &roots)?;
+                callbacks::with_operation(
+                    py,
+                    pins,
+                    None,
+                    lichtung_plot::operation::OperationOptions::default(),
+                    move |_| scale.domain(Some(domain)),
+                )?
             }
-            let pins = callbacks::clone_roots(py, &roots)?;
-            callbacks::with_operation(
-                py,
-                pins,
-                None,
-                lichtung_plot::operation::OperationOptions::default(),
-                move |_| scale.domain(Some(domain)),
-            )?
         } else {
             scale
         };

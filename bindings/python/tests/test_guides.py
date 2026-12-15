@@ -35,8 +35,14 @@ def test_legend_entries_capture_order_and_freeze_at_the_named_anchor():
 
 def test_colorbar_retains_scale_and_format_callbacks_per_placement():
     cells = []
+    calls = []
 
     def normalize(x):
+        calls.append(x)
+        return x
+
+    def inverse(x):
+        calls.append(x)
         return x
 
     def labels(ctx):
@@ -45,18 +51,22 @@ def test_colorbar_retains_scale_and_format_callbacks_per_placement():
 
     transform, formatter = weakref.ref(normalize), weakref.ref(labels)
     scale = ContinuousColorScale.sequential(
-        normalization=Normalization.function(normalize, lambda x: x),
+        normalization=Normalization.function(normalize, inverse),
     )
     bar = LegendGroup.colorbar(
         scale, domain=ColorDomain(0, 1), format=NumericFormat.set_function(labels),
     )
     assert scale.domain is None
-    explicit = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
+    explicit = ContinuousColorScale.sequential(
+        domain=ColorDomain(0, 1), normalization=Normalization.function(normalize, inverse),
+    )
+    calls.clear()
     LegendGroup.colorbar(explicit, domain=ColorDomain(0, 1))
     with pytest.raises(DataError, match="domain"):
         LegendGroup.colorbar(explicit, domain=ColorDomain(2, 3))
+    assert calls == []
     assert explicit.domain == ColorDomain(0, 1)
-    del scale, normalize, labels
+    del explicit, scale, normalize, labels
     page = Canvas.grid(1, 2).panel(0, 0, bar).panel(0, 1, bar)
     del bar
     out = page.render()

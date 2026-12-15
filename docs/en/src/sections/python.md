@@ -73,9 +73,11 @@ major/minor tick bands (with `show_labels(bool)`) for Canvas panels;
 `guides.Legend.groups([...])` stacks independent `LegendGroup` sections in one
 panel. `guides.LegendGroup.colorbar(scale, *, domain=None, title=None,
 format=None, orientation="vertical")` can supply `domain=ColorDomain(...)` for
-an automatic scale without data; the original scale stays unchanged, an
-existing domain accepts omission or exact equality, and a conflict raises
-`DataError` while native validation and callbacks are preserved.
+an automatic scale without data; the original scale stays unchanged. An
+existing domain accepts omission or exact equality without rerunning
+normalization callbacks, and a conflict raises `DataError` immediately; only
+a domainless scale runs native domain validation inside a callback-preserving
+operation frame.
 
 Theme, Text, numeric policies and other configuration values are immutable;
 derive them with keyword-only `.copy_with(...)`, then replace the complete parent
