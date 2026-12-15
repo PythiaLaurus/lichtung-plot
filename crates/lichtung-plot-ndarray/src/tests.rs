@@ -398,3 +398,38 @@ fn pixel_data_components_provenance_scalar_mask_and_strided_rgba8_rebind() {
     let rgb_only = Array3::<u8>::zeros((2, 2, 3));
     assert!(recipe.build_with([(name, rgb_only.view())]).is_err());
 }
+
+#[test]
+fn ndarray_plot_forwards_natively_into_canvas_free_panel_at() {
+    use crate::layout::{LayoutRect, RectRef};
+
+    let table = array![[0.0_f64, 1.0], [1.0, 3.0], [2.0, 2.0]];
+    let plot = crate::Scatter::from_data(table.view(), 0, 1).unwrap();
+    let mut canvas = crate::Canvas::free().size(400, 280);
+    let path = canvas
+        .place_panel_at(
+            plot,
+            ("nd", LayoutRect::fraction(0.1, 0.1, 0.8, 0.8).unwrap()),
+        )
+        .unwrap();
+    assert!(canvas.slots().is_empty());
+    let pick = canvas.render_for_picking().unwrap();
+    let report = pick.output().layout_report().unwrap();
+    assert!(report.grid_cells().is_empty());
+    let area = report.rect(&RectRef::plot_area("nd")).unwrap();
+    assert_eq!(area, report.rect(&RectRef::plot_area(&path)).unwrap());
+    let hits = pick
+        .hit_test_with_radius(
+            (
+                area.left() + area.width() * 0.5,
+                area.top() + area.height() * 0.5,
+            ),
+            20.0,
+        )
+        .unwrap();
+    assert!(
+        pick.elements().iter().any(|el| el.panel() == &path)
+            && hits.iter().all(|hit| hit.panel() == &path),
+        "native ndarray free panel must own real pickable elements"
+    );
+}
