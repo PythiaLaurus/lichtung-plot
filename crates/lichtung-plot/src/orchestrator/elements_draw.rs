@@ -1014,6 +1014,60 @@ fn fit_layer_viewport(
     Ok(Some((fitted, clip)))
 }
 
+fn component_group_plan<'a>(
+    el: &Element,
+    frame: &FrameContext<'a>,
+) -> Result<Option<&'a crate::layout::ComponentPlan>> {
+    if !el.has_component_layout() {
+        return Ok(None);
+    }
+    let plan = frame.component_plan.ok_or_else(|| {
+        Error::Render(
+            "responsive Element group layout requires a native Canvas local Element plan".into(),
+        )
+    })?;
+    if !plan.is_finished_group() {
+        return Err(Error::Render(
+            "responsive Element group requires a finished group component plan".into(),
+        ));
+    }
+    Ok(Some(plan))
+}
+
+fn push_layout_child_viewport_clip(
+    child: &Element,
+    parent_tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    panel_clip: PixelRect,
+    ops: &mut Vec<DrawOp>,
+) -> Result<usize> {
+    let Some(viewport) = child.viewport else {
+        return Ok(0);
+    };
+    if !(viewport.left().is_finite()
+        && viewport.top().is_finite()
+        && viewport.width().is_finite()
+        && viewport.height().is_finite()
+        && viewport.width() > 0.0
+        && viewport.height() > 0.0)
+    {
+        return Ok(0);
+    }
+    let shape = Path2D::rect(
+        viewport.left(),
+        viewport.top(),
+        viewport.width(),
+        viewport.height(),
+    )?;
+    Ok(push_clip(
+        &DataClip::path(shape)?,
+        parent_tf,
+        frame,
+        panel_clip,
+        ops,
+    ))
+}
+
 fn group_child_frame<'a>(
     group: &Element,
     frame: &FrameContext<'a>,
@@ -2638,6 +2692,7 @@ fn emit_element_captured(
     }
     let invisible_opacity = el.opacity.is_some_and(|o| o <= 0.0);
     if let ElementKind::Group { children } = &el.kind {
+        let layout_plan = component_group_plan(el, frame)?;
         let group_start = ops.len();
         let opacity = el.opacity.unwrap_or(1.0);
         let blend = el.blend.unwrap_or(BlendMode::Normal);
@@ -2678,10 +2733,48 @@ fn emit_element_captured(
             BlendMode,
         )> = Vec::with_capacity(children.len());
         for (child_idx, child) in children.iter().enumerate() {
+            let mut placement_frame = child_frame;
+            placement_frame.component_plan = None;
+            if let Some(plan) = layout_plan {
+                let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
+                    continue;
+                };
+                placement_frame.local_origin.0 += shift.0;
+                placement_frame.local_origin.1 += shift.1;
+                if child.has_component_layout() {
+                    placement_frame.component_plan = Some(child_plan);
+                }
+            }
             let mut child_path = el_path.to_vec();
             child_path.push(child_idx);
             let span_start = child_drawn.len();
             let op_start = ops.len();
+            let viewport_clips = if layout_plan.is_some() {
+                push_layout_child_viewport_clip(child, &eff_tf, &placement_frame, panel_clip, ops)?
+            } else {
+                0
+            };
+            let mut viewport_scoped_ops = Vec::new();
+            let mut viewport_scoped_rects = Vec::new();
+            if viewport_clips > 0 {
+                viewport_scoped_ops.extend(next_scopes.iter().cloned());
+                viewport_scoped_rects.extend(next_clip_rects.iter().copied());
+                for op in &ops[op_start..] {
+                    viewport_scoped_ops.push(op.clone());
+                    if let Some(rect) = crate::elements::drawn::clip_op_rect(op, root_h) {
+                        viewport_scoped_rects.push(rect);
+                    }
+                }
+            }
+            let (child_scopes, child_clip_rects): (&[DrawOp], &[crate::layout::Rect]) =
+                if viewport_clips > 0 {
+                    (
+                        viewport_scoped_ops.as_slice(),
+                        viewport_scoped_rects.as_slice(),
+                    )
+                } else {
+                    (next_scopes.as_slice(), next_clip_rects.as_slice())
+                };
             emit_element_captured(
                 slot,
                 &el.id,
@@ -2691,9 +2784,9 @@ fn emit_element_captured(
                 layer_scales,
                 row_mask,
                 &eff_tf,
-                &next_scopes,
-                &next_clip_rects,
-                &child_frame,
+                child_scopes,
+                child_clip_rects,
+                &placement_frame,
                 panel_clip,
                 root_h,
                 theme,
@@ -2710,6 +2803,9 @@ fn emit_element_captured(
                 &mut child_drawn,
                 ops,
             )?;
+            for _ in 0..viewport_clips {
+                ops.push(DrawOp::EndClip);
+            }
             let span_end = child_drawn.len();
             let child_ink = crate::elements::drawn::compute_group_child_ink_bounds(
                 &ops[op_start..],
@@ -4084,6 +4180,7 @@ fn emit_element(
             }
         }
         ElementKind::Group { children } => {
+            let layout_plan = component_group_plan(el, frame)?;
             let child_frame = group_child_frame(
                 el,
                 frame,
@@ -4092,14 +4189,37 @@ fn emit_element(
                     .and_then(|(ctx, l)| ctx.lines.carriers.get(l)),
             );
             let child_in_local = in_local_symbol || el.at.is_some();
-            for child in children {
+            for (child_idx, child) in children.iter().enumerate() {
+                let mut placement_frame = child_frame;
+                placement_frame.component_plan = None;
+                if let Some(plan) = layout_plan {
+                    let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
+                        continue;
+                    };
+                    placement_frame.local_origin.0 += shift.0;
+                    placement_frame.local_origin.1 += shift.1;
+                    if child.has_component_layout() {
+                        placement_frame.component_plan = Some(child_plan);
+                    }
+                }
+                let viewport_clips = if layout_plan.is_some() {
+                    push_layout_child_viewport_clip(
+                        child,
+                        &eff_tf,
+                        &placement_frame,
+                        panel_clip,
+                        ops,
+                    )?
+                } else {
+                    0
+                };
                 emit_element(
                     child,
                     layer,
                     layer_scales,
                     row_mask,
                     &eff_tf,
-                    &child_frame,
+                    &placement_frame,
                     panel_clip,
                     theme,
                     request,
@@ -4112,6 +4232,9 @@ fn emit_element(
                     None,
                     ops,
                 )?;
+                for _ in 0..viewport_clips {
+                    ops.push(DrawOp::EndClip);
+                }
             }
         }
         ElementKind::Markers {

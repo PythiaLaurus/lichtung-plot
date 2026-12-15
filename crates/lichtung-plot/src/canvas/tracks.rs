@@ -214,20 +214,20 @@ fn owner_hard_minimum(
     if let Some((guide, theme)) = root.guide_panel(index) {
         return Ok(Some(guide.intrinsics(&theme)?.0));
     }
-    if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] {
+    if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index].as_ref() {
         return Ok(Some(
             placements.axis(index).expect("prepared axis").minimum(
-                intrinsic,
+                *intrinsic,
                 container_address,
                 round,
             )?,
         ));
     }
-    if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
+    if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index].as_ref() {
         return Ok(Some(text.minimum));
     }
-    if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index] {
-        return Ok(element.size());
+    if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index].as_ref() {
+        return Ok(element.hard_requirement());
     }
     if let Some(image) = placements.fixed(index) {
         return Ok(Some(image.minimum()));
@@ -382,10 +382,12 @@ fn prepare_free_requirements(
                 title.1
             };
             (hard, hard.0.max(preferred))
-        } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] {
+        } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) =
+            root.canvas_panels()[index].as_ref()
+        {
             let axis = placements.axis(index).expect("prepared axis");
             let hard = axis.minimum(
-                intrinsic,
+                *intrinsic,
                 &container_addr,
                 round.expect("Canvas axis round"),
             )?;
@@ -397,11 +399,14 @@ fn prepare_free_requirements(
                     hard.0
                 },
             )
-        } else if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
+        } else if let Some(super::PanelIntrinsics::Text(text)) =
+            root.canvas_panels()[index].as_ref()
+        {
             (text.minimum, text.preferred_width)
-        } else if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index] {
-            let size = element.size().unwrap_or((0.0, 0.0));
-            (size, size.0)
+        } else if let Some(super::PanelIntrinsics::Element(element)) =
+            root.canvas_panels()[index].as_ref()
+        {
+            element.width_requirements().unwrap_or(((0.0, 0.0), 0.0))
         } else if let Some((guide, theme)) = root.guide_panel(index) {
             guide.intrinsics(&theme)?
         } else if let Some(image) = placements.fixed(index) {
@@ -439,6 +444,48 @@ fn prepare_free_requirements(
         pref_x,
         hard_y,
     })
+}
+
+fn resolve_free_width_miss(
+    placements: &super::placement::Placements,
+    prepared: &PreparedFreeRequirements,
+    root: &Root<'_>,
+    scope: &FitScope,
+    origin_q: i64,
+    total: Option<i64>,
+    fallback: crate::layout::fit::FitFailure,
+) -> Result<crate::layout::fit::FitFailure, Error> {
+    let mut least = None;
+    for (order, free_owner) in placements.free_owners().iter().enumerate() {
+        if total.is_none() && !free_owner.rect.is_pixels() {
+            continue;
+        }
+        let index = placements.grid_len() + order;
+        let Some(super::PanelIntrinsics::Element(element)) =
+            root.canvas_panels().get(index).and_then(Option::as_ref)
+        else {
+            continue;
+        };
+        if !element.is_responsive() {
+            continue;
+        }
+        let span_q = crate::layout::kernel::free_axis_span(
+            free_owner.rect,
+            CutAxisKind::Columns,
+            origin_q,
+            total.unwrap_or(0),
+        )?;
+        if span_q <= 0 || span_q >= prepared.hard_x[order] {
+            continue;
+        }
+        let owner = FitScope::new(&prepared.containers[order], scope.ordinal);
+        let constraints = crate::layout::Constraints::new(0.0, Some(pixels(span_q)), 0.0, None)?;
+        if let FitOutcome::Miss(mut failure) = element.measure_plan(constraints, &owner)? {
+            failure.message = format!("Canvas {}: {}", prepared.labels[order], failure.message);
+            crate::layout::fit::FitFailure::retain_least(&mut least, failure);
+        }
+    }
+    Ok(least.unwrap_or(fallback))
 }
 
 fn free_x_requirements<'a>(
@@ -519,15 +566,27 @@ fn free_y_requirements<'a>(
                 &dependencies,
             )?
         } else if let (Some(content), Some(super::PanelIntrinsics::Axis(intrinsic))) =
-            (content, root.canvas_panels()[index])
+            (content, root.canvas_panels()[index].as_ref())
         {
             placements
                 .axis(index)
                 .expect("prepared axis")
-                .preferred_height(intrinsic, &prepared.containers[order], content.round)?
+                .preferred_height(*intrinsic, &prepared.containers[order], content.round)?
         } else if let Some(text) = placements.text(index) {
             if free_owner.rect.is_fraction() {
                 super::text_panel::natural_height(text, width, request)?
+            } else {
+                0.0
+            }
+        } else if let Some(super::PanelIntrinsics::Element(element)) =
+            root.canvas_panels()[index].as_ref()
+        {
+            if free_owner.rect.is_fraction() {
+                let scope = FitScope::new(&prepared.containers[order], 0);
+                match element.natural_height(width, &scope)? {
+                    FitOutcome::Measured(height) => height,
+                    FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                }
             } else {
                 0.0
             }
@@ -1037,7 +1096,18 @@ fn measure_free_only(
         scope,
     )? {
         FitOutcome::Measured(value) => value,
-        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        FitOutcome::Miss(reason) => {
+            let reason = resolve_free_width_miss(
+                placements,
+                &prepared,
+                root,
+                scope,
+                content_left_q,
+                total_x,
+                reason,
+            )?;
+            return Ok(FitOutcome::Miss(reason));
+        }
     };
     if phase == Phase::Columns {
         return Ok(FitOutcome::Measured(Measurement::Columns(
@@ -1314,7 +1384,7 @@ fn measure(
         .filter(|panel| {
             matches!(
                 panel,
-                Some(super::PanelIntrinsics::Element(element)) if element.size().is_some()
+                Some(super::PanelIntrinsics::Element(element)) if element.has_requirements()
             )
         })
         .count();
@@ -1432,9 +1502,11 @@ fn measure(
                 title.1
             };
             Some((hard, hard.0.max(preferred)))
-        } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] {
+        } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) =
+            root.canvas_panels()[index].as_ref()
+        {
             let axis = placements.axis(index).expect("prepared axis");
-            let hard = axis.minimum(intrinsic, address, round.expect("Canvas axis round"))?;
+            let hard = axis.minimum(*intrinsic, address, round.expect("Canvas axis round"))?;
             Some((
                 hard,
                 if content.is_some_and(|c| c.natural_width) {
@@ -1443,10 +1515,14 @@ fn measure(
                     hard.0
                 },
             ))
-        } else if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
+        } else if let Some(super::PanelIntrinsics::Text(text)) =
+            root.canvas_panels()[index].as_ref()
+        {
             Some((text.minimum, text.preferred_width))
-        } else if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index] {
-            element.size().map(|size| (size, size.0))
+        } else if let Some(super::PanelIntrinsics::Element(element)) =
+            root.canvas_panels()[index].as_ref()
+        {
+            element.width_requirements()
         } else if let Some((guide, theme)) = root.guide_panel(index) {
             has_guide_panels = true;
             Some(guide.intrinsics(&theme)?)
@@ -1468,7 +1544,7 @@ fn measure(
             .footprint(index)
             .ok_or_else(|| Error::Render("Canvas intrinsic has no canonical owner".into()))?;
         if matches!(
-            root.canvas_panels()[index],
+            root.canvas_panels()[index].as_ref(),
             Some(super::PanelIntrinsics::Element(_))
         ) {
             local_columns.push((footprint.column, footprint.column + footprint.column_span));
@@ -1756,6 +1832,27 @@ fn measure(
                 if placements.element(index).is_some() {
                     let owner = FitScope::new(child.address, scope.ordinal);
                     let cell = (index / columns, index % columns);
+                    if let Some(super::PanelIntrinsics::Element(element)) =
+                        root.canvas_panels()[index].as_ref()
+                    {
+                        if element.is_responsive() {
+                            let width = i64::try_from(available).map_err(|_| {
+                                Error::Render("Canvas available width overflowed".into())
+                            })?;
+                            let constraints = crate::layout::Constraints::new(
+                                0.0,
+                                Some(pixels(width)),
+                                0.0,
+                                None,
+                            )?;
+                            if let FitOutcome::Miss(mut failure) =
+                                element.measure_plan(constraints, &owner)?
+                            {
+                                failure.message = format!("Canvas {cell:?}: {}", failure.message);
+                                return Ok(failure);
+                            }
+                        }
+                    }
                     return Ok(owner.failure(
                         FitKind::TrackOrResidual,
                         format!("Canvas {cell:?} local element cannot fit its allocated track"),
@@ -1856,7 +1953,18 @@ fn measure(
             scope,
         )? {
             FitOutcome::Measured(value) => value,
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            FitOutcome::Miss(reason) => {
+                let reason = resolve_free_width_miss(
+                    placements,
+                    &prepared,
+                    root,
+                    scope,
+                    content_left_q,
+                    total_x,
+                    reason,
+                )?;
+                return Ok(FitOutcome::Miss(reason));
+            }
         };
         if natural_width && !cuts.0.is_empty() && free_x.total > grid_width_q {
             let expanded_grid_x =
@@ -2045,18 +2153,22 @@ fn measure(
                     &dependencies,
                 )?
             } else if let (Some(content), Some(super::PanelIntrinsics::Axis(intrinsic))) =
-                (content, root.canvas_panels()[index])
+                (content, root.canvas_panels()[index].as_ref())
             {
                 placements
                     .axis(index)
                     .expect("prepared axis")
-                    .preferred_height(intrinsic, child.address, content.round)?
+                    .preferred_height(*intrinsic, child.address, content.round)?
             } else if let Some(text) = placements.text(index) {
                 super::text_panel::natural_height(text, width, theme)?
             } else if let Some(super::PanelIntrinsics::Element(element)) =
-                root.canvas_panels()[index]
+                root.canvas_panels()[index].as_ref()
             {
-                element.size().map_or(0.0, |size| size.1)
+                let scope = FitScope::new(child.address, 0);
+                match element.natural_height(width, &scope)? {
+                    FitOutcome::Measured(height) => height,
+                    FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                }
             } else if let Some(image) = placements.fixed(index) {
                 image.preferred_height(width)?
             } else {
