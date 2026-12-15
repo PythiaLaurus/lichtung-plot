@@ -41,39 +41,51 @@ pub(crate) fn ensure_live(py: Python<'_>, roots: &[Py<CallbackHolder>]) -> PyRes
     Ok(())
 }
 
-/// Retain only roots whose callback cells are referenced by the frozen projection tokens.
-pub(crate) fn filter_roots_by_tokens(
+/// Associate every root of one custom projection transform with its opaque identity.
+pub(crate) fn bind_projection_identity(
     py: Python<'_>,
-    roots: CallbackRoots,
-    tokens: &[u64],
-) -> PyResult<CallbackRoots> {
-    if tokens.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut wanted = std::collections::HashSet::new();
-    wanted
-        .try_reserve(tokens.len())
-        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-    wanted.extend(tokens.iter().copied());
-    let mut kept = Vec::new();
-    kept.try_reserve(roots.len())
-        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-    for root in roots {
-        let token = root.bind(py).borrow().token();
-        if wanted.contains(&token) {
-            kept.push(root);
+    roots: &[Py<CallbackHolder>],
+    identity: Option<&core::coordinates::ProjectionTransformId>,
+) -> PyResult<()> {
+    if let Some(identity) = identity {
+        for root in roots {
+            root.try_borrow(py)?.set_projection_identity(identity);
         }
     }
-    Ok(kept)
+    Ok(())
 }
 
-/// Retain only roots referenced by the frozen output's captured winning projections.
+/// Retain only roots whose custom projection identity is referenced by the frozen output.
 pub(crate) fn retain_frozen_projection_roots(
     py: Python<'_>,
     roots: CallbackRoots,
     output: &core::Output,
 ) -> PyResult<CallbackRoots> {
-    filter_roots_by_tokens(py, roots, &output.projection_callback_tokens())
+    if roots.is_empty() {
+        return Ok(roots);
+    }
+    let mut wanted = std::collections::HashSet::new();
+    wanted
+        .try_reserve(roots.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for identity in output.projection_transform_ids() {
+        wanted.insert(identity.clone());
+    }
+    let mut kept = Vec::new();
+    kept.try_reserve(roots.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for root in roots {
+        let keep = {
+            let holder = root.try_borrow(py)?;
+            holder
+                .projection_identity()
+                .is_some_and(|identity| wanted.contains(&identity))
+        };
+        if keep {
+            kept.push(root);
+        }
+    }
+    Ok(kept)
 }
 
 /// Callback result conversion must not suppress a sequence's Python length
@@ -318,11 +330,7 @@ pub(crate) fn scale_functions(
         .try_reserve(inv_roots.len())
         .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
     roots.extend(inv_roots);
-    let tokens = [
-        Weak::as_ptr(&fwd_target) as usize as u64,
-        Weak::as_ptr(&inv_target) as usize as u64,
-    ];
-    let native = core::coordinates::AxisScale::function_with_callback_tokens(
+    let native = core::coordinates::AxisScale::function(
         move |value| {
             invoke(
                 &fwd_target,
@@ -345,8 +353,8 @@ pub(crate) fn scale_functions(
                 },
             )
         },
-        tokens,
     );
+    bind_projection_identity(py, &roots, native.transform_identity())?;
     Ok((native, roots))
 }
 
@@ -449,7 +457,6 @@ pub(crate) fn curvilinear_functions(
     inverse: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<(core::coordinates::Coordinates, CallbackRoots)> {
     let (fwd_target, mut roots) = gc::holder(py, forward)?;
-    let forward_token = Weak::as_ptr(&fwd_target) as usize as u64;
     let fwd = move |[u, v]: [f64; 2]| {
         invoke(
             &fwd_target,
@@ -465,10 +472,8 @@ pub(crate) fn curvilinear_functions(
             },
         )
     };
-    let mut inverse_token = 0;
     let coords = if let Some(inv_obj) = inverse {
         let (inv_target, inv_roots) = gc::holder(py, inv_obj)?;
-        inverse_token = Weak::as_ptr(&inv_target) as usize as u64;
         roots
             .try_reserve(inv_roots.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
@@ -524,10 +529,8 @@ pub(crate) fn curvilinear_functions(
         core::coordinates::Coordinates::curvilinear_forward_only(domain, fwd)
             .map_err(crate::native_error)?
     };
-    Ok((
-        coords.with_callback_tokens([forward_token, inverse_token]),
-        roots,
-    ))
+    bind_projection_identity(py, &roots, coords.transform_identity())?;
+    Ok((coords, roots))
 }
 
 struct RevokeGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
