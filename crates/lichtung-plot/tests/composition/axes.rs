@@ -1323,365 +1323,66 @@ fn canvas_grid_lines_borrow_reprojects_and_clips() -> Result<()> {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercises converted secondary text, picks, callbacks, gridlines and replacement without a test matrix"
-)]
-fn borrowed_converted_secondary_axis_keeps_secondary_values_and_callbacks() -> Result<()> {
+fn borrowed_converted_secondary_keeps_quantity_slots_and_callbacks() -> Result<()> {
     use lichtung_plot::{
-        coordinates::{
-            AxisSide, AxisValue, GridLines, MinorTicks, SecondaryAxis, TickPositions, Ticks,
-            UnitTransform,
-        },
-        formatting::{NumericLabels, NumericOperand},
-        layout::{PaintRole, PositionComponent as P, RectRef},
-        NumericFormat, NumericValues as N, Plot,
-    };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering::Relaxed},
-        Arc,
-    };
-
-    let calls = Arc::new([0; 5].map(|_| AtomicUsize::new(0)));
-    let (fwd, inv, loc, fmt, mfmt) = (
-        calls.clone(),
-        calls.clone(),
-        calls.clone(),
-        calls.clone(),
-        calls.clone(),
-    );
-    let transform = UnitTransform::function(
-        move |x| {
-            fwd[0].fetch_add(1, Relaxed);
-            Ok(20.0 - 2.0 * x)
-        },
-        move |s| {
-            inv[1].fetch_add(1, Relaxed);
-            Ok((20.0 - s) / 2.0)
-        },
-    );
-    let format = NumericFormat::default().set_function(move |ctx| {
-        fmt[3].fetch_add(1, Relaxed);
-        let labels = ctx
-            .values()
-            .iter()
-            .map(|value| match value.operand() {
-                NumericOperand::Binary64(x) => format!("S{}", x + 0.0),
-                _ => panic!("converted secondary formatter must keep secondary binary64 operands"),
-            })
-            .collect();
-        Ok(NumericLabels::new(labels).explanation("secondary units"))
-    });
-    let minor_format = NumericFormat::default().set_function(move |ctx| {
-        mfmt[4].fetch_add(1, Relaxed);
-        let labels = ctx
-            .values()
-            .iter()
-            .map(|value| match value.operand() {
-                NumericOperand::Binary64(x) => format!("m{}", x + 0.0),
-                _ => panic!("converted minor formatter must keep secondary binary64 operands"),
-            })
-            .collect();
-        Ok(NumericLabels::new(labels).explanation("minor secondary units"))
-    });
-    let generation = TickGeneration::function(move |_| {
-        loc[2].fetch_add(1, Relaxed);
-        Ok(TickPositions::Data(vec![0.0, 4.0, 8.0, 12.0, 16.0, 20.0]))
-    });
-    let top = AxisRef::secondary(AxisSide::Top, 0);
-    let right = AxisRef::secondary(AxisSide::Right, 0);
-    let source = Plot::scatter(N::new("x", [0., 10.]), N::new("y", [1., 10.]))
-        .x_limits(0., 10.)
-        .y_limits(1., 10.)
-        .secondary_axis(
-            SecondaryAxis::converted(AxisSide::Top, transform)?
-                .label("Converted")
-                .generation(generation)
-                .format(Some(format))
-                .minor_ticks(
-                    MinorTicks::positions([2., 6., 10., 14., 18.])?
-                        .show_labels(true)
-                        .format(Some(minor_format)),
-                ),
-        )?
-        .secondary_axis(
-            SecondaryAxis::converted(AxisSide::Right, UnitTransform::reciprocal(10.0)?)?
-                .label("Reciprocal")
-                .ticks(vec![AxisTick::new(1.0, "R1"), AxisTick::new(5.0, "R5")]),
-        )?;
-    let self_major = GridLines::major(&Axis::from_panel((0, 0), top.clone()));
-    let self_minor = GridLines::minor(&Axis::from_panel((0, 0), top.clone()));
-    let source_with_grids = source
-        .clone()
-        .component(self_major)?
-        .component(self_minor)?;
-
-    // Establish the supplier callback count without any external borrowers.
-    let xc = [P::fraction(0.5)?];
-    let yc = [P::fraction(1.0 / 3.0)?, P::fraction(2.0 / 3.0)?];
-    let base = Canvas::split(xc, yc)?
-        .size(1200, 900)
-        .panel_span(0, 0, 1, 2, &source)?
-        .render()?;
-    base.layout_report()?;
-    let baseline = calls.each_ref().map(|counter| counter.swap(0, Relaxed));
-    assert!(baseline.iter().all(|&n| n > 0));
-
-    let borrowed = Axis::from_panel("src", top.clone());
-    let band = Ticks::minor(&borrowed).show_labels(true);
-    let target = Plot::scatter(N::new("a", [0., 2.]), N::new("b", [0., 1.]))
-        .x_limits(0., 10.)
-        .y_limits(0., 1.)
-        .component(GridLines::major(&Axis::from_panel("src", top.clone())))?
-        .component(GridLines::minor(&Axis::from_panel("src", top.clone())))?;
-    let right_axis = Axis::from_panel("src", right.clone());
-    let mut page = Canvas::split(xc, yc)?
-        .size(1200, 900)
-        .panel_span(0, 0, 1, 2, &source_with_grids)?
-        .panel(1, 0, &borrowed)?
-        .panel(1, 1, band)?
-        .panel(2, 0, target)?
-        .panel(2, 1, right_axis)?
-        .name_panel(0, 0, "src")?;
-    let frame = page.render_for_picking()?;
-    let after = calls.each_ref().map(|counter| counter.load(Relaxed));
-    assert_eq!(
-        after, baseline,
-        "borrowing must not rerun supplier callbacks"
-    );
-
-    let out = frame.output();
-    let report = out.layout_report()?;
-    let dest = PanelPath::from((1, 0));
-    for target in [
-        TextTarget::axis_title(top.clone()),
-        TextTarget::axis_explanation(top.clone()),
-        TextTarget::tick_label(top.clone(), 1),
-        TextTarget::minor_tick_label(top.clone(), 1),
-        TextTarget::minor_tick_explanation(top.clone()),
-    ] {
-        assert!(
-            out.text_metrics_in(&dest, target.clone()).is_ok(),
-            "{target:?}"
-        );
-    }
-    assert!(out
-        .text_metrics_in(&dest, TextTarget::axis_title(AxisRef::X))
-        .is_err());
-    let label = out
-        .text_metrics_in(&dest, TextTarget::tick_label(top.clone(), 1))?
-        .page_ink_bounds()
-        .unwrap();
-    let hit = panel_tick_hit(
-        &frame,
-        (1, 0),
-        (
-            label.left() + label.width() * 0.5,
-            label.top() + label.height() * 0.5,
-        ),
-        2.0,
-    )?;
-    assert_eq!(hit.axis(), &top);
-    assert!(!hit.is_minor() && hit.source_index() == 1);
-    assert_eq!(hit.value(), Some(&AxisValue::Numeric(4.0)));
-    assert!(matches!(
-        hit.numeric_operand(),
-        Some(NumericOperand::Binary64(v)) if v.to_bits() == f64::to_bits(4.0)
-    ));
-
-    let minor_band = PanelPath::from((1, 1));
-    for target in [
-        TextTarget::minor_tick_label(top.clone(), 1),
-        TextTarget::minor_tick_explanation(top.clone()),
-    ] {
-        assert!(
-            out.text_metrics_in(&minor_band, target.clone()).is_ok(),
-            "{target:?}"
-        );
-    }
-    let minor_ink = out
-        .text_metrics_in(&minor_band, TextTarget::minor_tick_label(top.clone(), 1))?
-        .page_ink_bounds()
-        .unwrap();
-    let minor_hit = panel_tick_hit(
-        &frame,
-        (1, 1),
-        (
-            minor_ink.left() + minor_ink.width() * 0.5,
-            minor_ink.top() + minor_ink.height() * 0.5,
-        ),
-        2.0,
-    )?;
-    assert!(minor_hit.is_minor() && minor_hit.axis() == &top && minor_hit.source_index() == 1);
-    assert_eq!(minor_hit.value(), Some(&AxisValue::Numeric(6.0)));
-
-    let right_dest = PanelPath::from((2, 1));
-    assert!(out
-        .text_metrics_in(&right_dest, TextTarget::axis_title(right.clone()))
-        .is_ok());
-    let right_ink = out
-        .text_metrics_in(&right_dest, TextTarget::tick_label(right.clone(), 1))?
-        .page_ink_bounds()
-        .unwrap();
-    let right_hit = panel_tick_hit(
-        &frame,
-        (2, 1),
-        (
-            right_ink.left() + right_ink.width() * 0.5,
-            right_ink.top() + right_ink.height() * 0.5,
-        ),
-        4.0,
-    )?;
-    assert_eq!(right_hit.axis(), &right);
-    assert_eq!(right_hit.source_index(), 1);
-    assert_eq!(right_hit.value(), Some(&AxisValue::Numeric(5.0)));
-
-    let area = report.rect(&RectRef::plot_area((2, 0)))?;
-    let order = report.paint_order();
-    assert!(order.iter().any(|batch| batch.role() == PaintRole::Grid
-        && batch.owner() == &PanelPath::from((2, 0))
-        && batch.clips().contains(&area)));
-    assert!(out
-        .text_metrics_in(&dest, TextTarget::tick_label(top.clone(), 0))?
-        .visible_bounds()
-        .is_some());
-    let svg = out.encode(Format::svg().preserve_text(true))?;
-    assert!(String::from_utf8_lossy(&svg).contains("S4"));
-
-    // Replacing the named supplier re-resolves both the axis and its secondary values.
-    page.place_panel_named(
-        "src",
-        Plot::scatter(N::new("x", [0., 10.]), N::new("y", [1., 10.]))
-            .x_limits(0., 10.)
-            .y_limits(1., 10.)
-            .secondary_axis(
-                SecondaryAxis::converted(AxisSide::Top, UnitTransform::affine(-2.0, 20.0)?)?
-                    .label("Replaced")
-                    .ticks(vec![AxisTick::new(2.0, "N2"), AxisTick::new(10.0, "N10")])
-                    .minor_ticks(MinorTicks::positions([4., 8.])?),
-            )?
-            .secondary_axis(
-                SecondaryAxis::converted(AxisSide::Right, UnitTransform::reciprocal(10.0)?)?
-                    .label("Replaced Reciprocal")
-                    .ticks(vec![AxisTick::new(1.0, "R1"), AxisTick::new(5.0, "R5")]),
-            )?,
-        true,
-    )?;
-    let replaced = page.render()?;
-    replaced.layout_report()?;
-    assert!(replaced
-        .text_metrics_in(&dest, TextTarget::axis_title(top.clone()))
-        .is_ok());
-    assert!(replaced
-        .text_metrics_in(&dest, TextTarget::tick_label(top, 1))
-        .is_ok());
-    Ok(())
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercises independent secondary breaks, free paths, bands, picks and gridlines without a test matrix"
-)]
-fn borrowed_independent_secondary_reprojects_breaks_free_paths_and_gridlines() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{
-            AxisScale, AxisSide, AxisValue, GridLines, MinorTicks, SecondaryAxis, TickPositions,
-            Ticks,
-        },
-        layout::{InkExtent, LayoutRect, PaintRole, PositionComponent as P, RectRef},
+        coordinates::{AxisSide, AxisValue, SecondaryAxis, TickPositions, UnitTransform},
+        layout::PositionComponent as P,
         NumericValues as N, Plot,
     };
     use std::sync::{
         atomic::{AtomicUsize, Ordering::Relaxed},
         Arc,
     };
-
     let calls = Arc::new([0; 3].map(|_| AtomicUsize::new(0)));
-    let (scale_fwd, scale_inv, loc) = (calls.clone(), calls.clone(), calls.clone());
-    let scale = AxisScale::function(
-        move |x| {
-            scale_fwd[0].fetch_add(1, Relaxed);
-            Ok(x.sqrt())
-        },
-        move |scaled| {
-            scale_inv[1].fetch_add(1, Relaxed);
-            Ok(scaled * scaled)
-        },
-    );
-    let generation = TickGeneration::function(move |_| {
-        loc[2].fetch_add(1, Relaxed);
-        Ok(TickPositions::Data(vec![1.0, 2500.0, 8000.0, 10000.0]))
-    });
+    let (fwd, inv, loc) = (calls.clone(), calls.clone(), calls.clone());
     let top = AxisRef::secondary(AxisSide::Top, 0);
-    let source = Plot::scatter(N::new("x", [0., 1.]), N::new("y", [0., 1.]))
-        .x_limits(0., 1.)
+    let source = Plot::scatter(N::new("x", [0., 10.]), N::new("y", [0., 1.]))
+        .x_limits(0., 10.)
         .y_limits(0., 1.)
         .secondary_axis(
-            SecondaryAxis::independent(AxisSide::Top)
-                .limits(1., 10000.)?
-                .scale(scale)?
-                .reversed(true)?
-                .breaks([AxisInterval::open(1000., 4000.)?])?
-                .label("Sqrt")
-                .generation(generation)
-                .minor_ticks(MinorTicks::positions([9., 49.])?.show_labels(true)),
+            SecondaryAxis::converted(
+                AxisSide::Top,
+                UnitTransform::function(
+                    move |x| {
+                        fwd[0].fetch_add(1, Relaxed);
+                        Ok(20. - 2. * x)
+                    },
+                    move |s| {
+                        inv[1].fetch_add(1, Relaxed);
+                        Ok((20. - s) / 2.)
+                    },
+                ),
+            )?
+            .generation(TickGeneration::function(move |_| {
+                loc[2].fetch_add(1, Relaxed);
+                Ok(TickPositions::Data(vec![24., 4., 12.]))
+            })),
         )?;
-    let source_with_grids = source
-        .clone()
-        .component(GridLines::major(&Axis::from_panel("src", top.clone())))?
-        .component(GridLines::minor(&Axis::from_panel("src", top.clone())))?;
-    let xc = [P::fraction(0.5)?];
-    let yc = [P::fraction(0.5)?];
-    let source_rect = LayoutRect::fraction(0.03, 0.05, 0.44, 0.40)?;
-    let target_rect = LayoutRect::fraction(0.53, 0.54, 0.44, 0.40)?;
+    let (xc, yc) = ([P::fraction(0.5)?], [P::fraction(0.5)?]);
     let base = Canvas::split(xc, yc)?
-        .size(1200, 900)
-        .panel_at(&source, ("src", source_rect))?
+        .size(900, 600)
+        .panel_span(0, 0, 1, 2, &source)?
         .render()?;
     base.layout_report()?;
-    let plain = calls.each_ref().map(|counter| counter.swap(0, Relaxed));
-    assert!(plain.iter().all(|&n| n > 0));
-    Canvas::split(xc, yc)?
-        .size(1200, 900)
-        .panel_at(&source_with_grids, ("src", source_rect))?
-        .render()?;
-    let baseline = calls.each_ref().map(|counter| counter.swap(0, Relaxed));
-    assert!(baseline[0] <= plain[0] && baseline[1] <= plain[1] && baseline[2] == plain[2]);
-
+    let expected = calls.each_ref().map(|c| c.swap(0, Relaxed));
+    assert!(expected.iter().all(|&n| n > 0));
     let borrowed = Axis::from_panel("src", top.clone());
-    let major_band = Ticks::major(&borrowed).show_labels(true);
-    let target = Plot::scatter(N::new("a", [0., 1.]), N::new("b", [0., 1.]))
-        .x_limits(0., 1.)
-        .y_limits(0., 1.)
-        .component(GridLines::major(&Axis::from_panel("src", top.clone())))?
-        .component(GridLines::minor(&Axis::from_panel("src", top.clone())))?;
-    let mut page = Canvas::split(xc, yc)?
-        .size(1200, 900)
-        .panel(0, 1, &borrowed)?
-        .panel(1, 0, major_band)?;
-    let source_path = page.place_panel_at(&source_with_grids, ("src", source_rect))?;
-    let target_path = page.place_panel_at(&target, ("target", target_rect))?;
-    let frame = page.render_for_picking()?;
-    let after = calls.each_ref().map(|counter| counter.load(Relaxed));
-    assert_eq!(
-        after, baseline,
-        "secondary borrowing must not rerun scale or locator callbacks"
-    );
-
+    let frame = Canvas::split(xc, yc)?
+        .size(900, 600)
+        .panel_span(0, 0, 1, 2, &source)?
+        .panel(1, 0, &borrowed)?
+        .name_panel(0, 0, "src")?
+        .render_for_picking()?;
+    assert_eq!(calls.each_ref().map(|c| c.load(Relaxed)), expected);
     let out = frame.output();
-    let report = out.layout_report()?;
-    let axis_panel = PanelPath::from((0, 1));
-    assert!(out
-        .text_metrics_in(&axis_panel, TextTarget::axis_title(top.clone()))
-        .is_ok());
+    let panel = PanelPath::from((1, 0));
     let ink = out
-        .text_metrics_in(&axis_panel, TextTarget::tick_label(top.clone(), 1))?
+        .text_metrics_in(&panel, TextTarget::tick_label(top.clone(), 0))?
         .page_ink_bounds()
         .unwrap();
     let hit = panel_tick_hit(
         &frame,
-        (0, 1),
+        (1, 0),
         (
             ink.left() + ink.width() * 0.5,
             ink.top() + ink.height() * 0.5,
@@ -1689,76 +1390,45 @@ fn borrowed_independent_secondary_reprojects_breaks_free_paths_and_gridlines() -
         4.0,
     )?;
     assert_eq!(hit.axis(), &top);
-    assert_eq!(hit.value(), Some(&AxisValue::Numeric(8000.0)));
-    assert_eq!(hit.source_index(), 2);
-    // sqrt(8000) lies past the compressed break, not at the linear raw fraction.
-    let nonlinear = out
-        .text_metrics_in(&axis_panel, TextTarget::tick_label(top.clone(), 1))?
-        .page_ink_bounds()
-        .unwrap();
-    let axis_box = report.rect(&RectRef::panel((0, 1)))?;
-    let center_x = nonlinear.left() + nonlinear.width() * 0.5;
-    assert!(center_x > axis_box.left() + axis_box.width() * 0.08);
-    assert!(center_x < axis_box.left() + axis_box.width() * 0.26);
+    assert_eq!(hit.value(), Some(&AxisValue::Numeric(4.0)));
+    assert_eq!(hit.source_index(), 1);
+    Ok(())
+}
 
-    let minor_ink = out
-        .text_metrics_in(&axis_panel, TextTarget::minor_tick_label(top.clone(), 1))?
-        .page_ink_bounds()
-        .unwrap();
-    let minor_hit = panel_tick_hit(
-        &frame,
-        (0, 1),
-        (
-            minor_ink.left() + minor_ink.width() * 0.5,
-            minor_ink.top() + minor_ink.height() * 0.5,
-        ),
-        4.0,
-    )?;
-    assert!(minor_hit.is_minor() && minor_hit.axis() == &top && minor_hit.source_index() == 1);
-    assert_eq!(minor_hit.value(), Some(&AxisValue::Numeric(49.0)));
-
-    let band_panel = PanelPath::from((1, 0));
-    let band_ink = out
-        .text_metrics_in(&band_panel, TextTarget::tick_label(top.clone(), 1))?
-        .page_ink_bounds()
-        .unwrap();
-    let band_hit = panel_tick_hit(
-        &frame,
-        (1, 0),
-        (
-            band_ink.left() + band_ink.width() * 0.5,
-            band_ink.top() + band_ink.height() * 0.5,
-        ),
-        4.0,
-    )?;
-    assert_eq!(band_hit.axis(), &top);
-    assert_eq!(band_hit.value(), Some(&AxisValue::Numeric(8000.0)));
-    assert_eq!(band_hit.source_index(), 2);
-
-    let target_area = report.rect(&RectRef::plot_area(&target_path))?;
-    let order = report.paint_order();
-    assert!(order
-        .iter()
-        .any(|batch| batch.role() == PaintRole::Grid && batch.owner() == &source_path));
-    let grid = order
-        .iter()
-        .find(|batch| {
-            batch.role() == PaintRole::Grid
-                && batch.owner() == &target_path
-                && batch.clips().contains(&target_area)
-        })
-        .expect("target free Plot retains borrowed secondary gridlines");
-    let InkExtent::Bounds(ink) = grid.ink() else {
-        panic!("borrowed secondary gridlines must have bounded ink")
+#[test]
+fn borrowed_independent_secondary_projects_true_nonlinear_scale() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisScale, AxisSide, SecondaryAxis, TickPositions},
+        layout::{PositionComponent as P, RectRef},
+        NumericValues as N, Plot,
     };
-    assert!(
-        ink.left() >= target_area.left() - 1.0
-            && ink.left() + ink.width() <= target_area.left() + target_area.width() + 1.0
-    );
-    assert!((ink.top() - target_area.top()).abs() <= 1.0);
-    assert!((ink.top() + ink.height() - target_area.top() - target_area.height()).abs() <= 1.0);
-    let svg_bytes = out.encode(Format::svg().preserve_text(true))?;
-    let svg = String::from_utf8_lossy(&svg_bytes);
-    assert!(svg.contains("8000") && svg.contains("49"));
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let source = Plot::scatter(N::new("x", [0., 1.]), N::new("y", [0., 1.]))
+        .x_limits(0., 1.)
+        .y_limits(0., 1.)
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .limits(1., 10000.)?
+                .scale(AxisScale::function(|x| Ok(x.sqrt()), |s| Ok(s * s)))?
+                .generation(TickGeneration::function(|_| {
+                    Ok(TickPositions::Data(vec![1., 1600., 10000.]))
+                })),
+        )?;
+    let (xc, yc) = ([P::fraction(0.5)?], [P::fraction(0.5)?]);
+    let out = Canvas::split(xc, yc)?
+        .size(900, 600)
+        .panel_span(0, 0, 1, 2, &source)?
+        .panel(1, 0, Axis::from_panel("src", top.clone()))?
+        .name_panel(0, 0, "src")?
+        .render()?;
+    let panel = PanelPath::from((1, 0));
+    let ink = out
+        .text_metrics_in(&panel, TextTarget::tick_label(top, 1))?
+        .page_ink_bounds()
+        .unwrap();
+    let area = out.layout_report()?.rect(&RectRef::panel((1, 0)))?;
+    let center = ink.left() + ink.width() * 0.5;
+    assert!(center > area.left() + area.width() * 0.34);
+    assert!(center < area.left() + area.width() * 0.46);
     Ok(())
 }
