@@ -2590,6 +2590,57 @@ Recipe capture rejects `Full` and `Layout` scopes for a split `Canvas` (and for
 `Placement` or `CompositionPlan` carrying one) rather than dropping cuts;
 `Style` scope capture and `apply_style` preserve declared cuts.
 
+#### Free panels and gridless canvases (Canvas::free, LayoutRect)
+
+`layout::LayoutRect` declares a panel box relative to the parent content box's
+top-left origin: `LayoutRect::fraction(left, top, width, height)?` validates
+finite coordinates with `0 <= left`, `0 <= top`, `width > 0`, `height > 0`,
+`left + width <= 1`, and `top + height <= 1`; `LayoutRect::pixels(left, top,
+width, height)?` validates finite CSS-pixel coordinates with nonnegative
+`left`/`top`, positive `width`/`height`, and finite layout-quantum bounds.
+
+`Canvas::free()` constructs an infallible gridless canvas with no grid tracks or
+slots (`slots()` is empty, `grid_cells()` is empty, and `LayoutReport` emits no
+`LayoutRole::Grid` node). Grid-only operations (`panel`, `panel_span`,
+`set_panel`, `set_panel_span`, `reserve`, `name_panel`, `column_header`,
+`row_header`, `row_title`, `panel_placement`, and
+`CanvasCategoryLabels::FirstColumnPerRow`) reject explicitly on `Canvas::free()`.
+
+`Canvas::free()`, `Canvas::grid(...)`, and `Canvas::split(...)` all accept free
+panels via `.panel_at(item, target)?` and failure-safe `.place_panel_at(item,
+target)?`, where `target` is a `LayoutRect` or `(name, rect)`. Supported native
+`PanelContent` values (`Plot` including adapter-forwarded `ndarray`/`polars`
+plots, `Text`/`TextPanel`, `ImageAsset`/`PanelImage`/frozen `Output`/drawn
+elements, standalone and borrowed `Axis`/`Ticks`, and `Legend`/`LegendGroup`
+routes) participate in the same preparation, font census, and scientific
+coordination (`range_group`, `scale_group`, `Shared` legends and domains,
+`render_with_results`, `Axis::from_panel`, `Legend::from_panel`). Panel names
+share one uniqueness namespace across grid slots and free panels on the same
+`Canvas`; `panel_named` / `set_panel_named` address grid slots only. Each free
+panel receives a stable canonical `PanelPath` (`PanelStep::Free(id)`) independent
+of grid coordinates, readable in declaration order via `free_panels()`.
+`get_rect(path)` reads the declared `LayoutRect` by canonical path or unique
+name; `set_rect(path, rect)?` and `set_panel_rect(path, rect)?` replace the
+declared rectangle atomically without changing identity or stacking order.
+
+Both edges of each free panel quantize with origin parity against the actual
+parent content box (after root padding, root prose, and any outside shared
+legend) and recheck containment, positive quantized span, and hard component
+requirements without shrinking hard minima or searching root widths. Under
+automatic sizing, fractional and pixel free boxes solve closed-form exact linear
+bounds coupled with any sibling grid/cut tracks; under constrained widths,
+width-dependent prose and plots measure height against each free panel's exact
+assigned width. Embedded free Plots allocate their axes, ticks, local prose, and
+local legends inside their declared box rather than creating external grid
+gutters. Free panels paint in declaration order on top of any grid content, with
+panel surfaces and plot grids emitted inline and every paint batch clipped to
+the panel's assigned box so rendering, `paint_order`, and native `PickFrame`
+occlusion follow declaration order and report true panel owners.
+
+Recipe capture (`Full`, `Layout`, and `Style` scopes) and `apply_style`
+explicitly reject `Canvas::free()` and any `Canvas` containing free panels
+rather than silently dropping free-panel declarations.
+
 #### Independent numeric, temporal and categorical axes (Canvas)
 
 `coordinates::Axis::{bottom,top,left,right}(input)?` takes one of:
@@ -2915,7 +2966,11 @@ The layout tree retains actual owner paths, roles, available measured size
 requirements, allocated geometry, painted extents and actual clip scopes.
 Unknown requirements stay absent. `grid_cells` retains every declared Canvas
 track cell, its own rectangle and occupancy (`Empty`, `Filled`, `Reserved`,
-`Vacant`, or `Covered` with its actual anchor). A spanning owner has a single complete
+`Vacant`, or `Covered` with its actual anchor); it is empty for standalone Plots
+and gridless `Canvas::free()` roots, which emit no `LayoutRole::Grid` node.
+Free panels appear as `Viewport` children in declaration order with canonical
+`PanelPath` owners and frozen name bindings, and `RectRef::panel`/`plot_area`
+resolve both grid and free panels by canonical path or unique name. A spanning owner has a single complete
 allocation. `RectRef::viewport`, `slot`, `panel` and `plot_area` resolve
 respectively the root viewport, the complete reserved or vacant footprint, actual content
 allocation and actual scientific projection. Ordinary holes and covered cells
