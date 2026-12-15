@@ -7,8 +7,9 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from lichtung_plot import Canvas, Text, Theme, scatter
+from lichtung_plot import Canvas, DataError, Text, Theme, scatter
 from lichtung_plot.data import DataRole
+from lichtung_plot.layout import PositionComponent
 from lichtung_plot.plots import Scatter
 
 
@@ -104,6 +105,12 @@ def test_theme_context_is_captured_before_foreign_input_conversion():
             contexts.enter_context(Theme.context(detail))
             return 1
 
+    class ReentrantCut:
+        def __float__(self):
+            contexts.enter_context(Theme.context(detail))
+            assert Canvas.split().get_default_theme() == detail
+            return 100.0
+
     # Leave the nested context active until each constructor has returned.
     with Theme.context(paper):
         with ExitStack() as contexts:
@@ -115,6 +122,62 @@ def test_theme_context_is_captured_before_foreign_input_conversion():
             page = Canvas.grid(ReentrantDimension(), 1)
             assert _context_plot().get_default_theme() == detail
             assert page.get_default_theme() == paper
+        with ExitStack() as contexts:
+            page = Canvas.split(x_cuts=[ReentrantCut()])
+            assert _context_plot().get_default_theme() == detail
+            assert page.get_default_theme() == paper
+
+
+def test_canvas_split_preserves_mixed_cuts_and_rejects_invalid_input() -> None:
+    fraction = PositionComponent.fraction
+    assert Canvas.split().get_x_cuts() == ()
+    assert Canvas.split().get_y_cuts() == ()
+    canvas = Canvas.split(
+        x_cuts=[10, fraction(0.5), PositionComponent(0.75, 4.0)],
+        y_cuts=(PositionComponent.percent(40),),
+    )
+    assert isinstance(canvas, Canvas)
+    assert canvas.get_x_cuts() == (
+        PositionComponent.px(10.0), fraction(0.5), PositionComponent(0.75, 4.0),
+    )
+    assert canvas.get_y_cuts() == (PositionComponent.percent(40),)
+    assert canvas.get_x_cuts()[1].get_fraction() == 0.5
+    assert canvas.get_y_cuts()[0].get_fraction() == 0.4
+    assert canvas.get_y_cuts()[0].get_offset() == 0.0
+    assert PositionComponent.fraction(0.5) == fraction(0.5)
+    assert PositionComponent(0.5).get_offset() == 0.0
+
+    for bad, error, match in (
+        ([True], TypeError, "[Bb]oolean"),
+        ("", TypeError, "string or bytes"),
+        ([fraction(0.7), fraction(0.2)], DataError, r"x_cuts\[0\].*x_cuts\[1\]"),
+        ([float("nan")], DataError, r"x_cuts\[0\]"),
+        ([fraction(0.5), fraction(0.5)], DataError, "coincident"),
+    ):
+        with pytest.raises(error, match=match):
+            Canvas.split(x_cuts=bad)
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        PositionComponent.fraction(True)
+
+    def broken_cuts():
+        yield 100.0
+        raise ValueError("cut iteration failed")
+
+    with pytest.raises(ValueError, match="cut iteration failed"):
+        Canvas.split(y_cuts=broken_cuts())
+
+    copy_canvas = Canvas.split(x_cuts=[fraction(0.5)])
+    copy_canvas.panel(0, 0, Text("A")).panel(0, 1, Text("B"))
+    branch = copy_canvas.copy().panel(0, 0, Text("C"), overwrite=True)
+    assert branch.get_x_cuts() == (fraction(0.5),)
+    with pytest.raises(DataError, match="Canvas::split"):
+        branch.get_recipe()
+    with pytest.raises(DataError, match="Canvas::split"):
+        branch.get_recipe(scope="layout")
+    style = copy_canvas.get_recipe(scope="style")
+    target = Canvas.split(x_cuts=[fraction(0.4)])
+    target.panel(0, 0, Text("U")).panel(0, 1, Text("V")).apply_style(style)
+    assert target.get_x_cuts() == (fraction(0.4),)
 
 
 def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tmp_path):

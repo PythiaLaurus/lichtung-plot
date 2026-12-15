@@ -5,13 +5,13 @@ use std::sync::Arc;
 use crate::operation::{self, PyCancelToken};
 use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{
-    layout::{PanelContent, ReservedSlot},
+    layout::{PanelContent, PositionComponent, ReservedSlot},
     scales::{RangeShare, ScaleShare},
     Canvas, Text,
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyString, PyTuple};
+use pyo3::types::{PyByteArray, PyBytes, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{cleared_owner, native_snapshot, policy, NativePlot, PyPlotOwner};
@@ -76,6 +76,48 @@ impl PanelTarget {
             Self::Named(name) => canvas.place_panel_named(&name, content, overwrite),
         }
     }
+}
+
+fn default_cuts() -> Py<PyAny> {
+    Python::attach(|py| {
+        PyTuple::new(py, Vec::<Py<PyAny>>::new())
+            .expect("empty tuple allocation")
+            .into_any()
+            .unbind()
+    })
+}
+
+struct SplitCut(Result<PositionComponent, lichtung_plot::Error>);
+
+impl TryInto<PositionComponent> for SplitCut {
+    type Error = lichtung_plot::Error;
+
+    fn try_into(self) -> Result<PositionComponent, Self::Error> {
+        self.0
+    }
+}
+
+fn parse_cuts(cuts: &Bound<'_, PyAny>) -> PyResult<Vec<SplitCut>> {
+    if cuts.is_instance_of::<PyString>()
+        || cuts.is_instance_of::<PyBytes>()
+        || cuts.is_instance_of::<PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "split cuts require an ordered sequence, not a string or bytes",
+        ));
+    }
+    cuts.try_iter()?
+        .map(|item| {
+            let item = item?;
+            if let Ok(component) =
+                item.extract::<PyRef<'_, values::composition::PyPositionComponent>>()
+            {
+                return Ok(SplitCut(Ok(component.native)));
+            }
+            let px = crate::input::numeric_argument::<f64>(&item)?;
+            Ok(SplitCut(PositionComponent::px(px)))
+        })
+        .collect()
 }
 
 #[pyclass(name = "_CanvasOwner", module = "lichtung_plot._native")]
@@ -327,6 +369,49 @@ impl PyCanvasOwner {
             slot_roots: Vec::new(),
             slot_projection_roots: Vec::new(),
         })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (*, x_cuts = default_cuts(), y_cuts = default_cuts()))]
+    fn split(py: Python<'_>, x_cuts: Py<PyAny>, y_cuts: Py<PyAny>) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let x_cuts = x_cuts.into_bound(py);
+        let y_cuts = y_cuts.into_bound(py);
+        let x_cuts = parse_cuts(&x_cuts)?;
+        let y_cuts = parse_cuts(&y_cuts)?;
+        let canvas = Canvas::split(x_cuts, y_cuts)
+            .map_err(crate::native_error)?
+            .default_theme(default_theme);
+        Ok(Self {
+            native: Some(Arc::new(canvas)),
+            roots: Vec::new(),
+            slot_roots: Vec::new(),
+            slot_projection_roots: Vec::new(),
+        })
+    }
+
+    fn get_x_cuts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        PyTuple::new(
+            py,
+            native
+                .get_x_cuts()
+                .iter()
+                .copied()
+                .map(|native| values::composition::PyPositionComponent { native }),
+        )
+    }
+
+    fn get_y_cuts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        PyTuple::new(
+            py,
+            native
+                .get_y_cuts()
+                .iter()
+                .copied()
+                .map(|native| values::composition::PyPositionComponent { native }),
+        )
     }
 
     #[pyo3(signature=(*,scope="full",cancel=None))]

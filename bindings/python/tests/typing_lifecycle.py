@@ -21,7 +21,7 @@ from lichtung_plot.text import (
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
-from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
+from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PositionComponent, Rect, RectRef
 
 
 def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
@@ -257,6 +257,15 @@ def owner_contract(destination: str) -> None:
     assert_type(plot.title("Results").copy(), Scatter)
 
     canvas = Canvas.grid(1, 2)
+    split = Canvas.split(
+        x_cuts=[120.0, PositionComponent.fraction(0.5)],
+        y_cuts=(PositionComponent(0.25, 8.0),),
+    )
+    assert_type(split, Canvas)
+    assert_type(split.get_x_cuts(), tuple[PositionComponent, ...])
+    assert_type(split.get_y_cuts(), tuple[PositionComponent, ...])
+    assert_type(PositionComponent.fraction(0.5).get_fraction(), float)
+    assert_type(PositionComponent.fraction(0.5).get_offset(), float)
     assert_type(
         canvas.panel(0, 0, plot, row_span=1, column_span=1, overwrite=True),
         Canvas,
