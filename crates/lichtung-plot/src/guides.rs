@@ -154,8 +154,8 @@ pub enum GuideHit {
         /// Independent outline RGBA, including a structurally present transparent outline.
         outline: Option<Color>,
     },
-    /// A standalone outline-free fill in [`LegendGroup::entries`], [`LegendGroup::swatches`]
-    /// or [`LegendGroup::alpha`].
+    /// A standalone outline-free fill in [`LegendGroup::entries`], [`LegendGroup::swatches`],
+    /// [`LegendGroup::alpha`] or a standalone [`LegendEntry`] / [`LegendSymbol`].
     Swatch {
         /// Zero-based section in the guide panel.
         section: usize,

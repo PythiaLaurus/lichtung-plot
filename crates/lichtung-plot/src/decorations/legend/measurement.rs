@@ -58,6 +58,33 @@ struct KeyExtent {
     descent: i64,
 }
 
+#[derive(Clone, Copy)]
+struct BareSymbolExtent {
+    origin: i64,
+    width: i64,
+    ascent: i64,
+    descent: i64,
+}
+
+impl BareSymbolExtent {
+    fn new(key: &super::ResolvedGuideKey, metrics: &LegendMetrics) -> Result<Self, Error> {
+        let ink = key.bare_symbol_ink(metrics)?;
+        let left = LayoutScalar::from_css_pixels(ink.left, SpatialRounding::Floor)?.quanta();
+        let right = LayoutScalar::from_css_pixels(ink.right, SpatialRounding::Ceil)?.quanta();
+        let width = right
+            .checked_sub(left)
+            .ok_or_else(|| Error::Render("guide key span overflow".into()))?;
+        Ok(Self {
+            origin: left
+                .checked_neg()
+                .ok_or_else(|| Error::Render("guide key origin overflow".into()))?,
+            width,
+            ascent: crate::layout::kernel::ceil_spatial_quanta(ink.top.max(0.))?,
+            descent: crate::layout::kernel::ceil_spatial_quanta((-ink.bottom).max(0.))?,
+        })
+    }
+}
+
 impl KeyExtent {
     fn new(key: &super::ResolvedGuideKey, metrics: &LegendMetrics) -> Result<Self, Error> {
         let ink = key.glyph_ink(metrics)?;
@@ -81,6 +108,7 @@ struct SectionIntrinsics {
     title_minimum: i64,
     title_preferred: i64,
     entries: Vec<EntryIntrinsics>,
+    bare_symbol: Option<BareSymbolExtent>,
     preferred_column: i64,
     strip_widths: Option<(ExactLength, ExactLength)>,
     explanation: Option<(ExactLength, ExactLength)>,
@@ -161,17 +189,23 @@ fn guide_intrinsics(
                 key,
             });
         }
-        let strip_widths = match &section.body {
-            GuideSectionBody::Swatches(strip) => {
-                Some(swatches::widths(strip, horizontal, theme, metrics)?)
+        let (bare_symbol, strip_widths) = match &section.body {
+            GuideSectionBody::Swatches(strip) => (
+                None,
+                Some(swatches::widths(strip, horizontal, theme, metrics)?),
+            ),
+            GuideSectionBody::Symbol(key) => {
+                let extent = BareSymbolExtent::new(key, metrics)?;
+                let width = length(extent.width)?;
+                (Some(extent), Some((width.times(1), width)))
             }
             GuideSectionBody::ContinuousColor(color) => {
                 let width = super::continuous::intrinsic_width(color, theme, metrics)?;
-                Some((width.times(1), width))
+                (None, Some((width.times(1), width)))
             }
             GuideSectionBody::Symbols(_)
             | GuideSectionBody::Alpha(_)
-            | GuideSectionBody::AuthoredAlpha(_) => None,
+            | GuideSectionBody::AuthoredAlpha(_) => (None, None),
         };
         let explanation = explanation_widths(section.symbol_explanation(), theme)?;
         sections.push(SectionIntrinsics {
@@ -179,6 +213,7 @@ fn guide_intrinsics(
             title_preferred: LayoutScalar::from_css_pixels(natural, SpatialRounding::Ceil)?
                 .quanta(),
             entries,
+            bare_symbol,
             preferred_column,
             strip_widths,
             explanation,
@@ -230,6 +265,7 @@ struct MeasuredSection {
     title_width: ExactLength,
     title_occupancy: ExactLength,
     entries: Vec<MeasuredEntry>,
+    bare_symbol: Option<BareSymbolExtent>,
     color: Option<ColorSection>,
     swatches: Option<swatches::MeasuredSwatches>,
     explanation: Option<crate::numeric::slot::ExplanationPlan>,
@@ -295,6 +331,47 @@ impl MeasuredSection {
             .map(Some)
     }
 
+    fn assigned_flow(
+        &self,
+        color: Option<&super::continuous::MeasuredColorBody>,
+        assignment: &Assignment,
+        capacity: Option<i64>,
+        top: &ExactLength,
+        metrics: &LegendMetrics,
+        scope: &FitScope,
+    ) -> Result<flow::SectionFlow, PlanError> {
+        if let Some(body) = color {
+            Ok(flow::SectionFlow::strip(&body.width, &body.height))
+        } else if let Some(body) = &self.swatches {
+            Ok(flow::SectionFlow::strip(&body.width, &body.height))
+        } else if let Some(symbol) = self.bare_symbol {
+            let height = add(symbol.ascent, symbol.descent)?;
+            if capacity.is_some_and(|limit| height > limit) || symbol.width > assignment.inner_width
+            {
+                return Err(scope
+                    .failure(
+                        FitKind::LegendOrGuide,
+                        "bare legend symbol exceeds its assigned allocation",
+                    )
+                    .into());
+            }
+            Ok(flow::SectionFlow::strip(
+                &length(symbol.width)?,
+                &length(height)?,
+            ))
+        } else {
+            flow::assigned_entries(
+                self,
+                assignment.inner_width,
+                capacity,
+                top,
+                metrics,
+                self.horizontal,
+                scope,
+            )
+        }
+    }
+
     fn track(&self, metrics: &LegendMetrics) -> Result<TrackSpec, Error> {
         if let Some(strip) = &self.swatches {
             let height = hard(&self.title_occupancy.add_length(&strip.height))?;
@@ -307,6 +384,15 @@ impl MeasuredSection {
         }
         if let Some(color) = &self.color {
             return color.content.track(&self.title_occupancy, metrics);
+        }
+        if let Some(symbol) = self.bare_symbol {
+            let height = add(symbol.ascent, symbol.descent)?;
+            return Ok(TrackSpec {
+                min: height,
+                preferred: height,
+                max: Some(height),
+                flexible: false,
+            });
         }
         let mut maximum = 0;
         let mut preferred = self
@@ -632,6 +718,19 @@ fn measure_section(
     } else {
         length(0)?
     };
+    let bare_symbol = if let Some(symbol) = intrinsic.bare_symbol {
+        if symbol.width > inner_width {
+            return Err(scope
+                .failure(
+                    FitKind::LegendOrGuide,
+                    "bare legend symbol exceeds its assigned width",
+                )
+                .into());
+        }
+        Some(symbol)
+    } else {
+        None
+    };
     Ok(MeasuredSection {
         horizontal,
         title_gap,
@@ -640,6 +739,7 @@ fn measure_section(
         title_ascent,
         title_occupancy,
         entries,
+        bare_symbol,
         explanation,
         explanation_height,
         swatches: if let GuideSectionBody::Swatches(strip) = &section.body {
@@ -657,6 +757,7 @@ fn measure_section(
         },
         color: match &section.body {
             GuideSectionBody::Symbols(_)
+            | GuideSectionBody::Symbol(_)
             | GuideSectionBody::Alpha(_)
             | GuideSectionBody::AuthoredAlpha(_)
             | GuideSectionBody::Swatches(_) => None,
@@ -758,21 +859,14 @@ fn stack_sections(
             &mut compact_changes,
             &section_scope,
         )?;
-        let mut flow = if let Some(body) = &color {
-            flow::SectionFlow::strip(&body.width, &body.height)
-        } else if let Some(body) = &section.swatches {
-            flow::SectionFlow::strip(&body.width, &body.height)
-        } else {
-            flow::assigned_entries(
-                &section,
-                assignment.inner_width,
-                capacity,
-                &top,
-                metrics,
-                horizontal,
-                &section_scope,
-            )?
-        };
+        let mut flow = section.assigned_flow(
+            color.as_ref(),
+            assignment,
+            capacity,
+            &top,
+            metrics,
+            &section_scope,
+        )?;
         let explanation = section.place_explanation(&top, &flow.height, metrics)?;
         let occupied = section
             .title_occupancy
@@ -807,6 +901,17 @@ fn stack_sections(
             capacity,
             columns: flow.columns,
             entries: flow.slots,
+            symbol: section
+                .bare_symbol
+                .map(|symbol| {
+                    Ok::<_, Error>([
+                        symbol.origin,
+                        top.add_length(&length(symbol.ascent)?)
+                            .before(0.0)?
+                            .quanta(),
+                    ])
+                })
+                .transpose()?,
             body_top: top
                 .add_length(&section.title_occupancy)
                 .round(SpatialRounding::NearestEven)?
@@ -1004,6 +1109,7 @@ fn measure_layout(
                     });
                 }
                 GuideSectionBody::Symbols(_)
+                | GuideSectionBody::Symbol(_)
                 | GuideSectionBody::Alpha(_)
                 | GuideSectionBody::AuthoredAlpha(_) => {}
             }
@@ -1117,6 +1223,12 @@ pub(super) fn panel_intrinsics(
                     height = height.max(add(entry.key.ascent, entry.key.descent)?);
                 }
                 height
+            }
+            GuideSectionBody::Symbol(_) => {
+                let symbol = intrinsics[ordinal]
+                    .bare_symbol
+                    .expect("bare symbol intrinsics");
+                add(symbol.ascent, symbol.descent)?
             }
             GuideSectionBody::Swatches(strip) => {
                 swatches::minimum_height(strip, horizontal, &metrics)?

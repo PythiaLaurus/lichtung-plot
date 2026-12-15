@@ -213,6 +213,32 @@ impl ResolvedGuideKey {
         Ok(bounds)
     }
 
+    /// Measure nominal key box and full structural extents across both CSS-quantum parities.
+    pub(super) fn bare_symbol_ink(
+        &self,
+        metrics: &LegendMetrics,
+    ) -> Result<crate::render::geometry::GeometryBox> {
+        let mut bounds = self.glyph_ink(metrics)?;
+        let shift = super::measurement::pixels(1);
+        for mut part in self.parts() {
+            crate::operation::check()?;
+            part.occupy();
+            let mut ink = crate::render::geometry::GeometrySnapshot::new();
+            part.call(metrics, Point2D::new(shift, shift), None)
+                .geometry(&mut ink)?;
+            for fragment in ink.bounds() {
+                bounds = bounds.union(crate::render::geometry::GeometryBox {
+                    left: fragment.left - shift,
+                    right: fragment.right - shift,
+                    bottom: fragment.bottom - shift,
+                    top: fragment.top - shift,
+                    weight: fragment.weight,
+                });
+            }
+        }
+        Ok(bounds)
+    }
+
     pub(super) fn visit_calls(
         &self,
         metrics: &LegendMetrics,
