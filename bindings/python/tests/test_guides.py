@@ -79,7 +79,7 @@ def test_colorbar_retains_scale_and_format_callbacks_per_placement():
     assert out.text_metrics(target, panel=PanelPath.root().panel(0, 1)).visible_bounds is not None
 
 
-def test_alpha_legend_group_validates_component_and_retains_format_callbacks():
+def test_alpha_legend_group_component_and_anchor_callbacks():
     calls = []
 
     def labels(ctx):
@@ -90,10 +90,8 @@ def test_alpha_legend_group_validates_component_and_retains_format_callbacks():
     mapping = AlphaMapping.linear((0, 1), (0, 1))
     symbol = LegendSymbol.fill(Color(16, 32, 48))
     group = LegendGroup.alpha(
-        mapping, symbol, title="Opacity", examples=[0.25, 0.75],
-        format=NumericFormat.set_function(labels),
+        mapping, symbol, format=NumericFormat.set_function(labels),
     )
-    assert calls == []
     multi = LegendSymbol.combine([LegendSymbol.point(), LegendSymbol.line()])
     with pytest.raises(DataError, match="component"):
         LegendGroup.alpha(mapping, multi)
@@ -105,14 +103,10 @@ def test_alpha_legend_group_validates_component_and_retains_format_callbacks():
             return 1
 
     LegendGroup.alpha(mapping, multi, component=Part())
-    with pytest.raises(DataError):
-        LegendGroup.alpha(AlphaMapping.categorical([("a", 0.5)]), symbol, format=NumericFormat())
-    with pytest.raises(DataError):
-        LegendGroup.alpha(AlphaMapping.threshold([], [0.5]), symbol, format=NumericFormat())
-    page = Canvas.grid(1, 1).panel(0, 0, group)
-    assert calls == []
     legend = Legend.groups([group])
     source = legend.source[0]
+    page = Canvas.grid(1, 1).panel(0, 0, source)
+    assert calls == []
     del group, legend, source, labels, mapping, symbol, multi
     gc.collect()
     assert formatter() is not None

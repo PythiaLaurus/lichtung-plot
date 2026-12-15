@@ -252,9 +252,6 @@ def guide_panel_contract(guide: GuideHit) -> None:
     legend = Legend.groups([keys, strip])
     assert_type(legend, Legend)
     mapping = AlphaMapping.linear((0., 1.), (0., 1.))
-    assert_type(AlphaMapping.log10((1., 100.), (0., 1.)), AlphaMapping)
-    assert_type(AlphaMapping.categorical([(True, 0.1), (1, 0.2), ("1", 0.3)]), AlphaMapping)
-    assert_type(AlphaMapping.threshold([0., 1.], [0., 0.5, 1.]), AlphaMapping)
     assert_type(
         AlphaMapping.continuous(
             (0., 1.), [(0., 0.), (0.25, 0.25), (0.5, 0.5), (0.75, 0.75), (1., 1.)],

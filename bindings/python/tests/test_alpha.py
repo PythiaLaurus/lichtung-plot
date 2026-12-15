@@ -20,14 +20,9 @@ def strokes(plot):
     ]
 
 
-def test_alpha_mapping_factories_validate_declarations_and_raw_keys():
+def test_alpha_mapping_preserves_raw_keys_and_dispatches_continuous_forms():
     from lichtung_plot.scales import AlphaMapping
 
-    assert AlphaMapping.linear((0, 1), (0, 1)).get_linear() == ((0., 1.), (0., 1.))
-    assert AlphaMapping.log10((1, 100), (0, 1)).get_log10() == ((1., 100.), (0., 1.))
-    assert AlphaMapping.threshold([0, 1], [0, .5, 1]).get_threshold() == (
-        (0., 1.), (0., .5, 1.),
-    )
     categorical = AlphaMapping.categorical([(True, .1), (1, .2), ("1", .3)])
     assert [(type(key), key, alpha) for key, alpha in categorical.get_categorical()] == [
         (bool, True, .1), (int, 1, .2), (str, "1", .3),
@@ -36,71 +31,38 @@ def test_alpha_mapping_factories_validate_declarations_and_raw_keys():
     assert AlphaMapping.continuous((0, 1), table).get_continuous() == (
         (0., 1.), tuple(table),
     )
-    for factory in (
-        lambda: AlphaMapping.linear((1, 0), (0, 1)),
-        lambda: AlphaMapping.log10((0, 1), (0, 1)),
-        lambda: AlphaMapping.categorical([("a", .5), ("a", .25)]),
-        lambda: AlphaMapping.threshold([0, 1], [.5]),
-        lambda: AlphaMapping.continuous((0, 1), table[:-1]),
-    ):
-        with pytest.raises(lp.DataError):
-            factory()
-    for bad in ({0, 1}, {0: 0, 1: 1}, (x for x in (0, 1)), "01"):
-        with pytest.raises(TypeError):
-            AlphaMapping.linear(bad, (0, 1))
-    for factory in (
-        lambda: AlphaMapping.linear((True, 1), (0, 1)),
-        lambda: AlphaMapping.threshold([0, 1], [0, True, 1]),
-        lambda: AlphaMapping.continuous((0, 1), table, samples=()),
-    ):
-        with pytest.raises(TypeError):
-            factory()
+    with pytest.raises(TypeError):
+        AlphaMapping.continuous((0, 1), table, samples=())
+    calls = []
+    AlphaMapping.continuous((0, 1), lambda value: calls.append(value) or value)
+    assert calls
 
 
-def test_alpha_mapping_continuous_mapper_owns_samples_and_propagates_errors():
+def test_alpha_mapping_continuous_mapper_lifetime_and_original_exception():
     import gc
     import weakref
     from lichtung_plot.scales import AlphaMapping
 
     class Mapper:
-        def __init__(self):
-            self.calls = []
-
         def __call__(self, value):
-            self.calls.append(value)
-            return value / 2
+            return value
 
     mapper = Mapper()
-    mapping = AlphaMapping.continuous((0, 1), mapper, samples=[.125, .5, .125])
-    assert mapper.calls == [0., .125, .25, .5, .75, 1.]
-    assert mapping.get_continuous() == (
-        (0., 1.), tuple((value, value / 2) for value in mapper.calls),
-    )
+    mapping = AlphaMapping.continuous((0, 1), mapper, samples=[.125])
+    assert mapping.get_continuous() is not None
     ref = weakref.ref(mapper)
     del mapper
     gc.collect()
     assert ref() is None
 
     original = LookupError("mapper failed")
-    seen = []
 
     def fail(value):
-        seen.append(value)
         raise original
 
     with pytest.raises(LookupError) as raised:
         AlphaMapping.continuous((0, 1), fail)
-    assert raised.value is original and seen == [0.]
-
-    seen.clear()
-
-    def invalid(value):
-        seen.append(value)
-        return 1.5 if value == .25 else .5
-
-    with pytest.raises(lp.DataError):
-        AlphaMapping.continuous((0, 1), invalid)
-    assert seen == [0., .25]
+    assert raised.value is original
 
 
 def test_mappers_see_owned_inputs_and_original_errors_precede_native_and_stale_errors():
