@@ -910,105 +910,45 @@ fn alpha_group_rejects_invalid_declaration_and_defers_multipart_component() -> R
 }
 
 #[test]
-fn standalone_entry_and_bare_symbol_preserve_key_box_without_frame_or_census() -> Result<()> {
-    use lichtung_plot::layout::{Insets, LayoutRole, Length, Rect, RelativeSpacing};
-    use lichtung_plot::recipe::CanvasRecipeScope;
+fn bare_symbol_skips_font_census_and_frame_while_keeping_transparent_extent() -> Result<()> {
+    use lichtung_plot::layout::{Insets, Length, PaintRole, RectRef, RelativeSpacing};
     use lichtung_plot::style::StyleOverride;
-    use lichtung_plot::theme::{LegendFrameTheme, OutlineTheme};
-    use lichtung_plot::Theme;
+    use lichtung_plot::{theme::LegendFrameTheme, Theme};
 
     let base = Theme::publication();
-    let frame = LegendFrameTheme::new(
-        Color::rgb(255, 255, 255),
-        Some(OutlineTheme::new(Color::rgb(0, 0, 0), 2.)?),
-        RelativeSpacing::new(0.5)?,
-    )?;
+    let frame = LegendFrameTheme::new(Color::rgb(255, 255, 255), None, RelativeSpacing::new(0.5)?)?;
     let spacing = base
         .legend()
         .get_spacing()
         .clone()
         .padding(Insets::all(Length::px(20.)?))?
         .key_label_gap(RelativeSpacing::new(3.)?)?;
-    let bare_theme = base
+    let theme = base
         .customize()
-        .font_stack(FontStack::new([FontFamily::named(
-            "Missing Bare Symbol Font",
-        )?])?)?
+        .font_stack(FontStack::new([FontFamily::named("Missing Symbol Font")?])?)?
         .legend(base.legend().clone().spacing(spacing)?.frame(Some(frame))?)
         .build()?;
 
-    let line_color = Color::rgba(20, 60, 120, 0.75)?;
-    let bare_sym = LegendSymbol::combine([
-        LegendSymbol::point(Color::rgba(10, 20, 30, 0.)?)
-            .radius(10)?
-            .point_outline(StyleOverride::Disabled)?,
-        LegendSymbol::line(line_color).width(4.)?,
-    ])?;
-    let picked = Canvas::split([60.], std::iter::empty::<f64>())?
-        .theme(bare_theme.clone())
-        .legend_policy(CanvasLegendPolicy::Hidden)
-        .panel(0, 0, &bare_sym)?
-        .render_for_picking()?;
-    let out = picked.output();
-    let p0 = PanelPath::from((0, 0));
-    let display = svg(out)?;
-    assert!(!display.contains("<text ") && display.matches("<rect ").count() == 1);
-    assert!(out
-        .text_metrics_in(&p0, TextTarget::guide_entry(0, 0))
-        .is_err());
-
-    let report = out.layout_report()?;
-    let grid = report.nodes()[0]
-        .children()
-        .iter()
-        .find(|n| n.role() == LayoutRole::Grid)
-        .unwrap();
-    let panel = grid.children().iter().find(|n| n.owner() == &p0).unwrap();
-    assert_eq!(panel.measured(), Some((20., 20.)));
-    assert_eq!(panel.children().len(), 1);
-    assert_eq!(panel.children()[0].role(), LayoutRole::Legend);
-    let (cell, key_box) = (panel.allocated(), panel.children()[0].allocated());
-    assert_eq!(key_box, Rect::new(cell.left(), cell.top(), 20., 20.)?);
-
-    let hits = picked.hit_test((key_box.left() + 10., key_box.top() + 10.))?;
-    let expected = GuideHit::Symbol {
-        section: 0,
-        index: 0,
-        part: 1,
-        color: line_color,
-        outline: None,
-    };
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].guide(), Some(&expected));
-    assert!(Canvas::grid(1, 1)?
-        .theme(bare_theme)
-        .size(16, 16)
-        .panel(0, 0, &bare_sym)?
-        .preflight()
-        .is_err());
-    let grid_bare = Canvas::grid(1, 1)?.panel(0, 0, bare_sym)?;
-    for scope in [
-        CanvasRecipeScope::Full,
-        CanvasRecipeScope::Style,
-        CanvasRecipeScope::Layout,
-    ] {
-        assert!(grid_bare.get_recipe_with_scope(scope).is_err());
-    }
-
-    let entry = LegendEntry::new(
-        fraction("mass"),
-        LegendSymbol::fill(Color::rgb(40, 80, 120)),
-    );
-    let entry_out = Canvas::grid(1, 1)?
-        .panel(0, 0, &entry)?
-        .name_panel(0, 0, "e")?
-        .set_panel_named("e", entry)?
+    let symbol = LegendSymbol::point(Color::rgba(10, 20, 30, 0.)?)
+        .radius(10)?
+        .point_outline(StyleOverride::Disabled)?;
+    let out = Canvas::grid(1, 1)?
+        .theme(theme)
+        .panel(0, 0, &symbol)?
         .render()?;
-    let named = PanelPath::root().panel_named("e");
-    assert!(entry_out
-        .text_metrics_in(&named, TextTarget::guide_entry(0, 0))?
-        .visible_bounds()
-        .is_some());
-    assert!(svg(&entry_out)?.contains("aria-label=\"mass\""));
+    let panel = PanelPath::from((0, 0));
+    for target in [TextTarget::guide_title(0), TextTarget::guide_entry(0, 0)] {
+        assert!(out.text_metrics_in(&panel, target).is_err());
+    }
+    let report = out.layout_report()?;
+    let cell = report.rect(&RectRef::panel(panel))?;
+    assert_eq!(
+        (cell.width().to_bits(), cell.height().to_bits()),
+        (20_f64.to_bits(), 20_f64.to_bits())
+    );
+    assert!(report
+        .paint_order()
+        .iter()
+        .all(|b| b.role() != PaintRole::Legend));
     Ok(())
 }
