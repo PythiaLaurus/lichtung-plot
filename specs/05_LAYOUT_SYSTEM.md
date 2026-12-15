@@ -2876,13 +2876,16 @@ re-projecting and re-measuring on the destination panel's own physical span
 borrowed axis re-runs supplier locators, formatters, or `AxisScale::function`
 callbacks, adds extra layout feedback rounds, or allocates supplier capture
 state when no borrowed axis references that channel. Ordinary `render()` builds
-no pick index and does not capture category raw keys or temporal `AxisValue`s;
-those metadata are copied only for `render_for_picking()`, which emits
+no pick index and does not capture borrowed-axis pick tick values; those metadata
+are copied only for `render_for_picking()`, which emits
 `GuideHit::AxisTick(AxisTickHit)`
 at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, exact temporal `AxisValue`s
 (including original nanoseconds and timezone metadata), or original category
-`RawKey`s, and original pre-filter major/minor source slots.
+`RawKey`s, and original pre-filter major/minor source slots. Independently of
+pick indexing, the captured winning panel projection retains only the compact
+prepared temporal bounds and ordered category/series metadata needed by typed
+`PlacePoint::project` resolution, without retaining source tables.
 
 ##### Plot gridlines (Rust)
 
@@ -3187,21 +3190,33 @@ must resolve against the same frozen base report, after which one signed
 CSS-pixel offset is applied to the combined point. Two fixed axes normalize to
 `xy`.
 
-`PlacePoint::project((x, y))` resolves a complete finite numeric primary-axis
+`PlacePoint::project(point)` accepts `IntoDataPosition` (the original numeric
+`(f64, f64)` call is unchanged) and resolves a complete typed primary-axis
 point through the same frozen native base's captured winning scientific panel
 projection — honoring its actual panel, axis directions, scales (including
 nonlinear and custom transforms), axis breaks, and joint 2D coordinates without
 retraining, linear plot-area inversion, or secondary rendering — and then
-applies one signed CSS-pixel `offset`. Omitting `panel` succeeds only when the
-base contains a unique real scientific panel; an explicit `PanelPath` resolves
-canonically through the base layout report, including Canvas panel names,
-spanning anchors, and supported real scientific subregions (facets, `Marginal`,
-and `Matrix` cells). Unknown paths, covered non-anchor cells, non-scientific
-slots (text, image, frozen, axis, ticks, legend, reserved, vacant, empty, or
-blank unprojected drawings), multi-panel ambiguity, non-numeric primary axes,
-invalid domains or callback errors, open axis-break interiors, and flat PNG/SVG
-bases are rejected explicitly. Legally off-window coordinates project without
-clamping and follow normal composition clipping. `PlacePoint::project`'s target
+applies one signed CSS-pixel `offset`. Numeric axes use their actual scale and
+break projection; temporal axes accept exact `Date`, `Timestamp` (retaining
+nanoseconds and original timezone/fold metadata) and `Duration` values relative
+to the captured exact integer origin; categorical axes resolve exact original
+`RawKey` identities (including boolean, integer, string and tuple keys and the
+`category_series`/`key_series` paired identities) in original order through
+captured category centers and positioned-series geometry, never by reconstructing
+keys from display labels. The same captured panel metadata serves
+`PickFrame::project`/`project_in` for typed coordinates; projection never builds
+a pick index, reruns callbacks or source data, or retains source tables.
+Omitting `panel` succeeds only when the base contains a unique real scientific
+panel; an explicit `PanelPath` resolves canonically through the base layout
+report, including Canvas panel names, spanning anchors, and supported real
+scientific subregions (facets, `Marginal`, and `Matrix` cells). Unknown paths,
+covered non-anchor cells, non-scientific slots (text, image, frozen, axis, ticks,
+legend, reserved, vacant, empty, or blank unprojected drawings), multi-panel
+ambiguity, mismatched coordinate kinds, absent keys or series, invalid domains
+or callback errors, open axis-break interiors, and flat PNG/SVG bases are
+rejected explicitly. Legally off-window coordinates (including temporal and
+positioned categorical values) project without clamping and follow normal
+composition clipping. `PlacePoint::project`'s target
 panel is separate from `Placement::projection_from`, which selects the source
 projection for `DrawnRef`/`Element` placements. `BoxTarget` can resolve two such
 corners (including mixed projected and layout/fixed corners) and absolute
@@ -3210,12 +3225,13 @@ path.
 
 Recipe capture preserves the existing rectangle-component field table, encodes a
 fixed component as a finite CSS-pixel scalar, and stores `PlacePoint::project`
-with its declared numeric coordinates, optional panel path, and optional offset
-without pre-evaluating to a computed coordinate; rebuilding or running the
-recipe re-resolves it against the bound base's frozen projection. Pure fixed
-axis points use the canonical `xy` representation, while layout codec and schema
-remain projected from one native declaration source and round-trip with the same
-placement geometry.
+with its declared typed coordinates through the shared `DataCoordinate` codec
+(numeric `project = [x, y]` arrays keep their original readable form), optional
+panel path, and optional offset without pre-evaluating to a computed coordinate;
+rebuilding or running the recipe re-resolves it against the bound base's frozen
+projection. Pure fixed axis points use the canonical `xy` representation, while
+layout codec and schema remain projected from one native declaration source and
+round-trip with the same placement geometry.
 
 At-placement dimensions constrain newly prepared native content; fixed
 content uses its intrinsic ratio to infer an omitted dimension. The anchor
