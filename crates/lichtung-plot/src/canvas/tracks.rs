@@ -176,6 +176,56 @@ fn minimum_axis_span(
     )
 }
 
+enum EmptyCanvasOwner {
+    DormantLegend,
+    Reserved((f64, f64)),
+    Vacant,
+    EmptyCell,
+}
+
+fn empty_canvas_owner(
+    placements: &super::placement::Placements,
+    root: &Root<'_>,
+    index: usize,
+) -> Result<EmptyCanvasOwner, Error> {
+    use super::placement::Payload;
+    use crate::guides::LegendSource;
+    use crate::orchestrator::root::CanvasAnchor;
+
+    let slot =
+        root.canvas_topology().slots.get(index).ok_or_else(|| {
+            Error::Render("Canvas panel index lies outside declared slots".into())
+        })?;
+    if matches!(slot.as_ref(), Some(CanvasAnchor::DormantLegend)) {
+        return match placements.payload(index) {
+            Some(Payload::Legend(legend))
+                if !matches!(legend.source(), LegendSource::Groups(_)) =>
+            {
+                Ok(EmptyCanvasOwner::DormantLegend)
+            }
+            _ => Err(Error::Render(
+                "Canvas dormant legend is missing its declared route".into(),
+            )),
+        };
+    }
+    if slot.is_some() {
+        return Err(Error::Render(
+            "Canvas panel has an active owner without prepared content".into(),
+        ));
+    }
+    match placements.payload(index) {
+        Some(Payload::Reserved(minimum)) => Ok(EmptyCanvasOwner::Reserved(*minimum)),
+        Some(Payload::Vacant) => Ok(EmptyCanvasOwner::Vacant),
+        Some(_) => Err(Error::Render(
+            "Canvas panel is missing its prepared content owner".into(),
+        )),
+        None if placements.grid_coord(index).is_some() => Ok(EmptyCanvasOwner::EmptyCell),
+        None => Err(Error::Render(
+            "Canvas panel is missing its declared payload".into(),
+        )),
+    }
+}
+
 fn owner_hard_minimum(
     placements: &super::placement::Placements,
     root: &Root<'_>,
@@ -232,7 +282,12 @@ fn owner_hard_minimum(
     if let Some(image) = placements.fixed(index) {
         return Ok(Some(image.minimum()));
     }
-    Ok(placements.reservation(index))
+    match empty_canvas_owner(placements, root, index)? {
+        EmptyCanvasOwner::Reserved(minimum) => Ok(Some(minimum)),
+        EmptyCanvasOwner::DormantLegend
+        | EmptyCanvasOwner::Vacant
+        | EmptyCanvasOwner::EmptyCell => Ok(None),
+    }
 }
 
 struct PreparedFreeRequirements {
@@ -418,9 +473,16 @@ fn prepare_free_requirements(
                 )?,
             )
         } else {
-            return Err(Error::Render(
-                "Canvas free panel has no supported content payload".into(),
-            ));
+            match empty_canvas_owner(placements, root, index)? {
+                EmptyCanvasOwner::DormantLegend => ((0.0, 0.0), 0.0),
+                EmptyCanvasOwner::Reserved(_)
+                | EmptyCanvasOwner::Vacant
+                | EmptyCanvasOwner::EmptyCell => {
+                    return Err(Error::Render(
+                        "Canvas free panel has no supported content payload".into(),
+                    ));
+                }
+            }
         };
         let raw_hard_w = required(hard.0)?;
         let raw_pref_w = required(preferred_width.max(hard.0))?;
@@ -597,7 +659,16 @@ fn free_y_requirements<'a>(
                 0.0
             }
         } else {
-            0.0
+            match empty_canvas_owner(placements, root, index)? {
+                EmptyCanvasOwner::DormantLegend => 0.0,
+                EmptyCanvasOwner::Reserved(_)
+                | EmptyCanvasOwner::Vacant
+                | EmptyCanvasOwner::EmptyCell => {
+                    return Err(Error::Render(
+                        "Canvas free panel has no supported content payload".into(),
+                    ));
+                }
+            }
         };
         let pref_q = required(preferred_height)?.max(prepared.hard_y[order]);
         let (address, kind) = match &prepared.axis_owners[order] {
@@ -1532,9 +1603,12 @@ fn measure(
                 image.preferred_width(content.is_some_and(|value| value.natural_width))?,
             ))
         } else {
-            placements
-                .reservation(index)
-                .map(|minimum| (minimum, minimum.0))
+            match empty_canvas_owner(placements, root, index)? {
+                EmptyCanvasOwner::Reserved(minimum) => Some((minimum, minimum.0)),
+                EmptyCanvasOwner::DormantLegend
+                | EmptyCanvasOwner::Vacant
+                | EmptyCanvasOwner::EmptyCell => None,
+            }
         };
         let Some((hard, preferred_width)) = minimum else {
             continue;

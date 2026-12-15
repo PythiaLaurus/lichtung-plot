@@ -279,6 +279,8 @@ pub(crate) enum PreparedAxisAnchor {
 pub(crate) enum CanvasAnchor {
     Axis(PreparedAxisAnchor),
     Plot(crate::orchestrator::registration::PlotOccurrenceId),
+    /// A declared Canvas legend route with no effective source on this preparation.
+    DormantLegend,
     Text,
     Guide(Box<crate::canvas::guide_panel::GuidePanel>),
     Element,
