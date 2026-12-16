@@ -1,6 +1,6 @@
 //! Parent-owned track allocation for Plot-attached local Element rails.
 
-use crate::canvas::element_panel::PlotRailSet;
+use crate::canvas::plot_rail::PlotRailSet;
 use crate::coordinates::AxisSide;
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{

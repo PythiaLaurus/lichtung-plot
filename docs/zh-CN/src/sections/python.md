@@ -115,8 +115,10 @@ Canvas 每次布局重新解析，供方回调仍只由原锚保活，已冻结�
 独立 `Axis` 与 `Ticks` 也可直接传入 `compose(base, ...)`、接收者 `compose(...)`
 与 `Placement`，支持 `at`、`box` 和预留 `slot` 目标。它们保留结构化精确文字，
 捕获时快照并在工作中保活回调根，原异常原样传播；冻结后释放定位器／格式器根，
-读回和导出不会重跑回调。合成中明确拒绝借用 `Axis.from_panel(...)`、`GridLines`
-与独立轴放置配方（共享契约见 `specs/05_LAYOUT_SYSTEM.md`）。
+读回和导出不会重跑回调。冻结基图中的借用主 `Axis.from_panel(...)` 及
+`Ticks.major`／`Ticks.minor` 副本也可传入 `compose`，对首张冻结基图重新测量
+且不重跑供方回调；`GridLines` 与独立轴放置配方仍明确拒绝（共享契约见
+`specs/05_LAYOUT_SYSTEM.md`）。
 `coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
 Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
 `plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`
@@ -189,9 +191,15 @@ symbol=None)` 与 `.replace(target, item)` 沿用同一原生声明与验证，�
 增量添加均拒绝原生引用，隐藏或休眠拥有者只做结构校验而不解析目标。
 `Canvas.panel` 也可直接接受单个 `guides.LegendEntry` 或裸 `guides.LegendSymbol`，
 沿原生单条目／无标签符号指南面板放置，不构造伪组或隐式标签，并拒绝图片选项。
-`composition.Placement` 与 `compose` 同样直接接受独立手写的 `Legend`、
-`LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，支持 Canvas 预留槽放置；
-自动路由与配方明确拒绝，不复制或丢弃依赖原拥有者的配置。
+`composition.Placement` 与 `compose` 同样直接接受 `Legend`、
+`LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，独立手写组支持
+Canvas 预留槽放置。自动路由（`Legend.shared()` 与
+`Legend.from_panel(path)`）通过 `Placement`、`compose`、`Output.compose`
+与 `Composite.compose` 按原生规范拥有者、根 Shared 限定、Marginal／插图、
+重排与回调释放规则复制基图冻结后的有效图例；链式复制按有效图例累积（如
+2→3→4），且不重跑回调。扁平 `ImageAsset` 基图与可编辑
+`Canvas.panel(Placement(...))`／`panel_placement` 仍拒绝自动路由；配方
+拒绝手写或路由指南放置。
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center",
 key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图也不隐式读取路径。
 `fit` 与 `position` 沿用固定图片的 `ObjectFit`／`PositionInput` 规则；`key_size`

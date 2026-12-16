@@ -165,9 +165,11 @@ Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
 `slot` targets. They retain structured exact labels, snapshot and pin callback
 roots during work, propagate original exceptions unchanged, and release
 locator/formatter roots after freezing so readback and exports do not rerun
-callbacks. Borrowed `Axis.from_panel(...)`, `GridLines` and standalone axis
-placement recipes are explicitly rejected in composition (see
-`specs/05_LAYOUT_SYSTEM.md`).
+callbacks. Borrowed primary `Axis.from_panel(...)` and its `Ticks.major` /
+`Ticks.minor` copies also enter `compose` and re-measure against the first
+frozen base output without replaying supplier callbacks; `GridLines` and
+standalone axis placement recipes remain explicitly rejected in composition
+(see `specs/05_LAYOUT_SYSTEM.md`).
 `coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture plot
 gridlines from independent or borrowed axes (`get_axis()` returns the original
 declaration with the same generic type and `is_minor` is read-only). Attach one
@@ -260,11 +262,17 @@ automatic baseline: independent groups, panels, `Legend.groups` and incremental
 structural validation without target lookup. `Canvas.panel` also accepts a standalone
 `guides.LegendEntry` or bare `guides.LegendSymbol` directly through the native
 entry/symbol guide path, without a synthetic group or implicit label, and
-rejects image options. `composition.Placement` and `compose` accept independent
-authored `Legend`, `LegendGroup` (including colorbars), `LegendEntry` and
-`LegendSymbol` values directly too, including Canvas reserved-slot placements;
-automatic routes and recipes reject composition instead of copying or dropping
-their owner-dependent configuration.
+rejects image options. `composition.Placement` and `compose` accept
+`Legend`, `LegendGroup` (including colorbars), `LegendEntry` and
+`LegendSymbol` values directly, including Canvas reserved-slot placements for
+authored groups. Automatic routes (`Legend.shared()` and
+`Legend.from_panel(path)`) through `Placement`, `compose`, `Output.compose`
+and `Composite.compose` copy the base's frozen effective legend following the
+same native canonical-owner, root-Shared, Marginal/inset, reflow and
+callback-release rules; chained copies accumulate effective occurrences (for
+example 2→3→4) without rerunning callbacks. Flat `ImageAsset` bases and
+editable `Canvas.panel(Placement(...))`/`panel_placement` still reject
+automatic routes; recipes reject authored or routed guide placements.
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center", key_size="native")` wraps a `composition.ImageAsset` directly without creating
 an intermediate image or reading a path. `fit` and `position` follow the fixed
 image `ObjectFit` and `PositionInput` rules; `key_size` accepts "native",
