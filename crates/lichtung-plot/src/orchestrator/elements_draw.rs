@@ -753,6 +753,119 @@ impl AuthoredElementsSnapshot {
         prepare_standalone_authored_layer(&layer, &frame, panel_clip, &resolved_theme, viewport)
     }
 
+    /// Prepare one standalone local responsive `Element` group through the same
+    /// local component intrinsics, measurement, capture, font sealing and frozen
+    /// output path used by Canvas local Element panels.
+    pub(crate) fn prepare_standalone_responsive_element(
+        element: Element,
+        constraint: Option<crate::layout::RootRequest>,
+        parent_theme: Option<&crate::Theme>,
+    ) -> Result<crate::composition::FixedSource> {
+        use crate::composition::FixedSource;
+        if !element_is_standalone_local(&element) {
+            return Err(Error::Data(
+                "responsive Element group layout requires an unhosted standalone local Element group"
+                    .into(),
+            ));
+        }
+        let source = crate::canvas::element_panel::ElementPanelSource::new(element)?;
+        let resolved_theme = match parent_theme {
+            Some(theme) => theme.resolve()?,
+            None => crate::Theme::publication().resolve()?,
+        };
+
+        let prepared = crate::layout::kernel::prepare_only(|prepared_stage| {
+            let text = crate::text::TextService::default();
+            let operation = prepared_stage.operation();
+            let mut requirements = Vec::new();
+            let body_address = crate::layout::ComponentAddress::root()
+                .child(crate::layout::AddressRole::SpecializedInterior, 0)?;
+            collect_local_authored_layer_text_requirements(
+                &source.layer,
+                &resolved_theme,
+                &body_address,
+                &mut requirements,
+                prepared_stage,
+            )?;
+            let census = if requirements.is_empty() {
+                None
+            } else {
+                Some(text.prepare_font_environment_from_requirements(
+                    requirements,
+                    prepared_stage,
+                    "prepared standalone responsive text census",
+                )?)
+            };
+            Ok(PreparedStandaloneResponsive {
+                operation,
+                text,
+                census,
+            })
+        })?;
+
+        crate::operation::phase(crate::errors::OperationPhase::Layout)?;
+        let request = TextRequestContext::new(&resolved_theme, &prepared.text);
+        let intrinsic = crate::canvas::element_panel::ElementPanelIntrinsics::prepare(
+            &source,
+            &request,
+            &prepared.operation,
+        )?;
+        if !intrinsic.is_responsive() {
+            return Ok(FixedSource::Empty);
+        }
+        let viewport = intrinsic.responsive_viewport();
+        let constraints = standalone_responsive_constraints(constraint, viewport)?;
+        let scope = fit::FitScope::root();
+        let plan = match intrinsic.measure_plan(constraints, &scope, &request)? {
+            fit::FitOutcome::Measured(plan) => plan,
+            fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
+        };
+        let mut ops = Vec::new();
+        let size = intrinsic.emit_standalone(
+            &source,
+            &plan,
+            &scope,
+            &request,
+            &prepared.operation,
+            &mut ops,
+        )?;
+
+        crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
+        prepared.operation.seal_fonts().map_err(Error::from)?;
+        let sealed_fonts = if prepared.census.is_some() {
+            let verifier = crate::font::canonical::SealedTextVerifier::new(
+                prepared.text.prepared_font_environment()?,
+            );
+            for op in &ops {
+                if let DrawOp::Text {
+                    placed,
+                    fonts: None,
+                    ..
+                } = op
+                {
+                    verifier
+                        .validate_measured(&placed.plan)
+                        .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
+                }
+            }
+            Some(verifier.retain_fonts().map_err(Error::from)?)
+        } else {
+            None
+        };
+        let _ = &prepared.census;
+        if !(size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0) {
+            return Ok(FixedSource::Empty);
+        }
+        let output = crate::elements::drawn::render_ops_to_output(
+            &ops,
+            (0.0, 0.0),
+            size,
+            size.1,
+            sealed_fonts.as_ref(),
+        )?;
+        Ok(FixedSource::Frozen(output))
+    }
+
     /// Replay added layers ordered behind `LayerSlot::Primary`.
     pub(crate) fn draw_before(&self, backend: &mut dyn Backend) -> Result<()> {
         replay_added_ops(&self.before_primary, backend)
@@ -762,6 +875,32 @@ impl AuthoredElementsSnapshot {
     pub(crate) fn draw_after(&self, backend: &mut dyn Backend) -> Result<()> {
         replay_added_ops(&self.after_primary, backend)
     }
+}
+
+fn standalone_responsive_constraints(
+    constraint: Option<crate::layout::RootRequest>,
+    viewport: Option<crate::layout::Rect>,
+) -> Result<crate::layout::Constraints> {
+    use crate::layout::RootRequest;
+    let mut max_width = None;
+    let mut max_height = None;
+    match constraint {
+        None | Some(RootRequest::Natural) => {}
+        Some(RootRequest::MaxWidth(maximum)) => max_width = Some(f64::from(maximum)),
+        Some(RootRequest::ExactWidth(width)) => max_width = Some(f64::from_bits(width)),
+        Some(RootRequest::ExactHeight(height)) => max_height = Some(f64::from_bits(height)),
+        Some(RootRequest::ExactSize(size)) => {
+            let (width, height) = size.dimensions()?;
+            max_width = Some(width);
+            max_height = Some(height);
+        }
+    }
+    if let Some(viewport) = viewport {
+        max_width = Some(max_width.map_or(viewport.width(), |width| width.min(viewport.width())));
+        max_height =
+            Some(max_height.map_or(viewport.height(), |height| height.min(viewport.height())));
+    }
+    crate::layout::Constraints::new(0.0, max_width, 0.0, max_height)
 }
 
 fn paint_uses_data_space(paint: &Paint) -> bool {
@@ -2003,6 +2142,12 @@ enum StandaloneViewport {
 }
 
 struct PreparedStandaloneLayer {
+    operation: crate::font::canonical::OperationContext,
+    text: crate::text::TextService,
+    census: Option<crate::layout::PreparedTextCensus>,
+}
+
+struct PreparedStandaloneResponsive {
     operation: crate::font::canonical::OperationContext,
     text: crate::text::TextService,
     census: Option<crate::layout::PreparedTextCensus>,

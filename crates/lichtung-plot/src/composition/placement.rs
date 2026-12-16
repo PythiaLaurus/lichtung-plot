@@ -218,16 +218,14 @@ impl CompositionSource {
                     None => FixedSource::Empty,
                 })
             }
-            Source::Element(snapshot) => {
-                let canonical = canonical_projection_from()?;
-                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
-                    *snapshot,
-                    canonical.as_ref(),
-                    base_registry,
-                    constraint,
-                    parent_theme,
-                )
-            }
+            Source::Element(snapshot) => Self::prepare_element(
+                snapshot,
+                projection_from,
+                base_report,
+                base_registry,
+                constraint,
+                parent_theme,
+            ),
             Source::Plot(plot) => {
                 if projection_from.is_some() {
                     return Err(Error::Data(
@@ -278,6 +276,58 @@ impl CompositionSource {
         }
     }
 
+    fn prepare_element(
+        snapshot: Box<crate::elements::ElementSnapshot>,
+        projection_from: Option<&crate::layout::PanelPath>,
+        base_report: Option<&crate::layout::LayoutReport>,
+        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        constraint: Option<RootRequest>,
+        parent_theme: Option<&crate::Theme>,
+    ) -> Result<FixedSource> {
+        if let crate::elements::ElementSnapshot::Element(el) = snapshot.as_ref() {
+            if el.has_component_layout_in_tree() {
+                if projection_from.is_some() {
+                    return Err(Error::Data(
+                        "projection_from cannot be applied to a responsive Element group layout"
+                            .into(),
+                    ));
+                }
+                return crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_responsive_element(
+                    el.clone(),
+                    constraint,
+                    parent_theme,
+                );
+            }
+        } else if let crate::elements::ElementSnapshot::Layer(layer) = snapshot.as_ref() {
+            let hosts_layout = matches!(
+                &layer.declaration,
+                crate::elements::LayerDeclaration::Authored(authored)
+                    if authored
+                        .elements
+                        .iter()
+                        .any(crate::Element::has_component_layout_in_tree)
+            );
+            if hosts_layout {
+                return Err(Error::Data(
+                    "responsive Element group layout is only supported on standalone local Element panels, not authored layers"
+                        .into(),
+                ));
+            }
+        }
+        let canonical = projection_from
+            .map(|path| {
+                base_report.map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
+            })
+            .transpose()?;
+        crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+            *snapshot,
+            canonical.as_ref(),
+            base_registry,
+            constraint,
+            parent_theme,
+        )
+    }
+
     fn is_fixed(&self) -> bool {
         matches!(
             self.0,
@@ -301,6 +351,18 @@ impl CompositionSource {
 
     fn is_image(&self) -> bool {
         matches!(self.0, Source::Fixed(FixedSource::Image(_)))
+    }
+
+    fn is_responsive_element(&self) -> bool {
+        matches!(
+            &self.0,
+            Source::Element(snapshot)
+                if matches!(
+                    snapshot.as_ref(),
+                    crate::elements::ElementSnapshot::Element(el)
+                        if el.has_component_layout_in_tree()
+                )
+        )
     }
 }
 
@@ -472,6 +534,11 @@ impl Placement {
                 "image_rendering requires an image source".into(),
             ));
         }
+        if self.projection_from.is_some() && self.source.is_responsive_element() {
+            return Err(Error::Data(
+                "projection_from cannot be applied to a responsive Element group layout".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -504,6 +571,7 @@ impl Placement {
     ) -> Result<PlacedContent> {
         self.validate()?;
         let fixed = self.source.is_fixed() || self.source.has_explicit_viewport();
+        let responsive = self.source.is_responsive_element();
         let rendering = self.rendering.unwrap_or_default();
         let proj_from = self.projection_from.as_ref();
         let placed = match self.target {
@@ -518,8 +586,13 @@ impl Placement {
                                 if matches!(layer.declaration, crate::elements::LayerDeclaration::Primary(_))
                         )
                 );
-                let request = (!fixed && !is_bare_element && self.fit.is_none())
-                    .then(|| RootRequest::size(frame.width(), frame.height()));
+                let request = if responsive {
+                    (!fixed && self.fit.is_none())
+                        .then(|| RootRequest::size(frame.width(), frame.height()))
+                } else {
+                    (!fixed && !is_bare_element && self.fit.is_none())
+                        .then(|| RootRequest::size(frame.width(), frame.height()))
+                };
                 let source = self.source.prepare(
                     request,
                     parent_theme,
@@ -527,14 +600,17 @@ impl Placement {
                     base_report,
                     base_registry,
                 )?;
+                let fit = if responsive && !fixed {
+                    self.fit.unwrap_or(ObjectFit::None)
+                } else if request.is_some() {
+                    ObjectFit::Fill
+                } else {
+                    self.fit.unwrap_or_default()
+                };
                 PlacedContent::boxed(
                     source,
                     frame,
-                    if request.is_some() {
-                        ObjectFit::Fill
-                    } else {
-                        self.fit.unwrap_or_default()
-                    },
+                    fit,
                     self.position.unwrap_or_default(),
                     rendering,
                 )?
@@ -548,8 +624,15 @@ impl Placement {
                     [None, None] => None,
                 };
                 let is_element = matches!(self.source.0, Source::Element(_));
+                let (request, placed_requested) = if responsive && !fixed {
+                    (request, [None, None])
+                } else if fixed || is_element {
+                    (None, self.requested)
+                } else {
+                    (request, [None, None])
+                };
                 let source = self.source.prepare(
-                    if fixed || is_element { None } else { request },
+                    request,
                     parent_theme,
                     proj_from,
                     base_report,
@@ -558,11 +641,7 @@ impl Placement {
                 PlacedContent::at(
                     source,
                     point,
-                    if fixed || is_element {
-                        self.requested
-                    } else {
-                        [None, None]
-                    },
+                    placed_requested,
                     self.anchor.unwrap_or_default(),
                     rendering,
                 )?

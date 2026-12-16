@@ -608,6 +608,11 @@ fn validate_element_snapshot_portability(
     match snapshot {
         crate::elements::ElementSnapshot::Element(el) => {
             el.visit_text(&mut crate::Text::validate_content)?;
+            if el.has_component_layout_in_tree() {
+                return Err(invalid(format!(
+                    "{path}: non-portable responsive Element group layout cannot be exported in a portable recipe"
+                )));
+            }
             if el.has_custom_callback() {
                 return Err(invalid(format!(
                     "{path}: non-portable Element.custom build callback cannot be exported in a portable recipe"
@@ -617,6 +622,11 @@ fn validate_element_snapshot_portability(
         crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
             crate::elements::LayerDeclaration::Authored(al) => {
                 for element in &al.elements {
+                    if element.has_component_layout_in_tree() {
+                        return Err(invalid(format!(
+                            "{path}: non-portable responsive Element group layout cannot be exported in a portable recipe"
+                        )));
+                    }
                     element.visit_text(&mut crate::Text::validate_content)?;
                 }
                 if let crate::elements::LayerKey::Label(text) = &al.layer_key {
