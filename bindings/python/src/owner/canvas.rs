@@ -7,14 +7,15 @@ use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{
     elements::{ElementEditField, ElementRef, ElementRole, LayerSlot},
     layout::{
-        FreePanelTarget, LayoutRect, PanelContent, PanelPath, PositionComponent, ReservedSlot,
+        FreePanelTarget, LayoutRect, PanelContent, PanelOrder, PanelPath, PositionComponent,
+        ReservedSlot,
     },
     scales::{RangeShare, ScaleShare},
     Canvas, Text,
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyString, PyTuple};
+use pyo3::types::{PyList, PyString, PyTuple, PyType};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
@@ -349,6 +350,109 @@ fn native_panel_content(
     }
 }
 
+fn free_panel_path_selector(value: &Bound<'_, PyAny>) -> PyResult<PanelPath> {
+    if let Ok(path) = value.extract::<PyRef<'_, values::data::access::PyPanelPath>>() {
+        return Ok(path.native.clone());
+    }
+    if let Ok(name) = value.cast::<PyString>() {
+        return Ok(PanelPath::from(name.to_str()?));
+    }
+    Err(PyTypeError::new_err(
+        "free panel selector must be a str or PanelPath",
+    ))
+}
+
+fn type_has_len(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let py = value.py();
+    let type_dict = py.get_type::<PyType>().getattr("__dict__")?;
+    // Invoke the concrete `type` descriptors directly so neither a metaclass
+    // attribute override nor a data descriptor can hide or invent __mro__/__dict__.
+    let mro_descriptor = type_dict.get_item("__mro__")?;
+    let dict_descriptor = type_dict.get_item("__dict__")?;
+    let mro = mro_descriptor
+        .call_method1("__get__", (value.get_type(),))?
+        .cast_into::<PyTuple>()?;
+    let len_name = PyString::new(py, "__len__");
+    for base in mro.iter() {
+        let dict = dict_descriptor.call_method1("__get__", (&base,))?;
+        if dict.contains(len_name.as_any())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn free_panel_targets(value: &Bound<'_, PyAny>) -> PyResult<Vec<PanelPath>> {
+    if let Ok(path) = value.extract::<PyRef<'_, values::data::access::PyPanelPath>>() {
+        return Ok(vec![path.native.clone()]);
+    }
+    if let Ok(name) = value.cast::<PyString>() {
+        return Ok(vec![PanelPath::from(name.to_str()?)]);
+    }
+    let mut targets = Vec::new();
+    if value.is_exact_instance_of::<PyList>() || value.is_exact_instance_of::<PyTuple>() {
+        let length = value.len()?;
+        targets
+            .try_reserve(length)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    } else if type_has_len(value)? {
+        // Preserve Python length exceptions and reentrant side effects without
+        // trusting a non-builtin type's length hint for allocation.
+        let _ = value.len()?;
+    }
+    for item in value.try_iter()? {
+        let item = item?;
+        let path = free_panel_path_selector(&item)?;
+        targets
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        targets.push(path);
+    }
+    Ok(targets)
+}
+
+fn free_panel_order(
+    before: Option<&Bound<'_, PyAny>>,
+    after: Option<&Bound<'_, PyAny>>,
+    to: Option<&str>,
+) -> PyResult<PanelOrder> {
+    let count =
+        usize::from(before.is_some()) + usize::from(after.is_some()) + usize::from(to.is_some());
+    if count != 1 {
+        return Err(PyValueError::new_err(
+            "move_free_panels() requires exactly one of before=, after=, or to='above'|'below'",
+        ));
+    }
+    if let Some(before) = before {
+        return Ok(PanelOrder::Before(free_panel_path_selector(before)?));
+    }
+    if let Some(after) = after {
+        return Ok(PanelOrder::After(free_panel_path_selector(after)?));
+    }
+    match to.expect("one present") {
+        "above" => Ok(PanelOrder::Above),
+        "below" => Ok(PanelOrder::Below),
+        other => Err(PyValueError::new_err(format!(
+            "move_free_panels(to=...) must be 'above' or 'below'; got {other:?}"
+        ))),
+    }
+}
+
+fn retire_free_roots(
+    roots: &mut Vec<PanelRoots>,
+    retired: &mut Vec<PanelRoots>,
+    mut retire: impl FnMut(&PanelAnchor) -> bool,
+) {
+    let mut index = 0;
+    while index < roots.len() {
+        if retire(&roots[index].anchor) {
+            retired.push(roots.swap_remove(index));
+        } else {
+            index += 1;
+        }
+    }
+}
+
 struct SplitCut(Result<PositionComponent, lichtung_plot::Error>);
 
 impl TryInto<PositionComponent> for SplitCut {
@@ -550,6 +654,81 @@ impl PyCanvasOwner {
         // Callable finalizers must run after the mutable owner borrow ends.
         drop(retired);
         drop(incoming);
+        result
+    }
+
+    fn replace_free_content(
+        slf: &Bound<'_, Self>,
+        expected: Arc<Canvas>,
+        path: &PanelPath,
+        content: PanelContent,
+        mut incoming: RootCapture,
+    ) -> PyResult<()> {
+        let candidate = Arc::new(
+            expected
+                .as_ref()
+                .clone()
+                .replace_free_panel(path, content)
+                .map_err(crate::native_error)?,
+        );
+        let canonical = candidate.free_panel_path(path).ok_or_else(|| {
+            PyRuntimeError::new_err(
+                "canvas free-panel identity could not be resolved for callback roots",
+            )
+        })?;
+        incoming.scoped.retain(|(_, _, roots)| !roots.is_empty());
+        let unscoped = !incoming.roots.is_empty() || !incoming.projection_roots.is_empty();
+        let new_entries = incoming
+            .scoped
+            .len()
+            .checked_add(usize::from(unscoped))
+            .ok_or_else(|| PyMemoryError::new_err("callback root entry count overflow"))?;
+        let mut retired = Vec::new();
+        let mut retired_native = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "canvas changed during configuration preparation; the stale replacement was not committed",
+                ));
+            }
+            retired
+                .try_reserve(owner.roots.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            owner
+                .roots
+                .try_reserve(new_entries)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            retired_native = owner.native.replace(candidate);
+            retire_free_roots(
+                &mut owner.roots,
+                &mut retired,
+                |anchor| matches!(anchor, PanelAnchor::Free(existing) if existing == &canonical),
+            );
+            if unscoped {
+                owner.roots.push(PanelRoots {
+                    anchor: PanelAnchor::Free(canonical.clone()),
+                    key: None,
+                    roots: std::mem::take(&mut incoming.roots),
+                    projection_roots: std::mem::take(&mut incoming.projection_roots),
+                });
+            }
+            for (relative, slot, group_roots) in incoming.scoped.drain(..) {
+                owner.roots.push(PanelRoots {
+                    anchor: PanelAnchor::Free(canonical.clone()),
+                    key: Some(ElementRootKey {
+                        panel: canonical.prefixed(&relative),
+                        slot,
+                    }),
+                    roots: group_roots,
+                    projection_roots: Vec::new(),
+                });
+            }
+            Ok(())
+        })();
+        drop(expected);
+        drop((retired, incoming, retired_native));
         result
     }
 
@@ -1290,6 +1469,160 @@ impl PyCanvasOwner {
         };
         drop(retired);
         Ok(())
+    }
+
+    #[pyo3(signature=(targets, /, *, before=None, after=None, to=None))]
+    fn move_free_panels(
+        slf: &Bound<'_, Self>,
+        targets: &Bound<'_, PyAny>,
+        before: Option<&Bound<'_, PyAny>>,
+        after: Option<&Bound<'_, PyAny>>,
+        to: Option<&str>,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let targets = free_panel_targets(targets)?;
+        let order = free_panel_order(before, after, to)?;
+        let candidate = Arc::new(
+            expected
+                .as_ref()
+                .clone()
+                .move_free_panels(targets, order)
+                .map_err(crate::native_error)?,
+        );
+        let retired = {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "canvas changed during configuration preparation; the stale move was not committed",
+                ));
+            }
+            owner.native.replace(candidate)
+        };
+        drop(retired);
+        Ok(())
+    }
+
+    #[pyo3(signature=(targets, /))]
+    fn remove_free_panels(slf: &Bound<'_, Self>, targets: &Bound<'_, PyAny>) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let targets = free_panel_targets(targets)?;
+        let candidate = Arc::new(
+            expected
+                .as_ref()
+                .clone()
+                .remove_free_panels(targets.iter())
+                .map_err(crate::native_error)?,
+        );
+        let mut removed = std::collections::HashSet::new();
+        removed
+            .try_reserve(targets.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for path in &targets {
+            let canonical = expected.as_ref().free_panel_path(path).ok_or_else(|| {
+                PyRuntimeError::new_err(
+                    "canvas free-panel identity could not be resolved for callback roots",
+                )
+            })?;
+            removed.insert(canonical);
+        }
+        let mut retired = Vec::new();
+        let mut retired_native = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "canvas changed during configuration preparation; the stale removal was not committed",
+                ));
+            }
+            if !removed.is_empty() {
+                retired
+                    .try_reserve(owner.roots.len())
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            }
+            retired_native = owner.native.replace(candidate);
+            retire_free_roots(
+                &mut owner.roots,
+                &mut retired,
+                |anchor| matches!(anchor, PanelAnchor::Free(path) if removed.contains(path)),
+            );
+            Ok(())
+        })();
+        drop((retired, retired_native));
+        result
+    }
+
+    #[pyo3(signature=(path, plot, /))]
+    fn replace_free_panel_plot(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        plot: &Bound<'_, PyPlotOwner>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let expected = Self::current_native(slf)?;
+        let path = free_panel_path_selector(path)?;
+        let (plot, roots) = plot.try_borrow()?.snapshot_embed(py)?;
+        let content = all_families!(call_configs, plot.as_ref(), config => PanelContent::from(&config.native));
+        Self::replace_free_content(slf, expected, &path, content, roots)
+    }
+
+    #[pyo3(signature=(path, canvas, /))]
+    fn replace_free_panel_canvas(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        canvas: &Bound<'_, Self>,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let path = free_panel_path_selector(path)?;
+        let (content, roots) = Self::capture_nested_canvas(slf.py(), canvas)?;
+        Self::replace_free_content(slf, expected, &path, content, roots)
+    }
+
+    #[pyo3(signature=(path, content, /))]
+    fn replace_free_panel_native_content(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        content: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let path = free_panel_path_selector(path)?;
+        let (content, roots) = native_panel_content(slf.py(), content)?;
+        Self::replace_free_content(
+            slf,
+            expected,
+            &path,
+            content,
+            RootCapture::plain(roots, Vec::new()),
+        )
+    }
+
+    #[pyo3(signature=(path, source, /))]
+    fn replace_free_panel_fixed(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        source: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let expected = Self::current_native(slf)?;
+        let path = free_panel_path_selector(path)?;
+        let center = PyString::new(py, "center");
+        let image = values::composition::panel_image(
+            source,
+            None,
+            None,
+            "contain",
+            center.as_any(),
+            "auto",
+        )?;
+        let content = PanelContent::try_from(image).map_err(crate::native_error)?;
+        Self::replace_free_content(
+            slf,
+            expected,
+            &path,
+            content,
+            RootCapture::plain(Vec::new(), Vec::new()),
+        )
     }
 
     #[pyo3(signature = (row, column, *, min_width, min_height, row_span=1, column_span=1))]

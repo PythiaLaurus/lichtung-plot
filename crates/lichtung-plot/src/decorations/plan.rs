@@ -216,27 +216,6 @@ pub(crate) struct MeasuredPlotPlan {
     pub(crate) surface: crate::Color,
 }
 
-impl MeasuredPlotPlan {
-    /// Retain this accepted Plot's canonical owner and actual Marginal subregions.
-    pub(crate) fn push_owner_paths(
-        &self,
-        owners: &mut Vec<crate::layout::PanelPath>,
-    ) -> Result<(), crate::Error> {
-        crate::layout::fit::reserve_growth(owners, 1, "measured plot owner paths")?;
-        owners.push(self.panel_path.clone());
-        if let Some(marks) = self.result.marks.as_deref() {
-            if let crate::layout::interior::MarkPayload::Marginal(payload) = &marks.payload {
-                for (region, _) in payload.layout_regions() {
-                    crate::operation::checkpoint()?;
-                    crate::layout::fit::reserve_growth(owners, 1, "measured plot owner paths")?;
-                    owners.push(self.panel_path.clone().marginal(region));
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
 pub(crate) struct PlotLayerNames {
     pub(crate) grid: String,
     pub(crate) axes: String,
@@ -244,18 +223,20 @@ pub(crate) struct PlotLayerNames {
 
 impl PlotLayerNames {
     fn prepare(context: &PlotMeasureContext<'_, '_>) -> Result<Self, Error> {
-        use std::fmt::Write as _;
-        if context.canvas.is_some() {
+        let render = crate::orchestrator::registration::render_name(Some(context.registered));
+        if context.canvas.is_some() || (!context.registered.source.has_facets() && render.is_some())
+        {
+            let scope = render.expect("configured plot render scope");
             let mut layers = [String::new(), String::new()];
             for (layer, suffix) in layers.iter_mut().zip(["grid", "axes"]) {
-                crate::data::source::reserve_source_string(layer, 40)?;
-                write!(
-                    layer,
-                    "{}-{suffix}",
-                    crate::orchestrator::registration::render_name(Some(context.registered))
-                        .expect("Canvas plot scope")
-                )
-                .expect("admitted Canvas layer name");
+                let length = scope
+                    .len()
+                    .checked_add(suffix.len() + 1)
+                    .ok_or_else(|| Error::Render("plot layer name length overflow".into()))?;
+                crate::data::source::reserve_source_string(layer, length)?;
+                layer.push_str(scope);
+                layer.push('-');
+                layer.push_str(suffix);
             }
             let [grid, axes] = layers;
             Ok(Self { grid, axes })

@@ -13,36 +13,39 @@ use crate::{
     Error, Result,
 };
 
-use super::{
-    registration::{PlotRegistration, RowSelection, Scope},
-    root::RootSource,
-};
+use super::registration::{PlotRegistration, RowSelection, Scope};
 
-fn primary(source: RootSource<'_>, panel: &PanelPath) -> Result<ElementRef> {
-    match source {
-        RootSource::Plot(source) => {
-            source.check_panel(panel.steps())?;
-            Ok(source
-                .layer_refs(
-                    &source.identity,
-                    &crate::elements::AncestorChain::EMPTY,
-                    &source.identity,
-                    &PanelPath::root(),
-                    panel,
-                    Some(LayerSlot::Primary),
-                )
-                .remove(0))
-        }
-        RootSource::Canvas(canvas) => canvas.element_ref(
-            ElementQuery::root()
-                .slot(LayerSlot::Primary)
-                .panel(panel.clone()),
-        ),
+fn primary(registered: &PlotRegistration<'_>, panel: &PanelPath) -> Result<ElementRef> {
+    let occurrence = &registered.scope.occurrence;
+    let rel = panel
+        .steps()
+        .strip_prefix(occurrence.declaring_panel.steps())
+        .ok_or_else(|| {
+            Error::Render("scientific result panel lies outside its declaration".into())
+        })?;
+    registered.source.check_panel(rel)?;
+    let query = ElementQuery::root()
+        .slot(LayerSlot::Primary)
+        .panel(panel.clone());
+    let mut found = crate::elements::ops::query_elements(
+        registered.source,
+        &occurrence.root,
+        &occurrence.ancestors,
+        &occurrence.placement,
+        &occurrence.declaring_panel,
+        panel,
+        &query,
+    )?;
+    if found.len() == 1 {
+        Ok(found.remove(0))
+    } else {
+        Err(Error::Render(
+            "prepared scientific primary layer reference missing or ambiguous".into(),
+        ))
     }
 }
 
 pub(crate) fn collect(
-    source: RootSource<'_>,
     plots: &[PlotRegistration<'_>],
     operation: &crate::font::canonical::OperationContext,
 ) -> Result<Arc<[ScientificResultEntry]>> {
@@ -63,7 +66,7 @@ pub(crate) fn collect(
                 .into_iter()
                 .enumerate()
                 {
-                    let layer = primary(source, &panel.clone().marginal(region))?;
+                    let layer = primary(registered, &panel.clone().marginal(region))?;
                     for value in marks.scientific_results(registered.source, &layer, side)? {
                         let group = value.domains()[0].reference().group_key().cloned();
                         push_result(
@@ -85,7 +88,7 @@ pub(crate) fn collect(
                     .enumerate()
                 {
                     let layer = primary(
-                        source,
+                        registered,
                         &panel
                             .clone()
                             .matrix(variable.key.clone(), variable.key.clone()),
@@ -105,18 +108,13 @@ pub(crate) fn collect(
                 if registered.source.primary_present_spec()
                     && family_produces_result(&registered.family)
                 {
-                    let layer = primary(source, &panel)?;
+                    let layer = primary(registered, &panel)?;
                     collect_family_results(registered, &layer, operation, &mut results)?;
                 }
             }
         }
     }
-    super::scientific_overlay::collect_scientific_overlay_results(
-        source,
-        plots,
-        operation,
-        &mut results,
-    )?;
+    super::scientific_overlay::collect_scientific_overlay_results(plots, operation, &mut results)?;
     Ok(results.into())
 }
 
@@ -290,21 +288,49 @@ pub(crate) fn with_scope<T>(
 ) -> Result<T> {
     crate::operation::run(options, || {
         crate::operation::phase(OperationPhase::Prepare)?;
-        source.validate_value_alignment()?;
-        source.validate_channel_configuration(source.kind())?;
-        let layer = primary(RootSource::Plot(source), panel)?;
-        let (rows, facet) = if source.has_facets() {
+        let base = crate::elements::OccurrenceIdentity::root_plot(source);
+        let resolved = source.resolve_inset_path(&base, panel.steps())?;
+        let leaf = resolved.plot;
+        let occurrence = resolved.occurrence;
+        leaf.validate_value_alignment()?;
+        leaf.validate_channel_configuration(leaf.kind())?;
+        let rel = panel
+            .steps()
+            .strip_prefix(occurrence.declaring_panel.steps())
+            .ok_or_else(|| {
+                Error::Render("scientific result panel lies outside its declaration".into())
+            })?;
+        leaf.check_panel(rel)?;
+        let query = ElementQuery::root()
+            .slot(LayerSlot::Primary)
+            .panel(panel.clone());
+        let mut found = crate::elements::ops::query_elements(
+            leaf,
+            &occurrence.root,
+            &occurrence.ancestors,
+            &occurrence.placement,
+            &occurrence.declaring_panel,
+            panel,
+            &query,
+        )?;
+        if found.len() != 1 {
+            return Err(Error::Render(
+                "prepared scientific primary layer reference missing or ambiguous".into(),
+            ));
+        }
+        let layer = found.remove(0);
+        let (rows, facet) = if leaf.has_facets() {
             let [PanelStep::Facet(cell)] = panel.steps() else {
                 return Err(Error::Data(
                     "select the actual facet panel for a scientific result".into(),
                 ));
             };
-            let (actual, rows) = super::facets::scientific_rows(source, cell)?;
+            let (actual, rows) = super::facets::scientific_rows(leaf, cell)?;
             (rows, Some(actual))
         } else {
-            if !panel.is_root()
+            if !rel.is_empty()
                 && !matches!(
-                    source.kind(),
+                    leaf.kind(),
                     crate::plots::PlotKind::Marginal | crate::plots::PlotKind::Matrix
                 )
             {
@@ -316,7 +342,7 @@ pub(crate) fn with_scope<T>(
         };
         let operation = crate::font::canonical::OperationContext::with_results(true);
         let scope = Scope::new(
-            source,
+            leaf,
             &operation,
             0,
             crate::layout::ComponentAddress::root(),
@@ -324,8 +350,8 @@ pub(crate) fn with_scope<T>(
             facet.as_ref(),
             None,
         )?;
-        let row_source = crate::data::source::RowSourceContext::new(source, &scope, &operation);
-        let data = PlotData::checked(source, &scope, &row_source, &operation)?;
+        let row_source = crate::data::source::RowSourceContext::new(leaf, &scope, &operation);
+        let data = PlotData::checked(leaf, &scope, &row_source, &operation)?;
         let value = compute(data, &layer)?;
         crate::operation::checkpoint()?;
         Ok(value)

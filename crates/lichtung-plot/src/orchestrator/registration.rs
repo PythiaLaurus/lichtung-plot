@@ -243,9 +243,7 @@ pub(crate) struct Scope {
     pub(crate) address: crate::layout::ComponentAddress,
     pub(crate) panel_prefix: crate::layout::PanelPath,
     pub(crate) canvas_slot: Option<usize>,
-    pub(crate) canvas_root: Option<crate::data::InstanceId>,
-    pub(crate) canvas_ancestors: crate::elements::AncestorChain,
-    pub(crate) canvas_placement: Option<crate::data::InstanceId>,
+    pub(crate) occurrence: crate::elements::OccurrenceIdentity,
     pub(crate) numeric_owner: crate::numeric::context::OwnerInfo,
     pub(crate) axis_numeric_owner: crate::numeric::context::OwnerInfo,
     pub(crate) rows: RowSelection,
@@ -305,9 +303,7 @@ impl Scope {
             address,
             panel_prefix: crate::layout::PanelPath::root(),
             canvas_slot: None,
-            canvas_root: None,
-            canvas_ancestors: crate::elements::AncestorChain::EMPTY,
-            canvas_placement: None,
+            occurrence: crate::elements::OccurrenceIdentity::root_plot(source),
             numeric_owner,
             axis_numeric_owner,
             rows,
@@ -372,6 +368,9 @@ pub(crate) struct PlotRegistration<'src> {
         crate::coordinates::AxisRef,
         crate::coordinates::time::PreparedTemporalAxis,
     >,
+    /// Frozen content-provider axes have fixed domains; measurement must not
+    /// treat their unset source windows as automatic expansion opportunities.
+    pub(crate) fixed_raw_windows: Option<[crate::layout::RawWindow; 2]>,
 }
 
 #[derive(Debug)]
@@ -574,6 +573,9 @@ impl<'src> PlotRegistration<'src> {
     }
 
     pub(crate) fn raw_windows(&self) -> [Option<&crate::layout::RawWindow>; 2] {
+        if let Some([x_window, y_window]) = &self.fixed_raw_windows {
+            return [Some(x_window), Some(y_window)];
+        }
         [self.source.x_axis_spec(), self.source.y_axis_spec()].map(|axis| axis.window.as_ref())
     }
 
@@ -715,9 +717,7 @@ impl<'src> PlotRegistryBuilder<'src> {
             address,
             panel_prefix: crate::layout::PanelPath::root(),
             canvas_slot: None,
-            canvas_root: None,
-            canvas_ancestors: crate::elements::AncestorChain::EMPTY,
-            canvas_placement: None,
+            occurrence: crate::elements::OccurrenceIdentity::root_plot(source),
             numeric_owner,
             axis_numeric_owner,
             rows,
@@ -787,6 +787,7 @@ impl<'src> PlotRegistryBuilder<'src> {
                 scientific_overlays: panel.scientific_overlays,
                 secondary_auto_ranges: panel.secondary_auto_ranges,
                 secondary_temporal: panel.secondary_temporal,
+                fixed_raw_windows: None,
             })
         }))
     }

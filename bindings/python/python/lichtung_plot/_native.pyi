@@ -7562,7 +7562,7 @@ class _PlotOwner:
     def get_coordinates(self) -> Coordinates: ...
     def component(
         self,
-        item: GridLines | Element | PlotComponent,
+        item: GridLines | Element | Path2D | Polygon | MultiPolygon | Geometry2D | PlotComponent,
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
@@ -8124,6 +8124,22 @@ class _CanvasOwner:
     def set_rect(
         self, path: PanelPath | tuple[int, int] | str,
         new_rect: LayoutRect | tuple[float, float, float, float],
+    ) -> None: ...
+    def move_free_panels(
+        self, targets: PanelPath | str | Iterable[PanelPath | str], /, *,
+        before: PanelPath | str | None = None, after: PanelPath | str | None = None,
+        to: LayerMoveTarget | None = None,
+    ) -> None: ...
+    def remove_free_panels(
+        self, targets: PanelPath | str | Iterable[PanelPath | str], /,
+    ) -> None: ...
+    def replace_free_panel_plot(self, path: PanelPath | str, plot: _PlotOwner, /) -> None: ...
+    def replace_free_panel_canvas(self, path: PanelPath | str, canvas: _CanvasOwner, /) -> None: ...
+    def replace_free_panel_native_content(
+        self, path: PanelPath | str, content: _NativePanelInput, /,
+    ) -> None: ...
+    def replace_free_panel_fixed(
+        self, path: PanelPath | str, source: ImageAsset | Output | Composite | _Path, /,
     ) -> None: ...
     def reserve(self, row: int, column: int, *, min_width: float, min_height: float,
                 row_span: int = 1, column_span: int = 1) -> None: ...

@@ -100,11 +100,24 @@ impl PyPhysicalSize {
 pub(crate) struct PyOutput {
     pub(crate) native: Output,
     pub(crate) roots: crate::callbacks::CallbackRoots,
+    projection_cache: crate::callbacks::ProjectionRootCache,
 }
 
 impl PyOutput {
     pub(crate) fn with_roots(native: Output, roots: crate::callbacks::CallbackRoots) -> Self {
-        Self { native, roots }
+        Self {
+            native,
+            roots,
+            projection_cache: crate::callbacks::ProjectionRootCache::default(),
+        }
+    }
+
+    pub(crate) fn projection_roots<'a>(
+        &self,
+        py: Python<'_>,
+        wanted: impl IntoIterator<Item = &'a lichtung_plot::coordinates::ProjectionTransformId>,
+    ) -> PyResult<crate::callbacks::CallbackRoots> {
+        self.projection_cache.retain(py, &self.roots, wanted)
     }
 }
 
@@ -228,6 +241,7 @@ impl PyOutput {
         let Self {
             native: output,
             roots,
+            ..
         } = slf.try_borrow()?.copy(py)?;
         let native = crate::callbacks::with_operation(
             py,
@@ -292,6 +306,7 @@ impl PyOutput {
 
     fn __clear__(slf: &Bound<'_, Self>) {
         let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            inner.projection_cache.clear();
             Some(std::mem::take(&mut inner.roots))
         } else {
             None

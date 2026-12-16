@@ -919,6 +919,21 @@ impl Default for Plot<crate::kind::Drawing> {
     }
 }
 
+impl<K: crate::kind::ExactFamily> From<Plot<K>> for Plot<crate::kind::Any> {
+    fn from(plot: Plot<K>) -> Self {
+        plot.erase()
+    }
+}
+
+impl<K: crate::kind::Marker> From<&Plot<K>> for Plot<crate::kind::Any> {
+    fn from(plot: &Plot<K>) -> Self {
+        Plot {
+            description: plot.description.clone(),
+            marker: PhantomData,
+        }
+    }
+}
+
 impl<K: crate::kind::ExactFamily> Plot<K> {
     /// Consume this plot and erase its compile-time family marker.
     ///
@@ -955,6 +970,27 @@ impl<K: crate::kind::ExactFamily> Plot<K> {
 }
 
 impl<K: crate::kind::Marker> Plot<K> {
+    /// Place a snapshotted child plot inside this plot's scientific plotting area.
+    ///
+    /// `rect` is relative to the parent's final plotting-area top-left origin:
+    /// use [`crate::layout::LayoutRect::fraction`] for shares of the parent plotting
+    /// area or [`crate::layout::LayoutRect::pixels`] for fixed CSS pixels. Accepts an
+    /// owned or borrowed child plot and snapshots its configuration at attach time.
+    /// Child plots have independent axes, projection, clipping and text/picking
+    /// ownership; nested insets use later declaration slots. Faceted, Matrix and
+    /// Marginal parents or children are rejected explicitly.
+    pub fn inset(
+        mut self,
+        child: impl Into<Plot>,
+        rect: impl Into<crate::layout::LayoutRect>,
+    ) -> crate::Result<Self> {
+        let rect = rect.into();
+        let child = child.into().into_description();
+        self.description.validate_inset_attachment(&child)?;
+        self.description.push_inset(child, rect)?;
+        Ok(self)
+    }
+
     /// Attach a native [`crate::Element`], [`crate::Layer`], [`crate::elements::Path2D`],
     /// [`crate::elements::Polygon`], [`crate::elements::MultiPolygon`], or
     /// [`crate::elements::Geometry2D`] as the next monotonically indexed `Added(slot)` layer (`01`).

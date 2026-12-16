@@ -1,9 +1,39 @@
 //! Read-only geometry retained from the accepted native layout.
 
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
 use crate::layout::{
     BoundaryRef, PaintBatch, PaintRole, PanelPath, PanelSlot, PanelStep, PixelRect,
 };
 use crate::{Error, Result};
+
+fn covered_cell_error(row: usize, column: usize, anchor: (usize, usize)) -> Error {
+    let (r, c) = anchor;
+    Error::Data(format!("Canvas cell ({row}, {column}) is covered by anchor ({r}, {c})").into())
+}
+
+fn unknown_frozen_panel(name: &str) -> Error {
+    Error::Data(crate::errors::Diagnostic::new(
+        crate::errors::DiagnosticKind::UnknownKey {
+            key: Some(crate::data::RawKey::from(name)),
+        },
+        format!("frozen Canvas has no panel named {name:?}"),
+    ))
+}
+
+fn reserve_index_map<K: std::hash::Hash + Eq, V>(
+    map: &mut HashMap<K, V>,
+    owner: &str,
+) -> Result<()> {
+    if map.len() < map.capacity() {
+        return Ok(());
+    }
+    crate::operation::checkpoint()?;
+    map.try_reserve(1)
+        .map_err(|error| Error::Render(format!("{owner} reservation: {error}").into()))
+}
 
 /// A rectangle in CSS pixels, with a top-left origin and downwards y.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -357,13 +387,6 @@ impl LayoutNode {
         &self.children
     }
 
-    fn find(&self, reference: &RectRef) -> Option<Rect> {
-        if self.rect_ref.as_ref() == Some(reference) {
-            return Some(self.allocated);
-        }
-        self.children.iter().find_map(|child| child.find(reference))
-    }
-
     fn accept_paint(
         &mut self,
         batches: &[PaintBatch],
@@ -400,6 +423,15 @@ impl LayoutNode {
         Ok(())
     }
 
+    fn owns_nested_inset_paint(&self, batch: &PaintBatch) -> bool {
+        let owner = self.owner.steps();
+        let batch_owner = batch.owner().steps();
+        batch_owner.starts_with(owner)
+            && batch_owner[owner.len()..]
+                .iter()
+                .any(|step| matches!(step, PanelStep::Inset(_)))
+    }
+
     fn owns_paint(&self, batch: &PaintBatch) -> bool {
         use PaintRole::{
             Annotation, Body, Grid, Headers, Overlay, PanelSurface, Primary, RootProse,
@@ -425,13 +457,18 @@ impl LayoutNode {
                 }
                 !rest.is_empty()
             }
-            LayoutRole::Panel => match batch.role() {
-                RootSurface => false,
-                RootProse | SharedAxes | Headers | RowTitles | SharedLegend => {
-                    !batch.owner().is_root()
+            LayoutRole::Panel => {
+                if self.owns_nested_inset_paint(batch) {
+                    return false;
                 }
-                _ => true,
-            },
+                match batch.role() {
+                    RootSurface => false,
+                    RootProse | SharedAxes | Headers | RowTitles | SharedLegend => {
+                        !batch.owner().is_root()
+                    }
+                    _ => true,
+                }
+            }
             LayoutRole::PlotArea => {
                 batch.owner() == &self.owner
                     && matches!(
@@ -622,6 +659,98 @@ impl LayoutNode {
     }
 }
 
+pub(crate) fn append_inset_report_children(
+    root: &crate::orchestrator::root::Root<'_>,
+    plan: &crate::orchestrator::plan::MeasuredOwnedPlan,
+    parent_id: &crate::orchestrator::registration::PlotOccurrenceId,
+    parent_node: &mut LayoutNode,
+    height: f64,
+) -> Result<()> {
+    let roots = plan.inset_roots_for(parent_id);
+    if roots.is_empty() {
+        return Ok(());
+    }
+    let mut built: std::collections::HashMap<usize, LayoutNode> = std::collections::HashMap::new();
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    crate::data::source::reserve_source(&mut stack, roots.len())?;
+    for &index in roots.iter().rev() {
+        crate::operation::check()?;
+        stack.push((index, false));
+    }
+    while let Some((index, expanded)) = stack.pop() {
+        crate::operation::checkpoint()?;
+        let inset = plan.inset_plan(index);
+        if !expanded {
+            let additional = 1usize
+                .checked_add(inset.children.len())
+                .ok_or_else(|| Error::Render("inset report traversal depth overflowed".into()))?;
+            crate::layout::fit::reserve_growth(
+                &mut stack,
+                additional,
+                "inset report traversal stack",
+            )?;
+            stack.push((index, true));
+            for &child in inset.children.iter().rev() {
+                stack.push((child, false));
+            }
+            continue;
+        }
+        let registered = root.plot(&inset.plot.plot_id)?;
+        let mut node = LayoutNode::from_plot(
+            &inset.plot,
+            registered.source,
+            Rect::from_panel(inset.outer, height)?,
+            height,
+        )?;
+        let owner = inset.plot.panel_path.clone();
+        let legend_node = match &inset.legend {
+            Some((_, legend)) => Some(legend.report_node(&owner, height, false)?),
+            None => None,
+        };
+        let root_text_nodes = inset.frame.root_text.report_nodes(&owner, height)?;
+        let additional = root_text_nodes
+            .len()
+            .checked_add(inset.children.len())
+            .and_then(|n| n.checked_add(usize::from(legend_node.is_some())))
+            .ok_or_else(|| Error::Render("inset report children overflowed".into()))?;
+        if additional > 0 {
+            crate::layout::fit::reserve_growth(
+                &mut node.children,
+                additional,
+                "inset report children",
+            )?;
+        }
+        if let Some(legend_node) = legend_node {
+            node.children.push(legend_node);
+        }
+        node.children.extend(root_text_nodes);
+        for &child in &inset.children {
+            if let Some(child_node) = built.remove(&child) {
+                node.children.push(child_node);
+            }
+        }
+        crate::operation::check()?;
+        built.try_reserve(1).map_err(|error| {
+            Error::Render(format!("inset report node reservation: {error}").into())
+        })?;
+        built.insert(index, node);
+    }
+    if !roots.is_empty() {
+        crate::layout::fit::reserve_growth(
+            &mut parent_node.children,
+            roots.len(),
+            "inset report roots",
+        )?;
+    }
+    for &index in roots {
+        crate::operation::check()?;
+        if let Some(node) = built.remove(&index) {
+            parent_node.children.push(node);
+        }
+    }
+    Ok(())
+}
+
 /// Occupancy state of one declared Canvas cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -689,52 +818,245 @@ pub(crate) struct FrozenCanvasLevelInfo {
     pub(crate) named_free: Vec<(std::sync::Arc<str>, usize)>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-struct LayoutOwnerIndex {
-    roles: std::collections::HashMap<PanelPath, LayoutRole>,
-    plots: std::collections::HashSet<PanelPath>,
+#[derive(Debug, Default)]
+struct PathLevelIndex {
+    covered: HashMap<(usize, usize), (usize, usize)>,
+    names: HashMap<String, PanelStep>,
 }
 
-impl LayoutOwnerIndex {
-    fn build(nodes: &[LayoutNode], plot_owners: &[PanelPath]) -> Result<Self> {
-        let mut stack = Vec::new();
-        crate::layout::fit::reserve_growth(
-            &mut stack,
-            nodes.len().max(1),
-            "layout report owner traversal",
-        )?;
-        stack.extend(nodes.iter().rev());
-        let mut entries = Vec::new();
-        while let Some(node) = stack.pop() {
+#[derive(Debug, Default)]
+struct PathTrieNode {
+    level: Option<usize>,
+    children: HashMap<PanelStep, usize>,
+}
+
+#[derive(Debug, Default)]
+struct LayoutPathIndex {
+    levels: Vec<PathLevelIndex>,
+    trie: Vec<PathTrieNode>,
+    root_grid_covered: HashMap<(usize, usize), (usize, usize)>,
+}
+
+impl LayoutPathIndex {
+    fn new(canvas_levels: &[FrozenCanvasLevelInfo], grid_cells: &[GridCellReport]) -> Result<Self> {
+        crate::operation::checkpoint()?;
+        let mut levels = Vec::new();
+        crate::layout::fit::reserve(&mut levels, canvas_levels.len(), "layout path levels")?;
+        let mut trie = Vec::new();
+        crate::layout::fit::reserve_growth(&mut trie, 1, "layout path trie nodes")?;
+        trie.push(PathTrieNode::default());
+        for (level_index, level) in canvas_levels.iter().enumerate() {
             crate::operation::checkpoint()?;
-            crate::layout::fit::reserve_growth(&mut entries, 1, "layout report owner index")?;
-            entries.push((node.owner().clone(), node.role()));
-            for child in node.children().iter().rev() {
-                crate::layout::fit::reserve_growth(&mut stack, 1, "layout report owner traversal")?;
-                stack.push(child);
+            let mut covered = HashMap::new();
+            let mut names = HashMap::new();
+            for cell in &level.cells {
+                crate::operation::checkpoint()?;
+                if cell.state == GridCellState::Covered {
+                    let anchor = cell.anchor.expect("covered cell has an anchor");
+                    reserve_index_map(&mut covered, "layout covered cell index")?;
+                    covered.entry((cell.row, cell.column)).or_insert(anchor);
+                }
+                if let Some(name) = cell.slot.as_ref().and_then(PanelSlot::name) {
+                    if !names.contains_key(name) {
+                        reserve_index_map(&mut names, "layout panel name index")?;
+                        let key = crate::data::source::copy_source_string(name)?;
+                        names.insert(key, PanelStep::Cell(cell.row, cell.column));
+                    }
+                }
+            }
+            for (name, decl_id) in &level.named_free {
+                crate::operation::checkpoint()?;
+                if !names.contains_key(name.as_ref()) {
+                    reserve_index_map(&mut names, "layout panel name index")?;
+                    let key = crate::data::source::copy_source_string(name)?;
+                    names.insert(key, PanelStep::Free(*decl_id));
+                }
+            }
+            levels.push(PathLevelIndex { covered, names });
+
+            let mut node = 0usize;
+            for step in level.prefix.steps() {
+                crate::operation::checkpoint()?;
+                let existing = trie
+                    .get(node)
+                    .and_then(|entry| entry.children.get(step))
+                    .copied();
+                let child = if let Some(child) = existing {
+                    child
+                } else {
+                    reserve_index_map(&mut trie[node].children, "layout path trie children")?;
+                    crate::layout::fit::reserve_growth(&mut trie, 1, "layout path trie nodes")?;
+                    let child = trie.len();
+                    trie.push(PathTrieNode::default());
+                    trie[node].children.insert(step.try_clone()?, child);
+                    child
+                };
+                node = child;
+            }
+            if trie[node].level.is_none() {
+                trie[node].level = Some(level_index);
             }
         }
-        let mut roles = std::collections::HashMap::new();
-        roles.try_reserve(entries.len()).map_err(|error| {
-            Error::Render(format!("layout report role index reservation: {error}").into())
-        })?;
-        for (owner, role) in entries {
-            roles.entry(owner).or_insert(role);
+
+        let mut root_grid_covered = HashMap::new();
+        if trie.first().and_then(|node| node.level).is_none() {
+            for cell in grid_cells {
+                crate::operation::checkpoint()?;
+                if cell.state == GridCellState::Covered {
+                    let anchor = cell.anchor.expect("covered cell has an anchor");
+                    reserve_index_map(&mut root_grid_covered, "layout root grid coverage index")?;
+                    root_grid_covered
+                        .entry((cell.row, cell.column))
+                        .or_insert(anchor);
+                }
+            }
         }
-        let mut plots = std::collections::HashSet::new();
-        plots.try_reserve(plot_owners.len()).map_err(|error| {
-            Error::Render(format!("layout report plot owner reservation: {error}").into())
-        })?;
-        for owner in plot_owners {
-            crate::operation::checkpoint()?;
-            plots.insert(owner.clone());
+        Ok(Self {
+            levels,
+            trie,
+            root_grid_covered,
+        })
+    }
+
+    fn level_at(&self, path: &PanelPath) -> Option<usize> {
+        let mut node = 0usize;
+        for step in path.steps() {
+            node = *self.trie.get(node)?.children.get(step)?;
         }
-        Ok(Self { roles, plots })
+        self.trie.get(node)?.level
     }
 }
 
+#[derive(Debug, Default)]
+struct OwnerRects {
+    panel: Option<Rect>,
+    plot_area: Option<Rect>,
+    slots: HashMap<(usize, usize), Rect>,
+    decorations: HashMap<(LayoutRole, usize), Rect>,
+}
+
+impl OwnerRects {
+    fn insert_slot(&mut self, row: usize, column: usize, rect: Rect) -> Result<()> {
+        if !self.slots.contains_key(&(row, column)) {
+            reserve_index_map(&mut self.slots, "layout slot rectangle index")?;
+            self.slots.insert((row, column), rect);
+        }
+        Ok(())
+    }
+
+    fn insert_decoration(&mut self, role: LayoutRole, index: usize, rect: Rect) -> Result<()> {
+        if !self.decorations.contains_key(&(role, index)) {
+            reserve_index_map(&mut self.decorations, "layout decoration rectangle index")?;
+            self.decorations.insert((role, index), rect);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default)]
+struct RectLookupIndex {
+    viewport: Option<Rect>,
+    owners: HashMap<PanelPath, OwnerRects>,
+}
+
+impl RectLookupIndex {
+    fn owner_mut(&mut self, owner: &PanelPath) -> Result<&mut OwnerRects> {
+        if !self.owners.contains_key(owner) {
+            reserve_index_map(&mut self.owners, "layout rectangle owner index")?;
+            let key = owner.try_clone()?;
+            self.owners.insert(key, OwnerRects::default());
+        }
+        self.owners
+            .get_mut(owner)
+            .ok_or_else(|| Error::Render("layout rectangle owner index is missing".into()))
+    }
+
+    fn build(nodes: &[LayoutNode]) -> Result<Self> {
+        crate::operation::checkpoint()?;
+        let mut index = Self::default();
+        let mut stack: Vec<&LayoutNode> = Vec::new();
+        crate::layout::fit::reserve(
+            &mut stack,
+            nodes.len().max(1),
+            "layout rectangle index traversal",
+        )?;
+        for node in nodes.iter().rev() {
+            stack.push(node);
+        }
+        while let Some(node) = stack.pop() {
+            crate::operation::checkpoint()?;
+            if let Some(reference) = node.rect_ref.as_ref() {
+                match &reference.0 {
+                    RefKind::Viewport => {
+                        index.viewport.get_or_insert(node.allocated);
+                    }
+                    RefKind::Slot { owner, row, column } => {
+                        index
+                            .owner_mut(owner)?
+                            .insert_slot(*row, *column, node.allocated)?;
+                    }
+                    RefKind::Panel(owner) => {
+                        index.owner_mut(owner)?.panel.get_or_insert(node.allocated);
+                    }
+                    RefKind::PlotArea(owner) => {
+                        index
+                            .owner_mut(owner)?
+                            .plot_area
+                            .get_or_insert(node.allocated);
+                    }
+                    RefKind::Decoration(owner, role, decoration) => {
+                        index.owner_mut(owner)?.insert_decoration(
+                            *role,
+                            *decoration,
+                            node.allocated,
+                        )?;
+                    }
+                }
+            }
+            for child in node.children.iter().rev() {
+                crate::operation::checkpoint()?;
+                if stack.len() == stack.capacity() {
+                    let additional = stack.len().max(1);
+                    crate::layout::fit::reserve_growth(
+                        &mut stack,
+                        additional,
+                        "layout rectangle index traversal",
+                    )?;
+                }
+                stack.push(child);
+            }
+        }
+        Ok(index)
+    }
+
+    fn panel(&self, owner: &PanelPath) -> Option<Rect> {
+        self.owners.get(owner)?.panel
+    }
+
+    fn plot_area(&self, owner: &PanelPath) -> Option<Rect> {
+        self.owners.get(owner)?.plot_area
+    }
+
+    fn slot(&self, owner: &PanelPath, row: usize, column: usize) -> Option<Rect> {
+        self.owners.get(owner)?.slots.get(&(row, column)).copied()
+    }
+
+    fn decoration(&self, owner: &PanelPath, role: LayoutRole, index: usize) -> Option<Rect> {
+        self.owners
+            .get(owner)?
+            .decorations
+            .get(&(role, index))
+            .copied()
+    }
+}
+
+#[derive(Debug, Default)]
+struct LayoutReportIndex {
+    paths: OnceLock<LayoutPathIndex>,
+    rects: OnceLock<RectLookupIndex>,
+}
+
 /// Geometry of one successfully accepted native root.
-#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutReport {
     viewport: Rect,
     root_padding: [f64; 4],
@@ -743,9 +1065,61 @@ pub struct LayoutReport {
     grid_cells: std::sync::Arc<[GridCellReport]>,
     named_free_panels: std::sync::Arc<[(std::sync::Arc<str>, usize)]>,
     canvas_levels: std::sync::Arc<[FrozenCanvasLevelInfo]>,
-    owners: std::sync::Arc<LayoutOwnerIndex>,
     paint_order: std::sync::Arc<[PaintBatch]>,
     boundaries: std::sync::Arc<[BoundaryRef]>,
+    index: Arc<LayoutReportIndex>,
+}
+
+impl Clone for LayoutReport {
+    fn clone(&self) -> Self {
+        Self {
+            viewport: self.viewport,
+            root_padding: self.root_padding,
+            root_paper: self.root_paper,
+            nodes: Arc::clone(&self.nodes),
+            grid_cells: Arc::clone(&self.grid_cells),
+            named_free_panels: Arc::clone(&self.named_free_panels),
+            canvas_levels: Arc::clone(&self.canvas_levels),
+            paint_order: Arc::clone(&self.paint_order),
+            boundaries: Arc::clone(&self.boundaries),
+            index: Arc::clone(&self.index),
+        }
+    }
+}
+
+impl PartialEq for LayoutReport {
+    fn eq(&self, other: &Self) -> bool {
+        self.viewport == other.viewport
+            && self.root_padding == other.root_padding
+            && self.root_paper == other.root_paper
+            && self.nodes == other.nodes
+            && self.grid_cells == other.grid_cells
+            && self.named_free_panels == other.named_free_panels
+            && self.canvas_levels == other.canvas_levels
+            && self.paint_order == other.paint_order
+            && self.boundaries == other.boundaries
+    }
+}
+
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "the lazy read-only query index is not observable layout state"
+)]
+impl std::fmt::Debug for LayoutReport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LayoutReport")
+            .field("viewport", &self.viewport)
+            .field("root_padding", &self.root_padding)
+            .field("root_paper", &self.root_paper)
+            .field("nodes", &self.nodes)
+            .field("grid_cells", &self.grid_cells)
+            .field("named_free_panels", &self.named_free_panels)
+            .field("canvas_levels", &self.canvas_levels)
+            .field("paint_order", &self.paint_order)
+            .field("boundaries", &self.boundaries)
+            .finish()
+    }
 }
 
 impl LayoutReport {
@@ -764,9 +1138,9 @@ impl LayoutReport {
             grid_cells: grid_cells.into(),
             named_free_panels: std::sync::Arc::from([]),
             canvas_levels: std::sync::Arc::from([]),
-            owners: std::sync::Arc::new(LayoutOwnerIndex::default()),
             paint_order: std::sync::Arc::from([]),
             boundaries: std::sync::Arc::from([]),
+            index: Arc::default(),
         }
     }
 
@@ -787,7 +1161,6 @@ impl LayoutReport {
         let mut cells = Vec::new();
         let mut named_free_panels = Vec::new();
         let mut canvas_levels = Vec::new();
-        let mut plot_owners = Vec::new();
         match (&plan.content, root.source) {
             (MeasuredRootContent::Single { plot, legend }, RootSource::Plot(source)) => {
                 let mut panel = LayoutNode::from_plot(
@@ -803,16 +1176,16 @@ impl LayoutReport {
                             .push(guide.report_node(&plot.panel_path, height, false)?);
                     }
                 }
-                plot.push_owner_paths(&mut plot_owners)?;
+                append_inset_report_children(root, plan, &plot.plot_id, &mut panel, height)?;
                 node.children.push(panel);
             }
             (MeasuredRootContent::Facets(plan), RootSource::Plot(_)) => {
                 node.children.push(plan.report_grid(root, height)?);
             }
-            (MeasuredRootContent::Canvas(plan), RootSource::Canvas(source)) => {
+            (MeasuredRootContent::Canvas(canvas_plan), RootSource::Canvas(source)) => {
                 let scope = crate::canvas::CanvasScope::root(root);
-                let (grid, free_nodes, grid_cells, levels, owners) =
-                    source.report_layout(scope, plan, height)?;
+                let (grid, free_nodes, grid_cells, levels) =
+                    source.report_layout(scope, canvas_plan, height, plan)?;
                 if let Some(grid) = grid {
                     node.children.push(grid);
                 }
@@ -820,7 +1193,6 @@ impl LayoutReport {
                 cells = grid_cells;
                 named_free_panels = source.named_free_panels()?;
                 canvas_levels = levels;
-                plot_owners = owners;
             }
             _ => {
                 return Err(Error::Render(
@@ -842,21 +1214,7 @@ impl LayoutReport {
         );
         report.named_free_panels = named_free_panels.into();
         report.canvas_levels = canvas_levels.into();
-        report.index_owners(&plot_owners)?;
         Ok(report)
-    }
-
-    pub(crate) fn index_owners(&mut self, plot_owners: &[PanelPath]) -> Result<()> {
-        self.owners = std::sync::Arc::new(LayoutOwnerIndex::build(&self.nodes, plot_owners)?);
-        Ok(())
-    }
-
-    pub(crate) fn owner_role(&self, owner: &PanelPath) -> Option<LayoutRole> {
-        self.owners.roles.get(owner).copied()
-    }
-
-    pub(crate) fn is_plot_owner(&self, owner: &PanelPath) -> bool {
-        self.owners.plots.contains(owner)
     }
 
     /// The root's actual frozen viewport.
@@ -894,6 +1252,7 @@ impl LayoutReport {
     }
 
     pub(crate) fn accept_paint(&mut self, mut batches: Vec<PaintBatch>) -> Result<()> {
+        self.index = Arc::default();
         batches.sort_by_key(|batch| (batch.buffer, batch.range.start));
         for pair in batches.windows(2) {
             if pair[0].buffer == pair[1].buffer && pair[0].range.end > pair[1].range.start {
@@ -944,93 +1303,174 @@ impl LayoutReport {
         Ok(())
     }
 
-    pub(crate) fn canonical_panel(&self, panel: &PanelPath) -> Result<PanelPath> {
+    fn path_index(&self) -> Result<&LayoutPathIndex> {
+        if let Some(index) = self.index.paths.get() {
+            return Ok(index);
+        }
+        let index = LayoutPathIndex::new(&self.canvas_levels, &self.grid_cells)?;
+        Ok(self.index.paths.get_or_init(|| index))
+    }
+
+    fn rect_index(&self) -> Result<&RectLookupIndex> {
+        if let Some(index) = self.index.rects.get() {
+            return Ok(index);
+        }
+        let index = RectLookupIndex::build(&self.nodes)?;
+        Ok(self.index.rects.get_or_init(|| index))
+    }
+
+    pub(crate) fn is_plot_owner(&self, owner: &PanelPath) -> Result<bool> {
+        let index = self.rect_index()?;
+        if index.plot_area(owner).is_some() {
+            return Ok(true);
+        }
+        let prefix = owner.steps();
+        if prefix.is_empty() && !self.canvas_levels.is_empty() {
+            return Ok(false);
+        }
+        let Some(child_depth) = prefix.len().checked_add(1) else {
+            return Ok(false);
+        };
+        for candidate in index.owners.keys() {
+            crate::operation::checkpoint()?;
+            let steps = candidate.steps();
+            if steps.len() == child_depth
+                && steps.starts_with(prefix)
+                && matches!(
+                    steps.last(),
+                    Some(PanelStep::Matrix(_, _) | PanelStep::Marginal(_))
+                )
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn owner_role(&self, owner: &PanelPath) -> Result<Option<LayoutRole>> {
+        let mut stack = Vec::new();
+        crate::layout::fit::reserve_growth(
+            &mut stack,
+            self.nodes.len().max(1),
+            "layout owner role traversal",
+        )?;
+        stack.extend(self.nodes.iter().rev());
+        while let Some(node) = stack.pop() {
+            crate::operation::checkpoint()?;
+            if node.owner() == owner {
+                return Ok(Some(node.role()));
+            }
+            for child in node.children().iter().rev() {
+                crate::layout::fit::reserve_growth(&mut stack, 1, "layout owner role traversal")?;
+                stack.push(child);
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn canonical_panel_cow<'a>(
+        &self,
+        panel: &'a PanelPath,
+    ) -> Result<Cow<'a, PanelPath>> {
+        if self.canvas_levels.is_empty() || panel.is_root() {
+            return Ok(Cow::Borrowed(panel));
+        }
+        let index = self.path_index()?;
         let steps = panel.steps();
-        let mut out: Vec<PanelStep> = Vec::new();
-        out.try_reserve(steps.len()).map_err(|error| {
-            Error::Render(format!("canonical panel path reservation: {error}").into())
-        })?;
-        let mut prefix = PanelPath::root();
-        let mut index = 0usize;
-        while index < steps.len() {
-            let Some(level) = self
-                .canvas_levels
-                .iter()
-                .find(|level| level.prefix == prefix)
-            else {
-                out.extend_from_slice(&steps[index..]);
-                break;
+        let mut out: Option<Vec<PanelStep>> = None;
+        let mut node = 0usize;
+        let mut cursor = 0usize;
+        'walk: while cursor < steps.len() {
+            let Some(level_index) = index.trie.get(node).and_then(|entry| entry.level) else {
+                if let Some(out) = out.as_mut() {
+                    out.extend_from_slice(&steps[cursor..]);
+                }
+                break 'walk;
             };
-            match &steps[index] {
+            let level = index
+                .levels
+                .get(level_index)
+                .ok_or_else(|| Error::Render("layout path level index is out of bounds".into()))?;
+            let step = &steps[cursor];
+            let resolved = match step {
                 PanelStep::Cell(row, column) => {
-                    if let Some(cell) = level
-                        .cells
-                        .iter()
-                        .find(|cell| cell.row == *row && cell.column == *column)
-                    {
-                        if cell.state == GridCellState::Covered {
-                            let (r, c) = cell.anchor.expect("covered cell has an anchor");
-                            return Err(Error::Data(
-                                format!(
-                                    "Canvas cell ({row}, {column}) is covered by anchor ({r}, {c})"
-                                )
-                                .into(),
-                            ));
-                        }
+                    if let Some(&anchor) = level.covered.get(&(*row, *column)) {
+                        return Err(covered_cell_error(*row, *column, anchor));
                     }
-                    out.push(PanelStep::Cell(*row, *column));
+                    PanelStep::Cell(*row, *column)
                 }
                 PanelStep::Named(name) => {
-                    let resolved = if let Some(cell) = level.cells.iter().find(|cell| {
-                        cell.slot.as_ref().and_then(PanelSlot::name) == Some(name.as_str())
-                    }) {
-                        PanelStep::Cell(cell.row, cell.column)
-                    } else if let Some(&(_, decl_id)) = level
-                        .named_free
-                        .iter()
-                        .find(|(panel_name, _)| panel_name.as_ref() == name.as_str())
-                    {
-                        PanelStep::Free(decl_id)
-                    } else {
-                        return Err(Error::Data(crate::errors::Diagnostic::new(
-                            crate::errors::DiagnosticKind::UnknownKey {
-                                key: Some(crate::data::RawKey::from(name.as_str())),
-                            },
-                            format!("frozen Canvas has no panel named {name:?}"),
-                        )));
+                    let Some(resolved) = level.names.get(name.as_str()) else {
+                        return Err(unknown_frozen_panel(name));
                     };
-                    out.push(resolved);
+                    if out.is_none() {
+                        crate::operation::checkpoint()?;
+                        let mut buffer = Vec::new();
+                        buffer.try_reserve(steps.len()).map_err(|error| {
+                            Error::Render(
+                                format!("canonical panel path reservation: {error}").into(),
+                            )
+                        })?;
+                        buffer.extend_from_slice(&steps[..cursor]);
+                        out = Some(buffer);
+                    }
+                    resolved.clone()
                 }
-                PanelStep::Free(id) => out.push(PanelStep::Free(*id)),
+                PanelStep::Free(id) => PanelStep::Free(*id),
                 _ => {
-                    out.extend_from_slice(&steps[index..]);
-                    break;
+                    if let Some(out) = out.as_mut() {
+                        out.extend_from_slice(&steps[cursor..]);
+                    }
+                    break 'walk;
                 }
+            };
+            if let Some(out) = out.as_mut() {
+                out.push(resolved.clone());
             }
-            prefix = PanelPath::from_steps(&out);
-            index += 1;
+            cursor += 1;
+            if cursor == steps.len() {
+                break;
+            }
+            let Some(&child) = index
+                .trie
+                .get(node)
+                .and_then(|entry| entry.children.get(&resolved))
+            else {
+                if let Some(out) = out.as_mut() {
+                    out.extend_from_slice(&steps[cursor..]);
+                }
+                break;
+            };
+            node = child;
         }
-        Ok(PanelPath::from_steps(&out))
+        Ok(match out {
+            Some(out) => Cow::Owned(PanelPath::from_steps_owned(out)),
+            None => Cow::Borrowed(panel),
+        })
+    }
+
+    pub(crate) fn canonical_panel(&self, panel: &PanelPath) -> Result<PanelPath> {
+        match self.canonical_panel_cow(panel)? {
+            Cow::Owned(panel) => Ok(panel),
+            Cow::Borrowed(panel) => panel.try_clone(),
+        }
     }
 
     fn check_slot_coverage(&self, owner: &PanelPath, row: usize, column: usize) -> Result<()> {
-        let cells = self
-            .canvas_levels
-            .iter()
-            .find(|level| level.prefix == *owner)
-            .map(|level| level.cells.as_slice())
-            .or_else(|| owner.is_root().then_some(self.grid_cells.as_ref()));
-        if let Some(cell) = cells.and_then(|cells| {
-            cells
-                .iter()
-                .find(|cell| cell.row == row && cell.column == column)
-        }) {
-            if cell.state == GridCellState::Covered {
-                let (r, c) = cell.anchor.expect("covered cell has an anchor");
-                return Err(Error::Data(
-                    format!("Canvas cell ({row}, {column}) is covered by anchor ({r}, {c})").into(),
-                ));
-            }
+        let index = self.path_index()?;
+        let anchor = if let Some(level_index) = index.level_at(owner) {
+            index
+                .levels
+                .get(level_index)
+                .and_then(|level| level.covered.get(&(row, column)))
+                .copied()
+        } else if owner.is_root() {
+            index.root_grid_covered.get(&(row, column)).copied()
+        } else {
+            None
+        };
+        if let Some(anchor) = anchor {
+            return Err(covered_cell_error(row, column, anchor));
         }
         Ok(())
     }
@@ -1038,24 +1478,53 @@ impl LayoutReport {
     /// Resolve a reference against this exact accepted layout. Names resolve
     /// within the frozen grid; an edited later configuration cannot affect it.
     pub fn rect(&self, reference: &RectRef) -> Result<Rect> {
-        let reference = match &reference.0 {
+        match &reference.0 {
             RefKind::Slot { owner, row, column } => {
-                let canonical = self.canonical_panel(owner)?;
+                let canonical = self.canonical_panel_cow(owner)?;
                 self.check_slot_coverage(&canonical, *row, *column)?;
-                RectRef::slot_in(canonical, *row, *column)
+                let Some(rect) = self.rect_index()?.slot(&canonical, *row, *column) else {
+                    let missing = RectRef::slot_in(canonical.into_owned(), *row, *column);
+                    return Err(Error::Data(
+                        format!("no actual allocated rectangle for {missing:?}").into(),
+                    ));
+                };
+                Ok(rect)
             }
-            RefKind::Panel(panel) => RectRef::panel(self.canonical_panel(panel)?),
-            RefKind::PlotArea(panel) => RectRef::plot_area(self.canonical_panel(panel)?),
+            RefKind::Panel(panel) => {
+                let canonical = self.canonical_panel_cow(panel)?;
+                let Some(rect) = self.rect_index()?.panel(&canonical) else {
+                    let missing = RectRef::panel(canonical.into_owned());
+                    return Err(Error::Data(
+                        format!("no actual allocated rectangle for {missing:?}").into(),
+                    ));
+                };
+                Ok(rect)
+            }
+            RefKind::PlotArea(panel) => {
+                let canonical = self.canonical_panel_cow(panel)?;
+                let Some(rect) = self.rect_index()?.plot_area(&canonical) else {
+                    let missing = RectRef::plot_area(canonical.into_owned());
+                    return Err(Error::Data(
+                        format!("no actual allocated rectangle for {missing:?}").into(),
+                    ));
+                };
+                Ok(rect)
+            }
             RefKind::Decoration(panel, role, index) => {
-                RectRef::decoration(&self.canonical_panel(panel)?, *role, *index)
+                let canonical = self.canonical_panel_cow(panel)?;
+                let Some(rect) = self.rect_index()?.decoration(&canonical, *role, *index) else {
+                    let owned = canonical.into_owned();
+                    let missing = RectRef::decoration(&owned, *role, *index);
+                    return Err(Error::Data(
+                        format!("no actual allocated rectangle for {missing:?}").into(),
+                    ));
+                };
+                Ok(rect)
             }
-            RefKind::Viewport => reference.clone(),
-        };
-        self.nodes
-            .iter()
-            .find_map(|node| node.find(&reference))
-            .ok_or_else(|| {
-                Error::Data(format!("no actual allocated rectangle for {reference:?}").into())
-            })
+            RefKind::Viewport => self.rect_index()?.viewport.ok_or_else(|| {
+                let missing = RectRef::viewport();
+                Error::Data(format!("no actual allocated rectangle for {missing:?}").into())
+            }),
+        }
     }
 }

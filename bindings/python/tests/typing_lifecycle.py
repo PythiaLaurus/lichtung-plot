@@ -12,7 +12,7 @@ from lichtung_plot.coordinates import (
 )
 from lichtung_plot.data import Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
+from lichtung_plot.elements import ElementRef, Geometry2D, MultiPolygon, Path2D, PathText, PlotTextAnnotation, Polygon
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import (
     GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup,
@@ -241,6 +241,14 @@ def axis_panel_contract(
     assert_type(item.get_grid_lines(), GridLines | None)
     assert_type(chart.component(item), Scatter)
     chart.component(item, side="left", gap=2.0)
+    path = Path2D.rect(-2.0, 3.0, 8.0, 5.0)
+    polygon = Polygon([(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)])
+    multi = MultiPolygon([polygon])
+    geometry = Geometry2D.path(path)
+    assert_type(chart.component(path, side=side), Scatter)
+    assert_type(chart.component(polygon, side=side, gap=2.0), Scatter)
+    assert_type(chart.component(multi, side=side), Scatter)
+    assert_type(chart.component(geometry, side=side), Scatter)
     chart.component(rail, side="up")  # type: ignore[arg-type]
     chart.component(rail, gap="4")  # type: ignore[arg-type]
     chart.component(axis)  # type: ignore[arg-type]
@@ -449,6 +457,20 @@ def owner_contract(destination: str) -> None:
     assert_type(free.get_rect("free"), LayoutRect | None)
     assert_type(free.set_rect(panels[0].path, LayoutRect.pixels(0.0, 0.0, 120.0, 80.0)), Canvas)
     assert_type(free.set_rect("free", (0.1, 0.1, 0.4, 0.8)), Canvas)
+    assert_type(free.move_free_panels("free", to="above"), Canvas)
+    assert_type(
+        free.move_free_panels([panels[0].path, "free"], before=panels[0].path),
+        Canvas,
+    )
+    assert_type(free.remove_free_panels("free"), Canvas)
+    assert_type(free.remove_free_panels((panels[0].path, "free")), Canvas)
+    assert_type(free.replace_free_panel("free", plot), Canvas)
+    assert_type(free.replace_free_panel("free", ImageAsset.from_svg_bytes(b"<svg/>")), Canvas)
+    free.move_free_panels("free", to="top")  # type: ignore[arg-type]
+    free.move_free_panels("free", before=["free"])  # type: ignore[arg-type]
+    free.remove_free_panels("free", 1)  # type: ignore[call-arg]
+    free.replace_free_panel(path="free", item=plot)  # type: ignore[call-arg]
+    free.replace_free_panel("free", 1)  # type: ignore[arg-type]
     free.panel(plot, rect=fraction, overwrite=True)  # type: ignore[call-overload]
     free.panel("free", plot, rect=fraction)  # type: ignore[call-overload]
     split = Canvas.split(
@@ -471,6 +493,7 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.range_group("x", ["overview", (0, 1)]), Canvas)
     assert_type(canvas.panel("overview", plot, overwrite=True), Canvas)
     child = Canvas.grid(1, 2)
+    assert_type(free.replace_free_panel(panels[0].path, child), Canvas)
     assert_type(canvas.subgrid(0, 0, child), Canvas)
     assert_type(canvas.subgrid(0, 0, child, row_span=1, column_span=2), Canvas)
     assert_type(canvas.panel(0, 0, child, row_span=1, column_span=2, overwrite=True), Canvas)

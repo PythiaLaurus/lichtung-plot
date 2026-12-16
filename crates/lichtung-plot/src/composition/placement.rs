@@ -110,6 +110,19 @@ pub(crate) enum Source {
     Axis(Box<crate::coordinates::AxisSource>),
 }
 
+/// Optional explicit x/y axis selections for a frozen scientific content provider.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ContentAxes {
+    pub(crate) x: Option<crate::coordinates::AxisRef>,
+    pub(crate) y: Option<crate::coordinates::AxisRef>,
+}
+
+impl ContentAxes {
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.x.is_none() && self.y.is_none()
+    }
+}
+
 /// Root-level base view shared by final composition and editable Canvas placements.
 pub(crate) struct FullPlacementBase<'a> {
     pub(super) report: Option<&'a crate::layout::LayoutReport>,
@@ -178,7 +191,7 @@ fn frozen_legend_from_base(
                     return Ok(found.clone());
                 }
             }
-            if report.is_plot_owner(&canonical) {
+            if report.is_plot_owner(&canonical)? {
                 let hint = if captured.is_some_and(|legends| legends.shared().is_some()) {
                     "; use Legend::shared() for this Canvas's shared legend"
                 } else {
@@ -191,7 +204,7 @@ fn frozen_legend_from_base(
                     .into(),
                 ));
             }
-            let Some(role) = report.owner_role(&canonical) else {
+            let Some(role) = report.owner_role(&canonical)? else {
                 return Err(Error::Data(
                     format!("Legend::from_panel({path:?}): no actual panel at {canonical:?}")
                         .into(),
@@ -562,10 +575,16 @@ impl CompositionSource {
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
         projection_from: Option<&ProjectionFrom>,
+        axes: &ContentAxes,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         builds: &SharedLegendBuilds,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
+        if !axes.is_empty() && !matches!(self.0, Source::Element(_)) {
+            return Err(Error::Data(
+                "Placement::x_axis/y_axis requires native scientific Element/Layer content".into(),
+            ));
+        }
         let canonical_projection_from = || {
             projection_from
                 .map(|projection| match base {
@@ -615,9 +634,14 @@ impl CompositionSource {
                     None => FixedSource::Empty,
                 })
             }
-            Source::Element(snapshot) => {
-                Self::prepare_element(*snapshot, projection_from, base, constraint, parent_theme)
-            }
+            Source::Element(snapshot) => Self::prepare_element(
+                *snapshot,
+                projection_from,
+                axes,
+                base,
+                constraint,
+                parent_theme,
+            ),
             Source::Plot(plot) => {
                 if projection_from.is_some() {
                     return Err(Error::Data(
@@ -689,9 +713,12 @@ impl CompositionSource {
                 super::guide::prepare(guide, constraint, parent_theme, builds)
                     .map(FixedSource::frozen)
             }
-            Source::Axis(axis) => {
-                Self::prepare_axis(axis.as_ref(), projection_from, constraint, parent_theme)
-            }
+            Source::Axis(axis_source) => Self::prepare_axis(
+                axis_source.as_ref(),
+                projection_from,
+                constraint,
+                parent_theme,
+            ),
         }
     }
 
@@ -712,6 +739,7 @@ impl CompositionSource {
     fn prepare_authored_snapshot(
         snapshot: crate::elements::ElementSnapshot,
         projection_from: Option<&ProjectionFrom>,
+        axes: &ContentAxes,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
@@ -733,6 +761,7 @@ impl CompositionSource {
         crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
             snapshot,
             canonical.as_ref(),
+            axes,
             content_base,
             constraint,
             parent_theme,
@@ -742,6 +771,7 @@ impl CompositionSource {
     fn prepare_element(
         snapshot: crate::elements::ElementSnapshot,
         projection_from: Option<&ProjectionFrom>,
+        axes: &ContentAxes,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
@@ -770,6 +800,7 @@ impl CompositionSource {
                 Self::prepare_authored_snapshot(
                     crate::elements::ElementSnapshot::Element(el),
                     projection_from,
+                    axes,
                     base,
                     constraint,
                     parent_theme,
@@ -793,6 +824,7 @@ impl CompositionSource {
                 Self::prepare_authored_snapshot(
                     crate::elements::ElementSnapshot::Layer(layer),
                     projection_from,
+                    axes,
                     base,
                     constraint,
                     parent_theme,
@@ -856,6 +888,30 @@ impl CompositionSource {
         )
     }
 
+    fn supports_content_axes(&self) -> bool {
+        let Source::Element(snapshot) = &self.0 else {
+            return false;
+        };
+        match snapshot.as_ref() {
+            crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
+                crate::elements::LayerDeclaration::Primary(_)
+                | crate::elements::LayerDeclaration::Points(_)
+                | crate::elements::LayerDeclaration::BarPoints(_) => true,
+                crate::elements::LayerDeclaration::Authored(authored) => {
+                    crate::orchestrator::elements_draw::layer_uses_data_bindings(authored)
+                }
+            },
+            crate::elements::ElementSnapshot::Element(element) => {
+                crate::orchestrator::elements_draw::element_uses_data_space(element)
+                    || element.closed_env.as_ref().is_some_and(|env| {
+                        env.authored_layer.as_ref().is_some_and(
+                            crate::orchestrator::elements_draw::layer_uses_data_bindings,
+                        )
+                    })
+            }
+        }
+    }
+
     fn is_responsive_element(&self) -> bool {
         matches!(
             &self.0,
@@ -898,6 +954,7 @@ pub struct Placement {
     pub(super) rendering: Option<ImageRendering>,
     pub(super) boundary: Option<BoundaryRef>,
     pub(super) projection_from: Option<ProjectionFrom>,
+    pub(super) content_axes: ContentAxes,
 }
 
 impl Placement {
@@ -912,6 +969,7 @@ impl Placement {
             rendering: None,
             boundary: None,
             projection_from: None,
+            content_axes: ContentAxes::default(),
         }
     }
 
@@ -1012,6 +1070,85 @@ impl Placement {
     pub fn projection_from(mut self, projection: impl Into<ProjectionFrom>) -> Self {
         self.projection_from = Some(projection.into());
         self
+    }
+
+    /// Select the actual horizontal scientific axis of the frozen content provider.
+    ///
+    /// This is independent of [`PlacePoint::project`] axis selection. Accepts
+    /// the primary `x` axis or a horizontal secondary axis; floating and
+    /// vertical axes, non-scientific content, and responsive groups are rejected.
+    pub fn x_axis(mut self, axis: crate::coordinates::AxisRef) -> Result<Self> {
+        Self::validate_content_axis(&self.source, &axis, true)?;
+        self.content_axes.x = Some(axis);
+        Ok(self)
+    }
+
+    /// Select the actual vertical scientific axis of the frozen content provider.
+    ///
+    /// Accepts the primary `y` axis or a vertical secondary axis; floating and
+    /// horizontal axes, non-scientific content, and responsive groups are rejected.
+    pub fn y_axis(mut self, axis: crate::coordinates::AxisRef) -> Result<Self> {
+        Self::validate_content_axis(&self.source, &axis, false)?;
+        self.content_axes.y = Some(axis);
+        Ok(self)
+    }
+
+    fn validate_content_axis(
+        source: &CompositionSource,
+        axis: &crate::coordinates::AxisRef,
+        horizontal: bool,
+    ) -> Result<()> {
+        let name = if horizontal { "x_axis" } else { "y_axis" };
+        match axis {
+            crate::coordinates::AxisRef::Floating(_) => {
+                return Err(Error::Data(
+                    format!(
+                        "Placement::{name} requires a scientific axis, not a floating axis"
+                    )
+                    .into(),
+                ))
+            }
+            crate::coordinates::AxisRef::X if !horizontal => {
+                return Err(Error::Data(
+                    format!(
+                        "Placement::{name} axis has the wrong orientation; expected a vertical scientific axis"
+                    )
+                    .into(),
+                ))
+            }
+            crate::coordinates::AxisRef::Y if horizontal => {
+                return Err(Error::Data(
+                    format!(
+                        "Placement::{name} axis has the wrong orientation; expected a horizontal scientific axis"
+                    )
+                    .into(),
+                ))
+            }
+            crate::coordinates::AxisRef::Secondary { side, .. }
+                if side.is_horizontal() != horizontal =>
+            {
+                return Err(Error::Data(
+                    format!(
+                        "Placement::{name} axis has the wrong orientation; expected a {} scientific axis",
+                        if horizontal { "horizontal" } else { "vertical" }
+                    )
+                    .into(),
+                ))
+            }
+            _ => {}
+        }
+        if source.is_responsive_element() {
+            return Err(Error::Data(
+                "Placement::x_axis/y_axis cannot be applied to a responsive Element group layout"
+                    .into(),
+            ));
+        }
+        if !source.supports_content_axes() {
+            return Err(Error::Data(
+                "Placement::x_axis/y_axis requires native scientific Element/Layer content".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn boundary(&self) -> Option<&BoundaryRef> {
@@ -1116,6 +1253,20 @@ impl Placement {
                     .into(),
             ));
         }
+        if !self.content_axes.is_empty() {
+            if self.source.is_responsive_element() {
+                return Err(Error::Data(
+                    "Placement::x_axis/y_axis cannot be applied to a responsive Element group layout"
+                        .into(),
+                ));
+            }
+            if !self.source.supports_content_axes() {
+                return Err(Error::Data(
+                    "Placement::x_axis/y_axis requires native scientific Element/Layer content"
+                        .into(),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -1151,6 +1302,7 @@ impl Placement {
         let responsive = self.source.is_responsive_element() || self.source.is_standalone_axis();
         let rendering = self.rendering.unwrap_or_default();
         let proj_from = self.projection_from.as_ref();
+        let content_axes = &self.content_axes;
         let project = |point: &crate::layout::ProjectedPosition,
                        panel: Option<&crate::layout::PanelPath>,
                        x_axis: Option<&crate::coordinates::AxisRef>,
@@ -1179,9 +1331,14 @@ impl Placement {
                 );
                 let request = (!fixed && (responsive || !is_bare_element) && self.fit.is_none())
                     .then(|| RootRequest::size(frame.width(), frame.height()));
-                let source = self
-                    .source
-                    .prepare(request, parent_theme, proj_from, base, builds)?;
+                let source = self.source.prepare(
+                    request,
+                    parent_theme,
+                    proj_from,
+                    content_axes,
+                    base,
+                    builds,
+                )?;
                 let fit = if responsive && !fixed {
                     self.fit.unwrap_or(ObjectFit::None)
                 } else if request.is_some() {
@@ -1213,9 +1370,14 @@ impl Placement {
                 } else {
                     (request, [None, None])
                 };
-                let source = self
-                    .source
-                    .prepare(request, parent_theme, proj_from, base, builds)?;
+                let source = self.source.prepare(
+                    request,
+                    parent_theme,
+                    proj_from,
+                    content_axes,
+                    base,
+                    builds,
+                )?;
                 PlacedContent::at(
                     source,
                     point,

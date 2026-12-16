@@ -6,7 +6,7 @@ use crate::{
     data::{DataRoleInfo, DataSelector, DataValue, InstanceId},
     elements::{
         AncestorChain, ElementEdit, ElementInfo, ElementProperties, ElementQuery, ElementRef,
-        ElementSnapshot, LayerAnchor, LayerOrder, LayerSlot,
+        ElementSnapshot, LayerAnchor, LayerOrder, LayerSlot, OccurrenceIdentity,
     },
     layout::{PanelPath, PanelStep},
     Error, Result,
@@ -14,9 +14,10 @@ use crate::{
 
 struct ResolvedPlot<'a> {
     indices: Vec<usize>,
+    inset_slots: Vec<usize>,
     ancestors: AncestorChain,
     plot: &'a PlotDescription,
-    placement: &'a InstanceId,
+    placement: InstanceId,
     declaring_panel: PanelPath,
     canonical_panel: PanelPath,
 }
@@ -49,7 +50,8 @@ impl Canvas {
                 || matches!(
                     plot.kind(),
                     crate::plots::PlotKind::Matrix | crate::plots::PlotKind::Marginal
-                );
+                )
+                || !plot.insets_spec().is_empty();
             if special || unique.is_some() {
                 unique = None;
                 return Ok(false);
@@ -126,20 +128,29 @@ impl Canvas {
         let mut declaring_steps: Vec<PanelStep> = Vec::new();
         let mut cursor = 0usize;
         loop {
+            crate::operation::check()?;
             let Some(step) = steps.get(cursor) else {
                 return Err(Error::Data(
                     format!("no actual plot anchor at {panel:?}").into(),
                 ));
             };
             let idx = current.placements.resolve_step(step)?;
+            reserve_growth(&mut indices, 1, "Canvas plot index path")?;
             indices.push(idx);
-            declaring_steps.extend_from_slice(current.placements.owner_path(idx).steps());
+            let owner_path = current.placements.owner_path(idx);
+            reserve_growth(
+                &mut declaring_steps,
+                owner_path.steps().len(),
+                "Canvas plot declaring path",
+            )?;
+            declaring_steps.extend_from_slice(owner_path.steps());
             cursor += 1;
             if let Some(child) = current.placements.canvas(idx) {
                 let owner_id = current
                     .placements
                     .owner_identity(idx)
                     .expect("configured nested Canvas owner identity");
+                reserve_growth(&mut ancestor_ids, 1, "Canvas plot ancestor chain")?;
                 ancestor_ids.push(owner_id.clone());
                 current = child;
                 continue;
@@ -149,22 +160,25 @@ impl Canvas {
                 .plot(idx)
                 .ok_or_else(|| Error::Data(format!("no actual plot anchor at {panel:?}").into()))?;
             let tail = &steps[cursor..];
-            plot.check_panel(tail)?;
-            let placement = current
-                .placements
-                .plot_identity(idx)
-                .expect("actual plot placement identity");
-            let declaring_panel = PanelPath::from_steps(&declaring_steps);
-            let mut canonical_steps = declaring_steps;
-            canonical_steps.extend_from_slice(tail);
-            let canonical_panel = PanelPath::from_steps(&canonical_steps);
+            let base = OccurrenceIdentity {
+                root: self.placements.root_id.clone(),
+                ancestors: AncestorChain::from_slice(&ancestor_ids),
+                placement: current
+                    .placements
+                    .plot_identity(idx)
+                    .expect("actual plot placement identity")
+                    .clone(),
+                declaring_panel: PanelPath::from_steps(&declaring_steps),
+            };
+            let resolved = plot.resolve_inset_path(&base, tail)?;
             return Ok(ResolvedPlot {
                 indices,
-                ancestors: AncestorChain::from_slice(&ancestor_ids),
-                plot,
-                placement,
-                declaring_panel,
-                canonical_panel,
+                inset_slots: resolved.inset_slots,
+                ancestors: resolved.occurrence.ancestors,
+                plot: resolved.plot,
+                placement: resolved.occurrence.placement,
+                declaring_panel: resolved.occurrence.declaring_panel,
+                canonical_panel: resolved.canonical_panel,
             });
         }
     }
@@ -177,7 +191,7 @@ impl Canvas {
             .resolve_plot_path(reference.panel())
             .map_err(|_| crate::elements::ops::stale_ref_error(reference))?;
         if resolved.ancestors != *reference.ancestors()
-            || resolved.placement != reference.placement_id()
+            || resolved.placement != *reference.placement_id()
             || resolved.declaring_panel != *reference.declaring_panel()
         {
             return Err(crate::elements::ops::stale_ref_error(reference));
@@ -185,11 +199,25 @@ impl Canvas {
         Ok(resolved)
     }
 
-    fn plot_identity_at(&self, indices: &[usize]) -> (AncestorChain, InstanceId, PanelPath) {
+    fn plot_identity_at(
+        &self,
+        indices: &[usize],
+        inset_slots: &[usize],
+    ) -> Result<(AncestorChain, InstanceId, PanelPath)> {
         let mut current = self;
         let (&leaf, parents) = indices.split_last().expect("non-empty plot index chain");
-        let mut ancestor_ids = Vec::with_capacity(parents.len());
-        let mut declaring_steps = Vec::with_capacity(indices.len());
+        let mut ancestor_ids = Vec::new();
+        let mut declaring_steps = Vec::new();
+        reserve_growth(
+            &mut ancestor_ids,
+            parents.len(),
+            "Canvas plot identity ancestor chain",
+        )?;
+        reserve_growth(
+            &mut declaring_steps,
+            indices.len(),
+            "Canvas plot identity declaring path",
+        )?;
         for &idx in parents {
             let owner_id = current
                 .placements
@@ -202,20 +230,46 @@ impl Canvas {
                 .canvas(idx)
                 .expect("resolved nested Canvas container");
         }
-        let id = current
+        let mut placement = current
             .placements
             .plot_identity(leaf)
             .expect("resolved Plot placement identity")
             .clone();
+        let mut plot = current
+            .placements
+            .plot(leaf)
+            .ok_or_else(|| Error::Render("edited Plot placement is missing".into()))?;
         declaring_steps.extend_from_slice(current.placements.owner_path(leaf).steps());
-        (
+        for &slot in inset_slots {
+            crate::operation::check()?;
+            let inset = plot.insets_spec().get(slot).ok_or_else(|| {
+                Error::Render("edited inset child is missing from its parent plot".into())
+            })?;
+            if !declaring_steps.is_empty() {
+                reserve_growth(&mut ancestor_ids, 1, "Canvas plot identity ancestor chain")?;
+                ancestor_ids.push(placement);
+            }
+            reserve_growth(
+                &mut declaring_steps,
+                1,
+                "Canvas plot identity declaring path",
+            )?;
+            declaring_steps.push(PanelStep::Inset(slot));
+            placement = inset.identity.clone();
+            plot = &inset.child;
+        }
+        Ok((
             AncestorChain::from_slice(&ancestor_ids),
-            id,
+            placement,
             PanelPath::from_steps(&declaring_steps),
-        )
+        ))
     }
 
-    fn plot_mut_at(&mut self, indices: &[usize]) -> &mut PlotDescription {
+    fn plot_mut_at(
+        &mut self,
+        indices: &[usize],
+        inset_slots: &[usize],
+    ) -> Result<&mut PlotDescription> {
         let mut current = self;
         let (&leaf, parents) = indices.split_last().expect("non-empty plot index chain");
         for &idx in parents {
@@ -223,9 +277,10 @@ impl Canvas {
                 .canvas_mut(idx)
                 .expect("resolved nested Canvas container");
         }
-        std::sync::Arc::make_mut(&mut current.placements)
+        let plot = std::sync::Arc::make_mut(&mut current.placements)
             .plot_mut(leaf)
-            .expect("resolved Plot placement")
+            .expect("resolved Plot placement");
+        plot.inset_child_mut(inset_slots)
     }
 
     fn walk_plots_in_tree(
@@ -322,13 +377,34 @@ impl Canvas {
         out: &mut Vec<ElementRef>,
     ) -> Result<()> {
         self.walk_plots_in_tree(|plot, identity, ancestor_ids, declaring_steps| {
-            let ancestors = AncestorChain::from_slice(ancestor_ids);
-            let declaring = PanelPath::from_steps(declaring_steps);
-            let found = crate::elements::ops::query_elements(
-                plot, root_id, &ancestors, identity, &declaring, &declaring, query,
-            )?;
-            reserve_growth(out, found.len(), "Canvas element query output")?;
-            out.extend(found);
+            let base = OccurrenceIdentity {
+                root: root_id.clone(),
+                ancestors: AncestorChain::from_slice(ancestor_ids),
+                placement: identity.clone(),
+                declaring_panel: PanelPath::from_steps(declaring_steps),
+            };
+            let mut stack = Vec::new();
+            reserve_growth(&mut stack, 1, "Canvas inset element traversal stack")?;
+            stack.push((plot, base));
+            while let Some((desc, occurrence)) = stack.pop() {
+                crate::operation::check()?;
+                let found = crate::elements::ops::query_elements(
+                    desc,
+                    root_id,
+                    &occurrence.ancestors,
+                    &occurrence.placement,
+                    &occurrence.declaring_panel,
+                    &occurrence.declaring_panel,
+                    query,
+                )?;
+                reserve_growth(out, found.len(), "Canvas element query output")?;
+                out.extend(found);
+                for (slot, inset) in desc.insets_spec().iter().enumerate().rev() {
+                    let child = occurrence.inset_child(slot, &inset.identity)?;
+                    reserve_growth(&mut stack, 1, "Canvas inset element traversal stack")?;
+                    stack.push((&inset.child, child));
+                }
+            }
             Ok(true)
         })
     }
@@ -342,7 +418,7 @@ impl Canvas {
             resolved.plot,
             &self.placements.root_id,
             &resolved.ancestors,
-            resolved.placement,
+            &resolved.placement,
             &resolved.declaring_panel,
             &resolved.canonical_panel,
             query,
@@ -394,7 +470,7 @@ impl Canvas {
             resolved.plot,
             &self.placements.root_id,
             &resolved.ancestors,
-            resolved.placement,
+            &resolved.placement,
             &resolved.declaring_panel,
             reference,
         )
@@ -407,7 +483,7 @@ impl Canvas {
             resolved.plot,
             &self.placements.root_id,
             &resolved.ancestors,
-            resolved.placement,
+            &resolved.placement,
             &resolved.declaring_panel,
             reference,
         )
@@ -420,7 +496,7 @@ impl Canvas {
             resolved.plot,
             &self.placements.root_id,
             &resolved.ancestors,
-            resolved.placement,
+            &resolved.placement,
             &resolved.declaring_panel,
             reference,
         )
@@ -458,7 +534,7 @@ impl Canvas {
                 )
             });
         let mut staged = self.clone();
-        let mut by_panel: std::collections::BTreeMap<Vec<usize>, Vec<ElementRef>> =
+        let mut by_panel: std::collections::BTreeMap<(Vec<usize>, Vec<usize>), Vec<ElementRef>> =
             std::collections::BTreeMap::new();
         let mut scale_plots = std::collections::BTreeSet::new();
         for r in refs {
@@ -466,12 +542,15 @@ impl Canvas {
             if touches_scale_channel {
                 scale_plots.insert(resolved.indices.clone());
             }
-            by_panel.entry(resolved.indices).or_default().push(r);
+            by_panel
+                .entry((resolved.indices, resolved.inset_slots))
+                .or_default()
+                .push(r);
         }
         let root_id = staged.placements.root_id.clone();
-        for (indices, group) in by_panel {
-            let (ancestors, id, declaring) = staged.plot_identity_at(&indices);
-            let plot = staged.plot_mut_at(&indices);
+        for ((indices, inset_slots), group) in by_panel {
+            let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
+            let plot = staged.plot_mut_at(&indices, &inset_slots)?;
             crate::elements::ops::edit_elements(
                 plot, &root_id, &ancestors, &id, &declaring, &group, &edit_list,
             )?;
@@ -490,10 +569,13 @@ impl Canvas {
         replacement: impl Into<ElementSnapshot>,
     ) -> Result<Self> {
         let mut staged = self.clone();
-        let indices = staged.resolve_plot_for_ref(reference)?.indices;
-        let (ancestors, id, declaring) = staged.plot_identity_at(&indices);
+        let (indices, inset_slots) = {
+            let resolved = staged.resolve_plot_for_ref(reference)?;
+            (resolved.indices, resolved.inset_slots)
+        };
+        let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
         let root_id = staged.placements.root_id.clone();
-        let plot = staged.plot_mut_at(&indices);
+        let plot = staged.plot_mut_at(&indices, &inset_slots)?;
         let _ = crate::elements::ops::replace_element(
             plot,
             &root_id,
@@ -528,16 +610,19 @@ impl Canvas {
                     resolved.plot,
                     &self.placements.root_id,
                     &resolved.ancestors,
-                    resolved.placement,
+                    &resolved.placement,
                     &resolved.declaring_panel,
                     anchor,
                 )?;
             }
             return Ok(self);
         };
-        let indices = self.resolve_plot_for_ref(first)?.indices;
+        let resolved = self.resolve_plot_for_ref(first)?;
+        let indices = resolved.indices;
+        let inset_slots = resolved.inset_slots;
         for r in &refs[1..] {
-            if self.resolve_plot_for_ref(r)?.indices != indices {
+            let candidate = self.resolve_plot_for_ref(r)?;
+            if candidate.indices != indices || candidate.inset_slots != inset_slots {
                 return Err(Error::Data(
                     "move_elements() requires all targets to be siblings inside the same panel"
                         .into(),
@@ -545,9 +630,9 @@ impl Canvas {
             }
         }
         let mut staged = self.clone();
-        let (ancestors, id, declaring) = staged.plot_identity_at(&indices);
+        let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
         let root_id = staged.placements.root_id.clone();
-        let plot = staged.plot_mut_at(&indices);
+        let plot = staged.plot_mut_at(&indices, &inset_slots)?;
         crate::elements::ops::move_elements(
             plot, &root_id, &ancestors, &id, &declaring, &refs, &order,
         )?;
@@ -565,18 +650,21 @@ impl Canvas {
             return Ok(self);
         }
         let mut staged = self.clone();
-        let mut by_panel: std::collections::BTreeMap<Vec<usize>, Vec<ElementRef>> =
+        let mut by_panel: std::collections::BTreeMap<(Vec<usize>, Vec<usize>), Vec<ElementRef>> =
             std::collections::BTreeMap::new();
         let mut scale_plots = std::collections::BTreeSet::new();
         for r in refs {
-            let indices = staged.resolve_plot_for_ref(&r)?.indices;
-            scale_plots.insert(indices.clone());
-            by_panel.entry(indices).or_default().push(r);
+            let resolved = staged.resolve_plot_for_ref(&r)?;
+            scale_plots.insert(resolved.indices.clone());
+            by_panel
+                .entry((resolved.indices, resolved.inset_slots))
+                .or_default()
+                .push(r);
         }
         let root_id = staged.placements.root_id.clone();
-        for (indices, group) in by_panel {
-            let (ancestors, id, declaring) = staged.plot_identity_at(&indices);
-            let plot = staged.plot_mut_at(&indices);
+        for ((indices, inset_slots), group) in by_panel {
+            let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
+            let plot = staged.plot_mut_at(&indices, &inset_slots)?;
             crate::elements::ops::remove_elements(
                 plot, &root_id, &ancestors, &id, &declaring, &group,
             )?;
