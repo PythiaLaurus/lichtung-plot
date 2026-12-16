@@ -482,11 +482,13 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   [the consuming guide](08_GUIDE_SYSTEM.md#placed-guide-text). Indices are
   zero-based within the final descriptor, before visibility and column flow.
   `guide_explanation(s)` and `guide_missing(s)` identify distinct blocks;
-  neither consumes a number or entry index. Shared legends belong to the
-  root even when routed through a child. For an explicit Canvas
-  `Legend::shared()` destination, `text_metrics_in` at that anchor or its
-  name selects the same frozen occurrence as the root query, including
-  hidden labels. Contributing Plots do not gain local aliases. For a routed
+  neither consumes a number or entry index. Each Canvas level owns its local
+  Shared legend at that level's `PanelPath` (`PanelPath::root()` for the root,
+  otherwise the mounted child Canvas path). Automatic Shared text is recorded
+  at that owner; for an explicit `Legend::shared()` destination in the same
+  level, `text_metrics_in` at the level path, destination anchor or its name
+  selects one frozen occurrence, including hidden labels, without aliasing
+  another level. Contributing Plots do not gain local aliases. For a routed
   PerPlot legend the Plot anchor, its actual Marginal regions if present,
   and the destination select one frozen occurrence. Only guide targets
   follow the route. An independent authored legend (`LegendGroup`,
@@ -2945,28 +2947,32 @@ and effective scale overrides, so repeated local names or `#0` groups never
 cross-contaminate another level.
 
 Authored legend panels (entries, multi-group sections, colorbars, image and
-callback-built keys) and same-level `CanvasLegendPolicy::PerPlot`
-`Legend::from_panel` routes participate in the same native preparation,
-materialization, font census, measurement, feedback, freezing, paint batches,
-report and text ownership, and picking at every nested Grid, Split and Free
-level. Authored guides keep the level's effective theme (including inherited
-parent theme); callback-built keys evaluate once per declaration identity per
-operation. Route names, cells and canonical Free paths resolve only in their
-own Canvas level; same-name sibling levels and repeated mounts of one subtree
-retain separate source and destination paths, and a parent route cannot use a
-child's local shorthand. Absent or Hidden legends and Shared requests under
-PerPlot remain dormant. Invalid sources and duplicate claims at any level fail
-atomically before callbacks. Cross-level routes and nested Shared legends remain
-unsupported and are explicitly rejected.
+callback-built keys), same-level `CanvasLegendPolicy::PerPlot`
+`Legend::from_panel` routes, and local `CanvasLegendPolicy::Shared` guides
+with automatic outside placement or a same-level `Legend::shared()` route
+participate in the same native preparation, materialization, font census,
+measurement, feedback, freezing, paint batches, report and text ownership, and
+picking at every nested Grid, Split and Free level. Authored guides keep the
+level's effective theme (including inherited parent theme); callback-built keys
+evaluate once per declaration identity per operation. Per-level Shared
+contributions, domains, formatters and `LegendContent` edits/`LegendRef`
+owners include only that level's direct participating (non-Hidden) plots;
+parent/child levels, same-name sibling levels and repeated mounts of one subtree
+retain separate contributions, domains, automatic placement, destinations and
+text paths. Route names, cells and canonical Free paths resolve only in their
+own Canvas level. Absent or Hidden legends and Shared requests under PerPlot
+remain dormant; Hidden plots contribute no Shared guide, formatter or font.
+Invalid sources, incompatible Shared domains and duplicate claims at any level
+fail atomically before callbacks. Cross-level `Legend::from_panel` and
+cross-level Shared combination remain unsupported and are explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
-preparation time instead of dropping them: shared Canvas legends,
-cross-panel range groups, embedded child
-`slot_placements`, and Matrix/Marginal/faceted plots. Canvas recipe capture
-(`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas content
-explicitly; element access/editing through a nested Canvas path is not yet
-exposed and rejects explicitly. Existing root-only paths, plots, picking, fonts
-and free-panel behavior are unchanged.
+preparation time instead of dropping them: cross-panel range groups, embedded
+child `slot_placements`, and Matrix/Marginal/faceted plots. Canvas recipe
+capture (`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas
+content explicitly; element access/editing through a nested Canvas path is not
+yet exposed and rejects explicitly. Existing root-only paths, plots, picking,
+fonts and free-panel behavior are unchanged.
 
 Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
 row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`
