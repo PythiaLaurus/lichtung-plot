@@ -341,6 +341,8 @@ impl CanvasSharedTickGroup {
             layer_slot: crate::elements::LayerSlot::Primary,
             canvas: None,
             canvas_occurrence: first_owner.canvas_occurrence,
+            component_rail: None,
+            plot_occurrence: None,
             free_panel: None,
             facet: None,
             original_facet: None,
