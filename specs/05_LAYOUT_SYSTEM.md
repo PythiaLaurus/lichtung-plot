@@ -2918,11 +2918,20 @@ invalid owners, and frozen paint boundaries). In `36a` recipes,
 `PanelStep::Free` paths alongside grid/named segments, and round-trips preserve
 non-root owners); Canvas recipes still reject nested Canvas bodies, free
 panels, and non-root floating slot owners without falling back to the root
-grid. Reports, text owners, pick records, paint batches, local
-transforms, global projections and fit failures use the full prefixed path or
-component address; a child's local `(0, 0)` is never treated as the root.
-Frozen projection lookup and inverse projection reuse the accepted global
-projection without re-running shared or projection callbacks.
+grid. Nested grid and split Canvases (including under free-panel ancestors)
+also own local `column_header`, `row_header`, and `row_title` declarations
+inside their assigned content box without hoisting them to the root or
+occupying outer tracks: they share root registration, font census, intrinsic
+sizing, track allocation, feedback, rendering, freezing, and `LayoutReport`,
+retaining full prefixed paths, same-name sibling isolation, ancestor
+offset/clipping, effective theme inheritance, spanning tracks, math/rich text
+`alt_text`, full prefixed fit-failure addresses, declaration-ordinal report
+decorations, and zero-based start-track `Output::text_metrics_in` /
+`Output::text_outline_in` queries. Reports, text owners, pick records, paint
+batches, local transforms, global projections and fit failures use the full
+prefixed path or component address; a child's local `(0, 0)` is never treated
+as the root. Frozen projection lookup and inverse projection reuse the accepted
+global projection without re-running shared or projection callbacks.
 
 Each nested Canvas level resolves and prepares its own `scale_group`
 declarations against that level's direct panels in the same operation,
@@ -2949,8 +2958,8 @@ atomically before callbacks. Cross-level routes and nested Shared legends remain
 unsupported and are explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
-preparation time instead of dropping them: shared Canvas legends, column/row
-headers and row titles, cross-panel range groups, embedded child
+preparation time instead of dropping them: shared Canvas legends,
+cross-panel range groups, embedded child
 `slot_placements`, and Matrix/Marginal/faceted plots. Canvas recipe capture
 (`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas content
 explicitly; element access/editing through a nested Canvas path is not yet
