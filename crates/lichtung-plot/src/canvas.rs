@@ -2552,31 +2552,6 @@ impl Canvas {
         })
     }
 
-    pub(crate) fn panel_ref_context_for(
-        scope: &crate::orchestrator::registration::Scope,
-    ) -> Option<(
-        crate::data::InstanceId,
-        crate::elements::AncestorChain,
-        crate::data::InstanceId,
-        crate::layout::PanelPath,
-    )> {
-        let root_id = scope.canvas_root.as_ref()?;
-        let placement = scope.canvas_placement.as_ref()?;
-        let local = if let Some((row, column)) = scope.numeric_owner.canvas {
-            crate::layout::PanelPath::root().panel(row, column)
-        } else if let Some(decl_id) = scope.numeric_owner.free_panel {
-            crate::layout::PanelPath::root().free_panel(decl_id)
-        } else {
-            return None;
-        };
-        Some((
-            root_id.clone(),
-            scope.canvas_ancestors.clone(),
-            placement.clone(),
-            scope.panel_prefix.prefixed(&local),
-        ))
-    }
-
     pub(crate) fn freeze(&self) -> Result<Output, Error> {
         #[cfg(test)]
         CANVAS_SCENE_RENDER_CALLS.with(|calls| calls.set(calls.get() + 1));
@@ -3437,6 +3412,21 @@ impl Canvas {
                 slots.push(None);
                 continue;
             }
+            let local_panel = if let Some((row, column)) = scope.numeric_owner.canvas {
+                crate::layout::PanelPath::root().panel(row, column)
+            } else {
+                let decl_id = scope
+                    .numeric_owner
+                    .free_panel
+                    .expect("configured Canvas panel origin");
+                crate::layout::PanelPath::root().free_panel(decl_id)
+            };
+            let declaring_panel = prefix_path.prefixed(&local_panel);
+            let placement = self
+                .placements
+                .plot_identity(index)
+                .expect("configured Canvas plot placement identity")
+                .clone();
             let policy =
                 crate::orchestrator::registration::PlotScopePolicy::for_source(source, None);
             let id = registry.reserve(
@@ -3453,14 +3443,12 @@ impl Canvas {
             let panel = &mut registry.panels[id.slot];
             panel.scope.panel_prefix = prefix_path.clone();
             panel.scope.canvas_slot = Some(index);
-            panel.scope.canvas_root = Some(root_id.clone());
-            panel.scope.canvas_ancestors = ancestors.clone();
-            panel.scope.canvas_placement = Some(
-                self.placements
-                    .plot_identity(index)
-                    .expect("configured Canvas plot placement identity")
-                    .clone(),
-            );
+            panel.scope.occurrence = crate::elements::OccurrenceIdentity {
+                root: root_id.clone(),
+                ancestors: ancestors.clone(),
+                placement,
+                declaring_panel,
+            };
             if let Some(labels) = &self.labels {
                 panel.policy.labels = labels.for_captured_source(&panel.policy.labels);
             }
@@ -4434,10 +4422,10 @@ impl Canvas {
         for id in inset_parents {
             crate::operation::checkpoint()?;
             let source = registry.panels[id.slot].source;
-            let (parent_path, parent_address, parent_appearance, render_name) = {
+            let (parent_occurrence, parent_address, parent_appearance, render_name) = {
                 let registered = &registry.panels[id.slot];
                 (
-                    registered.scope.panel_path(),
+                    registered.scope.occurrence.clone(),
                     registered.scope.address.clone(),
                     registered.appearance.clone(),
                     registered.scope.render_name.clone(),
@@ -4446,7 +4434,7 @@ impl Canvas {
             crate::orchestrator::insets::prepare_children(
                 &id,
                 source,
-                &parent_path,
+                &parent_occurrence,
                 &parent_address,
                 &parent_appearance,
                 render_name.as_deref(),
@@ -4458,8 +4446,7 @@ impl Canvas {
         let mut plots = registry.finish()?;
         axis::resolve_all_borrowed_references(&nodes, &mut plots, &mut topologies, &pending_refs)?;
         crate::orchestrator::insets::validate_standalone_inset_grid_lines(&insets, &mut plots)?;
-        let scientific_results =
-            crate::orchestrator::science::collect(RootSource::Canvas(self), &plots, &operation)?;
+        let scientific_results = crate::orchestrator::science::collect(&plots, &operation)?;
         let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
             Ok((
                 plot.scope.id.clone(),
@@ -6612,6 +6599,10 @@ impl Canvas {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "nested rendering carries the frozen plan, slot placement context, clip and picker"
+    )]
     fn render_nested_canvas(
         &self,
         scope: CanvasScope<'_, '_>,
@@ -6678,6 +6669,10 @@ impl Canvas {
     #[expect(
         clippy::too_many_lines,
         reason = "preserves exact grid z-order and paints free panels in declaration order with clipping"
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Canvas paint preserves frozen plans, slot placement context, clip and picking"
     )]
     fn render_canvas_body(
         &self,

@@ -55,6 +55,53 @@ impl AncestorChain {
     }
 }
 
+/// Actual mounted occurrence identity shared by element access, transactions,
+/// picking, scientific results, and frozen drawn captures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OccurrenceIdentity {
+    pub(crate) root: InstanceId,
+    pub(crate) ancestors: AncestorChain,
+    pub(crate) placement: InstanceId,
+    pub(crate) declaring_panel: PanelPath,
+}
+
+impl OccurrenceIdentity {
+    pub(crate) fn root_plot(desc: &PlotDescription) -> Self {
+        Self {
+            root: desc.identity.clone(),
+            ancestors: AncestorChain::EMPTY,
+            placement: desc.identity.clone(),
+            declaring_panel: PanelPath::root(),
+        }
+    }
+
+    pub(crate) fn inset_child(&self, slot: usize, mount: &InstanceId) -> Result<Self> {
+        let ancestors = if self.declaring_panel.is_root() {
+            self.ancestors.clone()
+        } else {
+            let mut ids = Vec::new();
+            let additional = self
+                .ancestors
+                .as_slice()
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| {
+                    crate::Error::Render("inset ancestor chain length overflowed".into())
+                })?;
+            crate::data::source::reserve_source(&mut ids, additional)?;
+            ids.extend_from_slice(self.ancestors.as_slice());
+            ids.push(self.placement.clone());
+            AncestorChain::from_slice(&ids)
+        };
+        Ok(Self {
+            root: self.root.clone(),
+            ancestors,
+            placement: mount.clone(),
+            declaring_panel: self.declaring_panel.clone().inset(slot),
+        })
+    }
+}
+
 /// An opaque reference to one actual declaration (or member selection) in its owning panel.
 #[derive(Debug, Clone)]
 pub struct ElementRef {

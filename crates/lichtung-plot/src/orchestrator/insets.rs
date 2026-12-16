@@ -9,7 +9,7 @@ use crate::decorations::title_block::plan::{RootTitleBlockIntrinsics, RootTitleB
 use crate::layout::fit::FitScope;
 use crate::layout::kernel::{FeedbackRound, FitKind};
 use crate::layout::{
-    AddressRole, ComponentAddress, LayoutRect, PanelPath, PixelRect, RootFramePlan, RootSize,
+    AddressRole, ComponentAddress, LayoutRect, PixelRect, RootFramePlan, RootSize,
 };
 use crate::orchestrator::assignment::{
     AssignmentFactory, GuideTrialAssignment, ParentInsets, PlotAllocationInputs,
@@ -133,7 +133,7 @@ fn child_appearance(
 
 fn prepare_inset_registration<'src>(
     source: &'src PlotDescription,
-    panel_prefix: PanelPath,
+    occurrence: &crate::elements::OccurrenceIdentity,
     address: ComponentAddress,
     render_name: &str,
     appearance: &ResolvedTheme,
@@ -163,7 +163,8 @@ fn prepare_inset_registration<'src>(
         appearance.clone(),
         resources,
     )?;
-    registry.panels[id.slot].scope.panel_prefix = panel_prefix;
+    registry.panels[id.slot].scope.panel_prefix = occurrence.declaring_panel.clone();
+    registry.panels[id.slot].scope.occurrence = occurrence.clone();
     let composition = PreparedComposition::Single {
         plot_id: id.clone(),
     };
@@ -216,7 +217,7 @@ struct PendingInset<'a> {
     slot: usize,
     rect: LayoutRect,
     source: &'a PlotDescription,
-    parent_path: PanelPath,
+    occurrence: crate::elements::OccurrenceIdentity,
     parent_address: ComponentAddress,
     parent_appearance: ResolvedTheme,
     parent_render_name: Option<String>,
@@ -230,7 +231,7 @@ struct PendingInset<'a> {
 pub(crate) fn prepare_children<'src>(
     parent_id: &PlotOccurrenceId,
     parent_source: &'src PlotDescription,
-    parent_path: &PanelPath,
+    parent_occurrence: &crate::elements::OccurrenceIdentity,
     parent_address: &ComponentAddress,
     parent_appearance: &ResolvedTheme,
     parent_render_name: Option<&str>,
@@ -248,7 +249,7 @@ pub(crate) fn prepare_children<'src>(
             slot,
             rect: inset.rect,
             source: &inset.child,
-            parent_path: parent_path.clone(),
+            occurrence: parent_occurrence.inset_child(slot, &inset.identity)?,
             parent_address: parent_address.clone(),
             parent_appearance: parent_appearance.clone(),
             parent_render_name: parent_render_name.map(str::to_owned),
@@ -262,11 +263,10 @@ pub(crate) fn prepare_children<'src>(
         let slot_u32 = u32::try_from(pending.slot)
             .map_err(|_| Error::Render("inset declaration slot overflowed".into()))?;
         let address = pending.parent_address.child(AddressRole::Inset, slot_u32)?;
-        let path = pending.parent_path.clone().inset(pending.slot);
         let render_name = child_render_name(pending.parent_render_name.as_deref(), pending.slot)?;
         let id = prepare_inset_registration(
             pending.source,
-            path.clone(),
+            &pending.occurrence,
             address.clone(),
             &render_name,
             &appearance,
@@ -296,7 +296,7 @@ pub(crate) fn prepare_children<'src>(
                 slot,
                 rect: inset.rect,
                 source: &inset.child,
-                parent_path: path.clone(),
+                occurrence: pending.occurrence.inset_child(slot, &inset.identity)?,
                 parent_address: address.clone(),
                 parent_appearance: appearance.clone(),
                 parent_render_name: Some(render_name.clone()),

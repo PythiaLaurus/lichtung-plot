@@ -282,16 +282,25 @@ impl<'a> Scope<'a> {
         if ref_anc.len() > scope_anc.len() || !scope_anc.ends_with(ref_anc) {
             return None;
         }
-        if ref_anc.len() == scope_anc.len() && reference.root_id() != self.root {
-            return None;
-        }
         let scope_steps = self.declaring_panel.steps();
         let ref_steps = reference.declaring_panel().steps();
         if !scope_steps.ends_with(ref_steps) {
             return None;
         }
+        let mounted_local_root =
+            !scope_steps.is_empty() && ref_steps.is_empty() && ref_anc.is_empty();
+        if ref_anc.len() == scope_anc.len()
+            && reference.root_id() != self.root
+            && !mounted_local_root
+        {
+            return None;
+        }
         if scope_steps.is_empty() {
             if !ref_steps.is_empty() || reference.root_id() != self.root {
+                return None;
+            }
+        } else if ref_steps.is_empty() {
+            if !ref_anc.is_empty() {
                 return None;
             }
         } else if ref_steps.len() != ref_anc.len() + 1 {

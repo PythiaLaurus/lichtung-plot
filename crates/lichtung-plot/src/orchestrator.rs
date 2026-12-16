@@ -320,17 +320,7 @@ fn finish_selected_interior(
             axes.set_extra_grid(extra_grid);
         }
     }
-    let ref_ctx = context
-        .canvas
-        .and_then(|_| crate::Canvas::panel_ref_context_for(&context.registered.scope))
-        .unwrap_or_else(|| {
-            (
-                source.identity.clone(),
-                crate::elements::AncestorChain::EMPTY,
-                source.identity.clone(),
-                crate::layout::PanelPath::root(),
-            )
-        });
+    let ref_ctx = context.registered.scope.occurrence.clone();
     let mut host_cat_vecs: [Option<Vec<(crate::data::RawKey, f64)>>; 2] = [None, None];
     let mut host_temporal: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2] =
         [None, None];
@@ -380,10 +370,10 @@ fn finish_selected_interior(
         }
     }
     result.primary_context = Some(crate::elements::primary_emit::PrimaryRenderContext {
-        root_id: ref_ctx.0.clone(),
-        ancestors: ref_ctx.1.clone(),
-        placement_id: ref_ctx.2.clone(),
-        declaring_panel: ref_ctx.3.clone(),
+        root_id: ref_ctx.root.clone(),
+        ancestors: ref_ctx.ancestors.clone(),
+        placement_id: ref_ctx.placement.clone(),
+        declaring_panel: ref_ctx.declaring_panel.clone(),
         panel_path: panel_path.clone(),
         is_facet_panel: context
             .registered
@@ -396,7 +386,7 @@ fn finish_selected_interior(
         pick_collector: context.operation.pick_collector.clone(),
         drawn_collector: context.operation.drawn_collector.clone(),
         layer_slot: crate::elements::LayerSlot::Primary,
-        layer_identity: ref_ctx.2.clone(),
+        layer_identity: ref_ctx.placement.clone(),
         layer_name: None,
         layer_axis: None,
         clip_override: None,
@@ -449,10 +439,10 @@ fn finish_selected_interior(
                     .as_ref(),
                 Some(context.operation),
                 Some(elements_draw::PickRefContext {
-                    root: &ref_ctx.0,
-                    ancestors: &ref_ctx.1,
-                    placement: &ref_ctx.2,
-                    declaring_panel: &ref_ctx.3,
+                    root: &ref_ctx.root,
+                    ancestors: &ref_ctx.ancestors,
+                    placement: &ref_ctx.placement,
+                    declaring_panel: &ref_ctx.declaring_panel,
                     active_panel: &sub_path,
                 }),
                 shared_secondary,
@@ -503,10 +493,10 @@ fn finish_selected_interior(
                 .as_ref(),
             Some(context.operation),
             Some(elements_draw::PickRefContext {
-                root: &ref_ctx.0,
-                ancestors: &ref_ctx.1,
-                placement: &ref_ctx.2,
-                declaring_panel: &ref_ctx.3,
+                root: &ref_ctx.root,
+                ancestors: &ref_ctx.ancestors,
+                placement: &ref_ctx.placement,
+                declaring_panel: &ref_ctx.declaring_panel,
                 active_panel: &panel_path,
             }),
             shared_secondary,

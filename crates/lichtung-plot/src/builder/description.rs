@@ -371,6 +371,7 @@ pub(crate) struct PlotDescription {
 pub(crate) struct PlotInset {
     pub(crate) rect: crate::layout::LayoutRect,
     pub(crate) child: PlotDescription,
+    pub(crate) identity: crate::data::InstanceId,
 }
 
 #[derive(Clone)]
@@ -641,12 +642,28 @@ impl PlotDescription {
 
     pub(crate) fn push_inset(
         &mut self,
-        child: PlotDescription,
+        mut child: PlotDescription,
         rect: crate::layout::LayoutRect,
     ) -> Result<(), crate::Error> {
+        let identity = crate::data::InstanceId::new();
+        let root = child.identity.clone();
+        let declaring = crate::layout::PanelPath::root();
+        crate::elements::ops::path_text::install(
+            &mut child,
+            crate::elements::ops::path_text::Scope {
+                root: &root,
+                ancestors: &crate::elements::AncestorChain::EMPTY,
+                placement: &identity,
+                declaring_panel: &declaring,
+            },
+        )?;
         let payload = self.payload_mut();
         crate::data::source::reserve_source(&mut payload.insets, 1)?;
-        payload.insets.push(PlotInset { rect, child });
+        payload.insets.push(PlotInset {
+            rect,
+            child,
+            identity,
+        });
         Ok(())
     }
 

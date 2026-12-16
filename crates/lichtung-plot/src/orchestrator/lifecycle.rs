@@ -689,10 +689,10 @@ pub(super) fn complete_plot_root<'src>(
     if let PreparedComposition::Single { plot_id } = &composition {
         if !source.insets_spec().is_empty() {
             let plot_id = plot_id.clone();
-            let (parent_path, parent_address, parent_appearance, render_name) = {
+            let (parent_occurrence, parent_address, parent_appearance, render_name) = {
                 let registered = &registry.panels[plot_id.slot];
                 (
-                    registered.scope.panel_path(),
+                    registered.scope.occurrence.clone(),
                     registered.scope.address.clone(),
                     registered.appearance.clone(),
                     registered.scope.render_name.clone(),
@@ -702,7 +702,7 @@ pub(super) fn complete_plot_root<'src>(
             super::insets::prepare_children(
                 &plot_id,
                 source,
-                &parent_path,
+                &parent_occurrence,
                 &parent_address,
                 &parent_appearance,
                 render_name.as_deref(),
@@ -715,11 +715,7 @@ pub(super) fn complete_plot_root<'src>(
     let mut plots = registry.finish()?;
     crate::layout::panel::validate_standalone_plot_grid_lines(source, &mut plots[..parent_count])?;
     super::insets::validate_standalone_inset_grid_lines(&insets, &mut plots)?;
-    let scientific_results = super::science::collect(
-        RootSource::Plot(source),
-        &plots,
-        &prepared_stage.operation(),
-    )?;
+    let scientific_results = super::science::collect(&plots, &prepared_stage.operation())?;
     let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
         Ok((
             plot.scope.id.clone(),
