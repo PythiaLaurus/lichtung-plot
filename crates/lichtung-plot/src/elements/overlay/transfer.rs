@@ -262,6 +262,7 @@ impl Transfer {
         let root = PanelPath::root();
         let reference = ElementRef::child(
             &host.identity,
+            &crate::elements::AncestorChain::EMPTY,
             &host.identity,
             parent,
             leaf,

@@ -414,7 +414,7 @@ fn resolve<'a>(
                 Error::Data("referenced pathtext requires its owning Plot".into())
             })?;
             let source = context.source;
-            let native = match path_text::resolve(source, context.owner, reference)? {
+            let native = match path_text::resolve_installed(source, context.owner, reference)? {
                 Carrier::Native(path) => path,
                 Carrier::Line { source, group, .. } => {
                     let slot = reference.layer_slot();
@@ -570,7 +570,7 @@ fn repeated_carrier<'a>(
     };
     Ok((
         reference.layer_slot(),
-        path_text::resolve_guide(context.source, context.owner, reference, true)?,
+        path_text::resolve_installed_guide(context.source, context.owner, reference, true)?,
     ))
 }
 

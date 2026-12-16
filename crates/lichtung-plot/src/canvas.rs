@@ -168,6 +168,7 @@ pub(crate) struct PreparedCanvasLevel<'src> {
     pub(crate) canvas: &'src Canvas,
     pub(crate) prefix_path: crate::layout::PanelPath,
     pub(crate) prefix_address: crate::layout::ComponentAddress,
+    pub(crate) ancestors: crate::elements::AncestorChain,
     pub(crate) theme: crate::theme::ResolvedTheme,
     pub(crate) composition: PreparedComposition,
     pub(crate) children: Vec<Option<usize>>,
@@ -218,6 +219,20 @@ impl<'a, 'src> CanvasScope<'a, 'src> {
                 RootSource::Canvas(canvas) => canvas,
                 RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
             },
+        }
+    }
+
+    pub(crate) fn canvas_root_id(self) -> &'a crate::data::InstanceId {
+        match self.root.source {
+            RootSource::Canvas(canvas) => &canvas.placements.root_id,
+            RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
+        }
+    }
+
+    pub(crate) fn ancestors(self) -> &'a crate::elements::AncestorChain {
+        match self.level {
+            Some(level) => &level.ancestors,
+            None => &crate::elements::AncestorChain::EMPTY,
         }
     }
 
@@ -528,6 +543,7 @@ struct CanvasNodeMeta<'src> {
     effective_theme: Option<&'src Theme>,
     prefix_path: crate::layout::PanelPath,
     prefix_address: crate::layout::ComponentAddress,
+    ancestors: crate::elements::AncestorChain,
     children: Vec<Option<usize>>,
 }
 
@@ -539,17 +555,19 @@ fn collect_canvas_nodes<'src>(root: &'src Canvas) -> Result<Vec<CanvasNodeMeta<'
         effective_theme: root.get_theme().or(root.get_default_theme()),
         prefix_path: crate::layout::PanelPath::root(),
         prefix_address: crate::layout::ComponentAddress::root(),
+        ancestors: crate::elements::AncestorChain::EMPTY,
         children: Vec::new(),
     });
     let mut cursor = 0usize;
     while cursor < nodes.len() {
-        let (canvas, parent_theme, prefix_path, prefix_address) = {
+        let (canvas, parent_theme, prefix_path, prefix_address, ancestors) = {
             let node = &nodes[cursor];
             (
                 node.canvas,
                 node.effective_theme,
                 node.prefix_path.clone(),
                 node.prefix_address.clone(),
+                node.ancestors.clone(),
             )
         };
         let len = canvas.placements.len();
@@ -558,6 +576,7 @@ fn collect_canvas_nodes<'src>(root: &'src Canvas) -> Result<Vec<CanvasNodeMeta<'
                 &'src Canvas,
                 crate::layout::PanelPath,
                 crate::layout::ComponentAddress,
+                crate::data::InstanceId,
             )>,
         > = Vec::new();
         crate::layout::fit::reserve(&mut found, len, "Canvas nested child slots")?;
@@ -567,7 +586,12 @@ fn collect_canvas_nodes<'src>(root: &'src Canvas) -> Result<Vec<CanvasNodeMeta<'
                 let address = canvas
                     .placements
                     .owner_address_prefixed(&prefix_address, index)?;
-                found.push(Some((child, path, address)));
+                let owner_id = canvas
+                    .placements
+                    .owner_identity(index)
+                    .expect("configured nested Canvas owner identity")
+                    .clone();
+                found.push(Some((child, path, address, owner_id)));
             } else {
                 found.push(None);
             }
@@ -578,14 +602,22 @@ fn collect_canvas_nodes<'src>(root: &'src Canvas) -> Result<Vec<CanvasNodeMeta<'
             crate::layout::fit::reserve(&mut children, len, "Canvas nested children")?;
             for entry in found {
                 crate::operation::check()?;
-                if let Some((child, path, address)) = entry {
+                if let Some((child, path, address, owner_id)) = entry {
                     let id = nodes.len();
                     crate::layout::fit::reserve(&mut nodes, 1, "Canvas nested levels")?;
+                    let mut child_ancestor_ids = Vec::new();
+                    crate::data::source::reserve_source(
+                        &mut child_ancestor_ids,
+                        ancestors.as_slice().len() + 1,
+                    )?;
+                    child_ancestor_ids.extend_from_slice(ancestors.as_slice());
+                    child_ancestor_ids.push(owner_id);
                     nodes.push(CanvasNodeMeta {
                         canvas: child,
                         effective_theme: child.get_theme().or(parent_theme),
                         prefix_path: path,
                         prefix_address: address,
+                        ancestors: crate::elements::AncestorChain::from_slice(&child_ancestor_ids),
                         children: Vec::new(),
                     });
                     children.push(Some(id));
@@ -670,7 +702,7 @@ struct CanvasHeader {
     text: crate::Text,
 }
 
-struct TextPanelPlan {
+pub(crate) struct TextPanelPlan {
     anchor: usize,
     layer: String,
     cell: PixelRect,
@@ -700,7 +732,7 @@ impl From<TextPanel> for PanelProse {
 }
 
 impl PanelProse {
-    fn body_only(body: crate::Text) -> crate::Result<Self> {
+    pub(crate) fn body_only(body: crate::Text) -> crate::Result<Self> {
         body.validate_content("text panel body")?;
         Ok(Self { title: None, body })
     }
@@ -2245,27 +2277,27 @@ impl Canvas {
     }
 
     pub(crate) fn panel_ref_context_for(
-        &self,
         scope: &crate::orchestrator::registration::Scope,
     ) -> Option<(
         crate::data::InstanceId,
+        crate::elements::AncestorChain,
         crate::data::InstanceId,
         crate::layout::PanelPath,
     )> {
-        let index = if let Some((row, column)) = scope.numeric_owner.canvas {
-            row.checked_mul(self.columns)?.checked_add(column)?
+        let root_id = scope.canvas_root.as_ref()?;
+        let placement = scope.canvas_placement.as_ref()?;
+        let local = if let Some((row, column)) = scope.numeric_owner.canvas {
+            crate::layout::PanelPath::root().panel(row, column)
         } else if let Some(decl_id) = scope.numeric_owner.free_panel {
-            self.placements.free_index_by_id(decl_id)?
+            crate::layout::PanelPath::root().free_panel(decl_id)
         } else {
             return None;
         };
-        let placement = self.placements.plot_identity(index)?;
         Some((
-            self.placements.root_id.clone(),
+            root_id.clone(),
+            scope.canvas_ancestors.clone(),
             placement.clone(),
-            scope
-                .panel_prefix
-                .prefixed(&self.placements.owner_path(index)),
+            scope.panel_prefix.prefixed(&local),
         ))
     }
 
@@ -3007,6 +3039,8 @@ impl Canvas {
         appearances: Vec<Option<ResolvedTheme>>,
         prefix_path: &crate::layout::PanelPath,
         prefix_address: &crate::layout::ComponentAddress,
+        root_id: &crate::data::InstanceId,
+        ancestors: &crate::elements::AncestorChain,
         level: usize,
     ) -> Result<PreparedCanvasInteriors, Error> {
         let resources = stage.operation();
@@ -3114,6 +3148,14 @@ impl Canvas {
             let panel = &mut registry.panels[id.slot];
             panel.scope.panel_prefix = prefix_path.clone();
             panel.scope.canvas_slot = Some(index);
+            panel.scope.canvas_root = Some(root_id.clone());
+            panel.scope.canvas_ancestors = ancestors.clone();
+            panel.scope.canvas_placement = Some(
+                self.placements
+                    .plot_identity(index)
+                    .expect("configured Canvas plot placement identity")
+                    .clone(),
+            );
             if let Some(labels) = &self.labels {
                 panel.policy.labels = labels.for_captured_source(&panel.policy.labels);
             }
@@ -3784,6 +3826,8 @@ impl Canvas {
         appearances: Vec<Option<ResolvedTheme>>,
         prefix_path: &crate::layout::PanelPath,
         prefix_address: &crate::layout::ComponentAddress,
+        root_id: &crate::data::InstanceId,
+        ancestors: &crate::elements::AncestorChain,
         level: usize,
     ) -> Result<PreparedCanvasInteriors, Error> {
         let PreparedCanvasInteriors {
@@ -3798,6 +3842,8 @@ impl Canvas {
             appearances,
             prefix_path,
             prefix_address,
+            root_id,
+            ancestors,
             level,
         )?;
         topology.headers = self.prepared_headers()?;
@@ -3849,6 +3895,8 @@ impl Canvas {
                     appearances,
                     &crate::layout::PanelPath::root(),
                     &crate::layout::ComponentAddress::root(),
+                    &self.placements.root_id,
+                    &crate::elements::AncestorChain::EMPTY,
                     0,
                 )?;
                 let mut plots = registry.finish()?;
@@ -3929,6 +3977,8 @@ impl Canvas {
                 child_appearances,
                 &node.prefix_path,
                 &node.prefix_address,
+                &self.placements.root_id,
+                &node.ancestors,
                 index,
             )?;
             topologies.push(topology);
@@ -4084,6 +4134,7 @@ impl Canvas {
                 canvas: node.canvas,
                 prefix_path: node.prefix_path,
                 prefix_address: node.prefix_address,
+                ancestors: node.ancestors,
                 theme,
                 composition: PreparedComposition::Canvas(topology),
                 children: nested_child_ids(&node.children),
@@ -4434,37 +4485,13 @@ impl Canvas {
                 )?;
             }
             let Some(panel) = panel else { continue };
-            let address = root.child(
-                crate::layout::AddressRole::TextPanelContent,
-                u32::try_from(index)
-                    .map_err(|_| Error::Render("text-panel census index overflowed".into()))?,
+            panel.append_census_requirements(
+                request,
+                &root,
+                index,
+                requirements,
+                prepared_stage,
             )?;
-            let typography = request.typography.get_composition();
-            for (slot, role, source, appearance) in [
-                (
-                    crate::layout::AddressRole::TextPanelTitle,
-                    crate::layout::PreparedTextRole::Header,
-                    panel.title.as_ref(),
-                    typography.get_text_panel_title(),
-                ),
-                (
-                    crate::layout::AddressRole::TextPanelBody,
-                    crate::layout::PreparedTextRole::Body,
-                    Some(&panel.body),
-                    typography.get_body(),
-                ),
-            ] {
-                let Some(source) = source else { continue };
-                crate::layout::PreparedTextRequirement::push_authored(
-                    requirements,
-                    address.child(slot, 0)?,
-                    role,
-                    Some(source),
-                    appearance,
-                    true,
-                    Some(prepared_stage),
-                )?;
-            }
         }
 
         for (index, plot) in self.placements.plots().enumerate() {
@@ -4834,6 +4861,7 @@ impl Canvas {
                 round,
             )?;
             let guides = GuideConsumption {
+                use_kind: root.canvas_guide_use(index, registered),
                 dependencies: &dependencies,
                 ..SUPPRESSED_GUIDES
             };
@@ -5365,6 +5393,7 @@ impl Canvas {
                         round,
                     )?;
                     let guides = GuideConsumption {
+                        use_kind: root.canvas_guide_use(first_index, first),
                         dependencies: &dependencies,
                         ..SUPPRESSED_GUIDES
                     };
@@ -5397,6 +5426,7 @@ impl Canvas {
                             round,
                         )?;
                         let guides = GuideConsumption {
+                            use_kind: root.canvas_guide_use(index, registered),
                             dependencies: &dependencies,
                             ..SUPPRESSED_GUIDES
                         };
@@ -5969,7 +5999,8 @@ impl Canvas {
                 intrinsic,
                 cell,
                 (width, height),
-                &self.placements.root_id,
+                root.canvas_root_id(),
+                root.ancestors(),
                 placement_id,
                 &panel_path,
                 request,
@@ -6490,7 +6521,11 @@ impl Canvas {
                 Some(MeasurementPhase::Legend),
             )?;
             let scope = FitScope::root();
-            let context = factory.context(&entry, SUPPRESSED_GUIDES, &scope)?;
+            let guides = GuideConsumption {
+                use_kind: root.canvas_guide_use(index, registered),
+                ..SUPPRESSED_GUIDES
+            };
+            let context = factory.context(&entry, guides, &scope)?;
             let result = crate::layout::fit::measured(canvas_probe(
                 &factory,
                 &context,
@@ -6645,7 +6680,10 @@ fn draw_canvas_headers(
     })
 }
 
-fn draw_text_panel(panel: &TextPanelPlan, backend: &mut dyn Backend) -> Result<(), Error> {
+pub(crate) fn draw_text_panel(
+    panel: &TextPanelPlan,
+    backend: &mut dyn Backend,
+) -> Result<(), Error> {
     with_layer(backend, &panel.layer, |backend| {
         if let Some((title, placement)) = &panel.title {
             backend.draw_layout_text(LayoutTextSlot::TextPanelTitle, *placement, title.plan())?;

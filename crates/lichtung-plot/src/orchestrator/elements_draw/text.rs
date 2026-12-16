@@ -360,7 +360,7 @@ impl<'a> HiddenCapture<'a> {
         let mut entry = DrawnEntry::owned(
             reference,
             None,
-            self.context.3.clone(),
+            self.context.active_panel.clone(),
             self.layer
                 .y_axis
                 .clone()
@@ -392,9 +392,16 @@ impl<'a> HiddenCapture<'a> {
             ElementKind::Text { text } | ElementKind::PathText { text, .. } => text,
             _ => return Ok(()),
         };
-        let (root, placement, declaring, panel) = self.context;
+        let super::PickRefContext {
+            root,
+            ancestors,
+            placement,
+            declaring_panel: declaring,
+            active_panel: panel,
+        } = self.context;
         let reference = ElementRef::child(
             root,
+            ancestors,
             placement,
             parent,
             &element.id,
@@ -489,11 +496,24 @@ pub(super) fn hidden_layer(
         capture.record(element, &layer.id, &[i], &mut entries)?;
     }
     if !entries.is_empty() {
-        let (root, placement, declaring, panel) = context;
-        let reference =
-            ElementRef::layer(root, placement, &layer.id, capture.slot, panel, declaring)
-                .with_domain_revision(Some(layer.id.clone()))
-                .with_authored_layer(scales.source, Some(layer));
+        let super::PickRefContext {
+            root,
+            ancestors,
+            placement,
+            declaring_panel: declaring,
+            active_panel: panel,
+        } = context;
+        let reference = ElementRef::layer(
+            root,
+            ancestors,
+            placement,
+            &layer.id,
+            capture.slot,
+            panel,
+            declaring,
+        )
+        .with_domain_revision(Some(layer.id.clone()))
+        .with_authored_layer(scales.source, Some(layer));
         let mut entry = capture.entry(reference, &[]);
         entry.name = layer.name.as_deref().map(Into::into);
         entries.push(entry);

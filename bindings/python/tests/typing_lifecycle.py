@@ -509,6 +509,12 @@ def owner_contract(destination: str) -> None:
     assert_type(PlacePoint.axes(12., viewport.y(1.)), PlacePoint)
     projected = PlacePoint.project((10., 6.), panel=PanelPath.root().panel("overview"))
     assert_type(projected, PlacePoint)
+    selected = PlacePoint.project((10., 6.), panel=PanelPath.root().panel("overview"),
+                                  x_axis=AxisRef.secondary("top", 0), y_axis="y")
+    assert_type(selected, PlacePoint)
+    assert_type(selected.x_axis, AxisRef | None)
+    assert_type(selected.y_axis, AxisRef | None)
+    PlacePoint.project((10., 6.), x_axis="top")  # type: ignore[arg-type]
     assert_type(PlacePoint.project(DataPosition(x=DataCoordinate.key((True, 1)), y=DataCoordinate.duration(Duration(5)))), PlacePoint)
     assert_type(PlacePoint.project((date(2024, 1, 15), Timestamp.from_unix(100))), PlacePoint)
     assert_type(PlacePoint.project(("A", timedelta(seconds=1))), PlacePoint)
@@ -531,6 +537,10 @@ def owner_contract(destination: str) -> None:
     assert_type(composite.base_origin_in_output, tuple[float, float])
     assert_type(canvas.panel(0, 1, composite), Canvas)
     assert_type(output.compose([Placement(asset, at=point)]), Composite)
+    assert_type(Placement(Text("note"), at=point), Placement)
+    assert_type(Placement(TextPanel("Heading", "Body"), box=(0., 0., 40., 20.)), Placement)
+    assert_type(output.compose(Text("single"), at=(0., 0.)), Composite)
+    assert_type(output.compose([Placement(TextPanel("Heading", "Body"), slot=(0, 1))]), Composite)
     assert_type(plot.compose(asset, at=(0., 0.)), Composite)
     assert_type(plot.encode("svg", preserve_text=True), bytes)
     assert_type(output.save_with(destination, "png", width=480), Output)

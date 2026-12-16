@@ -1217,7 +1217,13 @@ class PlacePoint:
         point: DataPosition | TextPosition | tuple[_ProjectedCoordinate, _ProjectedCoordinate],
         *,
         panel: PanelPath | None = None,
+        x_axis: Literal["x", "y"] | AxisRef | None = None,
+        y_axis: Literal["x", "y"] | AxisRef | None = None,
     ) -> PlacePoint: ...
+    @property
+    def x_axis(self) -> AxisRef | None: ...
+    @property
+    def y_axis(self) -> AxisRef | None: ...
     @property
     def projected_target(self) -> tuple[TextPosition | DataPosition, PanelPath | None] | None: ...
     def get_offset(self) -> tuple[float, float]: ...
@@ -6877,7 +6883,7 @@ class CancelToken:
     def is_cancelled(self) -> bool: ...
 
 _ComposeSource: TypeAlias = (
-    _Canvas | _Plot | ImageAsset | Output | Composite
+    _Canvas | _Plot | ImageAsset | Output | Composite | Text | TextPanel
     | Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | ElementRef
     | str | PathLike[str] | PathLike[bytes]
 )

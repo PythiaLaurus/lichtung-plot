@@ -95,7 +95,10 @@ impl PanelPath {
         Self(steps.to_vec())
     }
 
-    pub(crate) fn prefixed(&self, suffix: &Self) -> Self {
+    /// Concatenate this path with a suffix.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn prefixed(&self, suffix: &Self) -> Self {
         if self.0.is_empty() {
             return suffix.clone();
         }

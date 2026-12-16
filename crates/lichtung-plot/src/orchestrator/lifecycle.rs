@@ -303,6 +303,7 @@ fn capture_winning_panel_projections(
                 let metadata = crate::elements::projection::PanelProjectionMetadata::capture(
                     registered,
                     &plot.result.layout,
+                    plot.result.secondary_axes.clone(),
                 )?;
                 push_panel(
                     &mut panels,

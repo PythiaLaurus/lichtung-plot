@@ -62,9 +62,24 @@ impl From<&TextPanel> for CompositionSource {
         Self::from(text.clone())
     }
 }
+impl TryFrom<crate::Text> for CompositionSource {
+    type Error = Error;
+    fn try_from(text: crate::Text) -> Result<Self> {
+        Ok(Self(
+            Source::Text(crate::canvas::PanelProse::body_only(text)?),
+            None,
+        ))
+    }
+}
+impl TryFrom<&crate::Text> for CompositionSource {
+    type Error = Error;
+    fn try_from(text: &crate::Text) -> Result<Self> {
+        Self::try_from(text.clone())
+    }
+}
 impl From<Output> for CompositionSource {
     fn from(output: Output) -> Self {
-        Self(Source::Fixed(FixedSource::Frozen(output)), None)
+        Self(Source::Fixed(FixedSource::frozen(output)), None)
     }
 }
 impl From<&Output> for CompositionSource {
@@ -112,26 +127,26 @@ impl From<&crate::Layer> for CompositionSource {
         Self::from(layer.clone())
     }
 }
-impl From<crate::elements::Path2D> for CompositionSource {
-    fn from(path: crate::elements::Path2D) -> Self {
-        Self::from(crate::elements::ElementSnapshot::from(path))
-    }
+macro_rules! geometry_source {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl From<$ty> for CompositionSource {
+            fn from(value: $ty) -> Self {
+                Self::from(crate::elements::ElementSnapshot::from(value))
+            }
+        }
+        impl From<&$ty> for CompositionSource {
+            fn from(value: &$ty) -> Self {
+                Self::from(value.clone())
+            }
+        }
+    )+};
 }
-impl From<crate::elements::Polygon> for CompositionSource {
-    fn from(polygon: crate::elements::Polygon) -> Self {
-        Self::from(crate::elements::ElementSnapshot::from(polygon))
-    }
-}
-impl From<crate::elements::MultiPolygon> for CompositionSource {
-    fn from(polygons: crate::elements::MultiPolygon) -> Self {
-        Self::from(crate::elements::ElementSnapshot::from(polygons))
-    }
-}
-impl From<crate::elements::Geometry2D> for CompositionSource {
-    fn from(geometry: crate::elements::Geometry2D) -> Self {
-        Self::from(crate::elements::ElementSnapshot::from(geometry))
-    }
-}
+geometry_source!(
+    crate::elements::Path2D,
+    crate::elements::Polygon,
+    crate::elements::MultiPolygon,
+    crate::elements::Geometry2D,
+);
 impl From<crate::elements::DrawnElement> for CompositionSource {
     fn from(piece: crate::elements::DrawnElement) -> Self {
         Self(Source::Drawn(piece), None)
@@ -175,14 +190,8 @@ impl CompositionSource {
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
-        let canonical_projection_from = || {
-            projection_from
-                .map(|path| {
-                    base_report
-                        .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
-                })
-                .transpose()
-        };
+        let canonical_projection_from =
+            || Self::canonical_projection_from(projection_from, base_report);
         match self.0 {
             Source::Fixed(source) => {
                 if projection_from.is_some() {
@@ -200,7 +209,7 @@ impl CompositionSource {
                     ));
                 }
                 Ok(match piece.to_output()? {
-                    Some(out) => FixedSource::Frozen(out),
+                    Some(out) => FixedSource::frozen(out),
                     None => FixedSource::Empty,
                 })
             }
@@ -214,20 +223,18 @@ impl CompositionSource {
                 let canonical = canonical_projection_from()?;
                 let piece = registry.get(&reference, canonical.as_ref())?;
                 Ok(match piece.to_output()? {
-                    Some(out) => FixedSource::Frozen(out),
+                    Some(out) => FixedSource::frozen(out),
                     None => FixedSource::Empty,
                 })
             }
-            Source::Element(snapshot) => {
-                let canonical = canonical_projection_from()?;
-                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
-                    *snapshot,
-                    canonical.as_ref(),
-                    base_registry,
-                    constraint,
-                    parent_theme,
-                )
-            }
+            Source::Element(snapshot) => Self::prepare_element(
+                *snapshot,
+                projection_from,
+                base_report,
+                base_registry,
+                constraint,
+                parent_theme,
+            ),
             Source::Plot(plot) => {
                 if projection_from.is_some() {
                     return Err(Error::Data(
@@ -241,7 +248,7 @@ impl CompositionSource {
                 if let Some(parent) = parent_theme {
                     plot.inherit_composition_theme(parent);
                 }
-                Ok(FixedSource::Frozen(Output::new(
+                Ok(FixedSource::frozen(Output::new(
                     crate::orchestrator::render_scene(RootSource::Plot(&plot))?,
                 )))
             }
@@ -260,20 +267,93 @@ impl CompositionSource {
                         canvas = canvas.theme(parent.clone());
                     }
                 }
-                Ok(FixedSource::Frozen(Output::new(
+                Ok(FixedSource::frozen(Output::new(
                     crate::orchestrator::render_scene(RootSource::Canvas(&canvas))?,
                 )))
             }
             Source::Text(text) => {
                 if projection_from.is_some() {
                     return Err(Error::Data(
-                        "projection_from applies only to native Element/Layer declarations or ElementRef, not TextPanel sources".into(),
+                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Text/TextPanel sources".into(),
                     ));
                 }
-                // A standalone text panel reuses the real one-panel layout.
-                // The internal wrapper has no construction-context default.
-                let canvas = Canvas::grid(1, 1)?.default_theme(None).panel(0, 0, text)?;
-                Self::from(canvas).prepare(constraint, parent_theme, None, None, None)
+                super::text::prepare(text, constraint, parent_theme).map(FixedSource::frozen)
+            }
+        }
+    }
+
+    fn canonical_projection_from(
+        projection_from: Option<&crate::layout::PanelPath>,
+        base_report: Option<&crate::layout::LayoutReport>,
+    ) -> Result<Option<crate::layout::PanelPath>> {
+        projection_from
+            .map(|path| {
+                base_report.map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
+            })
+            .transpose()
+    }
+
+    fn prepare_element(
+        snapshot: crate::elements::ElementSnapshot,
+        projection_from: Option<&crate::layout::PanelPath>,
+        base_report: Option<&crate::layout::LayoutReport>,
+        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        constraint: Option<RootRequest>,
+        parent_theme: Option<&crate::Theme>,
+    ) -> Result<FixedSource> {
+        match snapshot {
+            crate::elements::ElementSnapshot::Element(el) if el.has_component_layout() => {
+                if projection_from.is_some() {
+                    return Err(Error::Data(
+                        "projection_from cannot be applied to a responsive Element group layout"
+                            .into(),
+                    ));
+                }
+                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_responsive_element(
+                    el,
+                    constraint,
+                    parent_theme,
+                )
+            }
+            crate::elements::ElementSnapshot::Element(el) => {
+                if el.has_component_layout_in_tree() {
+                    return Err(Error::Data(
+                        "responsive Element group layout must be the root standalone local Element group"
+                            .into(),
+                    ));
+                }
+                let canonical = Self::canonical_projection_from(projection_from, base_report)?;
+                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+                    crate::elements::ElementSnapshot::Element(el),
+                    canonical.as_ref(),
+                    base_registry,
+                    constraint,
+                    parent_theme,
+                )
+            }
+            crate::elements::ElementSnapshot::Layer(layer) => {
+                let hosts_layout = matches!(
+                    &layer.declaration,
+                    crate::elements::LayerDeclaration::Authored(authored)
+                        if authored
+                            .elements
+                            .iter()
+                            .any(crate::Element::has_component_layout_in_tree)
+                );
+                if hosts_layout {
+                    return Err(Error::Data(
+                        "responsive Element group layout is only supported on standalone local Element panels, not authored layers"
+                            .into(),
+                    ));
+                }
+                let canonical = Self::canonical_projection_from(projection_from, base_report)?;
+                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+                    crate::elements::ElementSnapshot::Layer(layer),
+                    canonical.as_ref(),
+                    base_registry,
+                    constraint,
+                    parent_theme,
+                )
             }
         }
     }
@@ -301,6 +381,18 @@ impl CompositionSource {
 
     fn is_image(&self) -> bool {
         matches!(self.0, Source::Fixed(FixedSource::Image(_)))
+    }
+
+    fn is_responsive_element(&self) -> bool {
+        matches!(
+            &self.0,
+            Source::Element(snapshot)
+                if matches!(
+                    snapshot.as_ref(),
+                    crate::elements::ElementSnapshot::Element(el)
+                        if el.has_component_layout()
+                )
+        )
     }
 }
 
@@ -472,6 +564,11 @@ impl Placement {
                 "image_rendering requires an image source".into(),
             ));
         }
+        if self.projection_from.is_some() && self.source.is_responsive_element() {
+            return Err(Error::Data(
+                "projection_from cannot be applied to a responsive Element group layout".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -497,6 +594,8 @@ impl Placement {
         project: impl Fn(
             &crate::layout::ProjectedPosition,
             Option<&crate::layout::PanelPath>,
+            Option<&crate::coordinates::AxisRef>,
+            Option<&crate::coordinates::AxisRef>,
         ) -> Result<(f64, f64)>,
         parent_theme: Option<&crate::Theme>,
         base_report: Option<&crate::layout::LayoutReport>,
@@ -504,6 +603,7 @@ impl Placement {
     ) -> Result<PlacedContent> {
         self.validate()?;
         let fixed = self.source.is_fixed() || self.source.has_explicit_viewport();
+        let responsive = self.source.is_responsive_element();
         let rendering = self.rendering.unwrap_or_default();
         let proj_from = self.projection_from.as_ref();
         let placed = match self.target {
@@ -518,7 +618,7 @@ impl Placement {
                                 if matches!(layer.declaration, crate::elements::LayerDeclaration::Primary(_))
                         )
                 );
-                let request = (!fixed && !is_bare_element && self.fit.is_none())
+                let request = (!fixed && (responsive || !is_bare_element) && self.fit.is_none())
                     .then(|| RootRequest::size(frame.width(), frame.height()));
                 let source = self.source.prepare(
                     request,
@@ -527,14 +627,17 @@ impl Placement {
                     base_report,
                     base_registry,
                 )?;
+                let fit = if responsive && !fixed {
+                    self.fit.unwrap_or(ObjectFit::None)
+                } else if request.is_some() {
+                    ObjectFit::Fill
+                } else {
+                    self.fit.unwrap_or_default()
+                };
                 PlacedContent::boxed(
                     source,
                     frame,
-                    if request.is_some() {
-                        ObjectFit::Fill
-                    } else {
-                        self.fit.unwrap_or_default()
-                    },
+                    fit,
                     self.position.unwrap_or_default(),
                     rendering,
                 )?
@@ -548,8 +651,15 @@ impl Placement {
                     [None, None] => None,
                 };
                 let is_element = matches!(self.source.0, Source::Element(_));
+                let (request, placed_requested) = if responsive && !fixed {
+                    (request, [None, None])
+                } else if fixed || is_element {
+                    (None, self.requested)
+                } else {
+                    (request, [None, None])
+                };
                 let source = self.source.prepare(
-                    if fixed || is_element { None } else { request },
+                    request,
                     parent_theme,
                     proj_from,
                     base_report,
@@ -558,11 +668,7 @@ impl Placement {
                 PlacedContent::at(
                     source,
                     point,
-                    if fixed || is_element {
-                        self.requested
-                    } else {
-                        [None, None]
-                    },
+                    placed_requested,
                     self.anchor.unwrap_or_default(),
                     rendering,
                 )?

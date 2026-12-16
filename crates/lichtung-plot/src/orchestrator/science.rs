@@ -29,6 +29,7 @@ fn primary_reference(source: &PlotDescription, panel: &PanelPath) -> Option<Elem
     source
         .layer_refs(
             &source.identity,
+            &crate::elements::AncestorChain::EMPTY,
             &source.identity,
             &PanelPath::root(),
             panel,
@@ -52,6 +53,7 @@ fn primary(
             Ok(source
                 .layer_refs(
                     &source.identity,
+                    &crate::elements::AncestorChain::EMPTY,
                     &source.identity,
                     &PanelPath::root(),
                     panel,

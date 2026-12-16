@@ -6,10 +6,13 @@ import weakref
 
 import pytest
 
-from lichtung_plot import Canvas, Text, scatter
+import lichtung_plot as lp
+from lichtung_plot import Canvas, DataError, Text, scatter
 from lichtung_plot.composition import ImageAsset
 from lichtung_plot.coordinates import AxisScale
+from lichtung_plot.elements import ElementRole, LayerSlot
 from lichtung_plot.layout import PanelPath, PlacePoint, RectRef
+from lichtung_plot.scales import ColorChannel, ComponentColorScale, Normalization
 
 
 def _scale(calls: list[float] | None = None):
@@ -67,6 +70,145 @@ def test_subgrid_reentrant_index_rejects_stale_edit_and_keeps_inner_edit():
     with pytest.raises(RuntimeError, match="stale"):
         parent.subgrid(0, 0, child, row_span=Reentrant())
     assert [(slot.row, slot.column) for slot in parent.slots()] == [(1, 1)]
+
+
+def test_nested_mapped_edit_callback_root_and_overwrite_identity():
+    def channel():
+        def fwd(v: float) -> float:
+            return v
+
+        scale = ComponentColorScale.table(
+            [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
+            normalizations=(Normalization.function(fwd, lambda v: v), None),
+        )
+        return ColorChannel.components([[0.0, 1.0], [1.0, 0.0]], scale), weakref.ref(fwd)
+
+    child = (
+        Canvas.grid(1, 2)
+        .panel(0, 0, scatter(x=[0.0, 1.0], y=[1.0, 2.0]))
+        .panel(0, 1, scatter(x=[0.0, 1.0], y=[1.0, 2.0]))
+    )
+    parent = Canvas.grid(1, 1).size(420, 260).panel(0, 0, child).name_panel(0, 0, "sub")
+    layers = [
+        parent.element_ref(LayerSlot.PRIMARY, panel=PanelPath.root().panel("sub").panel(0, col))
+        for col in range(2)
+    ]
+    points = [parent.element_ref(parent=layer, role=ElementRole.POINT) for layer in layers]
+
+    color, cleared = channel()
+    parent.edit_elements([points[0]], point_color=color)
+    del color
+    gc.collect()
+    assert cleared() is not None
+    parent.edit_elements([points[0]], point_color=None)
+    gc.collect()
+    assert cleared() is None
+
+    left_color, left_ref = channel()
+    parent.edit_elements([points[0]], point_color=left_color)
+    del left_color
+    right_color, right_ref = channel()
+    parent.edit_elements([points[1]], point_color=right_color)
+    del right_color
+    gc.collect()
+    assert left_ref() is not None and right_ref() is not None
+    props_readback = parent.element_properties(points[0]).point_color
+    layer_readback = parent.read_element(layers[0])
+    assert props_readback is not None and isinstance(layer_readback, lp.Layer)
+
+    replacement, replacement_ref = channel()
+    parent.edit_elements([points[1]], point_color=replacement)
+    del replacement
+    gc.collect()
+    assert right_ref() is None and replacement_ref() is not None and left_ref() is not None
+    parent.edit_elements([points[0]], point_color=None)
+    gc.collect()
+    assert left_ref() is not None
+    del props_readback, layer_readback
+    gc.collect()
+    assert left_ref() is None and replacement_ref() is not None
+
+    parent.panel(0, 0, Text("evict"), overwrite=True)
+    gc.collect()
+    assert replacement_ref() is None
+    with pytest.raises(DataError):
+        parent.element_info(points[0])
+
+
+def test_canvas_primary_read_keeps_plot_callbacks_and_isolates_siblings():
+    from lichtung_plot.composition import compose
+    from lichtung_plot.coordinates import TickGeneration
+
+    def plot():
+        def forward(value: float) -> float:
+            return value * 2.0
+
+        def locate(_context):
+            return [1.0, 2.0]
+
+        item = (
+            scatter(x=[1.0, 2.0], y=[2.0, 3.0])
+            .x_scale(AxisScale.function(forward, lambda value: value / 2.0))
+            .x_tick_generation(TickGeneration.function(locate))
+        )
+        return item, (weakref.ref(forward), weakref.ref(locate))
+
+    paper = ImageAsset.from_svg_bytes(
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="440"/>'
+    )
+    left, (left_scale, left_tick) = plot()
+    right, (right_scale, right_tick) = plot()
+    grid = Canvas.grid(1, 2).panel(0, 0, left).panel(0, 1, right)
+    owner = Canvas.free().panel(grid, name="charts", rect=(0.0, 0.0, 1.0, 1.0))
+    layer = owner.read_element(owner.elements(slot=LayerSlot.PRIMARY)[0])
+    base = compose(owner, []).output
+    del left, right, grid, owner
+    gc.collect()
+    assert left_scale() is not None and left_tick() is not None
+    assert right_tick() is None
+    target = PlacePoint.project((2.0, 2.0), panel=PanelPath.root().panel("charts").panel(0, 1))
+    assert right_scale() is not None
+    assert base.compose(paper, at=target)
+    assert right_scale() is not None
+    del base
+    gc.collect()
+    assert right_scale() is None
+    assert left_scale() is not None and left_tick() is not None
+    assert paper.compose(layer, box=(0.0, 0.0, 600.0, 440.0)).encode("png")
+    del layer
+    gc.collect()
+    assert left_scale() is None and left_tick() is None
+
+
+def test_shared_scale_group_rejects_structural_layer_edits_atomically():
+    from lichtung_plot import Element, Layer
+    from lichtung_plot.scales import ScaleChannel, ScaleRef
+
+    def chart(value: float):
+        marker = scatter(x=[1.0, 2.0], y=[1.0, 2.0]).point_color(
+            numeric=[value, value + 5.0], name="v"
+        )
+        return scatter(x=[0.0, 1.0], y=[1.0, 3.0]).overlay(marker, name="points")
+
+    page = Canvas.grid(1, 2).panel(0, 0, chart(0.0)).panel(0, 1, chart(10.0))
+    members = [
+        ScaleRef.at((0, column), layer=0, channel=ScaleChannel.POINT_COLOR)
+        for column in range(2)
+    ]
+    page.scale_group(members, mode="domain")
+    assert page.get_scale(members[0]) == (0.0, 15.0)
+    refs = page.elements()
+    added = next(ref for ref in refs if ref.layer_slot == 0)
+    with pytest.raises(DataError):
+        page.remove_elements([added])
+    assert page.elements() == refs
+    assert page.get_scale(members[0]) == (0.0, 15.0)
+    with pytest.raises(DataError):
+        page.replace_element(
+            added, Layer(Element.point(), x=[0.0, 1.0], y=[0.5, 1.5])
+        )
+    assert page.elements() == refs
+    assert page.get_scale(members[0]) == (0.0, 15.0)
 
 
 def test_rect_ref_slot_owner_forwarding_and_rejection():
