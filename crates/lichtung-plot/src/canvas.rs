@@ -222,19 +222,95 @@ impl<'a, 'src> PendingCanvasLayout<'a, 'src> {
     }
 }
 
-type SharedContextKey = (crate::layout::ComponentAddress, [u64; 4], bool);
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SharedScalarKey {
+    quanta: i64,
+    phase: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SharedAxisKey {
+    span: i64,
+    low_phase: u64,
+    high_phase: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SharedContextKey {
+    owner: crate::layout::ComponentAddress,
+    content_sizing: bool,
+    x: SharedAxisKey,
+    y: SharedAxisKey,
+    insets: [SharedScalarKey; 4],
+    padding: [SharedScalarKey; 4],
+    measurement_size: crate::layout::RootSize,
+    dimensions: Option<(crate::layout::RootSize, Option<crate::layout::RootSize>)>,
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "root-bounded spatial quanta are exactly representable in binary64"
+)]
+fn spatial_phase(value: f64, quanta: i64) -> u64 {
+    let residual = value * 1024.0 - quanta as f64;
+    let bits = residual.to_bits();
+    if bits == 0 || bits == (1_u64 << 63) {
+        0
+    } else {
+        bits
+    }
+}
+
+fn shared_scalar_key(value: f64) -> Result<SharedScalarKey, Error> {
+    let quanta = crate::layout::kernel::nearest_spatial_quanta(value)?;
+    Ok(SharedScalarKey {
+        quanta,
+        phase: spatial_phase(value, quanta),
+    })
+}
+
+fn shared_axis_key(low: f64, high: f64) -> Result<SharedAxisKey, Error> {
+    let low_quanta = crate::layout::kernel::nearest_spatial_quanta(low)?;
+    let high_quanta = crate::layout::kernel::nearest_spatial_quanta(high)?;
+    let span = high_quanta
+        .checked_sub(low_quanta)
+        .ok_or_else(|| Error::Render("Canvas shared guide constraint span overflowed".into()))?;
+    Ok(SharedAxisKey {
+        span,
+        low_phase: spatial_phase(low, low_quanta),
+        high_phase: spatial_phase(high, high_quanta),
+    })
+}
 
 fn shared_context_key(
     owner: &crate::layout::ComponentAddress,
     frame: &RootFramePlan,
     content_sizing: bool,
-) -> SharedContextKey {
+    measurement_size: crate::layout::RootSize,
+    embedded: Option<EmbeddedCanvas>,
+) -> Result<SharedContextKey, Error> {
     let panel = frame.panel_box;
-    (
-        owner.clone(),
-        [panel.x0, panel.x1, panel.y0, panel.y1].map(f64::to_bits),
+    Ok(SharedContextKey {
+        owner: owner.clone(),
         content_sizing,
-    )
+        x: shared_axis_key(panel.x0, panel.x1)?,
+        y: shared_axis_key(panel.y0, panel.y1)?,
+        insets: [
+            shared_scalar_key(frame.insets.left)?,
+            shared_scalar_key(frame.insets.right)?,
+            shared_scalar_key(frame.insets.bottom)?,
+            shared_scalar_key(frame.insets.top)?,
+        ],
+        padding: [
+            shared_scalar_key(frame.root_padding[0])?,
+            shared_scalar_key(frame.root_padding[1])?,
+            shared_scalar_key(frame.root_padding[2])?,
+            shared_scalar_key(frame.root_padding[3])?,
+        ],
+        measurement_size,
+        dimensions: embedded
+            .map(|value| (value.dimensions.canvas, value.dimensions.output_override)),
+    })
 }
 
 impl OwnedCanvasPlan {
@@ -2558,7 +2634,9 @@ impl Canvas {
     }
 
     pub(crate) fn validate_embedded(&self) -> Result<(), Error> {
-        let mut stack = vec![self];
+        let mut stack = Vec::new();
+        crate::layout::fit::reserve_growth(&mut stack, 1, "nested Canvas validation stack")?;
+        stack.push(self);
         while let Some(canvas) = stack.pop() {
             if !canvas.slot_placements.is_empty() {
                 return Err(Error::Data(
@@ -2572,7 +2650,14 @@ impl Canvas {
             }
             for index in 0..canvas.placements.len() {
                 match canvas.placements.payload(index) {
-                    Some(placement::Payload::Canvas(child)) => stack.push(child.as_ref()),
+                    Some(placement::Payload::Canvas(child)) => {
+                        crate::layout::fit::reserve_growth(
+                            &mut stack,
+                            1,
+                            "nested Canvas validation stack",
+                        )?;
+                        stack.push(child.as_ref());
+                    }
                     Some(placement::Payload::Plot(plot)) => {
                         if matches!(plot.kind(), PlotKind::Matrix | PlotKind::Marginal) {
                             return Err(Error::Data(
@@ -4931,6 +5016,24 @@ impl Canvas {
         Ok(FitOutcome::Measured(()))
     }
 
+    fn push_pending_canvas<'a, 'src>(
+        stack: &mut Vec<PendingCanvasLayout<'a, 'src>>,
+        frame: PendingCanvasLayout<'a, 'src>,
+    ) -> Result<(), Error> {
+        crate::layout::fit::reserve_growth(stack, 1, "Canvas layout stack")?;
+        stack.push(frame);
+        Ok(())
+    }
+
+    fn reserve_shared_failure_cache(
+        cache: &mut std::collections::HashMap<SharedContextKey, FitFailure>,
+    ) -> Result<(), Error> {
+        crate::operation::check()?;
+        cache.try_reserve(1).map_err(|error| {
+            Error::Render(format!("Canvas shared guide failure cache allocation: {error}").into())
+        })
+    }
+
     fn rollback_canvas_measurements(
         measured_plots: &mut [Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>],
         measured_log: &mut Vec<(
@@ -5094,10 +5197,6 @@ impl Canvas {
         )> = Vec::new();
         let mut exhausted_shared: std::collections::HashMap<SharedContextKey, FitFailure> =
             std::collections::HashMap::new();
-        let mut owner_misses: std::collections::HashMap<
-            crate::layout::ComponentAddress,
-            FitFailure,
-        > = std::collections::HashMap::new();
         let entry_child_plans_mark = children.checkpoint();
         let entry_height_mark = measurements.as_ref().map_or(0, |value| value.checkpoint());
         let body_probes = if root.canvas_topology().shared_guide.is_some() {
@@ -5111,17 +5210,20 @@ impl Canvas {
         } else {
             Vec::new()
         };
-        stack.push(PendingCanvasLayout::new(
-            root,
-            measurement,
-            initial_frame,
-            body_probes,
-            content_sizing,
-            None,
-            0,
-            entry_child_plans_mark,
-            entry_height_mark,
-        ));
+        Self::push_pending_canvas(
+            &mut stack,
+            PendingCanvasLayout::new(
+                root,
+                measurement,
+                initial_frame,
+                body_probes,
+                content_sizing,
+                None,
+                0,
+                entry_child_plans_mark,
+                entry_height_mark,
+            ),
+        )?;
         let mut pending_failure: Option<FitFailure> = None;
         let result = 'layout: loop {
             crate::operation::check()?;
@@ -5141,7 +5243,7 @@ impl Canvas {
                         &mut measured_log,
                     )? {
                         None => {
-                            stack.push(frame);
+                            Self::push_pending_canvas(&mut stack, frame)?;
                             break;
                         }
                         Some(propagated) => failure = propagated,
@@ -5154,13 +5256,17 @@ impl Canvas {
                     "Canvas layout stack ended unexpectedly".into(),
                 ));
             };
-            let shared_context = frame.shared.as_ref().map(|shared| {
-                shared_context_key(
+            let shared_context = if let Some(shared) = frame.shared.as_ref() {
+                Some(shared_context_key(
                     &shared.owner,
                     frame.initial_frame.as_ref(),
                     frame.content_sizing,
-                )
-            });
+                    frame.measurement.measurement_size,
+                    frame.embedded,
+                )?)
+            } else {
+                None
+            };
             if let Some(shared) = frame.shared.as_mut() {
                 if shared.active.is_none() {
                     if shared.first_miss.is_none() && shared.edge_index == 0 && !shared.compact {
@@ -5195,31 +5301,20 @@ impl Canvas {
                             shared.compact_changes = true;
                             continue;
                         }
-                        if !round.guide_trial_budget_available(&shared.owner, 8) {
-                            exhausted = true;
-                            break;
-                        }
                         break;
                     }
                     if exhausted {
-                        let owner = shared.owner.clone();
-                        let final_miss = shared
-                            .first_miss
-                            .take()
-                            .or_else(|| owner_misses.get(&shared.owner).cloned())
-                            .unwrap_or_else(|| {
-                                FitScope::new(&shared.owner, 0).failure(
-                                    FitKind::LegendOrGuide,
-                                    "shared guide cannot fit its containing Canvas frame",
-                                )
-                            });
+                        let final_miss = shared.first_miss.take().unwrap_or_else(|| {
+                            FitScope::new(&shared.owner, 0).failure(
+                                FitKind::LegendOrGuide,
+                                "shared guide cannot fit its containing Canvas frame",
+                            )
+                        });
                         if !frame.scope.is_root_level() {
                             if let Some(key) = shared_context {
+                                Self::reserve_shared_failure_cache(&mut exhausted_shared)?;
                                 exhausted_shared.insert(key, final_miss.clone());
                             }
-                            owner_misses
-                                .entry(owner)
-                                .or_insert_with(|| final_miss.clone());
                         }
                         Self::rollback_canvas_measurements(
                             &mut measured_plots,
@@ -5335,7 +5430,7 @@ impl Canvas {
                             &mut measured_plots,
                             &mut measured_log,
                         )? {
-                            None => stack.push(frame),
+                            None => Self::push_pending_canvas(&mut stack, frame)?,
                             Some(failure) => pending_failure = Some(failure),
                         }
                         continue 'layout;
@@ -5364,15 +5459,14 @@ impl Canvas {
                     .as_ref()
                     .map(|slot| slot.owner.clone());
                 if let Some(owner) = child_shared_owner.as_ref() {
-                    let key = shared_context_key(owner, child_frame.as_ref(), false);
-                    let cached = exhausted_shared.get(&key).cloned().or_else(|| {
-                        if round.guide_trial_budget_available(owner, 8) {
-                            None
-                        } else {
-                            owner_misses.get(owner).cloned()
-                        }
-                    });
-                    if let Some(failure) = cached {
+                    let key = shared_context_key(
+                        owner,
+                        child_frame.as_ref(),
+                        false,
+                        child_measurement.measurement_size,
+                        Some(EmbeddedCanvas { dimensions }),
+                    )?;
+                    if let Some(failure) = exhausted_shared.get(&key).cloned() {
                         match Self::fail_canvas_attempt_frame(
                             &mut frame,
                             failure,
@@ -5383,7 +5477,7 @@ impl Canvas {
                             &mut measured_plots,
                             &mut measured_log,
                         )? {
-                            None => stack.push(frame),
+                            None => Self::push_pending_canvas(&mut stack, frame)?,
                             Some(propagated) => pending_failure = Some(propagated),
                         }
                         continue 'layout;
@@ -5404,18 +5498,21 @@ impl Canvas {
                 } else {
                     Vec::new()
                 };
-                stack.push(frame);
-                stack.push(PendingCanvasLayout::new(
-                    child_scope,
-                    child_measurement,
-                    child_frame.as_ref(),
-                    child_body_probes,
-                    false,
-                    Some(EmbeddedCanvas { dimensions }),
-                    child_entry_measured_mark,
-                    child_entry_child_plans_mark,
-                    child_entry_height_mark,
-                ));
+                Self::push_pending_canvas(&mut stack, frame)?;
+                Self::push_pending_canvas(
+                    &mut stack,
+                    PendingCanvasLayout::new(
+                        child_scope,
+                        child_measurement,
+                        child_frame.as_ref(),
+                        child_body_probes,
+                        false,
+                        Some(EmbeddedCanvas { dimensions }),
+                        child_entry_measured_mark,
+                        child_entry_child_plans_mark,
+                        child_entry_height_mark,
+                    ),
+                )?;
                 continue 'layout;
             }
             let mut attempt = frame
@@ -5452,7 +5549,7 @@ impl Canvas {
                             &mut measured_plots,
                             &mut measured_log,
                         )? {
-                            None => stack.push(frame),
+                            None => Self::push_pending_canvas(&mut stack, frame)?,
                             Some(failure) => pending_failure = Some(failure),
                         }
                         continue 'layout;
@@ -5476,7 +5573,7 @@ impl Canvas {
                                 &mut measured_plots,
                                 &mut measured_log,
                             )? {
-                                None => stack.push(frame),
+                                None => Self::push_pending_canvas(&mut stack, frame)?,
                                 Some(failure) => pending_failure = Some(failure),
                             }
                             continue 'layout;
@@ -5521,7 +5618,7 @@ impl Canvas {
                     &mut measured_plots,
                     &mut measured_log,
                 )? {
-                    None => stack.push(frame),
+                    None => Self::push_pending_canvas(&mut stack, frame)?,
                     Some(failure) => pending_failure = Some(failure),
                 }
                 continue 'layout;
