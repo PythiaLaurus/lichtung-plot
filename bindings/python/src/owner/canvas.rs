@@ -15,7 +15,7 @@ use lichtung_plot::{
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyString, PyTuple};
+use pyo3::types::{PyList, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
@@ -370,11 +370,15 @@ fn free_panel_targets(value: &Bound<'_, PyAny>) -> PyResult<Vec<PanelPath>> {
         return Ok(vec![PanelPath::from(name.to_str()?)]);
     }
     let mut targets = Vec::new();
-    if value.get_type().hasattr("__len__")? {
+    if value.is_exact_instance_of::<PyList>() || value.is_exact_instance_of::<PyTuple>() {
         let length = value.len()?;
         targets
             .try_reserve(length)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    } else if value.get_type().hasattr("__len__")? {
+        // Preserve Python length exceptions and reentrant side effects without
+        // trusting a non-builtin type's length hint for allocation.
+        let _ = value.len()?;
     }
     for item in value.try_iter()? {
         let item = item?;
@@ -406,8 +410,8 @@ fn free_panel_order(
         return Ok(PanelOrder::After(free_panel_path_selector(after)?));
     }
     match to.expect("one present") {
-        "above" | "front" | "top" => Ok(PanelOrder::Above),
-        "below" | "back" | "bottom" => Ok(PanelOrder::Below),
+        "above" => Ok(PanelOrder::Above),
+        "below" => Ok(PanelOrder::Below),
         other => Err(PyValueError::new_err(format!(
             "move_free_panels(to=...) must be 'above' or 'below'; got {other:?}"
         ))),
@@ -636,7 +640,7 @@ impl PyCanvasOwner {
     fn replace_free_content(
         slf: &Bound<'_, Self>,
         expected: Arc<Canvas>,
-        path: PanelPath,
+        path: &PanelPath,
         content: PanelContent,
         mut incoming: RootCapture,
     ) -> PyResult<()> {
@@ -644,7 +648,7 @@ impl PyCanvasOwner {
             expected
                 .as_ref()
                 .clone()
-                .replace_free_panel(path.clone(), content)
+                .replace_free_panel(path, content)
                 .map_err(crate::native_error)?,
         );
         let canonical = candidate.free_panel_path(path).ok_or_else(|| {
@@ -1487,7 +1491,7 @@ impl PyCanvasOwner {
             expected
                 .as_ref()
                 .clone()
-                .remove_free_panels(targets.clone())
+                .remove_free_panels(targets.iter())
                 .map_err(crate::native_error)?,
         );
         let mut removed = std::collections::HashSet::new();
@@ -1495,14 +1499,11 @@ impl PyCanvasOwner {
             .try_reserve(targets.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for path in &targets {
-            let canonical = expected
-                .as_ref()
-                .free_panel_path(path.clone())
-                .ok_or_else(|| {
-                    PyRuntimeError::new_err(
-                        "canvas free-panel identity could not be resolved for callback roots",
-                    )
-                })?;
+            let canonical = expected.as_ref().free_panel_path(path).ok_or_else(|| {
+                PyRuntimeError::new_err(
+                    "canvas free-panel identity could not be resolved for callback roots",
+                )
+            })?;
             removed.insert(canonical);
         }
         let mut retired = Vec::new();
@@ -1543,7 +1544,7 @@ impl PyCanvasOwner {
         let path = free_panel_path_selector(path)?;
         let (plot, roots) = plot.try_borrow()?.snapshot_embed(py)?;
         let content = all_families!(call_configs, plot.as_ref(), config => PanelContent::from(&config.native));
-        Self::replace_free_content(slf, expected, path, content, roots)
+        Self::replace_free_content(slf, expected, &path, content, roots)
     }
 
     #[pyo3(signature=(path, canvas, /))]
@@ -1555,7 +1556,7 @@ impl PyCanvasOwner {
         let expected = Self::current_native(slf)?;
         let path = free_panel_path_selector(path)?;
         let (content, roots) = Self::capture_nested_canvas(slf.py(), canvas)?;
-        Self::replace_free_content(slf, expected, path, content, roots)
+        Self::replace_free_content(slf, expected, &path, content, roots)
     }
 
     #[pyo3(signature=(path, content, /))]
@@ -1570,7 +1571,7 @@ impl PyCanvasOwner {
         Self::replace_free_content(
             slf,
             expected,
-            path,
+            &path,
             content,
             RootCapture::plain(roots, Vec::new()),
         )
@@ -1598,7 +1599,7 @@ impl PyCanvasOwner {
         Self::replace_free_content(
             slf,
             expected,
-            path,
+            &path,
             content,
             RootCapture::plain(Vec::new(), Vec::new()),
         )
