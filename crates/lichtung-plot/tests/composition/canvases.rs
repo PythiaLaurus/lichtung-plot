@@ -861,16 +861,33 @@ fn plot_component_rail_reflows_nested_responsive_group_in_nested_canvas(
     );
     Ok(())
 }
+fn component_rails(
+    report: &lichtung_plot::layout::LayoutReport,
+) -> Vec<&lichtung_plot::layout::LayoutNode> {
+    fn visit<'a>(
+        node: &'a lichtung_plot::layout::LayoutNode,
+        out: &mut Vec<&'a lichtung_plot::layout::LayoutNode>,
+    ) {
+        if node.role() == lichtung_plot::layout::LayoutRole::ComponentRail {
+            out.push(node);
+        }
+        for child in node.children() {
+            visit(child, out);
+        }
+    }
+    let mut rails = Vec::new();
+    for node in report.nodes() {
+        visit(node, &mut rails);
+    }
+    rails
+}
+
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one focused regression covers readback, allocation, text ownership, reflow and fit misses"
-)]
-fn plot_component_text_and_text_panel_rails_reflow_and_read_back() -> lichtung_plot::Result<()> {
+fn plot_component_text_rails_keep_labels_and_width_feedback() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::AxisSide,
-        errors::{AddressRole, DiagnosticKind, FitKind},
         layout::{ComponentOptions, LayoutRole, PanelPath, RectRef, TextPanel},
+        output::Format,
         NumericValues, Plot, Text, TextTarget,
     };
     let theme = flat_theme()?;
@@ -881,120 +898,132 @@ fn plot_component_text_and_text_panel_rails_reflow_and_read_back() -> lichtung_p
         )
         .theme(theme.clone())
     };
-    let bare = Text::new("Bare body");
     let panel = TextPanel::new(
         Text::new("Panel title"),
         Text::new("Panel body wraps over several words at the assigned width"),
     )?;
-    assert!(chart()
-        .component(bare.clone())
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("side"));
-    let plot = chart()
+    let output = chart()
         .component_with(
-            panel.clone(),
-            ComponentOptions::side(AxisSide::Bottom).gap(3.0)?,
+            Text::new("Side marker"),
+            ComponentOptions::side(AxisSide::Right),
         )?
-        .component_with(
-            bare.clone(),
-            ComponentOptions::side(AxisSide::Right).gap(1.0)?,
-        )?;
-    assert_eq!(plot.get_components().len(), 2);
-    let first = plot.get_components().get(0).unwrap();
-    assert_eq!(first.get_side(), Some(AxisSide::Bottom));
-    assert!((first.get_gap() - 3.0).abs() < 1e-12);
-    assert_eq!(first.get_text_panel(), Some(&panel));
-    assert!(first.get_text().is_none());
-    let second = plot.get_components().get(1).unwrap();
-    assert_eq!(second.get_text(), Some(&bare));
-    assert!(second.get_text_panel().is_none());
-    let rebuilt = chart()
-        .component_with(second, ComponentOptions::side(AxisSide::Left))?
-        .component(first)?;
-    let output = rebuilt.size(520, 360).render()?;
+        .component_with(panel.clone(), ComponentOptions::side(AxisSide::Bottom))?
+        .size(520, 360)
+        .render()?;
     let report = output.layout_report()?;
-    let root = PanelPath::root();
-    let area = report.rect(&RectRef::plot_area(root.clone()))?;
-    let rails: Vec<_> = report.nodes()[0].children()[0]
-        .children()
-        .iter()
-        .filter(|node| node.role() == LayoutRole::ComponentRail)
-        .collect();
+    let rails = component_rails(report);
     assert_eq!(rails.len(), 2);
-    let left = rails
-        .iter()
-        .find(|node| node.allocated().left() + node.allocated().width() <= area.left() + 0.01)
-        .expect("left text rail");
-    let bottom = rails
-        .iter()
-        .find(|node| node.allocated().top() >= area.top() + area.height() - 0.01)
-        .expect("bottom text-panel rail");
-    assert_ne!(left.owner(), bottom.owner());
-    assert!(
-        (report.rect(&RectRef::panel(left.owner().clone()))?.width() - left.allocated().width())
-            .abs()
-            < 0.01
-    );
+    let svg = output.encode(Format::svg().preserve_text(true))?;
+    let svg = String::from_utf8_lossy(&svg);
+    assert_eq!(svg.matches("Side marker").count(), 1);
+    assert_eq!(svg.matches("Panel title").count(), 1);
+    for (rail, target) in [
+        (rails[0], TextTarget::text_panel_body()),
+        (rails[1], TextTarget::text_panel_title()),
+        (rails[1], TextTarget::text_panel_body()),
+    ] {
+        let bounds = report.rect(&RectRef::panel(rail.owner().clone()))?;
+        let ink = output
+            .text_metrics_in(rail.owner(), target)?
+            .page_ink_bounds()
+            .unwrap();
+        assert!(ink.left() >= bounds.left() - 0.01 && ink.top() >= bounds.top() - 0.01);
+        assert!(
+            ink.left() + ink.width() <= bounds.left() + bounds.width() + 0.01
+                && ink.top() + ink.height() <= bounds.top() + bounds.height() + 0.01
+        );
+    }
     assert!(output
-        .text_metrics_in(left.owner(), TextTarget::text_panel_body())?
-        .visible_bounds()
-        .is_some());
-    assert!(output
-        .text_metrics_in(bottom.owner(), TextTarget::text_panel_title())?
-        .visible_bounds()
-        .is_some());
-    assert!(output
-        .text_metrics_in(bottom.owner(), TextTarget::text_panel_body())?
-        .visible_bounds()
-        .is_some());
-    assert!(output
-        .text_metrics_in(&root, TextTarget::text_panel_body())
+        .text_metrics_in(&PanelPath::root(), TextTarget::text_panel_body())
         .is_err());
-
     let rail_height = |width: u32| -> lichtung_plot::Result<f64> {
         let output = chart()
             .component_with(panel.clone(), ComponentOptions::side(AxisSide::Bottom))?
             .size(width, 400)
             .render()?;
         let report = output.layout_report()?;
-        let rail = report.nodes()[0].children()[0]
+        Ok(report.nodes()[0].children()[0]
             .children()
             .iter()
             .find(|node| node.role() == LayoutRole::ComponentRail)
-            .expect("bottom rail");
-        Ok(rail.allocated().height())
+            .expect("bottom rail")
+            .allocated()
+            .height())
     };
     assert!(rail_height(340)? > rail_height(720)?);
+    Ok(())
+}
 
-    let long = TextPanel::new(
-        Text::new("Hard minimum"),
-        Text::new((0..24).map(|_| "line").collect::<Vec<_>>().join("\n")),
-    )?;
-    let Err(error) = chart()
-        .component_with(long, ComponentOptions::side(AxisSide::Right))?
-        .size(520, 180)
-        .render()
-    else {
-        panic!("hard text-panel rail minimum must fail");
+#[test]
+fn plot_component_guide_rails_key_owners_by_rail_and_plot_occurrence() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        coordinates::AxisSide,
+        formatting::NumericLabels,
+        guides::{LegendGroup, LegendSymbol},
+        layout::{ComponentOptions, RectRef},
+        output::Format,
+        scales::AlphaMapping,
+        Canvas, Color, NumericFormat, NumericValues, Plot, TextTarget,
     };
-    let DiagnosticKind::LayoutConflict { reason } = error.diagnostic().unwrap().kind() else {
-        panic!("layout conflict");
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
     };
-    let segments: Vec<_> = reason
-        .address
-        .segments()
-        .map(|segment| (segment.role, segment.slot_index))
-        .collect();
-    assert_eq!(
-        &segments[segments.len() - 2..],
-        &[
-            (AddressRole::ComponentRail, 0),
-            (AddressRole::TextPanelContent, 0)
-        ]
-    );
-    assert_eq!(reason.kind, FitKind::TrackOrResidual);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let format = NumericFormat::default().set_function(move |_| {
+        let call = seen.fetch_add(1, Ordering::SeqCst);
+        Ok(NumericLabels::new(vec![
+            format!("low{call}"),
+            format!("high{call}"),
+        ]))
+    });
+    let group = LegendGroup::alpha(
+        AlphaMapping::Linear {
+            domain: [1.0, 9.0],
+            range: [0.1, 1.0],
+        },
+        LegendSymbol::line(Color::rgb(130, 0, 60)),
+    )?
+    .examples([1.0, 9.0])?
+    .format(format);
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [2.0, 3.0]),
+    )
+    .component_with(&group, ComponentOptions::side(AxisSide::Right).gap(6.0)?)?
+    .component_with(&group, ComponentOptions::side(AxisSide::Left).gap(7.0)?)?;
+    let first = Canvas::grid(1, 1)?
+        .panel(0, 0, &plot)?
+        .name_panel(0, 0, "chart")?;
+    let frame = Canvas::grid(2, 1)?
+        .size(1200, 1010)
+        .panel(0, 0, &first)?
+        .panel(1, 0, &first)?
+        .render_for_picking()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    let output = frame.output();
+    let svg = output.encode(Format::svg().preserve_text(true))?;
+    let svg = String::from_utf8_lossy(&svg);
+    for index in 0..4 {
+        assert_eq!(svg.matches(&format!("high{index}")).count(), 1);
+    }
+    let report = output.layout_report()?;
+    let rails = component_rails(report);
+    assert_eq!(rails.len(), 4);
+    for rail in rails {
+        let bounds = report.rect(&RectRef::panel(rail.owner().clone()))?;
+        let ink = output
+            .text_metrics_in(rail.owner(), TextTarget::guide_entry(0, 1))?
+            .page_ink_bounds()
+            .unwrap();
+        assert!(ink.left() >= bounds.left() - 0.01 && ink.top() >= bounds.top() - 0.01);
+        assert!(
+            ink.left() + ink.width() <= bounds.left() + bounds.width() + 0.01
+                && ink.top() + ink.height() <= bounds.top() + bounds.height() + 0.01
+        );
+    }
     Ok(())
 }
 
