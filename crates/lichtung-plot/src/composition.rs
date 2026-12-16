@@ -11,7 +11,7 @@ mod ink;
 mod placement;
 mod plan;
 pub(crate) mod recipe;
-mod standalone;
+pub(crate) mod standalone;
 pub(crate) mod style;
 mod text;
 pub(crate) use composite::{
