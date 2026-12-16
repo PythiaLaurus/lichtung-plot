@@ -3626,49 +3626,60 @@ by the real Plot and Canvas owners, plot/canvas copies and readback wrappers
 
 Python attaches a supported local `Element` rail through
 `plot.component(item, *, side=None, gap=None)`, returning the same plot
-receiver. A bare `Element` requires an explicit `side` among the four physical
-`"bottom"`, `"left"`, `"top"` and `"right"` edges; direct
-`elements.Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D` arguments also
-attach through the Python geometry snapshot conversion to a real local
-`Element` declaration with no callback roots, preserving conversion errors
-unchanged and reading back as `Element`; `gap` is an exact finite
-nonnegative CSS-pixel clearance defaulting to zero, and invalid sides or gaps
-report the shared native diagnostics. Explicit rail options follow native
-`ComponentOptions` semantics: overriding one field on a readback Element view
-retains the other carried field (a side-only override keeps its stored gap, and
-a gap-only override keeps its stored side), while a bare Element starts from
-zero gap once given a side. The
-existing `GridLines` and gridline readback path stays the data-area component
-entry, and explicit `side` or `gap` on either rejects with the native GridLines
-diagnostic. Bare `Element` without a side rejects with the native message
-directing callers to explicit placement. The binding uses native
-`Plot::component` / `Plot::component_with` validation, measurement, layout,
-freeze, picking, report and error paths without a Python layout implementation
-or shadow declaration; supported local elements, including root responsive
-`Element.group(...).layout(...)` groups with real Python `ComponentLayout`
-callbacks, follow the Rust rail contract above and unsupported element kinds,
-targets and options report native errors. Attachment snapshots declarations and
-clones callback roots before committing; supported options and callback roots
-are validated together, and a failed or stale attachment leaves the existing
-declarations and roots unchanged. Callbacks that edit the Plot during an active
-operation observe native snapshot isolation.
+receiver. A bare `Element`, `Text` or `TextPanel` requires an explicit `side`
+among the four physical `"bottom"`, `"left"`, `"top"` and `"right"` edges;
+direct `elements.Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`
+arguments also attach through the Python geometry snapshot conversion to a real
+local `Element` declaration with no callback roots, preserving conversion
+errors unchanged and reading back as `Element`. Independent authored
+`guides.Legend` (`Legend::groups`), `LegendGroup`, `LegendEntry` and
+`LegendSymbol` declarations, including colorbar, alpha and `LegendSymbol.build`
+callback roots, follow the same side/gap options and native rail validation;
+`Legend::shared()`, `Legend::from_panel(...)` and native `LegendRef`
+declarations report their native rejection rather than routing. `gap` is an
+exact finite nonnegative CSS-pixel clearance defaulting to zero, and invalid
+sides or gaps report the shared native diagnostics. Explicit rail options
+follow native `ComponentOptions` semantics: overriding one field on a readback
+rail view retains the other carried field (a side-only override keeps its
+stored gap, and a gap-only override keeps its stored side), while a bare rail
+starts from zero gap once given a side. The existing `GridLines` and gridline
+readback path stays the data-area component entry, and explicit `side` or
+`gap` on either rejects with the native GridLines diagnostic. A bare component
+without a side rejects with the native message directing callers to explicit
+placement. The binding uses native `Plot::component` / `component_with`
+validation, measurement, layout, freeze, picking, report and error paths
+without a Python layout implementation or shadow declaration; supported local
+elements, including root responsive `Element.group(...).layout(...)` groups
+with real Python `ComponentLayout` callbacks, follow the Rust rail contract
+above and unsupported element kinds, targets and options report native errors.
+Attachment snapshots declarations and clones callback roots before committing;
+supported options and callback roots are validated together, and a failed or
+stale attachment leaves the existing declarations and roots unchanged.
+Callbacks that edit the Plot during an active operation observe native snapshot
+isolation.
 
 `plot.get_components()` returns an ordered tuple of `layout.PlotComponent`
 readback views in native declaration order. Each view owns an isolated native
 snapshot and its cloned callback roots, exposes read-only `side` (`AxisSide`
-or `None` for GridLines) and `gap` (zero for GridLines), and `get_element()` /
-`get_grid_lines()` return the matching snapshot or `None`. Passing a view back
-to `plot.component(view)` reattaches its declaration without options, preserving
-Element rail side and gap and GridLines breaks; a single explicit `side` or
-`gap` combines with the other carried rail option. `plot.get_grid_lines()`
-keeps returning only gridline snapshots in declaration order, including when Element rails are interleaved.
+or `None` for GridLines) and `gap` (zero for GridLines), and the matching
+`get_element()`, `get_text()`, `get_text_panel()`, `get_legend()`,
+`get_legend_group()`, `get_legend_entry()`, `get_legend_symbol()` and
+`get_grid_lines()` accessors return only their selected declaration snapshot or
+`None`; title/body text targets render and resolve under the rail's own
+read-back `PanelPath` from the same operation, whose report role is
+`LayoutRole.COMPONENT_RAIL`. Passing a view back to `plot.component(view)`
+reattaches its declaration without options, preserving rail side and gap and
+GridLines breaks; a single explicit `side` or `gap` combines with the other
+carried rail option. `plot.get_grid_lines()` keeps returning only gridline
+snapshots in declaration order, including when other rails are interleaved.
 Callback roots are strongly owned by the real Plot and Canvas owners, copies,
-readback views and snapshot accessors (`get_element()`, `get_grid_lines()`,
-`get_axis()`), traverse and clear for GC cycles, and retire when those owners are
-replaced or collected. Native callback execution keeps the existing synchronous
-context expiry, re-entrancy snapshot isolation and original Python exception
-identity; Plot rail Python bindings add no floating `at`/`box` targets or
-recipes.
+readback views and snapshot accessors (including `get_axis()`, `get_element()`,
+and the text/guide getters), selected views retain only their own roots, and
+they traverse and clear for GC cycles and retire when those owners are replaced
+or collected. Native callback execution keeps the existing synchronous context
+expiry, re-entrancy snapshot isolation and original Python exception identity;
+Plot rail Python bindings add no floating `at`/`box` targets, fixed media or
+axis rails, and no recipes.
 
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
