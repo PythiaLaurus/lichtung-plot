@@ -1633,9 +1633,11 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Borrow all Plot component declarations in attachment order.
     ///
-    /// Returns a compact borrowed [`crate::layout::PlotComponents`] view whose
-    /// [`crate::layout::PlotComponentRef`] entries borrow the unique stored
-    /// declarations and carry side/gap readback without cloning heavy data.
+    /// Returns an O(1) borrowed [`crate::layout::PlotComponents`] view with
+    /// `len`, `is_empty`, `get`, `iter` and `IntoIterator`; accessing one
+    /// entry never allocates or copies declarations. Use `get(i)` rather than
+    /// indexing because each returned [`crate::layout::PlotComponentRef`] is a
+    /// temporary lightweight view.
     #[must_use]
     pub fn get_components(&self) -> crate::layout::PlotComponents<'_> {
         self.description.component_views()

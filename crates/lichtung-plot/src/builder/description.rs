@@ -119,6 +119,8 @@ impl ScientificLayer {
             p.primary_present = true;
             p.primary_visible = vis_override;
             p.grid_lines = None;
+            p.component_order.clear();
+            p.element_components.clear();
         }
         // The attachment operation mints the whole subtree together.
         Self {
@@ -392,53 +394,109 @@ impl PlotComponentRef<'_> {
     }
 }
 
-/// Borrowed ordered view of all Plot components in attachment order.
+/// Borrowed ordered O(1) view of all Plot components in attachment order.
 ///
-/// This compact view holds only references and lightweight indices. It
-/// dereferences to a slice of [`PlotComponentRef`] values and never copies
-/// Element payloads or GridLines declarations.
-#[derive(Debug, Clone)]
+/// The view retains only a borrow of the unique stored declarations and their
+/// compact declaration-order indices. It never copies element geometry or
+/// gridline configuration and never allocates a table: use [`Self::len`],
+/// [`Self::is_empty`], [`Self::get`], [`Self::iter`], or `IntoIterator`.
+#[derive(Clone, Copy)]
 pub struct PlotComponents<'a> {
-    entries: Vec<PlotComponentRef<'a>>,
+    payload: &'a SharedPayload,
+}
+
+impl std::fmt::Debug for PlotComponents<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_list().entries(self.iter()).finish()
+    }
 }
 
 impl<'a> PlotComponents<'a> {
-    /// Number of attached components.
+    /// Number of components in declaration order.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.payload.component_order.len()
     }
 
     /// Whether no components are attached.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.payload.component_order.is_empty()
     }
 
-    /// Borrow the ordered component view as a slice.
+    /// Borrow one component view at its declaration-order index.
     #[must_use]
-    pub fn as_slice(&self) -> &[PlotComponentRef<'a>] {
-        &self.entries
+    pub fn get(&self, index: usize) -> Option<PlotComponentRef<'a>> {
+        self.payload.component_ref(index)
+    }
+
+    /// Iterate borrowed component views in declaration order without allocation.
+    pub fn iter(&self) -> PlotComponentIter<'a> {
+        PlotComponentIter {
+            payload: self.payload,
+            front: 0,
+            back: self.payload.component_order.len(),
+        }
     }
 }
 
-impl<'a> std::ops::Deref for PlotComponents<'a> {
-    type Target = [PlotComponentRef<'a>];
+/// Borrowed ordered iterator over attached Plot component views.
+#[derive(Clone)]
+pub struct PlotComponentIter<'a> {
+    payload: &'a SharedPayload,
+    front: usize,
+    back: usize,
+}
 
-    fn deref(&self) -> &Self::Target {
-        &self.entries
+impl<'a> Iterator for PlotComponentIter<'a> {
+    type Item = PlotComponentRef<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.front >= self.back {
+            return None;
+        }
+        let index = self.front;
+        self.front += 1;
+        self.payload.component_ref(index)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.back.saturating_sub(self.front);
+        (remaining, Some(remaining))
     }
 }
 
-impl<'a> IntoIterator for &'a PlotComponents<'a> {
-    type Item = &'a PlotComponentRef<'a>;
-    type IntoIter = std::slice::Iter<'a, PlotComponentRef<'a>>;
+impl DoubleEndedIterator for PlotComponentIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.front >= self.back {
+            return None;
+        }
+        self.back -= 1;
+        self.payload.component_ref(self.back)
+    }
+}
+
+impl ExactSizeIterator for PlotComponentIter<'_> {}
+
+impl std::iter::FusedIterator for PlotComponentIter<'_> {}
+
+impl<'a> IntoIterator for PlotComponents<'a> {
+    type Item = PlotComponentRef<'a>;
+    type IntoIter = PlotComponentIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.iter()
+        self.iter()
     }
 }
 
+impl<'a> IntoIterator for &PlotComponents<'a> {
+    type Item = PlotComponentRef<'a>;
+    type IntoIter = PlotComponentIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
 impl TryFrom<crate::coordinates::GridLines> for PlotComponent {
     type Error = crate::Error;
 
@@ -526,6 +584,30 @@ pub(crate) struct PlotElementComponent {
     pub(crate) source: std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
+}
+
+impl SharedPayload {
+    fn component_ref(&self, index: usize) -> Option<PlotComponentRef<'_>> {
+        let order = *self.component_order.get(index)?;
+        match order {
+            ComponentOrder::GridLines(index) => {
+                let declaration = self.grid_lines.as_deref()?.declarations.get(index)?;
+                Some(PlotComponentRef {
+                    kind: PlotComponentRefKind::GridLines(declaration),
+                })
+            }
+            ComponentOrder::Element(index) => {
+                let component = self.element_components.get(index)?;
+                Some(PlotComponentRef {
+                    kind: PlotComponentRefKind::Element {
+                        declaration: component.declaration(),
+                        side: component.side,
+                        gap: component.gap,
+                    },
+                })
+            }
+        }
+    }
 }
 
 impl PlotElementComponent {
@@ -1536,35 +1618,9 @@ impl PlotDescription {
     }
 
     pub(crate) fn component_views(&self) -> PlotComponents<'_> {
-        let mut entries = Vec::new();
-        for order in &self.payload.component_order {
-            match *order {
-                ComponentOrder::GridLines(index) => {
-                    if let Some(declaration) = self
-                        .payload
-                        .grid_lines
-                        .as_deref()
-                        .and_then(|grid| grid.declarations.get(index))
-                    {
-                        entries.push(PlotComponentRef {
-                            kind: PlotComponentRefKind::GridLines(declaration),
-                        });
-                    }
-                }
-                ComponentOrder::Element(index) => {
-                    if let Some(component) = self.payload.element_components.get(index) {
-                        entries.push(PlotComponentRef {
-                            kind: PlotComponentRefKind::Element {
-                                declaration: component.declaration(),
-                                side: component.side,
-                                gap: component.gap,
-                            },
-                        });
-                    }
-                }
-            }
+        PlotComponents {
+            payload: &self.payload,
         }
-        PlotComponents { entries }
     }
 
     pub(crate) fn element_components_spec(&self) -> &[PlotElementComponent] {

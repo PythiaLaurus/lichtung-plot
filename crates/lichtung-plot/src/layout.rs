@@ -76,7 +76,7 @@ pub(crate) use text::{
     TextSourceSpan, CSS_PIXEL_QUANTA,
 };
 
-pub use crate::builder::{PlotComponent, PlotComponentRef, PlotComponents};
+pub use crate::builder::{PlotComponent, PlotComponentIter, PlotComponentRef, PlotComponents};
 pub use crate::canvas::{CanvasCategoryLabels, PanelContent, PanelSlot, ReservedSlot, TextPanel};
 pub use crate::significance::FacetCell;
 pub use crate::spec::{FacetScales, FacetSpec};

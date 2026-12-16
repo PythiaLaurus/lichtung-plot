@@ -3293,13 +3293,16 @@ Attach a supported local `Element` outside the plot body through
 optional `.gap(css_pixels)?` specifying an exact finite nonnegative CSS-pixel
 clearance. All four physical `coordinates::AxisSide` edges are supported.
 `layout::ComponentOptions::get_side()` and `get_gap()` read back the options.
-`Plot::get_components()` returns the borrowed ordered `layout::PlotComponents<'_>`
-view whose `layout::PlotComponentRef<'_>` entries borrow the unique stored
-declarations in attachment order (no element or gridline payload copies) with
-`get_side()`, `get_gap()`, `get_element()` and `get_grid_lines()` readback;
-cloning a view entry is lightweight and accepted by `component` or
-`component_with`, revalidating the original declaration and preserving
-GridLines breaks as well as a rail view's side and gap. A bare live
+`Plot::get_components()` returns a genuinely O(1) borrowed ordered
+`layout::PlotComponents<'_>` view over the unique stored declarations and
+compact declaration-order indices: `len()`, `is_empty()`, `get(i)`,
+`iter()` and `IntoIterator` allocate no table and copy no element or gridline
+payload. It exposes no indexing operator; callers use `get(i)`, then
+`PlotComponentRef<'_>` methods `get_side()`, `get_gap()`,
+`get_element()` and `get_grid_lines()`. Copying a view entry is lightweight
+and accepted by `component` or `component_with`, revalidating the original
+declaration and preserving GridLines breaks as well as a rail view's side and
+gap. A bare live
 `Element` still requires an explicit side through `component_with`; explicit
 options in `component_with` override options carried by a view. Rail
 declaration identities are generated and stored once at attachment, so
