@@ -452,3 +452,61 @@ fn bare_segment_composes_in_local_space_without_data_binding_misclassification(
     assert_eq!(sample(&pixels, 15.0, 7.5), [255, 255, 255, 255]);
     Ok(())
 }
+
+#[test]
+fn mixed_projection_callbacks_frames_joint_and_recipe() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{coordinates::*, layout::*, recipe::Bindings, text::*, Canvas};
+    let (g0, calls) = ([0, 255, 0, 255], Arc::new(AtomicUsize::new(0)));
+    let (green, cnt) = (image(6, 6, g0), Arc::clone(&calls));
+    let fwd = move |v| Ok((cnt.fetch_add(1, Ordering::SeqCst), v).1);
+    let sc = AxisScale::Function(ScaleFunction::new(fwd, Ok));
+    let ys = NumericValues::new("y", [0., 10.]);
+    let leaf = Plot::scatter(NumericValues::new("x", [1., 100.]), ys.clone()).x_limits(1., 100.);
+    let leaf = leaf.x_scale(AxisScale::Log10).y_scale(sc.clone());
+    let aff = Coordinates::affine([[1., 0.5], [0., 1.]], [0., 0.], None)?;
+    let jp_p = Plot::scatter(NumericValues::new("x", [0., 10.]), ys).x_scale(sc);
+    let inner = Canvas::grid(1, 1)?.panel(0, 0, leaf.y_reversed(true))?;
+    let cv = Canvas::grid(1, 2)?.panel(0, 0, inner)?;
+    let cv = cv.name_panel(0, 0, "sub")?;
+    let cv = cv.panel(0, 1, jp_p.coordinates(aff))?.size(600, 260);
+    let out = cv.render()?;
+    calls.store(0, Ordering::SeqCst);
+    let (sub, jp) = (PanelPath::from("sub").panel(0, 0), PanelPath::from((0, 1)));
+    let df = TextCoordinate::data_area_fraction;
+    let ff = TextCoordinate::figure_fraction;
+    let d10 = TextCoordinate::data(DataCoordinate::numeric(10.)?);
+    let mk = |cx, cy| PlacePoint::project(TextPosition::new(cx, cy));
+    let ok = |pt| out.compose([Placement::at(&green, pt).unwrap()]).is_ok();
+    let pos = TextPosition::new(d10.clone(), df(0.75)?);
+    assert!(PlacePoint::project(TextPosition::corner(DataAreaCorner::TopLeft)).is_err());
+    assert!(!ok(PlacePoint::project(&pos)?) && !ok(mk(d10.clone(), df(0.5)?)?.panel(jp.clone())?));
+    assert!(!ok(mk(ff(0.5)?, d10.clone())?.panel(jp.clone())?));
+    let pt = PlacePoint::project(&pos)?.panel(sub.clone())?;
+    let pt = pt.offset(6., -4.)?;
+    let tgt = ProjectedPosition::Text(pos);
+    assert_eq!(pt.projected_target(), Some((&tgt, Some(&sub))));
+    let item = Placement::at(&green, pt)?.anchor(Anchor::Center);
+    let mut items = item
+        .get_recipe()?
+        .placements_with(&Bindings::new().bind("placement_0_asset", &green)?)?;
+    let opt = ComposeOptions {
+        expand_canvas: true,
+    };
+    let exp = out.compose_with_options([Placement::at(&green, (-20., -16.))?], opt)?;
+    let c1 = mk(d10.clone(), ff(0.35)?)?.panel(sub.clone())?;
+    let bx = BoxTarget::corners(c1, mk(ff(0.95)?, ff(0.15)?)?);
+    items.push(Placement::boxed(&green, bx)?.fit(ObjectFit::Fill));
+    let pj = mk(df(0.25)?, ff(0.75)?)?.panel(jp.clone())?;
+    items.push(Placement::at(&green, pj)?.anchor(Anchor::Center));
+    let chained = exp.compose(items)?;
+    assert!(calls.load(Ordering::SeqCst) == 0 && ok(mk(d10.clone(), d10)?.panel(jp.clone())?));
+    let ((ox, oy), px) = (chained.base_origin_in_output(), chained.pixels()?);
+    let sa = out.layout_report()?.rect(&RectRef::plot_area(sub))?;
+    let ja = out.layout_report()?.rect(&RectRef::plot_area(jp))?;
+    let hit = |px_x, px_y| sample(&px, ox + px_x, oy + px_y) == g0;
+    let sx = sa.left() + sa.width() * 0.5 + 6.;
+    let sy = sa.top() + sa.height() * 0.25 - 4.;
+    assert!(hit(sx, sy) && hit(ja.left() + ja.width() * 0.25, out.height() * 0.25));
+    assert!(hit(out.width() * 0.9, out.height() * 0.75));
+    Ok(())
+}

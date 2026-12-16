@@ -3485,31 +3485,51 @@ must resolve against the same frozen base report, after which one signed
 CSS-pixel offset is applied to the combined point. Two fixed axes normalize to
 `xy`.
 
-`PlacePoint::project(point)` accepts `IntoDataPosition` (the original numeric
-`(f64, f64)` call is unchanged) and resolves a complete typed primary-axis
-point through the same frozen native base's captured winning scientific panel
+`PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
+scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
+leaving the original numeric `(f64, f64)` call unchanged), independently
+qualified 04 `TextPosition::new(x, y)` mixed positions, or inspectable
+`ProjectedPosition::{Data(DataPosition), Text(TextPosition)}` directly — and
+exposes exact readback through `PlacePoint::projected_target() ->
+Option<(&ProjectedPosition, Option<&PanelPath>)>`. Scientific coordinates
+resolve through the same frozen native base's captured winning scientific panel
 projection — honoring its actual panel, axis directions, scales (including
 nonlinear and custom transforms), axis breaks, and joint 2D coordinates without
 retraining, linear plot-area inversion, or secondary rendering — and then
-applies one signed CSS-pixel `offset`. Numeric axes use their actual scale and
-break projection; temporal axes accept exact `Date`, `Timestamp` (retaining
+apply one signed CSS-pixel `offset` last. Numeric axes use their actual scale
+and break projection; temporal axes accept exact `Date`, `Timestamp` (retaining
 nanoseconds and original timezone/fold metadata) and `Duration` values relative
 to the captured exact integer origin; categorical axes resolve exact original
 `RawKey` identities (including boolean, integer, string and tuple keys and the
 `category_series`/`key_series` paired identities) in original order through
 captured category centers and positioned-series geometry, never by reconstructing
-keys from display labels. The same captured panel metadata serves
-`PickFrame::project`/`project_in` for typed coordinates; projection never builds
-a pick index, reruns callbacks or source data, or retains source tables.
+keys from display labels. For `TextPosition::new(x, y)`, `TextCoordinate::data`
+uses that same winning panel projection, `TextCoordinate::data_area_fraction`
+uses the target panel's actual `plot_area` rectangle with positive y upward,
+and `TextCoordinate::figure_fraction` uses the first frozen base's original
+viewport rectangle with positive y upward (never an expanded composition
+viewport across `expand_canvas` or chained `compose`). Joint non-separable 2D
+coordinate projections accept complete `(data, data)` points and pure
+panel/figure fractions, rejecting a single scientific component mixed with
+fractions without fabricating the missing scientific coordinate; projecting one
+scientific axis on a separable Cartesian panel never invokes the perpendicular
+axis's scale callback. `TextPosition::corner` is a text-annotation inset
+shorthand and is rejected explicitly by `PlacePoint::project`. The same
+captured panel metadata serves `PickFrame::project`/`project_in`, which still
+accept only complete scientific `IntoDataPosition` points; projection never
+builds a pick index, reruns callbacks or source data, or retains source tables.
 Omitting `panel` succeeds only when the base contains a unique real scientific
-panel; an explicit `PanelPath` resolves canonically through the base layout
-report, including Canvas panel names, spanning anchors, and supported real
-scientific subregions (facets, `Marginal`, and `Matrix` cells). Unknown paths,
-covered non-anchor cells, non-scientific slots (text, image, frozen, axis, ticks,
-legend, reserved, vacant, empty, or blank unprojected drawings), multi-panel
-ambiguity, mismatched coordinate kinds, absent keys or series, invalid domains
-or callback errors, open axis-break interiors, and flat PNG/SVG bases are
-rejected explicitly. Legally off-window coordinates (including temporal and
+panel — except pure `(figure_fraction, figure_fraction)` on a native base,
+which needs no panel selection when `panel` is omitted; an explicit `PanelPath`
+always resolves canonically through the base layout report and validates as a
+real scientific panel, including Canvas panel names, nested Canvas paths,
+spanning anchors, and supported real scientific subregions (facets, `Marginal`,
+and `Matrix` cells). Unknown paths, covered non-anchor cells, non-scientific
+slots (text, image, frozen, axis, ticks, legend, reserved, vacant, empty, or
+blank unprojected drawings), multi-panel ambiguity, mismatched coordinate kinds,
+absent keys or series, invalid domains or callback errors, open axis-break
+interiors, `TextPosition::corner`, and flat PNG/SVG bases are rejected
+explicitly. Legally off-window coordinates and fractions (including temporal and
 positioned categorical values) project without clamping and follow normal
 composition clipping. `PlacePoint::project`'s target
 panel is separate from `Placement::projection_from`, which selects the source
@@ -3518,31 +3538,38 @@ corners (including mixed projected and layout/fixed corners) and absolute
 CSS-pixel insets; invalid inner boxes are rejected through the same resolution
 path.
 
-Python `PlacePoint.project(point, *, panel=None)` accepts a `DataPosition` or a
+Python `PlacePoint.project(point, *, panel=None)` accepts a `DataPosition`, a
 2-tuple `(x, y)` of typed coordinates on both dimensions (`DataCoordinate`,
 finite numeric scalar preserving the legacy numeric pair form, `str` category,
 `datetime.date`, `Timestamp`/timezone-aware `datetime`, or
-`Duration`/`datetime.timedelta`) and routes directly through native typed
-resolution, `BoxTarget.corners`, `.offset(dx, dy)`, and recipe round-trips.
-Ambiguous bare values are never guessed: bare Booleans (`bool`/`numpy.bool_`),
-bare tuples, naive `datetime`/`LocalTimestamp`, `numpy.timedelta64`, and other
+`Duration`/`datetime.timedelta`), or a `TextPosition` mixing
+`TextCoordinate.data`, `data_area_fraction`, and `figure_fraction` (forwarded
+to the native mixed projection; `TextPosition.corner` is rejected), and routes
+directly through native typed resolution, `BoxTarget.corners`, `.offset(dx, dy)`,
+and recipe round-trips. Ambiguous bare values are never guessed: bare Booleans
+(`bool`/`numpy.bool_`), bare tuples, naive
+`datetime`/`LocalTimestamp`, `numpy.timedelta64`, and other
 unrecognized objects raise `TypeError`; callers wrap non-string raw keys
 (Boolean, integer, float, tuple, or other `RawKey` values) in
 `DataCoordinate.key(...)` and positioned series in
 `DataCoordinate.key_series(...)` or `DataCoordinate.category_series(...)`.
-Read-only `PlacePoint.projected_target` returns `(DataPosition, PanelPath | None)`
-for projected targets (`None` otherwise), and `PlacePoint.get_offset()` returns
+Read-only `PlacePoint.projected_target` returns `(TextPosition | DataPosition,
+PanelPath | None)` for projected targets (`None` otherwise), preserving the
+declared kind and raw coordinate values, and `PlacePoint.get_offset()` returns
 the accumulated `(dx, dy)` CSS-pixel offset.
 
 Recipe capture preserves the existing rectangle-component field table, encodes a
 fixed component as a finite CSS-pixel scalar, and stores `PlacePoint::project`
-with its declared typed coordinates through the shared `DataCoordinate` codec
-(numeric `project = [x, y]` arrays keep their original readable form), optional
-panel path, and optional offset without pre-evaluating to a computed coordinate;
-rebuilding or running the recipe re-resolves it against the bound base's frozen
-projection. Pure fixed axis points use the canonical `xy` representation, while
-layout codec and schema remain projected from one native declaration source and
-round-trip with the same placement geometry.
+in the `{ project = ..., panel = ..., offset = ... }` form without
+pre-evaluating to a computed coordinate: `ProjectedPosition::Data` keeps the
+existing `project = [x, y]` array through the shared `DataCoordinate` codec,
+while `ProjectedPosition::Text` encodes `project = { x = ..., y = ... }`
+directly through the `TextPosition` coordinate codec (preserving exact raw
+types and rejecting `DataAreaCorner` strings); rebuilding or running the recipe
+re-resolves it against the bound base's frozen projection. Pure fixed axis
+points use the canonical `xy` representation, while layout codec and schema
+remain projected from one native declaration source and round-trip with the same
+placement geometry.
 
 At-placement dimensions constrain newly prepared native content; fixed
 content uses its intrinsic ratio to infer an omitted dimension. The anchor

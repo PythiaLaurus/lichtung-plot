@@ -694,6 +694,51 @@ impl Projection {
         Ok((px, py))
     }
 
+    /// Fallibly project one numeric data coordinate on a single separable Cartesian axis
+    /// into math-style canvas space without touching the perpendicular axis's scale,
+    /// breaks, or callbacks. Rejects joint non-separable 2D coordinate projections.
+    pub(crate) fn try_project_axis(&self, side: AxisSide, value: f64) -> Result<f64, crate::Error> {
+        #[cfg(test)]
+        PROJECT_CALLS.with(|calls| calls.set(calls.get() + 1));
+        if !value.is_finite() {
+            return Err(crate::Error::Data(
+                "projected placement coordinates must be finite".into(),
+            ));
+        }
+        if self.has_custom_coordinates() {
+            return Err(crate::Error::Data(
+                "cannot project a single scientific axis coordinate on a joint non-separable 2D coordinate projection"
+                    .into(),
+            ));
+        }
+        let (x0, x1, y0, y1) = self.pixel_box;
+        if ![x0, x1, y0, y1].into_iter().all(f64::is_finite) || x1 <= x0 || y1 <= y0 {
+            return Err(crate::Error::Data(
+                "panel has an invalid projection box".into(),
+            ));
+        }
+        let (range, start, end, axis_index, axis_name) = match side {
+            AxisSide::Bottom => (self.x_range, x0, x1, 0, "x-axis"),
+            AxisSide::Left => (self.y_range, y0, y1, 1, "y-axis"),
+        };
+        if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
+            return Err(crate::Error::Data(
+                format!("{axis_name} has an invalid projection domain").into(),
+            ));
+        }
+        let value = match &self.transforms {
+            Some(t) => remap_category_slot(value, t.slot_remap[axis_index].as_deref()),
+            None => value,
+        };
+        self.axis_mapping(side).try_project(
+            value,
+            start,
+            end,
+            self.category_counts[axis_index],
+            axis_name,
+        )
+    }
+
     fn try_project_coordinates(
         &self,
         t: &super::ProjectionTransforms,
