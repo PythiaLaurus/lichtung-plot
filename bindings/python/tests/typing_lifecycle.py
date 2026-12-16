@@ -7,7 +7,7 @@ from io import BytesIO
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.coordinates import (
-    Axis, AxisOptions, AxisRef, CategoryLabelSelection, DataCoordinate, DataPosition,
+    Axis, AxisOptions, AxisRef, AxisSide, CategoryLabelSelection, DataCoordinate, DataPosition,
     GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
 )
 from lichtung_plot.data import Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
@@ -27,7 +27,7 @@ from lichtung_plot.text import (
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
-from lichtung_plot.layout import FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PositionComponent, Rect, RectRef, TrackSize
+from lichtung_plot.layout import FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
 
 
 def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
@@ -229,6 +229,20 @@ def axis_panel_contract(
     chart = scatter(x=[0., 1.], y=[0., 1.])
     assert_type(chart.component(grid), Scatter)
     assert_type(chart.get_grid_lines(), tuple[GridLines, ...])
+    side: AxisSide = "right"
+    rail = Element.rect(0.0, 0.0, 12.0, 8.0)
+    assert_type(chart.component(rail, side=side, gap=4.0), Scatter)
+    components = chart.get_components()
+    assert_type(components, tuple[PlotComponent, ...])
+    item = components[0]
+    assert_type(item.side, AxisSide | None)
+    assert_type(item.gap, float)
+    assert_type(item.get_element(), Element | None)
+    assert_type(item.get_grid_lines(), GridLines | None)
+    assert_type(chart.component(item), Scatter)
+    chart.component(item, side="left", gap=2.0)
+    chart.component(rail, side="up")  # type: ignore[arg-type]
+    chart.component(rail, gap="4")  # type: ignore[arg-type]
     chart.component(axis)  # type: ignore[arg-type]
     Axis.from_panel(PanelPath.root().panel("hero"), AxisRef.x())
     Axis.from_panel("hero", "z")  # type: ignore[arg-type]
@@ -547,6 +561,10 @@ def owner_contract(destination: str) -> None:
     PlacePoint.project((LocalTimestamp(date(2024, 1, 1), 0, 0, 0), 1.))  # type: ignore[arg-type]
     PlacePoint.project(TextCoordinate.figure_fraction(0.5))  # type: ignore[arg-type]
     assert_type(Placement(asset, at=axis_point), Placement)
+    external_projection = (output, PanelPath.root())
+    assert_type(Placement(asset, at=axis_point, projection_from=external_projection), Placement)
+    assert_type(output.compose(asset, box=(0., 0., 20., 20.), projection_from=external_projection), Composite)
+    assert_type(plot.compose(asset, at=(0., 0.), projection_from=external_projection), Composite)
     composite = compose(output, asset=plot, at=point)
     assert_type(composite, Composite)
     assert_type(composite.output, Output)
@@ -555,6 +573,16 @@ def owner_contract(destination: str) -> None:
     assert_type(output.compose([Placement(asset, at=point)]), Composite)
     assert_type(Placement(Text("note"), at=point), Placement)
     assert_type(Placement(TextPanel("Heading", "Body"), box=(0., 0., 40., 20.)), Placement)
+    axis = Axis.bottom(window=(0, 1), major=[(0, "0"), (1, Text.math("x"))])
+    band = Ticks.major(axis)
+    assert_type(Placement(axis, at=point), Placement)
+    assert_type(Placement(band, box=(0., 0., 40., 20.)), Placement)
+    assert_type(compose(axis, []), Composite)
+    assert_type(compose(output, axis, at=(0., 0.)), Composite)
+    assert_type(output.compose(axis, at=(0., 0.)), Composite)
+    assert_type(output.compose([Placement(band, slot=(0, 1))]), Composite)
+    assert_type(canvas.compose(axis, at=(0., 0.)), Composite)
+    canvas.compose(GridLines.major(axis), at=(0., 0.))  # type: ignore[arg-type]
     guide = LegendGroup.entries([LegendEntry("key", LegendSymbol.fill(Color(1, 2, 3)))])
     legend = Legend.groups([guide])
     assert_type(Placement(legend, at=point), Placement)

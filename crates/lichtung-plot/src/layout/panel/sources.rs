@@ -1122,6 +1122,7 @@ pub(crate) fn labels_fit_for_source(
         projection,
         side,
         &crate::layout::fit::FitScope::root(),
+        false,
         None,
     ) {
         Ok(cells) => cells,

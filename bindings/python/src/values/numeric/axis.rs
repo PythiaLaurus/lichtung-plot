@@ -117,6 +117,11 @@ impl PyAxis {
         Ok((content, self.roots.pinned_roots(py)?))
     }
 
+    pub(crate) fn composition_snapshot(&self, py: Python<'_>) -> PyResult<(Axis, CallbackRoots)> {
+        let roots = self.roots.pinned_roots(py)?;
+        Ok((self.native.clone(), roots))
+    }
+
     pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Axis, AxisRoots)> {
         Ok((self.native.clone(), self.roots.snapshot(py)?))
     }

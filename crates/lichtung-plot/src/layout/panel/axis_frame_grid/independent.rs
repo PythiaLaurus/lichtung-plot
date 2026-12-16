@@ -2,6 +2,7 @@
 mod picking;
 pub(super) use picking::TickOwnerEmitter;
 
+use super::super::cells::LabelCell;
 use super::{Axis, AxisRef, AxisSide, FrozenAxisPlan, LineStyle, Point2D};
 use crate::coordinates::{Aspect, AxisScale, AxisSide as Edge, AxisSource};
 use crate::layout::fit::{FitScope, PlanError};
@@ -11,6 +12,9 @@ use crate::render::backend::{Backend, PlacedText};
 use crate::render::geometry::{GeometryBox, GeometrySnapshot};
 use crate::text::TextRequestContext;
 use crate::{Error, Result};
+
+// A bounded wide cell used only to measure intrinsic label footprints.
+const UNBOUNDED_LABEL_HALF: f64 = 1_125_899_906_842_624.0; // 2^50 CSS px
 
 pub(crate) struct AxisPanelPlan {
     edge: Edge,
@@ -206,6 +210,43 @@ impl AxisSource {
         owner: &crate::layout::PanelPath,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
+        self.measure_inner(
+            panel, range, categories, theme, binding, owner, scope, false,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "standalone measurement shares exact tick and label planning while allowing endpoint label overhang"
+    )]
+    pub(crate) fn measure_standalone(
+        &self,
+        panel: PixelRect,
+        range: (f64, f64),
+        categories: &[crate::layout::DisplayTick],
+        theme: &TextRequestContext<'_, '_>,
+        binding: NumericBinding<'_>,
+        owner: &crate::layout::PanelPath,
+        scope: &FitScope,
+    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
+        self.measure_inner(panel, range, categories, theme, binding, owner, scope, true)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one axis measurement path owns endpoint-overhang admission for Canvas and standalone roots"
+    )]
+    fn measure_inner(
+        &self,
+        panel: PixelRect,
+        range: (f64, f64),
+        categories: &[crate::layout::DisplayTick],
+        theme: &TextRequestContext<'_, '_>,
+        binding: NumericBinding<'_>,
+        owner: &crate::layout::PanelPath,
+        scope: &FitScope,
+        endpoint_overhang: bool,
+    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
         let mut counts = [None; 2];
         if !categories.is_empty() {
@@ -295,6 +336,7 @@ impl AxisSource {
             binding.operation,
             owner,
             scope,
+            endpoint_overhang,
         )
     }
 
@@ -363,6 +405,7 @@ impl AxisSource {
             operation,
             owner,
             scope,
+            false,
         )
     }
 
@@ -572,6 +615,7 @@ impl AxisSource {
             operation,
             owner,
             scope,
+            false,
         )
     }
 
@@ -680,6 +724,161 @@ impl AxisSource {
         })
     }
 
+    /// Parallel spacing burden for fixed exact labels: their actual ink
+    /// extents around centered anchors plus internal neighbor clearance. Root
+    /// feedback reserves the measured first/last overhang around the final spine.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "fixed tick extents, neighbor clearance and fit widths determine one natural spine span"
+    )]
+    pub(crate) fn fixed_parallel_span(
+        &self,
+        theme: &TextRequestContext<'_, '_>,
+        categories: &[crate::layout::DisplayTick],
+        range: (f64, f64),
+        binding: NumericBinding<'_>,
+        scope: &FitScope,
+    ) -> Result<Option<f64>> {
+        if self.is_borrowed()
+            || !self.visible
+            || self.minor_only
+            || !categories.is_empty()
+            || !self.major_labels(theme)
+        {
+            return Ok(None);
+        }
+        let spec = self.standalone_spec();
+        if !spec.has_exact() {
+            return Ok(None);
+        }
+        let role = theme.tick_text_appearance(self.orientation());
+        if role.hidden() {
+            return Ok(None);
+        }
+        let panel = PixelRect::new(0., 1024., 0., 1024.);
+        let projection = self.projection(panel, range)?;
+        let (tick_plan, _) = self
+            .select_major_ticks(
+                &projection,
+                range,
+                categories,
+                theme,
+                binding,
+                scope,
+                true,
+                false,
+            )
+            .map_err(PlanError::into_error)?;
+        if tick_plan.source != crate::layout::TickSource::EXACT || tick_plan.ticks.is_empty() {
+            return Ok(None);
+        }
+        let eligible = crate::data::source::collect_source((0..tick_plan.ticks.len()).map(Ok))?;
+        let side = self.orientation();
+        let wide_panel = PixelRect::new(
+            -UNBOUNDED_LABEL_HALF,
+            UNBOUNDED_LABEL_HALF,
+            -UNBOUNDED_LABEL_HALF,
+            UNBOUNDED_LABEL_HALF,
+        );
+        let mut labels: Vec<(f64, i64, i64, i64)> = Vec::new();
+        crate::data::source::reserve_source(&mut labels, tick_plan.ticks.len())?;
+        for (index, tick) in tick_plan.ticks.iter().enumerate() {
+            if !tick.label.tick_visible(role, index, &eligible) {
+                continue;
+            }
+            let cell = LabelCell {
+                center: 0.,
+                start: -UNBOUNDED_LABEL_HALF,
+                end: UNBOUNDED_LABEL_HALF,
+                inward: None,
+            };
+            let plan = tick
+                .measure_label(
+                    index,
+                    cell,
+                    side,
+                    wide_panel,
+                    UNBOUNDED_LABEL_HALF,
+                    theme,
+                    scope,
+                )
+                .map_err(PlanError::into_error)?;
+            let local = LabelCell::local(&plan, side)?;
+            let bounds = crate::layout::text::placement::footprint(local, &plan)?;
+            let (low, high) = if side == AxisSide::Bottom {
+                (bounds.x0, bounds.x1)
+            } else {
+                (bounds.y0, bounds.y1)
+            };
+            let start_need = crate::layout::kernel::ceil_spatial_quanta(-low)?;
+            let end_need = crate::layout::kernel::ceil_spatial_quanta(high)?;
+            let fit_need = crate::layout::kernel::ceil_spatial_quanta(plan.fit_width())?;
+            let position = if self.side.is_horizontal() {
+                let (x, _) = projection.project(tick.position, projection.y_range().0);
+                x / panel.width()
+            } else {
+                let (_, y) = projection.project(projection.x_range().0, tick.position);
+                y / panel.height()
+            };
+            labels.push((position, start_need, end_need, fit_need));
+        }
+        if labels.len() < 2 {
+            return Ok(None);
+        }
+        labels.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut required = 0.0_f64;
+        for (index, pair) in labels.windows(2).enumerate() {
+            let gap = pair[1].0 - pair[0].0;
+            if !gap.is_finite() || gap <= 0.0 {
+                return Ok(None);
+            }
+            let mut extent = pair[0].2.max(pair[1].1);
+            if index == 0 {
+                extent = extent.max(pair[0].1);
+            }
+            if index + 2 == labels.len() {
+                extent = extent.max(pair[1].2);
+            }
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "label extents are root-bounded layout quanta"
+            )]
+            let extent = extent as f64 / 1024.0;
+            let needed = 2.0 * (extent + crate::layout::LABEL_CLEARANCE) / gap;
+            required = required.max(needed);
+        }
+        for (index, label) in labels.iter().enumerate() {
+            let width_fraction = if index == 0 {
+                let mid = 0.5 * (label.0 + labels[1].0);
+                let start = 0.0_f64.min(2.0 * label.0 - mid);
+                mid - start
+            } else if index + 1 == labels.len() {
+                let previous = labels[index - 1].0;
+                let mid = 0.5 * (previous + label.0);
+                let end = 1.0_f64.max(2.0 * label.0 - mid);
+                end - mid
+            } else {
+                0.5 * (labels[index + 1].0 - labels[index - 1].0)
+            };
+            if !width_fraction.is_finite() || width_fraction <= 0.0 {
+                return Ok(None);
+            }
+            if self.side.is_horizontal() {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "fit extent is a root-bounded layout quantum"
+                )]
+                let fit = label.3 as f64 / 1024.0;
+                let needed = (fit + 2.0 * crate::layout::LABEL_CLEARANCE) / width_fraction;
+                required = required.max(needed);
+            }
+        }
+        if required <= 0.0 {
+            return Ok(None);
+        }
+        Ok(Some(crate::layout::kernel::required_length(required)?))
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "freezes both standalone and borrowed axis plans through one measurement path"
@@ -697,6 +896,7 @@ impl AxisSource {
         operation: &crate::font::canonical::OperationContext,
         owner: &crate::layout::PanelPath,
         scope: &FitScope,
+        endpoint_overhang: bool,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
         let standard = self.layout_inputs(theme)?;
@@ -712,6 +912,7 @@ impl AxisSource {
             &standard,
             scope,
             minor_scaled,
+            endpoint_overhang,
             None,
         )?;
         // Discontinuities belong to this spine, even with tick strokes off.

@@ -239,6 +239,10 @@ impl PanelProjectionMetadata {
 }
 
 impl CategoryProjectionMetadata {
+    pub(crate) fn contains_key(&self, key: &RawKey) -> bool {
+        self.index.contains_key(key)
+    }
+
     fn resolve_series(&self, category: &RawKey, series_key: &RawKey) -> Result<f64> {
         crate::operation::check()?;
         let Some(&category_index) = self.index.get(category) else {

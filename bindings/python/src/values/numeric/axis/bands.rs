@@ -37,6 +37,16 @@ impl PyTicks {
         let content = PanelContent::try_from(native).map_err(native_error)?;
         Ok((content, self.roots.pinned_roots(py)?))
     }
+
+    pub(crate) fn composition_snapshot(&self, py: Python<'_>) -> PyResult<(Ticks, CallbackRoots)> {
+        let native = self
+            .native
+            .as_ref()
+            .ok_or_else(super::super::cleared)?
+            .clone();
+        let roots = self.roots.pinned_roots(py)?;
+        Ok((native, roots))
+    }
 }
 
 #[pymethods]
