@@ -187,6 +187,10 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(sc.text_annotation(note), Scatter)
     assert_type(heat.heatmap_null_row_annotation(HeatmapNullRowAnnotation("x", text)), Heatmap)
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
+    assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5)), Scatter)
+    assert_type(sc.inset(rain, rect=LayoutRect.pixels(0.0, 0.0, 80.0, 60.0)), Scatter)
+    assert_type(PanelPath.root().inset(0), PanelPath)
+    sc.inset("child", rect=(0.0, 0.0, 0.5, 0.5))  # type: ignore[arg-type]
     sc.get_line_width_label()  # type: ignore[attr-defined]
     line.get_color_label()  # type: ignore[attr-defined]
 

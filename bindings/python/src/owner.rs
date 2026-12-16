@@ -229,6 +229,11 @@ impl<'a> Iterator for ComponentRootsIter<'a> {
     }
 }
 
+struct PlotInsetRoot {
+    panel: PanelPath,
+    roots: PlotRoots,
+}
+
 #[derive(Default)]
 struct PlotRoots {
     slots: [CallbackRoots; 20],
@@ -241,12 +246,22 @@ struct PlotRoots {
     axis_scale_overrides: Vec<AxisProjectionOverrideRoot>,
     components: Vec<ComponentRoots>,
     legend_content: crate::values::LegendContentRoots,
+    insets: Vec<PlotInsetRoot>,
 }
 
 impl PlotRoots {
     /// Write into an outer temporary so a partial failed copy is dropped only
     /// after the caller has released its PyO3 borrow.
     fn clone_into(&self, py: Python<'_>, target: &mut Self) -> PyResult<()> {
+        self.clone_into_with_prefix(py, target, &PanelPath::root())
+    }
+
+    fn clone_into_with_prefix(
+        &self,
+        py: Python<'_>,
+        target: &mut Self,
+        prefix: &PanelPath,
+    ) -> PyResult<()> {
         for (source, target) in self.slots.iter().zip(&mut target.slots) {
             *target = clone_roots(py, source)?;
         }
@@ -303,6 +318,20 @@ impl PlotRoots {
             target.components.push(roots.clone_refs(py)?);
         }
         target.legend_content = self.legend_content.clone_roots(py)?;
+        target
+            .insets
+            .try_reserve(self.insets.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for entry in &self.insets {
+            let mut roots = PlotRoots::default();
+            entry.roots.clone_into_with_prefix(py, &mut roots, prefix)?;
+            let panel = if prefix.is_root() {
+                entry.panel.clone()
+            } else {
+                prefix.prefixed(&entry.panel)
+            };
+            target.insets.push(PlotInsetRoot { panel, roots });
+        }
         Ok(())
     }
 
@@ -368,70 +397,79 @@ impl PlotRoots {
             .chain(self.legend_content.iter())
     }
 
-    fn capture_for_canvas(&self, py: Python<'_>) -> PyResult<RootCapture> {
-        let primary = &self.slots[CallbackSlot::PointColor.index()];
-        let point_layers = self
-            .layer_point_color
-            .values()
-            .filter(|roots| !roots.is_empty())
-            .count();
-        let extras = self
-            .layer_extra
-            .values()
-            .filter(|roots| !roots.is_empty())
-            .count();
-        let count = usize::from(!primary.is_empty())
-            .checked_add(point_layers)
-            .and_then(|count| count.checked_add(extras))
-            .and_then(|count| count.checked_add(2))
-            .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
-        let mut scoped = Vec::new();
+    fn push_capture(
+        scoped: &mut Vec<(PanelPath, ElementRootSlot, CallbackRoots)>,
+        panel: &PanelPath,
+        slot: ElementRootSlot,
+        roots: CallbackRoots,
+    ) -> PyResult<()> {
+        if roots.is_empty() {
+            return Ok(());
+        }
         scoped
-            .try_reserve(count)
+            .try_reserve(1)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        if !primary.is_empty() {
-            scoped.push((
-                PanelPath::root(),
-                ElementRootSlot::PointColor(LayerSlot::Primary),
-                clone_roots(py, primary)?,
-            ));
-        }
-        for (&slot_id, roots) in &self.layer_point_color {
-            if !roots.is_empty() {
-                scoped.push((
-                    PanelPath::root(),
-                    ElementRootSlot::PointColor(LayerSlot::Added(slot_id)),
-                    clone_roots(py, roots)?,
-                ));
-            }
-        }
-        for (&slot_id, roots) in &self.layer_extra {
-            if !roots.is_empty() {
-                scoped.push((
-                    PanelPath::root(),
-                    ElementRootSlot::LayerExtra(slot_id),
-                    clone_roots(py, roots)?,
-                ));
-            }
-        }
-        let roots =
-            Self::collect_iter(py, self.canvas_unscoped_iter(), self.canvas_unscoped_iter())?;
-        if !roots.is_empty() {
-            scoped.push((PanelPath::root(), ElementRootSlot::PlotRoots, roots));
-        }
-        let projection_roots = self.projection_pins(py)?;
-        if !projection_roots.is_empty() {
-            scoped.push((
-                PanelPath::root(),
-                ElementRootSlot::Projection,
-                projection_roots,
-            ));
-        }
+        scoped.push((panel.clone(), slot, roots));
+        Ok(())
+    }
+
+    fn capture_for_canvas(&self, py: Python<'_>) -> PyResult<RootCapture> {
+        let mut scoped = Vec::new();
+        self.capture_for_canvas_at(py, &PanelPath::root(), &mut scoped)?;
         Ok(RootCapture {
             scoped,
             roots: Vec::new(),
             projection_roots: Vec::new(),
         })
+    }
+
+    fn capture_for_canvas_at(
+        &self,
+        py: Python<'_>,
+        panel: &PanelPath,
+        scoped: &mut Vec<(PanelPath, ElementRootSlot, CallbackRoots)>,
+    ) -> PyResult<()> {
+        let primary = &self.slots[CallbackSlot::PointColor.index()];
+        if !primary.is_empty() {
+            Self::push_capture(
+                scoped,
+                panel,
+                ElementRootSlot::PointColor(LayerSlot::Primary),
+                clone_roots(py, primary)?,
+            )?;
+        }
+        for (&slot_id, roots) in &self.layer_point_color {
+            if !roots.is_empty() {
+                Self::push_capture(
+                    scoped,
+                    panel,
+                    ElementRootSlot::PointColor(LayerSlot::Added(slot_id)),
+                    clone_roots(py, roots)?,
+                )?;
+            }
+        }
+        for (&slot_id, roots) in &self.layer_extra {
+            if !roots.is_empty() {
+                Self::push_capture(
+                    scoped,
+                    panel,
+                    ElementRootSlot::LayerExtra(slot_id),
+                    clone_roots(py, roots)?,
+                )?;
+            }
+        }
+        let roots =
+            Self::collect_iter(py, self.canvas_unscoped_iter(), self.canvas_unscoped_iter())?;
+        Self::push_capture(scoped, panel, ElementRootSlot::PlotRoots, roots)?;
+        let projection_roots =
+            Self::collect_iter(py, self.projection_groups(), self.projection_groups())?;
+        Self::push_capture(scoped, panel, ElementRootSlot::Projection, projection_roots)?;
+        for entry in &self.insets {
+            entry
+                .roots
+                .capture_for_canvas_at(py, &entry.panel, scoped)?;
+        }
+        Ok(())
     }
 
     fn collect_iter<'a, I: Iterator<Item = &'a CallbackRoots>>(
@@ -451,15 +489,110 @@ impl PlotRoots {
         Ok(pins)
     }
 
+    fn projection_root_count(&self) -> PyResult<usize> {
+        let mut count = self.projection_groups().try_fold(0_usize, |count, roots| {
+            count
+                .checked_add(roots.len())
+                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
+        })?;
+        for entry in &self.insets {
+            count = count
+                .checked_add(entry.roots.projection_root_count()?)
+                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
+        }
+        Ok(count)
+    }
+
+    fn append_projection_roots(
+        &self,
+        py: Python<'_>,
+        pins: &mut Vec<Py<crate::callbacks::CallbackHolder>>,
+    ) {
+        for roots in self.projection_groups() {
+            pins.extend(roots.iter().map(|root| root.clone_ref(py)));
+        }
+        for entry in &self.insets {
+            entry.roots.append_projection_roots(py, pins);
+        }
+    }
+
     fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
-        Self::collect_iter(py, self.projection_groups(), self.projection_groups())
+        let count = self.projection_root_count()?;
+        let mut pins = Vec::new();
+        pins.try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        self.append_projection_roots(py, &mut pins);
+        Ok(pins)
+    }
+
+    fn non_projection_root_count(&self) -> PyResult<usize> {
+        let mut count = self
+            .non_projection_iter()
+            .try_fold(0_usize, |count, roots| {
+                count
+                    .checked_add(roots.len())
+                    .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
+            })?;
+        for entry in &self.insets {
+            count = count
+                .checked_add(entry.roots.non_projection_root_count()?)
+                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
+        }
+        Ok(count)
+    }
+
+    fn append_non_projection_roots(
+        &self,
+        py: Python<'_>,
+        pins: &mut Vec<Py<crate::callbacks::CallbackHolder>>,
+    ) {
+        for roots in self.non_projection_iter() {
+            pins.extend(roots.iter().map(|root| root.clone_ref(py)));
+        }
+        for entry in &self.insets {
+            entry.roots.append_non_projection_roots(py, pins);
+        }
     }
 
     fn non_projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        let count = self.non_projection_root_count()?;
+        let mut pins = Vec::new();
+        pins.try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        self.append_non_projection_roots(py, &mut pins);
+        Ok(pins)
+    }
+
+    fn own_non_projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
         Self::collect_iter(py, self.non_projection_iter(), self.non_projection_iter())
     }
 
-    fn pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+    fn all_root_count(&self) -> PyResult<usize> {
+        let mut count = self.all().try_fold(0_usize, |count, roots| {
+            count
+                .checked_add(roots.len())
+                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
+        })?;
+        for entry in &self.insets {
+            count = count
+                .checked_add(entry.roots.all_root_count()?)
+                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
+        }
+        Ok(count)
+    }
+
+    fn append_all_roots(
+        &self,
+        py: Python<'_>,
+        pins: &mut Vec<Py<crate::callbacks::CallbackHolder>>,
+    ) {
+        pins.extend(self.all().flatten().map(|root| root.clone_ref(py)));
+        for entry in &self.insets {
+            entry.roots.append_all_roots(py, pins);
+        }
+    }
+
+    fn own_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
         let count = self.all().try_fold(0_usize, |count, roots| {
             count
                 .checked_add(roots.len())
@@ -470,6 +603,70 @@ impl PlotRoots {
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         pins.extend(self.all().flatten().map(|root| root.clone_ref(py)));
         Ok(pins)
+    }
+
+    fn pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        let count = self.all_root_count()?;
+        let mut pins = Vec::new();
+        pins.try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        self.append_all_roots(py, &mut pins);
+        Ok(pins)
+    }
+
+    fn inset_count(&self) -> usize {
+        self.insets.len()
+    }
+
+    fn roots_at(&self, panel: &PanelPath) -> Option<&PlotRoots> {
+        fn find<'a>(roots: &'a PlotRoots, panel: &PanelPath) -> Option<&'a PlotRoots> {
+            for entry in &roots.insets {
+                if &entry.panel == panel {
+                    return Some(&entry.roots);
+                }
+                if let Some(found) = find(&entry.roots, panel) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        if panel.is_root() {
+            Some(self)
+        } else {
+            find(self, panel)
+        }
+    }
+
+    fn roots_at_mut(&mut self, panel: &PanelPath) -> Option<&mut PlotRoots> {
+        fn find_mut<'a>(roots: &'a mut PlotRoots, panel: &PanelPath) -> Option<&'a mut PlotRoots> {
+            if let Some(index) = roots.insets.iter().position(|entry| &entry.panel == panel) {
+                return Some(&mut roots.insets[index].roots);
+            }
+            for entry in &mut roots.insets {
+                if let Some(found) = find_mut(&mut entry.roots, panel) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        if panel.is_root() {
+            Some(self)
+        } else {
+            find_mut(self, panel)
+        }
+    }
+
+    fn prepare_inset(&mut self) -> PyResult<()> {
+        if self.insets.len() == self.insets.capacity() {
+            self.insets
+                .try_reserve(1)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn push_inset(&mut self, panel: PanelPath, roots: PlotRoots) {
+        self.insets.push(PlotInsetRoot { panel, roots });
     }
 
     fn prepare_slot(&mut self, slot: &CallbackSlot, incoming: &CallbackRoots) -> PyResult<()> {
@@ -723,13 +920,13 @@ impl PlotRoots {
         retired
     }
 
-    fn retain_layers(&mut self, active: &[usize]) -> Vec<CallbackRoots> {
+    fn retain_layers_where(&mut self, active: impl Fn(usize) -> bool) -> Vec<CallbackRoots> {
         let mut retired = Vec::new();
         let drop_pc_ids: Vec<usize> = self
             .layer_point_color
             .keys()
             .copied()
-            .filter(|id| !active.contains(id))
+            .filter(|id| !active(*id))
             .collect();
         for id in drop_pc_ids {
             if let Some(old) = self.layer_point_color.remove(&id) {
@@ -742,7 +939,7 @@ impl PlotRoots {
             .layer_extra
             .keys()
             .copied()
-            .filter(|id| !active.contains(id))
+            .filter(|id| !active(*id))
             .collect();
         for id in drop_ids {
             if let Some(old) = self.layer_extra.remove(&id) {
@@ -758,7 +955,7 @@ impl PlotRoots {
                 target.color_label_scale().is_some_and(|sref| {
                     matches!(
                         sref.slot(),
-                        lichtung_plot::elements::LayerSlot::Added(id) if !active.contains(&id)
+                        lichtung_plot::elements::LayerSlot::Added(id) if !active(id)
                     )
                 })
             })
@@ -774,9 +971,20 @@ impl PlotRoots {
         retired
     }
 
+    fn retain_layers(&mut self, active: &[usize]) -> Vec<CallbackRoots> {
+        self.retain_layers_where(|id| active.contains(&id))
+    }
+
+    fn remove_layers(&mut self, removed: &[usize]) -> Vec<CallbackRoots> {
+        self.retain_layers_where(|id| !removed.contains(&id))
+    }
+
     fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
         for root in self.all().flatten() {
             visit.call(root)?;
+        }
+        for entry in &self.insets {
+            entry.roots.traverse(visit)?;
         }
         Ok(())
     }
