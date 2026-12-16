@@ -2860,7 +2860,29 @@ A `PanelPath` retains the complete ancestor prefix: each Canvas level resolves
 namespace (names may repeat in different subgrids), and covered nonanchor cells
 are not selectable. Nested slot/report nodes, content panels and `plot_area`
 selectors remain distinct in the frozen `LayoutReport`, including reserved or
-vacant child slots. Reports, text owners, pick records, paint batches, local
+vacant child slots. `RectRef::slot(row, column)` and
+`Placement::in_slot(item, row, column)?` continue to address the root grid by
+default; `.slot_owner(grid_path)?` binds a slot target to its owning Grid's
+`PanelPath` (canonical grid/free-panel steps or per-level names, including
+same-name subtrees and `Canvas::free()` ancestors) and explicitly rejects
+non-slot targets. Frozen `ReservedSlot` and `VacantSlot` layout nodes retain
+their full canonical `rect_ref` with owner prefix, and `LayoutReport::rect`
+resolves owned slots against frozen level declarations without falling back to
+the root grid. Owned slot references work across `BoxTarget`, `PlacePoint`,
+cross-rectangle axes/corners, `Output::compose` (with closed multi-level paint
+boundaries and clipping without re-rendering or flattening the base), and
+editable `Canvas::panel_placement` / atomic `place_panel_placement` (laying out
+in the reserved anchor's full spanning box under the owning Canvas's effective
+theme while leaving slot occupancy, spans, and `is_filled` unchanged, and
+atomically rejecting covered cells, ordinary holes, vacant template slots,
+invalid owners, and frozen paint boundaries). In `36a` recipes,
+`SlotReference` adds an optional `owner` encoded through the `PanelPath` codec
+(`slot = [row, column]` stays root; omitting `owner` defaults to root,
+`PanelPath` segments decode and validate `{ free_panel = id }` for canonical
+`PanelStep::Free` paths alongside grid/named segments, and round-trips preserve
+non-root owners); Canvas recipes still reject nested Canvas bodies, free
+panels, and non-root floating slot owners without falling back to the root
+grid. Reports, text owners, pick records, paint batches, local
 transforms, global projections and fit failures use the full prefixed path or
 component address; a child's local `(0, 0)` is never treated as the root.
 Frozen projection lookup and inverse projection reuse the accepted global
@@ -2870,11 +2892,11 @@ Nested Canvases intentionally reject unsupported structures at addition or
 preparation time instead of dropping them: standalone or borrowed axes,
 authored legend panels, shared Canvas legends, column/row headers and row
 titles, cross-panel range or scale groups, fixed/frozen panel content,
-Matrix/Marginal/faceted plots, and chart `GridLines`. Canvas recipe capture
-(`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas
-content explicitly; element access/editing through a nested Canvas path is not
-yet exposed and rejects explicitly. Existing root-only paths, plots, picking,
-fonts and free-panel behavior are unchanged.
+embedded child `slot_placements`, Matrix/Marginal/faceted plots, and chart
+`GridLines`. Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe
+parsing reject nested Canvas content explicitly; element access/editing through
+a nested Canvas path is not yet exposed and rejects explicitly. Existing
+root-only paths, plots, picking, fonts and free-panel behavior are unchanged.
 
 Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
 row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`

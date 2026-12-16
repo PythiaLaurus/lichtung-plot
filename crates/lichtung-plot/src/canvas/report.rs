@@ -194,11 +194,7 @@ impl Canvas {
                 let allocated = Rect::from_panel(allocation, root_height)?;
                 let mut node = match state {
                     GridCellState::Reserved | GridCellState::Vacant => {
-                        let rect_ref = if scope.is_root_level() {
-                            Some(RectRef::slot(row, column))
-                        } else {
-                            None
-                        };
+                        let rect_ref = Some(RectRef::slot_in(prefix.clone(), row, column));
                         let mut node = LayoutNode::new(
                             owner,
                             if state == GridCellState::Reserved {

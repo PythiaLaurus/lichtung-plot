@@ -173,16 +173,15 @@ impl FrozenComposition {
         })
     }
 
-    fn add(
+    fn add<'a>(
         &mut self,
-        items: impl IntoIterator<Item = Placement>,
+        items: impl IntoIterator<Item = (Placement, Option<&'a crate::Theme>)>,
         expand: bool,
-        parent_theme: Option<&crate::Theme>,
     ) -> Result<()> {
         let first = self.placements.len();
         let mut extent = self.extent;
         let mut unresolved = Vec::new();
-        for (index, item) in items.into_iter().enumerate() {
+        for (index, (item, parent_theme)) in items.into_iter().enumerate() {
             operation::checkpoint()?;
             let prepared = (|| {
                 let cut = item
@@ -377,7 +376,11 @@ impl Composite {
     ) -> Result<Self> {
         let base = base.prepare(None, None, None, None, None)?;
         Ok(Self {
-            output: Output::new(prepare_scene(base, items, options, parent_theme)?),
+            output: Output::new(prepare_scene(
+                base,
+                items.into_iter().map(|item| (item, parent_theme)),
+                options,
+            )?),
         })
     }
 
@@ -518,15 +521,14 @@ impl Composite {
     }
 }
 
-fn prepare_scene(
+fn prepare_scene<'a>(
     base: FixedSource,
-    items: impl IntoIterator<Item = Placement>,
+    items: impl IntoIterator<Item = (Placement, Option<&'a crate::Theme>)>,
     options: ComposeOptions,
-    parent: Option<&crate::Theme>,
 ) -> Result<crate::scene::RenderedScene> {
     operation::phase(crate::errors::OperationPhase::Prepare)?;
     let mut plan = FrozenComposition::new(base)?;
-    plan.add(items, options.expand_canvas, parent)?;
+    plan.add(items, options.expand_canvas)?;
     let size = plan.size();
     let report = plan.report().cloned();
     operation::phase(crate::errors::OperationPhase::Freeze)?;
@@ -539,16 +541,14 @@ fn prepare_scene(
     Ok(scene)
 }
 
-pub(crate) fn append_slot_placements(
+pub(crate) fn append_slot_placements<'a>(
     base: Output,
-    items: &[Placement],
-    parent: &crate::Theme,
+    items: impl IntoIterator<Item = (Placement, &'a crate::Theme)>,
 ) -> Result<crate::scene::RenderedScene> {
     prepare_scene(
         FixedSource::Frozen(base),
-        items.iter().cloned(),
+        items.into_iter().map(|(item, parent)| (item, Some(parent))),
         ComposeOptions::default(),
-        Some(parent),
     )
 }
 
