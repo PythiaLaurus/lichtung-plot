@@ -170,6 +170,65 @@ struct AxisProjectionOverrideRoot {
     roots: CallbackRoots,
 }
 
+pub(crate) enum ComponentRoots {
+    GridLines(AxisRoots),
+    Element(CallbackRoots),
+}
+
+impl ComponentRoots {
+    pub(crate) fn grid_lines(roots: AxisRoots) -> Self {
+        Self::GridLines(roots)
+    }
+
+    pub(crate) fn element(roots: CallbackRoots) -> Self {
+        Self::Element(roots)
+    }
+
+    pub(crate) fn grid_roots(&self) -> Option<&AxisRoots> {
+        match self {
+            Self::GridLines(roots) => Some(roots),
+            Self::Element(_) => None,
+        }
+    }
+
+    pub(crate) fn element_roots(&self) -> Option<&CallbackRoots> {
+        match self {
+            Self::GridLines(_) => None,
+            Self::Element(roots) => Some(roots),
+        }
+    }
+
+    fn root_groups(&self) -> ComponentRootsIter<'_> {
+        match self {
+            Self::GridLines(roots) => ComponentRootsIter::GridLines(roots.groups().into_iter()),
+            Self::Element(roots) => ComponentRootsIter::Element(std::iter::once(roots)),
+        }
+    }
+
+    fn clone_refs(&self, py: Python<'_>) -> PyResult<Self> {
+        match self {
+            Self::GridLines(roots) => Ok(Self::GridLines(roots.clone_refs(py)?)),
+            Self::Element(roots) => Ok(Self::Element(clone_roots(py, roots)?)),
+        }
+    }
+}
+
+enum ComponentRootsIter<'a> {
+    GridLines(std::array::IntoIter<&'a CallbackRoots, 4>),
+    Element(std::iter::Once<&'a CallbackRoots>),
+}
+
+impl<'a> Iterator for ComponentRootsIter<'a> {
+    type Item = &'a CallbackRoots;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::GridLines(iter) => iter.next(),
+            Self::Element(iter) => iter.next(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct PlotRoots {
     slots: [CallbackRoots; 20],
@@ -180,7 +239,7 @@ struct PlotRoots {
     extra: CallbackRoots,
     projection_extra: CallbackRoots,
     axis_scale_overrides: Vec<AxisProjectionOverrideRoot>,
-    grid_lines: Vec<AxisRoots>,
+    components: Vec<ComponentRoots>,
     legend_content: crate::values::LegendContentRoots,
 }
 
@@ -237,11 +296,11 @@ impl PlotRoots {
                 });
         }
         target
-            .grid_lines
-            .try_reserve(self.grid_lines.len())
+            .components
+            .try_reserve(self.components.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for roots in &self.grid_lines {
-            target.grid_lines.push(roots.clone_refs(py)?);
+        for roots in &self.components {
+            target.components.push(roots.clone_refs(py)?);
         }
         target.legend_content = self.legend_content.clone_roots(py)?;
         Ok(())
@@ -257,7 +316,7 @@ impl PlotRoots {
             .chain(std::iter::once(&self.extra))
             .chain(std::iter::once(&self.projection_extra))
             .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
-            .chain(self.grid_lines.iter().flat_map(AxisRoots::groups))
+            .chain(self.components.iter().flat_map(ComponentRoots::root_groups))
             .chain(self.legend_content.iter())
     }
 
@@ -287,7 +346,7 @@ impl PlotRoots {
             .chain(self.layer_point_color.values())
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
-            .chain(self.grid_lines.iter().flat_map(AxisRoots::groups))
+            .chain(self.components.iter().flat_map(ComponentRoots::root_groups))
             .chain(self.legend_content.iter())
     }
 
@@ -305,7 +364,7 @@ impl PlotRoots {
             .chain(self.matrix.values())
             .chain(self.dynamic.values())
             .chain(std::iter::once(&self.extra))
-            .chain(self.grid_lines.iter().flat_map(AxisRoots::groups))
+            .chain(self.components.iter().flat_map(ComponentRoots::root_groups))
             .chain(self.legend_content.iter())
     }
 
@@ -524,17 +583,25 @@ impl PlotRoots {
         }
     }
 
-    fn prepare_grid_line(&mut self) -> PyResult<()> {
-        if self.grid_lines.len() == self.grid_lines.capacity() {
-            self.grid_lines
+    pub(crate) fn component_count(&self) -> usize {
+        self.components.len()
+    }
+
+    pub(crate) fn component_roots(&self, index: usize) -> Option<&ComponentRoots> {
+        self.components.get(index)
+    }
+
+    fn prepare_component(&mut self) -> PyResult<()> {
+        if self.components.len() == self.components.capacity() {
+            self.components
                 .try_reserve(1)
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         }
         Ok(())
     }
 
-    fn push_grid_line(&mut self, roots: AxisRoots) {
-        self.grid_lines.push(roots);
+    fn push_component(&mut self, roots: ComponentRoots) {
+        self.components.push(roots);
     }
 
     fn replace(&mut self, slot: CallbackSlot, incoming: CallbackRoots) -> CallbackRoots {

@@ -211,6 +211,7 @@ __all__: list[str] = [
     "AxisOptions",
     "Ticks",
     "GridLines",
+    "PlotComponent",
     "CategoryLabelSelection",
     "AxisScale",
     "AxisInterval",
@@ -6895,7 +6896,7 @@ class CancelToken:
     def is_cancelled(self) -> bool: ...
 
 _ComposeSource: TypeAlias = (
-    _Canvas | _Plot | ImageAsset | Output | Composite | Text | TextPanel
+    _Canvas | _Plot | ImageAsset | Output | Composite | Text | TextPanel | Axis | Ticks
     | Legend | LegendGroup | LegendEntry | LegendSymbol
     | Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | ElementRef
     | str | PathLike[str] | PathLike[bytes]
@@ -6904,6 +6905,7 @@ _ComposeItems: TypeAlias = _ComposeSource | Placement | Sequence[Placement]
 _ComposeSlot: TypeAlias = tuple[int, int] | RectRef
 _ComposeBox: TypeAlias = Rect | RectRef | BoxTarget | tuple[float, float, float, float]
 _ComposePoint: TypeAlias = PlacePoint | tuple[float, float]
+_ComposeProjectionFrom: TypeAlias = PanelPath | tuple[Output, PanelPath]
 
 @final
 class Placement:
@@ -6913,7 +6915,7 @@ class Placement:
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, projection_from: PanelPath | None = None,
+        boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
         image_rendering: ImageRendering | None = None,
         cancel: CancelToken | None = None,
     ) -> Placement: ...
@@ -7050,7 +7052,7 @@ class Composite:
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, projection_from: PanelPath | None = None,
+        boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
         image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
@@ -7066,7 +7068,9 @@ class ImageAsset:
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, image_rendering: ImageRendering | None = None,
+        boundary: BoundaryRef | None = None,
+        projection_from: _ComposeProjectionFrom | None = None,
+        image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
     @staticmethod
@@ -7168,7 +7172,7 @@ class Output:
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, projection_from: PanelPath | None = None,
+        boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
         image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
@@ -7556,7 +7560,14 @@ class _PlotOwner:
     ) -> SecondaryAxis | None: ...
     def coordinates(self, coords: Coordinates) -> None: ...
     def get_coordinates(self) -> Coordinates: ...
-    def component(self, item: GridLines) -> None: ...
+    def component(
+        self,
+        item: GridLines | Element | PlotComponent,
+        *,
+        side: AxisSide | None = None,
+        gap: float | None = None,
+    ) -> None: ...
+    def get_components(self) -> tuple[PlotComponent, ...]: ...
     def get_grid_lines(self) -> tuple[GridLines, ...]: ...
     def coordinate_grid(
         self, coordinates: Coordinates, name: str | None,
@@ -8490,6 +8501,16 @@ class GridLines(Generic[_AxisDomain, _AxisPosition, _AxisPolicy]):
     def is_minor(self) -> bool: ...
     def get_axis(self) -> Axis[_AxisDomain, _AxisPosition, _AxisPolicy]: ...
     def __eq__(self, other: object) -> bool: ...
+
+@final
+class PlotComponent:
+    def __new__(cls, _unavailable: NoReturn, /) -> PlotComponent: ...
+    @property
+    def side(self) -> AxisSide | None: ...
+    @property
+    def gap(self) -> float: ...
+    def get_element(self) -> Element | None: ...
+    def get_grid_lines(self) -> GridLines | None: ...
 
 @final
 class AxisScale:

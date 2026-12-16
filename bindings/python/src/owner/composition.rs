@@ -81,6 +81,21 @@ fn native_content(
     if let Ok(panel) = value.extract::<PyRef<'_, crate::values::text_owners::PyTextPanel>>() {
         return Ok(Some((CompositionSource::from(&panel.native), Vec::new())));
     }
+    if let Ok(axis) = value.cast::<crate::values::numeric::PyAxis>() {
+        let (native, roots) = axis.get().composition_snapshot(py)?;
+        let source = CompositionSource::try_from(native).map_err(crate::native_error)?;
+        return Ok(Some((source, roots)));
+    }
+    if let Ok(ticks) = value.cast::<crate::values::numeric::PyTicks>() {
+        let (native, roots) = ticks.try_borrow()?.composition_snapshot(py)?;
+        let source = CompositionSource::try_from(native).map_err(crate::native_error)?;
+        return Ok(Some((source, roots)));
+    }
+    if value.is_instance_of::<crate::values::numeric::PyGridLines>() {
+        return Err(crate::data_error(
+            "GridLines placement is not yet supported; attach it to a Plot with Plot.component",
+        ));
+    }
     Ok(None)
 }
 
@@ -305,6 +320,40 @@ impl PyPlacement {
     }
 }
 
+fn parse_projection_from(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(lichtung_plot::composition::ProjectionFrom, CallbackRoots)> {
+    if let Ok(panel) = value.extract::<PyRef<'_, crate::values::data::access::PyPanelPath>>() {
+        return Ok((panel.native.clone().into(), Vec::new()));
+    }
+    let py = value.py();
+    let pair = value.cast::<PyTuple>().map_err(|_| {
+        PyTypeError::new_err("projection_from requires a PanelPath or a (Output, PanelPath) tuple")
+    })?;
+    if pair.len() != 2 {
+        return Err(PyTypeError::new_err(
+            "projection_from requires a PanelPath or a (Output, PanelPath) tuple",
+        ));
+    }
+    let output = pair
+        .get_item(0)?
+        .extract::<PyRef<'_, PyOutput>>()
+        .map_err(|_| {
+            PyTypeError::new_err("external projection_from requires an Output supplier")
+        })?;
+    let panel = pair
+        .get_item(1)?
+        .extract::<PyRef<'_, crate::values::data::access::PyPanelPath>>()
+        .map_err(|_| PyTypeError::new_err("external projection_from requires a PanelPath"))?;
+    let roots = callbacks::clone_roots(py, &output.roots)?;
+    let identities = output
+        .native
+        .projection_transform_ids_in(&panel.native)
+        .map_err(crate::native_error)?;
+    let roots = callbacks::retain_projection_roots(py, roots, identities.cloned())?;
+    Ok(((&output.native, panel.native.clone()).into(), roots))
+}
+
 fn reserved_reference(value: &Bound<'_, PyAny>) -> PyResult<RectRef> {
     if let Ok(reference) = value.extract::<PyRef<'_, PyRectRef>>() {
         if reference.native.reservation_anchor().is_none() {
@@ -341,7 +390,7 @@ impl PyPlacement {
         #[pyo3(from_py_with=crate::input::numeric_argument)] width: Option<f64>,
         #[pyo3(from_py_with=crate::input::numeric_argument)] height: Option<f64>,
         boundary: Option<PyRef<'_, PyBoundaryRef>>,
-        projection_from: Option<PyRef<'_, crate::values::data::access::PyPanelPath>>,
+        projection_from: Option<&Bound<'_, PyAny>>,
         image_rendering: Option<&str>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Self> {
@@ -393,8 +442,11 @@ impl PyPlacement {
         if let Some(boundary) = boundary {
             native = native.at_boundary(boundary.native.clone());
         }
-        if let Some(panel) = projection_from {
-            native = native.projection_from(panel.native.clone());
+        let mut projection_roots = captured.projection_roots;
+        if let Some(value) = projection_from {
+            let (projection, supplier_roots) = parse_projection_from(value)?;
+            native = native.projection_from(projection);
+            append_roots(&mut projection_roots, supplier_roots)?;
         }
         if let Some(rendering) = image_rendering {
             native = native.image_rendering(rendering.parse().map_err(crate::native_error)?);
@@ -403,7 +455,7 @@ impl PyPlacement {
         Ok(Self {
             native: Some(native),
             roots: captured.roots,
-            projection_roots: captured.projection_roots,
+            projection_roots,
         })
     }
 

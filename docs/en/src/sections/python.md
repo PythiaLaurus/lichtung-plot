@@ -113,8 +113,9 @@ nested reserved or vacant slot anchors with
 accepting `PanelPath`, `(row, column)` or panel name, including canonical
 free-panel paths) and pass them directly to `LayoutReport.rect`,
 `Placement(..., slot=/box=)`, `Canvas.panel(Placement)` and `Output.compose`.
-Nested Canvas levels support standalone axes, borrowed axes, Plot `GridLines`,
-fixed images and frozen content through the same native pipeline. A single-step
+Nested Canvas levels support standalone axes, borrowed axes, Plot `GridLines`
+and local `Element` rail components, fixed images and frozen content through the
+same native pipeline. A single-step
 borrowed name resolves only within its declaring level and never falls back to
 an outer Canvas; use a multi-step `PanelPath` to borrow downward. Nested fixed
 images and frozen content keep their own frame and do not expose the frozen
@@ -123,8 +124,9 @@ image's internal axes or projections as layers of the enclosing Canvas. See
 unsupported boundaries.
 
 `Element.group(children).layout(layout)` attaches a responsive component layout
-to a standalone local `Canvas` group (in a grid, split or free panel). Pass the
-built-in `layout.BadgeLayout()` or any user object satisfying the
+to a standalone local `Canvas` group (in a grid, split or free panel) or to a
+root `Element.group` attached as a Plot component rail. Pass the built-in
+`layout.BadgeLayout()` or any user object satisfying the
 `layout.ComponentLayout` typing `Protocol` (`intrinsic(ctx)` returning
 `layout.Requirements(hard, preferred, width_dependent)` and
 `measure(ctx, constraints)` returning a native `layout.ComponentPlan` or
@@ -156,6 +158,14 @@ with original-type `.window` readback, and `SecondaryAxis.ticks(...)` accepts
 `(position, str | Text)` pairs with numeric or exact temporal positions (Full
 recipes still explicitly reject non-literal rich secondary ticks; floating axes
 are unchanged).
+Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
+`compose(...)` and `Placement` directly, including `at`, `box` and reserved
+`slot` targets. They retain structured exact labels, snapshot and pin callback
+roots during work, propagate original exceptions unchanged, and release
+locator/formatter roots after freezing so readback and exports do not rerun
+callbacks. Borrowed `Axis.from_panel(...)`, `GridLines` and standalone axis
+placement recipes are explicitly rejected in composition (see
+`specs/05_LAYOUT_SYSTEM.md`).
 `coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture plot
 gridlines from independent or borrowed axes (`get_axis()` returns the original
 declaration with the same generic type and `is_minor` is read-only). Attach one
@@ -163,6 +173,39 @@ with `plot.component(component)`, which returns the same plot, and read the live
 declarations in order through `plot.get_grid_lines()`. They use the native
 gridline path, so unsupported targets and types report native errors, callbacks
 stay with real plot/Canvas/readback roots, and tick formatters are never called.
+
+`plot.component(item, *, side=None, gap=None)` also attaches a supported local
+`Element` rail (static geometry, local text or a root responsive group) and
+returns the same plot. Bare elements require an explicit `side` of `"bottom"`,
+`"left"`, `"top"` or `"right"` and accept an exact finite nonnegative
+CSS-pixel `gap` (default zero); explicit options follow native
+`ComponentOptions` semantics, GridLines reject `side` or `gap`, and unsupported
+elements or targets report native errors. Attachment snapshots the declaration
+and real callback roots through native `Plot::component` / `component_with`,
+including custom `layout.ComponentLayout` callbacks on a root group, without a
+Python shadow layout; a failed attachment leaves existing components and roots
+unchanged. `plot.get_components()` reads ordered `layout.PlotComponent` snapshot
+views with read-only `side` and `gap` plus `get_element()` /
+`get_grid_lines()`. Passing a view back to `plot.component(view)` reattaches it
+with its Element side/gap and GridLines breaks preserved; overriding only
+`side` or `gap` on a readback Element view keeps the other carried option, and
+giving both overrides both. `plot.get_grid_lines()` still returns only gridline
+declarations in order. Callback roots stay alive through Plot/Canvas owners,
+copies, readback views and snapshots, release with GC, and preserve native
+re-entrancy and original Python exception behavior. Floating components and
+other component kinds are not part of this Python API yet.
+
+```python
+from lichtung_plot import Element, scatter
+from lichtung_plot.layout import BadgeLayout
+
+rail = Element.group([Element.rect(0.0, 0.0, 12.0, 8.0)]).layout(BadgeLayout())
+plot = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(rail, side="right", gap=4.0)
+view = plot.get_components()[0]
+assert view.side == "right" and view.gap == 4.0
+copy = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(view)
+```
+
 `guides.Legend.groups([...])` stacks independent `LegendGroup` sections in one
 panel. `plot.legend_content(prepend=..., append=..., edit=...)` and
 `canvas.legend_content(...)` add ordered `LegendGroup` sections around the

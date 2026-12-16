@@ -25,7 +25,7 @@ from . import _native
 from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
-from .coordinates import DataClip, Transform2D
+from .coordinates import AxisSide, DataClip, Transform2D
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import (
     DomainUseValue,
@@ -45,7 +45,7 @@ from .elements import (
 )
 from .formatting import NumericTarget, _FixedNumericTarget
 from .guides import LegendContent, LegendEdit, LegendGroup, LegendRef
-from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PositionComponent, TrackSize
+from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -142,7 +142,7 @@ def _is_set(value: object) -> bool:
     return value is not _UNSET
 
 if TYPE_CHECKING:
-    from .composition import _CompositionInput
+    from .composition import _CompositionInput, _ProjectionFrom
     from typing import Any
     from .text import TextSyntax
 
@@ -776,10 +776,20 @@ class Plot(_Handle):
     def get_coordinates(self) -> Coordinates:
         return self._owner.get_coordinates()
 
-    def component(self: _P, item: GridLines) -> _P:
-        """Attach a gridline component and return this same plot."""
-        self._owner.component(item)
+    def component(
+        self: _P,
+        item: GridLines | Element | PlotComponent,
+        *,
+        side: AxisSide | None = None,
+        gap: float | None = None,
+    ) -> _P:
+        """Attach a GridLines component or local Element rail and return the same plot."""
+        self._owner.component(item, side=side, gap=gap)
         return self
+
+    def get_components(self) -> tuple[PlotComponent, ...]:
+        """Read attached GridLines and Element rail components in declaration order."""
+        return self._owner.get_components()
 
     def get_grid_lines(self) -> tuple[GridLines, ...]:
         """Read attached gridline components in declaration order."""
@@ -1020,6 +1030,7 @@ class Plot(_Handle):
         fit: ObjectFit | None = None, position: PositionInput | None = None,
         anchor: _AnchorInput | None = None, width: float | None = None,
         height: float | None = None, boundary: BoundaryRef | None = None,
+        projection_from: _ProjectionFrom | None = None,
         image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
         cancel: CancelToken | None = None,
     ) -> Composite:
@@ -1027,8 +1038,8 @@ class Plot(_Handle):
         return _compose(
             self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
             anchor=anchor, width=width, height=height, boundary=boundary,
-            image_rendering=image_rendering, expand_canvas=expand_canvas,
-            cancel=cancel,
+            projection_from=projection_from, image_rendering=image_rendering,
+            expand_canvas=expand_canvas, cancel=cancel,
         )
     def render(self, *, cancel: CancelToken | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
@@ -4470,6 +4481,7 @@ class Canvas:
         fit: ObjectFit | None = None, position: PositionInput | None = None,
         anchor: _AnchorInput | None = None, width: float | None = None,
         height: float | None = None, boundary: BoundaryRef | None = None,
+        projection_from: _ProjectionFrom | None = None,
         image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
         cancel: CancelToken | None = None,
     ) -> Composite:
@@ -4477,8 +4489,8 @@ class Canvas:
         return _compose(
             self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
             anchor=anchor, width=width, height=height, boundary=boundary,
-            image_rendering=image_rendering, expand_canvas=expand_canvas,
-            cancel=cancel,
+            projection_from=projection_from, image_rendering=image_rendering,
+            expand_canvas=expand_canvas, cancel=cancel,
         )
     def render(self, *, cancel: CancelToken | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
