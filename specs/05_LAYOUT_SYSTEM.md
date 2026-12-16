@@ -3284,8 +3284,15 @@ declarations in attachment order (no element or gridline payload copies) with
 `get_side()`, `get_gap()`, `get_element()` and `get_grid_lines()` readback;
 cloning a view entry is lightweight and accepted by `component` or
 `component_with`, revalidating the original declaration and preserving
-GridLines breaks. Owned and borrowed elements are accepted, and the ndarray and
-Polars adapters forward `component_with` and `get_components`.
+GridLines breaks as well as a rail view's side and gap. A bare live
+`Element` still requires an explicit side through `component_with`; explicit
+options in `component_with` override options carried by a view. Rail
+declaration identities are generated and stored once at attachment, so
+repeated renders of the same owner preserve references, attaching the same
+element on two sides gives distinct identities, and installing a nested Canvas
+under a new ancestor retires old rail references while unchanged Canvas clones
+retain installed identities. Owned and borrowed elements are accepted, and the
+ndarray and Polars adapters forward `component_with` and `get_components`.
 
 `Plot::component(item)` keeps its existing data-area behavior for
 `GridLines`; passing `ComponentOptions` with `GridLines` explicitly rejects

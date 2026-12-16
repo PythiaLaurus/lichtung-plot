@@ -832,6 +832,17 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    pub(crate) fn has_rail_components(&self) -> bool {
+        self.placements.has_rail_components()
+    }
+
+    pub(crate) fn refresh_rail_identities(&mut self) -> Result<(), Error> {
+        if self.has_rail_components() {
+            Arc::make_mut(&mut self.placements).refresh_rail_identities()?;
+        }
+        Ok(())
+    }
+
     /// Replace a guide role's layout default for Shared and independent Canvas guides.
     #[must_use]
     pub fn guide_text_layout(

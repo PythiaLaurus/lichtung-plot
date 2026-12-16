@@ -1513,8 +1513,10 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Attach a plot component to its default destination.
     ///
     /// [`crate::coordinates::GridLines`] attach to the data area. Local
-    /// [`crate::Element`] rails require an explicit physical side through
-    /// [`Self::component_with`] and are rejected here with a guiding error.
+    /// [`crate::Element`] rails require a physical side: bare elements are
+    /// rejected here with a guiding error through [`Self::component_with`],
+    /// while a view obtained from [`Self::get_components`] carries its original
+    /// side and gap and may be reattached directly.
     pub fn component(
         mut self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1557,7 +1559,13 @@ impl<K: crate::kind::Marker> Plot<K> {
                     .push(super::description::ComponentOrder::GridLines(index));
                 Ok(self)
             }
-            super::description::PlotComponentKind::Element(_) => Err(crate::Error::Data(
+            super::description::PlotComponentKind::Element {
+                declaration,
+                options: Some(options),
+            } => self.attach_element_rail(*declaration, options),
+            super::description::PlotComponentKind::Element {
+                options: None, ..
+            } => Err(crate::Error::Data(
                 "Element components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
                     .into(),
             )),
@@ -1567,10 +1575,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Attach one component with explicit placement options.
     ///
     /// Local [`crate::Element`] rails accept one of the four physical sides and
-    /// an exact CSS-pixel gap. Gridlines have no side option and keep their
+    /// an exact CSS-pixel gap. Explicit options override any side or gap carried
+    /// by a reattached view. Gridlines have no side option and keep their
     /// default data-area behavior through [`Self::component`].
     pub fn component_with(
-        mut self,
+        self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
         options: crate::layout::ComponentOptions,
     ) -> crate::Result<Self> {
@@ -1580,37 +1589,42 @@ impl<K: crate::kind::Marker> Plot<K> {
                 "GridLines components do not accept side or gap options; use Plot::component(item)"
                     .into(),
             )),
-            super::description::PlotComponentKind::Element(declaration) => {
-                let side = options.get_side();
-                let gap = options.get_gap();
-                let payload = self.description.payload_mut();
-                if payload.element_components.len() == payload.element_components.capacity() {
-                    let additional = payload.element_components.capacity().max(4);
-                    crate::data::source::reserve_source(
-                        &mut payload.element_components,
-                        additional,
-                    )?;
-                }
-                if payload.component_order.len() == payload.component_order.capacity() {
-                    let additional = payload.component_order.capacity().max(4);
-                    crate::data::source::reserve_source(&mut payload.component_order, additional)?;
-                }
-                let index = payload.element_components.len();
-                payload
-                    .element_components
-                    .push(super::description::PlotElementComponent {
-                        declaration: *declaration,
-                        side,
-                        gap,
-                    });
-                payload
-                    .component_order
-                    .push(super::description::ComponentOrder::Element(index));
-                Ok(self)
+            super::description::PlotComponentKind::Element { declaration, .. } => {
+                self.attach_element_rail(*declaration, options)
             }
         }
     }
 
+    fn attach_element_rail(
+        mut self,
+        declaration: crate::Element,
+        options: crate::layout::ComponentOptions,
+    ) -> crate::Result<Self> {
+        let source = crate::data::source::source_arc(
+            crate::canvas::element_panel::ElementPanelSource::from_attached_rail(declaration),
+        )?;
+        let payload = self.description.payload_mut();
+        if payload.element_components.len() == payload.element_components.capacity() {
+            let additional = payload.element_components.capacity().max(4);
+            crate::data::source::reserve_source(&mut payload.element_components, additional)?;
+        }
+        if payload.component_order.len() == payload.component_order.capacity() {
+            let additional = payload.component_order.capacity().max(4);
+            crate::data::source::reserve_source(&mut payload.component_order, additional)?;
+        }
+        let index = payload.element_components.len();
+        payload
+            .element_components
+            .push(super::description::PlotElementComponent {
+                source,
+                side: options.get_side(),
+                gap: options.get_gap(),
+            });
+        payload
+            .component_order
+            .push(super::description::ComponentOrder::Element(index));
+        Ok(self)
+    }
     /// Borrow attached [`crate::coordinates::GridLines`] components in declaration order.
     #[must_use]
     pub fn get_grid_lines(&self) -> &[crate::coordinates::GridLines] {

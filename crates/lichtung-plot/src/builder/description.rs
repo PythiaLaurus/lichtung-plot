@@ -326,7 +326,10 @@ pub(crate) enum PlotComponentKind {
         declaration: crate::coordinates::GridLines,
         normalized_breaks: Vec<crate::coordinates::AxisInterval>,
     },
-    Element(Box<crate::Element>),
+    Element {
+        declaration: Box<crate::Element>,
+        options: Option<crate::layout::ComponentOptions>,
+    },
 }
 
 /// Borrowed view of one attached Plot component in declaration order.
@@ -334,7 +337,8 @@ pub(crate) enum PlotComponentKind {
 /// The view borrows the unique GridLines or Element rail declaration and never
 /// clones element geometry or gridline configuration. Cloning the view yields
 /// another lightweight reference accepted by `Plot::component` and
-/// `Plot::component_with`.
+/// `Plot::component_with`; it preserves the view's side and gap, while
+/// explicit `Plot::component_with` options override them.
 #[derive(Debug, Clone, Copy)]
 pub struct PlotComponentRef<'a> {
     pub(crate) kind: PlotComponentRefKind<'a>,
@@ -469,7 +473,10 @@ impl TryFrom<crate::Element> for PlotComponent {
     fn try_from(value: crate::Element) -> crate::Result<Self> {
         crate::canvas::element_panel::validate_plot_rail_element(&value)?;
         Ok(Self {
-            kind: PlotComponentKind::Element(Box::new(value)),
+            kind: PlotComponentKind::Element {
+                declaration: Box::new(value),
+                options: None,
+            },
         })
     }
 }
@@ -488,7 +495,20 @@ impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
     fn try_from(value: PlotComponentRef<'_>) -> crate::Result<Self> {
         match value.kind {
             PlotComponentRefKind::GridLines(declaration) => Self::try_from(declaration),
-            PlotComponentRefKind::Element { declaration, .. } => Self::try_from(declaration),
+            PlotComponentRefKind::Element {
+                declaration,
+                side,
+                gap,
+            } => {
+                crate::canvas::element_panel::validate_plot_rail_element(declaration)?;
+                let options = crate::layout::ComponentOptions::side(side).gap(gap)?;
+                Ok(Self {
+                    kind: PlotComponentKind::Element {
+                        declaration: Box::new(declaration.clone()),
+                        options: Some(options),
+                    },
+                })
+            }
         }
     }
 }
@@ -503,9 +523,19 @@ impl TryFrom<&PlotComponentRef<'_>> for PlotComponent {
 
 #[derive(Clone)]
 pub(crate) struct PlotElementComponent {
-    pub(crate) declaration: crate::Element,
+    pub(crate) source: std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
+}
+
+impl PlotElementComponent {
+    pub(crate) fn declaration(&self) -> &crate::Element {
+        self.source
+            .layer
+            .elements
+            .first()
+            .expect("Plot component source owns one declaration")
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -779,6 +809,21 @@ impl PlotDescription {
 
     pub(crate) fn payload_mut(&mut self) -> &mut SharedPayload {
         Arc::make_mut(&mut self.payload)
+    }
+
+    pub(crate) fn refresh_element_component_identities(&mut self) -> crate::Result<()> {
+        if self.payload.element_components.is_empty() {
+            return Ok(());
+        }
+        crate::operation::check()?;
+        for component in &mut self.payload_mut().element_components {
+            crate::operation::check()?;
+            let declaration = component.declaration().clone();
+            component.source = crate::data::source::source_arc(
+                crate::canvas::element_panel::ElementPanelSource::from_attached_rail(declaration),
+            )?;
+        }
+        Ok(())
     }
 
     pub(crate) fn added_layers_spec(&self) -> &[AddedLayerEntry] {
@@ -1525,7 +1570,7 @@ impl PlotDescription {
                     if let Some(component) = self.payload.element_components.get(index) {
                         entries.push(PlotComponentRef {
                             kind: PlotComponentRefKind::Element {
-                                declaration: &component.declaration,
+                                declaration: component.declaration(),
                                 side: component.side,
                                 gap: component.gap,
                             },

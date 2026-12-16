@@ -1808,7 +1808,7 @@ fn plan_plot_attempt(
                     None => format!("component-{}", track.index),
                 };
             let plan = match crate::canvas::element_panel::ElementPanelPlan::select_rail(
-                &rail.source,
+                rail.source.as_ref(),
                 &rail.intrinsic,
                 track.track,
                 (root_w, root_h),

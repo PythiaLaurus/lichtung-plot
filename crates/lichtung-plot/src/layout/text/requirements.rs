@@ -1049,10 +1049,8 @@ impl PreparedTextRequirement {
                     .map_err(|_| Error::Render("component rail census index overflowed".into()))?,
                 prepared_stage.as_deref_mut(),
             )?;
-            let layer =
-                crate::canvas::element_panel::local_element_layer(component.declaration.clone());
             crate::orchestrator::elements_draw::collect_local_authored_layer_text_requirements(
-                &layer,
+                &component.source.layer,
                 theme.theme,
                 &address,
                 requirements,

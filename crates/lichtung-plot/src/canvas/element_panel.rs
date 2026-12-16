@@ -181,12 +181,21 @@ pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
 }
 
 impl ElementPanelSource {
+    fn from_validated(el: Element) -> Self {
+        let viewport = el.viewport;
+        let layer = local_element_layer(el);
+        Self { layer, viewport }
+    }
+
     pub(crate) fn new(el: Element) -> Result<Self> {
         el.visit_text(&mut crate::Text::validate_content)?;
         validate_component_declaration(&el)?;
-        let viewport = el.viewport;
-        let layer = local_element_layer(el);
-        Ok(Self { layer, viewport })
+        Ok(Self::from_validated(el))
+    }
+
+    /// Wrap one already validated Plot rail declaration with fresh attachment identity.
+    pub(crate) fn from_attached_rail(el: Element) -> Self {
+        Self::from_validated(el.with_fresh_identity())
     }
 }
 
@@ -1577,7 +1586,7 @@ impl ElementPanelIntrinsics {
 pub(crate) struct PreparedPlotRail {
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
-    pub(crate) source: ElementPanelSource,
+    pub(crate) source: std::sync::Arc<ElementPanelSource>,
     pub(crate) intrinsic: ElementPanelIntrinsics,
 }
 
@@ -1608,8 +1617,8 @@ pub(crate) fn prepare_plot_rails(
     )?;
     for declaration in declarations {
         crate::operation::check()?;
-        let source = ElementPanelSource::new(declaration.declaration.clone())?;
-        let intrinsic = ElementPanelIntrinsics::prepare(&source, request, operation)?;
+        let source = std::sync::Arc::clone(&declaration.source);
+        let intrinsic = ElementPanelIntrinsics::prepare(source.as_ref(), request, operation)?;
         rails.push(PreparedPlotRail {
             side: declaration.side,
             gap: declaration.gap,

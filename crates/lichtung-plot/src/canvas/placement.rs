@@ -39,6 +39,28 @@ pub(super) enum Payload {
 #[derive(Clone)]
 pub struct PanelContent(pub(super) Payload);
 
+fn payload_has_rail_components(payload: &Payload) -> bool {
+    match payload {
+        Payload::Plot(plot) => !plot.element_components_spec().is_empty(),
+        Payload::Canvas(canvas) => canvas.has_rail_components(),
+        _ => false,
+    }
+}
+
+impl Payload {
+    fn refresh_rail_identities(&mut self) -> crate::Result<()> {
+        match self {
+            Payload::Plot(plot) => plot.refresh_element_component_identities()?,
+            Payload::Canvas(canvas) if canvas.has_rail_components() => {
+                let canvas = Arc::make_mut(canvas);
+                canvas.refresh_rail_identities()?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 impl TryFrom<crate::coordinates::Axis> for PanelContent {
     type Error = Error;
     fn try_from(value: crate::coordinates::Axis) -> crate::Result<Self> {
@@ -184,8 +206,9 @@ impl From<&TextPanel> for PanelContent {
 
 impl TryFrom<Canvas> for PanelContent {
     type Error = Error;
-    fn try_from(value: Canvas) -> crate::Result<Self> {
+    fn try_from(mut value: Canvas) -> crate::Result<Self> {
         value.validate_embedded()?;
+        value.refresh_rail_identities()?;
         Ok(Self(Payload::Canvas(Arc::new(value))))
     }
 }
@@ -194,7 +217,9 @@ impl TryFrom<&Canvas> for PanelContent {
     type Error = Error;
     fn try_from(value: &Canvas) -> crate::Result<Self> {
         value.validate_embedded()?;
-        Ok(Self(Payload::Canvas(Arc::new(value.clone()))))
+        let mut value = value.clone();
+        value.refresh_rail_identities()?;
+        Ok(Self(Payload::Canvas(Arc::new(value))))
     }
 }
 
@@ -502,6 +527,29 @@ pub(crate) struct Placements {
     name_index: Option<std::collections::HashMap<Arc<str>, usize>>,
 }
 impl Placements {
+    pub(crate) fn has_rail_components(&self) -> bool {
+        self.owners
+            .iter()
+            .flatten()
+            .any(|owner| payload_has_rail_components(&owner.payload))
+            || self
+                .free_owners
+                .iter()
+                .any(|owner| payload_has_rail_components(&owner.payload))
+    }
+
+    pub(crate) fn refresh_rail_identities(&mut self) -> crate::Result<()> {
+        for owner in self.owners.iter_mut().flatten() {
+            crate::operation::check()?;
+            owner.payload.refresh_rail_identities()?;
+        }
+        for owner in &mut self.free_owners {
+            crate::operation::check()?;
+            owner.payload.refresh_rail_identities()?;
+        }
+        Ok(())
+    }
+
     pub fn new(rows: usize, columns: usize) -> Result<Self, Error> {
         let count = rows
             .checked_mul(columns)
