@@ -229,13 +229,19 @@ impl PyRectRef {
     }
 
     #[staticmethod]
+    #[pyo3(signature=(row, column, *, owner=None))]
     fn slot(
         #[pyo3(from_py_with=crate::input::numeric_argument)] row: usize,
         #[pyo3(from_py_with=crate::input::numeric_argument)] column: usize,
-    ) -> Self {
-        Self {
-            native: RectRef::slot(row, column),
-        }
+        owner: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let native = match owner {
+            Some(owner) => RectRef::slot(row, column)
+                .slot_owner(panel_selector(owner)?)
+                .map_err(crate::native_error)?,
+            None => RectRef::slot(row, column),
+        };
+        Ok(Self { native })
     }
 
     #[staticmethod]

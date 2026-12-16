@@ -276,7 +276,7 @@ impl PySecondaryAxis {
     fn independent(
         py: Python<'_>,
         side: &str,
-        limits: Option<(f64, f64)>,
+        limits: Option<&Bound<'_, PyTuple>>,
         scale: Option<&Bound<'_, PyAny>>,
         reversed: bool,
         label: Option<&Bound<'_, PyAny>>,
@@ -291,8 +291,14 @@ impl PySecondaryAxis {
             axis = axis.scale(sc).map_err(native_error)?;
             roots.extend(sc_roots);
         }
-        if let Some((lo, hi)) = limits {
-            axis = axis.limits(lo, hi).map_err(native_error)?;
+        if let Some(limits_tuple) = limits {
+            let (lo, hi) = crate::values::data::capture_axis_window(limits_tuple)?;
+            let opts = axis
+                .get_options()
+                .clone()
+                .axis_limits(lo, hi)
+                .map_err(native_error)?;
+            axis = axis.options(opts).map_err(native_error)?;
         }
         if reversed {
             axis = axis.reversed(true).map_err(native_error)?;
@@ -341,7 +347,9 @@ impl PySecondaryAxis {
         let options = native
             .get_options()
             .clone()
-            .axis_ticks(crate::input::ticks(ticks)?)
+            .major(core::coordinates::MajorTicks::exact(
+                crate::input::display_ticks(ticks)?,
+            ))
             .map_err(native_error)?;
         Ok(Self::from_parts(
             native.options(options).map_err(native_error)?,
@@ -385,9 +393,18 @@ impl PySecondaryAxis {
     }
 
     #[getter]
-    fn window(&self, py: Python<'_>) -> PyResult<Option<(f64, f64)>> {
+    fn window(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Py<PyAny>)>> {
         let (native, _) = self.snapshot(py)?;
-        Ok(native.get_options().window)
+        native
+            .get_options()
+            .get_axis_limits()
+            .map(|(lo, hi)| {
+                Ok((
+                    crate::values::data::axis_value_object(py, &lo)?,
+                    crate::values::data::axis_value_object(py, &hi)?,
+                ))
+            })
+            .transpose()
     }
 
     #[getter]

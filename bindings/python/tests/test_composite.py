@@ -232,3 +232,24 @@ def test_projected_point_python_protocols_ambiguity_and_readback():
             PlacePoint.project((bad, 1.0))
     with pytest.raises(DataError):
         PlacePoint.project((float("nan"), 1.0))
+
+
+def test_projected_text_position_passes_through_and_reads_back_original():
+    from lichtung_plot import DataError
+    from lichtung_plot.coordinates import DataCoordinate, DataPosition
+    from lichtung_plot.layout import PanelPath, PlacePoint
+    from lichtung_plot.text import TextCoordinate, TextPosition
+
+    position = TextPosition.coordinates(
+        x=TextCoordinate.data(DataCoordinate.numeric(10.0)),
+        y=TextCoordinate.figure_fraction(0.75),
+    )
+    panel = PanelPath.root().panel("overview")
+    point = PlacePoint.project(position, panel=panel).offset(6.0, -4.0)
+    target, read_panel = point.projected_target
+    assert type(target) is TextPosition and target == position
+    assert read_panel == panel and point.get_offset() == (6.0, -4.0)
+    scientific, _ = PlacePoint.project((10.0, 6.0)).projected_target
+    assert type(scientific) is DataPosition
+    with pytest.raises(DataError):
+        PlacePoint.project(TextPosition.corner("top_left"))

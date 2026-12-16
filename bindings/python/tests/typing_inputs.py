@@ -8,6 +8,7 @@ is installed; it does not supply replacement pandas declarations.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 import pandas as pd
@@ -35,12 +36,17 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
     plot.x_ticks([("bad", label)])  # type: ignore[list-item]
     plot.y_ticks([(1., 42)])  # type: ignore[list-item]
     plot.y_ticks([[1., "one"]])  # type: ignore[list-item]
-    assert_type(SecondaryAxis.independent("top", label=label).label, Text | None)
+    sec = SecondaryAxis.independent("top", limits=(t, t), label=label).ticks([(t, label)])
+    assert_type(sec.label, Text | None)
+    assert_type(sec.window, tuple[float, float] | tuple[date, date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration] | None)
+    assert_type(SecondaryAxis.independent("right", limits=(date(2024, 1, 1), date(2024, 1, 2))).ticks(labels), SecondaryAxis)
     converted = SecondaryAxis.converted("right", UnitTransform.affine(2., 0.), label=label)
     assert_type(converted.label, Text | None)
+    assert_type(converted.ticks([(1., label)]), SecondaryAxis)
     plot.floating_axis(fixed="y", at=1., name="cut", label=label)
     plot.floating_axis(fixed="y", at=1., ticks=[(1., label)])  # type: ignore[list-item]
-    SecondaryAxis.independent("top").ticks([(t, label)])  # type: ignore[list-item]
+    SecondaryAxis.independent("top", limits=(t, 1.))  # type: ignore[arg-type]
+    SecondaryAxis.independent("top").ticks([(1., 42)])  # type: ignore[list-item]
 
 
 def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: CalendarUnit) -> None:

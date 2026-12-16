@@ -16,7 +16,7 @@ use crate::Error;
 
 type CanvasCacheKey = (usize, usize);
 type NestedMinima = std::collections::HashMap<CanvasCacheKey, (f64, f64)>;
-type NestedWidths = std::collections::HashMap<CanvasCacheKey, f64>;
+type NestedWidths = std::collections::HashMap<(CanvasCacheKey, bool), f64>;
 
 thread_local! {
     static NESTED_MINIMA: std::cell::RefCell<Option<NestedMinima>> =
@@ -31,6 +31,7 @@ fn scope_cache_key(scope: CanvasScope<'_, '_>) -> CanvasCacheKey {
 
 fn collect_canvas_subtree<'a, 'src>(
     scope: CanvasScope<'a, 'src>,
+    fractional_free_only: bool,
 ) -> Result<Vec<CanvasScope<'a, 'src>>, Error> {
     let mut levels = Vec::new();
     let mut stack = Vec::new();
@@ -42,6 +43,14 @@ fn collect_canvas_subtree<'a, 'src>(
         levels.push(current);
         let canvas = current.canvas();
         for index in 0..canvas.placements.len() {
+            if fractional_free_only
+                && canvas
+                    .placements
+                    .free_order(index)
+                    .is_some_and(|order| !canvas.placements.free_owners()[order].rect.is_fraction())
+            {
+                continue;
+            }
             if let Some(child) = current.child_scope(index) {
                 crate::layout::fit::reserve(&mut stack, 1, "Canvas sizing subtree stack")?;
                 stack.push(child);
@@ -659,6 +668,7 @@ fn preferred_width(
     scope: CanvasScope<'_, '_>,
     round: &FeedbackRound,
     measurements: Option<&HeightMeasurements>,
+    require_fixed_width: bool,
 ) -> Result<(f64, Option<f64>), Error> {
     let source = scope.canvas();
     let request = scope.request();
@@ -693,7 +703,11 @@ fn preferred_width(
             round,
             measurements,
             shared_allocation: None,
-            natural_width: true,
+            width: if require_fixed_width {
+                super::tracks::WidthSizing::Natural
+            } else {
+                super::tracks::WidthSizing::NaturalRelaxedFixed
+            },
             natural_height: true,
         },
     ))
@@ -769,7 +783,7 @@ fn height_for_width(
             round,
             measurements: Some(measurements),
             shared_allocation: None,
-            natural_width: false,
+            width: super::tracks::WidthSizing::Assigned,
             natural_height: true,
         }),
     ))
@@ -788,16 +802,18 @@ fn preferred_width_direct(
     scope: CanvasScope<'_, '_>,
     round: &FeedbackRound,
     measurements: Option<&HeightMeasurements>,
+    require_fixed_width: bool,
 ) -> Result<(f64, Option<f64>), Error> {
-    preferred_width(scope, round, measurements)
+    preferred_width(scope, round, measurements, require_fixed_width)
 }
 
 pub(super) fn nested_preferred_width(
     scope: CanvasScope<'_, '_>,
     round: &FeedbackRound,
     measurements: Option<&HeightMeasurements>,
+    require_fixed_width: bool,
 ) -> Result<f64, Error> {
-    let key = scope_cache_key(scope);
+    let key = (scope_cache_key(scope), require_fixed_width);
     let cached = NESTED_WIDTHS.with(|cell| {
         cell.borrow()
             .as_ref()
@@ -806,17 +822,18 @@ pub(super) fn nested_preferred_width(
     if let Some(value) = cached {
         return Ok(value);
     }
-    let levels = collect_canvas_subtree(scope)?;
+    let levels = collect_canvas_subtree(scope, true)?;
     let previous =
         NESTED_WIDTHS.with(|cell| cell.borrow_mut().replace(std::collections::HashMap::new()));
     let result = (|| -> Result<f64, Error> {
         for level in levels.iter().rev() {
             crate::operation::check()?;
-            let (preferred, upper) = preferred_width_direct(*level, round, measurements)?;
+            let (preferred, upper) =
+                preferred_width_direct(*level, round, measurements, require_fixed_width)?;
             let width = clamp_root_dimension(preferred, upper)?.0;
             NESTED_WIDTHS.with(|cell| {
                 if let Some(map) = cell.borrow_mut().as_mut() {
-                    map.insert(scope_cache_key(*level), width);
+                    map.insert((scope_cache_key(*level), require_fixed_width), width);
                 }
             });
         }
@@ -886,7 +903,7 @@ pub(super) fn nested_minimum(
     if let Some(value) = cached {
         return Ok(value);
     }
-    let levels = collect_canvas_subtree(scope)?;
+    let levels = collect_canvas_subtree(scope, false)?;
     let previous =
         NESTED_MINIMA.with(|cell| cell.borrow_mut().replace(std::collections::HashMap::new()));
     let result = (|| -> Result<(f64, f64), Error> {
@@ -932,7 +949,7 @@ pub(super) fn measure(
     }
     let mut preferred_width_value = 0.0;
     if requested_width.is_none() {
-        let (preferred, upper) = preferred_width(scope, round, Some(measurements))?;
+        let (preferred, upper) = preferred_width(scope, round, Some(measurements), true)?;
         preferred_width_value = clamp_root_dimension(preferred, upper)?.0;
     }
     let width = requested.select_width(preferred_width_value)?;
