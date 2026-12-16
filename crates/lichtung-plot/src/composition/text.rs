@@ -127,6 +127,7 @@ fn plan_prose(
                 assigned,
                 &verifier,
                 stage,
+                None,
                 Some((report, LayoutTexts::default())),
                 |backend| {
                     with_paint(
