@@ -113,8 +113,10 @@ Canvas 每次布局重新解析，供方回调仍只由原锚保活，已冻结�
 独立 `Axis` 与 `Ticks` 也可直接传入 `compose(base, ...)`、接收者 `compose(...)`
 与 `Placement`，支持 `at`、`box` 和预留 `slot` 目标。它们保留结构化精确文字，
 捕获时快照并在工作中保活回调根，原异常原样传播；冻结后释放定位器／格式器根，
-读回和导出不会重跑回调。合成中明确拒绝借用 `Axis.from_panel(...)`、`GridLines`
-与独立轴放置配方（共享契约见 `specs/05_LAYOUT_SYSTEM.md`）。
+读回和导出不会重跑回调。冻结基图中的借用主 `Axis.from_panel(...)` 及
+`Ticks.major`／`Ticks.minor` 副本也可传入 `compose`，对首张冻结基图重新测量
+且不重跑供方回调；`GridLines` 与独立轴放置配方仍明确拒绝（共享契约见
+`specs/05_LAYOUT_SYSTEM.md`）。
 `coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
 Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
 `plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`
