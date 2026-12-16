@@ -1039,8 +1039,11 @@ borrows a panel on the composition's first base; `projection_from=(output, path)
 uses another frozen `Output`'s captured panel projection independently, including
 its real plot area, scales, breaks, categories and temporal mapping, without
 re-rendering that output. Only the selected supplier's needed projection
-callbacks stay pinned while the placement or its holder lives, and frozen
-outputs/composites release unused external roots; fixed images, text, plots,
+callbacks stay pinned while the placement or its holder lives, and repeated
+selections reuse a lazy identity index over the frozen output's retained roots
+without extra Python ownership while cloning only the selected roots; outputs
+without projection roots do not build that index, and frozen outputs/composites
+release unused external roots; fixed images, text, plots,
 canvases and frozen fragments reject `projection_from`, and recipe capture
 rejects external suppliers explicitly for now. `PlacePoint.axes(x, y)` accepts
 independent actual rectangle coordinates (`rect.x(f)`/`rect.y(f)`) or finite

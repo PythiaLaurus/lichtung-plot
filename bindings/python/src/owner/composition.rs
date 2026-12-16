@@ -330,12 +330,13 @@ fn parse_projection_from(
         .get_item(1)?
         .extract::<PyRef<'_, crate::values::data::access::PyPanelPath>>()
         .map_err(|_| PyTypeError::new_err("external projection_from requires a PanelPath"))?;
-    let roots = callbacks::clone_roots(py, &output.roots)?;
+    // The frozen Output owns a lazy sparse identity index; validate the panel
+    // first, then clone only roots for the transform identities it references.
     let identities = output
         .native
         .projection_transform_ids_in(&panel.native)
         .map_err(crate::native_error)?;
-    let roots = callbacks::retain_projection_roots(py, roots, identities.cloned())?;
+    let roots = output.projection_roots(py, identities)?;
     Ok(((&output.native, panel.native.clone()).into(), roots))
 }
 

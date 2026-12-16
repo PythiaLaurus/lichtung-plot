@@ -3789,7 +3789,12 @@ rejected, while already-missing observations are skipped and roles/transforms
 using only one data axis validate only that axis. A flat image base may receive
 such a new declaration with an explicit box or point, while target
 `PlacePoint::project` and target rectangle/box references still resolve only
-against the first base. Only callbacks needed by
+against the first base. Python frozen `Output` values lazily build a sparse
+index from each retained root's actual `ProjectionTransformId` on the first
+external selection; the index holds only identity keys and root positions (no
+additional Python ownership), hits clone only the roots selected for that
+supplier panel, and GC clearing or copying discards the index with the roots.
+Only callbacks needed by
 the selected supplier panel stay pinned by the placement or its holder; frozen
 outputs and composites release unused external roots. Fixed image/output, text,
 plot, canvas, frozen `DrawnElement` and `ElementRef` shorthand sources reject
