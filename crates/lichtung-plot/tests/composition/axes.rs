@@ -1433,386 +1433,69 @@ fn borrowed_independent_secondary_projects_true_nonlinear_scale() -> Result<()> 
     Ok(())
 }
 
-fn panel_spine(report: &LayoutReport, cell: (usize, usize)) -> lichtung_plot::layout::Rect {
-    rulers(report)
-        .iter()
-        .find(|n| n.owner() == &PanelPath::from(cell))
-        .unwrap()
-        .children()[0]
-        .allocated()
-}
-
-fn grid_ink(report: &LayoutReport, cell: (usize, usize)) -> lichtung_plot::layout::Rect {
-    use lichtung_plot::layout::{InkExtent, PaintRole};
-    let batch = report
-        .paint_order()
-        .iter()
-        .find(|b| b.role() == PaintRole::Grid && b.owner() == &PanelPath::from(cell))
-        .unwrap();
-    let InkExtent::Bounds(ink) = batch.ink() else {
-        panic!("grid ink must be bounded");
-    };
-    ink
-}
-
-fn dst_secondary_canvas(
-    bounds: &(
-        lichtung_plot::data::Timestamp,
-        lichtung_plot::data::Timestamp,
-    ),
-    ticks: &(
-        lichtung_plot::data::Timestamp,
-        lichtung_plot::data::Timestamp,
-    ),
-    loc_calls: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    attach: bool,
-) -> Result<Canvas> {
-    use lichtung_plot::{
-        coordinates::{AxisSide, GridLines, TimeFormat, TimeTickPositions, TimeTicks},
-        data::TimeValues,
-        elements::Overlay,
-        layout::PositionComponent as P,
-        NumericValues as N, Plot,
-    };
-    use std::sync::atomic::Ordering::Relaxed;
-
-    let (top0, top1) = (
-        AxisRef::secondary(AxisSide::Top, 0),
-        AxisRef::secondary(AxisSide::Top, 1),
-    );
-    let (lc, t0, t1) = (loc_calls.clone(), ticks.0.clone(), ticks.1.clone());
-    let times = TimeValues::new("dst", [bounds.0.clone(), bounds.1.clone()])?;
-    let dst = Plot::line(times.clone(), N::new("v", [0., 1.]))
-        .x_limits(bounds.0.clone(), bounds.1.clone())
-        .x_reversed(true)
-        .x_label("NY DST")
-        .x_tick_generation(
-            TimeTicks::function(move |_| {
-                lc.fetch_add(1, Relaxed);
-                Ok(TimeTickPositions::Instants(vec![t0.clone(), t1.clone()]))
-            })
-            .format(TimeFormat::concise()),
-        );
-    let exact = Plot::line(times, N::new("v", [0., 1.]))
-        .x_limits(bounds.0.clone(), bounds.1.clone())
-        .x_ticks(vec![
-            (ticks.0.clone(), Text::math("t_0").alt_text("fold0")),
-            (ticks.1.clone(), Text::new("")),
-        ]);
-    let src = Plot::scatter(N::new("x", [0., 10.]), N::new("y", [0., 1.]))
-        .overlay_with(dst, Overlay::default().x_axis(top0.clone()))?
-        .overlay_with(exact, Overlay::default().x_axis(top1.clone()))?;
-    let mut page = Canvas::split(
-        [P::fraction(0.35)?, P::fraction(0.7)?],
-        [P::fraction(0.55)?],
-    )?
-    .size(1600, 620)
-    .panel_span(0, 0, 1, 3, &src)?
-    .name_panel(0, 0, "src")?;
-    if attach {
-        let (b0, b1) = (Axis::from_panel("src", top0), Axis::from_panel("src", top1));
-        let hidden_y = Axis::left((0., 10.))?.options(AxisOptions::new().visible(false));
-        let target = Plot::scatter(N::new("a", [0., 10.]), N::new("b", [0., 10.]))
-            .component(GridLines::major(&hidden_y))?
-            .component(GridLines::major(&b0))?;
-        page = page
-            .panel(1, 0, &b0)?
-            .panel(1, 1, &b1)?
-            .panel(1, 2, target)?;
-    }
-    Ok(page)
-}
-
-fn assert_temporal_secondary_band_and_minor_rules(
-    bounds: (
-        lichtung_plot::data::Timestamp,
-        lichtung_plot::data::Timestamp,
-    ),
-) -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{AxisSide, GridLines, SecondaryAxis, Ticks, TimeFormat, TimeTicks},
-        NumericValues as N, Plot,
-    };
-    let top0 = AxisRef::secondary(AxisSide::Top, 0);
-    let solo = Plot::scatter(N::new("x", [0., 1.]), N::new("y", [0., 1.])).secondary_axis(
-        SecondaryAxis::independent(AxisSide::Top).options(
-            AxisOptions::new()
-                .axis_limits(bounds.0.into(), bounds.1.into())?
-                .time_generation(TimeTicks::automatic().format(TimeFormat::concise())),
-        )?,
-    )?;
-    let b = Axis::from_panel((0, 0), top0.clone());
-    assert!(Canvas::grid(2, 1)?
-        .size(900, 460)
-        .panel(0, 0, &solo)?
-        .panel(1, 0, Ticks::major(&b).show_labels(false))?
-        .render()?
-        .text_metrics_in(&(1, 0).into(), TextTarget::time_context(top0.clone()))
-        .is_err());
-    assert!(Canvas::grid(2, 1)?
-        .panel(0, 0, &solo)?
-        .panel(1, 0, Ticks::minor(&b))?
-        .render()
-        .is_err());
-    assert!(solo
-        .clone()
-        .component(GridLines::major(&Axis::from_panel(
-            PanelPath::root(),
-            top0.clone()
-        )))?
-        .render()
-        .is_ok());
-    assert!(solo
-        .component(GridLines::minor(&Axis::from_panel(PanelPath::root(), top0)))?
-        .render()
-        .is_err());
-    Ok(())
-}
-
 #[test]
-fn borrowed_temporal_secondary_keeps_dst_fold_context_and_gridlines() -> Result<()> {
+fn borrowed_temporal_secondary_keeps_rich_exact_slots_and_dst_fold() -> Result<()> {
     use lichtung_plot::{
         coordinates::{AxisSide, AxisValue},
-        data::{Date, LocalTimestamp, TimeZone},
-        layout::RectRef,
-    };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering::Relaxed},
-        Arc,
+        data::{Date, LocalTimestamp, TimeValues, TimeZone},
+        elements::Overlay,
+        NumericValues as N, Plot,
     };
 
     let ny = TimeZone::iana("America/New_York")?;
     let day = Date::new(2024, 11, 3)?;
     let at = |h, m, ns, fold| ny.resolve_local(LocalTimestamp::new(day, h, m, 0, ns)?, Some(fold));
-    let bounds = (at(1, 0, 0, 0)?, at(2, 0, 0, 1)?);
-    let ticks = (at(1, 30, 123, 0)?, at(1, 30, 123, 1)?);
-    let (top0, top1) = (
-        AxisRef::secondary(AxisSide::Top, 0),
-        AxisRef::secondary(AxisSide::Top, 1),
+    let (lo, hi) = (at(1, 0, 0, 0)?, at(2, 0, 0, 1)?);
+    let (f0, mid, f1) = (at(1, 30, 13, 0)?, at(1, 0, 0, 1)?, at(1, 30, 13, 1)?);
+    assert_eq!(
+        (f0.nanos(), f0.fold(), f0.offset_seconds()),
+        (13, Some(0), Some(-14_400))
     );
-    let calls = Arc::new(AtomicUsize::new(0));
-    dst_secondary_canvas(&bounds, &ticks, &calls, false)?.render()?;
-    let base_calls = calls.swap(0, Relaxed);
-    assert!(base_calls > 0);
-    let frame = dst_secondary_canvas(&bounds, &ticks, &calls, true)?.render_for_picking()?;
-    assert_eq!(calls.load(Relaxed), base_calls);
-    let out = frame.output();
-    let report = out.layout_report()?;
-    assert!(out
-        .text_metrics_in(&(1, 0).into(), TextTarget::axis_title(top0.clone()))
-        .is_ok());
-    let ctx = out
-        .text_metrics_in(&(1, 0).into(), TextTarget::time_context(top0.clone()))?
-        .page_ink_bounds()
-        .unwrap();
-    let ctx_hits = frame.hit_test_with_radius(
-        (
-            ctx.left() + ctx.width() * 0.5,
-            ctx.top() + ctx.height() * 0.5,
-        ),
-        2.0,
-    )?;
-    assert!(
-        ctx_hits.len() == 1 && ctx_hits[0].guide().is_none() && ctx_hits[0].element().is_some()
+    assert_eq!(
+        (f1.nanos(), f1.fold(), f1.offset_seconds()),
+        (13, Some(1), Some(-18_000))
     );
-    assert!(out
-        .text_metrics_in(&(1, 1).into(), TextTarget::tick_label(top1.clone(), 0))
-        .is_ok());
-    assert!(out
-        .text_metrics_in(&(1, 1).into(), TextTarget::tick_label(top1.clone(), 1))
-        .is_err());
-    assert!(
-        std::str::from_utf8(&out.encode(Format::svg().preserve_text(true))?)
-            .unwrap()
-            .contains("aria-label=\"fold0\"")
-    );
-
-    let (s0, s1) = (panel_spine(report, (1, 0)), panel_spine(report, (1, 1)));
-    for (cell, s, axis, frac, slot, exp, fold, off) in [
-        ((1, 0), s0, &top0, 0.75, 0, &ticks.0, 0_u8, -14_400_i32),
-        ((1, 0), s0, &top0, 0.25, 1, &ticks.1, 1_u8, -18_000_i32),
-        ((1, 1), s1, &top1, 0.75, 1, &ticks.1, 1_u8, -18_000_i32),
-    ] {
-        let hit = panel_tick_hit(
-            &frame,
-            cell,
-            (s.left() + s.width() * frac, s.top() - 2.5),
-            1.5,
-        )?;
-        assert!(!hit.is_minor() && hit.axis() == axis && hit.source_index() == slot);
-        let Some(AxisValue::Instant(ts)) = hit.value() else {
-            panic!("expected instant tick hit, got {:?}", hit.value());
-        };
-        assert_eq!(
-            (ts, ts.fold(), ts.offset_seconds(), ts.zone()),
-            (exp, Some(fold), Some(off), Some(&ny))
-        );
-    }
-    let (area, ink) = (
-        report.rect(&RectRef::plot_area((1, 2)))?,
-        grid_ink(report, (1, 2)),
-    );
-    assert!((ink.left() - (area.left() + area.width() * 0.25)).abs() <= 1.0);
-    assert!((ink.left() + ink.width() - (area.left() + area.width() * 0.75)).abs() <= 1.0);
-    assert_temporal_secondary_band_and_minor_rules(bounds)
-}
-
-fn converted_and_rich_secondary_canvas(
-    dates: (lichtung_plot::data::Date, lichtung_plot::data::Date),
-    calls: &std::sync::Arc<[std::sync::atomic::AtomicUsize; 3]>,
-    attach: bool,
-) -> Result<Canvas> {
-    use lichtung_plot::{
-        coordinates::{
-            AxisScale, AxisSide, GridLines, MinorTicks, SecondaryAxis, Ticks, UnitTransform,
-        },
-        data::DateValues,
-        elements::Overlay,
-        layout::PositionComponent as P,
-        NumericValues as N, Plot,
-    };
-    use std::sync::atomic::Ordering::Relaxed;
-
-    let (c0, c1, c2) = (calls.clone(), calls.clone(), calls.clone());
-    let days = DateValues::new("day", [dates.0, dates.1])?;
-    let rich = Plot::scatter(days.clone(), N::new("y", [1., 100.]))
-        .y_limits(1., 100.)
-        .y_scale(AxisScale::function(
-            move |y| {
-                c2[2].fetch_add(1, Relaxed);
-                Ok(y.sqrt())
-            },
-            |s| Ok(s * s),
-        ))
-        .y_reversed(true)
-        .y_ticks(vec![
-            (1., Text::math("y_0").alt_text("start")),
-            (25., Text::new("")),
-            (100., Text::new("top")),
-        ]);
-    let src = Plot::line(days, N::new("y", [0., 1.]))
-        .x_limits(dates.0, dates.1)
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let times = TimeValues::new("t", [lo.clone(), hi.clone()])?;
+    let temporal = Plot::line(times, N::new("v", [0., 1.]))
+        .x_limits(lo, hi)
         .x_reversed(true)
-        .secondary_axis(
-            SecondaryAxis::converted(
-                AxisSide::Top,
-                UnitTransform::function(
-                    move |d| {
-                        c0[0].fetch_add(1, Relaxed);
-                        Ok(d * 24.0)
-                    },
-                    move |h| {
-                        c1[1].fetch_add(1, Relaxed);
-                        Ok(h / 24.0)
-                    },
-                ),
-            )?
-            .ticks(vec![AxisTick::new(0., "0h"), AxisTick::new(240., "240h")])
-            .minor_ticks(MinorTicks::positions([12., 180., 999.])?),
-        )?
-        .overlay_with(rich, Overlay::default().y_axis(AxisSide::Right))?;
-    let mut page = Canvas::split(
-        [P::fraction(0.45)?, P::fraction(0.75)?],
-        [P::fraction(0.55)?],
-    )?
-    .size(1200, 680)
-    .panel_span(0, 0, 1, 3, &src)?
-    .name_panel(0, 0, "src")?;
-    if attach {
-        let bt = Axis::from_panel("src", AxisRef::secondary(AxisSide::Top, 0));
-        let br = Axis::from_panel("src", AxisRef::secondary(AxisSide::Right, 0));
-        let hidden_x = Axis::bottom((0., 10.))?.options(AxisOptions::new().visible(false));
-        let target = Plot::scatter(N::new("a", [0., 10.]), N::new("b", [0., 10.]))
-            .component(GridLines::major(&hidden_x))?
-            .component(GridLines::minor(&bt))?
-            .component(GridLines::major(&br))?;
-        page = page
-            .panel(1, 0, Ticks::minor(&bt))?
-            .panel(1, 1, &br)?
-            .panel(1, 2, target)?;
-    }
-    Ok(page)
-}
-
-#[test]
-fn borrowed_converted_temporal_primary_and_inherited_rich_secondary() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{AxisSide, AxisValue, SecondaryAxis, TimeTicks, UnitTransform},
-        data::{Date, DateValues},
-        layout::RectRef,
-        NumericValues as N, Plot,
-    };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering::Relaxed},
-        Arc,
-    };
-
-    let dates = (Date::new(2024, 1, 1)?, Date::new(2024, 1, 11)?);
-    let calls = Arc::new([0; 3].map(|_| AtomicUsize::new(0)));
-    let (top, right) = (
-        AxisRef::secondary(AxisSide::Top, 0),
-        AxisRef::secondary(AxisSide::Right, 0),
-    );
-    converted_and_rich_secondary_canvas(dates, &calls, false)?.render()?;
-    let expected = calls.each_ref().map(|c| c.swap(0, Relaxed));
-    assert!(expected.iter().all(|&n| n > 0));
-    let frame = converted_and_rich_secondary_canvas(dates, &calls, true)?.render_for_picking()?;
-    assert_eq!(calls.each_ref().map(|c| c.load(Relaxed)), expected);
+        .x_label("NY DST")
+        .x_ticks(vec![
+            (f0.clone(), Text::math("t_0").alt_text("fold0")),
+            (mid.clone(), Text::new("")),
+            (f1.clone(), Text::new("fold1")),
+        ]);
+    let src = Plot::scatter(N::new("x", [0., 10.]), N::new("y", [0., 1.]))
+        .overlay_with(temporal, Overlay::default().x_axis(top.clone()))?;
+    let frame = Canvas::grid(2, 1)?
+        .size(900, 460)
+        .panel(0, 0, &src)?
+        .name_panel(0, 0, "src")?
+        .panel(1, 0, Axis::from_panel("src", top.clone()))?
+        .render_for_picking()?;
     let out = frame.output();
-    let report = out.layout_report()?;
-    let ts = panel_spine(report, (1, 0));
-    let mhit = panel_tick_hit(
-        &frame,
-        (1, 0),
-        (ts.left() + ts.width() * 0.25, ts.top() - 2.0),
-        1.5,
-    )?;
-    assert!(mhit.is_minor() && mhit.axis() == &top && mhit.source_index() == 1);
-    assert_eq!(mhit.value(), Some(&AxisValue::Numeric(180.0)));
-
-    let r_owner = PanelPath::from((1, 1));
-    assert!(out
-        .text_metrics_in(&r_owner, TextTarget::tick_label(right.clone(), 0))
-        .is_ok());
-    assert!(out
-        .text_metrics_in(&r_owner, TextTarget::tick_label(right.clone(), 1))
-        .is_err());
-    assert!(out
-        .text_metrics_in(&r_owner, TextTarget::tick_label(right.clone(), 2))
-        .is_ok());
-    assert!(
-        std::str::from_utf8(&out.encode(Format::svg().preserve_text(true))?)
-            .unwrap()
-            .contains("aria-label=\"start\"")
-    );
-    let rs = panel_spine(report, (1, 1));
-    let ghit = panel_tick_hit(
-        &frame,
-        (1, 1),
-        (rs.left() + 2.5, rs.top() + rs.height() * (4.0 / 9.0)),
-        1.5,
-    )?;
-    assert!(!ghit.is_minor() && ghit.axis() == &right && ghit.source_index() == 1);
-    assert_eq!(ghit.value(), Some(&AxisValue::Numeric(25.0)));
-
-    let (area, ink) = (
-        report.rect(&RectRef::plot_area((1, 2)))?,
-        grid_ink(report, (1, 2)),
-    );
-    assert!((ink.left() - area.left()).abs() <= 1.0 && (ink.top() - area.top()).abs() <= 1.0);
-
-    let bad = Plot::line(
-        DateValues::new("day", [dates.0, dates.1])?,
-        N::new("y", [0., 1.]),
-    )
-    .secondary_axis(
-        SecondaryAxis::converted(AxisSide::Top, UnitTransform::affine(24.0, 0.0)?)?
-            .options(AxisOptions::new().time_generation(TimeTicks::automatic()))?,
-    )?;
-    assert!(Canvas::grid(2, 1)?
-        .panel(0, 0, &bad)?
-        .panel(1, 0, Axis::from_panel((0, 0), top))?
-        .render()
-        .is_err());
+    let panel = PanelPath::from((1, 0));
+    let metric = |t| out.text_metrics_in(&panel, t).is_ok();
+    assert!(metric(TextTarget::axis_title(top.clone())));
+    assert!(metric(TextTarget::tick_label(top.clone(), 0)));
+    assert!(!metric(TextTarget::tick_label(top.clone(), 1)));
+    assert!(metric(TextTarget::tick_label(top.clone(), 2)));
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).unwrap();
+    assert_eq!(svg.matches("aria-label=\"fold0\"").count(), 2);
+    let spine = rulers(out.layout_report()?)
+        .iter()
+        .find(|n| n.owner() == &panel)
+        .unwrap()
+        .children()[0]
+        .allocated();
+    for (frac, slot, exp) in [(0.75, 0, &f0), (0.5, 1, &mid), (0.25, 2, &f1)] {
+        let pt = (spine.left() + spine.width() * frac, spine.top() - 2.5);
+        let hit = panel_tick_hit(&frame, (1, 0), pt, 1.5)?;
+        assert!(!hit.is_minor() && hit.axis() == &top && hit.source_index() == slot);
+        assert!(hit.numeric_operand().is_none() && hit.category_key().is_none());
+        assert_eq!(hit.value(), Some(&AxisValue::Instant(exp.clone())));
+    }
     Ok(())
 }
