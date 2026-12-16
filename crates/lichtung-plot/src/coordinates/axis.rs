@@ -48,6 +48,25 @@ impl MajorTicks {
         }
     }
 
+    pub(super) fn apply_to_options(self, options: AxisOptions) -> AxisOptions {
+        match self.0 {
+            ExactTicks::Temporal(ticks) => options.temporal_ticks(ticks),
+            ExactTicks::Numeric(ticks) if ticks.iter().all(|t| t.label.literal_tick()) => options
+                .ticks(
+                    ticks
+                        .into_iter()
+                        .map(|t| super::AxisTick::new(t.position, t.label.as_str()))
+                        .collect(),
+                ),
+            ExactTicks::Numeric(ticks) => {
+                let mut options = options.clear_ticks();
+                options.patch.exact_ticks_clear = false;
+                options.inherited_ticks = Some(ticks);
+                options
+            }
+        }
+    }
+
     pub(crate) fn apply_to(self, spec: &mut AuthoredAxisSpec) {
         (spec.exact_ticks, spec.temporal_exact_ticks) = match self.0 {
             ExactTicks::Numeric(ticks) => (Some(ticks), None),
@@ -260,23 +279,7 @@ impl Axis {
     /// Set the major labels. Direction changes only the projection, not their indices.
     #[must_use]
     pub fn major(mut self, ticks: MajorTicks) -> Self {
-        let options = Arc::unwrap_or_clone(self.options);
-        let options = match ticks.0 {
-            ExactTicks::Temporal(ticks) => options.temporal_ticks(ticks),
-            ExactTicks::Numeric(ticks) if ticks.iter().all(|t| t.label.literal_tick()) => options
-                .ticks(
-                    ticks
-                        .into_iter()
-                        .map(|t| super::AxisTick::new(t.position, t.label.as_str()))
-                        .collect(),
-                ),
-            ExactTicks::Numeric(ticks) => {
-                let mut options = options.clear_ticks();
-                options.patch.exact_ticks_clear = false;
-                options.inherited_ticks = Some(ticks);
-                options
-            }
-        };
+        let options = Arc::unwrap_or_clone(self.options).major(ticks);
         self.options = Arc::new(options);
         self.identity = crate::data::InstanceId::new();
         self

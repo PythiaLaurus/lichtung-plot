@@ -709,6 +709,12 @@ impl AxisOptions {
         self
     }
 
+    /// Set explicit numeric or temporal major ticks with verbatim [`Text`] labels.
+    #[must_use]
+    pub fn major(self, ticks: super::MajorTicks) -> Self {
+        ticks.apply_to_options(self)
+    }
+
     /// Set explicit typed temporal ticks for temporal `axis_in`.
     pub(crate) fn temporal_ticks(
         mut self,
@@ -1265,7 +1271,7 @@ impl SecondaryAxis {
         match &self.kind {
             SecondaryAxisKind::Converted(transform) => {
                 transform.validate()?;
-                if self.options.window.is_some() {
+                if self.options.window.is_some() || self.options.temporal_window.is_some() {
                     return Err(Error::Data(
                         "converted secondary axis cannot declare explicit limits".into(),
                     ));
@@ -1302,6 +1308,9 @@ impl SecondaryAxis {
                         .options
                         .scale
                         .validate_range((lo, hi), "secondary axis")?;
+                }
+                if let Some(tw) = &self.options.temporal_window {
+                    tw.validate("independent secondary axis")?;
                 }
                 let _ = crate::coordinates::scale::normalize_breaks(
                     &self.options.breaks,
