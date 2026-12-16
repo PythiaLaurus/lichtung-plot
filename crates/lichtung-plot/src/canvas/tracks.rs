@@ -117,6 +117,11 @@ fn base_track_specs(
                     ..legacy
                 }
             }
+            TrackSizeKind::Aspect { .. } => {
+                return Err(Error::Data(
+                    format!("{owner}: aspect track {index} resolution is unavailable").into(),
+                ));
+            }
         };
         specs[index] = spec;
     }
