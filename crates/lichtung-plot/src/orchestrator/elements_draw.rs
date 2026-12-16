@@ -7066,7 +7066,7 @@ struct AuthoredLayerScaleContext<'a> {
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
     shared_component_domains: Vec<Option<(f64, f64)>>,
-    shared_categorical_order: Option<Vec<RawKey>>,
+    shared_categorical_order: Option<std::sync::Arc<Vec<RawKey>>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
 }
@@ -7148,9 +7148,16 @@ impl<'a> AuthoredLayerScaleContext<'a> {
             .collect();
         let shared_categorical_order = scope_scales
             .and_then(|s| {
-                s.categorical_order(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+                s.categorical_order_arc(layer_slot, crate::scales::ScaleChannel::PointColor, None)
             })
-            .map(<[RawKey]>::to_vec);
+            .cloned();
+        let categorical_color_scale = scope_scales
+            .and_then(|s| {
+                s.categorical_scale(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+            })
+            .cloned()
+            .or_else(|| layer.categorical_color_scale.clone())
+            .or_else(|| source.categorical_color_scale_spec().cloned());
         Self {
             shared_size_domain,
             shared_color_domain,
@@ -7161,10 +7168,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 .continuous_color_scale
                 .clone()
                 .or_else(|| source.continuous_color_scale_spec().cloned()),
-            categorical_color_scale: layer
-                .categorical_color_scale
-                .clone()
-                .or_else(|| source.categorical_color_scale_spec().cloned()),
+            categorical_color_scale,
             source,
             owner,
             lines,
@@ -7307,7 +7311,9 @@ impl PreparedRowColors {
                     return Ok(Self::PerRow(categorical_colors(
                         cats,
                         scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                        scales.and_then(|s| s.shared_categorical_order.as_deref()),
+                        scales
+                            .and_then(|s| s.shared_categorical_order.as_ref())
+                            .map(|order| order.as_slice()),
                         theme,
                     )));
                 }
@@ -7375,7 +7381,9 @@ impl PreparedRowColors {
             return Ok(Self::PerRow(categorical_colors(
                 hue,
                 scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                scales.and_then(|s| s.shared_categorical_order.as_deref()),
+                scales
+                    .and_then(|s| s.shared_categorical_order.as_ref())
+                    .map(|order| order.as_slice()),
                 theme,
             )));
         }

@@ -537,7 +537,13 @@ impl PreparedScatter {
                         }
                     }
                 }
-                let explicit_cat = chart.categorical_color_scale_spec();
+                let explicit_cat = scope_scales
+                    .categorical_scale(
+                        crate::elements::LayerSlot::Primary,
+                        crate::scales::ScaleChannel::PointColor,
+                        None,
+                    )
+                    .or_else(|| chart.categorical_color_scale_spec());
                 let palette = explicit_cat
                     .and_then(crate::theme::CategoricalColorScale::palette)
                     .map(crate::theme::QualitativePalette::colors);

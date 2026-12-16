@@ -632,3 +632,113 @@ fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<
     assert_eq!([left_mid, right_mid], [root_mid; 2]);
     Ok(())
 }
+
+#[test]
+fn nested_canvas_scale_groups_merge_across_levels_without_mount_leak() -> crate::Result<()> {
+    use crate::elements::LayerSlot;
+    use crate::scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare};
+    let plot = |vals| scatter().point_color(ColorChannel::numeric(NumericValues::new("v", vals)));
+    let child = |vals: [[f64; 3]; 2], share: ScaleShare| -> crate::Result<Canvas> {
+        Canvas::grid(1, 2)?
+            .panel(0, 0, plot(vals[0]))?
+            .panel(0, 1, plot(vals[1]))?
+            .name_panel(0, 0, "west")?
+            .name_panel(0, 1, "east")?
+            .scale_group_channel_with(share, ScaleChannel::PointColor, ["west", "east"])
+    };
+    let a = child([[0.0, 50.0, 0.0], [50.0, 100.0, 50.0]], ScaleShare::Domain)?;
+    let b = child([[40.0, 50.0, 40.0], [50.0, 140.0, 50.0]], ScaleShare::Full)?;
+    let root = Canvas::grid(1, 3)?
+        .subgrid(0, 0, &a)?
+        .name_panel(0, 0, "A")?
+        .subgrid(0, 1, &b)?
+        .name_panel(0, 1, "B")?
+        .subgrid(0, 2, &b)?
+        .name_panel(0, 2, "C")?;
+    let sref = |panel: PanelPath| ScaleRef::at(panel, LayerSlot::Primary, ScaleChannel::PointColor);
+    let path = |outer: &str, inner: &str| PanelPath::from(outer).panel_named(inner);
+    let domain =
+        |canvas: &Canvas, outer: &str, inner: &str| canvas.get_scale(&sref(path(outer, inner)));
+    let grouped = root.scale_group_with(
+        ScaleShare::Domain,
+        [sref(path("A", "west")), sref(path("B", "east"))],
+    )?;
+    for (outer, inner) in [("A", "west"), ("A", "east"), ("B", "west"), ("B", "east")] {
+        assert_eq!(domain(&grouped, outer, inner), Some((0.0, 140.0)));
+    }
+    assert_eq!(domain(&grouped, "C", "west"), Some((40.0, 140.0)));
+    let decl = grouped.element_ref(
+        ElementQuery::root()
+            .slot(LayerSlot::Primary)
+            .panel(path("A", "west")),
+    )?;
+    let point = grouped.element_ref(ElementQuery::children(&decl).role(ElementRole::Point))?;
+    assert!(grouped
+        .clone()
+        .edit_elements(
+            [point],
+            [ElementEdit::point_color_fixed(Color::rgb(1, 2, 3))],
+        )
+        .is_err());
+    assert_eq!(domain(&grouped, "A", "west"), Some((0.0, 140.0)));
+    let wrong = Canvas::grid(1, 1)?
+        .panel(0, 0, plot([0.0, 1.0, 0.0]))?
+        .name_panel(0, 0, "wrong")?;
+    let mut edited = grouped.clone();
+    assert!(edited.place_panel_named("A", wrong, true).is_err());
+    assert_eq!(domain(&edited, "A", "west"), Some((0.0, 140.0)));
+    assert_eq!(domain(&edited, "B", "east"), Some((0.0, 140.0)));
+    let captured = a.get_scale(&sref(PanelPath::from("west")));
+    assert_eq!(captured, Some((0.0, 100.0)));
+    let cleared = grouped.clone().clear_scale_group(0)?;
+    assert_eq!(domain(&cleared, "A", "east"), Some((0.0, 100.0)));
+    assert_eq!(domain(&cleared, "B", "west"), Some((40.0, 140.0)));
+    assert_eq!(domain(&cleared, "C", "east"), Some((40.0, 140.0)));
+    let all = grouped.clear_scale_groups();
+    assert_eq!(domain(&all, "A", "west"), Some((0.0, 100.0)));
+    Ok(())
+}
+
+#[test]
+fn nested_canvas_scale_groups_reject_units_bridged_by_untyped_member() -> crate::Result<()> {
+    use crate::elements::LayerSlot;
+    use crate::scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare};
+    let chart = |lo: f64, unit: Option<&str>| {
+        let channel = ColorChannel::numeric(NumericValues::new("v", [lo, lo + 2.0]));
+        Plot::scatter(
+            NumericValues::new("x", [1.0, 3.0]),
+            NumericValues::new("y", [2.0, 5.0]),
+        )
+        .point_color(if let Some(unit) = unit {
+            channel.unit(unit)
+        } else {
+            channel
+        })
+    };
+    let sref = |panel: PanelPath| ScaleRef::at(panel, LayerSlot::Primary, ScaleChannel::PointColor);
+    let a = PanelPath::root().panel(0, 0).panel(0, 0);
+    let b = PanelPath::root().panel(0, 0).panel(0, 1);
+    let c = PanelPath::root().panel(0, 1);
+    for share in [ScaleShare::Full, ScaleShare::Domain] {
+        let child = Canvas::grid(1, 2)?
+            .panel(0, 0, chart(1.0, Some("kg")))?
+            .panel(0, 1, chart(5.0, None))?
+            .scale_group_channel_with(
+                ScaleShare::Domain,
+                ScaleChannel::PointColor,
+                [(0, 0), (0, 1)],
+            )?;
+        let page = Canvas::grid(1, 2)?
+            .panel(0, 0, child)?
+            .panel(0, 1, chart(17.0, Some("m")))?;
+        assert_eq!(page.get_scale(&sref(b.clone())), Some((1.0, 7.0)));
+        assert!(page
+            .clone()
+            .scale_group_channel_with(share, ScaleChannel::PointColor, [b.clone(), c.clone()])
+            .is_err());
+        assert!(page.scale_groups().is_empty());
+        assert_eq!(page.get_scale(&sref(a.clone())), Some((1.0, 7.0)));
+        assert_eq!(page.get_scale(&sref(b.clone())), Some((1.0, 7.0)));
+    }
+    Ok(())
+}

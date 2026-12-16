@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::builder::PlotDescription;
-use crate::data::category::{CategoryDomain, RawField};
+use crate::data::category::{CategoryDomain, CategoryKey, RawCategory, RawField};
 use crate::{plots::PlotKind, scales::CategoricalColorScale, Error};
 
 #[derive(Debug)]
@@ -27,6 +27,8 @@ pub(crate) struct CategoricalBinding {
     field: Option<RawField>,
     source: Option<crate::CategoryValues>,
     selection: CategoricalColorSource,
+    shared: Option<std::sync::Arc<CategoricalColorScale>>,
+    shared_order: Option<std::sync::Arc<Vec<crate::data::RawKey>>>,
 }
 
 impl CategoricalBinding {
@@ -96,7 +98,22 @@ impl CategoricalBinding {
             field: source.categorical_field(),
             source: source.color_category_values().cloned(),
             selection,
+            shared: None,
+            shared_order: None,
         })
+    }
+
+    pub(crate) fn install_shared(
+        &mut self,
+        scale: Option<std::sync::Arc<CategoricalColorScale>>,
+        order: Option<std::sync::Arc<Vec<crate::data::RawKey>>>,
+    ) {
+        if scale.is_some() {
+            self.shared = scale;
+        }
+        if order.is_some() {
+            self.shared_order = order;
+        }
     }
 
     pub(crate) fn set_local_hues(&mut self, hues: Vec<String>) -> Result<(), Error> {
@@ -188,10 +205,17 @@ impl CategoricalBinding {
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<crate::theme::CategoryColors, Error> {
         let palette = theme.color_scales.get_qualitative();
-        let selection = match &self.selection {
+        let selection = self.shared.as_deref().or(match &self.selection {
             CategoricalColorSource::Explicit(selection) => Some(selection),
             CategoricalColorSource::Theme => None,
-        };
+        });
+        if let Some(order) = &self.shared_order {
+            if let Some(domain) = self.shared_domain(order.as_slice())? {
+                return crate::theme::CategoryColors::resolve_domain(
+                    &domain, palette, selection, operation,
+                );
+            }
+        }
         if let Some(domain) = &self.parent {
             crate::theme::CategoryColors::resolve_domain(domain, palette, selection, operation)
         } else {
@@ -202,5 +226,28 @@ impl CategoricalBinding {
                 operation,
             )
         }
+    }
+
+    fn shared_domain(
+        &self,
+        order: &[crate::data::RawKey],
+    ) -> Result<Option<CategoryDomain>, Error> {
+        let (Some(field), Some(_)) = (&self.field, &self.source) else {
+            return Ok(None);
+        };
+        let mut ordered = Vec::new();
+        crate::data::source::reserve_source(&mut ordered, order.len())?;
+        for key in order {
+            crate::operation::check()?;
+            let crate::data::RawKey::String(value) = key else {
+                return Ok(None);
+            };
+            let token = crate::data::category::shared_text(value.as_str())?;
+            ordered.push(CategoryKey::from_raw(
+                field.clone(),
+                RawCategory::from_key(token, key.clone()),
+            ));
+        }
+        Ok(Some(CategoryDomain { ordered }))
     }
 }

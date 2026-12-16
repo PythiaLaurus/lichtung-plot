@@ -51,6 +51,7 @@ pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
 pub(crate) mod recipe;
 mod report;
+mod scale;
 mod sizing;
 pub(crate) mod style;
 pub(crate) use sizing::HeightMeasurements;
@@ -1396,6 +1397,30 @@ impl Canvas {
             // Validate against the receiving policy before retiring any owner.
             axis.category_ticks(self.labels.as_ref())?;
         }
+        if overwrite
+            && scale::replacement_affects_scale_groups(
+                self,
+                footprint.row,
+                footprint.column,
+                footprint.row_span,
+                footprint.column_span,
+            )?
+        {
+            let previous = Arc::clone(&self.placements);
+            let replaced = {
+                let placements = Arc::make_mut(&mut self.placements);
+                placements.replace(footprint, payload)
+            };
+            if let Err(error) = replaced {
+                self.placements = previous;
+                return Err(error);
+            }
+            if let Err(error) = scale::validate_staged_scale_groups(self, &self.scale_groups) {
+                self.placements = previous;
+                return Err(error);
+            }
+            return Ok(());
+        }
         let placements = Arc::make_mut(&mut self.placements);
         if overwrite {
             placements.replace(footprint, payload)
@@ -1988,7 +2013,10 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Share the full primary aesthetic scale `channel` across the selected direct panels.
+    /// Share the full primary aesthetic scale `channel` across the selected panels.
+    ///
+    /// Paths are relative to this Canvas level; single-step paths address direct panels while
+    /// multi-step paths may drill through nested Canvas owners to descendant Plots.
     pub fn scale_group<P: Into<PanelPath>>(
         self,
         channel: crate::scales::ScaleChannel,
@@ -1997,7 +2025,7 @@ impl Canvas {
         self.scale_group_channel_with(crate::scales::ScaleShare::Full, channel, panels)
     }
 
-    /// Share the primary aesthetic scale `channel` in `share` mode (`Full` or `Domain`) across direct panels.
+    /// Share the primary aesthetic scale `channel` in `share` mode (`Full` or `Domain`) across panels.
     pub fn scale_group_channel_with<P: Into<PanelPath>>(
         self,
         share: crate::scales::ScaleShare,
@@ -2013,98 +2041,11 @@ impl Canvas {
         self.scale_group_with(share, refs)
     }
 
-    fn resolve_canvas_scale_ref(
-        &self,
-        sref: &crate::scales::ScaleRef,
-    ) -> Result<(usize, crate::scales::resolve::ResolvedPlotScale), Error> {
-        let steps = sref.panel().steps();
-        let Some((first, rest)) = steps.split_first() else {
-            return Err(Error::Data(
-                "Canvas ScaleRef requires a non-empty panel path".into(),
-            ));
-        };
-        let idx = self.placements.resolve_step(first)?;
-        if self.placements.vacant(idx) {
-            return Err(Error::Data(
-                format!("Canvas ScaleRef addresses vacant panel {:?}", sref.panel()).into(),
-            ));
-        }
-        let plot = self.placements.plot(idx).ok_or_else(|| {
-            Error::Data(
-                format!(
-                    "Canvas ScaleRef addresses non-plot or unconfigured panel {:?}",
-                    sref.panel()
-                )
-                .into(),
-            )
-        })?;
-        plot.check_panel(rest)?;
-        let resolved = crate::scales::resolve::resolve_plot_scale(plot, sref, false)?;
-        Ok((idx, resolved))
-    }
-
-    fn reconcile_all_scale_groups(
-        &self,
-        canvas_groups: &[crate::scales::ScaleGroup],
-    ) -> Result<crate::scales::resolve::ReconciledScales, Error> {
-        let mut combined = Vec::new();
-        for (idx, plot) in self.placements.plots().enumerate() {
-            let Some(plot) = plot else {
-                continue;
-            };
-            for group in plot.scale_groups_spec() {
-                if group.members.len() < 2 {
-                    return Err(Error::Data(
-                        "scale_group requires at least two ScaleRef members".into(),
-                    ));
-                }
-                let mut members = Vec::with_capacity(group.members.len());
-                for m in &group.members {
-                    let res = crate::scales::resolve::resolve_plot_scale(plot, m, true)?;
-                    members.push((m.clone(), (idx, res)));
-                }
-                combined.push((group.share, members));
-            }
-        }
-        for group in canvas_groups {
-            if group.members.len() < 2 {
-                return Err(Error::Data(
-                    "scale_group requires at least two ScaleRef members".into(),
-                ));
-            }
-            let mut members = Vec::with_capacity(group.members.len());
-            for m in &group.members {
-                let res = self.resolve_canvas_scale_ref(m)?;
-                members.push((m.clone(), res));
-            }
-            combined.push((group.share, members));
-        }
-        if combined.is_empty() {
-            return Ok(crate::scales::resolve::ReconciledScales::default());
-        }
-        crate::scales::resolve::reconcile_resolved_groups(combined)
-    }
-
-    fn install_reconciled_scales(
-        placements: &mut crate::canvas::placement::Placements,
-        reconciled: &crate::scales::resolve::ReconciledScales,
-    ) {
-        for idx in 0..placements.len() {
-            if let Some(plot) = placements.plot_mut(idx) {
-                plot.clear_shared_channel_domains();
-            }
-        }
-        for ((idx, (panel, slot, ch, comp)), &dom) in &reconciled.numeric_domains {
-            if panel.steps().is_empty() {
-                if let Some(plot) = placements.plot_mut(*idx) {
-                    plot.set_shared_channel_domain_for((*slot, *ch, *comp), dom);
-                }
-            }
-        }
-    }
+    // Local and cross-level scale resolution live in `canvas::scale`.
 
     /// Share complete scales (`Full`) or only numeric training domains (`Domain`) across `members`.
     ///
+    /// Member paths are relative to this Canvas level and may address direct or descendant Plots.
     /// Atomic: rejects nonexistent/vacant/non-plot panels, nonexistent layers, inactive/fixed
     /// channels, invalid component indices, duplicate resolved members (including aliases such
     /// as panel name vs `(row, col)` or `Color` vs `PointColor`), incompatible `Full` output
@@ -2121,9 +2062,7 @@ impl Canvas {
             share,
             members: list,
         });
-        let reconciled = self.reconcile_all_scale_groups(&staged)?;
-        let placements = Arc::make_mut(&mut self.placements);
-        Self::install_reconciled_scales(placements, &reconciled);
+        scale::validate_staged_scale_groups(&self, &staged)?;
         self.scale_groups = staged;
         Ok(self)
     }
@@ -2132,46 +2071,13 @@ impl Canvas {
     /// or `None` if the target panel, layer slot, component, or active numeric scale does not exist.
     #[must_use]
     pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
-        let (idx, resolved) = self.resolve_canvas_scale_ref(reference).ok()?;
-        if let Ok(reconciled) = self.reconcile_all_scale_groups(&self.scale_groups) {
-            if let Some(&dom) = reconciled
-                .numeric_domains
-                .get(&(idx, resolved.scoped_key.clone()))
-                .or_else(|| {
-                    let root_key = (
-                        PanelPath::root(),
-                        resolved.key.0,
-                        resolved.key.1,
-                        resolved.key.2,
-                    );
-                    reconciled.numeric_domains.get(&(idx, root_key))
-                })
-            {
-                return Some(dom);
-            }
-        }
-        self.placements
-            .plot(idx)
-            .and_then(|plot| {
-                let local_steps = &reference.panel().steps()[1..];
-                let local_panel = PanelPath::from_steps(local_steps);
-                let mut local_ref =
-                    crate::scales::ScaleRef::at(local_panel, reference.slot(), reference.channel());
-                if let Some(c) = reference.component_index() {
-                    local_ref = local_ref.component(c);
-                }
-                plot.effective_scale_domain(&local_ref)
-            })
-            .or_else(|| resolved.descriptor.scalar_domain().map(|(d, _)| d))
+        scale::get_canvas_scale(self, reference)
     }
 
-    /// Remove all declared Canvas scale sharing groups and retrain remaining intra-plot groups.
+    /// Remove all declared Canvas scale sharing groups and retrain remaining groups.
     #[must_use]
     pub fn clear_scale_groups(mut self) -> Self {
         self.scale_groups.clear();
-        let reconciled = self.reconcile_all_scale_groups(&[]).unwrap_or_default();
-        let placements = Arc::make_mut(&mut self.placements);
-        Self::install_reconciled_scales(placements, &reconciled);
         self
     }
 
@@ -2188,9 +2094,7 @@ impl Canvas {
         }
         let mut staged = self.scale_groups.clone();
         staged.remove(index);
-        let reconciled = self.reconcile_all_scale_groups(&staged)?;
-        let placements = Arc::make_mut(&mut self.placements);
-        Self::install_reconciled_scales(placements, &reconciled);
+        scale::validate_staged_scale_groups(&self, &staged)?;
         self.scale_groups = staged;
         Ok(self)
     }
@@ -2769,6 +2673,14 @@ impl Canvas {
     }
 
     fn validate_structure(&self) -> Result<Vec<Vec<usize>>, Error> {
+        self.validate_structure_with_scales(true)
+    }
+
+    fn validate_structure_local(&self) -> Result<Vec<Vec<usize>>, Error> {
+        self.validate_structure_with_scales(false)
+    }
+
+    fn validate_structure_with_scales(&self, check_scales: bool) -> Result<Vec<Vec<usize>>, Error> {
         self.validate_canvas_text(false).map_err(|error| {
             Self::prefer_text_diagnostic(error, self.placements.plots().flatten())
         })?;
@@ -2853,7 +2765,19 @@ impl Canvas {
                 }
             }
         }
-        let _ = self.reconcile_all_scale_groups(&self.scale_groups)?;
+        if check_scales {
+            scale::validate_staged_scale_groups(self, &self.scale_groups)?;
+        }
+        self.validate_track_constraints()?;
+        self.validate_row_titles()?;
+        for placement in self.slot_placements.iter() {
+            let (owner, row, column) = placement.slot_borrow()?;
+            self.resolve_reserved_slot(owner, row, column)?;
+        }
+        Ok(bands)
+    }
+
+    fn validate_track_constraints(&self) -> Result<(), Error> {
         if !self.x_cuts.is_empty() && !self.column_tracks.is_empty() {
             return Err(Error::Data(
                 "Canvas column track declarations conflict with declared x_cuts; split cut positions are fixed"
@@ -2866,12 +2790,7 @@ impl Canvas {
                     .into(),
             ));
         }
-        self.validate_row_titles()?;
-        for placement in self.slot_placements.iter() {
-            let (owner, row, column) = placement.slot_borrow()?;
-            self.resolve_reserved_slot(owner, row, column)?;
-        }
-        Ok(bands)
+        Ok(())
     }
 
     fn validate_row_titles(&self) -> Result<(), Error> {
@@ -3276,6 +3195,7 @@ impl Canvas {
         root_id: &crate::data::InstanceId,
         ancestors: &crate::elements::AncestorChain,
         level: usize,
+        scale_plan: &scale::CanvasScalePlan,
     ) -> Result<(PreparedCanvasTopology, Vec<usize>, Vec<usize>), Error> {
         let resources = stage.operation();
         let panel_start = registry.panels.len();
@@ -3444,7 +3364,6 @@ impl Canvas {
             &self.x_range_shares,
             &self.extra_range_groups,
         )?;
-        let reconciled_scales = self.reconcile_all_scale_groups(&self.scale_groups)?;
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
                 continue;
@@ -3452,13 +3371,19 @@ impl Canvas {
             let plot = plot.expect("configured Canvas source");
             let panel = &mut registry.panels[id.slot];
             let local_panel = panel.scope.local_panel_path();
+            let (reconciled_scales, occurrence) = scale_plan.node_scales(level, index)?;
             panel.scope.scales =
                 crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
-                    &reconciled_scales,
-                    index,
+                    reconciled_scales,
+                    occurrence,
                     &local_panel,
                     plot,
                 );
+            let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
+            let shared_order = panel.scope.scales.primary_categorical_order().cloned();
+            if let Some(binding) = panel.categorical.as_mut() {
+                binding.install_shared(shared_cat, shared_order);
+            }
             crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
                 panel, &resources,
             )?;
@@ -4053,6 +3978,7 @@ impl Canvas {
         root_id: &crate::data::InstanceId,
         ancestors: &crate::elements::AncestorChain,
         level: usize,
+        scale_plan: &scale::CanvasScalePlan,
     ) -> Result<(PreparedCanvasTopology, Vec<usize>, Vec<usize>), Error> {
         let (mut topology, borrowed_axes, grid_plots) = self.prepare_interiors(
             stage,
@@ -4064,6 +3990,7 @@ impl Canvas {
             root_id,
             ancestors,
             level,
+            scale_plan,
         )?;
         topology.headers = self.prepared_headers()?;
         let slots = &topology.slots;
@@ -4092,7 +4019,20 @@ impl Canvas {
             &self.guide_text_layouts,
         )?;
         if self.placements.slots().next().is_some() || self.placements.has_free_panels() {
-            self.validate_structure()?;
+            let nodes = collect_canvas_nodes(self)?;
+            self.validate_structure_local()?;
+            let mut scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
+            let mut appearance_levels = Vec::new();
+            crate::layout::fit::reserve(
+                &mut appearance_levels,
+                nodes.len(),
+                "Canvas scale appearances",
+            )?;
+            appearance_levels.push(appearances.clone());
+            for _ in 1..nodes.len() {
+                appearance_levels.push(Vec::new());
+            }
+            scale_plan.resolve_categorical_defaults(&appearance_levels)?;
             crate::layout::kernel::prepare_only(|stage| {
                 let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
                     stage.operation().root_identity(),
@@ -4107,6 +4047,7 @@ impl Canvas {
                     &self.placements.root_id,
                     &crate::elements::AncestorChain::EMPTY,
                     0,
+                    &scale_plan,
                 )?;
                 let mut plots = registry.finish()?;
                 self.resolve_borrowed_references(
@@ -4154,10 +4095,12 @@ impl Canvas {
             appearances.push(plots);
         }
         let text = crate::text::TextService::default();
-        let bands = self.validate_structure()?;
+        let bands = self.validate_structure_local()?;
         for node in nodes.iter().skip(1) {
-            node.canvas.validate_structure()?;
+            node.canvas.validate_structure_local()?;
         }
+        let mut scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
+        scale_plan.resolve_categorical_defaults(&appearances)?;
         let mut level_routes = Vec::new();
         crate::layout::fit::reserve(&mut level_routes, nodes.len(), "Canvas legend routes")?;
         for node in &nodes {
@@ -4183,6 +4126,7 @@ impl Canvas {
                 &self.placements.root_id,
                 &node.ancestors,
                 index,
+                &scale_plan,
             )?;
             topologies.push(topology);
             pending_refs.push((borrowed_axes, grid_plots));

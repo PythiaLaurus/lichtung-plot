@@ -47,7 +47,7 @@ impl PlotDescription {
         if !self.scale_groups_spec().is_empty() {
             let _ =
                 crate::scales::resolve::reconcile_scale_groups(self.scale_groups_spec(), |sref| {
-                    crate::scales::resolve::resolve_plot_scale(self, sref, true).map(|r| (0, r))
+                    crate::scales::resolve::resolve_plot_scale(self, sref).map(|r| (0, r))
                 })?;
         }
         if !self.significance_annotations().is_empty() && !kind.supports_significance_annotations()
