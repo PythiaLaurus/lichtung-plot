@@ -31,15 +31,7 @@ fn extract_pair(value: &Bound<'_, PyAny>, label: &str) -> PyResult<(f64, f64)> {
             "{label} must be a 2-element numeric pair"
         )));
     }
-    let mut iter = match value.try_iter() {
-        Ok(iter) => iter,
-        Err(error) if error.is_instance_of::<PyTypeError>(value.py()) => {
-            return Err(PyTypeError::new_err(format!(
-                "{label} must be a 2-element numeric pair"
-            )));
-        }
-        Err(error) => return Err(error),
-    };
+    let mut iter = value.try_iter()?;
     let Some(first) = iter.next() else {
         return Err(PyValueError::new_err(format!(
             "{label} requires exactly two numbers; got 0"
@@ -223,6 +215,8 @@ impl PyComponentPlan {
 #[derive(Clone)]
 pub(crate) struct PyComponentPlacement {
     pub(crate) native: core::layout::ComponentPlacement,
+    key: ContextKey,
+    index: usize,
 }
 
 #[pyclass(
@@ -367,7 +361,11 @@ impl PyComponentMeasureContext {
         else {
             return Err(invalid_reply());
         };
-        Ok(PyComponentPlacement { native })
+        Ok(PyComponentPlacement {
+            native,
+            key: self.key.clone(),
+            index,
+        })
     }
 
     fn miss(
@@ -411,11 +409,19 @@ impl PyComponentMeasureContext {
         size: &Bound<'_, PyAny>,
         placements: &Bound<'_, PyAny>,
     ) -> PyResult<Py<PyAny>> {
-        // Verify context liveness and declared child count before running any
-        // Python iteration, keeping iterator consumption completely outside
-        // the exclusive native context borrow.
-        let count = self.__len__(py)?;
+        self.key.check(py)?;
         let size = extract_pair(size, "size")?;
+        // Run native size/constraint validation before consuming placements,
+        // releasing the exclusive borrow before any Python iteration runs.
+        let ComponentMeasureReply::SizeChecked { count, outcome } = self
+            .key
+            .call_component_measure(py, ComponentMeasureRequest::CheckSize(size))?
+        else {
+            return Err(invalid_reply());
+        };
+        if let Some(outcome) = outcome {
+            return outcome_object(py, outcome);
+        }
         if placements.is_instance_of::<PyString>()
             || placements.is_instance_of::<PyBytes>()
             || placements.is_instance_of::<PyByteArray>()
@@ -424,15 +430,11 @@ impl PyComponentMeasureContext {
                 "placements must be an iterable of ComponentPlacement, not str or bytes",
             ));
         }
-        let iter = match placements.try_iter() {
-            Ok(iter) => iter,
-            Err(error) if error.is_instance_of::<PyTypeError>(py) => {
-                return Err(PyTypeError::new_err(
-                    "placements must be an iterable of ComponentPlacement",
-                ));
-            }
-            Err(error) => return Err(error),
-        };
+        let iter = placements.try_iter()?;
+        let mut seen = Vec::new();
+        seen.try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        seen.resize(count, false);
         let mut collected = Vec::new();
         for item in iter {
             let item = item?;
@@ -441,14 +443,19 @@ impl PyComponentMeasureContext {
                 .map_err(|_| {
                     PyTypeError::new_err("placements must yield ComponentPlacement values")
                 })?;
+            let foreign = !self.key.same_identity(&placement.key);
+            let index = placement.index;
             collected
                 .try_reserve(1)
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             collected.push(placement.native.clone());
-            // Native finish rejects any placement count exceeding declared children;
-            // bounding collection at count + 1 prevents unbounded iteration while
-            // preserving exact native overflow diagnostics.
-            if collected.len() > count {
+            // Stop advancing immediately on any extra, foreign-context, out-of-range
+            // or duplicate placement and hand off to native finish for final diagnosis.
+            if collected.len() > count
+                || foreign
+                || index >= count
+                || std::mem::replace(&mut seen[index], true)
+            {
                 break;
             }
         }

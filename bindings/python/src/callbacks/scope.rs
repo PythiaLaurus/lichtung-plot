@@ -56,6 +56,7 @@ pub(super) enum ComponentMeasureRequest<'a> {
     Place(usize, (f64, f64)),
     Miss(core::errors::FitKind, String),
     MissChild(usize, core::errors::FitKind, String),
+    CheckSize((f64, f64)),
     Finish((f64, f64), &'a [core::layout::ComponentPlacement]),
     Badge(core::layout::Constraints),
 }
@@ -65,6 +66,10 @@ pub(super) enum ComponentMeasureReply {
     Requirements(core::layout::Requirements),
     Outcome(core::layout::ComponentOutcome),
     Placement(core::layout::ComponentPlacement),
+    SizeChecked {
+        count: usize,
+        outcome: Option<core::layout::ComponentOutcome>,
+    },
 }
 
 struct ExclusiveBorrowGuard<'a>(&'a AtomicBool);
@@ -89,6 +94,10 @@ struct KeyState {
 pub(crate) struct ContextKey(Arc<KeyState>);
 
 impl ContextKey {
+    pub(super) fn same_identity(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub(crate) fn check(&self, py: Python<'_>) -> PyResult<()> {
         if self.0.thread != thread::current().id() {
             return Err(PyRuntimeError::new_err(
@@ -287,6 +296,41 @@ impl ContextKey {
                 ComponentMeasureRequest::MissChild(index, kind, message) => context
                     .miss_child(index, kind, message)
                     .map(ComponentMeasureReply::Outcome),
+                ComponentMeasureRequest::CheckSize(size) => {
+                    let count = context.len();
+                    match context.finish(
+                        size,
+                        std::iter::empty::<&core::layout::ComponentPlacement>(),
+                    ) {
+                        Ok(outcome @ core::layout::ComponentOutcome::Miss(_)) => {
+                            Ok(ComponentMeasureReply::SizeChecked {
+                                count,
+                                outcome: Some(outcome),
+                            })
+                        }
+                        Ok(core::layout::ComponentOutcome::Measured(_)) => {
+                            Ok(ComponentMeasureReply::SizeChecked {
+                                count,
+                                outcome: None,
+                            })
+                        }
+                        Err(core::Error::Render(diagnostic))
+                            if count > 0
+                                && matches!(
+                                    diagnostic.kind(),
+                                    core::errors::DiagnosticKind::Message
+                                )
+                                && diagnostic.message()
+                                    == "component plan omits declared child 0" =>
+                        {
+                            Ok(ComponentMeasureReply::SizeChecked {
+                                count,
+                                outcome: None,
+                            })
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
                 ComponentMeasureRequest::Finish(size, placements) => context
                     .finish(size, placements)
                     .map(ComponentMeasureReply::Outcome),
