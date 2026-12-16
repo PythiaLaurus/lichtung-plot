@@ -142,64 +142,43 @@ def test_projected_point_retains_only_effective_callbacks():
 
 def test_direct_authored_guide_python_roots_reentry_and_shared_sources():
     import lichtung_plot as lp
-    from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
+    from lichtung_plot.composition import CompositionPlan, Placement, compose
+    from lichtung_plot.guides import LegendEntry, LegendGroup, LegendSymbol
 
     calls = []
 
-    def leaf():
-        return lp.Element.rect(-4.0, -3.0, 8.0, 6.0).fill(
-            lp.style.Paint.solid(lp.Color(20, 40, 60))
+    def source():
+        state = {"active": False}
+        def build():
+            calls.append("inner" if state["active"] else "outer")
+            if not state["active"]:
+                state["active"] = True
+                try:
+                    inner = compose(state["entry"], [])
+                finally:
+                    state["active"] = False
+                assert b">independent</text>" in inner.encode("svg", preserve_text=True)
+            return lp.Element.rect(-3.0, -4.0, 6.0, 8.0).fill(lp.Color(239, 25, 78)).stroke(False)
+        symbol = LegendSymbol.build(build)
+        state["entry"] = LegendEntry("independent", symbol)
+        group = LegendGroup.entries([state["entry"]])
+        base = Canvas.grid(1, 2).size(420, 180).panel(0, 0, group).reserve(0, 1, min_width=190, min_height=85)
+        base.panel(Placement(group, slot=(0, 1)))
+        page = Canvas.grid(1, 1).size(460, 220).panel(0, 0, base)
+        plan = CompositionPlan(page, [Placement(group, at=(0.0, 0.0))]).then(
+            [Placement(state["entry"], at=(40.0, 40.0)), Placement(symbol, at=(65.0, 30.0))]
         )
-
-    def build():
-        calls.append(1)
-        return leaf()
-
-    callback = weakref.ref(build)
-    symbol = LegendSymbol.build(build)
-    entry = LegendEntry("sample", symbol)
-    group = LegendGroup.entries([entry])
-    legend = Legend.groups([group])
-    comp = compose(legend, [Placement(symbol, at=(80.0, 8.0)),
-                            Placement(entry, at=(8.0, 80.0)),
-                            Placement(group, at=(8.0, 150.0))])
-    assert calls == [1]
-    assert comp.encode("svg", preserve_text=True).count(b">sample</text>") == 3
-    del build, symbol, entry, group, legend
+        return plan, weakref.ref(build)
+    plan, callback = source()
+    gc.collect()
+    assert callback() is not None
+    frozen = plan.compose()
+    svg = frozen.encode("svg", preserve_text=True)
+    assert calls == ["outer", "inner"] and svg.count(b">independent</text>") == 4
+    del plan
     gc.collect()
     assert callback() is None
-
-    slot_calls = []
-
-    def slot_build():
-        slot_calls.append(1)
-        return leaf()
-
-    slot_symbol = LegendSymbol.build(slot_build)
-    slot_group = LegendGroup.entries([LegendEntry("slot", slot_symbol)])
-    page = Canvas.grid(1, 2).size(400, 160).panel(0, 0, slot_group)
-    page.reserve(0, 1, min_width=120, min_height=80)
-    page.panel(Placement(slot_group, slot=(0, 1)))
-    compose(page, [Placement(slot_group, at=(8.0, 8.0))])
-    assert slot_calls == [1]
-
-    state = {"inner": None, "active": False, "calls": 0}
-
-    def reentrant():
-        state["calls"] += 1
-        if not state["active"]:
-            state["active"] = True
-            try:
-                state["inner"].render()
-            finally:
-                state["active"] = False
-        return leaf()
-
-    re_symbol = LegendSymbol.build(reentrant)
-    re_group = LegendGroup.entries([LegendEntry("re", re_symbol)])
-    state["inner"] = Canvas.grid(1, 1).size(160, 100).panel(0, 0, re_group)
-    compose(Legend.groups([re_group]), [Placement(re_symbol, at=(8.0, 8.0))])
-    assert state["calls"] == 2
+    assert frozen.encode("png") and calls == ["outer", "inner"]
 
 def test_projected_point_propagates_exception_and_reentrant_compose():
     from lichtung_plot.coordinates import AxisScale
