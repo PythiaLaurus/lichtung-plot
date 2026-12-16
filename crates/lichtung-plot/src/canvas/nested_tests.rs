@@ -714,15 +714,18 @@ fn nested_shared_guides_keep_local_domains_routes_and_callbacks() -> crate::Resu
         .legend_policy(CanvasLegendPolicy::Shared)
         .panel(0, 0, shared_heat(20., 28., &fmt))?
         .panel(0, 1, shared_heat(22., 30., &fmt))?;
-    let out = Canvas::grid(1, 3)?
-        .size(1800, 620)
+    let shared = Canvas::grid(1, 3)?
         .legend_policy(CanvasLegendPolicy::Shared)
         .panel(0, 0, shared_heat(-10., -5., &fmt))?
         .subgrid(0, 1, a)?
-        .subgrid(0, 2, b)?
+        .subgrid(0, 2, b)?;
+    let out = Canvas::grid(1, 1)?
+        .size(1800, 620)
+        .subgrid(0, 0, shared)?
         .render()?;
     let target = || TextTarget::guide_number(0, 0);
-    let prefix = PanelPath::root().panel(0, 1);
+    let outer = PanelPath::root().panel(0, 0);
+    let prefix = outer.clone().panel(0, 1);
     let a_ink = out
         .text_metrics_in(&prefix, target())?
         .page_ink_bounds()
@@ -732,15 +735,15 @@ fn nested_shared_guides_keep_local_domains_routes_and_callbacks() -> crate::Resu
         .page_ink_bounds()
         .expect("routed ink");
     let b_ink = out
-        .text_metrics_in(&PanelPath::root().panel(0, 2), target())?
+        .text_metrics_in(&outer.clone().panel(0, 2), target())?
         .page_ink_bounds()
         .expect("sibling shared ink");
-    let root_ink = out
-        .text_metrics_in(&PanelPath::root(), target())?
+    let shared_ink = out
+        .text_metrics_in(&outer, target())?
         .page_ink_bounds()
-        .expect("root shared ink");
+        .expect("inner shared ink");
     assert_eq!(a_ink, anchor_ink);
-    assert!(root_ink != a_ink && a_ink != b_ink);
+    assert!(shared_ink != a_ink && a_ink != b_ink);
     let mut domains = seen.lock().expect("domain lock").clone();
     assert_eq!(domains.len(), 3);
     domains.sort_by(|left, right| left.0.partial_cmp(&right.0).expect("finite domain"));
