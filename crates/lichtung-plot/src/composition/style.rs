@@ -143,6 +143,11 @@ impl SourceAppearance {
             ),
             Source::Drawn(_) => ("frozen", InlineTable::new().into()),
             Source::Element(_) | Source::DrawnRef(_) => ("native", InlineTable::new().into()),
+            Source::Axis(_) => {
+                return Err(invalid(
+                    "standalone Axis and Ticks placement recipes are not yet supported; pending unified 36a declaration codec",
+                ));
+            }
         };
         fields.insert(name, value);
         Ok(())

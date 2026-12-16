@@ -744,6 +744,7 @@ impl Layout {
             &standard,
             &scope.child(crate::layout::AddressRole::AxisBottom, 0)?,
             None,
+            false,
             x_capture,
         );
         let y_axis = self.y_axis.measure_with_scaled(
@@ -753,6 +754,7 @@ impl Layout {
             &standard,
             &scope.child(crate::layout::AddressRole::AxisLeft, 0)?,
             None,
+            false,
             y_capture,
         );
         let (x_axis, y_axis) = match (x_axis, y_axis) {
@@ -1225,7 +1227,7 @@ impl Axis {
         standard: &super::CoordinateLayoutInputs,
         scope: &FitScope,
     ) -> Result<FrozenAxisPlan, PlanError> {
-        self.measure_with_scaled(projection, side, theme, standard, scope, None, None)
+        self.measure_with_scaled(projection, side, theme, standard, scope, None, false, None)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1241,6 +1243,7 @@ impl Axis {
         standard: &super::CoordinateLayoutInputs,
         scope: &FitScope,
         minor_scaled: Option<&[f64]>,
+        endpoint_overhang: bool,
         mut record_scaled: Option<&mut super::AxisScaledCapture>,
     ) -> Result<FrozenAxisPlan, PlanError> {
         if let Some(crate::text::orientation::Orientation::Automatic(angles)) = theme
@@ -1276,6 +1279,7 @@ impl Axis {
                         standard,
                         scope,
                         minor_scaled,
+                        endpoint_overhang,
                         record_scaled.as_deref_mut(),
                     ) {
                         Ok(mut plan) => {
@@ -1356,6 +1360,7 @@ impl Axis {
             projection,
             side,
             scope,
+            endpoint_overhang,
             record_scaled
                 .as_deref_mut()
                 .map(|capture| &mut capture.major),

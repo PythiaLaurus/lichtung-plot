@@ -218,6 +218,70 @@ fn responsive_element_group_placements_layout_and_freeze_through_placement(
 }
 
 #[test]
+fn standalone_axis_places_on_real_span_and_freezes_readback() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::compose,
+        coordinates::{Axis, AxisOptions, AxisRef, MinorTicks, TickGeneration, Ticks},
+        layout::{LayoutNode, LayoutRole},
+        output::Format,
+        TextTarget,
+    };
+    let spans = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&spans);
+    let axis = Axis::bottom((0., 10.))?.options(AxisOptions::new().label("Time").generation(
+        TickGeneration::function(move |ctx| {
+            recorded.lock().unwrap().push(ctx.span());
+            Ok(vec![0., 2., 10.].into())
+        }),
+    ));
+    let solo = compose(&axis, [])?;
+    let report = solo.output().layout_report()?;
+    let panel = report
+        .nodes()
+        .iter()
+        .flat_map(LayoutNode::children)
+        .find(|node| node.role() == LayoutRole::AxisPanel)
+        .expect("standalone axis panel");
+    let spine_node = &panel.children()[0];
+    assert_eq!(spine_node.role(), LayoutRole::AxisSpine);
+    let spine = spine_node.allocated();
+    let calls = spans.lock().unwrap().clone();
+    assert!((*calls.last().expect("measured axis span") - spine.width()).abs() <= 1. / 1024.);
+    assert!(report
+        .paint_order()
+        .iter()
+        .any(|batch| batch.role() == PaintRole::Axes));
+    let label = solo
+        .output()
+        .text_metrics(TextTarget::tick_label(AxisRef::X, 0))?;
+    assert!(label.logical_bounds().width() > 0.);
+    assert!(
+        solo.output()
+            .text_outline(TextTarget::tick_label(AxisRef::X, 1))?
+            .filled_area()
+            > 0.
+    );
+    let count = calls.len();
+    let svg = solo.output().encode(Format::svg().preserve_text(true))?;
+    assert!(std::str::from_utf8(&svg).unwrap().contains("Time"));
+    let _ = solo.output().pixels()?;
+    assert_eq!(spans.lock().unwrap().len(), count);
+
+    let minor_axis = Axis::bottom((0., 10.))?
+        .options(AxisOptions::new().minor_ticks(MinorTicks::subdivisions(2)?));
+    let band = Ticks::minor(&minor_axis);
+    let base = image(240, 100, [255; 4]);
+    let placed = base.compose([Placement::boxed(&band, (20., 20., 180., 50.))?])?;
+    let empty = base.compose([])?;
+    assert_ne!(
+        placed.output().encode(Format::svg().preserve_text(true))?,
+        empty.output().encode(Format::svg().preserve_text(true))?
+    );
+    let _ = placed.pixels()?;
+    Ok(())
+}
+
+#[test]
 fn local_anchor_preserves_original_local_origin_before_scaling() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         elements::Path2D,
