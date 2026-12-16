@@ -3092,13 +3092,9 @@ impl Canvas {
                     plot,
                 );
             let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
-            let shared_order = panel
-                .scope
-                .scales
-                .primary_categorical_order()
-                .map(<[crate::data::RawKey]>::to_vec);
+            let shared_order = panel.scope.scales.primary_categorical_order().cloned();
             if let Some(binding) = panel.categorical.as_mut() {
-                binding.install_shared(shared_cat, shared_order.as_deref());
+                binding.install_shared(shared_cat, shared_order);
             }
             crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
                 panel, &resources,

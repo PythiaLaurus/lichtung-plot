@@ -44,8 +44,10 @@ pub(crate) struct PlotOccurrenceId {
 pub(crate) struct EffectiveScaleOverrides {
     pub(crate) numeric_domains:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, (f64, f64)>,
-    pub(crate) categorical_orders:
-        std::collections::HashMap<crate::scales::resolve::SharedScaleKey, Vec<crate::data::RawKey>>,
+    pub(crate) categorical_orders: std::collections::HashMap<
+        crate::scales::resolve::SharedScaleKey,
+        std::sync::Arc<Vec<crate::data::RawKey>>,
+    >,
     pub(crate) full_groups:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, usize>,
     pub(crate) categorical_scales: std::collections::HashMap<
@@ -80,7 +82,17 @@ impl EffectiveScaleOverrides {
     ) -> Option<&[crate::data::RawKey]> {
         self.categorical_orders
             .get(&(slot, channel, component))
-            .map(Vec::as_slice)
+            .map(|order| order.as_slice())
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_order_arc(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&std::sync::Arc<Vec<crate::data::RawKey>>> {
+        self.categorical_orders.get(&(slot, channel, component))
     }
 
     #[must_use]
@@ -118,12 +130,14 @@ impl EffectiveScaleOverrides {
     }
 
     #[must_use]
-    pub(crate) fn primary_categorical_order(&self) -> Option<&[crate::data::RawKey]> {
+    pub(crate) fn primary_categorical_order(
+        &self,
+    ) -> Option<&std::sync::Arc<Vec<crate::data::RawKey>>> {
         self.categorical_orders
             .iter()
             .find_map(|((slot, _, component), order)| {
                 (*slot == crate::elements::LayerSlot::Primary && component.is_none())
-                    .then_some(order.as_slice())
+                    .then_some(order)
             })
     }
 
@@ -159,7 +173,7 @@ impl EffectiveScaleOverrides {
                 for ((panel, slot, ch, comp), order) in entries {
                     if panel == target {
                         out.categorical_orders
-                            .insert((*slot, *ch, *comp), order.clone());
+                            .insert((*slot, *ch, *comp), std::sync::Arc::clone(order));
                     }
                 }
             }
@@ -196,7 +210,7 @@ impl EffectiveScaleOverrides {
         for ((slot, ch, comp), order) in &self.categorical_orders {
             if *slot == target {
                 out.categorical_orders
-                    .insert((primary, *ch, *comp), order.clone());
+                    .insert((primary, *ch, *comp), std::sync::Arc::clone(order));
             }
         }
         for (&(slot, ch, comp), &gid) in &self.full_groups {

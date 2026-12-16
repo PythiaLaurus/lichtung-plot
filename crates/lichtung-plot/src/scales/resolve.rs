@@ -1076,7 +1076,7 @@ pub(crate) struct CategoricalFullGroup {
 pub(crate) struct ReconciledScales {
     pub(crate) numeric_domains: HashMap<usize, HashMap<ScopedScaleKey, (f64, f64)>>,
     pub(crate) categorical_orders:
-        HashMap<usize, HashMap<ScopedScaleKey, Vec<crate::data::RawKey>>>,
+        HashMap<usize, HashMap<ScopedScaleKey, std::sync::Arc<Vec<crate::data::RawKey>>>>,
     pub(crate) full_groups: HashMap<usize, HashMap<ScopedScaleKey, usize>>,
     pub(crate) categorical_full_groups: HashMap<usize, CategoricalFullGroup>,
 }
@@ -1453,24 +1453,55 @@ pub(crate) fn reconcile_resolved_groups(
     if !node_keys.is_empty() {
         let mut dsu = DisjointSet::new(node_keys.len());
         for &(a, b) in &cat_edges {
+            crate::operation::check()?;
             dsu.union(a, b);
         }
         let mut buckets: HashMap<usize, Vec<usize>> = HashMap::new();
         for i in 0..node_keys.len() {
-            buckets.entry(dsu.find(i)).or_default().push(i);
+            crate::operation::check()?;
+            let root = dsu.find(i);
+            if let Some(members) = buckets.get_mut(&root) {
+                crate::layout::fit::reserve_growth(members, 1, "categorical scale domain members")?;
+                members.push(i);
+            } else {
+                buckets.try_reserve(1).map_err(|error| {
+                    Error::Render(format!("categorical scale domain buckets: {error}").into())
+                })?;
+                let mut members = Vec::new();
+                crate::layout::fit::reserve_growth(
+                    &mut members,
+                    1,
+                    "categorical scale domain members",
+                )?;
+                members.push(i);
+                buckets.insert(root, members);
+            }
         }
         for members in buckets.values() {
             let mut union_order: Vec<crate::data::RawKey> = Vec::new();
+            let mut seen: HashSet<&crate::data::RawKey> = HashSet::new();
             for &idx in members {
                 crate::operation::check()?;
                 if let ScaleDescriptor::CategoricalColor { categories, .. } = &node_descs[idx] {
                     for cat in categories {
-                        if !union_order.contains(cat) {
+                        crate::operation::check()?;
+                        seen.try_reserve(1).map_err(|error| {
+                            Error::Render(
+                                format!("categorical scale seen keys reservation: {error}").into(),
+                            )
+                        })?;
+                        if seen.insert(cat) {
+                            crate::layout::fit::reserve_growth(
+                                &mut union_order,
+                                1,
+                                "categorical scale union order",
+                            )?;
                             union_order.push(cat.clone());
                         }
                     }
                 }
             }
+            let shared_order = crate::data::source::source_arc(union_order)?;
             for &idx in members {
                 crate::operation::check()?;
                 let gkey = node_keys[idx].clone();
@@ -1478,7 +1509,7 @@ pub(crate) fn reconcile_resolved_groups(
                     &mut out.categorical_orders,
                     gkey.0,
                     gkey.1,
-                    union_order.clone(),
+                    std::sync::Arc::clone(&shared_order),
                 )?;
             }
         }

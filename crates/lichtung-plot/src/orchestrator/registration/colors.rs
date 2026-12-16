@@ -28,7 +28,7 @@ pub(crate) struct CategoricalBinding {
     source: Option<crate::CategoryValues>,
     selection: CategoricalColorSource,
     shared: Option<std::sync::Arc<CategoricalColorScale>>,
-    shared_order: Option<Vec<crate::data::RawKey>>,
+    shared_order: Option<std::sync::Arc<Vec<crate::data::RawKey>>>,
 }
 
 impl CategoricalBinding {
@@ -106,13 +106,13 @@ impl CategoricalBinding {
     pub(crate) fn install_shared(
         &mut self,
         scale: Option<std::sync::Arc<CategoricalColorScale>>,
-        order: Option<&[crate::data::RawKey]>,
+        order: Option<std::sync::Arc<Vec<crate::data::RawKey>>>,
     ) {
         if scale.is_some() {
             self.shared = scale;
         }
-        if let Some(order) = order {
-            self.shared_order = Some(order.to_vec());
+        if order.is_some() {
+            self.shared_order = order;
         }
     }
 
@@ -210,7 +210,7 @@ impl CategoricalBinding {
             CategoricalColorSource::Theme => None,
         });
         if let Some(order) = &self.shared_order {
-            if let Some(domain) = self.shared_domain(order)? {
+            if let Some(domain) = self.shared_domain(order.as_slice())? {
                 return crate::theme::CategoryColors::resolve_domain(
                     &domain, palette, selection, operation,
                 );
