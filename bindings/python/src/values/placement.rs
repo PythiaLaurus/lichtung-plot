@@ -1,7 +1,12 @@
 //! Immutable placement geometry, parsed through the native layout values.
 
+use lichtung_plot::coordinates::{AxisValue, DataCoordinate, DataPosition};
 use lichtung_plot::layout::{Anchor, BoxTarget, PlacePoint, Rect, RectAxisPosition};
-use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
+use pyo3::{
+    exceptions::PyTypeError,
+    prelude::*,
+    types::{PyBool, PyString, PyTuple},
+};
 
 use super::layout_report::{PyRect, PyRectRef};
 
@@ -61,6 +66,39 @@ fn axis_position(value: &Bound<'_, PyAny>) -> PyResult<RectAxisPosition> {
         .map_err(crate::native_error)
 }
 
+fn capture_projected_coordinate(value: &Bound<'_, PyAny>) -> PyResult<DataCoordinate> {
+    if let Ok(coord) = value.extract::<PyRef<'_, super::text::PyDataCoordinate>>() {
+        return Ok(coord.native.clone());
+    }
+    if value.is_instance_of::<PyString>() {
+        return Ok(DataCoordinate::category(value.extract::<String>()?));
+    }
+    if value.is_instance_of::<PyBool>() || crate::input::instance(value, "numpy", "bool_")? {
+        return Err(PyTypeError::new_err(
+            "Boolean values are not bare projected coordinates; use DataCoordinate.key(...) for a Boolean raw key",
+        ));
+    }
+    if value.is_instance_of::<PyTuple>() {
+        return Err(PyTypeError::new_err(
+            "tuple values are ambiguous as bare projected coordinates; use DataCoordinate.key(...) for a tuple key or DataCoordinate.key_series(...)/category_series(...) for a positioned series",
+        ));
+    }
+    if value.is_instance_of::<super::data::PyLocalTimestamp>() {
+        return Err(PyTypeError::new_err(
+            "LocalTimestamp is not an instant coordinate; use Timestamp or wrap with DataCoordinate.key(...) for a local-timestamp raw key",
+        ));
+    }
+    match super::data::capture_axis_value(value)? {
+        AxisValue::Numeric(number) => DataCoordinate::numeric(number).map_err(crate::native_error),
+        AxisValue::Date(date) => Ok(DataCoordinate::date(date)),
+        AxisValue::Instant(instant) => Ok(DataCoordinate::instant(instant)),
+        AxisValue::Duration(duration) => Ok(DataCoordinate::duration(duration)),
+        _ => Err(PyTypeError::new_err(
+            "projected coordinate requires DataCoordinate, a finite number, str, date, Timestamp/aware datetime, or Duration/timedelta",
+        )),
+    }
+}
+
 #[pyclass(
     frozen,
     eq,
@@ -114,19 +152,49 @@ impl PyPlacePoint {
         point: &Bound<'_, PyAny>,
         panel: Option<&super::data::access::PyPanelPath>,
     ) -> PyResult<Self> {
-        let pair = point.cast::<PyTuple>()?;
-        if pair.len() != 2 {
-            return Err(PyTypeError::new_err("projected point requires x and y"));
-        }
-        let coords: (f64, f64) = (
-            crate::input::numeric_argument(&pair.get_item(0)?)?,
-            crate::input::numeric_argument(&pair.get_item(1)?)?,
-        );
-        let mut p = PlacePoint::project(coords).map_err(crate::native_error)?;
+        let position = if let Ok(pos) = point.extract::<PyRef<'_, super::text::PyDataPosition>>() {
+            pos.native.clone()
+        } else if let Ok(pair) = point.cast::<PyTuple>() {
+            if pair.len() != 2 {
+                return Err(PyTypeError::new_err("projected point requires x and y"));
+            }
+            DataPosition::new(
+                capture_projected_coordinate(&pair.get_item(0)?)?,
+                capture_projected_coordinate(&pair.get_item(1)?)?,
+            )
+        } else {
+            return Err(PyTypeError::new_err(
+                "projected point requires DataPosition or a (x, y) tuple",
+            ));
+        };
+        let mut p = PlacePoint::project(position).map_err(crate::native_error)?;
         if let Some(panel) = panel {
             p = p.panel(panel.native.clone()).map_err(crate::native_error)?;
         }
         Ok(Self { native: p })
+    }
+
+    #[getter]
+    fn projected_target(
+        &self,
+    ) -> Option<(
+        super::text::PyDataPosition,
+        Option<super::data::access::PyPanelPath>,
+    )> {
+        self.native.projected_target().map(|(point, panel)| {
+            (
+                super::text::PyDataPosition {
+                    native: point.clone(),
+                },
+                panel
+                    .cloned()
+                    .map(|native| super::data::access::PyPanelPath { native }),
+            )
+        })
+    }
+
+    fn get_offset(&self) -> (f64, f64) {
+        self.native.get_offset()
     }
 
     fn offset(
