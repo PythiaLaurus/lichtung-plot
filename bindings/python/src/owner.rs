@@ -5,9 +5,10 @@ use std::{collections::HashMap, sync::Arc};
 use lichtung_plot::{
     coordinates::{AxisRef, AxisTickPolicy},
     data::RawKey,
-    elements::ViewTarget,
+    elements::{LayerSlot, ViewTarget},
     formatting::NumericTarget,
     kind,
+    layout::PanelPath,
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError};
 use pyo3::prelude::*;
@@ -68,6 +69,30 @@ impl NativePlot {
 
     fn legend_content(&self) -> &lichtung_plot::guides::LegendContent {
         all_families!(call_configs, self, config => config.native.get_legend_content())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ElementRootSlot {
+    PointColor(LayerSlot),
+    LayerExtra(usize),
+    Extra(LayerSlot),
+}
+
+pub(crate) struct RootCapture {
+    /// Callback roots keyed by a panel path relative to the captured content root.
+    pub(crate) scoped: Vec<(PanelPath, ElementRootSlot, CallbackRoots)>,
+    pub(crate) roots: CallbackRoots,
+    pub(crate) projection_roots: CallbackRoots,
+}
+
+impl RootCapture {
+    pub(crate) fn plain(roots: CallbackRoots, projection_roots: CallbackRoots) -> Self {
+        Self {
+            scoped: Vec::new(),
+            roots,
+            projection_roots,
+        }
     }
 }
 
@@ -262,6 +287,79 @@ impl PlotRoots {
             .chain(std::iter::once(&self.extra))
             .chain(self.grid_lines.iter().flat_map(AxisRoots::groups))
             .chain(self.legend_content.iter())
+    }
+
+    fn canvas_unscoped_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                *i != CallbackSlot::XScale.index()
+                    && *i != CallbackSlot::YScale.index()
+                    && *i != CallbackSlot::Coordinates.index()
+                    && *i != CallbackSlot::PointColor.index()
+            })
+            .map(|(_, roots)| roots)
+            .chain(self.matrix.values())
+            .chain(self.dynamic.values())
+            .chain(std::iter::once(&self.extra))
+            .chain(self.grid_lines.iter().flat_map(AxisRoots::groups))
+            .chain(self.legend_content.iter())
+    }
+
+    fn capture_for_canvas(&self, py: Python<'_>) -> PyResult<RootCapture> {
+        let primary = &self.slots[CallbackSlot::PointColor.index()];
+        let point_layers = self
+            .layer_point_color
+            .values()
+            .filter(|roots| !roots.is_empty())
+            .count();
+        let extras = self
+            .layer_extra
+            .values()
+            .filter(|roots| !roots.is_empty())
+            .count();
+        let count = usize::from(!primary.is_empty())
+            .checked_add(point_layers)
+            .and_then(|count| count.checked_add(extras))
+            .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
+        let mut scoped = Vec::new();
+        scoped
+            .try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        if !primary.is_empty() {
+            scoped.push((
+                PanelPath::root(),
+                ElementRootSlot::PointColor(LayerSlot::Primary),
+                clone_roots(py, primary)?,
+            ));
+        }
+        for (&slot_id, roots) in &self.layer_point_color {
+            if !roots.is_empty() {
+                scoped.push((
+                    PanelPath::root(),
+                    ElementRootSlot::PointColor(LayerSlot::Added(slot_id)),
+                    clone_roots(py, roots)?,
+                ));
+            }
+        }
+        for (&slot_id, roots) in &self.layer_extra {
+            if !roots.is_empty() {
+                scoped.push((
+                    PanelPath::root(),
+                    ElementRootSlot::LayerExtra(slot_id),
+                    clone_roots(py, roots)?,
+                ));
+            }
+        }
+        let roots =
+            Self::collect_iter(py, self.canvas_unscoped_iter(), self.canvas_unscoped_iter())?;
+        let projection_roots = self.projection_pins(py)?;
+        Ok(RootCapture {
+            scoped,
+            roots,
+            projection_roots,
+        })
     }
 
     fn collect_iter<'a, I: Iterator<Item = &'a CallbackRoots>>(
