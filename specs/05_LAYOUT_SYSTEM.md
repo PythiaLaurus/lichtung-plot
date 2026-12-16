@@ -2724,45 +2724,67 @@ inadmissible. Declared vacant slots are excluded until filled.
 
 ##### Canvas align
 
-`Canvas::align(AxisRef, panels)` aligns both edges of the actual scientific
-plot areas of direct sibling Plots on one Canvas level. Only primary
-`AxisRef::X` and `AxisRef::Y` are accepted; secondary or floating axes,
-non-Plot members, covered or vacant cells, non-direct paths, and Matrix or
-Marginal Plots reject statically. Direct anchors resolve by coordinate,
-canonical path or unique name; duplicate addresses or aliases to one panel
-reject, and at least two members are required. Members are retained by
-canonical level-local direct address (grid cell or stable free-panel identity):
-reordering free panels preserves alignment identity, while removing or
-replacing an aligned free or grid member rejects before commit like
-`range_group` dependencies; editing independent non-members remains allowed.
-`alignments()` borrows the declared `AlignmentGroup` values (`axis()` and
-canonical direct `panels()`) in declaration order; `clear_alignments()` clears
-all declarations and `clear_alignment(axis)` clears the matching primary axis.
-Alignment changes geometry only: members retain their complete scientific domains, ticks,
-directions, transforms and labels. X aligns both left and right actual
-plot-area edges; Y aligns both top and bottom edges. Grid cells, spanning
-owners and free panels participate; each nested Canvas level resolves its own
-local declarations, and repeated mounts or equal local names remain isolated.
+`Canvas::align(AxisRef, panels)` is the default both-edge plot-area alignment:
+for X it aligns the CSS left and right actual scientific plot-area edges, and
+for Y it aligns the CSS top and bottom edges, of direct sibling Plots on one
+Canvas level. `Canvas::align_with(AxisRef, panels, AlignmentOptions)` accepts
+the exact implemented layout options `AlignmentEdges::Both`, `Start`, `End`
+and `Center`. `Start` means the physical CSS left edge for X or CSS top edge
+for Y; `End` means the physical CSS right edge for X or the CSS bottom edge
+for Y; `Center` aligns the physical midpoint of the actual plot area. These
+CSS directions never follow `x_reversed` or `y_reversed` scientific axis
+direction. `AlignmentOptions::both/start/end/center/edges` construct options;
+`get_edges()` and `AlignmentGroup::options()`/`edges()` read them back.
+Allocation-box alignment and text-baseline alignment are future work and are
+not exposed as placeholder options.
 
-Overlapping declarations on one axis merge into deterministic equivalence
-classes before layout. A class computes the intersection of its members'
-actual plot-area intervals adjusted by current-round pending axis-gutter and
-owned-ink feedback, so class results are independent of declaration order.
-Members receive only nonnegative alignment reserves through
-`SharedAlignment` feedback at their direct plot owner; X and Y declarations
-compose and existing `range_group` scientific domain and gutter behavior is
-unchanged. If the intersection is empty or narrower than a member's hard body
-requirement after its actual body-to-area slack, layout returns a `Render`
-failure naming the participating panels and axis; hard minima are never
-compressed and root widths are never searched. Plot-area border equality is
-checked in canonical 1/1024 CSS-pixel layout quanta, and aspect-constrained
-plot areas retain their exact `Aspect::Equal`/`Aspect::Ratio` scaling inside
-aligned bodies; component rails keep their hard edge-track allocation outside
-the aligned plot area within the panel's real allocated span. Alignment uses the existing
-feedback rounds without adding a convergence loop, rerendering trial widths or
-invoking extra callbacks, and absent alignments leave default geometry
-unchanged. `Full` and `Layout` recipe capture explicitly reject nonempty
-alignment declarations instead of dropping them.
+Only primary `AxisRef::X` and `AxisRef::Y` are accepted; secondary or
+floating axes, non-Plot members, covered or vacant cells, non-direct paths, and
+Matrix or Marginal Plots reject statically. Direct anchors resolve by
+coordinate, canonical path or unique name; duplicate addresses or aliases to
+one panel reject, and at least two members are required. Members are retained
+by canonical level-local direct address (grid cell or stable free-panel
+identity): reordering free panels preserves alignment identity and options,
+while removing or replacing an aligned free or grid member rejects before
+commit like `range_group` dependencies; editing independent non-members
+remains allowed. `alignments()` borrows the declared `AlignmentGroup` values
+(`axis()`, `options()`/`edges()`, and canonical direct `panels()`) in
+declaration order, retaining repeated declarations and member input order;
+`clear_alignments()` clears all declarations and `clear_alignment(axis)`
+clears the matching primary axis. Alignment changes geometry only: members
+retain their complete scientific domains, ticks, directions, transforms and
+labels. Grid cells, spanning owners and free panels participate; each nested
+Canvas level resolves its own local declarations, and repeated mounts or equal
+local names remain isolated.
+
+Overlapping declarations on one axis apply simultaneously during preparation.
+Same physical edge constraints merge transitively into deterministic left/low
+and right/high equivalence classes; center constraints form midpoint classes.
+Mixed declarations on shared members compose their physical edge and center
+constraints together: a single-edge declaration never silently forces the
+opposite edge, while a both-edge declaration plus a center or single-edge
+overlap enforces every declared relation. Each class uses members' actual
+plot-area intervals adjusted by current-round pending axis-gutter and owned-ink
+feedback, so results are independent of declaration order. Members receive only
+nonnegative additional alignment reserves through `SharedAlignment` feedback
+at their direct plot owner; X and Y declarations compose and existing
+`range_group` scientific domain and gutter behavior is unchanged. Center
+alignment chooses a deterministic midpoint target within its feasible common
+range and does not share scientific spans. Aspect-constrained plot areas
+retain their exact `Aspect::Equal`/`Aspect::Ratio` scaling; the piecewise
+centered/width-limited inset mapping is solved directly so equality is reached
+within existing feedback rounds without convergence loops or extra root-width
+search. Hard body minima are checked against actual additional insets and are
+never compressed. If no feasible common range or hard-minimum width exists,
+layout returns a `Render` failure naming the actual participating members of
+the conflicting alignment constraint and its physical CSS direction
+(left/right/top/bottom/center/both) plus axis. Plot-area border equality is
+checked in canonical 1/1024 CSS-pixel layout quanta; component rails keep their
+hard edge-track allocation outside the aligned plot area within the panel's
+real allocated span. Alignment uses the existing feedback rounds without
+rerendering trial widths or invoking extra callbacks, and absent alignments
+leave default geometry unchanged. `Full` and `Layout` recipe capture explicitly
+reject nonempty alignment declarations instead of dropping them.
 
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
