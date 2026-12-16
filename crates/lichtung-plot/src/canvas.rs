@@ -666,7 +666,7 @@ struct CanvasHeader {
     text: crate::Text,
 }
 
-struct TextPanelPlan {
+pub(crate) struct TextPanelPlan {
     anchor: usize,
     layer: String,
     cell: PixelRect,
@@ -696,7 +696,7 @@ impl From<TextPanel> for PanelProse {
 }
 
 impl PanelProse {
-    fn body_only(body: crate::Text) -> crate::Result<Self> {
+    pub(crate) fn body_only(body: crate::Text) -> crate::Result<Self> {
         body.validate_content("text panel body")?;
         Ok(Self { title: None, body })
     }
@@ -6494,7 +6494,10 @@ fn draw_canvas_headers(
     })
 }
 
-fn draw_text_panel(panel: &TextPanelPlan, backend: &mut dyn Backend) -> Result<(), Error> {
+pub(crate) fn draw_text_panel(
+    panel: &TextPanelPlan,
+    backend: &mut dyn Backend,
+) -> Result<(), Error> {
     with_layer(backend, &panel.layer, |backend| {
         if let Some((title, placement)) = &panel.title {
             backend.draw_layout_text(LayoutTextSlot::TextPanelTitle, *placement, title.plan())?;

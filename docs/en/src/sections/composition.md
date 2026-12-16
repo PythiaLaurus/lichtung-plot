@@ -161,6 +161,26 @@ comp = compose(out, [
 comp.svg("plate")
 ```
 
+`Text` and `TextPanel` can also be placed directly without a wrapper Canvas.
+A `Text` supplies only the body role, while `TextPanel` keeps both title and
+body. Box placement without `fit` relayouts prose under the target constraints;
+explicit `fit` lays out the natural viewport first and then scales it.
+
+```python
+from lichtung_plot import Text
+from lichtung_plot.layout import TextPanel
+
+plate = out.compose([
+    Placement(Text("Recheck 2"), at=(24, 16)),
+    Placement(TextPanel("Note", "Wrapped body text"), box=(24, 44, 160, 72)),
+    Placement(TextPanel("Scaled", "Body"), box=(24, 132, 80, 30), fit="contain"),
+])
+```
+
+Rust uses `Placement::at(&Text::new("Recheck 2"), point)?` and
+`Placement::boxed(&TextPanel::new("Note", "Body")?, frame)?`; `compose` bases
+accept text directly as well.
+
 `PlacePoint.axes(x, y)` accepts independent axis components: an actual
 rectangle coordinate from `rect.x(f)`/`rect.y(f)`, or a finite CSS-pixel
 number. Mixed axes resolve against the same frozen base report before one
