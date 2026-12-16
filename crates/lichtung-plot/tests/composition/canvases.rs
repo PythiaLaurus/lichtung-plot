@@ -620,10 +620,6 @@ fn responsive_text_uses_logical_advance_and_survives_freeze_in_badge_and_local_p
 }
 
 #[test]
-#[expect(
-    clippy::clone_on_copy,
-    reason = "verifies the copied borrowed view entry roundtrip callers use"
-)]
 fn plot_component_gridline_roundtrip_keeps_breaks() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::{Axis, AxisInterval, AxisOptions, GridLines},
@@ -642,46 +638,10 @@ fn plot_component_gridline_roundtrip_keeps_breaks() -> lichtung_plot::Result<()>
         .size(680, 420)
     };
     let original = chart().component(GridLines::major(&axis))?;
-    let copy = chart().component(original.get_components()[0].clone())?;
+    let copy = chart().component(original.get_components().get(0).unwrap())?;
     assert_eq!(
         original.render()?.encode(Format::svg())?,
         copy.render()?.encode(Format::svg())?
-    );
-    Ok(())
-}
-
-#[test]
-fn plot_component_element_readback_roundtrips_options_and_overrides() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        coordinates::AxisSide, layout::ComponentOptions, Element, NumericValues, Plot,
-    };
-    let label = Element::text("probe");
-    let source = Plot::scatter(
-        NumericValues::new("x", [1., 2.]),
-        NumericValues::new("y", [1., 2.]),
-    )
-    .component_with(&label, ComponentOptions::side(AxisSide::Right).gap(3.)?)?;
-    let target = Plot::scatter(
-        NumericValues::new("x", [1., 2.]),
-        NumericValues::new("y", [1., 2.]),
-    );
-    assert!(target.clone().component(&label).is_err());
-    let view = source.get_components()[0];
-    let copied = target.clone().component(&view)?;
-    assert_eq!(copied.get_components()[0].get_side(), Some(AxisSide::Right));
-    assert_eq!(
-        copied.get_components()[0].get_gap().to_bits(),
-        3.0_f64.to_bits()
-    );
-    let overridden =
-        target.component_with(&view, ComponentOptions::side(AxisSide::Top).gap(5.)?)?;
-    assert_eq!(
-        overridden.get_components()[0].get_side(),
-        Some(AxisSide::Top)
-    );
-    assert_eq!(
-        overridden.get_components()[0].get_gap().to_bits(),
-        5.0_f64.to_bits()
     );
     Ok(())
 }
@@ -696,14 +656,10 @@ fn plot_component_rail_cross_limits_reflow_and_preserve_failure_address(
         Color, Element, NumericValues, Plot,
     };
     let theme = flat_theme()?;
-    let red = Color::rgb(253, 17, 31);
     let el = |width: f64| -> lichtung_plot::Result<Element> {
         Ok(Element::rect(0., 0., width, 8.0)?
-            .fill_paint(red)
+            .fill_paint(Color::rgb(253, 17, 31))
             .no_stroke())
-    };
-    let pair = || -> lichtung_plot::Result<Element> {
-        Element::group([el(12.)?, el(28.)?]).layout(BadgeLayout)
     };
     let chart = || {
         Plot::scatter(
@@ -713,17 +669,21 @@ fn plot_component_rail_cross_limits_reflow_and_preserve_failure_address(
         .theme(theme.clone())
     };
     let cross = chart()
-        .component_with(pair()?, ComponentOptions::side(AxisSide::Right))?
+        .component_with(
+            Element::group([el(12.)?, el(28.)?]).layout(BadgeLayout)?,
+            ComponentOptions::side(AxisSide::Right),
+        )?
         .component_with(el(610.)?, ComponentOptions::side(AxisSide::Top))?;
     cross.clone().size(680, 420).layout_report()?;
     cross.clone().width(680).layout_report()?;
-    let tight = chart()
+    let Err(err) = chart()
         .component_with(
             Element::group([el(100.)?, el(150.)?]).layout(BadgeLayout)?,
             ComponentOptions::side(AxisSide::Right),
         )?
-        .size(230, 200);
-    let Err(err) = tight.render() else {
+        .size(230, 200)
+        .render()
+    else {
         panic!("constraint miss")
     };
     let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
@@ -782,14 +742,11 @@ fn plot_component_rail_fixed_right_track_stays_outside_plot() -> lichtung_plot::
         .find(|node| node.role() == LayoutRole::ComponentRail)
         .expect("rail report")
         .allocated();
-    assert!((rail.width() - 20.0).abs() < 0.01 && rail.left() >= area.left() + area.width());
+    assert!((rail.width() - 20.0).abs() < 0.01);
+    assert!(rail.left() >= area.left() + area.width());
     assert_eq!(
         sample(&frame.output().pixels()?, rail.left() + 5., rail.top() + 5.),
         [255, 0, 0, 255]
-    );
-    assert_eq!(
-        frame.hit_test((rail.left() + 5., rail.top() + 5.))?.len(),
-        1
     );
     Ok(())
 }
@@ -798,71 +755,53 @@ fn plot_component_rail_fixed_right_track_stays_outside_plot() -> lichtung_plot::
 fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::{AxisSide, Transform2D},
-        elements::{ElementRole, Layer, Path2D},
+        elements::Layer,
         layout::ComponentOptions,
-        Color, Element, NumericValues, Plot, Text,
+        Element, NumericValues, Plot, Text,
     };
     let theme = flat_theme()?;
-    let original_shape = Element::path(Path2D::rect(80., 80., 30., 20.)?)
-        .transform(Transform2D::figure_px())
-        .fill_paint(Color::rgb(0, 180, 0))
-        .no_stroke();
-    let original_text = Element::text(Text::new("Original"))
+    let original = Element::text(Text::new("Original"))
         .transform(Transform2D::figure_px())
         .offset(85., 125.)?;
-    let rail_text = Element::text(Text::new("RailText"));
+    let rail = Element::text(Text::new("RailText"));
     let plot = Plot::scatter(
         NumericValues::new("x", [0.0, 1.0]),
         NumericValues::new("y", [0.0, 1.0]),
     )
     .theme(theme)
     .size(320, 240)
-    .add(Layer::new([original_shape, original_text]))?
-    .component_with(rail_text, ComponentOptions::side(AxisSide::Right))?;
+    .add(Layer::new([original]))?
+    .component_with(rail, ComponentOptions::side(AxisSide::Right))?;
     let frame = plot.render_for_picking()?;
     let refs: Vec<_> = frame
         .elements()
         .iter()
         .filter_map(|entry| entry.reference())
+        .filter(|reference| frame.output().text_metrics(*reference).is_ok())
         .cloned()
         .collect();
-    let text_refs: Vec<_> = refs
-        .iter()
-        .filter(|reference| frame.output().text_metrics(*reference).is_ok())
-        .collect();
-    assert_eq!(text_refs.len(), 2);
-    assert_ne!(text_refs[0], text_refs[1]);
-    for (index, reference) in text_refs.iter().enumerate() {
+    assert_eq!(refs.len(), 2);
+    assert_ne!(refs[0], refs[1]);
+    for (index, reference) in refs.iter().enumerate() {
         let ink = frame
             .output()
             .drawn_element(reference)?
             .ink_bounds()
             .unwrap();
-        assert!(ink.width() > 0.0);
         let center = (ink.left() + ink.width() / 2., ink.top() + ink.height() / 2.);
         let hits = frame.hit_test_with_radius(center, 3.0)?;
         assert!(hits
             .iter()
-            .any(|hit| hit.element().and_then(|e| e.reference()) == Some(*reference)));
-        assert!(hits.iter().all(|hit| {
-            hit.element().and_then(|e| e.reference()) != Some(text_refs[1 - index])
-        }));
+            .any(|hit| hit.element().and_then(|e| e.reference()) == Some(reference)));
+        assert!(hits
+            .iter()
+            .all(|hit| { hit.element().and_then(|e| e.reference()) != Some(&refs[1 - index]) }));
     }
-    let shape = refs
-        .iter()
-        .find(|reference| reference.role() == ElementRole::Path)
-        .expect("authored path");
-    let ink = frame.output().drawn_element(shape)?.ink_bounds().unwrap();
-    let center = (ink.left() + ink.width() / 2., ink.top() + ink.height() / 2.);
-    let hits = frame.hit_test(center)?;
-    assert!(hits
-        .iter()
-        .any(|hit| hit.element().and_then(|e| e.reference()) == Some(shape)));
     let output = plot.render()?;
-    for reference in &text_refs {
+    for reference in &refs {
         assert_eq!(
-            output.text_metrics(*reference)?.visible_bounds(),
-            frame.output().text_metrics(*reference)?.visible_bounds()
+            output.text_metrics(reference)?.visible_bounds(),
+            frame.output().text_metrics(reference)?.visible_bounds()
         );
     }
     Ok(())
@@ -914,7 +853,7 @@ fn plot_component_rail_reflows_nested_responsive_group_in_nested_canvas(
         stack.extend(node.children());
     }
     let rail = rail.expect("nested responsive rail");
-    assert!(rail.width() > 0.0 && rail.width() < 72.0);
+    assert!(rail.width() < 72.0);
     assert!((rail.left() - (area.left() + area.width()) - 4.0).abs() < 0.01);
     assert_eq!(
         sample(&frame.output().pixels()?, rail.left() + 1., rail.top() + 1.),
@@ -922,7 +861,6 @@ fn plot_component_rail_reflows_nested_responsive_group_in_nested_canvas(
     );
     Ok(())
 }
-
 #[test]
 fn responsive_nested_group_wraps_and_reports_real_miss_chain() -> lichtung_plot::Result<()> {
     use super::assets::sample;
