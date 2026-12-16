@@ -1,8 +1,125 @@
 //! Placement coordinates in a frozen scene's CSS-pixel frame.
 
 use super::{Insets, LengthUnit, Rect, RectRef};
-use crate::coordinates::{AxisRef, DataPosition, IntoDataPosition};
+use crate::coordinates::{AxisRef, DataPosition, IntoDataCoordinate, IntoDataPosition};
+use crate::text::TextPosition;
 use crate::{Error, Result};
+
+mod sealed {
+    use super::ProjectedPosition;
+    use crate::coordinates::{DataPosition, IntoDataCoordinate};
+    use crate::text::TextPosition;
+
+    pub trait Sealed {}
+    impl Sealed for ProjectedPosition {}
+    impl Sealed for &ProjectedPosition {}
+    impl Sealed for DataPosition {}
+    impl Sealed for &DataPosition {}
+    impl<X: IntoDataCoordinate, Y: IntoDataCoordinate> Sealed for (X, Y) {}
+    impl Sealed for TextPosition {}
+    impl Sealed for &TextPosition {}
+}
+
+/// One inspectable projected placement declaration: either a complete 2D
+/// scientific [`DataPosition`] or an independently qualified 04 [`TextPosition`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectedPosition {
+    /// Complete 2D scientific coordinates on the target panel's primary axes.
+    Data(DataPosition),
+    /// Independently qualified x and y coordinates mixing scientific data,
+    /// panel-area fraction, or frozen base-viewport fraction.
+    Text(TextPosition),
+}
+
+impl ProjectedPosition {
+    /// Borrow the complete scientific [`DataPosition`], if this target is one.
+    #[must_use]
+    pub const fn as_data(&self) -> Option<&DataPosition> {
+        match self {
+            Self::Data(position) => Some(position),
+            Self::Text(_) => None,
+        }
+    }
+
+    /// Borrow the mixed 04 [`TextPosition`], if this target is one.
+    #[must_use]
+    pub const fn as_text(&self) -> Option<&TextPosition> {
+        match self {
+            Self::Data(_) => None,
+            Self::Text(position) => Some(position),
+        }
+    }
+}
+
+fn validate_text_position(position: &TextPosition) -> Result<()> {
+    if position.as_corner().is_some() {
+        return Err(Error::Data(
+            "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Values convertible into a projected placement declaration ([`ProjectedPosition`]).
+///
+/// Accepts complete typed scientific positions ([`DataPosition`], references, and
+/// typed `(X, Y)` coordinate tuples), 04 [`TextPosition`] values constructed with
+/// [`TextPosition::new`], and [`ProjectedPosition`] directly.
+pub trait IntoProjectedPosition: sealed::Sealed {
+    /// Convert into a validated [`ProjectedPosition`].
+    fn into_projected_position(self) -> Result<ProjectedPosition>;
+}
+
+impl IntoProjectedPosition for ProjectedPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        if let Self::Text(ref position) = self {
+            validate_text_position(position)?;
+        }
+        Ok(self)
+    }
+}
+
+impl IntoProjectedPosition for &ProjectedPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        if let ProjectedPosition::Text(position) = self {
+            validate_text_position(position)?;
+        }
+        Ok(self.clone())
+    }
+}
+
+impl IntoProjectedPosition for DataPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        Ok(ProjectedPosition::Data(self))
+    }
+}
+
+impl IntoProjectedPosition for &DataPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        Ok(ProjectedPosition::Data(self.clone()))
+    }
+}
+
+impl<X: IntoDataCoordinate, Y: IntoDataCoordinate> IntoProjectedPosition for (X, Y) {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        Ok(ProjectedPosition::Data(self.into_data_position()?))
+    }
+}
+
+impl IntoProjectedPosition for TextPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        validate_text_position(&self)?;
+        Ok(ProjectedPosition::Text(self))
+    }
+}
+
+impl IntoProjectedPosition for &TextPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        validate_text_position(self)?;
+        Ok(ProjectedPosition::Text(self.clone()))
+    }
+}
 
 /// A point of an object viewport, measured downwards from its top-left.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -166,7 +283,7 @@ pub(super) enum PointTarget {
     On(RectRef, Anchor),
     Axes(RectAxisPosition, RectAxisPosition),
     Project {
-        point: DataPosition,
+        point: ProjectedPosition,
         panel: Option<super::PanelPath>,
     },
 }
@@ -218,11 +335,12 @@ impl PlacePoint {
         })
     }
 
-    /// Place at a typed scientific data coordinate projected by the target panel (`04`).
-    pub fn project(point: impl IntoDataPosition) -> Result<Self> {
+    /// Place at a typed scientific data coordinate or independently qualified 04
+    /// [`TextPosition`] projected against the target frozen base.
+    pub fn project(point: impl IntoProjectedPosition) -> Result<Self> {
         Ok(Self {
             target: PointTarget::Project {
-                point: point.into_data_position()?,
+                point: point.into_projected_position()?,
                 panel: None,
             },
             offset: (0., 0.),
@@ -244,7 +362,7 @@ impl PlacePoint {
 
     /// Inspect the projected target coordinates and optional panel path, if any.
     #[must_use]
-    pub fn projected_target(&self) -> Option<(&DataPosition, Option<&super::PanelPath>)> {
+    pub fn projected_target(&self) -> Option<(&ProjectedPosition, Option<&super::PanelPath>)> {
         match &self.target {
             PointTarget::Project { point, panel } => Some((point, panel.as_ref())),
             _ => None,
@@ -266,7 +384,7 @@ impl PlacePoint {
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
-        project: &impl Fn(&DataPosition, Option<&super::PanelPath>) -> Result<(f64, f64)>,
+        project: &impl Fn(&ProjectedPosition, Option<&super::PanelPath>) -> Result<(f64, f64)>,
     ) -> Result<(f64, f64)> {
         let point = match &self.target {
             PointTarget::Absolute(point) => *point,
@@ -318,7 +436,7 @@ impl BoxTarget {
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
-        project: &impl Fn(&DataPosition, Option<&super::PanelPath>) -> Result<(f64, f64)>,
+        project: &impl Fn(&ProjectedPosition, Option<&super::PanelPath>) -> Result<(f64, f64)>,
     ) -> Result<Rect> {
         let bounds = match &self.target {
             RectTarget::Absolute(rect) => *rect,

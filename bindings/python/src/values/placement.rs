@@ -193,16 +193,19 @@ impl PyPlacePoint {
         super::text::PyDataPosition,
         Option<super::data::access::PyPanelPath>,
     )> {
-        self.native.projected_target().map(|(point, panel)| {
-            (
-                super::text::PyDataPosition {
-                    native: point.clone(),
-                },
-                panel
-                    .cloned()
-                    .map(|native| super::data::access::PyPanelPath { native }),
-            )
-        })
+        self.native
+            .projected_target()
+            .and_then(|(point, panel)| match point {
+                lichtung_plot::layout::ProjectedPosition::Data(pos) => Some((
+                    super::text::PyDataPosition {
+                        native: pos.clone(),
+                    },
+                    panel
+                        .cloned()
+                        .map(|native| super::data::access::PyPanelPath { native }),
+                )),
+                lichtung_plot::layout::ProjectedPosition::Text(_) => None,
+            })
     }
 
     fn get_offset(&self) -> (f64, f64) {
