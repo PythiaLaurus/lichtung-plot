@@ -155,10 +155,22 @@ Switching back to PerPlot resolves current paths again. Replacing a source
 rebinds its route if the path still resolves. Replacing the destination
 releases the source to its own placement. Failed operations can be retried
 after repairing the grid; previously frozen outputs retain their own routes.
-Inside nested Canvas levels the same resolution is level-local: names, cells
-and canonical Free paths address only that level's direct panels; same-name
-siblings and repeated mounts keep distinct source and destination paths, and
-cross-level paths are rejected before callbacks.
+Inside nested Canvas levels, a single-step path is strictly level-local: names,
+cells and canonical Free paths address only that level's direct panels.
+A multi-step `PanelPath` drills downward through nested Canvas owners to a
+direct descendant Plot, resolving each step in that level's own namespace while
+keeping same-name siblings and repeated mounts as distinct source and
+destination occurrences. The whole effective PerPlot legend moves once to the
+declaring level's destination, using the source Plot's resolved theme and final
+edits; the source level releases its local guide slot and keeps the source
+scientific contribution, while full source and destination text and picking
+paths remain addressable and each formatter runs once without retraining
+domains. Missing, covered, non-Plot or invalid descendant steps reject before
+callbacks. A descendant Plot under Shared cannot surrender any part: its
+`from_panel` route stays dormant and leaves the Shared guide intact. A source
+claimed by both an ancestor and a descendant destination fails before callbacks
+and reports both destination addresses. Cross-level Shared combination remains
+unsupported and explicitly rejected.
 
 ## Placing the Shared legend
 
@@ -192,6 +204,16 @@ text or paint. PerPlot uses each Plot's own settings again; Hidden suppresses
 the scientific guide. Switching back to Shared resolves the current sources
 and destination anew. See [Canvas placement](05_LAYOUT_SYSTEM.md) for
 the physical owners and frozen queries.
+
+Inside nested Canvas levels, Shared is local to that Canvas level. Only its
+direct participating (non-Hidden) plots contribute; parent/child levels,
+same-name sibling levels and repeated mounts of one subtree retain independent
+contributions, domains, formatters, automatic outside placement and explicit
+`Legend::shared()` destinations. Each level's Shared text belongs to that level
+path (or its routed destination), never aliasing root or outside paths.
+Cross-level Shared combination remains explicitly rejected; downward multi-step
+`Legend::from_panel` routes only move descendant PerPlot legends under the
+PerPlot rules above and never detach a Shared guide.
 
 ## Independent legend groups
 

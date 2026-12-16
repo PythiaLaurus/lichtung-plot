@@ -10,7 +10,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyList, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
-use super::{native_snapshot, policy, CallbackSlot, NativePlot, PlotRoots, RootCapture};
+use super::{
+    native_snapshot, policy, CallbackSlot, ComponentRoots, NativePlot, PlotRoots, RootCapture,
+};
 use crate::callbacks::{self, CallbackRoots};
 use crate::input::{
     self, AlphaBinsArgs, AlphaInputArgs, AlphaMapArgs, AlphaRequestArgs, AlphaSourceArgs,
@@ -18,10 +20,11 @@ use crate::input::{
     ResultScopeArgs, ResultSourceArgs, ResultTargetArgs,
 };
 use crate::output::PyOutput;
+use crate::values::component::{ComponentSnapshot, PyPlotComponent};
+use crate::values::elements::{extract_geometry_snapshot, PyElement};
 use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
 use crate::values::numeric::{
-    AxisRoots, PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration,
-    PyTimeTicks,
+    PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks,
 };
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
@@ -302,6 +305,22 @@ macro_rules! apply_label {
         }
         plot
     }};
+}
+
+fn attach_component_native(
+    native: NativePlot,
+    component: core::layout::PlotComponent,
+    options: Option<core::layout::ComponentOptions>,
+) -> PyResult<NativePlot> {
+    Ok(all_families!(map_configs, native, config => {
+        let mut config = config;
+        config.native = match options {
+            Some(options) => config.native.component_with(component, options),
+            None => config.native.component(component),
+        }
+        .map_err(crate::native_error)?;
+        config
+    }))
 }
 
 #[pyclass(name = "_PlotOwner", module = "lichtung_plot._native")]
@@ -589,11 +608,11 @@ impl PyPlotOwner {
         result
     }
 
-    fn commit_grid_line(
+    fn commit_component(
         slf: &Bound<'_, Self>,
         expected: &Arc<NativePlot>,
         incoming: Arc<NativePlot>,
-        roots: AxisRoots,
+        roots: ComponentRoots,
     ) -> PyResult<()> {
         let mut incoming_roots = Some(roots);
         let mut retired = None;
@@ -605,12 +624,12 @@ impl PyPlotOwner {
                     "plot changed during configuration preparation; the stale edit was not committed",
                 ));
             }
-            owner.roots.prepare_grid_line()?;
+            owner.roots.prepare_component()?;
             let native = owner.native.replace(incoming);
-            owner.roots.push_grid_line(
+            owner.roots.push_component(
                 incoming_roots
                     .take()
-                    .expect("prepared gridline roots are committed once"),
+                    .expect("prepared component roots are committed once"),
             );
             retired = Some(native);
             Ok(())
@@ -3220,34 +3239,162 @@ owner_api! {
         ))
     }
 
-    fn component(slf: &Bound<'_, Self>, item: &Bound<'_, PyAny>) -> PyResult<()> {
-        let Ok(grid) = item.extract::<PyRef<'_, PyGridLines>>() else {
+    #[pyo3(signature = (item, *, side=None, gap=None))]
+    fn component(
+        slf: &Bound<'_, Self>,
+        item: &Bound<'_, PyAny>,
+        side: Option<&str>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] gap: Option<f64>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let input = if let Ok(grid) = item.extract::<PyRef<'_, PyGridLines>>() {
+            let (native, roots) = grid.snapshot(py)?;
+            drop(grid);
+            ComponentSnapshot::GridLines { native, roots }
+        } else if let Ok(component) = item.extract::<PyRef<'_, PyPlotComponent>>() {
+            let snapshot = component.snapshot(py)?;
+            drop(component);
+            snapshot
+        } else if let Ok(element) = item.extract::<PyRef<'_, PyElement>>() {
+            let (native, roots) = element.snapshot(py)?;
+            drop(element);
+            ComponentSnapshot::Element {
+                native: Box::new(native),
+                roots,
+                options: None,
+            }
+        } else if let Some(snapshot) = extract_geometry_snapshot(item)? {
+            let Some(native) = snapshot.get_element().cloned() else {
+                return Err(PyTypeError::new_err(
+                    "Plot.component geometry conversion did not produce an Element",
+                ));
+            };
+            ComponentSnapshot::Element {
+                native: Box::new(native),
+                roots: Vec::new(),
+                options: None,
+            }
+        } else {
             return Err(PyTypeError::new_err(
-                "Plot.component expects a coordinates.GridLines component",
+                "Plot.component expects a coordinates.GridLines, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or layout.PlotComponent",
             ));
         };
-        let (grid_native, grid_roots) = grid.snapshot(slf.py())?;
-        drop(grid);
+        let explicit_side = side
+            .map(|value| core::coordinates::AxisSide::parse(value).map_err(crate::native_error))
+            .transpose()?;
+        let explicit = explicit_side.is_some() || gap.is_some();
+        let (component, roots, options) = match input {
+            ComponentSnapshot::GridLines { native, roots } => {
+                let component = core::layout::PlotComponent::try_from(native)
+                    .map_err(crate::native_error)?;
+                let options = explicit.then(|| {
+                    core::layout::ComponentOptions::side(
+                        explicit_side.unwrap_or(core::coordinates::AxisSide::Right),
+                    )
+                });
+                (component, ComponentRoots::grid_lines(roots), options)
+            }
+            ComponentSnapshot::Element {
+                native,
+                roots,
+                options: stored,
+            } => {
+                let options = if explicit {
+                    explicit_side
+                        .or_else(|| stored.map(|options| options.get_side()))
+                        .map(|side| {
+                            let gap = gap
+                                .or_else(|| stored.map(|options| options.get_gap()))
+                                .unwrap_or(0.0);
+                            core::layout::ComponentOptions::side(side).gap(gap)
+                        })
+                        .transpose()
+                        .map_err(crate::native_error)?
+                } else {
+                    stored
+                };
+                let component = core::layout::PlotComponent::try_from(*native)
+                    .map_err(crate::native_error)?;
+                (component, ComponentRoots::element(roots), options)
+            }
+        };
         let expected = {
             let owner = slf.try_borrow()?;
             native_snapshot(owner.native.as_ref())?
         };
-        let incoming = all_families!(map_configs, expected.as_ref().clone(), config => {
-            let mut config = config;
-            config.native = config
-                .native
-                .component(grid_native)
-                .map_err(crate::native_error)?;
-            config
-        });
-        Self::commit_grid_line(slf, &expected, Arc::new(incoming), grid_roots)
+        let incoming = attach_component_native(expected.as_ref().clone(), component, options)?;
+        Self::commit_component(slf, &expected, Arc::new(incoming), roots)
+    }
+
+    fn get_components<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let views = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_components());
+        if views.len() != self.roots.component_count() {
+            return Err(PyRuntimeError::new_err(
+                "plot component declarations do not match retained callback roots",
+            ));
+        }
+        let mut items = Vec::new();
+        items
+            .try_reserve(views.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (index, view) in views.into_iter().enumerate() {
+            let root = self.roots.component_roots(index).ok_or_else(|| {
+                PyRuntimeError::new_err(
+                    "plot component declarations do not match retained callback roots",
+                )
+            })?;
+            if let Some(declaration) = view.get_grid_lines() {
+                let roots = root.grid_roots().ok_or_else(|| {
+                    PyRuntimeError::new_err("plot component kinds do not match retained callback roots")
+                })?;
+                items.push(
+                    Py::new(
+                        py,
+                        PyPlotComponent::grid_lines(declaration.clone(), roots.snapshot(py)?),
+                    )?
+                    .into_any(),
+                );
+            } else if let Some(declaration) = view.get_element() {
+                let roots = root.element_roots().ok_or_else(|| {
+                    PyRuntimeError::new_err("plot component kinds do not match retained callback roots")
+                })?;
+                let side = view.get_side().ok_or_else(|| {
+                    PyRuntimeError::new_err("plot element component is missing its rail side")
+                })?;
+                callbacks::ensure_live(py, roots)?;
+                let options = core::layout::ComponentOptions::side(side)
+                    .gap(view.get_gap())
+                    .map_err(crate::native_error)?;
+                items.push(
+                    Py::new(
+                        py,
+                        PyPlotComponent::element(
+                            declaration.clone(),
+                            callbacks::clone_roots(py, roots)?,
+                            options,
+                        ),
+                    )?
+                    .into_any(),
+                );
+            } else {
+                return Err(PyRuntimeError::new_err("plot component view has no declaration"));
+            }
+        }
+        PyTuple::new(py, items)
     }
 
     fn get_grid_lines<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let native = native_snapshot(self.native.as_ref())?;
         let declarations = all_families!(call_configs, native.as_ref(), config =>
             config.native.get_grid_lines());
-        if declarations.len() != self.roots.grid_lines.len() {
+        let grid_roots = self
+            .roots
+            .components
+            .iter()
+            .filter_map(ComponentRoots::grid_roots);
+        if declarations.len() != grid_roots.clone().count() {
             return Err(PyRuntimeError::new_err(
                 "plot gridline declarations do not match retained callback roots",
             ));
@@ -3256,7 +3403,7 @@ owner_api! {
         items
             .try_reserve(declarations.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (declaration, roots) in declarations.iter().zip(&self.roots.grid_lines) {
+        for (declaration, roots) in declarations.iter().zip(grid_roots) {
             items.push(PyGridLines::from_parts(
                 declaration.clone(),
                 roots.snapshot(py)?,

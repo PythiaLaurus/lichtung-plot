@@ -679,6 +679,115 @@ pub(crate) fn prepare_reference_plot(
     Ok(())
 }
 
+/// Complete one single-panel scientific occurrence already reserved in its host
+/// registry. This is the same family/axes preparation as a standalone single
+/// plot, scoped to the supplied occurrence and its own prefixed panel path.
+pub(crate) fn prepare_single_plot_panel(
+    panel: &mut PlotRegistrationBuild<'_>,
+    resources: &crate::font::canonical::OperationContext,
+) -> Result<(), Error> {
+    let source = panel.source;
+    let kind = source.kind();
+    if matches!(
+        kind,
+        PlotKind::Histogram
+            | PlotKind::Waterfall
+            | PlotKind::Beeswarm
+            | PlotKind::Heatmap
+            | PlotKind::Marginal
+            | PlotKind::Density
+            | PlotKind::Qq
+            | PlotKind::Regression
+            | PlotKind::Dumbbell
+            | PlotKind::PointInterval
+            | PlotKind::Coefficient
+            | PlotKind::Forest
+            | PlotKind::Bar
+            | PlotKind::HorizontalBar
+            | PlotKind::StackedBar
+            | PlotKind::StackedHorizontalBar
+            | PlotKind::Boxplot
+            | PlotKind::Violin
+            | PlotKind::Raincloud
+            | PlotKind::Interaction
+            | PlotKind::Drawing
+    ) {
+        prepare_plot_registration(panel, resources)?;
+        prepare_reference_plot(source, panel, None, false, resources)?;
+        return Ok(());
+    }
+    let source_data = panel.data(resources)?;
+    if kind == PlotKind::Scatter {
+        let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, source_data)?;
+        panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
+        panel.family = Some(PreparedFamily::Scatter(marks));
+        prepare_scatter_plot(source, panel, None)?;
+        return Ok(());
+    }
+    if matches!(
+        kind,
+        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
+    ) {
+        let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
+            source,
+            source_data,
+            None,
+            panel
+                .parent_orders
+                .collectives
+                .as_deref()
+                .map(Vec::as_slice),
+        )?;
+        panel
+            .categorical
+            .as_mut()
+            .expect("prepared color binding")
+            .set_local_keys(hues)?;
+        panel.axes = Some(prepare_pair_axes(
+            panel,
+            ranges.map(Some),
+            [conditions, None],
+        )?);
+        panel.family = Some(PreparedFamily::Line { kind, marks });
+        prepare_line_plot(source, panel, None)?;
+        return Ok(());
+    }
+    if kind == PlotKind::Matrix {
+        let (marks, axes, hues) = crate::plots::matrix::prepare_axes(
+            source,
+            source_data,
+            &panel.scope.id,
+            panel
+                .parent_orders
+                .collectives
+                .as_deref()
+                .map(Vec::as_slice),
+        )?;
+        panel.family = Some(PreparedFamily::Matrix(marks));
+        panel.axes = Some(axes);
+        panel
+            .categorical
+            .as_mut()
+            .expect("prepared color binding")
+            .set_local_hues(hues)?;
+        return Ok(());
+    }
+    let axes = prepare(
+        source,
+        &panel.scope.id,
+        None,
+        None,
+        Some(ReferenceAxisConfig {
+            scientific_overlays: &panel.scientific_overlays,
+            facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
+            ..ReferenceAxisConfig::default()
+        }),
+        None,
+    )?;
+    panel.axes = Some(axes);
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "root preparation retains per-component scientific axes and admitted point/path semantics before fonts"
@@ -764,85 +873,14 @@ pub(crate) fn prepare_plot<'src>(
         )?;
     }
     crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(&mut registry.panels);
-    if matches!(
-        source.kind(),
-        PlotKind::Histogram
-            | PlotKind::Waterfall
-            | PlotKind::Beeswarm
-            | PlotKind::Heatmap
-            | PlotKind::Marginal
-            | PlotKind::Density
-            | PlotKind::Qq
-            | PlotKind::Regression
-            | PlotKind::Dumbbell
-            | PlotKind::PointInterval
-            | PlotKind::Coefficient
-            | PlotKind::Forest
-            | PlotKind::Bar
-            | PlotKind::HorizontalBar
-            | PlotKind::StackedBar
-            | PlotKind::StackedHorizontalBar
-            | PlotKind::Boxplot
-            | PlotKind::Violin
-            | PlotKind::Raincloud
-            | PlotKind::Interaction
-            | PlotKind::Drawing
-    ) && !source.has_facets()
-    {
-        prepare_plot_registration(&mut registry.panels[0], resources)?;
-        prepare_reference_plot(source, &mut registry.panels[0], None, false, resources)?;
+    if !source.has_facets() {
+        prepare_single_plot_panel(&mut registry.panels[0], resources)?;
         return Ok((registry, composition));
     }
     let source_data = source_id
         .as_ref()
         .map(|id| registry.data(id, resources))
         .transpose()?;
-    if source.kind() == PlotKind::Scatter && !source.has_facets() {
-        let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(
-            source,
-            source_data.expect("single plot data"),
-        )?;
-        registry.panels[0].axes = Some(prepare_pair_axes(
-            &registry.panels[0],
-            ranges.map(Some),
-            [None, None],
-        )?);
-        registry.panels[0].family = Some(PreparedFamily::Scatter(marks));
-        prepare_scatter_plot(source, &mut registry.panels[0], None)?;
-        return Ok((registry, composition));
-    }
-    if matches!(
-        source.kind(),
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
-    ) && !source.has_facets()
-    {
-        let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
-            source,
-            source_data.expect("single plot data"),
-            None,
-            registry.panels[0]
-                .parent_orders
-                .collectives
-                .as_deref()
-                .map(Vec::as_slice),
-        )?;
-        registry.panels[0]
-            .categorical
-            .as_mut()
-            .expect("prepared color binding")
-            .set_local_keys(hues)?;
-        registry.panels[0].axes = Some(prepare_pair_axes(
-            &registry.panels[0],
-            ranges.map(Some),
-            [conditions, None],
-        )?);
-        registry.panels[0].family = Some(PreparedFamily::Line {
-            kind: source.kind(),
-            marks,
-        });
-        prepare_line_plot(source, &mut registry.panels[0], None)?;
-        return Ok((registry, composition));
-    }
     if source.has_facets() {
         let interaction_parent = (source.kind() == PlotKind::Interaction)
             .then(|| crate::data::observed_source_collectives(source, "interaction"))

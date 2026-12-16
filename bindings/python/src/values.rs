@@ -2,6 +2,7 @@
 
 mod alpha;
 pub(crate) mod color_scales;
+pub(crate) mod component;
 pub(crate) mod composition;
 pub(crate) mod data;
 pub(crate) mod elements;
@@ -127,6 +128,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     alpha::register(m)?;
     data::register(m)?;
     elements::register(m)?;
+    m.add_class::<component::PyPlotComponent>()?;
     object_model::register(m)?;
     layout_report::register(m)?;
     composition::register(m)?;

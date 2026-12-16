@@ -12697,6 +12697,11 @@
                     "required": [
                       "marginal"
                     ]
+                  },
+                  {
+                    "required": [
+                      "inset"
+                    ]
                   }
                 ]
               }
@@ -12726,6 +12731,9 @@
                 ]
               },
               "free_panel": {
+                "$ref": "#/$defs/usize"
+              },
+              "inset": {
                 "$ref": "#/$defs/usize"
               },
               "marginal": {

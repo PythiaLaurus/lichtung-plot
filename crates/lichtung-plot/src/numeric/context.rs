@@ -163,6 +163,10 @@ pub(crate) struct OwnerInfo {
     pub(crate) facet: Option<FacetCell>,
     pub(crate) original_facet: Option<FacetCell>,
     pub(crate) shared: bool,
+    // Operation-local mounted occurrence key (Canvas level for Canvas
+    // owners, plot registration slot for inset children); stable across rounds
+    // and independent of display names or ancestor path strings.
+    pub(crate) canvas_occurrence: Option<usize>,
     pub(crate) scope: Option<String>,
     pub(crate) alpha_guide: Option<crate::decorations::legend::alpha::AlphaSectionIdentity>,
     pub(crate) matrix_variable: Option<crate::data::RawKey>,

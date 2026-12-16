@@ -10,6 +10,7 @@ use crate::layout::{MeasuredLayout, RootRequest};
 use crate::orchestrator::assignment::{
     AssignmentFactory, PlotMeasureAssignmentFactory, RootAssignment,
 };
+use crate::orchestrator::insets::PreparedInsets;
 use crate::orchestrator::registration::{PlotOccurrenceId, PlotRegistration, RootIdentity};
 use crate::text::TextService;
 use crate::theme::ResolvedTheme;
@@ -54,6 +55,7 @@ pub(crate) struct Root<'src> {
     pub(crate) text: TextService,
     pub(crate) plot_intrinsics: Vec<(PlotOccurrenceId, PlotIntrinsics)>,
     pub(crate) composition_intrinsics: CompositionIntrinsics,
+    pub(crate) insets: PreparedInsets,
     pub(crate) nested_canvases: Vec<crate::canvas::PreparedCanvasLevel<'src>>,
     pub(crate) canvas_children: Vec<Option<usize>>,
     pub(crate) caches: RefCell<RootLayoutCaches>,
@@ -98,6 +100,8 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) headers: Vec<CanvasHeaderSource>,
     pub(crate) range_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) y_range_groups: Vec<Vec<PlotOccurrenceId>>,
+    /// Merged direct-panel alignment equivalence classes, indexed by primary axis (X, Y).
+    pub(crate) alignment_groups: [Vec<Vec<usize>>; 2],
     pub(crate) x_tick_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) y_tick_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) secondary_tick_groups: Vec<(crate::coordinates::AxisRef, Vec<PlotOccurrenceId>)>,
@@ -197,6 +201,17 @@ impl<'src> Root<'src> {
         }
     }
 
+    pub(crate) fn inset_roots(&self, id: &PlotOccurrenceId) -> &[usize] {
+        self.insets.roots_for(id)
+    }
+
+    pub(crate) fn inset_level(
+        &self,
+        index: usize,
+    ) -> &crate::orchestrator::insets::PreparedInsetLevel {
+        &self.insets.levels[index]
+    }
+
     pub(crate) fn plot(&self, id: &PlotOccurrenceId) -> Result<&PlotRegistration<'src>, Error> {
         self.plots
             .get(id.slot)
@@ -208,8 +223,8 @@ impl<'src> Root<'src> {
 
     pub(crate) fn plot_intrinsic(&self, id: &PlotOccurrenceId) -> Result<&PlotIntrinsics, Error> {
         self.plot_intrinsics
-            .iter()
-            .find(|(found, _)| found == id)
+            .get(id.slot)
+            .filter(|(found, _)| found == id)
             .map(|(_, intrinsic)| intrinsic)
             .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))
     }
@@ -252,7 +267,7 @@ impl<'src> Root<'src> {
             heights,
             frames,
         } = &mut *caches;
-        let plan = match self.source {
+        let mut plan = match self.source {
             RootSource::Plot(source) => super::lifecycle::measure_plot_root(
                 self, source, assigned, round, children, frames,
             )?,
@@ -260,6 +275,7 @@ impl<'src> Root<'src> {
                 source.measure_root(self, assigned, round, children, heights)?
             }
         };
+        super::insets::measure_plan_insets(self, &mut plan, round)?;
         children.finish_round(round);
         Ok(MeasuredLayout::new(plan.size, plan))
     }
