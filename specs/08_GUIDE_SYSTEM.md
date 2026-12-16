@@ -428,7 +428,8 @@ explicit `fit` lays out the natural guide viewport first and scales it.
 `projection_from` rejects guide sources. On a frozen native `Output` base,
 Rust final composition copies `Legend::shared()` (root Canvas Shared only) and
 `Legend::from_panel(path)` (canonical PerPlot owner paths across nested Canvas
-levels, including actual Marginal subregions) as callback-free frozen legends
+levels, including downward cross-level route sources, repeated mounts, inset
+child paths and actual Marginal subregions) as callback-free frozen legends
 with normal native guide measurement and fit reflow; original outputs remain
 unchanged and callbacks do not rerun. Non-Plot owners, forged or missing
 subregions, absent or hidden legends and missing root Shared guides fail

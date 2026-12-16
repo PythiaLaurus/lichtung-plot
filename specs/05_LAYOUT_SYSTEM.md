@@ -3831,10 +3831,11 @@ without retaining or rerunning formatter, edit or build callbacks.
 `Legend::shared()` copies only the root Canvas effective Shared legend;
 nested-Canvas Shared legends stay local and are not exposed.
 `Legend::from_panel(path)` resolves the canonical owner path across nested
-Canvas grids and free or named panels, including a standalone single-Plot root
-and actual Marginal Joint, Top or Right subregions; non-Plot owners, forged or missing subregions, hidden or
-absent PerPlot legends, and bases without an effective root Shared legend fail
-explicitly. The copied legend uses native `GuidePanel` measurement, text
+Canvas grids and free or named panels, including downward cross-level PerPlot
+route sources and repeated mounts, a standalone single-Plot root, actual inset
+child paths, and actual Marginal Joint, Top or Right subregions; non-Plot
+owners, forged or missing subregions, hidden or absent PerPlot legends, and
+bases without an effective root Shared legend fail explicitly. The copied legend uses native `GuidePanel` measurement, text
 census, box/fit reflow and frozen drawing without changing the base output.
 Editable Canvas `panel_placement` still rejects these routes (use Canvas panel
 routing), and portable recipes explicitly reject authored guide placements.
