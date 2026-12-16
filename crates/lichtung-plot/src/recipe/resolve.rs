@@ -464,7 +464,7 @@ impl<'a> Resolver<'a> {
         value.1 = Some(selection.info(&source, &reference.binding, &reference.selector)?);
         let actual = match &value.0 {
             DeclaredContent::Fixed(FixedSource::Image(_)) => BindingValueType::Asset,
-            DeclaredContent::Fixed(FixedSource::Frozen(_) | FixedSource::Empty)
+            DeclaredContent::Fixed(FixedSource::Frozen { .. } | FixedSource::Empty)
             | DeclaredContent::Drawn(_) => BindingValueType::Frozen,
             _ => BindingValueType::Native,
         };
