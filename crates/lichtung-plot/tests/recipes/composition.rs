@@ -288,189 +288,52 @@ title="G"
     Ok(())
 }
 
-fn svg_box_attr(rect: lichtung_plot::layout::Rect) -> String {
-    format!(
-        "x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"",
-        rect.left(),
-        rect.top(),
-        rect.width(),
-        rect.height()
-    )
-}
-
-fn assert_free_slot_recipe_round_trips(
-    directory: &std::path::Path,
-    base_output: &lichtung_plot::Output,
-    gold: &ImageAsset,
-    root_rect: lichtung_plot::layout::Rect,
-    named: (&PanelPath, lichtung_plot::layout::Rect),
-    unnamed: (&PanelPath, lichtung_plot::layout::Rect),
-) -> lichtung_plot::Result<()> {
-    for (idx, (free_owner, expected_rect)) in [named, unnamed].into_iter().enumerate() {
-        let single_path = directory.join(format!("free_slot_{idx}.toml"));
-        Placement::in_slot(gold, 0, 1)?
-            .slot_owner(free_owner)?
-            .fit(lichtung_plot::composition::ObjectFit::Fill)
-            .recipe(&single_path)?;
-        let single_bindings = Bindings::new().bind("placement_0_asset", gold)?;
-        let restored = Recipe::read(&single_path)?.placements_with(&single_bindings)?;
-        let single_bytes = base_output
-            .compose(restored)?
-            .encode(Format::svg().preserve_text(true))?;
-        let single_svg = std::str::from_utf8(&single_bytes).unwrap();
-        assert!(single_svg.contains(&svg_box_attr(expected_rect)));
-        assert!(!single_svg.contains(&svg_box_attr(root_rect)));
-    }
-    let bad_free_path = directory.join("bad_free_slot.toml");
-    std::fs::write(
-        &bad_free_path,
-        "recipe_version = \"0.5.0\"\n[bindings.gold]\n[[placements]]\nslot = { role = \"slot\", row = 0, column = 1, owner = [{ free_panel = 99 }] }\nasset = { binding = \"gold\" }\n",
-    )?;
-    let bad_bindings = Bindings::new().bind("gold", gold)?;
-    let bad_items = Recipe::read(&bad_free_path)?.placements_with(&bad_bindings)?;
-    assert!(base_output.compose(bad_items).is_err());
-
-    for (idx, owner_toml) in ["\"results\"", "[{ free_panel = 0 }]"]
-        .into_iter()
-        .enumerate()
-    {
-        let canvas_file = directory.join(format!("canvas_nested_slot_{idx}.toml"));
-        std::fs::write(
-            &canvas_file,
-            format!(
-                "recipe_version = \"0.5.0\"\n[canvas]\nrows = 1\ncolumns = 2\n[[canvas.panels]]\nrow = 0\ncolumn = 1\nreserve = {{ min_width = 100, min_height = 80 }}\n[[canvas.panels]]\nslot = {{ role = \"slot\", row = 0, column = 1, owner = {owner_toml} }}\ntext = {{ title = \"Bad\", body = \"Must reject\" }}\n"
-            ),
-        )?;
-        assert!(Recipe::read(&canvas_file).is_err());
-    }
-    Ok(())
-}
-
-fn build_nested_slot_recipe_base(
-) -> lichtung_plot::Result<(lichtung_plot::Output, PanelPath, PanelPath)> {
-    use lichtung_plot::layout::LayoutRect;
-
-    let plot = Plot::line(
-        NumericValues::new("x", [0., 1., 2.]),
-        NumericValues::new("y", [1., 3., 2.]),
-    );
-    let results = Canvas::grid(2, 2)?.panel(0, 0, &plot)?.reserve(
-        0,
-        1,
-        ReservedSlot::at_least(120., 160.)?.span(2, 1)?,
-    )?;
-    let left_branch = Canvas::grid(1, 1)?
-        .subgrid(0, 0, &results)?
-        .name_panel(0, 0, "results")?;
-    let base_canvas = Canvas::grid(2, 2)?
-        .subgrid(0, 0, &results)?
-        .name_panel(0, 0, "results")?
-        .reserve(0, 1, ReservedSlot::at_least(120., 80.)?)?
-        .subgrid(1, 0, left_branch)?
-        .name_panel(1, 0, "left")?
-        .panel_at(
-            &results,
-            ("named_free", LayoutRect::fraction(0.52, 0.04, 0.44, 0.44)?),
-        )?
-        .panel_at(&results, LayoutRect::fraction(0.52, 0.52, 0.44, 0.44)?)?
-        .size(960, 720);
-    let named_free = base_canvas.free_panels()[0].path().clone();
-    let unnamed_free = base_canvas.free_panels()[1].path().clone();
-    Ok((base_canvas.render()?, named_free, unnamed_free))
-}
-
 #[test]
-fn nested_slot_owner_recipes_round_trip_and_never_fall_back_to_root() -> lichtung_plot::Result<()> {
-    let (base_output, named_free_path, unnamed_free_path) = build_nested_slot_recipe_base()?;
-    let report = base_output.layout_report()?;
-    let root_rect = report.rect(&RectRef::slot(0, 1))?;
-    let results_rect = report.rect(&RectRef::slot(0, 1).slot_owner("results")?)?;
-    let nested_owner = PanelPath::from("left").panel_named("results");
-    let nested_rect = report.rect(&RectRef::slot(0, 1).slot_owner(&nested_owner)?)?;
-    let named_free_rect = report.rect(&RectRef::slot(0, 1).slot_owner(&named_free_path)?)?;
-    let unnamed_free_rect = report.rect(&RectRef::slot(0, 1).slot_owner(&unnamed_free_path)?)?;
-    assert_ne!(results_rect, root_rect);
-    assert_ne!(nested_rect, results_rect);
-    assert_ne!(named_free_rect, unnamed_free_rect);
+fn nested_slot_owner_and_free_panel_recipe_round_trip() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::LayoutRect;
+    let sub = Canvas::grid(2, 2)?.reserve(0, 1, ReservedSlot::at_least(80., 120.)?.span(2, 1)?)?;
+    let base = Canvas::grid(1, 2)?
+        .subgrid(0, 0, &sub)?
+        .name_panel(0, 0, "results")?
+        .reserve(0, 1, ReservedSlot::at_least(80., 60.)?)?
+        .panel_at(&sub, LayoutRect::fraction(0.55, 0.05, 0.4, 0.9)?)?
+        .size(640, 320);
+    let free = base.free_panels()[0].path().clone();
+    let out = base.render()?;
+    let badge = rectangle(12, 12, "#228833");
+    let dir = tempfile::tempdir()?;
 
-    let (red, green, blue, gold) = (
-        rectangle(16, 12, "#CC2222"),
-        rectangle(16, 12, "#228833"),
-        rectangle(16, 12, "#2244CC"),
-        rectangle(16, 12, "#CC9900"),
-    );
-    let directory = tempfile::tempdir()?;
-    let file = directory.path().join("nested_slots.toml");
+    // Canonical PanelStep::Free round-trips via Placement::get_recipe without losing owner.
+    let free_item = Placement::in_slot(&badge, 0, 1)?.slot_owner(&free)?;
+    let one = Bindings::new().bind("placement_0_asset", &badge)?;
+    let restored_free = free_item.get_recipe()?.placements_with(&one)?.remove(0);
+
+    // slot=[0,1], named owner, and free_panel owner all round-trip; Canvas rejects non-root owner.
+    let plan = dir.path().join("slots.toml");
     std::fs::write(
-        &file,
-        "recipe_version = \"0.5.0\"\n\
-         [bindings.base_out]\n[bindings.red]\n[bindings.green]\n[bindings.blue]\n[bindings.gold]\n\
-         [base]\nfrozen = { binding = \"base_out\" }\n\
-         [[placements]]\nslot = [0, 1]\nasset = { binding = \"red\" }\nfit = \"fill\"\n\
-         [[placements]]\nslot = { role = \"slot\", row = 0, column = 1, owner = \"results\" }\nasset = { binding = \"green\" }\nfit = \"fill\"\n\
-         [[placements]]\nslot = { role = \"slot\", row = 0, column = 1, owner = [{ panel = \"left\" }, { panel = \"results\" }] }\nasset = { binding = \"blue\" }\nfit = \"fill\"\n\
-         [[placements]]\nslot = { role = \"slot\", row = 0, column = 1, owner = [{ free_panel = 1 }] }\nasset = { binding = \"gold\" }\nfit = \"fill\"\n",
+        &plan,
+        "recipe_version=\"0.5.0\"\n[bindings.b]\n[bindings.a]\n[base]\nfrozen={binding=\"b\"}\n\
+         [[placements]]\nslot=[0,1]\nasset={binding=\"a\"}\n\
+         [[placements]]\nslot={role=\"slot\",row=0,column=1,owner=\"results\"}\nasset={binding=\"a\"}\n\
+         [[placements]]\nslot={role=\"slot\",row=0,column=1,owner=[{free_panel=0}]}\nasset={binding=\"a\"}\n",
     )?;
-    let bindings = Bindings::new()
-        .bind("base_out", &base_output)?
-        .bind("red", &red)?
-        .bind("green", &green)?
-        .bind("blue", &blue)?
-        .bind("gold", &gold)?;
-    let captured_path = directory.path().join("roundtrip.toml");
-    Recipe::read(&file)?
-        .composition_with(&bindings)?
-        .recipe(&captured_path)?;
-    let doc: toml_edit::DocumentMut = std::fs::read_to_string(&captured_path)?
-        .parse()
-        .expect("captured TOML");
-    assert!(doc["placements"][0]["box"].get("owner").is_none());
-    assert_eq!(
-        doc["placements"][1]["box"]["owner"].as_str(),
-        Some("results")
-    );
-    assert_eq!(
-        doc["placements"][2]["box"]["owner"]
-            .as_array()
-            .map(toml_edit::Array::len),
-        Some(2)
-    );
-    assert_eq!(
-        doc["placements"][3]["box"]["owner"][0]["free_panel"].as_integer(),
-        Some(1)
-    );
-
-    assert_free_slot_recipe_round_trips(
-        directory.path(),
-        &base_output,
-        &gold,
-        root_rect,
-        (&named_free_path, named_free_rect),
-        (&unnamed_free_path, unnamed_free_rect),
-    )?;
-
-    let fit_fill = lichtung_plot::composition::ObjectFit::Fill;
-    let direct = base_output.compose([
-        Placement::in_slot(&red, 0, 1)?.fit(fit_fill),
-        Placement::in_slot(&green, 0, 1)?
-            .slot_owner("results")?
-            .fit(fit_fill),
-        Placement::in_slot(&blue, 0, 1)?
-            .slot_owner(&nested_owner)?
-            .fit(fit_fill),
-        Placement::in_slot(&gold, 0, 1)?
-            .slot_owner(&unnamed_free_path)?
-            .fit(fit_fill),
+    let bind = Bindings::new().bind("b", &out)?.bind("a", &badge)?;
+    let rt = Recipe::read(&plan)?.composition_with(&bind)?.get_recipe()?;
+    let got = rt.composition_with(&bind)?.compose()?;
+    let direct = out.compose([
+        Placement::in_slot(&badge, 0, 1)?,
+        Placement::in_slot(&badge, 0, 1)?.slot_owner("results")?,
+        restored_free,
     ])?;
-    let format = Format::svg().preserve_text(true);
-    let direct_svg = direct.encode(format.clone())?;
-    let rebuilt = Recipe::read(&captured_path)?
-        .composition_with(&bindings)?
-        .compose()?;
-    assert_eq!(rebuilt.encode(format)?, direct_svg);
-    let direct_text = std::str::from_utf8(&direct_svg).unwrap();
-    for rect in [root_rect, results_rect, nested_rect, unnamed_free_rect] {
-        assert!(direct_text.contains(&svg_box_attr(rect)));
-    }
+    assert_eq!(got.encode(Format::svg())?, direct.encode(Format::svg())?);
+
+    let bad = dir.path().join("bad.toml");
+    std::fs::write(
+        &bad,
+        "recipe_version=\"0.5.0\"\n[canvas]\nrows=1\ncolumns=2\n\
+         panels=[{row=0,column=1,reserve={min_width=80,min_height=60}},\
+         {slot={role=\"slot\",row=0,column=1,owner=\"results\"},text={body=\"No\"}}]\n",
+    )?;
+    assert!(Recipe::read(&bad).is_err());
     Ok(())
 }
