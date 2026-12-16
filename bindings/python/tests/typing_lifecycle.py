@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from io import BytesIO
 
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
-from lichtung_plot.composition import Composite, ImageAsset, Placement
+from lichtung_plot.composition import Composite, CompositionPlan, ImageAsset, Placement
 from lichtung_plot.coordinates import (
     Axis, AxisOptions, AxisRef, AxisSide, CategoryLabelSelection, DataCoordinate, DataPosition,
     GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
@@ -188,6 +188,10 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(sc.text_annotation(note), Scatter)
     assert_type(heat.heatmap_null_row_annotation(HeatmapNullRowAnnotation("x", text)), Heatmap)
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
+    assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5)), Scatter)
+    assert_type(sc.inset(rain, rect=LayoutRect.pixels(0.0, 0.0, 80.0, 60.0)), Scatter)
+    assert_type(PanelPath.root().inset(0), PanelPath)
+    sc.inset("child", rect=(0.0, 0.0, 0.5, 0.5))  # type: ignore[arg-type]
     sc.get_line_width_label()  # type: ignore[attr-defined]
     line.get_color_label()  # type: ignore[attr-defined]
 
@@ -240,8 +244,27 @@ def axis_panel_contract(
     assert_type(item.gap, float)
     assert_type(item.get_element(), Element | None)
     assert_type(item.get_grid_lines(), GridLines | None)
+    assert_type(item.get_text(), Text | None)
+    assert_type(item.get_text_panel(), TextPanel | None)
+    assert_type(item.get_legend(), Legend | None)
+    assert_type(item.get_legend_group(), LegendGroup | None)
+    assert_type(item.get_legend_entry(), LegendEntry | None)
+    assert_type(item.get_legend_symbol(), LegendSymbol | None)
     assert_type(chart.component(item), Scatter)
     chart.component(item, side="left", gap=2.0)
+    text_rail = Text("side marker")
+    panel_rail = TextPanel("Panel title", "Panel body")
+    guide_group = LegendGroup.entries([
+        LegendEntry("key", LegendSymbol.fill(Color(16, 32, 48))),
+    ])
+    assert_type(chart.component(text_rail, side=side), Scatter)
+    assert_type(chart.component(panel_rail, side="bottom", gap=4.0), Scatter)
+    assert_type(chart.component(guide_group, side=side), Scatter)
+    assert_type(
+        chart.component(LegendEntry("key", LegendSymbol.fill()), side=side), Scatter
+    )
+    assert_type(chart.component(LegendSymbol.fill(), side=side), Scatter)
+    assert_type(chart.component(Legend.groups([guide_group]), side=side), Scatter)
     path = Path2D.rect(-2.0, 3.0, 8.0, 5.0)
     polygon = Polygon([(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)])
     multi = MultiPolygon([polygon])
@@ -608,14 +631,28 @@ def owner_contract(destination: str) -> None:
     assert_type(Placement(asset, at=axis_point), Placement)
     external_projection = (output, PanelPath.root())
     assert_type(Placement(asset, at=axis_point, projection_from=external_projection), Placement)
+    content_axis = AxisRef.secondary("top", 0)
+    assert_type(Placement(asset, at=axis_point, x_axis="x", y_axis=content_axis), Placement)
+    assert_type(Placement(asset, at=axis_point, projection_from=external_projection,
+                          x_axis=content_axis, y_axis="y"), Placement)
+    Placement(asset, at=axis_point, x_axis="top")  # type: ignore[arg-type]
+    assert_type(canvas.panel(Placement(asset, slot=(0, 1), x_axis="x", y_axis="y")), Canvas)
     assert_type(output.compose(asset, box=(0., 0., 20., 20.), projection_from=external_projection), Composite)
+    assert_type(output.compose(asset, box=(0., 0., 20., 20.), projection_from=external_projection,
+                               x_axis="x", y_axis=content_axis), Composite)
     assert_type(plot.compose(asset, at=(0., 0.), projection_from=external_projection), Composite)
+    assert_type(plot.compose(asset, at=(0., 0.), x_axis=content_axis, y_axis="y"), Composite)
+    assert_type(canvas.compose(asset, at=(0., 0.), x_axis="x", y_axis=content_axis), Composite)
+    assert_type(compose(output, asset, at=point, x_axis=content_axis, y_axis="y"), Composite)
+    plan = CompositionPlan(output, [Placement(asset, slot=(0, 1), x_axis="x", y_axis="y")])
+    assert_type(plan.then([Placement(asset, at=point, x_axis=content_axis, y_axis="y")]), CompositionPlan)
     composite = compose(output, asset=plot, at=point)
     assert_type(composite, Composite)
     assert_type(composite.output, Output)
     assert_type(composite.base_origin_in_output, tuple[float, float])
     assert_type(canvas.panel(0, 1, composite), Canvas)
     assert_type(output.compose([Placement(asset, at=point)]), Composite)
+    assert_type(composite.compose(asset, at=(0., 0.), x_axis=content_axis, y_axis="y"), Composite)
     assert_type(Placement(Text("note"), at=point), Placement)
     assert_type(Placement(TextPanel("Heading", "Body"), box=(0., 0., 40., 20.)), Placement)
     axis = Axis.bottom(window=(0, 1), major=[(0, "0"), (1, Text.math("x"))])

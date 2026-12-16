@@ -13,10 +13,12 @@ mod accessors;
 pub(crate) mod alpha;
 mod configuration;
 mod facets;
+mod inset;
 mod layout;
 mod text_clear;
 mod text_layout;
 
+pub use inset::InsetOptions;
 pub(crate) use layout::{measure_root_frame, RootFrameDomainInput};
 
 use crate::formatting::Labels;
@@ -978,16 +980,35 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// owned or borrowed child plot and snapshots its configuration at attach time.
     /// Child plots have independent axes, projection, clipping and text/picking
     /// ownership; nested insets use later declaration slots. Faceted, Matrix and
-    /// Marginal parents or children are rejected explicitly.
+    /// Marginal parents or children are rejected explicitly. This shorthand has
+    /// default [`InsetOptions`]: no source frame or connectors.
     pub fn inset(
+        self,
+        child: impl Into<Plot>,
+        rect: impl Into<crate::layout::LayoutRect>,
+    ) -> crate::Result<Self> {
+        self.inset_with(child, rect, InsetOptions::default())
+    }
+
+    /// Place a snapshotted child plot with explicit source-frame and connector options.
+    ///
+    /// An explicit [`InsetOptions::source_window`] marks that parent-data region
+    /// without changing the child window or expanding the parent domain. With
+    /// connectors enabled but no explicit window, the source frame uses the child's
+    /// same-operation actual window only when both axes clearly correspond;
+    /// otherwise preparation reports the missing explicit parent region. Faceted,
+    /// Matrix and Marginal parents or children are rejected explicitly.
+    pub fn inset_with(
         mut self,
         child: impl Into<Plot>,
         rect: impl Into<crate::layout::LayoutRect>,
+        options: InsetOptions,
     ) -> crate::Result<Self> {
         let rect = rect.into();
         let child = child.into().into_description();
         self.description.validate_inset_attachment(&child)?;
-        self.description.push_inset(child, rect)?;
+        self.description.validate_inset_options(&options)?;
+        self.description.push_inset(child, rect, options)?;
         Ok(self)
     }
 

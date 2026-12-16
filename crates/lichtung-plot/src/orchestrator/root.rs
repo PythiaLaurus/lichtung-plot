@@ -285,15 +285,21 @@ impl<'src> Root<'src> {
             heights,
             frames,
         } = &mut *caches;
+        let mut inset_measurements = super::insets::MeasuredInsets::default();
         let mut plan = match self.source {
             RootSource::Plot(source) => super::lifecycle::measure_plot_root(
                 self, source, assigned, round, children, frames,
             )?,
-            RootSource::Canvas(source) => {
-                source.measure_root(self, assigned, round, children, heights)?
-            }
+            RootSource::Canvas(source) => source.measure_root(
+                self,
+                assigned,
+                round,
+                children,
+                heights,
+                &mut inset_measurements,
+            )?,
         };
-        super::insets::measure_plan_insets(self, &mut plan, round)?;
+        super::insets::measure_plan_insets(inset_measurements, self, &mut plan, round)?;
         children.finish_round(round);
         Ok(MeasuredLayout::new(plan.size, plan))
     }

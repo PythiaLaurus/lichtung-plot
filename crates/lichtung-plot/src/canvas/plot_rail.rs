@@ -46,6 +46,10 @@ pub(crate) enum PlotRailIntrinsic {
         panel: GuidePanel,
         prepared: OnceLock<GuideRailState>,
     },
+    Fixed {
+        panel: crate::composition::FixedPanel,
+        requirements: Option<((f64, f64), (f64, f64))>,
+    },
 }
 
 impl PlotRailIntrinsic {
@@ -68,6 +72,7 @@ impl PlotRailIntrinsic {
                     .expect("Plot rail intrinsics are finalized before layout");
                 Some((state.hard, state.preferred))
             }
+            Self::Fixed { requirements, .. } => *requirements,
         }
     }
 
@@ -78,6 +83,7 @@ impl PlotRailIntrinsic {
                 .expect("Plot rail intrinsics are finalized before layout")
                 .width_dependent(),
             Self::Text { .. } | Self::Guide { .. } => true,
+            Self::Fixed { .. } => false,
         }
     }
 
@@ -108,6 +114,14 @@ impl PlotRailIntrinsic {
                     }
                     FitOutcome::Miss(failure) => FitOutcome::Miss(failure),
                 })
+            }
+            Self::Fixed { panel, .. } => {
+                crate::operation::check()?;
+                Ok(FitOutcome::Measured(if panel.is_empty() {
+                    0.0
+                } else {
+                    panel.preferred_height(width)?
+                }))
             }
         }
     }
@@ -142,6 +156,7 @@ impl PlotRailIntrinsic {
                     })
                     .map_err(|_| Error::Render("Plot rail intrinsics were already prepared".into()))
             }
+            Self::Fixed { .. } => Ok(()),
             Self::Guide { panel, prepared } => {
                 let ((hard_width, hard_height), preferred_width) = panel.intrinsics(request)?;
                 let preferred_width = preferred_width.max(hard_width);
@@ -181,6 +196,7 @@ impl PlotRailIntrinsic {
                     .append_census_requirements(request, address, 0, requirements, stage)
             }
             Self::Guide { panel, .. } => panel.append_requirements(requirements, request, stage),
+            Self::Fixed { .. } => Ok(()),
         }
     }
 }
@@ -213,6 +229,10 @@ impl std::fmt::Debug for PlotRailSet {
 }
 
 impl PlotRailSet {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one declaration-order pass prepares Element, fixed, text and authored guide rails"
+    )]
     pub(crate) fn prepare(
         plot: &PlotDescription,
         registered: &PlotRegistration<'_>,
@@ -224,6 +244,7 @@ impl PlotRailSet {
             if matches!(
                 entry,
                 crate::builder::description::ComponentOrder::Element(_)
+                    | crate::builder::description::ComponentOrder::Fixed(_)
                     | crate::builder::description::ComponentOrder::Text(_)
                     | crate::builder::description::ComponentOrder::Guide(_)
             ) {
@@ -255,6 +276,16 @@ impl PlotRailSet {
                             prepared: OnceLock::new(),
                         },
                     });
+                    index = index.checked_add(1).ok_or_else(|| {
+                        Error::Render("Plot component rail count overflowed".into())
+                    })?;
+                }
+                crate::builder::description::ComponentOrder::Fixed(position) => {
+                    let component = plot
+                        .fixed_components_spec()
+                        .get(position)
+                        .ok_or_else(|| Error::Render("Plot fixed rail index is missing".into()))?;
+                    rails.push(prepare_fixed_rail(component, index)?);
                     index = index.checked_add(1).ok_or_else(|| {
                         Error::Render("Plot component rail count overflowed".into())
                     })?;
@@ -346,6 +377,31 @@ impl PlotRailSet {
     }
 }
 
+fn prepare_fixed_rail(
+    component: &crate::builder::description::PlotFixedComponent,
+    index: usize,
+) -> crate::Result<PreparedPlotRail> {
+    crate::operation::check()?;
+    let panel = component.source.prepare_panel()?;
+    let requirements = if panel.is_empty() {
+        None
+    } else {
+        let minimum = panel.minimum();
+        let preferred_width = panel.preferred_width(true)?.max(minimum.0);
+        let preferred_height = panel.preferred_height(preferred_width)?.max(minimum.1);
+        Some((minimum, (preferred_width, preferred_height)))
+    };
+    Ok(PreparedPlotRail {
+        index,
+        side: component.side,
+        gap: component.gap,
+        intrinsic: PlotRailIntrinsic::Fixed {
+            panel,
+            requirements,
+        },
+    })
+}
+
 pub(crate) fn rail_address(
     plot: &ComponentAddress,
     index: usize,
@@ -399,6 +455,7 @@ fn prepare_guide_panel(
 
 pub(crate) enum PlotRailPlan {
     Element(ElementPanelPlan),
+    Fixed(crate::composition::PlacedContent),
     Text(TextPanelPlan),
     Guide(GuidePanelPlan),
 }
@@ -407,6 +464,7 @@ impl PlotRailPlan {
     pub(crate) fn observe_geometry(&self, geometry: &mut GeometrySnapshot) -> crate::Result<()> {
         match self {
             Self::Element(plan) => plan.observe_geometry(geometry),
+            Self::Fixed(_) => Ok(()),
             Self::Text(plan) => {
                 for (block, placement) in plan.title.iter().chain([&plan.body]) {
                     geometry.text(*placement, block.plan(), None)?;
@@ -425,6 +483,16 @@ impl PlotRailPlan {
     ) -> crate::Result<()> {
         match self {
             Self::Element(plan) => plan.paint(backend, owner),
+            Self::Fixed(content) => {
+                let role = if content.is_frozen() {
+                    PaintRole::FrozenPanel
+                } else {
+                    PaintRole::ImagePanel
+                };
+                crate::render::backend::with_paint(backend, owner, role, None, |backend| {
+                    backend.draw_fixed_content(content)
+                })
+            }
             Self::Text(plan) => crate::render::backend::with_paint(
                 backend,
                 owner,
@@ -448,12 +516,12 @@ impl PlotRailPlan {
             Rect::from_panel(track, root_height)?,
             match self {
                 Self::Element(_) | Self::Text(_) => None,
-                Self::Guide(_) => Some(RectRef::panel(owner.clone())),
+                Self::Fixed(_) | Self::Guide(_) => Some(RectRef::panel(owner.clone())),
             },
         );
         node.measured = Some((track.width(), track.height()));
         match self {
-            Self::Element(_) => {}
+            Self::Element(_) | Self::Fixed(_) => {}
             Self::Text(plan) => {
                 let mut child = LayoutNode::new(
                     owner.clone(),
@@ -550,6 +618,15 @@ pub(crate) fn select_plot_rail(
             }
             round.observe_text_block(&plan.body.0)?;
             Ok(FitOutcome::Measured(PlotRailPlan::Text(plan)))
+        }
+        PlotRailIntrinsic::Fixed { panel, .. } => {
+            crate::operation::check()?;
+            let allocation = Rect::from_panel(cell, root_size.1)?;
+            let content = panel.place(allocation).map_err(|error| {
+                error.with_prefix(&format!("Plot component rail {}", rail.index))
+            })?;
+            round.observe_box(cell)?;
+            Ok(FitOutcome::Measured(PlotRailPlan::Fixed(content)))
         }
         PlotRailIntrinsic::Guide { panel, prepared } => {
             prepared.get().ok_or_else(|| {

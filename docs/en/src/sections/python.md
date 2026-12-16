@@ -123,6 +123,8 @@ image's internal axes or projections as layers of the enclosing Canvas. See
 `specs/05_LAYOUT_SYSTEM.md` for the shared nested Canvas contract and remaining
 unsupported boundaries.
 
+`plot.inset(child, *, rect)` snapshots another exact-family `Plot` into this plot's final scientific plotting area and returns the same parent `Plot`. A bare `(left, top, width, height)` tuple is a fraction of the parent's final plotting area; pass `layout.LayoutRect.pixels(...)` for fixed CSS pixels (or `LayoutRect.fraction(...)`). The inserted child address is `PanelPath.root().inset(index)` (with further `.inset(...)` steps in declaration order), and `PanelPath.inset(index)` accepts `SupportsIndex` using the same nonnegative protocol as other logical indices. Child text metrics/outlines, elements and edits, projections, picking, nested insets and repeated Canvas mounts resolve through that actual `PanelPath`. Attachment snapshots the child configuration and callback/projection roots without keeping the child Plot alive; later child edits, copies, GC and re-entrant input conversion stay isolated and atomic, original Python exceptions propagate, and frozen outputs keep only effective custom projection roots. Faceted, Matrix and Marginal parents or children and recipe export reject insets explicitly; source windows, connectors and facet/target inset options are not exposed.
+
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel) or to a
 root `Element.group` attached as a Plot component rail. Pass the built-in
@@ -176,30 +178,37 @@ declarations in order through `plot.get_grid_lines()`. They use the native
 gridline path, so unsupported targets and types report native errors, callbacks
 stay with real plot/Canvas/readback roots, and tick formatters are never called.
 
-`plot.component(item, *, side=None, gap=None)` also attaches a supported local
-`Element` rail (static geometry, local text or a root responsive group) and
-returns the same plot. It also accepts `elements.Path2D`, `Polygon`,
-`MultiPolygon` and `Geometry2D` directly through the geometry snapshot
+`plot.component(item, *, side=None, gap=None)` also attaches supported local
+`Element`, `Text` and `TextPanel` rails (static geometry, local text or a root
+responsive group) and returns the same plot. It accepts `elements.Path2D`,
+`Polygon`, `MultiPolygon` and `Geometry2D` through the geometry snapshot
 conversion to the same real `Element` rail declaration; conversion errors
 propagate unchanged, `get_element()` still returns `Element`, and no separate
-geometry component type is introduced. Bare elements require an explicit `side`
-of `"bottom"`, `"left"`, `"top"` or `"right"` and accept an exact finite nonnegative
+geometry component type is introduced. Independent authored `guides.Legend`
+(`Legend.groups`), `LegendGroup`, `LegendEntry` and `LegendSymbol` declarations,
+including colorbar, alpha and `LegendSymbol.build`, follow the same native rail
+validation and side/gap options. Bare rails require an explicit `side` of
+`"bottom"`, `"left"`, `"top"` or `"right"` and accept an exact finite nonnegative
 CSS-pixel `gap` (default zero); explicit options follow native
 `ComponentOptions` semantics, GridLines reject `side` or `gap`, and unsupported
-elements or targets report native errors. Attachment snapshots the declaration
-and real callback roots through native `Plot::component` / `component_with`,
-including custom `layout.ComponentLayout` callbacks on a root group, without a
-Python shadow layout; a failed attachment leaves existing components and roots
-unchanged. `plot.get_components()` reads ordered `layout.PlotComponent` snapshot
-views with read-only `side` and `gap` plus `get_element()` /
+elements, targets or routed legends report native errors. Attachment snapshots
+the declaration and real callback roots through native `Plot::component` /
+`component_with`, including custom `layout.ComponentLayout` and authored guide
+callbacks, without a Python shadow layout; a failed attachment leaves existing
+components and roots unchanged. `plot.get_components()` reads ordered
+`layout.PlotComponent` snapshot views with read-only `side` and `gap` plus
+`get_element()`, `get_text()`, `get_text_panel()`, `get_legend()`,
+`get_legend_group()`, `get_legend_entry()`, `get_legend_symbol()` and
 `get_grid_lines()`. Passing a view back to `plot.component(view)` reattaches it
-with its Element side/gap and GridLines breaks preserved; overriding only
-`side` or `gap` on a readback Element view keeps the other carried option, and
-giving both overrides both. `plot.get_grid_lines()` still returns only gridline
-declarations in order. Callback roots stay alive through Plot/Canvas owners,
-copies, readback views and snapshots, release with GC, and preserve native
-re-entrancy and original Python exception behavior. Floating components and
-other component kinds are not part of this Python API yet.
+with its rail side/gap and GridLines breaks preserved; overriding only `side` or
+`gap` keeps the other carried option, and giving both overrides both.
+`plot.get_grid_lines()` still returns only gridline declarations in order.
+Rendered text/guide rails report `LayoutRole.COMPONENT_RAIL` and their own
+`PanelPath`, which resolves their exact `TextTarget` slots in the same operation.
+Callback roots stay alive through Plot/Canvas owners, copies, readback views and
+snapshots, selected views retain only their own roots, release with GC, and
+preserve native re-entrancy and original Python exception behavior. Floating
+components, fixed media and axis rails are not part of this Python API yet.
 
 ```python
 from lichtung_plot import Element, scatter

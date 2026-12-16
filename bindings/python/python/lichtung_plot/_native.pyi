@@ -1108,6 +1108,7 @@ class PanelPath:
     def facet(self, key: RawKey | FacetCell) -> PanelPath: ...
     def matrix(self, x: RawKey, y: RawKey) -> PanelPath: ...
     def marginal(self, region: MarginalRegion) -> PanelPath: ...
+    def inset(self, index: SupportsIndex) -> PanelPath: ...
 
 @final
 class PanelSlot:
@@ -6916,6 +6917,8 @@ class Placement:
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
+        x_axis: Literal["x", "y"] | AxisRef | None = None,
+        y_axis: Literal["x", "y"] | AxisRef | None = None,
         image_rendering: ImageRendering | None = None,
         cancel: CancelToken | None = None,
     ) -> Placement: ...
@@ -7053,6 +7056,8 @@ class Composite:
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
+        x_axis: Literal["x", "y"] | AxisRef | None = None,
+        y_axis: Literal["x", "y"] | AxisRef | None = None,
         image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
@@ -7070,6 +7075,8 @@ class ImageAsset:
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None,
         projection_from: _ComposeProjectionFrom | None = None,
+        x_axis: Literal["x", "y"] | AxisRef | None = None,
+        y_axis: Literal["x", "y"] | AxisRef | None = None,
         image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
@@ -7173,6 +7180,8 @@ class Output:
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
+        x_axis: Literal["x", "y"] | AxisRef | None = None,
+        y_axis: Literal["x", "y"] | AxisRef | None = None,
         image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
@@ -7442,6 +7451,12 @@ class _PlotOwner:
         data: object = None, *, category: object, delta: object, base: float,
     ) -> _PlotOwner: ...
     def copy(self) -> _PlotOwner: ...
+    def inset(
+        self,
+        child: _PlotOwner,
+        *,
+        rect: LayoutRect | tuple[float, float, float, float],
+    ) -> None: ...
     def source_rows(self, values: object) -> None: ...
     def source_rows_cells(self, values: object) -> None: ...
     def column_labels(self, labels: list[str] | tuple[str, ...]) -> None: ...
@@ -7562,7 +7577,10 @@ class _PlotOwner:
     def get_coordinates(self) -> Coordinates: ...
     def component(
         self,
-        item: GridLines | Element | Path2D | Polygon | MultiPolygon | Geometry2D | PlotComponent,
+        item: (
+            GridLines | Element | Path2D | Polygon | MultiPolygon | Geometry2D
+            | Text | TextPanel | Legend | LegendGroup | LegendEntry | LegendSymbol | PlotComponent
+        ),
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
@@ -8520,6 +8538,12 @@ class PlotComponent:
     def gap(self) -> float: ...
     def get_element(self) -> Element | None: ...
     def get_grid_lines(self) -> GridLines | None: ...
+    def get_text(self) -> Text | None: ...
+    def get_text_panel(self) -> TextPanel | None: ...
+    def get_legend(self) -> Legend | None: ...
+    def get_legend_group(self) -> LegendGroup | None: ...
+    def get_legend_entry(self) -> LegendEntry | None: ...
+    def get_legend_symbol(self) -> LegendSymbol | None: ...
 
 @final
 class AxisScale:

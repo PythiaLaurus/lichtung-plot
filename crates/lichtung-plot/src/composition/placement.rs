@@ -1204,6 +1204,40 @@ impl Placement {
         }
     }
 
+    /// Resolve custom projection transform identities required by this
+    /// placement's external frozen supplier without evaluating callbacks.
+    ///
+    /// Validates the selected provider axes and walks the effective content
+    /// transforms to retain only transforms used by declared data. Bindings use
+    /// the result to keep only the required supplier callback roots alive.
+    #[doc(hidden)]
+    pub fn external_projection_transform_ids(
+        &self,
+    ) -> Result<Vec<crate::coordinates::ProjectionTransformId>> {
+        let Some(projection) = self.projection_from.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let Some(output) = projection.output() else {
+            return Ok(Vec::new());
+        };
+        let canonical = output
+            .layout_report()?
+            .canonical_panel_cow(projection.panel())?;
+        let registry = output
+            .scene()
+            .drawn_registry()
+            .ok_or_else(|| Error::Data("output has no native panel projection registry".into()))?;
+        let captured = registry.panel_projection(&canonical)?;
+        let selected =
+            captured.select_axes(self.content_axes.x.as_ref(), self.content_axes.y.as_ref())?;
+        let Source::Element(snapshot) = &self.source.0 else {
+            return Ok(Vec::new());
+        };
+        crate::orchestrator::elements_draw::external_projection_transform_ids(
+            snapshot, captured, &selected,
+        )
+    }
+
     pub(crate) fn has_owner_dependent_legend(&self) -> bool {
         self.source.has_owner_dependent_legend()
     }

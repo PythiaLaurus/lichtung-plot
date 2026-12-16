@@ -1465,6 +1465,12 @@ impl PlotDescription {
                     .into(),
             ));
         }
+        if !payload.fixed_components.is_empty() {
+            return Err(Error::Data(
+                format!("{path}: Plot fixed components cannot be exported in a portable recipe")
+                    .into(),
+            ));
+        }
         if !payload.text_components.is_empty() {
             return Err(Error::Data(
                 format!("{path}: Plot Text components cannot be exported in a portable recipe")

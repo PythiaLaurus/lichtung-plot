@@ -486,7 +486,11 @@ impl LayoutNode {
                 batch.owner() == &self.owner
                     && matches!(
                         batch.role(),
-                        PaintRole::Annotation | PaintRole::TextPanel | PaintRole::Legend
+                        PaintRole::Annotation
+                            | PaintRole::TextPanel
+                            | PaintRole::Legend
+                            | PaintRole::ImagePanel
+                            | PaintRole::FrozenPanel
                     )
             }
             LayoutRole::ImagePanel => {

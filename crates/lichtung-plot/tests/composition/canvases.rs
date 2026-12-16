@@ -1084,3 +1084,75 @@ fn responsive_nested_group_stack_failure_is_safe() -> lichtung_plot::Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
+) -> lichtung_plot::Result<()> {
+    use super::assets::rgba_png;
+    use lichtung_plot::{
+        composition::{ComposeOptions, Composite, ImageAsset, Placement},
+        coordinates::AxisSide,
+        layout::{ComponentOptions, InkExtent, PaintRole},
+        NumericFormat, Plot,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let theme = flat_theme()?;
+    let chart = || {
+        Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [0.0, 1.0]),
+        )
+        .theme(theme.clone())
+        .size(360, 240)
+    };
+    let base = ImageAsset::from_png_bytes(&rgba_png(20, 10, &[0, 255, 0, 255].repeat(200)))?;
+    let chip = ImageAsset::from_png_bytes(&rgba_png(4, 4, &[0, 0, 255, 255].repeat(16)))?;
+    let composite = Composite::with_options(
+        &base,
+        [Placement::at(&chip, (-3., -2.))?],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    let plot = chart().component_with(
+        &composite,
+        ComponentOptions::side(AxisSide::Right).gap(4.0)?,
+    )?;
+    let view = plot.get_components().get(0).unwrap();
+    assert_eq!(view.get_composite().map(Composite::width), Some(23.0));
+    let carried = chart().component(view)?;
+    let carried_view = carried.get_components().get(0).unwrap();
+    assert_eq!(
+        carried_view.get_composite().map(Composite::width),
+        Some(23.0)
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let supplier = chart().x_tick_format(NumericFormat::default().value_function(move |context| {
+        counter.fetch_add(1, Ordering::Relaxed);
+        context.format_builtin()
+    }));
+    let frozen = supplier.render()?;
+    let prepared = calls.load(Ordering::Relaxed);
+    assert!(prepared > 0);
+    let host =
+        carried.component_with(&frozen, ComponentOptions::side(AxisSide::Bottom).gap(2.0)?)?;
+    let output = host.render()?;
+    assert_eq!(calls.load(Ordering::Relaxed), prepared);
+    let report = output.layout_report()?;
+    let rails = component_rails(report);
+    assert_eq!(rails.len(), 2);
+    assert_ne!(rails[0].owner(), rails[1].owner());
+    assert!(rails
+        .iter()
+        .all(|rail| matches!(rail.ink(), InkExtent::Bounds(_))));
+    for rail in rails {
+        assert!(report.paint_order().iter().any(|batch| {
+            batch.owner() == rail.owner() && batch.role() == PaintRole::FrozenPanel
+        }));
+    }
+    Ok(())
+}

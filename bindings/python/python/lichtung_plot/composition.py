@@ -23,7 +23,8 @@ PositionInput: _TypeAlias = str | ObjectPosition | tuple[_PositionComponent | fl
 
 if _TYPE_CHECKING:
     from ._native import Element as _Element, Layer as _Layer, Text as _Text, TextPanel as _TextPanel
-    from .coordinates import Axis as _Axis, Ticks as _Ticks
+    from .coordinates import Axis as _Axis, AxisRef as _AxisRef, Ticks as _Ticks
+    _AxisInput: _TypeAlias = _Literal["x", "y"] | _AxisRef
     from .guides import (
         Legend as _Legend, LegendEntry as _LegendEntry, LegendGroup as _LegendGroup,
         LegendSymbol as _LegendSymbol,
@@ -67,13 +68,15 @@ def compose(
     height: float | None = None,
     boundary: _BoundaryRef | None = None,
     projection_from: _ProjectionFrom | None = None,
+    x_axis: _AxisInput | None = None,
+    y_axis: _AxisInput | None = None,
     image_rendering: ImageRendering | None = None,
     expand_canvas: bool = False,
     cancel: _CancelToken | None = None,
 ) -> Composite:
     """Freeze ordered placements in the first base's CSS-pixel coordinate frame."""
     single_options = (slot, box, at, fit, position, anchor, width, height,
-                      boundary, projection_from, image_rendering)
+                      boundary, projection_from, x_axis, y_axis, image_rendering)
     items: _Sequence[Placement]
     if isinstance(asset, Placement):
         items = (asset,)
@@ -87,6 +90,7 @@ def compose(
                              position=position, anchor=anchor, width=width,
                              height=height, boundary=boundary,
                              projection_from=projection_from,
+                             x_axis=x_axis, y_axis=y_axis,
                              image_rendering=image_rendering, cancel=cancel)],
             expand_canvas=expand_canvas, cancel=cancel,
         )
