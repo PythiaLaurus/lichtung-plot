@@ -562,3 +562,47 @@ fn nested_canvas_scale_groups_merge_across_levels_without_mount_leak() -> crate:
     assert_eq!(domain(&all, "A", "west"), Some((0.0, 100.0)));
     Ok(())
 }
+
+#[test]
+fn nested_canvas_scale_groups_reject_units_bridged_by_untyped_member() -> crate::Result<()> {
+    use crate::elements::LayerSlot;
+    use crate::scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare};
+    let chart = |lo: f64, unit: Option<&str>| {
+        let channel = ColorChannel::numeric(NumericValues::new("v", [lo, lo + 2.0]));
+        Plot::scatter(
+            NumericValues::new("x", [1.0, 3.0]),
+            NumericValues::new("y", [2.0, 5.0]),
+        )
+        .point_color(if let Some(unit) = unit {
+            channel.unit(unit)
+        } else {
+            channel
+        })
+    };
+    let sref = |panel: PanelPath| ScaleRef::at(panel, LayerSlot::Primary, ScaleChannel::PointColor);
+    let a = PanelPath::root().panel(0, 0).panel(0, 0);
+    let b = PanelPath::root().panel(0, 0).panel(0, 1);
+    let c = PanelPath::root().panel(0, 1);
+    for share in [ScaleShare::Full, ScaleShare::Domain] {
+        let child = Canvas::grid(1, 2)?
+            .panel(0, 0, chart(1.0, Some("kg")))?
+            .panel(0, 1, chart(5.0, None))?
+            .scale_group_channel_with(
+                ScaleShare::Domain,
+                ScaleChannel::PointColor,
+                [(0, 0), (0, 1)],
+            )?;
+        let page = Canvas::grid(1, 2)?
+            .panel(0, 0, child)?
+            .panel(0, 1, chart(17.0, Some("m")))?;
+        assert_eq!(page.get_scale(&sref(b.clone())), Some((1.0, 7.0)));
+        assert!(page
+            .clone()
+            .scale_group_channel_with(share, ScaleChannel::PointColor, [b.clone(), c.clone()])
+            .is_err());
+        assert!(page.scale_groups().is_empty());
+        assert_eq!(page.get_scale(&sref(a.clone())), Some((1.0, 7.0)));
+        assert_eq!(page.get_scale(&sref(b.clone())), Some((1.0, 7.0)));
+    }
+    Ok(())
+}

@@ -1173,16 +1173,27 @@ pub(crate) fn reconcile_resolved_groups(
     let mut scalar_key_index: HashMap<GlobalKey, usize> = HashMap::new();
     let mut scalar_keys: Vec<GlobalKey> = Vec::new();
     let mut scalar_vals: Vec<Option<((f64, f64), bool)>> = Vec::new();
-    let mut intern_scalar = |gkey: GlobalKey, dom: Option<((f64, f64), bool)>| -> usize {
+    let mut scalar_units: Vec<Option<String>> = Vec::new();
+    let mut intern_scalar = |gkey: GlobalKey,
+                             dom: Option<((f64, f64), bool)>,
+                             unit: Option<String>|
+     -> Result<usize> {
         if let Some(&idx) = scalar_key_index.get(&gkey) {
-            idx
-        } else {
-            let idx = scalar_keys.len();
-            scalar_key_index.insert(gkey.clone(), idx);
-            scalar_keys.push(gkey);
-            scalar_vals.push(dom);
-            idx
+            if let Some(unit) = unit {
+                if let Some(previous) = scalar_units[idx].as_deref() {
+                    check_optional_unit_compat(Some(previous), Some(unit.as_str()), "scale_group")?;
+                } else {
+                    scalar_units[idx] = Some(unit);
+                }
+            }
+            return Ok(idx);
         }
+        let idx = scalar_keys.len();
+        scalar_key_index.insert(gkey.clone(), idx);
+        scalar_keys.push(gkey);
+        scalar_vals.push(dom);
+        scalar_units.push(unit);
+        Ok(idx)
     };
 
     for (share, raw_members) in groups {
@@ -1195,6 +1206,7 @@ pub(crate) fn reconcile_resolved_groups(
             Vec::with_capacity(raw_members.len());
         let mut seen_in_group: HashSet<GlobalKey> = HashSet::with_capacity(raw_members.len());
         for (m, (panel_idx, res)) in raw_members {
+            crate::operation::check()?;
             let gkey = (panel_idx, res.scoped_key);
             if !seen_in_group.insert(gkey.clone()) {
                 return Err(Error::Data(
@@ -1203,14 +1215,15 @@ pub(crate) fn reconcile_resolved_groups(
             }
             resolved_members.push((gkey, res.descriptor));
         }
-        for i in 0..resolved_members.len() {
-            for j in (i + 1)..resolved_members.len() {
-                let (_, da) = &resolved_members[i];
-                let (_, db) = &resolved_members[j];
-                match share {
-                    ScaleShare::Full => check_full_pair_compat(da, db)?,
-                    ScaleShare::Domain => check_domain_pair_compat(da, db)?,
-                }
+        // Output-definition compatibility is transitive equality; optional unit,
+        // explicit-domain and categorical-mapping constraints are aggregated over
+        // the complete connected classes below instead of pair-wise here.
+        let (_, canonical) = &resolved_members[0];
+        for (_, member) in resolved_members.iter().skip(1) {
+            crate::operation::check()?;
+            match share {
+                ScaleShare::Full => check_full_pair_compat(canonical, member)?,
+                ScaleShare::Domain => check_domain_pair_compat(canonical, member)?,
             }
         }
         if share == ScaleShare::Full {
@@ -1233,6 +1246,7 @@ pub(crate) fn reconcile_resolved_groups(
             ScaleDescriptor::ComponentColorFull {
                 domains: d0,
                 explicits: e0,
+                units: u0,
                 ..
             } => {
                 let arity = d0.len();
@@ -1247,16 +1261,23 @@ pub(crate) fn reconcile_resolved_groups(
                             Some(i),
                         ),
                     );
-                    first_nodes.push(intern_scalar(ck, d0[i].map(|d| (d, e0[i]))));
+                    first_nodes.push(intern_scalar(ck, d0[i].map(|d| (d, e0[i])), u0[i].clone())?);
                 }
                 for (gk, d) in resolved_members.into_iter().skip(1) {
                     if let ScaleDescriptor::ComponentColorFull {
-                        domains, explicits, ..
+                        domains,
+                        explicits,
+                        units,
+                        ..
                     } = d
                     {
                         for i in 0..arity {
                             let ck = (gk.0, (gk.1 .0.clone(), gk.1 .1, gk.1 .2, Some(i)));
-                            let bn = intern_scalar(ck, domains[i].map(|dom| (dom, explicits[i])));
+                            let bn = intern_scalar(
+                                ck,
+                                domains[i].map(|dom| (dom, explicits[i])),
+                                units[i].clone(),
+                            )?;
                             scalar_edges.push((first_nodes[i], bn));
                             if share == ScaleShare::Full {
                                 let fc0 = intern_full((
@@ -1279,9 +1300,13 @@ pub(crate) fn reconcile_resolved_groups(
                 }
             }
             _ => {
-                let a = intern_scalar(first_key, first_desc.scalar_domain());
+                let a = intern_scalar(
+                    first_key,
+                    first_desc.scalar_domain(),
+                    first_desc.unit().map(str::to_owned),
+                )?;
                 for (gk, d) in resolved_members.into_iter().skip(1) {
-                    let b = intern_scalar(gk, d.scalar_domain());
+                    let b = intern_scalar(gk, d.scalar_domain(), d.unit().map(str::to_owned))?;
                     scalar_edges.push((a, b));
                 }
             }
@@ -1293,9 +1318,48 @@ pub(crate) fn reconcile_resolved_groups(
     if !full_keys.is_empty() {
         let mut dsu = DisjointSet::new(full_keys.len());
         for &(a, b) in &full_edges {
+            crate::operation::check()?;
             dsu.union(a, b);
         }
+        let mut categorical_representatives: HashMap<usize, usize> = HashMap::new();
+        for (i, gkey) in full_keys.iter().enumerate() {
+            crate::operation::check()?;
+            let Some(&node_idx) = node_index.get(gkey) else {
+                continue;
+            };
+            let ScaleDescriptor::CategoricalColor {
+                scale: Some(scale), ..
+            } = &node_descs[node_idx]
+            else {
+                continue;
+            };
+            let root = dsu.find(i);
+            if let Some(&previous_idx) = categorical_representatives.get(&root) {
+                let ScaleDescriptor::CategoricalColor {
+                    scale: Some(previous),
+                    ..
+                } = &node_descs[previous_idx]
+                else {
+                    unreachable!("categorical representative")
+                };
+                if previous != scale {
+                    return Err(Error::Data(
+                        "full scale_group requires compatible categorical color scales".into(),
+                    ));
+                }
+            } else {
+                categorical_representatives
+                    .try_reserve(1)
+                    .map_err(|error| {
+                        Error::Render(
+                            format!("shared scale categorical map reservation: {error}").into(),
+                        )
+                    })?;
+                categorical_representatives.insert(root, node_idx);
+            }
+        }
         for (i, gkey) in full_keys.into_iter().enumerate() {
+            crate::operation::check()?;
             insert_panel_value(&mut out.full_groups, gkey.0, gkey.1, dsu.find(i))?;
         }
     }
@@ -1313,7 +1377,19 @@ pub(crate) fn reconcile_resolved_groups(
         for members in buckets.values() {
             let mut explicit_dom: Option<(f64, f64)> = None;
             let mut auto_union: Option<(f64, f64)> = None;
+            let mut explicit_unit: Option<String> = None;
             for &idx in members {
+                crate::operation::check()?;
+                if let Some(unit) = &scalar_units[idx] {
+                    match &explicit_unit {
+                        Some(previous) => check_optional_unit_compat(
+                            Some(previous),
+                            Some(unit.as_str()),
+                            "scale_group",
+                        )?,
+                        None => explicit_unit = Some(unit.clone()),
+                    }
+                }
                 if let Some((dom, is_explicit)) = scalar_vals[idx] {
                     if is_explicit {
                         if let Some(prev) = explicit_dom {
@@ -1335,6 +1411,7 @@ pub(crate) fn reconcile_resolved_groups(
             }
             if let Some(resolved) = explicit_dom.or(auto_union) {
                 for &idx in members {
+                    crate::operation::check()?;
                     let gkey = scalar_keys[idx].clone();
                     insert_panel_value(&mut out.numeric_domains, gkey.0, gkey.1, resolved)?;
                 }
@@ -1355,6 +1432,7 @@ pub(crate) fn reconcile_resolved_groups(
         for members in buckets.values() {
             let mut union_order: Vec<crate::data::RawKey> = Vec::new();
             for &idx in members {
+                crate::operation::check()?;
                 if let ScaleDescriptor::CategoricalColor { categories, .. } = &node_descs[idx] {
                     for cat in categories {
                         if !union_order.contains(cat) {
@@ -1364,6 +1442,7 @@ pub(crate) fn reconcile_resolved_groups(
                 }
             }
             for &idx in members {
+                crate::operation::check()?;
                 let gkey = node_keys[idx].clone();
                 insert_panel_value(
                     &mut out.categorical_orders,
