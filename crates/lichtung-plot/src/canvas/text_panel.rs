@@ -219,6 +219,8 @@ impl PanelRow<'_, '_> {
                 preferred: 0,
                 max: fits.then_some(preferred),
                 flexible: fits,
+                sizing: crate::layout::kernel::TrackSizing::Legacy,
+                weight: 0.0,
             },
             GridRequirement {
                 start,
@@ -367,6 +369,8 @@ impl TextPanelIntrinsics {
             preferred: 0,
             max: None,
             flexible: true,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         };
         let body_width = body_row.width_requirement(self.body)?;
         let widths: &[GridRequirement<'_>] = if let Some((row, widths)) = title_row.zip(self.title)

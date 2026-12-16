@@ -44,10 +44,16 @@ pub(crate) struct PlotOccurrenceId {
 pub(crate) struct EffectiveScaleOverrides {
     pub(crate) numeric_domains:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, (f64, f64)>,
-    pub(crate) categorical_orders:
-        std::collections::HashMap<crate::scales::resolve::SharedScaleKey, Vec<crate::data::RawKey>>,
+    pub(crate) categorical_orders: std::collections::HashMap<
+        crate::scales::resolve::SharedScaleKey,
+        std::sync::Arc<Vec<crate::data::RawKey>>,
+    >,
     pub(crate) full_groups:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, usize>,
+    pub(crate) categorical_scales: std::collections::HashMap<
+        crate::scales::resolve::SharedScaleKey,
+        std::sync::Arc<crate::scales::CategoricalColorScale>,
+    >,
     pub(crate) color_formats: std::collections::HashMap<
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::numeric::format::NumericFormat>,
@@ -76,7 +82,17 @@ impl EffectiveScaleOverrides {
     ) -> Option<&[crate::data::RawKey]> {
         self.categorical_orders
             .get(&(slot, channel, component))
-            .map(Vec::as_slice)
+            .map(|order| order.as_slice())
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_order_arc(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&std::sync::Arc<Vec<crate::data::RawKey>>> {
+        self.categorical_orders.get(&(slot, channel, component))
     }
 
     #[must_use]
@@ -87,6 +103,42 @@ impl EffectiveScaleOverrides {
         component: Option<usize>,
     ) -> Option<usize> {
         self.full_groups.get(&(slot, channel, component)).copied()
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_scale(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&crate::scales::CategoricalColorScale> {
+        self.categorical_scales
+            .get(&(slot, channel, component))
+            .map(std::sync::Arc::as_ref)
+    }
+
+    #[must_use]
+    pub(crate) fn primary_categorical_scale_arc(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::scales::CategoricalColorScale>> {
+        self.categorical_scales
+            .iter()
+            .find_map(|((slot, _, component), scale)| {
+                (*slot == crate::elements::LayerSlot::Primary && component.is_none())
+                    .then_some(scale)
+            })
+    }
+
+    #[must_use]
+    pub(crate) fn primary_categorical_order(
+        &self,
+    ) -> Option<&std::sync::Arc<Vec<crate::data::RawKey>>> {
+        self.categorical_orders
+            .iter()
+            .find_map(|((slot, _, component), order)| {
+                (*slot == crate::elements::LayerSlot::Primary && component.is_none())
+                    .then_some(order)
+            })
     }
 
     #[must_use]
@@ -110,20 +162,30 @@ impl EffectiveScaleOverrides {
         let mut out = Self::default();
         let root = crate::layout::PanelPath::root();
         let mut apply_panel = |target: &crate::layout::PanelPath| {
-            for ((idx, (panel, slot, ch, comp)), &dom) in &reconciled.numeric_domains {
-                if *idx == panel_idx && panel == target {
-                    out.numeric_domains.insert((*slot, *ch, *comp), dom);
+            if let Some(entries) = reconciled.numeric_domains.get(&panel_idx) {
+                for ((panel, slot, ch, comp), &dom) in entries {
+                    if panel == target {
+                        out.numeric_domains.insert((*slot, *ch, *comp), dom);
+                    }
                 }
             }
-            for ((idx, (panel, slot, ch, comp)), order) in &reconciled.categorical_orders {
-                if *idx == panel_idx && panel == target {
-                    out.categorical_orders
-                        .insert((*slot, *ch, *comp), order.clone());
+            if let Some(entries) = reconciled.categorical_orders.get(&panel_idx) {
+                for ((panel, slot, ch, comp), order) in entries {
+                    if panel == target {
+                        out.categorical_orders
+                            .insert((*slot, *ch, *comp), std::sync::Arc::clone(order));
+                    }
                 }
             }
-            for ((idx, (panel, slot, ch, comp)), &gid) in &reconciled.full_groups {
-                if *idx == panel_idx && panel == target {
-                    out.full_groups.insert((*slot, *ch, *comp), gid);
+            if let Some(entries) = reconciled.full_groups.get(&panel_idx) {
+                for ((panel, slot, ch, comp), &gid) in entries {
+                    if panel == target {
+                        out.full_groups.insert((*slot, *ch, *comp), gid);
+                        if let Some(scale) = reconciled.categorical_full_scale(gid) {
+                            out.categorical_scales
+                                .insert((*slot, *ch, *comp), std::sync::Arc::clone(scale));
+                        }
+                    }
                 }
             }
             host_source.collect_normalized_color_formats_for_panel(target, &mut out.color_formats);
@@ -148,12 +210,18 @@ impl EffectiveScaleOverrides {
         for ((slot, ch, comp), order) in &self.categorical_orders {
             if *slot == target {
                 out.categorical_orders
-                    .insert((primary, *ch, *comp), order.clone());
+                    .insert((primary, *ch, *comp), std::sync::Arc::clone(order));
             }
         }
         for (&(slot, ch, comp), &gid) in &self.full_groups {
             if slot == target {
                 out.full_groups.insert((primary, ch, comp), gid);
+            }
+        }
+        for ((slot, ch, comp), scale) in &self.categorical_scales {
+            if *slot == target {
+                out.categorical_scales
+                    .insert((primary, *ch, *comp), std::sync::Arc::clone(scale));
             }
         }
         child_source.collect_normalized_color_formats_for_panel(
@@ -175,6 +243,9 @@ pub(crate) struct Scope {
     pub(crate) address: crate::layout::ComponentAddress,
     pub(crate) panel_prefix: crate::layout::PanelPath,
     pub(crate) canvas_slot: Option<usize>,
+    pub(crate) canvas_root: Option<crate::data::InstanceId>,
+    pub(crate) canvas_ancestors: crate::elements::AncestorChain,
+    pub(crate) canvas_placement: Option<crate::data::InstanceId>,
     pub(crate) numeric_owner: crate::numeric::context::OwnerInfo,
     pub(crate) axis_numeric_owner: crate::numeric::context::OwnerInfo,
     pub(crate) rows: RowSelection,
@@ -234,6 +305,9 @@ impl Scope {
             address,
             panel_prefix: crate::layout::PanelPath::root(),
             canvas_slot: None,
+            canvas_root: None,
+            canvas_ancestors: crate::elements::AncestorChain::EMPTY,
+            canvas_placement: None,
             numeric_owner,
             axis_numeric_owner,
             rows,
@@ -641,6 +715,9 @@ impl<'src> PlotRegistryBuilder<'src> {
             address,
             panel_prefix: crate::layout::PanelPath::root(),
             canvas_slot: None,
+            canvas_root: None,
+            canvas_ancestors: crate::elements::AncestorChain::EMPTY,
+            canvas_placement: None,
             numeric_owner,
             axis_numeric_owner,
             rows,

@@ -97,12 +97,14 @@ pub(crate) struct AuthoredElementsSnapshot {
 }
 
 /// Owned reference-identity context used when emitting exact `PickFrame` entries.
-pub(crate) type PickRefContext<'a> = (
-    &'a crate::data::InstanceId,
-    &'a crate::data::InstanceId,
-    &'a crate::layout::PanelPath,
-    &'a crate::layout::PanelPath,
-);
+#[derive(Clone, Copy)]
+pub(crate) struct PickRefContext<'a> {
+    pub(crate) root: &'a crate::data::InstanceId,
+    pub(crate) ancestors: &'a crate::elements::AncestorChain,
+    pub(crate) placement: &'a crate::data::InstanceId,
+    pub(crate) declaring_panel: &'a crate::layout::PanelPath,
+    pub(crate) active_panel: &'a crate::layout::PanelPath,
+}
 
 impl AuthoredElementsSnapshot {
     /// Measure and freeze all attached authored layers on `source` in current `layer_draw_order`.
@@ -132,13 +134,13 @@ impl AuthoredElementsSnapshot {
         geometry: &mut GeometrySnapshot,
     ) -> Result<Option<Self>> {
         let added = source.added_layers_spec();
-        if let (Some(op), Some((_, _, _, panel_path))) = (operation, pick_ref) {
+        if let (Some(op), Some(ctx)) = (operation, pick_ref) {
             if let Ok(mut guard) = op.drawn_collector.lock() {
-                guard.reset_panel_authored(panel_path);
+                guard.reset_panel_authored(ctx.active_panel);
             }
             if let Some(pick_arc) = &op.pick_collector {
                 if let Ok(mut guard) = pick_arc.lock() {
-                    guard.reset_panel_authored(panel_path);
+                    guard.reset_panel_authored(ctx.active_panel);
                 }
             }
         }
@@ -146,12 +148,20 @@ impl AuthoredElementsSnapshot {
             return Ok(None);
         }
         let default_panel_path = crate::layout::PanelPath::root();
-        let (root, placement, declaring_panel, active_panel) = pick_ref.unwrap_or((
-            &source.identity,
-            &source.identity,
-            &default_panel_path,
-            &default_panel_path,
-        ));
+        let ctx = pick_ref.unwrap_or(PickRefContext {
+            root: &source.identity,
+            ancestors: &crate::elements::AncestorChain::EMPTY,
+            placement: &source.identity,
+            declaring_panel: &default_panel_path,
+            active_panel: &default_panel_path,
+        });
+        let (root, ancestors, placement, declaring_panel, active_panel) = (
+            ctx.root,
+            ctx.ancestors,
+            ctx.placement,
+            ctx.declaring_panel,
+            ctx.active_panel,
+        );
         let resolved = std::cell::RefCell::new(std::collections::HashMap::new());
         let sec_mapper = |axis: &AxisRef, horiz: bool| -> Result<Rc<SecondaryProjection>> {
             let AxisRef::Secondary { side, index } = axis else {
@@ -261,6 +271,7 @@ impl AuthoredElementsSnapshot {
         let capturing_drawn = operation.is_some() && pick_ref.is_some();
         let owner = label_ops::Scope {
             root,
+            ancestors,
             placement,
             declaring_panel,
         };
@@ -537,7 +548,7 @@ impl AuthoredElementsSnapshot {
     pub(crate) fn prepare_standalone_snapshot(
         snapshot: crate::elements::ElementSnapshot,
         projection_from: Option<&crate::layout::PanelPath>,
-        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<crate::layout::RootRequest>,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<crate::composition::FixedSource> {
@@ -554,18 +565,18 @@ impl AuthoredElementsSnapshot {
                     }
                 }
                 let resolved_panel = if let Some(path) = projection_from {
-                    let reg = base_registry.ok_or_else(|| {
+                    let base = base.ok_or_else(|| {
                         Error::Data(
                             "projection_from requires a native Output base with captured panel projections"
                                 .into(),
                         )
                     })?;
-                    Some(reg.panel_projection(path)?)
+                    Some(base.panel_projection(path)?)
                 } else if constraint.is_none() {
-                    if let Some(reg) = base_registry {
-                        if let Some(unique) = reg.unique_panel() {
+                    if let Some(base) = base {
+                        if let Some(unique) = base.unique_panel() {
                             Some(unique)
-                        } else if reg.panels().len() > 1 {
+                        } else if base.panel_count() > 1 {
                             return Err(Error::Data(
                                 "read_element primary layer needs explicit projection_from on a multi-panel Output base"
                                     .into(),
@@ -622,6 +633,7 @@ impl AuthoredElementsSnapshot {
                     if let Ok(mut refs) = crate::elements::ops::query_elements(
                         &owned,
                         &owned.identity,
+                        &crate::elements::AncestorChain::EMPTY,
                         &owned.identity,
                         &crate::layout::PanelPath::root(),
                         &crate::layout::PanelPath::root(),
@@ -675,18 +687,18 @@ impl AuthoredElementsSnapshot {
 
         // Resolve requested source projection if explicitly specified or inherited from unique base panel.
         let resolved_panel = if let Some(path) = projection_from {
-            let reg = base_registry.ok_or_else(|| {
+            let base = base.ok_or_else(|| {
                 Error::Data(
                     "projection_from requires a native Output base with captured panel projections"
                         .into(),
                 )
             })?;
-            Some(reg.panel_projection(path)?)
+            Some(base.panel_projection(path)?)
         } else if is_read_elem || (has_data_bindings && constraint.is_none()) {
-            if let Some(reg) = base_registry {
-                if let Some(unique) = reg.unique_panel() {
+            if let Some(base) = base {
+                if let Some(unique) = base.unique_panel() {
                     Some(unique)
-                } else if is_read_elem && reg.panels().len() > 1 {
+                } else if is_read_elem && base.panel_count() > 1 {
                     return Err(Error::Data(
                         "read_element declaration needs explicit projection_from on a multi-panel Output base".into(),
                     ));
@@ -2874,12 +2886,19 @@ fn record_authored_layer_drawn(
     layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     root_h: f64,
     op: &crate::font::canonical::OperationContext,
-    (root_id, placement_id, decl_panel, panel_path): PickRefContext<'_>,
+    pick: PickRefContext<'_>,
     capturing_picks: bool,
     layer_start: usize,
     ops: &[DrawOp],
     drawn_entries: Vec<crate::elements::drawn::DrawnEntry>,
 ) -> Result<()> {
+    let PickRefContext {
+        root: root_id,
+        ancestors,
+        placement: placement_id,
+        declaring_panel: decl_panel,
+        active_panel: panel_path,
+    } = pick;
     let layer_ops: Arc<[DrawOp]> = strip_pick_ops(&ops[layer_start..], capturing_picks).into();
     let layer_len = u32::try_from(layer_ops.len())
         .map_err(|_| Error::Render("authored layer draw operation count overflow".into()))?;
@@ -2899,6 +2918,7 @@ fn record_authored_layer_drawn(
     ));
     let layer_ref = crate::elements::ElementRef::layer(
         root_id,
+        ancestors,
         placement_id,
         &layer.id,
         crate::elements::LayerSlot::Added(slot),
@@ -3043,7 +3063,8 @@ fn captured_group_ops(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "initializes one iterative captured-group frame with shared transform, clip, and scope state"
+    clippy::too_many_lines,
+    reason = "initializes one iterative captured-group frame with shared transform, clip, scope, and identity state"
 )]
 fn enter_captured_group<'a>(
     el: &'a Element,
@@ -3104,9 +3125,17 @@ fn enter_captured_group<'a>(
         children.len(),
         "captured group child spans",
     )?;
-    let entry_slot = if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
+    let entry_slot = if let Some(PickRefContext {
+        root: root_id,
+        ancestors,
+        placement: placement_id,
+        declaring_panel: decl_panel,
+        active_panel: panel_path,
+    }) = pick_ref
+    {
         let group_ref = crate::elements::ElementRef::child(
             root_id,
+            ancestors,
             placement_id,
             parent_id,
             &el.id,
@@ -3535,9 +3564,17 @@ fn emit_leaf_captured(
         ops,
     )?;
     let end = ops.len();
-    if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
+    if let Some(PickRefContext {
+        root: root_id,
+        ancestors,
+        placement: placement_id,
+        declaring_panel: decl_panel,
+        active_panel: panel_path,
+    }) = pick_ref
+    {
         let decl_ref = crate::elements::ElementRef::child(
             root_id,
+            ancestors,
             placement_id,
             parent_id,
             &el.id,
@@ -7032,7 +7069,7 @@ struct AuthoredLayerScaleContext<'a> {
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
     shared_component_domains: Vec<Option<(f64, f64)>>,
-    shared_categorical_order: Option<Vec<RawKey>>,
+    shared_categorical_order: Option<std::sync::Arc<Vec<RawKey>>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
 }
@@ -7114,9 +7151,16 @@ impl<'a> AuthoredLayerScaleContext<'a> {
             .collect();
         let shared_categorical_order = scope_scales
             .and_then(|s| {
-                s.categorical_order(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+                s.categorical_order_arc(layer_slot, crate::scales::ScaleChannel::PointColor, None)
             })
-            .map(<[RawKey]>::to_vec);
+            .cloned();
+        let categorical_color_scale = scope_scales
+            .and_then(|s| {
+                s.categorical_scale(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+            })
+            .cloned()
+            .or_else(|| layer.categorical_color_scale.clone())
+            .or_else(|| source.categorical_color_scale_spec().cloned());
         Self {
             shared_size_domain,
             shared_color_domain,
@@ -7127,10 +7171,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 .continuous_color_scale
                 .clone()
                 .or_else(|| source.continuous_color_scale_spec().cloned()),
-            categorical_color_scale: layer
-                .categorical_color_scale
-                .clone()
-                .or_else(|| source.categorical_color_scale_spec().cloned()),
+            categorical_color_scale,
             source,
             owner,
             lines,
@@ -7273,7 +7314,9 @@ impl PreparedRowColors {
                     return Ok(Self::PerRow(categorical_colors(
                         cats,
                         scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                        scales.and_then(|s| s.shared_categorical_order.as_deref()),
+                        scales
+                            .and_then(|s| s.shared_categorical_order.as_ref())
+                            .map(|order| order.as_slice()),
                         theme,
                     )));
                 }
@@ -7341,7 +7384,9 @@ impl PreparedRowColors {
             return Ok(Self::PerRow(categorical_colors(
                 hue,
                 scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                scales.and_then(|s| s.shared_categorical_order.as_deref()),
+                scales
+                    .and_then(|s| s.shared_categorical_order.as_ref())
+                    .map(|order| order.as_slice()),
                 theme,
             )));
         }

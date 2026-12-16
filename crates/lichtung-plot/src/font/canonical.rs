@@ -1442,7 +1442,7 @@ pub(crate) struct OperationContext {
     pub(crate) custom_elements: Arc<
         Mutex<std::collections::HashMap<CustomElementCacheKey, Arc<[CachedCustomElementUnit]>>>,
     >,
-    pub(crate) legend_builds: Arc<Mutex<crate::decorations::legend::build::BuildCache>>,
+    pub(crate) legend_builds: crate::decorations::legend::build::SharedLegendBuilds,
     pub(crate) pick_collector: Option<Arc<Mutex<crate::elements::picking::PickCollector>>>,
     pub(crate) drawn_collector: Arc<Mutex<crate::elements::drawn::DrawnCollector>>,
 }
@@ -1514,6 +1514,18 @@ impl OperationContext {
     }
 
     pub(crate) fn with_options(captures_results: bool, capture_picking: bool) -> Self {
+        Self::with_options_and_legend_builds(
+            captures_results,
+            capture_picking,
+            crate::decorations::legend::build::SharedLegendBuilds::default(),
+        )
+    }
+
+    pub(crate) fn with_options_and_legend_builds(
+        captures_results: bool,
+        capture_picking: bool,
+        legend_builds: crate::decorations::legend::build::SharedLegendBuilds,
+    ) -> Self {
         Self {
             captures_results,
             identity: Arc::new(()),
@@ -1522,7 +1534,7 @@ impl OperationContext {
             numeric_presentations: Arc::default(),
             tick_positions: Arc::default(),
             custom_elements: Arc::default(),
-            legend_builds: Arc::default(),
+            legend_builds,
             pick_collector: capture_picking
                 .then(|| Arc::new(Mutex::new(crate::elements::picking::PickCollector::new()))),
             drawn_collector: Arc::new(Mutex::new(crate::elements::drawn::DrawnCollector::new())),

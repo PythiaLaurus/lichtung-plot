@@ -734,6 +734,11 @@ impl PlotDescription {
                 "Plot GridLines components cannot be exported in a portable style recipe".into(),
             ));
         }
+        if !self.payload.element_components.is_empty() {
+            return Err(crate::Error::Data(
+                "Plot Element components cannot be exported in a portable style recipe".into(),
+            ));
+        }
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
         fields.insert("kind", self.kind().name().into());

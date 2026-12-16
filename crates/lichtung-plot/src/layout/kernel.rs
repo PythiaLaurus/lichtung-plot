@@ -275,6 +275,8 @@ pub enum AddressRole {
     Glyph,
     /// Direct child of one responsive component group.
     ComponentChild,
+    /// One outside local component rail attached to a Plot.
+    ComponentRail,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -748,7 +750,7 @@ pub(crate) use feedback::{
 };
 pub(crate) use tracks::{
     allocate_grid_axis, allocate_tracks, normalize_local_tracks, GridRequirement, LocalTrackCursor,
-    TrackSpec,
+    TrackSizing, TrackSpec,
 };
 
 pub(crate) fn required_length(value: f64) -> Result<f64, Error> {
@@ -805,14 +807,45 @@ pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
         .map(|(frozen, _, _)| frozen)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the complete root prepare, feedback, seal and freeze lifecycle stays ordered"
-)]
 pub(crate) fn plan_root_with_options<Plan, FinalPlan, Prepared>(
     request: RootRequest,
     capture_results: bool,
     capture_picking: bool,
+    prepare: impl FnOnce(&mut PreparedStage<'_>) -> Result<Prepared, Error>,
+    measure: impl FnMut(
+        &Prepared,
+        RootRequest,
+        &mut FeedbackRound,
+    ) -> Result<MeasuredLayout<Plan>, Error>,
+    finalize: impl FnOnce(&Prepared, RootSize, Plan, &mut FinalStage<'_>) -> Result<FinalPlan, Error>,
+) -> Result<
+    (
+        FrozenRoot<FinalPlan>,
+        Option<crate::elements::picking::PickCollector>,
+        crate::elements::drawn::DrawnCollector,
+    ),
+    Error,
+> {
+    plan_root_with_shared_builds(
+        request,
+        capture_results,
+        capture_picking,
+        crate::decorations::legend::build::SharedLegendBuilds::default(),
+        prepare,
+        measure,
+        finalize,
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the complete root prepare, feedback, seal and freeze lifecycle stays ordered"
+)]
+pub(crate) fn plan_root_with_shared_builds<Plan, FinalPlan, Prepared>(
+    request: RootRequest,
+    capture_results: bool,
+    capture_picking: bool,
+    builds: crate::decorations::legend::build::SharedLegendBuilds,
     prepare: impl FnOnce(&mut PreparedStage<'_>) -> Result<Prepared, Error>,
     mut measure: impl FnMut(
         &Prepared,
@@ -832,8 +865,11 @@ pub(crate) fn plan_root_with_options<Plan, FinalPlan, Prepared>(
     request.validate()?;
     operation::phase(OperationPhase::Prepare)?;
     let mut assigned = request;
-    let mut resources =
-        crate::font::canonical::OperationContext::with_options(capture_results, capture_picking);
+    let mut resources = crate::font::canonical::OperationContext::with_options_and_legend_builds(
+        capture_results,
+        capture_picking,
+        builds,
+    );
     let mut reservations = ReservationDriver::new();
     let mut prepared_stage = PreparedStage {
         resources: &mut resources,

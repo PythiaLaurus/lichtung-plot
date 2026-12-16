@@ -137,17 +137,65 @@ fn validate_component_declaration(el: &Element) -> Result<()> {
     }
 }
 
+pub(crate) fn local_element_layer(el: Element) -> AuthoredLayer {
+    let name = el.name.clone();
+    let mut layer = AuthoredLayer::new(vec![el]);
+    layer.name = name;
+    layer.transform = Some(Transform2D::local());
+    layer.clip = DataClip::Visible;
+    layer
+}
+
+pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
+    el.visit_text(&mut crate::Text::validate_content)?;
+    validate_component_declaration(el)?;
+    let mut stack = Vec::new();
+    fit::reserve_growth(&mut stack, 1, "Plot component rail validation stack")?;
+    stack.push(el);
+    while let Some(current) = stack.pop() {
+        crate::operation::check()?;
+        match &current.kind {
+            ElementKind::PathText { .. }
+            | ElementKind::ImageAsset { .. }
+            | ElementKind::PixelImage { .. }
+            | ElementKind::Markers { .. }
+            | ElementKind::Custom { .. }
+            | ElementKind::Frozen { .. } => {
+                return Err(Error::Data(
+                    "Plot component rails support only local group, text, and static geometry elements"
+                        .into(),
+                ));
+            }
+            ElementKind::Group { children } => {
+                fit::reserve_growth(
+                    &mut stack,
+                    children.len(),
+                    "Plot component rail validation stack",
+                )?;
+                stack.extend(children.iter().rev());
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 impl ElementPanelSource {
+    fn from_validated(el: Element) -> Self {
+        let viewport = el.viewport;
+        let layer = local_element_layer(el);
+        Self { layer, viewport }
+    }
+
     pub(crate) fn new(el: Element) -> Result<Self> {
         el.visit_text(&mut crate::Text::validate_content)?;
         validate_component_declaration(&el)?;
-        let viewport = el.viewport;
-        let name = el.name.clone();
-        let mut layer = AuthoredLayer::new(vec![el]);
-        layer.name = name;
-        layer.transform = Some(Transform2D::local());
-        layer.clip = DataClip::Visible;
-        Ok(Self { layer, viewport })
+        Ok(Self::from_validated(el))
+    }
+
+    /// Wrap one already validated Plot rail declaration with fresh attachment identity.
+    pub(crate) fn from_attached_rail(el: Element) -> Self {
+        Self::from_validated(el.with_fresh_identity())
     }
 }
 
@@ -1438,6 +1486,22 @@ impl ElementPanelIntrinsics {
         }
     }
 
+    pub(crate) fn hard_and_preferred(&self) -> Option<((f64, f64), (f64, f64))> {
+        match self {
+            Self::Static { bounds, .. } => bounds.map(|bounds| {
+                let size = (bounds.width(), bounds.height());
+                (size, size)
+            }),
+            Self::Responsive(panel) => {
+                Some((panel.requirements.hard, panel.requirements.preferred))
+            }
+        }
+    }
+
+    pub(crate) fn width_dependent(&self) -> bool {
+        matches!(self, Self::Responsive(panel) if panel.requirements.width_dependent)
+    }
+
     pub(crate) fn width_requirements(&self) -> Option<((f64, f64), f64)> {
         match self {
             Self::Static { bounds, .. } => {
@@ -1581,6 +1645,53 @@ impl ElementPanelIntrinsics {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct PreparedPlotRail {
+    pub(crate) side: crate::coordinates::AxisSide,
+    pub(crate) gap: f64,
+    pub(crate) source: std::sync::Arc<ElementPanelSource>,
+    pub(crate) intrinsic: ElementPanelIntrinsics,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct PlotRailSet {
+    pub(crate) rails: Vec<PreparedPlotRail>,
+}
+
+impl std::fmt::Debug for PlotRailSet {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PlotRailSet")
+            .field("rails", &self.rails.len())
+            .finish()
+    }
+}
+
+pub(crate) fn prepare_plot_rails(
+    declarations: &[crate::builder::description::PlotElementComponent],
+    request: &TextRequestContext<'_, '_>,
+    operation: &OperationContext,
+) -> Result<PlotRailSet> {
+    let mut rails = Vec::new();
+    fit::reserve(
+        &mut rails,
+        declarations.len(),
+        "prepared Plot component rails",
+    )?;
+    for declaration in declarations {
+        crate::operation::check()?;
+        let source = std::sync::Arc::clone(&declaration.source);
+        let intrinsic = ElementPanelIntrinsics::prepare(source.as_ref(), request, operation)?;
+        rails.push(PreparedPlotRail {
+            side: declaration.side,
+            gap: declaration.gap,
+            source,
+            intrinsic,
+        });
+    }
+    Ok(PlotRailSet { rails })
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "captures one measured responsive Element component through the shared local layer emission path"
@@ -1646,7 +1757,6 @@ pub(crate) struct ElementPanelPlan {
 impl ElementPanelPlan {
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "emits one allocated local element into DrawOps, DrawnRegistry, and PickCollector through its fitted frame, clip and capture lifecycle"
     )]
     pub(crate) fn select(
@@ -1656,6 +1766,7 @@ impl ElementPanelPlan {
         cell: PixelRect,
         root_size: (f64, f64),
         root_id: &InstanceId,
+        ancestors: &crate::elements::AncestorChain,
         placement_id: &InstanceId,
         panel_path: &PanelPath,
         request: &TextRequestContext<'_, '_>,
@@ -1665,15 +1776,118 @@ impl ElementPanelPlan {
         round: &mut FeedbackRound,
         automatic_height: bool,
     ) -> Result<FitOutcome<Self>> {
-        if let Ok(mut guard) = operation.drawn_collector.lock() {
-            guard.reset_panel_authored(panel_path);
-        }
-        if let Some(pick_arc) = &operation.pick_collector {
-            if let Ok(mut guard) = pick_arc.lock() {
+        Self::select_inner(
+            anchor,
+            source,
+            intrinsic,
+            cell,
+            root_size,
+            root_id,
+            ancestors,
+            placement_id,
+            panel_path,
+            panel_path,
+            format!("panel-{anchor}-element"),
+            request,
+            operation,
+            scope,
+            owner_address,
+            round,
+            automatic_height,
+            true,
+            false,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "rail selection carries the exact plot owner, ancestry, layer and strict ink containment"
+    )]
+    pub(crate) fn select_rail(
+        source: &ElementPanelSource,
+        intrinsic: &ElementPanelIntrinsics,
+        cell: PixelRect,
+        root_size: (f64, f64),
+        root_id: &InstanceId,
+        ancestors: &crate::elements::AncestorChain,
+        placement_id: &InstanceId,
+        panel_path: &PanelPath,
+        declaring_panel: &PanelPath,
+        layer: String,
+        request: &TextRequestContext<'_, '_>,
+        operation: &OperationContext,
+        scope: &FitScope,
+        owner_address: &crate::layout::ComponentAddress,
+        round: &mut FeedbackRound,
+        automatic_height: bool,
+    ) -> Result<FitOutcome<Self>> {
+        Self::select_inner(
+            0,
+            source,
+            intrinsic,
+            cell,
+            root_size,
+            root_id,
+            ancestors,
+            placement_id,
+            panel_path,
+            declaring_panel,
+            layer,
+            request,
+            operation,
+            scope,
+            owner_address,
+            round,
+            automatic_height,
+            false,
+            true,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "one local element selection keeps allocation, clipping, picking and strict ink validation explicit"
+    )]
+    fn select_inner(
+        anchor: usize,
+        source: &ElementPanelSource,
+        intrinsic: &ElementPanelIntrinsics,
+        cell: PixelRect,
+        root_size: (f64, f64),
+        root_id: &InstanceId,
+        ancestors: &crate::elements::AncestorChain,
+        placement_id: &InstanceId,
+        panel_path: &PanelPath,
+        declaring_panel: &PanelPath,
+        layer: String,
+        request: &TextRequestContext<'_, '_>,
+        operation: &OperationContext,
+        scope: &FitScope,
+        owner_address: &crate::layout::ComponentAddress,
+        round: &mut FeedbackRound,
+        automatic_height: bool,
+        reset_authored: bool,
+        strict_ink: bool,
+    ) -> Result<FitOutcome<Self>> {
+        if reset_authored {
+            if let Ok(mut guard) = operation.drawn_collector.lock() {
                 guard.reset_panel_authored(panel_path);
+            }
+            if let Some(pick_arc) = &operation.pick_collector {
+                if let Ok(mut guard) = pick_arc.lock() {
+                    guard.reset_panel_authored(panel_path);
+                }
             }
         }
         round.observe_box(cell)?;
+        let pick_ref = crate::orchestrator::elements_draw::PickRefContext {
+            root: root_id,
+            ancestors,
+            placement: placement_id,
+            declaring_panel,
+            active_panel: panel_path,
+        };
 
         if let ElementPanelIntrinsics::Responsive(panel) = intrinsic {
             let cell_scope = FitScope::new(owner_address, scope.ordinal);
@@ -1709,6 +1923,29 @@ impl ElementPanelPlan {
                     "Canvas local element does not fit its allocated cell",
                 )));
             }
+            if strict_ink {
+                match plan.ink() {
+                    InkExtent::Empty => {}
+                    InkExtent::Bounds(ink) => {
+                        if ink.left() < 0.0
+                            || ink.top() < 0.0
+                            || ink.left() + ink.width() > logical_size.0
+                            || ink.top() + ink.height() > logical_size.1
+                        {
+                            return Ok(FitOutcome::Miss(cell_scope.failure(
+                                FitKind::TrackOrResidual,
+                                "Plot component rail ink exceeds its allocated track",
+                            )));
+                        }
+                    }
+                    InkExtent::Unknown => {
+                        return Ok(FitOutcome::Miss(cell_scope.failure(
+                            FitKind::TrackOrResidual,
+                            "Plot component rail ink cannot be proved inside its allocated track",
+                        )));
+                    }
+                }
+            }
             let mut ops = Vec::new();
             let capturing_picks = operation.pick_collector.is_some();
             emit_responsive_panel_plan(
@@ -1722,7 +1959,7 @@ impl ElementPanelPlan {
                 request,
                 operation,
                 &cell_scope,
-                Some((root_id, placement_id, panel_path, panel_path)),
+                Some(pick_ref),
                 capturing_picks,
                 &mut ops,
             )?;
@@ -1731,17 +1968,15 @@ impl ElementPanelPlan {
                 .any(|op| matches!(op, DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Text { .. }));
             if !has_drawable {
                 ops.clear();
-                if let Some(pick_arc) = &operation.pick_collector {
-                    if let Ok(mut guard) = pick_arc.lock() {
-                        guard.reset_panel_authored(panel_path);
+                if reset_authored {
+                    if let Some(pick_arc) = &operation.pick_collector {
+                        if let Ok(mut guard) = pick_arc.lock() {
+                            guard.reset_panel_authored(panel_path);
+                        }
                     }
                 }
             }
-            return Ok(FitOutcome::Measured(Self {
-                anchor,
-                layer: format!("panel-{anchor}-element"),
-                ops,
-            }));
+            return Ok(FitOutcome::Measured(Self { anchor, layer, ops }));
         }
 
         let Some((bounds_opt, clip_to_viewport)) = intrinsic.static_bounds() else {
@@ -1752,7 +1987,7 @@ impl ElementPanelPlan {
         let Some(bounds) = bounds_opt else {
             return Ok(FitOutcome::Measured(Self {
                 anchor,
-                layer: format!("panel-{anchor}-element"),
+                layer,
                 ops: Vec::new(),
             }));
         };
@@ -1793,7 +2028,7 @@ impl ElementPanelPlan {
             request,
             scope,
             Some(operation),
-            Some((root_id, placement_id, panel_path, panel_path)),
+            Some(pick_ref),
             capturing_picks,
             &mut ops,
         )?;
@@ -1805,19 +2040,16 @@ impl ElementPanelPlan {
             .any(|op| matches!(op, DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Text { .. }));
         if !has_drawable {
             ops.clear();
-            if let Some(pick_arc) = &operation.pick_collector {
-                if let Ok(mut guard) = pick_arc.lock() {
-                    guard.reset_panel_authored(panel_path);
+            if reset_authored {
+                if let Some(pick_arc) = &operation.pick_collector {
+                    if let Ok(mut guard) = pick_arc.lock() {
+                        guard.reset_panel_authored(panel_path);
+                    }
                 }
             }
         }
-        Ok(FitOutcome::Measured(Self {
-            anchor,
-            layer: format!("panel-{anchor}-element"),
-            ops,
-        }))
+        Ok(FitOutcome::Measured(Self { anchor, layer, ops }))
     }
-
     pub(crate) fn observe_geometry(&self, geometry: &mut GeometrySnapshot) -> Result<()> {
         for op in &self.ops {
             if let DrawOp::Text { placed, .. } = op {

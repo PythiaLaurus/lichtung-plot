@@ -68,7 +68,8 @@ impl Intrinsics {
             Error::Render("native coordinate panel requires root-prepared axes".into())
         })?;
         let theme = &input.request;
-        let crate::orchestrator::root::PlotIntrinsics::Coordinate { value } = intrinsic else {
+        let crate::orchestrator::root::PlotIntrinsicKind::Coordinate { value } = intrinsic.kind()
+        else {
             unreachable!("coordinate intrinsic slot")
         };
         if value.get().is_none() {

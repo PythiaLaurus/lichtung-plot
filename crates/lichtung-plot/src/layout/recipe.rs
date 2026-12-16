@@ -110,7 +110,8 @@ choice!(LayoutRole {
     Viewport=>"viewport",Grid=>"grid",Panel=>"panel",PlotArea=>"plot_area",TextPanel=>"text_panel",
     ImagePanel=>"image_panel",FrozenPanel=>"frozen_panel",ObjectFrame=>"object_frame",ReservedSlot=>"reserved_slot",VacantSlot=>"vacant_slot",
     Title=>"title",Subtitle=>"subtitle",Caption=>"caption",Legend=>"legend",SharedLegend=>"shared_legend",
-    ColumnHeader=>"column_header",RowHeader=>"row_header",RowTitle=>"row_title",FacetStrip=>"facet_strip"
+    ColumnHeader=>"column_header",RowHeader=>"row_header",RowTitle=>"row_title",FacetStrip=>"facet_strip",
+    ComponentRail=>"component_rail"
 });
 choice!(PaintRole {
     RootSurface=>"root_surface",PanelSurface=>"panel_surface",Grid=>"grid",Body=>"body",Primary=>"primary",

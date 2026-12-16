@@ -1,10 +1,11 @@
 use lichtung_plot::{
     coordinates::AxisRef,
+    errors::{AddressRole, DiagnosticKind},
     guides::CanvasLegendPolicy,
     kind,
-    layout::{SizeUnit, TextPanel},
+    layout::{GridGap, Insets, ReservedSlot, SizeUnit, TextPanel, TrackSize},
     output::Format,
-    Canvas, CategoryValues, NumericFormat, NumericValues, Output, Plot,
+    Canvas, CategoryValues, NumericFormat, NumericValues, Output, Plot, Text, Theme,
 };
 
 fn selectable(output: &Output) -> String {
@@ -153,4 +154,148 @@ fn mixed_canvas_keeps_complete_content_and_ignores_standalone_child_requests() {
         assert_complete_source(&document, source);
     }
     assert!(svg.contains(">First:") && svg.contains(">Second:"));
+}
+
+fn compact_theme() -> Theme {
+    let base = Theme::publication();
+    let composition = base
+        .composition()
+        .clone()
+        .root_padding(Insets::zero())
+        .unwrap()
+        .canvas_grid_gap(GridGap::zero())
+        .unwrap();
+    base.customize().composition(composition).build().unwrap()
+}
+
+fn cell_widths(output: &Output) -> Vec<f64> {
+    output
+        .layout_report()
+        .unwrap()
+        .grid_cells()
+        .iter()
+        .map(|cell| cell.allocated().width())
+        .collect()
+}
+
+#[test]
+fn weighted_tracks_raise_real_spans_equally_before_sharing_surplus() {
+    let theme = compact_theme();
+    let canvas = |width: u32| {
+        Canvas::grid(2, 2)
+            .unwrap()
+            .theme(theme.clone())
+            .size(width, 100)
+            .reserve(0, 0, ReservedSlot::at_least(80.0, 40.0).unwrap())
+            .unwrap()
+            .reserve(0, 1, ReservedSlot::at_least(80.0, 40.0).unwrap())
+            .unwrap()
+            .reserve(
+                1,
+                0,
+                ReservedSlot::at_least(320.0, 40.0)
+                    .unwrap()
+                    .span(1, 2)
+                    .unwrap(),
+            )
+            .unwrap()
+            .column_track(0, TrackSize::weight(1.0).unwrap())
+            .unwrap()
+            .column_track(1, TrackSize::weight(3.0).unwrap())
+            .unwrap()
+    };
+    for (width, expected) in [(320, vec![160.0, 160.0]), (560, vec![220.0, 340.0])] {
+        let output = canvas(width).render().unwrap();
+        let widths = cell_widths(&output);
+        assert_eq!(&widths[..2], expected.as_slice());
+    }
+}
+
+#[test]
+fn weighted_track_preserves_content_preference_and_shrinks() {
+    let base = Canvas::grid(1, 1)
+        .unwrap()
+        .theme(compact_theme())
+        .panel(0, 0, Text::new("station one station two station three"))
+        .unwrap();
+    let natural = base
+        .clone()
+        .column_track(0, TrackSize::natural())
+        .unwrap()
+        .render()
+        .unwrap();
+    let weighted = base
+        .clone()
+        .column_track(0, TrackSize::weight(1.0).unwrap())
+        .unwrap()
+        .render()
+        .unwrap();
+    assert_eq!(
+        (weighted.width(), weighted.height()),
+        (natural.width(), natural.height())
+    );
+
+    let narrow = base
+        .width(160)
+        .column_track(0, TrackSize::weight(1.0).unwrap())
+        .unwrap()
+        .render()
+        .unwrap();
+    assert_eq!(cell_widths(&narrow), vec![160.0]);
+    assert!(narrow.height() > natural.height());
+}
+
+#[test]
+fn fixed_track_failures_keep_header_and_nested_owners() {
+    let theme = compact_theme();
+    let header = Canvas::grid(1, 1)
+        .unwrap()
+        .theme(theme.clone())
+        .reserve(0, 0, ReservedSlot::at_least(20.0, 40.0).unwrap())
+        .unwrap()
+        .column_track(0, TrackSize::fixed(80.0).unwrap())
+        .unwrap()
+        .column_header(
+            0,
+            1,
+            "A very long column header that definitely cannot fit eighty pixels",
+        )
+        .unwrap();
+    let err = header.render().unwrap_err().to_string();
+    assert!(err.contains("CanvasHeader"), "{err}");
+
+    let child = Canvas::grid(1, 2)
+        .unwrap()
+        .theme(theme.clone())
+        .reserve(0, 0, ReservedSlot::at_least(20.0, 20.0).unwrap())
+        .unwrap()
+        .column_track(0, TrackSize::fixed(80.0).unwrap())
+        .unwrap()
+        .column_track(1, TrackSize::fixed(120.0).unwrap())
+        .unwrap();
+    let parent = Canvas::grid(1, 1)
+        .unwrap()
+        .theme(theme)
+        .subgrid(0, 0, child)
+        .unwrap();
+    assert!((parent.render().unwrap().width() - 200.0).abs() < 0.001);
+}
+
+#[test]
+fn minmax_bound_reports_offending_child() {
+    let too_wide = Canvas::grid(1, 1)
+        .unwrap()
+        .theme(compact_theme())
+        .reserve(0, 0, ReservedSlot::at_least(90.0, 40.0).unwrap())
+        .unwrap()
+        .column_track(0, TrackSize::minmax(20.0, 80.0).unwrap())
+        .unwrap();
+    let err = too_wide.render().unwrap_err();
+    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
+        panic!("expected layout conflict");
+    };
+    assert_eq!(
+        reason.address.segments().last().unwrap().role,
+        AddressRole::CanvasCell
+    );
 }
