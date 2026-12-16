@@ -13,7 +13,7 @@ use super::{
     GuideSectionIdentity, LegendOwnerScope, PreparedGuide, PreparedGuideEntry,
     PreparedGuideSection,
 };
-use crate::alpha::{AlphaExampleKey, AlphaMapping, AlphaTarget, AlphaUnitKind};
+use crate::alpha::{AlphaExampleKey, AlphaMapping, AlphaSemantics, AlphaTarget, AlphaUnitKind};
 use crate::data::category::RawField;
 use crate::data::RawKey;
 use crate::guides::reference::{canonical_domain_bits, LegendRefSelector};
@@ -224,12 +224,16 @@ fn build_section_owners(section: &PreparedGuideSection) -> Result<SectionOwnerIn
                 _ => SourceChannel::None,
             };
             if matches!(
-                alpha.declaration.get_mapping(),
-                AlphaMapping::Categorical(_) | AlphaMapping::Threshold { .. }
+                section.identity,
+                GuideSectionIdentity::Alpha(ref identity)
+                    if matches!(
+                        identity.semantics,
+                        AlphaSemantics::Categorical | AlphaSemantics::Threshold
+                    )
             ) {
                 index.alpha_source_buckets = Some(Vec::new());
             }
-            for (source_index, source) in alpha.sources.iter().enumerate() {
+            for (source_index, source) in alpha.sources().iter().enumerate() {
                 crate::operation::check()?;
                 let owner_index = record_section_owner(&mut index, &source.owner, channel)?;
                 if let Some(buckets) = &mut index.alpha_source_buckets {
@@ -296,7 +300,7 @@ fn alpha_member_owned_by(
         {
             for &source_index in bucket {
                 crate::operation::check()?;
-                let source = alpha.sources.get(source_index).ok_or_else(|| {
+                let source = alpha.sources().get(source_index).ok_or_else(|| {
                     Error::Render("alpha owner source index is outside its sources".into())
                 })?;
                 let values = source.input.values().ok_or_else(|| {
@@ -374,11 +378,13 @@ fn member_matches_owner(
                     return Ok(false);
                 }
             }
-            match alpha.declaration.get_mapping() {
-                AlphaMapping::Linear { .. }
-                | AlphaMapping::Log10 { .. }
-                | AlphaMapping::Continuous { .. } => Ok(true),
-                AlphaMapping::Categorical(_) | AlphaMapping::Threshold { .. } => {
+            match alpha.mapping() {
+                Some(
+                    AlphaMapping::Linear { .. }
+                    | AlphaMapping::Log10 { .. }
+                    | AlphaMapping::Continuous { .. },
+                ) => Ok(true),
+                Some(AlphaMapping::Categorical(_) | AlphaMapping::Threshold { .. }) => {
                     alpha_member_owned_by(
                         alpha,
                         owners,
@@ -388,7 +394,7 @@ fn member_matches_owner(
                         summary.owner_index,
                     )
                 }
-                AlphaMapping::Undeclared => Ok(false),
+                Some(AlphaMapping::Undeclared) | None => Ok(false),
             }
         }
         GuideSectionBody::ContinuousColor(_)
@@ -493,19 +499,24 @@ fn section_alpha_identity(section: &PreparedGuideSection) -> Option<(AlphaTarget
 fn section_domain(section: &PreparedGuideSection) -> Option<[u64; 2]> {
     let pair = match &section.body {
         GuideSectionBody::ContinuousColor(color) => color.mapping.is_some().then_some(color.domain),
-        GuideSectionBody::Alpha(alpha) => match alpha.declaration.get_mapping() {
-            AlphaMapping::Linear {
-                domain: [min, max], ..
-            }
-            | AlphaMapping::Log10 {
-                domain: [min, max], ..
-            }
-            | AlphaMapping::Continuous {
-                domain: [min, max], ..
-            } => Some((*min, *max)),
-            AlphaMapping::Undeclared
-            | AlphaMapping::Categorical(_)
-            | AlphaMapping::Threshold { .. } => None,
+        GuideSectionBody::Alpha(alpha) => match alpha.mapping() {
+            Some(
+                AlphaMapping::Linear {
+                    domain: [min, max], ..
+                }
+                | AlphaMapping::Log10 {
+                    domain: [min, max], ..
+                }
+                | AlphaMapping::Continuous {
+                    domain: [min, max], ..
+                },
+            ) => Some((*min, *max)),
+            Some(
+                AlphaMapping::Undeclared
+                | AlphaMapping::Categorical(_)
+                | AlphaMapping::Threshold { .. },
+            )
+            | None => None,
         },
         GuideSectionBody::AuthoredAlpha(_)
         | GuideSectionBody::Symbols(_)

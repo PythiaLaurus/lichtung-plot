@@ -158,7 +158,7 @@ impl ContinuousTicks {
     pub(crate) fn detached(&self) -> crate::Result<Self> {
         crate::operation::check()?;
         Ok(Self {
-            numeric: self.numeric.detached()?,
+            numeric: self.numeric.try_copy_detached()?,
             fractions: crate::data::source::collect_source(self.fractions.iter().copied().map(Ok))?,
         })
     }

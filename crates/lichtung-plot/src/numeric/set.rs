@@ -117,16 +117,6 @@ impl FormattedSet {
         )
     }
 
-    pub(crate) fn detached(&self) -> Result<Self> {
-        let mut copy = self.try_copy()?;
-        copy.context = self
-            .context
-            .as_ref()
-            .map(|context| crate::data::source::source_arc(context.without_callbacks()))
-            .transpose()?;
-        Ok(copy)
-    }
-
     pub(crate) fn try_copy(&self) -> Result<Self> {
         Ok(Self {
             members: crate::data::source::collect_source(self.members.iter().cloned().map(Ok))?,
@@ -147,6 +137,14 @@ impl FormattedSet {
                 .transpose()?,
             context: self.context.clone(),
         })
+    }
+
+    /// Copy the frozen labels and explanation without retaining the supplier's
+    /// contextual generation/scale callbacks.
+    pub(crate) fn try_copy_detached(&self) -> Result<Self> {
+        let mut copy = self.try_copy()?;
+        copy.context = None;
+        Ok(copy)
     }
 }
 

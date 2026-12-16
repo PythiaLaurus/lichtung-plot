@@ -241,20 +241,6 @@ impl LegendSymbol {
         })])
     }
 
-    /// Detach callback-bearing parts while preserving identity and key geometry.
-    pub(crate) fn detached(&self) -> Result<Self> {
-        let parts = crate::data::source::collect_source(self.0.iter().map(|part| {
-            Ok(match part {
-                SymbolPart::Build(build) => SymbolPart::Build(BuildPart {
-                    callback: build.callback.detached(),
-                    key: build.key.clone(),
-                }),
-                other => other.clone(),
-            })
-        }))?;
-        Ok(Self(parts))
-    }
-
     fn single_key(&mut self, operation: &str) -> Result<&mut KeySpec> {
         let [part] = self.0.as_mut_slice() else {
             return Err(Error::Data(
