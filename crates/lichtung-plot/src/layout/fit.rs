@@ -234,6 +234,27 @@ pub(crate) fn reserve<T>(values: &mut Vec<T>, count: usize, owner: &str) -> Resu
         .map_err(|error| Error::Render(format!("{owner} allocation: {error}").into()))
 }
 
+pub(crate) fn reserve_growth<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    owner: &str,
+) -> Result<(), Error> {
+    crate::operation::check()?;
+    let needed = values
+        .len()
+        .checked_add(additional)
+        .ok_or_else(|| Error::Render(format!("{owner} allocation: capacity overflow").into()))?;
+    if needed <= values.capacity() {
+        return Ok(());
+    }
+    // Incremental producers grow geometric capacity while retaining
+    // existing spare capacity and the cancellation checks above.
+    let capacity = needed.max(values.capacity().saturating_mul(2));
+    values
+        .try_reserve_exact(capacity - values.len())
+        .map_err(|error| Error::Render(format!("{owner} allocation: {error}").into()))
+}
+
 /// Complete constructible siblings before choosing their least recoverable miss.
 pub(crate) fn collect<T>(
     owner: &str,

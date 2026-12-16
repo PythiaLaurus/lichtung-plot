@@ -1950,7 +1950,7 @@ impl Element {
             _ => return Ok(()),
         }
         let mut stack = Vec::new();
-        crate::layout::fit::reserve(&mut stack, 1, "element text traversal")?;
+        crate::layout::fit::reserve_growth(&mut stack, 1, "element text traversal")?;
         stack.push(self);
         while let Some(el) = stack.pop() {
             crate::operation::check()?;
@@ -1958,7 +1958,7 @@ impl Element {
                 ElementKind::PathText { text, .. } => visit(text, "path text element")?,
                 ElementKind::Text { text } => visit(text, "text element")?,
                 ElementKind::Group { children } => {
-                    crate::layout::fit::reserve(
+                    crate::layout::fit::reserve_growth(
                         &mut stack,
                         children.len(),
                         "element text traversal",
@@ -1966,7 +1966,7 @@ impl Element {
                     stack.extend(children.iter().rev());
                 }
                 ElementKind::Markers { symbol, .. } => {
-                    crate::layout::fit::reserve(&mut stack, 1, "element text traversal")?;
+                    crate::layout::fit::reserve_growth(&mut stack, 1, "element text traversal")?;
                     stack.push(symbol);
                 }
                 _ => {}

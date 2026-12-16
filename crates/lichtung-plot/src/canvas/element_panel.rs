@@ -51,7 +51,7 @@ pub(crate) struct ElementPanelSource {
 
 fn validate_responsive_children(root: &Element) -> Result<()> {
     let mut stack = Vec::new();
-    fit::reserve(&mut stack, 1, "responsive component validation stack")?;
+    fit::reserve_growth(&mut stack, 1, "responsive component validation stack")?;
     stack.push((root, true));
     while let Some((el, allow_text)) = stack.pop() {
         crate::operation::check()?;
@@ -76,7 +76,7 @@ fn validate_responsive_children(root: &Element) -> Result<()> {
                         "Element::layout is only valid on Element::group".into(),
                     ));
                 }
-                fit::reserve(&mut stack, 1, "responsive component validation stack")?;
+                fit::reserve_growth(&mut stack, 1, "responsive component validation stack")?;
                 stack.push((child, true));
                 continue;
             }
@@ -109,7 +109,7 @@ fn validate_responsive_children(root: &Element) -> Result<()> {
                     ));
                 }
                 ElementKind::Group { .. } => {
-                    fit::reserve(&mut stack, 1, "responsive component validation stack")?;
+                    fit::reserve_growth(&mut stack, 1, "responsive component validation stack")?;
                     stack.push((child, false));
                 }
                 _ => {}
@@ -194,7 +194,7 @@ fn collect_child_clips(ops: &[DrawOp], origin: (f64, f64)) -> Result<Vec<Rect>> 
     let mut clips = Vec::new();
     for op in ops {
         if let Some(rect) = clip_op_rect(op, LOCAL_MEASURE_SPAN) {
-            fit::reserve(&mut clips, 1, "component child clip bounds")?;
+            fit::reserve_growth(&mut clips, 1, "component child clip bounds")?;
             clips.push(Rect::new(
                 rect.left() - origin.0,
                 rect.top() - origin.1,
@@ -1047,7 +1047,7 @@ impl ResponsivePanel {
             .try_borrow_mut()
             .map_err(|_| Error::Render("re-entrant responsive component layout borrow".into()))?;
         if !cache.iter().any(|entry| entry.constraints == key) {
-            fit::reserve(&mut cache, 1, "component measure cache")?;
+            fit::reserve_growth(&mut cache, 1, "component measure cache")?;
             cache.push(ComponentCacheEntry {
                 constraints: key,
                 outcome: outcome.clone(),
@@ -1216,7 +1216,7 @@ fn prepare_responsive_panel(
         crate::coordinates::space::FrameContext::local_only(LOCAL_MEASURE_SPAN, LOCAL_MEASURE_SPAN);
     let clip = PixelRect::new(0.0, LOCAL_MEASURE_SPAN, 0.0, LOCAL_MEASURE_SPAN);
     let mut stack = Vec::new();
-    fit::reserve(&mut stack, 1, "responsive component preparation stack")?;
+    fit::reserve_growth(&mut stack, 1, "responsive component preparation stack")?;
     stack.push(enter_prepare_frame(root, viewport)?);
     while let Some(top) = stack.last_mut() {
         let mut pushed_child = false;
@@ -1226,7 +1226,7 @@ fn prepare_responsive_panel(
             top.next_child += 1;
             if child.has_component_layout() && child.visible != Some(false) {
                 let next = enter_prepare_frame(child, valid_child_viewport(child))?;
-                fit::reserve(&mut stack, 1, "responsive component preparation stack")?;
+                fit::reserve_growth(&mut stack, 1, "responsive component preparation stack")?;
                 stack.push(next);
                 pushed_child = true;
                 break;

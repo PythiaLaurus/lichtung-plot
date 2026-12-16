@@ -1755,7 +1755,7 @@ fn collect_element_text_requirements(
         Option<FrameContext<'_>>,
         bool,
     )> = Vec::new();
-    fit::reserve(&mut stack, 1, "authored text census traversal")?;
+    fit::reserve_growth(&mut stack, 1, "authored text census traversal")?;
     stack.push((
         el,
         std::rc::Rc::new(inherited_tf.clone()),
@@ -1774,7 +1774,7 @@ fn collect_element_text_requirements(
             let child_in_local = node_in_local || node.at.is_some();
             if !children.is_empty() {
                 let shared_tf = std::rc::Rc::new(eff_tf);
-                fit::reserve(&mut stack, children.len(), "authored text census traversal")?;
+                fit::reserve_growth(&mut stack, children.len(), "authored text census traversal")?;
                 for child in children.iter().rev() {
                     stack.push((
                         child,
@@ -2808,7 +2808,6 @@ struct ActiveCapturedChild {
 
 struct CapturedGroupFrame<'a> {
     el: &'a Element,
-    parent_id: &'a crate::data::InstanceId,
     children: &'a [Element],
     next_child: usize,
     layout_plan: Option<&'a crate::layout::ComponentPlan>,
@@ -2824,7 +2823,7 @@ struct CapturedGroupFrame<'a> {
     next_clip_rects: std::rc::Rc<[crate::layout::Rect]>,
     capturing_picks: bool,
     child_in_local: bool,
-    child_drawn: Vec<crate::elements::drawn::DrawnEntry>,
+    entry_slot: Option<usize>,
     child_spans: Vec<(
         std::ops::Range<usize>,
         Option<crate::layout::Rect>,
@@ -2858,6 +2857,39 @@ fn extend_captured_scopes(
     (std::rc::Rc::from(scopes), std::rc::Rc::from(rects))
 }
 
+fn captured_group_ops(
+    ancestor_scopes: &[DrawOp],
+    inner: &[DrawOp],
+    capturing_picks: bool,
+) -> Vec<DrawOp> {
+    if !capturing_picks && ancestor_scopes.is_empty() {
+        return inner.to_vec();
+    }
+    let capacity = ancestor_scopes
+        .len()
+        .saturating_mul(2)
+        .saturating_add(inner.len());
+    let mut out = Vec::with_capacity(capacity);
+    out.extend(ancestor_scopes.iter().cloned());
+    if capturing_picks {
+        out.extend(
+            inner
+                .iter()
+                .filter(|op| !matches!(op, DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner))
+                .cloned(),
+        );
+    } else {
+        out.extend(inner.iter().cloned());
+    }
+    for scope in ancestor_scopes.iter().rev() {
+        out.push(match scope {
+            DrawOp::BeginGroup { .. } => DrawOp::EndGroup,
+            _ => DrawOp::EndClip,
+        });
+    }
+    out
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "initializes one iterative captured-group frame with shared transform, clip, and scope state"
@@ -2876,6 +2908,10 @@ fn enter_captured_group<'a>(
     capturing_picks: bool,
     in_local_symbol: bool,
     ops: &mut Vec<DrawOp>,
+    slot: usize,
+    el_path: &[usize],
+    pick_ref: Option<PickRefContext<'_>>,
+    drawn_entries: &mut Vec<crate::elements::drawn::DrawnEntry>,
 ) -> Result<CapturedGroupFrame<'a>> {
     let ElementKind::Group { children } = &el.kind else {
         return Err(Error::Render(
@@ -2917,9 +2953,41 @@ fn enter_captured_group<'a>(
         children.len(),
         "captured group child spans",
     )?;
+    let entry_slot = if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
+        let group_ref = crate::elements::ElementRef::child(
+            root_id,
+            placement_id,
+            parent_id,
+            &el.id,
+            crate::elements::LayerSlot::Added(slot),
+            el.role(),
+            None,
+            panel_path,
+            decl_panel,
+            Some(layer.id.clone()),
+        );
+        let group_ref = match layer_scales {
+            Some(scales) => group_ref.with_authored_leaf(scales.source, layer, el),
+            None => group_ref.with_standalone_authored_leaf(layer, el),
+        };
+        let group_name: Option<std::sync::Arc<str>> = el.name.as_deref().map(std::sync::Arc::from);
+        fit::reserve_growth(drawn_entries, 1, "authored drawn group entries")?;
+        let entry_slot = drawn_entries.len();
+        drawn_entries.push(crate::elements::drawn::DrawnEntry::owned(
+            group_ref,
+            group_name,
+            panel_path.clone(),
+            layer.y_axis.clone().or_else(|| layer.x_axis.clone()),
+            el_path.to_vec(),
+            Vec::new(),
+            root_h,
+        ));
+        Some(entry_slot)
+    } else {
+        None
+    };
     Ok(CapturedGroupFrame {
         el,
-        parent_id,
         children,
         next_child: 0,
         layout_plan,
@@ -2935,25 +3003,15 @@ fn enter_captured_group<'a>(
         next_clip_rects,
         capturing_picks,
         child_in_local: in_local_symbol || el.at.is_some(),
-        child_drawn: Vec::new(),
+        entry_slot,
         child_spans,
         active_child: None,
     })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "closes one iterative captured-group frame and records group coupling and DrawnEntry fragments"
-)]
 fn finish_captured_group(
-    mut frame: CapturedGroupFrame<'_>,
-    slot: usize,
-    el_path: &[usize],
-    layer: &AuthoredLayer,
-    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
-    root_h: f64,
-    pick_ref: Option<PickRefContext<'_>>,
-    drawn_entries: &mut Vec<crate::elements::drawn::DrawnEntry>,
+    frame: &CapturedGroupFrame<'_>,
+    drawn_entries: &mut [crate::elements::drawn::DrawnEntry],
     ops: &mut Vec<DrawOp>,
 ) {
     for _ in 0..frame.local_clipped {
@@ -2962,73 +3020,53 @@ fn finish_captured_group(
     if frame.need_group {
         ops.push(DrawOp::EndGroup);
     }
-    if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
-        let group_ref = crate::elements::ElementRef::child(
-            root_id,
-            placement_id,
-            frame.parent_id,
-            &frame.el.id,
-            crate::elements::LayerSlot::Added(slot),
-            frame.el.role(),
-            None,
-            panel_path,
-            decl_panel,
-            Some(layer.id.clone()),
-        );
-        let group_ref = match layer_scales {
-            Some(scales) => group_ref.with_authored_leaf(scales.source, layer, frame.el),
-            None => group_ref.with_standalone_authored_leaf(layer, frame.el),
+    let Some(entry_slot) = frame.entry_slot else {
+        return;
+    };
+    let is_isolated_group = frame.opacity < 1.0 || frame.isolation == Isolation::Isolate;
+    if is_isolated_group
+        && frame.child_spans.len() >= 2
+        && !frame
+            .next_scopes
+            .iter()
+            .any(|op| matches!(op, DrawOp::BeginGroup { opacity, .. } if *opacity <= 0.))
+    {
+        let (group_ref, group_name) = {
+            let entry = &drawn_entries[entry_slot];
+            (entry.reference.clone(), entry.name.clone())
         };
-        let group_name: Option<std::sync::Arc<str>> =
-            frame.el.name.as_deref().map(std::sync::Arc::from);
-        let is_isolated_group = frame.opacity < 1.0 || frame.isolation == Isolation::Isolate;
-        if is_isolated_group
-            && frame.child_spans.len() >= 2
-            && !frame
-                .next_scopes
-                .iter()
-                .any(|op| matches!(op, DrawOp::BeginGroup { opacity, .. } if *opacity <= 0.))
-        {
-            for i in 0..frame.child_spans.len() {
-                let mut jointly_coupled = false;
-                for j in 0..frame.child_spans.len() {
-                    if i == j {
-                        continue;
-                    }
-                    if crate::elements::drawn::rects_overlap(
-                        frame.child_spans[i].1,
-                        frame.child_spans[j].1,
-                    ) && (frame.opacity < 1.0
-                        || frame.child_spans[i].2 != BlendMode::Normal
-                        || frame.child_spans[j].2 != BlendMode::Normal)
-                    {
-                        jointly_coupled = true;
-                        break;
-                    }
+        for i in 0..frame.child_spans.len() {
+            let mut jointly_coupled = false;
+            for j in 0..frame.child_spans.len() {
+                if i == j {
+                    continue;
                 }
-                if jointly_coupled {
-                    for entry in &mut frame.child_drawn[frame.child_spans[i].0.clone()] {
-                        if entry.blocked_by_group.is_none() {
-                            entry.blocked_by_group = Some((group_ref.clone(), group_name.clone()));
-                        }
+                if crate::elements::drawn::rects_overlap(
+                    frame.child_spans[i].1,
+                    frame.child_spans[j].1,
+                ) && (frame.opacity < 1.0
+                    || frame.child_spans[i].2 != BlendMode::Normal
+                    || frame.child_spans[j].2 != BlendMode::Normal)
+                {
+                    jointly_coupled = true;
+                    break;
+                }
+            }
+            if jointly_coupled {
+                for entry in &mut drawn_entries[frame.child_spans[i].0.clone()] {
+                    if entry.blocked_by_group.is_none() {
+                        entry.blocked_by_group = Some((group_ref.clone(), group_name.clone()));
                     }
                 }
             }
         }
-        let clean_group_ops = strip_pick_ops(&ops[frame.group_start..], frame.capturing_picks);
-        let group_ops =
-            crate::elements::drawn::wrap_with_scopes(&frame.ancestor_scopes, &clean_group_ops);
-        drawn_entries.push(crate::elements::drawn::DrawnEntry::owned(
-            group_ref,
-            group_name,
-            panel_path.clone(),
-            layer.y_axis.clone().or_else(|| layer.x_axis.clone()),
-            el_path.to_vec(),
-            group_ops,
-            root_h,
-        ));
-        drawn_entries.extend(frame.child_drawn);
     }
+    let group_ops = captured_group_ops(
+        &frame.ancestor_scopes,
+        &ops[frame.group_start..],
+        frame.capturing_picks,
+    );
+    drawn_entries[entry_slot].payload = crate::elements::drawn::DrawnPayload::Owned(group_ops);
 }
 
 #[expect(
@@ -3099,7 +3137,7 @@ fn emit_element_captured(
 
     let mut path = el_path.to_vec();
     let mut stack = Vec::new();
-    fit::reserve(&mut stack, 1, "authored group capture stack")?;
+    fit::reserve_growth(&mut stack, 1, "authored group capture stack")?;
     stack.push(enter_captured_group(
         el,
         parent_id,
@@ -3114,6 +3152,10 @@ fn emit_element_captured(
         capturing_picks,
         in_local_symbol,
         ops,
+        slot,
+        &path,
+        pick_ref,
+        drawn_entries,
     )?);
 
     while let Some(top) = stack.last_mut() {
@@ -3128,7 +3170,7 @@ fn emit_element_captured(
                 root_h,
             )?;
             top.child_spans.push((
-                active.span_start..top.child_drawn.len(),
+                active.span_start..drawn_entries.len(),
                 child_ink,
                 active.blend,
             ));
@@ -3155,7 +3197,7 @@ fn emit_element_captured(
                     placement_frame.component_text = child_plan.text_plan();
                 }
             }
-            let span_start = top.child_drawn.len();
+            let span_start = drawn_entries.len();
             let op_start = ops.len();
             let viewport_clips = if top.layout_plan.is_some() {
                 push_layout_child_viewport_clip(
@@ -3174,13 +3216,13 @@ fn emit_element_captured(
                 &ops[op_start..],
                 root_h,
             );
-            fit::reserve(&mut path, 1, "authored group path")?;
+            fit::reserve_growth(&mut path, 1, "authored group path")?;
             path.push(child_idx);
             let child_blend = child.blend.unwrap_or(BlendMode::Normal);
             if child.visible == Some(false) {
                 if let (Some(context), Some(scales)) = (pick_ref, layer_scales) {
                     text::HiddenCapture::new(layer, slot, context, root_h, row_mask, theme, scales)
-                        .record(child, &top.el.id, &path, &mut top.child_drawn)?;
+                        .record(child, &top.el.id, &path, drawn_entries)?;
                 }
                 path.pop();
                 for _ in 0..viewport_clips {
@@ -3192,7 +3234,7 @@ fn emit_element_captured(
                     root_h,
                 )?;
                 top.child_spans
-                    .push((span_start..top.child_drawn.len(), child_ink, child_blend));
+                    .push((span_start..drawn_entries.len(), child_ink, child_blend));
                 continue;
             }
             let child_capturing_picks = top.capturing_picks && top.opacity > 0.0;
@@ -3217,8 +3259,12 @@ fn emit_element_captured(
                     child_capturing_picks,
                     top.child_in_local,
                     ops,
+                    slot,
+                    &path,
+                    pick_ref,
+                    drawn_entries,
                 )?;
-                fit::reserve(&mut stack, 1, "authored group capture stack")?;
+                fit::reserve_growth(&mut stack, 1, "authored group capture stack")?;
                 stack.push(next_frame);
                 pushed_child = true;
                 break;
@@ -3245,7 +3291,7 @@ fn emit_element_captured(
                 child_capturing_picks,
                 custom_ordinal,
                 top.child_in_local,
-                &mut top.child_drawn,
+                drawn_entries,
                 ops,
             )?;
             path.pop();
@@ -3258,27 +3304,14 @@ fn emit_element_captured(
                 root_h,
             )?;
             top.child_spans
-                .push((span_start..top.child_drawn.len(), child_ink, child_blend));
+                .push((span_start..drawn_entries.len(), child_ink, child_blend));
         }
 
         if pushed_child {
             continue;
         }
         let finished = stack.pop().expect("non-empty capture stack");
-        let target_drawn = stack
-            .last_mut()
-            .map_or(&mut *drawn_entries, |parent| &mut parent.child_drawn);
-        finish_captured_group(
-            finished,
-            slot,
-            &path,
-            layer,
-            layer_scales,
-            root_h,
-            pick_ref,
-            target_drawn,
-            ops,
-        );
+        finish_captured_group(&finished, drawn_entries, ops);
     }
     Ok(())
 }
@@ -4162,7 +4195,7 @@ fn emit_element(
         );
     }
     let mut stack = Vec::new();
-    fit::reserve(&mut stack, 1, "authored group emit stack")?;
+    fit::reserve_growth(&mut stack, 1, "authored group emit stack")?;
     stack.push(enter_emit_group(
         el,
         layer,
@@ -4229,7 +4262,7 @@ fn emit_element(
                     top.child_in_local,
                     ops,
                 )?;
-                fit::reserve(&mut stack, 1, "authored group emit stack")?;
+                fit::reserve_growth(&mut stack, 1, "authored group emit stack")?;
                 stack.push(next);
                 pushed_child = true;
                 break;
