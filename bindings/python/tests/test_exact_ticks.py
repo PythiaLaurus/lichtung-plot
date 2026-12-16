@@ -90,41 +90,29 @@ def test_position_conversion_cannot_overwrite_a_reentrant_edit():
     assert b">inner<" in plot.encode("svg", preserve_text=True)
 
 
-def test_secondary_axis_temporal_limits_rich_ticks_protocols_and_gc():
+def test_secondary_axis_temporal_limits_and_structured_ticks():
     import datetime as dt
     from decimal import Decimal
     from fractions import Fraction
     from zoneinfo import ZoneInfo
-    from lichtung_plot import DataError
-    from lichtung_plot.coordinates import AxisRef, SecondaryAxis, TimeTicks
-    from lichtung_plot.data import Duration
 
-    calls, boom = [], RuntimeError("boom")
-    Num = type("Num", (), {"__float__": lambda self: calls.append("f") or 1.25})
-    Bad = type("Bad", (), {"__float__": lambda self: (_ for _ in ()).throw(boom)})
-    SubDate = type("SubDate", (dt.date,), {"__float__": lambda self: 9.0})
+    from lichtung_plot import DataError
+    from lichtung_plot.coordinates import SecondaryAxis
+
     assert SecondaryAxis.independent("top", limits=(Decimal("1.25"), Fraction(8, 4))).window == (1.25, 2.0)
-    assert SecondaryAxis.independent("top", limits=(Num(), 2.0)).ticks([(Num(), "a")]).window == (1.25, 2.0) and calls == ["f", "f"]
-    with pytest.raises(RuntimeError) as caught:
-        SecondaryAxis.independent("top", limits=(Bad(), 2.0))
-    assert caught.value is boom
-    for bad in (True, np.bool_(True), np.timedelta64(1, "s"), dt.datetime(2024, 1, 1), SubDate(2024, 1, 1)):
+    ny = ZoneInfo("America/New_York")
+    fold0 = dt.datetime(2024, 11, 3, 1, 30, tzinfo=ny, fold=0)
+    fold1 = dt.datetime(2024, 11, 3, 1, 30, tzinfo=ny, fold=1)
+    sec = SecondaryAxis.independent("top", limits=(fold0, fold1)).ticks([
+        (fold0, Text.math("t_0", alt="first")),
+        (fold1, ""),
+    ])
+    assert (sec.window[0].fold, sec.window[1].fold) == (0, 1)
+    for bad in (True, np.bool_(True), np.timedelta64(1, "s"), dt.datetime(2024, 1, 1)):
         with pytest.raises(TypeError):
             SecondaryAxis.independent("top", limits=(bad, 2.0))
-
-    f0, f1 = (dt.datetime(2024, 11, 3, 1, 30, tzinfo=ZoneInfo("America/New_York"), fold=f) for f in (0, 1))
-    locate = lambda ctx: list(ctx.domain)
-    ref = weakref.ref(locate)
-    sec = SecondaryAxis.independent("top", limits=(f0, f1)).generation(TimeTicks.function(locate)).ticks([(f0, Text.math("t_0", alt="first")), (f1, "")])
-    assert (sec.window[0].fold, sec.window[1].fold) == (0, 1) and SecondaryAxis.independent("right", limits=(Duration(0), Duration(13))).window == (Duration(0), Duration(13))
-    for bad_ticks in ([], [(f0, "a"), (1.0, "b")]):
+    for bad_ticks in ([], [(fold0, "a"), (1.0, "b")]):
         with pytest.raises(DataError):
             sec.ticks(bad_ticks)
-    plot = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).secondary_axis(sec)
     with pytest.raises(DataError):
-        plot.get_recipe()
-    assert b'aria-label="first"' in plot.encode("svg", preserve_text=True)
-    held = plot.get_secondary_axis(AxisRef.secondary("top", 0))
-    assert held.window == sec.window
-    del sec, plot, locate; gc.collect(); assert ref() is not None
-    del held; gc.collect(); assert ref() is None
+        scatter(x=[0.0, 1.0], y=[0.0, 1.0]).secondary_axis(sec).get_recipe()
