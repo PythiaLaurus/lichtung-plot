@@ -121,6 +121,7 @@ impl ScientificLayer {
             p.grid_lines = None;
             p.component_order.clear();
             p.element_components.clear();
+            p.fixed_components.clear();
             p.text_components.clear();
             p.guide_components.clear();
         }
@@ -334,6 +335,10 @@ pub(crate) enum PlotComponentKind {
         declaration: Box<crate::Element>,
         options: Option<crate::layout::ComponentOptions>,
     },
+    Fixed {
+        declaration: Box<crate::composition::PlotFixedSource>,
+        options: Option<crate::layout::ComponentOptions>,
+    },
     Text {
         declaration: crate::Text,
         options: Option<crate::layout::ComponentOptions>,
@@ -350,12 +355,12 @@ pub(crate) enum PlotComponentKind {
 
 /// Borrowed view of one attached Plot component in declaration order.
 ///
-/// The view borrows the unique GridLines, Element, text or authored guide rail
-/// declaration and never clones geometry, prose, guides or gridline
-/// configuration. Cloning the view yields another lightweight reference accepted
-/// by `Plot::component` and
-/// `Plot::component_with`; it preserves the view's side and gap, while
-/// explicit `Plot::component_with` options override them.
+/// The view borrows the unique GridLines, Element, fixed-content, text or
+/// authored guide rail declaration and never clones geometry, images, outputs,
+/// fragments, prose, guides or gridline configuration. Cloning the view yields
+/// another lightweight reference accepted by `Plot::component` and
+/// `Plot::component_with`; it preserves the view's exact source type, side and
+/// gap, while explicit `Plot::component_with` options override side and gap.
 #[derive(Debug, Clone, Copy)]
 pub struct PlotComponentRef<'a> {
     pub(crate) kind: PlotComponentRefKind<'a>,
@@ -368,6 +373,9 @@ pub(crate) enum PlotComponentRefKind<'a> {
         declaration: &'a crate::Element,
         side: crate::coordinates::AxisSide,
         gap: f64,
+    },
+    Fixed {
+        declaration: &'a PlotFixedComponent,
     },
     Text {
         declaration: &'a crate::Text,
@@ -393,6 +401,7 @@ impl PlotComponentRef<'_> {
         match self.kind {
             PlotComponentRefKind::GridLines(declaration) => Some(declaration),
             PlotComponentRefKind::Element { .. }
+            | PlotComponentRefKind::Fixed { .. }
             | PlotComponentRefKind::Text { .. }
             | PlotComponentRefKind::TextPanel { .. }
             | PlotComponentRefKind::Guide { .. } => None,
@@ -404,10 +413,59 @@ impl PlotComponentRef<'_> {
     pub fn get_element(&self) -> Option<&crate::Element> {
         match self.kind {
             PlotComponentRefKind::GridLines(_)
+            | PlotComponentRefKind::Fixed { .. }
             | PlotComponentRefKind::Text { .. }
             | PlotComponentRefKind::TextPanel { .. }
             | PlotComponentRefKind::Guide { .. } => None,
             PlotComponentRefKind::Element { declaration, .. } => Some(declaration),
+        }
+    }
+
+    /// Borrow the attached image asset when this is a fixed image rail component.
+    #[must_use]
+    pub fn get_image_asset(&self) -> Option<&crate::composition::ImageAsset> {
+        match self.kind {
+            PlotComponentRefKind::Fixed { declaration } => match &declaration.source {
+                crate::composition::PlotFixedSource::Image(asset) => Some(asset),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Borrow the attached frozen output when this is a fixed output rail component.
+    #[must_use]
+    pub fn get_output(&self) -> Option<&crate::Output> {
+        match self.kind {
+            PlotComponentRefKind::Fixed { declaration } => match &declaration.source {
+                crate::composition::PlotFixedSource::Output(output) => Some(output),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Borrow the attached composite when this is a fixed composite rail component.
+    #[must_use]
+    pub fn get_composite(&self) -> Option<&crate::composition::Composite> {
+        match self.kind {
+            PlotComponentRefKind::Fixed { declaration } => match &declaration.source {
+                crate::composition::PlotFixedSource::Composite(composite) => Some(composite),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Borrow the attached drawn fragment when this is a fixed drawn rail component.
+    #[must_use]
+    pub fn get_drawn_element(&self) -> Option<&crate::elements::DrawnElement> {
+        match self.kind {
+            PlotComponentRefKind::Fixed { declaration } => match &declaration.source {
+                crate::composition::PlotFixedSource::Drawn(piece) => Some(piece),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -482,6 +540,7 @@ impl PlotComponentRef<'_> {
     pub fn get_side(&self) -> Option<crate::coordinates::AxisSide> {
         match self.kind {
             PlotComponentRefKind::GridLines(_) => None,
+            PlotComponentRefKind::Fixed { declaration } => Some(declaration.side),
             PlotComponentRefKind::Element { side, .. }
             | PlotComponentRefKind::Text { side, .. }
             | PlotComponentRefKind::TextPanel { side, .. }
@@ -494,6 +553,7 @@ impl PlotComponentRef<'_> {
     pub fn get_gap(&self) -> f64 {
         match self.kind {
             PlotComponentRefKind::GridLines(_) => 0.0,
+            PlotComponentRefKind::Fixed { declaration } => declaration.gap,
             PlotComponentRefKind::Element { gap, .. }
             | PlotComponentRefKind::Text { gap, .. }
             | PlotComponentRefKind::TextPanel { gap, .. }
@@ -505,8 +565,9 @@ impl PlotComponentRef<'_> {
 /// Borrowed ordered O(1) view of all Plot components in attachment order.
 ///
 /// The view retains only a borrow of the unique stored declarations and their
-/// compact declaration-order indices. It never copies geometry, prose, guides
-/// or gridline configuration and never allocates a table: use [`Self::len`],
+/// compact declaration-order indices. It never copies geometry, fixed content,
+/// prose, guides or gridline configuration and never allocates a table: use
+/// [`Self::len`],
 /// [`Self::is_empty`], [`Self::get`], [`Self::iter`], or `IntoIterator`.
 #[derive(Clone, Copy)]
 pub struct PlotComponents<'a> {
@@ -678,6 +739,36 @@ geometry_component!(
     crate::elements::Polygon,
     crate::elements::MultiPolygon,
     crate::elements::Geometry2D,
+);
+
+macro_rules! fixed_component {
+    ($($ty:ty => $variant:ident),+ $(,)?) => {$(
+        impl TryFrom<$ty> for PlotComponent {
+            type Error = crate::Error;
+
+            fn try_from(value: $ty) -> crate::Result<Self> {
+                Ok(Self {
+                    kind: PlotComponentKind::Fixed {
+                        declaration: Box::new(crate::composition::PlotFixedSource::$variant(value)),
+                        options: None,
+                    },
+                })
+            }
+        }
+        impl TryFrom<&$ty> for PlotComponent {
+            type Error = crate::Error;
+
+            fn try_from(value: &$ty) -> crate::Result<Self> {
+                Self::try_from(value.clone())
+            }
+        }
+    )+};
+}
+fixed_component!(
+    crate::composition::ImageAsset => Image,
+    crate::Output => Output,
+    crate::composition::Composite => Composite,
+    crate::elements::DrawnElement => Drawn,
 );
 
 impl TryFrom<crate::Text> for PlotComponent {
@@ -916,6 +1007,16 @@ impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
                     },
                 })
             }
+            PlotComponentRefKind::Fixed { declaration } => {
+                let options =
+                    crate::layout::ComponentOptions::side(declaration.side).gap(declaration.gap)?;
+                Ok(Self {
+                    kind: PlotComponentKind::Fixed {
+                        declaration: Box::new(declaration.source.clone()),
+                        options: Some(options),
+                    },
+                })
+            }
             PlotComponentRefKind::Text {
                 declaration,
                 side,
@@ -980,6 +1081,23 @@ pub(crate) struct PlotElementComponent {
     pub(crate) source: std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
+}
+
+#[derive(Clone)]
+pub(crate) struct PlotFixedComponent {
+    pub(crate) source: crate::composition::PlotFixedSource,
+    pub(crate) side: crate::coordinates::AxisSide,
+    pub(crate) gap: f64,
+}
+
+impl std::fmt::Debug for PlotFixedComponent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PlotFixedComponent")
+            .field("side", &self.side)
+            .field("gap", &self.gap)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone)]
@@ -1061,6 +1179,14 @@ impl SharedPayload {
                     },
                 })
             }
+            ComponentOrder::Fixed(index) => {
+                let component = self.fixed_components.get(index)?;
+                Some(PlotComponentRef {
+                    kind: PlotComponentRefKind::Fixed {
+                        declaration: component,
+                    },
+                })
+            }
             ComponentOrder::Text(index) => {
                 let component = self.text_components.get(index)?;
                 let kind = match &component.source.declaration {
@@ -1105,6 +1231,7 @@ impl PlotElementComponent {
 pub(crate) enum ComponentOrder {
     GridLines(usize),
     Element(usize),
+    Fixed(usize),
     Text(usize),
     Guide(usize),
 }
@@ -1206,6 +1333,7 @@ pub(crate) struct SharedPayload {
     pub(super) floating_axes: Vec<crate::coordinates::FloatingAxis>,
     pub(crate) grid_lines: Option<Box<PlotGridLines>>,
     pub(crate) element_components: Vec<PlotElementComponent>,
+    pub(crate) fixed_components: Vec<PlotFixedComponent>,
     pub(crate) text_components: Vec<PlotTextComponent>,
     pub(crate) guide_components: Vec<PlotGuideComponent>,
     pub(crate) component_order: Vec<ComponentOrder>,
@@ -1356,6 +1484,7 @@ impl PlotDescription {
                 floating_axes: Vec::new(),
                 grid_lines: None,
                 element_components: Vec::new(),
+                fixed_components: Vec::new(),
                 text_components: Vec::new(),
                 guide_components: Vec::new(),
                 component_order: Vec::new(),
@@ -2175,6 +2304,10 @@ impl PlotDescription {
         &self.payload.element_components
     }
 
+    pub(crate) fn fixed_components_spec(&self) -> &[PlotFixedComponent] {
+        &self.payload.fixed_components
+    }
+
     pub(crate) fn text_components_spec(&self) -> &[PlotTextComponent] {
         &self.payload.text_components
     }
@@ -2189,6 +2322,7 @@ impl PlotDescription {
 
     pub(crate) fn has_rail_components(&self) -> bool {
         !self.payload.element_components.is_empty()
+            || !self.payload.fixed_components.is_empty()
             || !self.payload.text_components.is_empty()
             || !self.payload.guide_components.is_empty()
     }
