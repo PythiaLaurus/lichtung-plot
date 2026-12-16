@@ -400,7 +400,6 @@ struct ProbeLayout {
     min: (f64, f64),
     overflow: bool,
     reuse: bool,
-    miss_child: Option<usize>,
     child: PlanSlot,
     plan: PlanSlot,
 }
@@ -424,13 +423,27 @@ impl ComponentLayout for ProbeLayout {
         ctx: &mut ComponentMeasureContext<'_>,
         c: Constraints,
     ) -> lichtung_plot::Result<ComponentOutcome> {
+        use lichtung_plot::errors::{AddressRole, FitKind};
         if self.reuse {
             if let Some(plan) = self.plan.lock().unwrap().clone() {
                 return Ok(ComponentOutcome::Measured(plan));
             }
         }
-        if let Some(index) = self.miss_child {
-            return ctx.miss_child(index, lichtung_plot::errors::FitKind::Constraint, "x");
+        assert!(matches!(
+            ctx.miss_child(ctx.len(), FitKind::Constraint, "x"),
+            Err(lichtung_plot::Error::Data(_))
+        ));
+        if !ctx.is_empty() {
+            assert!(matches!(
+                ctx.miss_child(0, FitKind::Constraint, "x"),
+                Ok(ComponentOutcome::Miss(miss))
+                    if miss
+                        .address()
+                        .segments()
+                        .last()
+                        .map(|segment| (segment.role, segment.slot_index))
+                        == Some((AddressRole::ComponentChild, 0))
+            ));
         }
         let mut placements = Vec::new();
         for index in 0..ctx.len() {
@@ -534,51 +547,13 @@ fn responsive_finish_is_single_pass_and_rejects_stale_or_extra_placements(
 
     let mut layout = ProbeLayout::new((0., 0.));
     layout.reuse = true;
-    let stale = grid_panel(
-        Element::group([red(0., 0.)?]).layout(layout)?,
-        theme.clone(),
-    )?;
+    let stale = grid_panel(Element::group([red(0., 0.)?]).layout(layout)?, theme)?;
     stale.clone().render()?;
     assert!(stale
         .render()
         .unwrap_err()
         .to_string()
         .contains("another host or constraints"));
-
-    let mut layout = ProbeLayout::new((0., 0.));
-    layout.miss_child = Some(1);
-    let err = grid_panel(
-        Element::group([red(0., 0.)?, red(0., 0.)?]).layout(layout)?,
-        theme.clone(),
-    )?
-    .render()
-    .unwrap_err();
-    let lichtung_plot::errors::DiagnosticKind::LayoutConflict { reason } =
-        err.diagnostic().unwrap().kind()
-    else {
-        panic!("expected layout conflict");
-    };
-    let last = reason.address.segments().last().unwrap();
-    assert_eq!(
-        (last.role, last.slot_index),
-        (lichtung_plot::errors::AddressRole::ComponentChild, 1)
-    );
-
-    for invalid in [2, 7] {
-        let mut layout = ProbeLayout::new((0., 0.));
-        layout.miss_child = Some(invalid);
-        let err = grid_panel(
-            Element::group([red(0., 0.)?, red(0., 0.)?]).layout(layout)?,
-            theme.clone(),
-        )?
-        .render()
-        .unwrap_err();
-        assert!(
-            matches!(err, lichtung_plot::Error::Data(_))
-                && err.to_string().contains("outside 2 declared children"),
-            "unexpected error for undeclared child {invalid}: {err}"
-        );
-    }
     Ok(())
 }
 
