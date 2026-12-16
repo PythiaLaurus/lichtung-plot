@@ -15,7 +15,7 @@ use lichtung_plot::{
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyString, PyTuple, PyType};
+use pyo3::types::{PyByteArray, PyBytes, PyList, PyString, PyTuple, PyType};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
@@ -23,7 +23,7 @@ use super::{
 };
 use crate::callbacks::{self, clone_roots, CallbackRoots};
 use crate::output::PyOutput;
-use crate::values::data::access::panel_selector;
+use crate::values::data::access::{panel_selector, PyPanelPath};
 use crate::values::layout_report::{parse_layout_rect, PyFreePanel, PyLayoutRect};
 use crate::values::{self, PyLabels, PyTextLayout, PyTheme, PyTrackSize, TextIntent};
 
@@ -380,6 +380,55 @@ fn type_has_len(value: &Bound<'_, PyAny>) -> PyResult<bool> {
         }
     }
     Ok(false)
+}
+
+fn alignment_panels(value: &Bound<'_, PyAny>) -> PyResult<Vec<PanelPath>> {
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<PyBytes>()
+        || value.is_instance_of::<PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "align panels must be an iterable of panel selectors, not a string or bytes",
+        ));
+    }
+    let mut panels = Vec::new();
+    if value.is_exact_instance_of::<PyList>() || value.is_exact_instance_of::<PyTuple>() {
+        let length = value.len()?;
+        panels
+            .try_reserve(length)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    } else if type_has_len(value)? {
+        // Preserve Python length exceptions and reentrant side effects without
+        // trusting a non-builtin type's length hint for allocation.
+        let _ = value.len()?;
+    }
+    for item in value.try_iter()? {
+        let item = item?;
+        let path = panel_selector(&item)?;
+        panels
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        panels.push(path);
+    }
+    Ok(panels)
+}
+
+fn alignment_box(value: &str) -> PyResult<()> {
+    match value {
+        "plot_area" => Ok(()),
+        other => Err(PyValueError::new_err(format!(
+            "align box must be 'plot_area'; got {other:?}"
+        ))),
+    }
+}
+
+fn alignment_edges(value: &str) -> PyResult<()> {
+    match value {
+        "both" => Ok(()),
+        other => Err(PyValueError::new_err(format!(
+            "align edges must be 'both'; got {other:?}"
+        ))),
+    }
 }
 
 fn free_panel_targets(value: &Bound<'_, PyAny>) -> PyResult<Vec<PanelPath>> {
@@ -2365,6 +2414,58 @@ impl PyCanvasOwner {
     fn category_labels(slf: &Bound<'_, Self>, policy: &str) -> PyResult<()> {
         let policy = policy::canvas_categories(policy)?;
         Self::update(slf, |canvas| Ok(canvas.category_labels(policy)))
+    }
+
+    #[pyo3(signature = (axis, panels, *, r#box="plot_area", edges="both"))]
+    fn align(
+        slf: &Bound<'_, Self>,
+        axis: &Bound<'_, PyAny>,
+        panels: &Bound<'_, PyAny>,
+        r#box: &str,
+        edges: &str,
+    ) -> PyResult<()> {
+        let axis = crate::values::numeric::coords::extract_axis_ref(axis)?;
+        alignment_box(r#box)?;
+        alignment_edges(edges)?;
+        let panels = alignment_panels(panels)?;
+        Self::update(slf, |canvas| canvas.align(axis, panels))
+    }
+
+    fn alignments(&self) -> PyResult<Vec<(&'static str, Vec<PyPanelPath>)>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        native
+            .alignments()
+            .iter()
+            .map(|group| {
+                let axis = match group.axis() {
+                    lichtung_plot::coordinates::AxisRef::X => "x",
+                    lichtung_plot::coordinates::AxisRef::Y => "y",
+                    _ => {
+                        return Err(PyRuntimeError::new_err(
+                            "Canvas alignment supports only primary x and y axes",
+                        ));
+                    }
+                };
+                Ok((
+                    axis,
+                    group
+                        .panels()
+                        .iter()
+                        .cloned()
+                        .map(|native| PyPanelPath { native })
+                        .collect(),
+                ))
+            })
+            .collect()
+    }
+
+    fn clear_alignments(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.clear_alignments()))
+    }
+
+    fn clear_alignment(slf: &Bound<'_, Self>, axis: &Bound<'_, PyAny>) -> PyResult<()> {
+        let axis = crate::values::numeric::coords::extract_axis_ref(axis)?;
+        Self::update(slf, |canvas| Ok(canvas.clear_alignment(&axis)))
     }
 
     #[pyo3(signature = (axis, panels, *, mode="domain"))]

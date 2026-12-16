@@ -4378,6 +4378,32 @@ class Canvas:
         self._owner.category_labels(policy)
         return self
 
+    def align(
+        self,
+        axis: Literal["x", "y"] | AxisRef,
+        panels: Iterable[tuple[int, int] | str | PanelPath],
+        *,
+        box: Literal["plot_area"] = "plot_area",
+        edges: Literal["both"] = "both",
+    ) -> Canvas:
+        """Align both actual plot-area edges of direct sibling Plots on this level."""
+        self._owner.align(axis, panels, box=box, edges=edges)
+        return self
+
+    def alignments(self) -> tuple[tuple[Literal["x", "y"], tuple[PanelPath, ...]], ...]:
+        """Read declared plot-area alignment groups in declaration order."""
+        return tuple((axis, tuple(panels)) for axis, panels in self._owner.alignments())
+
+    def clear_alignments(self) -> Canvas:
+        """Remove all declared plot-area alignment groups."""
+        self._owner.clear_alignments()
+        return self
+
+    def clear_alignment(self, axis: Literal["x", "y"] | AxisRef) -> Canvas:
+        """Remove declared plot-area alignment groups for a primary axis."""
+        self._owner.clear_alignment(axis)
+        return self
+
     def range_group(
         self,
         axis: Literal["x", "y"] | AxisRef,

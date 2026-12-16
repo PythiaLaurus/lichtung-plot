@@ -2764,6 +2764,17 @@ invoking extra callbacks, and absent alignments leave default geometry
 unchanged. `Full` and `Layout` recipe capture explicitly reject nonempty
 alignment declarations instead of dropping them.
 
+Python exposes `Canvas.align(axis, panels, *, box="plot_area", edges="both")`,
+`alignments()`, `clear_alignments()` and `clear_alignment(axis)`. `axis` accepts
+`"x"`/`"y"` or primary `AxisRef`; `panels` accepts an iterable of panel names,
+`(row, column)` anchors and canonical `PanelPath` selectors. `box` and `edges`
+admit only the currently native `"plot_area"` and `"both"` values. Calls return
+the same `Canvas` on success, reject invalid options or selections without
+changing it, and `alignments()` returns `(axis, tuple[PanelPath, ...])` pairs in
+declaration order. Python performs all selector conversion before borrowing the
+native owner, preserving re-entrant edits and committing no failed batch; it does
+not reserve storage from untrusted length hints.
+
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
 

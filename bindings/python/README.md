@@ -129,6 +129,19 @@ Track setters and clears return the same Canvas, remain isolated across `.copy()
 and nested snapshots, and reject invalid values, indices, booleans and split cut
 conflicts through the native error protocol.
 
+`Canvas.align(axis, panels, *, box="plot_area", edges="both")` aligns both edges
+of the actual plot areas of direct sibling Plots on that Canvas level and returns
+the same Canvas; `panels` accepts an iterable of names, `(row, column)` anchors
+or canonical `PanelPath` selectors. `alignments()` returns
+`(axis, tuple[PanelPath, ...])` pairs in declaration order, and
+`clear_alignments()` / `clear_alignment(axis)` return the same Canvas. Only the
+native `plot_area` and `both` option values are exposed currently; invalid
+selectors, duplicate addresses, fewer than two members and non-Plot or
+cross-level targets reject without changing the configuration. Alignment changes
+geometry only, leaving domains, ticks and labels independent; Python performs
+argument conversion before borrowing the owner so re-entrant edits are retained
+and failed batches commit nothing.
+
 `Canvas.free()` creates a gridless canvas; place panels with
 `panel(item, *, rect, name=None)` using a bare fractional
 `(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
