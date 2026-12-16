@@ -209,6 +209,28 @@ impl Canvas {
             .expect("resolved Plot placement")
     }
 
+    fn reconcile_scale_groups_at(&mut self, path: &[usize]) -> Result<()> {
+        let mut current = self;
+        for &idx in path {
+            current = std::sync::Arc::make_mut(&mut current.placements)
+                .canvas_mut(idx)
+                .expect("resolved nested Canvas container");
+        }
+        let has_groups = !current.scale_groups.is_empty()
+            || current
+                .placements
+                .plots()
+                .flatten()
+                .any(|plot| !plot.scale_groups_spec().is_empty());
+        if !has_groups {
+            return Ok(());
+        }
+        let reconciled = current.reconcile_all_scale_groups(&current.scale_groups)?;
+        let placements = std::sync::Arc::make_mut(&mut current.placements);
+        Self::install_reconciled_scales(placements, &reconciled);
+        Ok(())
+    }
+
     fn walk_plots_in_tree(
         &self,
         mut visit: impl FnMut(
@@ -441,11 +463,12 @@ impl Canvas {
         let mut staged = self.clone();
         let mut by_panel: std::collections::BTreeMap<Vec<usize>, Vec<ElementRef>> =
             std::collections::BTreeMap::new();
-        let mut touches_root_panel = false;
+        let mut scale_canvases = std::collections::BTreeSet::new();
         for r in refs {
             let resolved = staged.resolve_plot_for_ref(&r)?;
-            if resolved.indices.len() == 1 {
-                touches_root_panel = true;
+            if touches_scale_channel {
+                let owners = resolved.indices.len() - 1;
+                scale_canvases.insert(resolved.indices[..owners].to_vec());
             }
             by_panel.entry(resolved.indices).or_default().push(r);
         }
@@ -457,10 +480,10 @@ impl Canvas {
                 plot, &root_id, &ancestors, &id, &declaring, &group, &edit_list,
             )?;
         }
-        if touches_root_panel && touches_scale_channel && !staged.scale_groups.is_empty() {
-            let reconciled = staged.reconcile_all_scale_groups(&staged.scale_groups)?;
-            let placements = std::sync::Arc::make_mut(&mut staged.placements);
-            Self::install_reconciled_scales(placements, &reconciled);
+        if touches_scale_channel {
+            for path in scale_canvases {
+                staged.reconcile_scale_groups_at(&path)?;
+            }
         }
         self = staged;
         Ok(self)
