@@ -2857,6 +2857,7 @@ owner_api! {
         slf: &Bound<'_, Self>,
         prepend: &Bound<'_, PyAny>,
         append: &Bound<'_, PyAny>,
+        edit: &Bound<'_, PyAny>,
         replace: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
@@ -2865,7 +2866,7 @@ owner_api! {
             native_snapshot(owner.native.as_ref())?
         };
         let (content, roots) =
-            values::parse_legend_content(slf.py(), prepend, append, replace, unset)?;
+            values::parse_legend_content(slf.py(), prepend, append, edit, replace, unset)?;
         let incoming: Arc<NativePlot> = Arc::new(map_capability!(
             Legend,
             expected.as_ref().clone(),

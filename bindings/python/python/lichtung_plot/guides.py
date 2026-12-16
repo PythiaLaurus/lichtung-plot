@@ -1,10 +1,11 @@
-"""Legend routes, native references, independent groups, authored keys and guide hits."""
+"""Legend routes, native references, incremental edits, independent groups, authored keys and guide hits."""
 
 from ._native import (
-    GuideHit, Legend, LegendContent, LegendEntry, LegendGroup, LegendRef, LegendSymbol,
+    GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup, LegendRef,
+    LegendSymbol,
 )
 
 __all__ = [
-    "GuideHit", "Legend", "LegendContent", "LegendEntry", "LegendGroup", "LegendRef",
-    "LegendSymbol",
+    "GuideHit", "Legend", "LegendAnchor", "LegendContent", "LegendEdit", "LegendEntry",
+    "LegendGroup", "LegendRef", "LegendSymbol",
 ]

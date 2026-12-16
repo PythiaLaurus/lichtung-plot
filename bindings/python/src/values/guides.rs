@@ -4,14 +4,14 @@ use lichtung_plot::composition::ObjectFit;
 use lichtung_plot::coordinates::Orientation;
 use lichtung_plot::data::RawKey;
 use lichtung_plot::guides::{
-    GuideHit, KeySize, Legend, LegendContent, LegendEntry, LegendGroup, LegendGroupKind, LegendRef,
-    LegendSource, LegendSymbol,
+    GuideHit, KeySize, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEditItem,
+    LegendEntry, LegendGroup, LegendGroupKind, LegendRef, LegendSource, LegendSymbol,
 };
 use lichtung_plot::layout::PanelContent;
 use lichtung_plot::style::StyleOverride;
 use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyString, PyTuple};
+use pyo3::types::{PyBool, PyByteArray, PyBytes, PyFloat, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::composition::PyImageAsset;
@@ -26,7 +26,7 @@ use super::{
     },
     omitted, ordered_sequence, text_value,
     theme::{PyOutlineTheme, PyPointOutlineTheme, PyQualitativePalette},
-    PyAlphaMapping, PyColor, PyColorDomain, PyContinuousColorScale,
+    PyAlphaMapping, PyColor, PyColorDomain, PyContinuousColorScale, PyText,
 };
 use crate::callbacks::{self, CallbackRoots, PyNumericOperand};
 use crate::{input::numeric_argument, native_error};
@@ -265,6 +265,413 @@ impl PyLegendRef {
     }
 }
 
+/// Original-baseline gap immediately before or after a native reference.
+#[pyclass(
+    name = "LegendAnchor",
+    module = "lichtung_plot.guides",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(PartialEq, Eq)]
+pub(crate) struct PyLegendAnchor {
+    pub(crate) native: LegendAnchor,
+}
+
+#[pymethods]
+impl PyLegendAnchor {
+    /// Place an inserted or moved item immediately before a native reference.
+    #[staticmethod]
+    fn before(reference: &PyLegendRef) -> Self {
+        Self {
+            native: LegendAnchor::before(reference.native.clone()),
+        }
+    }
+
+    /// Place an inserted or moved item immediately after a native reference.
+    #[staticmethod]
+    fn after(reference: &PyLegendRef) -> Self {
+        Self {
+            native: LegendAnchor::after(reference.native.clone()),
+        }
+    }
+
+    #[getter]
+    fn reference(&self) -> PyLegendRef {
+        PyLegendRef {
+            native: self.native.reference().clone(),
+        }
+    }
+
+    #[getter]
+    fn is_before(&self) -> bool {
+        self.native.is_before()
+    }
+
+    #[getter]
+    fn is_after(&self) -> bool {
+        self.native.is_after()
+    }
+}
+
+/// Callback roots belonging to one declared incremental legend edit.
+#[derive(Default)]
+pub(crate) enum LegendEditRoots {
+    #[default]
+    None,
+    Single(CallbackRoots),
+    Items(Vec<CallbackRoots>),
+}
+
+impl LegendEditRoots {
+    fn as_slices(&self) -> &[CallbackRoots] {
+        match self {
+            Self::None => &[],
+            Self::Single(roots) => std::slice::from_ref(roots),
+            Self::Items(items) => items.as_slice(),
+        }
+    }
+
+    fn single_roots(&self) -> &[Py<callbacks::CallbackHolder>] {
+        match self {
+            Self::Single(roots) => roots.as_slice(),
+            Self::None => &[],
+            Self::Items(_) => {
+                debug_assert!(false, "expected single callback root set for edit");
+                &[]
+            }
+        }
+    }
+
+    fn item_roots(&self) -> &[CallbackRoots] {
+        match self {
+            Self::Items(items) => items.as_slice(),
+            Self::None | Self::Single(_) => {
+                debug_assert!(
+                    false,
+                    "expected per-item callback root sets for insert edit"
+                );
+                &[]
+            }
+        }
+    }
+
+    fn ensure_live(&self, py: Python<'_>) -> PyResult<()> {
+        for roots in self.as_slices() {
+            callbacks::ensure_live(py, roots)?;
+        }
+        Ok(())
+    }
+
+    fn clone_roots(&self, py: Python<'_>) -> PyResult<Self> {
+        match self {
+            Self::None => Ok(Self::None),
+            Self::Single(roots) => Ok(Self::Single(callbacks::clone_roots(py, roots)?)),
+            Self::Items(items) => {
+                let mut copied = Vec::new();
+                copied
+                    .try_reserve(items.len())
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                for roots in items {
+                    copied.push(callbacks::clone_roots(py, roots)?);
+                }
+                Ok(Self::Items(copied))
+            }
+        }
+    }
+
+    fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for roots in self.as_slices() {
+            for root in roots {
+                visit.call(root)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn extract_legend_edit_item(
+    py: Python<'_>,
+    item: &Bound<'_, PyAny>,
+) -> PyResult<(LegendEditItem, CallbackRoots)> {
+    if let Ok(group) = item.cast::<PyLegendGroup>() {
+        let group = group.get();
+        callbacks::ensure_live(py, &group.roots)?;
+        Ok((
+            LegendEditItem::Group(group.native.clone()),
+            callbacks::clone_roots(py, &group.roots)?,
+        ))
+    } else if let Ok(entry) = item.cast::<PyLegendEntry>() {
+        let (native, roots) = entry.get().snapshot(py)?;
+        Ok((LegendEditItem::Entry(native), roots))
+    } else if let Ok(reference) = item.cast::<PyLegendRef>() {
+        Ok((
+            LegendEditItem::from(reference.get().native.clone()),
+            Vec::new(),
+        ))
+    } else {
+        Err(PyTypeError::new_err(
+            "legend edit items must be LegendGroup, LegendEntry or LegendRef values",
+        ))
+    }
+}
+
+fn legend_edit_item_object(
+    py: Python<'_>,
+    item: &LegendEditItem,
+    roots: &[Py<callbacks::CallbackHolder>],
+) -> PyResult<Py<PyAny>> {
+    match item {
+        LegendEditItem::Group(group) => {
+            if let Some(reference) = group.native_ref() {
+                debug_assert!(roots.is_empty());
+                return Ok(Py::new(
+                    py,
+                    PyLegendRef {
+                        native: reference.clone(),
+                    },
+                )?
+                .into_any());
+            }
+            callbacks::ensure_live(py, roots)?;
+            let group = PyLegendGroup {
+                native: group.clone(),
+                roots: callbacks::clone_roots(py, roots)?,
+            };
+            Ok(Py::new(py, group)?.into_any())
+        }
+        LegendEditItem::Entry(entry) => {
+            if let Some(reference) = entry.native_ref() {
+                debug_assert!(roots.is_empty());
+                return Ok(Py::new(
+                    py,
+                    PyLegendRef {
+                        native: reference.clone(),
+                    },
+                )?
+                .into_any());
+            }
+            callbacks::ensure_live(py, roots)?;
+            let entry = PyLegendEntry {
+                native: entry.clone(),
+                roots: callbacks::clone_roots(py, roots)?,
+            };
+            Ok(Py::new(py, entry)?.into_any())
+        }
+    }
+}
+
+/// One incremental native legend edit declared against the unedited baseline.
+#[pyclass(
+    name = "LegendEdit",
+    module = "lichtung_plot.guides",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+pub(crate) struct PyLegendEdit {
+    pub(crate) native: LegendEdit,
+    roots: LegendEditRoots,
+}
+
+impl PartialEq for PyLegendEdit {
+    fn eq(&self, other: &Self) -> bool {
+        self.native == other.native
+    }
+}
+
+impl Eq for PyLegendEdit {}
+
+impl PyLegendEdit {
+    fn validated(native: LegendEdit, roots: LegendEditRoots) -> PyResult<Self> {
+        LegendContent::edit([native.clone()]).map_err(native_error)?;
+        Ok(Self { native, roots })
+    }
+}
+
+#[pymethods]
+impl PyLegendEdit {
+    /// Insert one or more legend groups, entries or native references at an original gap.
+    #[staticmethod]
+    #[pyo3(signature = (anchor, items))]
+    fn insert(py: Python<'_>, anchor: &PyLegendAnchor, items: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if items.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "legend edit items must not be a Boolean value",
+            ));
+        }
+        if items.is_instance_of::<PyBytes>() || items.is_instance_of::<PyByteArray>() {
+            return Err(PyTypeError::new_err("legend edit items must not be bytes"));
+        }
+        let raw_items = callbacks::sequence_with_messages::<Py<PyAny>>(
+            items,
+            "legend edit items must not be str",
+            "legend edit items must be an indexable sequence of LegendGroup, LegendEntry or LegendRef, not a mapping or iterator-only input",
+        )?;
+        let mut natives = Vec::new();
+        let mut item_roots = Vec::new();
+        natives
+            .try_reserve(raw_items.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        item_roots
+            .try_reserve(raw_items.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for item in raw_items {
+            let (native, roots) = extract_legend_edit_item(py, item.bind(py))?;
+            natives.push(native);
+            item_roots.push(roots);
+        }
+        let native = LegendEdit::insert(anchor.native.clone(), natives).map_err(native_error)?;
+        Self::validated(native, LegendEditRoots::Items(item_roots))
+    }
+
+    /// Remove one native group or discrete entry.
+    #[staticmethod]
+    fn remove(target: &PyLegendRef) -> PyResult<Self> {
+        Self::validated(
+            LegendEdit::remove(target.native.clone()),
+            LegendEditRoots::None,
+        )
+    }
+
+    /// Move one native group or discrete entry to an original-baseline anchor gap.
+    #[staticmethod]
+    fn move_to(target: &PyLegendRef, anchor: &PyLegendAnchor) -> PyResult<Self> {
+        Self::validated(
+            LegendEdit::move_to(target.native.clone(), anchor.native.clone()),
+            LegendEditRoots::None,
+        )
+    }
+
+    /// Update a native group title or a native discrete entry's label and/or symbol.
+    #[staticmethod]
+    #[pyo3(signature = (target, *, label=None, symbol=None))]
+    fn update(
+        py: Python<'_>,
+        target: &PyLegendRef,
+        label: Option<&Bound<'_, PyAny>>,
+        symbol: Option<&PyLegendSymbol>,
+    ) -> PyResult<Self> {
+        let mut native = LegendEdit::update(target.native.clone());
+        if let Some(label) = label {
+            native = native.label(text_value(label)?);
+        }
+        let roots = if let Some(symbol) = symbol {
+            let (symbol_native, symbol_roots) = symbol.snapshot(py)?;
+            native = native.symbol(symbol_native);
+            LegendEditRoots::Single(symbol_roots)
+        } else {
+            LegendEditRoots::None
+        };
+        Self::validated(native.into(), roots)
+    }
+
+    /// Replace one native group or discrete entry in place with one matching item.
+    #[staticmethod]
+    fn replace(py: Python<'_>, target: &PyLegendRef, item: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native_item, item_roots) = extract_legend_edit_item(py, item)?;
+        Self::validated(
+            LegendEdit::replace(target.native.clone(), native_item),
+            LegendEditRoots::Single(item_roots),
+        )
+    }
+
+    #[getter]
+    fn kind(&self) -> PyResult<&'static str> {
+        if self.native.insert_spec().is_some() {
+            Ok("insert")
+        } else if self.native.remove_target().is_some() {
+            Ok("remove")
+        } else if self.native.move_spec().is_some() {
+            Ok("move_to")
+        } else if self.native.update_spec().is_some() {
+            Ok("update")
+        } else if self.native.replace_spec().is_some() {
+            Ok("replace")
+        } else {
+            Err(PyTypeError::new_err("unsupported native legend edit"))
+        }
+    }
+
+    #[getter]
+    fn target(&self) -> Option<PyLegendRef> {
+        let reference = self
+            .native
+            .remove_target()
+            .or_else(|| self.native.move_spec().map(|(target, _)| target))
+            .or_else(|| self.native.update_spec().map(|(target, _, _)| target))
+            .or_else(|| self.native.replace_spec().map(|(target, _)| target))?;
+        Some(PyLegendRef {
+            native: reference.clone(),
+        })
+    }
+
+    #[getter]
+    fn anchor(&self) -> Option<PyLegendAnchor> {
+        let anchor = self
+            .native
+            .insert_spec()
+            .map(|(anchor, _)| anchor)
+            .or_else(|| self.native.move_spec().map(|(_, anchor)| anchor))?;
+        Some(PyLegendAnchor {
+            native: anchor.clone(),
+        })
+    }
+
+    #[getter]
+    fn items(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let Some((_, items)) = self.native.insert_spec() else {
+            return Ok(None);
+        };
+        let item_roots = self.roots.item_roots();
+        debug_assert_eq!(items.len(), item_roots.len());
+        let mut out = Vec::new();
+        out.try_reserve(items.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (item, roots) in items.iter().zip(item_roots) {
+            out.push(legend_edit_item_object(py, item, roots)?);
+        }
+        Ok(Some(PyTuple::new(py, out)?.into_any().unbind()))
+    }
+
+    #[getter]
+    fn item(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let Some((_, item)) = self.native.replace_spec() else {
+            return Ok(None);
+        };
+        legend_edit_item_object(py, item, self.roots.single_roots()).map(Some)
+    }
+
+    #[getter]
+    fn label(&self) -> Option<PyText> {
+        let (_, label, _) = self.native.update_spec()?;
+        label.map(|text| PyText {
+            native: text.clone(),
+        })
+    }
+
+    #[getter]
+    fn symbol(&self, py: Python<'_>) -> PyResult<Option<PyLegendSymbol>> {
+        let Some((_, _, Some(symbol))) = self.native.update_spec() else {
+            return Ok(None);
+        };
+        let roots = self.roots.single_roots();
+        callbacks::ensure_live(py, roots)?;
+        Ok(Some(PyLegendSymbol {
+            native: symbol.clone(),
+            roots: callbacks::clone_roots(py, roots)?,
+        }))
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.roots.traverse(&visit)
+    }
+}
+
 /// Move or combine complete scientific legends at a Canvas panel.
 #[pyclass(
     name = "Legend",
@@ -407,6 +814,7 @@ impl PyLegend {
 pub(crate) struct LegendContentRoots {
     prepend: Vec<CallbackRoots>,
     append: Vec<CallbackRoots>,
+    edits: Vec<LegendEditRoots>,
     replace: Option<Vec<CallbackRoots>>,
 }
 
@@ -415,6 +823,7 @@ impl LegendContentRoots {
         self.prepend
             .iter()
             .chain(self.append.iter())
+            .chain(self.edits.iter().flat_map(LegendEditRoots::as_slices))
             .chain(self.replace.iter().flatten())
     }
 
@@ -441,6 +850,13 @@ impl LegendContentRoots {
         for roots in &self.append {
             append.push(callbacks::clone_roots(py, roots)?);
         }
+        let mut edits = Vec::new();
+        edits
+            .try_reserve(self.edits.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for roots in &self.edits {
+            edits.push(roots.clone_roots(py)?);
+        }
         let replace = match &self.replace {
             Some(groups) => {
                 let mut copied = Vec::new();
@@ -457,6 +873,7 @@ impl LegendContentRoots {
         Ok(Self {
             prepend,
             append,
+            edits,
             replace,
         })
     }
@@ -482,6 +899,19 @@ impl LegendContentRoots {
         }
         Ok(roots)
     }
+
+    fn clone_edits(py: Python<'_>, edits: &[Py<PyLegendEdit>]) -> PyResult<Vec<LegendEditRoots>> {
+        let mut roots = Vec::new();
+        roots
+            .try_reserve(edits.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for edit in edits {
+            let edit = edit.bind(py).get();
+            edit.roots.ensure_live(py)?;
+            roots.push(edit.roots.clone_roots(py)?);
+        }
+        Ok(roots)
+    }
 }
 
 fn optional_legend_groups(
@@ -504,10 +934,46 @@ fn optional_legend_groups(
             "legend content groups must not be a Boolean value",
         ));
     }
+    if value.is_instance_of::<PyBytes>() || value.is_instance_of::<PyByteArray>() {
+        return Err(PyTypeError::new_err(
+            "legend content groups must not be bytes",
+        ));
+    }
     callbacks::sequence_with_messages::<Py<PyLegendGroup>>(
         value,
         "legend content groups must not be str",
         "legend content groups must be an indexable sequence of LegendGroup, not a mapping or iterator-only input",
+    )
+    .map(Some)
+}
+
+fn optional_legend_edits(
+    value: &Bound<'_, PyAny>,
+    unset: &Bound<'_, PyAny>,
+) -> PyResult<Option<Vec<Py<PyLegendEdit>>>> {
+    if value.is(unset) {
+        return Ok(None);
+    }
+    if value.is_instance_of::<PyLegendEdit>() {
+        let mut edits = Vec::new();
+        edits
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        edits.push(value.extract::<Py<PyLegendEdit>>()?);
+        return Ok(Some(edits));
+    }
+    if value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(
+            "legend edits must not be a Boolean value",
+        ));
+    }
+    if value.is_instance_of::<PyBytes>() || value.is_instance_of::<PyByteArray>() {
+        return Err(PyTypeError::new_err("legend edits must not be bytes"));
+    }
+    callbacks::sequence_with_messages::<Py<PyLegendEdit>>(
+        value,
+        "legend edits must not be str",
+        "legend edits must be an indexable sequence of LegendEdit, not a mapping or iterator-only input",
     )
     .map(Some)
 }
@@ -547,6 +1013,11 @@ fn optional_legend_replacement(
     if value.is_instance_of::<PyBool>() {
         return Err(PyTypeError::new_err(
             "legend replacement groups must not be a Boolean value",
+        ));
+    }
+    if value.is_instance_of::<PyBytes>() || value.is_instance_of::<PyByteArray>() {
+        return Err(PyTypeError::new_err(
+            "legend replacement groups must not be bytes",
         ));
     }
     let py = value.py();
@@ -589,23 +1060,37 @@ fn native_groups(py: Python<'_>, groups: &[Py<PyLegendGroup>]) -> PyResult<Vec<L
     Ok(native)
 }
 
+fn native_edits(py: Python<'_>, edits: &[Py<PyLegendEdit>]) -> PyResult<Vec<LegendEdit>> {
+    let mut native = Vec::new();
+    native
+        .try_reserve(edits.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for edit in edits {
+        native.push(edit.bind(py).get().native.clone());
+    }
+    Ok(native)
+}
+
 pub(crate) fn parse_legend_content(
     py: Python<'_>,
     prepend: &Bound<'_, PyAny>,
     append: &Bound<'_, PyAny>,
+    edit: &Bound<'_, PyAny>,
     replace: &Bound<'_, PyAny>,
     unset: &Bound<'_, PyAny>,
 ) -> PyResult<(LegendContent, LegendContentRoots)> {
     let has_prepend = !prepend.is(unset);
     let has_append = !append.is(unset);
+    let has_edit = !edit.is(unset);
     let has_replace = !replace.is(unset);
-    if has_replace && (has_prepend || has_append) {
+    if has_replace && (has_prepend || has_append || has_edit) {
         return Err(PyTypeError::new_err(
-            "legend_content replace= is mutually exclusive with prepend= and append=",
+            "legend_content replace= is mutually exclusive with prepend=, append= and edit=",
         ));
     }
     let prepend_groups = optional_legend_groups(prepend, unset)?;
     let append_groups = optional_legend_groups(append, unset)?;
+    let edit_items = optional_legend_edits(edit, unset)?;
     let replace_items = optional_legend_replacement(replace, unset)?;
     if let Some(replace_items) = replace_items {
         let mut groups = Vec::new();
@@ -637,24 +1122,29 @@ pub(crate) fn parse_legend_content(
             LegendContentRoots {
                 prepend: Vec::new(),
                 append: Vec::new(),
+                edits: Vec::new(),
                 replace: Some(roots),
             },
         ));
     }
     let prepend_groups = prepend_groups.unwrap_or_default();
     let append_groups = append_groups.unwrap_or_default();
-    let content = LegendContent::extend(
+    let edit_items = edit_items.unwrap_or_default();
+    let content = LegendContent::extend_with_edits(
         native_groups(py, &prepend_groups)?,
         native_groups(py, &append_groups)?,
+        native_edits(py, &edit_items)?,
     )
     .map_err(crate::native_error)?;
     let prepend_roots = LegendContentRoots::clone_groups(py, &prepend_groups)?;
     let append_roots = LegendContentRoots::clone_groups(py, &append_groups)?;
+    let edit_roots = LegendContentRoots::clone_edits(py, &edit_items)?;
     Ok((
         content,
         LegendContentRoots {
             prepend: prepend_roots,
             append: append_roots,
+            edits: edit_roots,
             replace: None,
         },
     ))
@@ -743,6 +1233,25 @@ impl PyLegendContent {
     fn append_groups(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         debug_assert_eq!(self.native.append_groups().len(), self.roots.append.len());
         Self::groups_tuple(py, self.native.append_groups(), &self.roots.append)
+    }
+
+    #[getter]
+    fn edits(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let edits = self.native.edits();
+        debug_assert_eq!(edits.len(), self.roots.edits.len());
+        let mut items = Vec::new();
+        items
+            .try_reserve(edits.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (edit, roots) in edits.iter().zip(&self.roots.edits) {
+            roots.ensure_live(py)?;
+            let edit = PyLegendEdit {
+                native: edit.clone(),
+                roots: roots.clone_roots(py)?,
+            };
+            items.push(Py::new(py, edit)?);
+        }
+        Ok(PyTuple::new(py, items)?.into_any().unbind())
     }
 
     #[getter]
@@ -1415,6 +1924,8 @@ impl PyLegendGroup {
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyLegendRef>()?;
+    module.add_class::<PyLegendAnchor>()?;
+    module.add_class::<PyLegendEdit>()?;
     module.add_class::<PyLegend>()?;
     module.add_class::<PyGuideHit>()?;
     module.add_class::<PyLegendSymbol>()?;
