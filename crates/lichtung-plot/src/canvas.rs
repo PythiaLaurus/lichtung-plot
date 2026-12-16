@@ -81,6 +81,7 @@ struct OwnedCanvasPlot {
 use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
 
 pub(crate) struct OwnedCanvasPlan {
+    level_id: usize,
     grid: tracks::CanvasGridAssignment,
     axes: Vec<axis::AxisPanel>,
     plots: Vec<OwnedCanvasPlot>,
@@ -97,6 +98,137 @@ pub(crate) struct NestedCanvasPlan {
     pub(crate) outer: PixelRect,
     pub(crate) root_paint: crate::Color,
     pub(crate) content: Box<OwnedCanvasPlan>,
+}
+
+struct PreparedCanvasSlotPlacement {
+    owner: PanelPath,
+    role: PaintRole,
+    content: crate::composition::PlacedContent,
+}
+
+/// Frozen base views available while the accepted Canvas scene is captured.
+pub(crate) struct CapturedSlotPlacementContext<'a> {
+    pub(crate) report: &'a crate::layout::LayoutReport,
+    pub(crate) panels: &'a [crate::elements::drawn::CapturedPanelProjection],
+    pub(crate) projections: Option<&'a crate::elements::drawn::ProjectionIndex>,
+    fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
+}
+
+impl<'a> CapturedSlotPlacementContext<'a> {
+    pub(crate) fn new(
+        report: &'a crate::layout::LayoutReport,
+        panels: &'a [crate::elements::drawn::CapturedPanelProjection],
+        projections: Option<&'a crate::elements::drawn::ProjectionIndex>,
+        fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
+    ) -> Self {
+        Self {
+            report,
+            panels,
+            projections,
+            fonts,
+        }
+    }
+}
+
+struct ScopedPlacementBase<'a> {
+    report: &'a crate::layout::LayoutReport,
+    prefix: &'a PanelPath,
+    level_id: usize,
+    panels: &'a [crate::elements::drawn::CapturedPanelProjection],
+    projections: &'a crate::elements::drawn::ProjectionIndex,
+    entries: Option<&'a [crate::elements::drawn::DrawnEntry]>,
+    fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
+}
+
+impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_> {
+    fn canonical_panel(&self, panel: &PanelPath) -> Result<PanelPath, Error> {
+        self.report.canonical_panel(&self.prefix.prefixed(panel))
+    }
+
+    fn project_point(
+        &self,
+        point: &crate::layout::ProjectedPosition,
+        panel: Option<&PanelPath>,
+        x_axis: Option<&crate::coordinates::AxisRef>,
+        y_axis: Option<&crate::coordinates::AxisRef>,
+    ) -> Result<(f64, f64), Error> {
+        crate::operation::checkpoint()?;
+        let resolve_panel = |panel: Option<&PanelPath>| {
+            let canonical = panel.map(|path| self.canonical_panel(path)).transpose()?;
+            self.projections.scientific_panel_projection(
+                self.panels,
+                self.prefix,
+                self.level_id,
+                canonical.as_ref(),
+            )
+        };
+        let css = match point {
+            crate::layout::ProjectedPosition::Data(position) => {
+                resolve_panel(panel)?.project_position_css(position, x_axis, y_axis)?
+            }
+            crate::layout::ProjectedPosition::Text(position) => {
+                let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                    return Err(Error::Data(
+                        "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
+                            .into(),
+                    ));
+                };
+                let viewport = self.report.viewport();
+                if let (
+                    None,
+                    crate::text::position::Coordinate::Figure(fx),
+                    crate::text::position::Coordinate::Figure(fy),
+                ) = (panel, &x.0, &y.0)
+                {
+                    let css_x = viewport.left() + fx.get() * viewport.width();
+                    let css_y = viewport.top() + (1.0 - fy.get()) * viewport.height();
+                    if !css_x.is_finite() || !css_y.is_finite() {
+                        return Err(Error::Data(
+                            "projected placement coordinates are not finite".into(),
+                        ));
+                    }
+                    (css_x, css_y)
+                } else {
+                    resolve_panel(panel)?
+                        .project_text_coordinates_css(x, y, viewport, x_axis, y_axis)?
+                }
+            }
+        };
+        crate::operation::checkpoint()?;
+        Ok(css)
+    }
+
+    fn panel_projection(
+        &self,
+        path: &PanelPath,
+    ) -> Result<&crate::elements::drawn::CapturedPanelProjection, Error> {
+        self.projections
+            .panel_projection(self.panels, self.prefix, path)
+    }
+
+    fn unique_panel(&self) -> Option<&crate::elements::drawn::CapturedPanelProjection> {
+        self.projections.unique_panel(self.panels, self.level_id)
+    }
+
+    fn panel_count(&self) -> usize {
+        self.projections.subtree_count(self.level_id)
+    }
+
+    fn drawn_element(
+        &self,
+        reference: &crate::elements::ElementRef,
+        panel: Option<&PanelPath>,
+    ) -> Result<crate::elements::DrawnElement, Error> {
+        let entries = self.entries.ok_or_else(|| {
+            Error::Data(
+                "composing an ElementRef shorthand requires a native Output base with drawn captures"
+                    .into(),
+            )
+        })?;
+        let reference = reference.clone().with_panel_prefix(self.prefix);
+        crate::elements::drawn::DrawnView::new(self.panels, entries, self.fonts, Some(self.prefix))
+            .get(&reference, panel)
+    }
 }
 
 struct CanvasAttempt {
@@ -137,10 +269,13 @@ struct PendingCanvasLayout<'a, 'src> {
 impl OwnedCanvasPlan {
     pub(crate) fn visit_plots(
         &self,
-        visit: &mut dyn FnMut(&crate::decorations::plan::MeasuredPlotPlan) -> Result<(), Error>,
+        visit: &mut dyn FnMut(
+            usize,
+            &crate::decorations::plan::MeasuredPlotPlan,
+        ) -> Result<(), Error>,
     ) -> Result<(), Error> {
         for plot in &self.plots {
-            visit(plot.plot.as_ref())?;
+            visit(self.level_id, plot.plot.as_ref())?;
         }
         for nested in self.nested.iter().flatten() {
             nested.content.visit_plots(visit)?;
@@ -2422,14 +2557,18 @@ impl Canvas {
             .map_err(|error| Self::prefer_text_diagnostic(error, self.placements.plots().flatten()))
     }
 
+    fn validate_slot_placements(&self) -> Result<(), Error> {
+        for placement in self.slot_placements.iter() {
+            let (owner, row, column) = placement.slot_borrow()?;
+            self.resolve_reserved_slot(owner, row, column)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_embedded(&self) -> Result<(), Error> {
         let mut stack = vec![self];
         while let Some(canvas) = stack.pop() {
-            if !canvas.slot_placements.is_empty() {
-                return Err(Error::Data(
-                    "nested Canvas does not support floating reserved-slot placements".into(),
-                ));
-            }
+            canvas.validate_slot_placements()?;
             if canvas.legend_policy == CanvasLegendPolicy::Shared {
                 return Err(Error::Data(
                     "nested Canvas does not support a shared Canvas legend".into(),
@@ -2594,10 +2733,7 @@ impl Canvas {
         }
         let _ = self.reconcile_all_scale_groups(&self.scale_groups)?;
         self.validate_row_titles()?;
-        for placement in self.slot_placements.iter() {
-            let (owner, row, column) = placement.slot_borrow()?;
-            self.resolve_reserved_slot(owner, row, column)?;
-        }
+        self.validate_slot_placements()?;
         Ok(bands)
     }
 
@@ -3795,6 +3931,113 @@ impl Canvas {
             });
         }
         Ok((topology, borrowed_axes, grid_plots))
+    }
+
+    fn prepare_captured_slot_placements(
+        &self,
+        scope: CanvasScope<'_, '_>,
+        context: &CapturedSlotPlacementContext<'_>,
+    ) -> Result<Vec<PreparedCanvasSlotPlacement>, Error> {
+        let mut prepared = Vec::new();
+        if self.slot_placements.is_empty() {
+            return Ok(prepared);
+        }
+        let prefix = scope.prefix_path();
+        let level_id = scope.level_id();
+        let projections = context.projections.ok_or_else(|| {
+            Error::Render("nested Canvas slot placement projections missing".into())
+        })?;
+        let root_canvas = match scope.root.source {
+            RootSource::Canvas(canvas) => canvas,
+            RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
+        };
+        for (index, placement) in self.slot_placements.iter().enumerate() {
+            crate::operation::checkpoint()?;
+            let (local_owner, row, column) = placement.slot_borrow()?;
+            let full_owner = prefix.prefixed(local_owner);
+            let (_, theme) = root_canvas.resolve_reserved_slot(&full_owner, row, column)?;
+            let fallback;
+            let parent_theme = if let Some(theme) = theme {
+                theme
+            } else {
+                fallback = Theme::publication();
+                &fallback
+            };
+            let prepare_with = |base: &ScopedPlacementBase<'_>| -> Result<crate::composition::PlacedContent, Error> {
+                placement
+                    .clone()
+                    .prepare(
+                        |reference| {
+                            let (owner, row, column) = reference.reservation_slot().ok_or_else(|| {
+                                Error::Data(
+                                    "an editable Canvas placement must borrow a reserved slot"
+                                        .into(),
+                                )
+                            })?;
+                            let owner = prefix.prefixed(owner);
+                            let target = crate::layout::RectRef::slot(row, column)
+                                .slot_owner(owner)?;
+                            context.report.rect(&target)
+                        },
+                        Some(parent_theme),
+                        Some(base as &dyn crate::elements::drawn::PlacementBase),
+                    )
+                    .map_err(|error| {
+                        error.with_prefix(&format!(
+                            "nested Canvas slot placement {index} at {prefix:?}"
+                        ))
+                    })
+            };
+            let guard = if placement.needs_drawn_entries() {
+                Some(
+                    scope
+                        .root
+                        .operation
+                        .drawn_collector
+                        .lock()
+                        .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?,
+                )
+            } else {
+                None
+            };
+            let entries = guard.as_ref().map(|guard| guard.entries());
+            let fonts = if entries.is_some() {
+                Some(context.fonts.ok_or_else(|| {
+                    Error::Render("nested drawn-ref placement is missing retained fonts".into())
+                })?)
+            } else {
+                None
+            };
+            let base = ScopedPlacementBase {
+                report: context.report,
+                prefix: &prefix,
+                level_id,
+                panels: context.panels,
+                projections,
+                entries,
+                fonts,
+            };
+            let placed_content = prepare_with(&base)?;
+            if placed_content.is_empty() {
+                continue;
+            }
+            let owner = context
+                .report
+                .canonical_panel(&full_owner)?
+                .panel(row, column);
+            let role = if placed_content.is_frozen() {
+                PaintRole::FrozenPanel
+            } else {
+                PaintRole::ImagePanel
+            };
+            crate::data::source::reserve_source(&mut prepared, 1)?;
+            prepared.push(PreparedCanvasSlotPlacement {
+                owner,
+                role,
+                content: placed_content,
+            });
+        }
+        Ok(prepared)
     }
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
@@ -5912,6 +6155,7 @@ impl Canvas {
         }
         drop(all_cells);
         let content = OwnedCanvasPlan {
+            level_id: root.level_id(),
             grid,
             axes,
             plots: panels,
@@ -5980,12 +6224,17 @@ impl Canvas {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "render consumes the frozen plan, scoped placement base and picking collector"
+    )]
     pub(crate) fn render_planned_canvas(
         &self,
         prepared_root: &Root<'_>,
         plan: &MeasuredOwnedPlan,
         width: f64,
         height: f64,
+        placement_context: &CapturedSlotPlacementContext<'_>,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
@@ -6000,7 +6249,7 @@ impl Canvas {
         let MeasuredRootContent::Canvas(content) = &plan.content else {
             unreachable!("measured Canvas content")
         };
-        self.render_canvas_body(scope, content, backend, picking)?;
+        self.render_canvas_body(scope, content, placement_context, backend, picking)?;
         if let Some(legend) = &content.shared_guide {
             with_paint(
                 backend,
@@ -6023,6 +6272,7 @@ impl Canvas {
         &self,
         scope: CanvasScope<'_, '_>,
         nested: &NestedCanvasPlan,
+        placement_context: &CapturedSlotPlacementContext<'_>,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
@@ -6046,14 +6296,35 @@ impl Canvas {
                 )
             },
         )?;
-        self.render_canvas_body(scope, &nested.content, &mut clipped, picking)?;
+        self.render_canvas_body(
+            scope,
+            &nested.content,
+            placement_context,
+            &mut clipped,
+            picking,
+        )?;
         with_paint(
             &mut clipped,
             &owner,
             PaintRole::RootProse,
             None,
             |backend| nested.frame.root_text.draw_retained(backend),
-        )
+        )?;
+        if !self.slot_placements.is_empty() {
+            crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+            let placements = self.prepare_captured_slot_placements(scope, placement_context)?;
+            crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
+            for placement in placements {
+                with_paint(
+                    &mut clipped,
+                    &placement.owner,
+                    placement.role,
+                    None,
+                    |backend| backend.draw_fixed_content(&placement.content),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     #[expect(
@@ -6064,6 +6335,7 @@ impl Canvas {
         &self,
         scope: CanvasScope<'_, '_>,
         content: &OwnedCanvasPlan,
+        placement_context: &CapturedSlotPlacementContext<'_>,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
@@ -6154,6 +6426,7 @@ impl Canvas {
                     child_scope.canvas().render_nested_canvas(
                         child_scope,
                         nested,
+                        placement_context,
                         backend,
                         picking,
                     )?;
@@ -6231,6 +6504,7 @@ impl Canvas {
                     child_scope.canvas().render_nested_canvas(
                         child_scope,
                         nested,
+                        placement_context,
                         &mut clipped,
                         picking,
                     )?;
