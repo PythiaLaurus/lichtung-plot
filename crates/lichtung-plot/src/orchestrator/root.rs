@@ -84,7 +84,7 @@ pub(crate) struct CanvasHeaderSource {
 pub(crate) enum PreparedGridLineSource {
     Standalone,
     SelfAxis { side: usize },
-    CanvasPlot { source_index: usize, side: usize },
+    CanvasPlot { source_slot: usize, side: usize },
 }
 
 pub(crate) struct PreparedPlotGridLines {
@@ -114,6 +114,7 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) shared_guide: Option<GuideSlot>,
     pub(crate) legend_routes: crate::canvas::guide_panel::LegendRoutes,
     pub(crate) plot_grid_lines: Vec<PreparedPlotGridLines>,
+    pub(crate) cross_level_borrows: bool,
 }
 
 pub(crate) enum DeclaredFacetSelector {
@@ -269,7 +270,7 @@ pub(crate) struct GridSlot(pub(crate) usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BorrowedAxisTarget {
-    pub(crate) source_index: usize,
+    pub(crate) source_slot: usize,
     pub(crate) side: usize,
 }
 

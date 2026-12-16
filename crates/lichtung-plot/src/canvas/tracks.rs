@@ -506,7 +506,7 @@ fn prepare_free_requirements(
         owners.push(owner_addr);
         containers.push(container_addr);
         axis_owners.push(axis_addr);
-        labels.push(placements.owner_label(index));
+        labels.push(placements.owner_label_prefixed(&root.prefix_path(), index));
         minima.push((pixels(raw_hard_w), pixels(raw_hard_h)));
         hard_x.push(raw_hard_w);
         pref_x.push(raw_pref_w);
@@ -859,9 +859,9 @@ pub(super) fn minimum(
                 .map(|axis| axis.address(&containers[order]))
                 .transpose()
         }))?;
-        let labels = crate::data::source::collect_source(
-            (0..free_count).map(|order| Ok(placements.owner_label(grid_len + order))),
-        )?;
+        let labels = crate::data::source::collect_source((0..free_count).map(|order| {
+            Ok(placements.owner_label_prefixed(&root.prefix_path(), grid_len + order))
+        }))?;
         let mut free_reqs = [Vec::new(), Vec::new()];
         fit::reserve(&mut free_reqs[0], free_count, "Canvas free minimum x")?;
         fit::reserve(&mut free_reqs[1], free_count, "Canvas free minimum y")?;
@@ -1934,57 +1934,63 @@ fn measure(
     // A single ruler may already exceed the entire available track span.
     // Keep that miss at the offending declaration; joint shortages remain
     // grid conflicts.
-    let diagnose = |requests: &[GridRequirement<'_>],
-                    available: i128,
-                    reason|
-     -> Result<_, Error> {
-        for child in requests {
-            if i128::from(child.hard) > available
-                && child.address.leaf_role() == AddressRole::CanvasCell
-            {
-                let index =
-                    usize::try_from(child.address.leaf_slot_index()).expect("actual grid index");
-                if let Some(axis) = placements.axis(index) {
-                    let owner = FitScope::new(&axis.address(child.address)?, scope.ordinal);
-                    let cell = (index / columns, index % columns);
-                    let edge = axis.side.as_str();
-                    return Ok(owner.failure(FitKind::Tick, format!(
-                            "Canvas {cell:?} {edge} axis cannot fit its measured span and text bands"
-                        )));
-                }
-                if placements.element(index).is_some() {
-                    let owner = FitScope::new(child.address, scope.ordinal);
-                    let cell = (index / columns, index % columns);
-                    if let Some(super::PanelIntrinsics::Element(element)) =
-                        root.canvas_panels()[index].as_ref()
-                    {
-                        if element.is_responsive() {
-                            let width = i64::try_from(available).map_err(|_| {
-                                Error::Render("Canvas available width overflowed".into())
-                            })?;
-                            let constraints = crate::layout::Constraints::new(
-                                0.0,
-                                Some(pixels(width)),
-                                0.0,
-                                None,
-                            )?;
-                            if let FitOutcome::Miss(mut failure) =
-                                element.measure_plan(constraints, &owner, request)?
-                            {
-                                failure.message = format!("Canvas {cell:?}: {}", failure.message);
-                                return Ok(failure);
+    let diagnose =
+        |requests: &[GridRequirement<'_>], available: i128, reason| -> Result<_, Error> {
+            for child in requests {
+                if i128::from(child.hard) > available
+                    && child.address.leaf_role() == AddressRole::CanvasCell
+                {
+                    let index = usize::try_from(child.address.leaf_slot_index())
+                        .expect("actual grid index");
+                    if let Some(axis) = placements.axis(index) {
+                        let owner = FitScope::new(&axis.address(child.address)?, scope.ordinal);
+                        let edge = axis.side.as_str();
+                        let label = if root.is_root_level() {
+                            format!("{:?}", (index / columns, index % columns))
+                        } else {
+                            placements.owner_label_prefixed(&root.prefix_path(), index)
+                        };
+                        return Ok(owner.failure(
+                            FitKind::Tick,
+                            format!(
+                            "Canvas {label} {edge} axis cannot fit its measured span and text bands"
+                        ),
+                        ));
+                    }
+                    if placements.element(index).is_some() {
+                        let owner = FitScope::new(child.address, scope.ordinal);
+                        let cell = (index / columns, index % columns);
+                        if let Some(super::PanelIntrinsics::Element(element)) =
+                            root.canvas_panels()[index].as_ref()
+                        {
+                            if element.is_responsive() {
+                                let width = i64::try_from(available).map_err(|_| {
+                                    Error::Render("Canvas available width overflowed".into())
+                                })?;
+                                let constraints = crate::layout::Constraints::new(
+                                    0.0,
+                                    Some(pixels(width)),
+                                    0.0,
+                                    None,
+                                )?;
+                                if let FitOutcome::Miss(mut failure) =
+                                    element.measure_plan(constraints, &owner, request)?
+                                {
+                                    failure.message =
+                                        format!("Canvas {cell:?}: {}", failure.message);
+                                    return Ok(failure);
+                                }
                             }
                         }
+                        return Ok(owner.failure(
+                            FitKind::TrackOrResidual,
+                            format!("Canvas {cell:?} local element cannot fit its allocated track"),
+                        ));
                     }
-                    return Ok(owner.failure(
-                        FitKind::TrackOrResidual,
-                        format!("Canvas {cell:?} local element cannot fit its allocated track"),
-                    ));
                 }
             }
-        }
-        Ok(reason)
-    };
+            Ok(reason)
+        };
     let (columns, x_positions, grid_width_q, x_upper_max_q) = if cuts.0.is_empty() {
         let columns = match allocate_grid_axis(
             &column_base,
