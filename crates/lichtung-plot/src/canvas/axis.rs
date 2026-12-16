@@ -22,9 +22,9 @@ use crate::{Error, Result};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AxisIntrinsics {
-    range: (f64, f64),
-    hard: f64,
-    preferred_span: f64,
+    pub(super) range: (f64, f64),
+    pub(super) hard: f64,
+    pub(super) preferred_span: f64,
     pub(super) preferred_width: f64,
 }
 
@@ -272,10 +272,6 @@ impl AxisSource {
         crate::layout::text::push_tick_labels(requirements, &owner, labels, role, Some(stage))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "standalone axis intrinsics compute hard minimum, natural span, and vertical gutter in one pass"
-    )]
     pub(super) fn intrinsics(
         &self,
         theme: &TextRequestContext<'_, '_>,
@@ -284,6 +280,22 @@ impl AxisSource {
         operation: &crate::font::canonical::OperationContext,
         origin: crate::numeric::context::CanvasPanelOrigin,
         scope: Option<String>,
+    ) -> Result<AxisIntrinsics> {
+        let owner = Self::owner(origin, scope);
+        self.intrinsics_for_owner(theme, categories, size, operation, &owner)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "standalone axis intrinsics compute hard minimum, natural span, and vertical gutter in one pass"
+    )]
+    pub(super) fn intrinsics_for_owner(
+        &self,
+        theme: &TextRequestContext<'_, '_>,
+        categories: &[DisplayTick],
+        size: crate::layout::RootRequest,
+        operation: &crate::font::canonical::OperationContext,
+        owner: &crate::numeric::context::OwnerInfo,
     ) -> Result<AxisIntrinsics> {
         let mut hard = MINIMUM_PANEL_SPAN;
         let mut intrinsic = AxisIntrinsics {
@@ -337,13 +349,12 @@ impl AxisSource {
             return Ok(intrinsic);
         }
 
-        let owner = Self::owner(origin, scope);
         let probe = self.probe(
             theme,
             intrinsic.range,
             NumericBinding {
                 operation,
-                owner: &owner,
+                owner,
                 plot_id: None,
             },
         )?;

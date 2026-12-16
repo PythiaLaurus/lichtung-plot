@@ -3893,6 +3893,24 @@ host, rejects `projection_from`, and portable recipes explicitly reject
 `Element::layout`; existing Plot, Layer and local geometry placement paths are
 unchanged.
 
+Standalone independent `Axis` and `Ticks` declarations accepted by
+`Placement::at`, `boxed`, `in_slot` and independent composition sources reuse
+the native axis admission, shared numeric/categorical/temporal tick and text
+planning, intrinsic census and panel paint plan through the root kernel
+feedback, capture and unified font-sealing lifecycle. A transparent frozen
+viewport retains its `LayoutReport`, `Axes` paint batch, addressed text
+metrics, outlines, explanations and accessible descriptions without a wrapping
+Canvas page, paper background, root padding or extra supplier. Natural span
+accounts for the actual fixed-label overhangs and internal label spacing;
+explicit constraints use the real target span and return the axis `Tick` fit
+miss when hard requirements cannot fit, while explicit `fit` freezes the
+natural plan and scales it once as fixed content. Placements inherit the actual
+parent Canvas theme or Publication. Borrowed `Axis::from_panel` / `Ticks`
+placements and `projection_from` are explicitly rejected pending their
+supplier contract, and portable independent-axis placement recipes explicitly
+reject pending the unified 36a declaration codec; `GridLines` placement and
+Python bindings are outside this standalone path.
+
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its
 actual report, and prepare only new independent items. A closed native
