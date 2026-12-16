@@ -1168,6 +1168,7 @@ fn prepare_overlay_registration<'src>(
         scientific_overlays: Vec::new(),
         secondary_auto_ranges: std::collections::HashMap::new(),
         secondary_temporal: std::collections::HashMap::new(),
+        fixed_raw_windows: None,
     };
     Ok(PreparedScientificOverlay {
         slot: entry_slot,

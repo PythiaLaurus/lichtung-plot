@@ -2537,7 +2537,7 @@ fn prepare_standalone_projected_layer(
                 &sci,
                 &host_appearance,
             )?;
-            let overlay =
+            let mut overlay =
                 crate::orchestrator::scientific_overlay::prepare_standalone_scientific_layer(
                     &sci,
                     &temporal_axes,
@@ -2551,6 +2551,10 @@ fn prepare_standalone_projected_layer(
                     &overlay.registration,
                     frozen_categories,
                 )?;
+            overlay.registration.fixed_raw_windows = Some([
+                crate::layout::RawWindow::from_pair(projection.x_range()),
+                crate::layout::RawWindow::from_pair(projection.y_range()),
+            ]);
             let mut requirements = Vec::new();
             crate::layout::text::append_standalone_scientific_requirements(
                 &overlay.registration,
