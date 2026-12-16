@@ -1,6 +1,15 @@
 use super::{AxisSide, Projection};
 use crate::layout::PixelRect;
 
+#[derive(Clone, Copy)]
+struct NativeAxisSpec {
+    range: (f64, f64),
+    start: f64,
+    end: f64,
+    slot: usize,
+    name: &'static str,
+}
+
 #[cfg(test)]
 thread_local! {
     static PROJECT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -639,6 +648,70 @@ impl Projection {
         (px.is_finite() && py.is_finite()).then_some((px, py))
     }
 
+    fn native_axis(&self, side: AxisSide) -> NativeAxisSpec {
+        let (x0, x1, y0, y1) = self.pixel_box;
+        match side {
+            AxisSide::Bottom => NativeAxisSpec {
+                range: self.x_range,
+                start: x0,
+                end: x1,
+                slot: 0,
+                name: "x-axis",
+            },
+            AxisSide::Left => NativeAxisSpec {
+                range: self.y_range,
+                start: y0,
+                end: y1,
+                slot: 1,
+                name: "y-axis",
+            },
+        }
+    }
+
+    fn validate_domain(range: (f64, f64), axis_name: &str) -> Result<(), crate::Error> {
+        if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
+            return Err(crate::Error::Data(
+                format!("{axis_name} has an invalid projection domain").into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_axis(&self, side: AxisSide) -> Result<(), crate::Error> {
+        let axis = self.native_axis(side);
+        Self::validate_domain(axis.range, axis.name)?;
+        Self::validate_domain(self.axis_mapping(side).scaled_range, axis.name)
+    }
+
+    fn validate_pixel_box(&self) -> Result<(), crate::Error> {
+        let (x0, x1, y0, y1) = self.pixel_box;
+        if ![x0, x1, y0, y1].into_iter().all(f64::is_finite) || x1 <= x0 || y1 <= y0 {
+            return Err(crate::Error::Data(
+                "panel has an invalid projection box".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn remap_axis_value(&self, slot: usize, value: f64) -> f64 {
+        match &self.transforms {
+            Some(t) => remap_category_slot(value, t.slot_remap[slot].as_deref()),
+            None => value,
+        }
+    }
+
+    fn try_project_native_axis(&self, side: AxisSide, value: f64) -> Result<f64, crate::Error> {
+        let axis = self.native_axis(side);
+        let value = self.remap_axis_value(axis.slot, value);
+        self.axis_mapping(side).try_project(
+            value,
+            axis.start,
+            axis.end,
+            self.category_counts[axis.slot],
+            axis.name,
+        )
+    }
+
     /// Fallibly project a numeric data coordinate `(x, y)` into math-style canvas space,
     /// propagating scale/coordinate errors and rejecting open breaks and invalid domains.
     pub(crate) fn try_project(&self, x: f64, y: f64) -> Result<(f64, f64), crate::Error> {
@@ -649,48 +722,18 @@ impl Projection {
                 "projected placement coordinates must be finite".into(),
             ));
         }
-        let (x_min, x_max) = self.x_range;
-        let (y_min, y_max) = self.y_range;
-        let (x0, x1, y0, y1) = self.pixel_box;
-        if !x_min.is_finite() || !x_max.is_finite() || x_min >= x_max {
-            return Err(crate::Error::Data(
-                "x-axis has an invalid projection domain".into(),
-            ));
-        }
-        if !y_min.is_finite() || !y_max.is_finite() || y_min >= y_max {
-            return Err(crate::Error::Data(
-                "y-axis has an invalid projection domain".into(),
-            ));
-        }
-        if ![x0, x1, y0, y1].into_iter().all(f64::is_finite) || x1 <= x0 || y1 <= y0 {
-            return Err(crate::Error::Data(
-                "panel has an invalid projection box".into(),
-            ));
-        }
-        let (x, y) = if let Some(t) = &self.transforms {
-            let x = remap_category_slot(x, t.slot_remap[0].as_deref());
-            let y = remap_category_slot(y, t.slot_remap[1].as_deref());
+        self.validate_axis(AxisSide::Bottom)?;
+        self.validate_axis(AxisSide::Left)?;
+        self.validate_pixel_box()?;
+        if let Some(t) = &self.transforms {
             if let Some(coords) = &t.coordinates {
+                let x = self.remap_axis_value(0, x);
+                let y = self.remap_axis_value(1, y);
                 return self.try_project_coordinates(t, coords, x, y);
             }
-            (x, y)
-        } else {
-            (x, y)
-        };
-        let px = self.axis_mapping(AxisSide::Bottom).try_project(
-            x,
-            x0,
-            x1,
-            self.category_counts[0],
-            "x-axis",
-        )?;
-        let py = self.axis_mapping(AxisSide::Left).try_project(
-            y,
-            y0,
-            y1,
-            self.category_counts[1],
-            "y-axis",
-        )?;
+        }
+        let px = self.try_project_native_axis(AxisSide::Bottom, x)?;
+        let py = self.try_project_native_axis(AxisSide::Left, y)?;
         Ok((px, py))
     }
 
@@ -711,32 +754,9 @@ impl Projection {
                     .into(),
             ));
         }
-        let (x0, x1, y0, y1) = self.pixel_box;
-        if ![x0, x1, y0, y1].into_iter().all(f64::is_finite) || x1 <= x0 || y1 <= y0 {
-            return Err(crate::Error::Data(
-                "panel has an invalid projection box".into(),
-            ));
-        }
-        let (range, start, end, axis_index, axis_name) = match side {
-            AxisSide::Bottom => (self.x_range, x0, x1, 0, "x-axis"),
-            AxisSide::Left => (self.y_range, y0, y1, 1, "y-axis"),
-        };
-        if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
-            return Err(crate::Error::Data(
-                format!("{axis_name} has an invalid projection domain").into(),
-            ));
-        }
-        let value = match &self.transforms {
-            Some(t) => remap_category_slot(value, t.slot_remap[axis_index].as_deref()),
-            None => value,
-        };
-        self.axis_mapping(side).try_project(
-            value,
-            start,
-            end,
-            self.category_counts[axis_index],
-            axis_name,
-        )
+        self.validate_pixel_box()?;
+        self.validate_axis(side)?;
+        self.try_project_native_axis(side, value)
     }
 
     fn try_project_coordinates(
