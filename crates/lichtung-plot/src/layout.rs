@@ -18,12 +18,14 @@ pub(crate) mod kernel;
 mod layout_rect;
 mod length;
 mod paint;
+mod panel_placement;
 pub(crate) mod rail;
 pub use layout_rect::{FreePanel, FreePanelTarget, LayoutRect};
 pub(crate) use length::TrackSizeKind;
 pub use length::{GridGap, Insets, Length, LengthUnit, TrackSize};
 pub(crate) use length::{GridGapPixels, ResolvedInsets};
 pub use paint::{BoundaryRef, PaintBatch, PaintBatchRef, PaintRole};
+pub use panel_placement::PanelPlacement;
 pub(crate) mod panel;
 mod path;
 mod place;
@@ -39,7 +41,7 @@ pub use position::PositionComponent;
 mod root_geometry;
 pub(crate) use path::PanelStep;
 pub use path::{MarginalRegion, PanelOrder, PanelPath};
-pub(crate) use report::FrozenCanvasLevelInfo;
+pub(crate) use report::{CapturedCanvasFreeNode, FrozenCanvasLevelInfo};
 pub use report::{
     GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutReport, LayoutRole, Rect, RectRef,
 };

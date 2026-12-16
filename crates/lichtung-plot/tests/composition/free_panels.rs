@@ -7,7 +7,7 @@ use lichtung_plot::{
         LayoutRect, LayoutRole, PanelOrder, PanelPath, PositionComponent, RectRef, TextPanel,
     },
     scales::{ColorChannel, ScaleChannel, ScaleRef},
-    Canvas, Color, Element, NumericValues, Plot, Text,
+    Canvas, Color, Element, Layer, NumericValues, Plot, Text,
 };
 
 fn scatter() -> Plot<lichtung_plot::kind::Scatter> {
@@ -473,5 +473,182 @@ fn free_panel_edits_reject_dependencies_and_bad_reorders() -> lichtung_plot::Res
         .move_free_panels(["free", "axis"], PanelOrder::before("axis"))
         .is_err());
     linked.remove_free_panels(["free", "axis"])?;
+    Ok(())
+}
+
+#[test]
+fn placement_free_items_share_identity_editing_order_and_report() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        layout::{BoxTarget, Insets, PlacePoint, Rect},
+        Theme,
+    };
+    let block = |color: [u8; 3]| -> lichtung_plot::Result<Element> {
+        Element::rect(0., 0., 40., 30.).map(|rect| {
+            rect.fill_paint(Color::rgb(color[0], color[1], color[2]))
+                .no_stroke()
+        })
+    };
+    let base = Theme::publication();
+    let flat = base
+        .customize()
+        .composition(base.composition().clone().root_padding(Insets::zero())?)
+        .build()?;
+    let canvas = Canvas::free()
+        .size(320, 240)
+        .theme(flat.clone())
+        .panel_at(block([245, 18, 73])?, ("pin", PlacePoint::xy(20., 10.)?))?
+        .panel_at(
+            block([22, 51, 187])?,
+            (
+                "box",
+                BoxTarget::corners(PlacePoint::xy(20., 10.)?, PlacePoint::xy(60., 40.)?),
+            ),
+        )?
+        .panel_at(
+            block([12, 205, 57])?,
+            ("flat", LayoutRect::pixels(20., 10., 40., 30.)?),
+        )?;
+    assert_eq!(
+        canvas
+            .free_panels()
+            .iter()
+            .map(|panel| panel.name().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["pin", "box", "flat"]
+    );
+    assert!(canvas.free_panels()[0].rect().is_none());
+    assert!(canvas.free_panels()[1].rect().is_none());
+    assert_eq!(
+        canvas.free_panels()[2].rect(),
+        Some(LayoutRect::pixels(20., 10., 40., 30.)?)
+    );
+    assert_eq!(canvas.get_rect("pin"), None);
+    assert!(canvas
+        .clone()
+        .set_rect("pin", LayoutRect::fraction(0., 0., 0.5, 0.5)?)
+        .is_err());
+    let ids = canvas
+        .free_panels()
+        .iter()
+        .map(|panel| panel.path().clone())
+        .collect::<Vec<_>>();
+    assert!(ids.iter().all(|id| !format!("{id:?}").is_empty()));
+
+    let out = canvas.render()?;
+    let pixels = out.pixels()?;
+    let offset = 12 * pixels.stride() + 24 * 4;
+    assert_eq!(&pixels.as_bytes()[offset..offset + 3], &[12, 205, 57]);
+    let report = out.layout_report()?;
+    assert!(report.paint_order().iter().any(|b| b.owner() == &ids[0]));
+    assert!(report.paint_order().iter().any(|b| b.owner() == &ids[1]));
+    assert_eq!(
+        report.rect(&RectRef::panel("box"))?,
+        Rect::new(20., 10., 40., 30.)?
+    );
+
+    let moved = canvas
+        .clone()
+        .move_free_panels(["pin"], PanelOrder::Above)?;
+    assert_eq!(moved.free_panels()[2].path(), &ids[0]);
+    let replaced = moved.replace_free_panel("box", block([12, 205, 57])?)?;
+    assert_eq!(replaced.free_panels()[0].path(), &ids[1]);
+    assert_eq!(replaced.free_panels()[0].name(), Some("box"));
+    let replaced = replaced.replace_free_panel(
+        "pin",
+        Placement::at(block([12, 205, 57])?, PlacePoint::xy(30., 20.)?)?,
+    )?;
+    assert_eq!(replaced.free_panels()[2].path(), &ids[0]);
+    assert!(replaced.free_panels()[2].rect().is_none());
+    Ok(())
+}
+
+#[test]
+fn placement_free_dependencies_validate_targets_content_and_external_suppliers(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ObjectFit, Placement},
+        coordinates::AxisScale,
+        layout::{Anchor, Insets, PlacePoint},
+        scales::ColorChannel,
+        Theme,
+    };
+    let block = |color: [u8; 3]| -> lichtung_plot::Result<Element> {
+        Element::rect(0., 0., 40., 30.).map(|rect| {
+            rect.fill_paint(Color::rgb(color[0], color[1], color[2]))
+                .no_stroke()
+        })
+    };
+    let base = Theme::publication();
+    let flat = base
+        .customize()
+        .composition(base.composition().clone().root_padding(Insets::zero())?)
+        .build()?;
+    let provider = Canvas::grid(1, 2)?
+        .size(620, 360)
+        .panel(0, 0, scatter())?
+        .panel_at(
+            scatter(),
+            ("donor", LayoutRect::pixels(360., 20., 220., 180.)?),
+        )?
+        .panel_placement((
+            "projected",
+            Placement::at(
+                block([245, 18, 73])?,
+                PlacePoint::project((0.5, 0.5))?.panel(PanelPath::from("donor"))?,
+            )?,
+        ))?
+        .panel_placement((
+            "targeted",
+            Placement::at(
+                block([22, 51, 187])?,
+                PlacePoint::on(RectRef::plot_area("donor"), Anchor::Center),
+            )?,
+        ))?;
+    assert!(provider.clone().remove_free_panels(["donor"]).is_err());
+    assert!(provider
+        .clone()
+        .replace_free_panel("donor", scatter())
+        .is_err());
+    let clean = provider.remove_free_panels(["donor", "projected", "targeted"])?;
+    assert!(clean.free_panels().is_empty());
+    clean.render()?;
+
+    // An external projection supplier resolves independently of a local same-name panel.
+    let supplier = Canvas::grid(1, 1)?
+        .size(420, 320)
+        .panel(
+            0,
+            0,
+            Plot::scatter(
+                NumericValues::new("x", [1., 10.]),
+                NumericValues::new("y", [1., 100.]),
+            )
+            .x_limits(1., 10.)
+            .y_limits(0., 100.)
+            .x_reversed(true)
+            .x_scale(AxisScale::function(|v| Ok(v * v), |v| Ok(v.sqrt()))),
+        )?
+        .name_panel(0, 0, "survey")?
+        .render()?;
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [2.]))?
+        .y(NumericValues::new("y", [20.]))?
+        .point_color(ColorChannel::fixed(Color::rgb(235, 7, 91)))?;
+    let local = Canvas::free()
+        .size(460, 260)
+        .theme(flat)
+        .panel_at(
+            scatter(),
+            ("survey", LayoutRect::pixels(0., 0., 200., 140.)?),
+        )?
+        .panel_placement(
+            Placement::boxed(layer, (240., 20., 200., 140.))?
+                .projection_from((&supplier, PanelPath::from("survey")))
+                .fit(ObjectFit::Fill),
+        )?;
+    let cleaned = local.remove_free_panels(["survey"])?;
+    assert_eq!(cleaned.free_panels().len(), 1);
+    cleaned.render()?;
     Ok(())
 }

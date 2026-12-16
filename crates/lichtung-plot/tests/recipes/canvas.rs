@@ -113,3 +113,51 @@ panels=[{row=0,column=0,native={binding="model"}}]
         .to_string();
     assert!(error.contains("formatting callback"), "{error}");
 }
+
+#[test]
+fn canvas_recipes_reject_at_box_and_named_free_placements() -> lichtung_plot::Result<()> {
+    let asset = ImageAsset::from_svg_bytes(b"<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='20' height='10' fill='red'/></svg>")?;
+    let at = Canvas::grid(1, 2)?
+        .reserve(0, 1, (40., 30.))?
+        .panel_placement(Placement::at(&asset, (5., 5.))?)?;
+    for scope in [
+        None,
+        Some(CanvasRecipeScope::Layout),
+        Some(CanvasRecipeScope::Style),
+    ] {
+        let error = match scope {
+            None => at.get_recipe(),
+            Some(scope) => at.get_recipe_with_scope(scope),
+        }
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("at/box") || error.contains("reserved-slot"),
+            "{error}"
+        );
+    }
+    let named = Canvas::grid(1, 2)?
+        .reserve(0, 1, (40., 30.))?
+        .panel_placement(("mark", Placement::in_slot(&asset, 0, 1)?))?;
+    let error = named.get_recipe().unwrap_err().to_string();
+    assert!(error.contains("named"), "{error}");
+    let boxed = Canvas::grid(1, 2)?
+        .reserve(0, 1, (40., 30.))?
+        .panel_placement(Placement::boxed(
+            &asset,
+            lichtung_plot::layout::RectRef::slot(0, 1),
+        )?)?;
+    let recipe = boxed.get_recipe()?;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("reserved-slot.toml");
+    recipe.write(&path)?;
+    let loaded = Recipe::read(&path)?;
+    let RecipeFigure::Canvas(restored) = loaded.build_with([("placement_0_asset", &asset)])? else {
+        panic!("Canvas");
+    };
+    assert_eq!(restored.free_panels().len(), 1);
+    assert!(restored.free_panels()[0].rect().is_none());
+    let style = boxed.get_recipe_with_scope(CanvasRecipeScope::Style)?;
+    assert!(boxed.clone().apply_style(&style).is_ok());
+    Ok(())
+}

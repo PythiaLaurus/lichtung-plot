@@ -444,7 +444,7 @@ def owner_contract(destination: str) -> None:
     panels = free.free_panels()
     assert_type(panels[0].path, PanelPath)
     assert_type(panels[0].name, str | None)
-    assert_type(panels[0].rect, LayoutRect)
+    assert_type(panels[0].rect, LayoutRect | None)
     assert_type(free.get_rect(panels[0].path), LayoutRect | None)
     assert_type(free.get_rect("free"), LayoutRect | None)
     assert_type(free.set_rect(panels[0].path, LayoutRect.pixels(0.0, 0.0, 120.0, 80.0)), Canvas)

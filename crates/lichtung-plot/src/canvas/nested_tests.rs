@@ -388,7 +388,7 @@ fn nested_reserved_slot_ownership_theme_and_non_coverage() -> crate::Result<()> 
         let bad = Placement::in_slot(&plot, r, c)?.slot_owner(o)?;
         assert!(editable.place_panel_placement(bad).is_err());
     }
-    assert!(editable.slot_placements().is_empty());
+    assert!(!editable.has_free_placements());
 
     let before = preps();
     editable.place_panel_placement(owned.clone())?;

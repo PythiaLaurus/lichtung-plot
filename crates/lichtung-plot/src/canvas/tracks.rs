@@ -606,6 +606,7 @@ fn owner_hard_minimum(
 }
 
 struct PreparedFreeRequirements {
+    orders: Vec<usize>,
     owners: Vec<ComponentAddress>,
     containers: Vec<ComponentAddress>,
     axis_owners: Vec<Option<ComponentAddress>>,
@@ -628,7 +629,8 @@ fn prepare_free_requirements(
     content: Option<&ContentSizing<'_, '_>>,
 ) -> Result<PreparedFreeRequirements, Error> {
     let grid_len = placements.grid_len();
-    let free_count = placements.free_count();
+    let layout_count = placements.layout_free_count();
+    let mut orders = Vec::new();
     let mut owners = Vec::new();
     let mut containers = Vec::new();
     let mut axis_owners = Vec::new();
@@ -637,19 +639,25 @@ fn prepare_free_requirements(
     let mut hard_x = Vec::new();
     let mut pref_x = Vec::new();
     let mut hard_y = Vec::new();
-    fit::reserve(&mut owners, free_count, "Canvas free panel owners")?;
-    fit::reserve(&mut containers, free_count, "Canvas free panel containers")?;
-    fit::reserve(&mut axis_owners, free_count, "Canvas free axis owners")?;
-    fit::reserve(&mut labels, free_count, "Canvas free panel labels")?;
-    fit::reserve(&mut minima, free_count, "Canvas free panel minima")?;
-    fit::reserve(&mut hard_x, free_count, "Canvas free panel hard widths")?;
+    fit::reserve(&mut orders, layout_count, "Canvas free panel orders")?;
+    fit::reserve(&mut owners, layout_count, "Canvas free panel owners")?;
+    fit::reserve(
+        &mut containers,
+        layout_count,
+        "Canvas free panel containers",
+    )?;
+    fit::reserve(&mut axis_owners, layout_count, "Canvas free axis owners")?;
+    fit::reserve(&mut labels, layout_count, "Canvas free panel labels")?;
+    fit::reserve(&mut minima, layout_count, "Canvas free panel minima")?;
+    fit::reserve(&mut hard_x, layout_count, "Canvas free panel hard widths")?;
     fit::reserve(
         &mut pref_x,
-        free_count,
+        layout_count,
         "Canvas free panel preferred widths",
     )?;
-    fit::reserve(&mut hard_y, free_count, "Canvas free panel hard heights")?;
-    for (order, free_owner) in placements.free_owners().iter().enumerate() {
+    fit::reserve(&mut hard_y, layout_count, "Canvas free panel hard heights")?;
+    for (order, free_owner) in placements.free_layout_owners() {
+        let rect = free_owner.rect().expect("layout free owner");
         let index = grid_len + order;
         let owner_addr = root.owner_address(index)?;
         let container_addr = root.owner_container_address(index)?;
@@ -784,14 +792,13 @@ fn prepare_free_requirements(
                 image.minimum(),
                 image.preferred_width(
                     content.is_some_and(|value| value.width.requires_fixed_width())
-                        && free_owner.rect.is_fraction(),
+                        && rect.is_fraction(),
                 )?,
             )
         } else if let Some(child_scope) = root.child_scope(index) {
             let child_round = round.expect("Canvas nested free panel round");
             let hard = super::sizing::nested_minimum(child_scope, child_round)?;
-            let preferred = if let Some(content) = content.filter(|_| free_owner.rect.is_fraction())
-            {
+            let preferred = if let Some(content) = content.filter(|_| rect.is_fraction()) {
                 super::sizing::nested_preferred_width(
                     child_scope,
                     content.round,
@@ -817,6 +824,7 @@ fn prepare_free_requirements(
         let raw_hard_w = required(hard.0)?;
         let raw_pref_w = required(preferred_width.max(hard.0))?;
         let raw_hard_h = required(hard.1)?;
+        orders.push(order);
         owners.push(owner_addr);
         containers.push(container_addr);
         axis_owners.push(axis_addr);
@@ -827,6 +835,7 @@ fn prepare_free_requirements(
         hard_y.push(raw_hard_h);
     }
     Ok(PreparedFreeRequirements {
+        orders,
         owners,
         containers,
         axis_owners,
@@ -853,8 +862,10 @@ fn resolve_free_width_miss(
     fallback: crate::layout::fit::FitFailure,
 ) -> Result<crate::layout::fit::FitFailure, Error> {
     let mut least = None;
-    for (order, free_owner) in placements.free_owners().iter().enumerate() {
-        if total.is_none() && !free_owner.rect.is_pixels() {
+    for (pos, &order) in prepared.orders.iter().enumerate() {
+        let free_owner = &placements.free_owners()[order];
+        let rect = free_owner.rect().expect("layout free owner");
+        if total.is_none() && !rect.is_pixels() {
             continue;
         }
         let index = placements.grid_len() + order;
@@ -867,18 +878,18 @@ fn resolve_free_width_miss(
             continue;
         }
         let span_q = crate::layout::kernel::free_axis_span(
-            free_owner.rect,
+            rect,
             CutAxisKind::Columns,
             origin_q,
             total.unwrap_or(0),
         )?;
-        if span_q <= 0 || span_q >= prepared.hard_x[order] {
+        if span_q <= 0 || span_q >= prepared.hard_x[pos] {
             continue;
         }
-        let owner = FitScope::new(&prepared.containers[order], scope.ordinal);
+        let owner = FitScope::new(&prepared.containers[pos], scope.ordinal);
         let constraints = crate::layout::Constraints::new(0.0, Some(pixels(span_q)), 0.0, None)?;
         if let FitOutcome::Miss(mut failure) = element.measure_plan(constraints, &owner, request)? {
-            failure.message = format!("Canvas {}: {}", prepared.labels[order], failure.message);
+            failure.message = format!("Canvas {}: {}", prepared.labels[pos], failure.message);
             crate::layout::fit::FitFailure::retain_least(&mut least, failure);
         }
     }
@@ -892,24 +903,67 @@ fn free_x_requirements<'a>(
     let mut reqs = Vec::new();
     fit::reserve(
         &mut reqs,
-        placements.free_count(),
+        prepared.orders.len(),
         "Canvas free column requirements",
     )?;
-    for (order, free_owner) in placements.free_owners().iter().enumerate() {
-        let (address, kind) = match &prepared.axis_owners[order] {
+    for (pos, &order) in prepared.orders.iter().enumerate() {
+        let free_owner = &placements.free_owners()[order];
+        let (address, kind) = match &prepared.axis_owners[pos] {
             Some(axis_address) => (axis_address, FitKind::Tick),
-            None => (&prepared.owners[order], FitKind::TrackOrResidual),
+            None => (&prepared.owners[pos], FitKind::TrackOrResidual),
         };
         reqs.push(FreeAxisRequirement {
-            rect: free_owner.rect,
-            hard: prepared.hard_x[order],
-            preferred: prepared.pref_x[order],
+            rect: free_owner.rect().expect("layout free owner"),
+            hard: prepared.hard_x[pos],
+            preferred: prepared.pref_x[pos],
             kind,
             address,
-            label: &prepared.labels[order],
+            label: &prepared.labels[pos],
         });
     }
     Ok(reqs)
+}
+
+fn build_free_assignment(
+    placements: &super::placement::Placements,
+    prepared: &PreparedFreeRequirements,
+    boxes: Vec<PixelRect>,
+    y_upper_clamped: bool,
+) -> Result<FreeAssignment, Error> {
+    let free_count = placements.free_count();
+    let mut owners = Vec::new();
+    fit::reserve(&mut owners, free_count, "Canvas free panel boxes")?;
+    owners.resize(free_count, None);
+    let mut minima = Vec::new();
+    fit::reserve(&mut minima, free_count, "Canvas free panel minima")?;
+    minima.resize(free_count, None);
+    if boxes.len() != prepared.orders.len() || prepared.orders.len() != prepared.minima.len() {
+        return Err(Error::Render(
+            "Canvas free panel assignment count mismatch".into(),
+        ));
+    }
+    for ((order, box_rect), minimum) in prepared
+        .orders
+        .iter()
+        .copied()
+        .zip(boxes)
+        .zip(prepared.minima.iter().copied())
+    {
+        crate::operation::check()?;
+        let slot = owners
+            .get_mut(order)
+            .ok_or_else(|| Error::Render("Canvas free panel order out of bounds".into()))?;
+        *slot = Some(box_rect);
+        let minimum_slot = minima
+            .get_mut(order)
+            .ok_or_else(|| Error::Render("Canvas free panel order out of bounds".into()))?;
+        *minimum_slot = Some(minimum);
+    }
+    Ok(FreeAssignment {
+        owners,
+        minima,
+        y_upper_clamped,
+    })
 }
 
 #[expect(
@@ -928,12 +982,14 @@ fn free_y_requirements<'a>(
     let mut reqs = Vec::new();
     fit::reserve(
         &mut reqs,
-        placements.free_count(),
+        prepared.orders.len(),
         "Canvas free row requirements",
     )?;
-    for (order, free_owner) in placements.free_owners().iter().enumerate() {
+    for (pos, &order) in prepared.orders.iter().enumerate() {
+        let free_owner = &placements.free_owners()[order];
+        let rect = free_owner.rect().expect("layout free owner");
         let index = grid_len + order;
-        let (rel_x0, rel_x1) = x_intervals[order];
+        let (rel_x0, rel_x1) = x_intervals[pos];
         let width = pixels(checked(i128::from(rel_x1) - i128::from(rel_x0))?);
         let guide = root.guide_panel(index);
         let preferred_height = if content.is_none() && guide.is_none() {
@@ -961,7 +1017,7 @@ fn free_y_requirements<'a>(
                 super::sizing::axis_inputs(root, registered, content.round, content.initial_sizing),
                 root.canvas_guide_use(index, registered),
                 content.round,
-                &prepared.owners[order],
+                &prepared.owners[pos],
                 [0; 4],
                 content.measurements,
                 &dependencies,
@@ -972,9 +1028,9 @@ fn free_y_requirements<'a>(
             placements
                 .axis(index)
                 .expect("prepared axis")
-                .preferred_height(*intrinsic, &prepared.containers[order], content.round)?
+                .preferred_height(*intrinsic, &prepared.containers[pos], content.round)?
         } else if let Some(text) = placements.text(index) {
-            if free_owner.rect.is_fraction() {
+            if rect.is_fraction() {
                 super::text_panel::natural_height(text, width, request)?
             } else {
                 0.0
@@ -982,8 +1038,8 @@ fn free_y_requirements<'a>(
         } else if let Some(super::PanelIntrinsics::Element(element)) =
             root.canvas_panels()[index].as_ref()
         {
-            if free_owner.rect.is_fraction() {
-                let scope = FitScope::new(&prepared.containers[order], 0);
+            if rect.is_fraction() {
+                let scope = FitScope::new(&prepared.containers[pos], 0);
                 match element.natural_height(width, &scope, request)? {
                     FitOutcome::Measured(height) => height,
                     FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
@@ -992,13 +1048,13 @@ fn free_y_requirements<'a>(
                 0.0
             }
         } else if let Some(image) = placements.fixed(index) {
-            if free_owner.rect.is_fraction() {
+            if rect.is_fraction() {
                 image.preferred_height(width)?
             } else {
                 0.0
             }
         } else if let Some(child_scope) = root.child_scope(index) {
-            if let Some(content) = content.filter(|_| free_owner.rect.is_fraction()) {
+            if let Some(content) = content.filter(|_| rect.is_fraction()) {
                 super::sizing::nested_preferred_height(
                     child_scope,
                     width,
@@ -1020,18 +1076,18 @@ fn free_y_requirements<'a>(
                 }
             }
         };
-        let pref_q = required(preferred_height)?.max(prepared.hard_y[order]);
-        let (address, kind) = match &prepared.axis_owners[order] {
+        let pref_q = required(preferred_height)?.max(prepared.hard_y[pos]);
+        let (address, kind) = match &prepared.axis_owners[pos] {
             Some(axis_address) => (axis_address, FitKind::Tick),
-            None => (&prepared.owners[order], FitKind::TrackOrResidual),
+            None => (&prepared.owners[pos], FitKind::TrackOrResidual),
         };
         reqs.push(FreeAxisRequirement {
-            rect: free_owner.rect,
-            hard: prepared.hard_y[order],
+            rect,
+            hard: prepared.hard_y[pos],
             preferred: pref_q,
             kind,
             address,
-            label: &prepared.labels[order],
+            label: &prepared.labels[pos],
         });
     }
     Ok(FitOutcome::Measured(reqs))
@@ -1227,47 +1283,57 @@ pub(super) fn minimum(
             }
         }
     }
-    if placements.has_free_panels() {
+    if placements.has_layout_free_panels() {
         let grid_len = placements.grid_len();
-        let free_count = placements.free_count();
+        let layout_count = placements.layout_free_count();
+        let orders = crate::data::source::collect_source(
+            placements.free_layout_owners().map(|(order, _)| Ok(order)),
+        )?;
         let owners = crate::data::source::collect_source(
-            (0..free_count).map(|order| root.owner_address(grid_len + order)),
+            orders
+                .iter()
+                .map(|&order| root.owner_address(grid_len + order)),
         )?;
         let containers = crate::data::source::collect_source(
-            (0..free_count).map(|order| root.owner_container_address(grid_len + order)),
+            orders
+                .iter()
+                .map(|&order| root.owner_container_address(grid_len + order)),
         )?;
-        let axis_owners = crate::data::source::collect_source((0..free_count).map(|order| {
-            placements
-                .axis(grid_len + order)
-                .map(|axis| axis.address(&containers[order]))
-                .transpose()
-        }))?;
-        let labels = crate::data::source::collect_source((0..free_count).map(|order| {
+        let axis_owners =
+            crate::data::source::collect_source(orders.iter().enumerate().map(|(pos, &order)| {
+                placements
+                    .axis(grid_len + order)
+                    .map(|axis| axis.address(&containers[pos]))
+                    .transpose()
+            }))?;
+        let labels = crate::data::source::collect_source(orders.iter().map(|&order| {
             Ok(placements.owner_label_prefixed(&root.prefix_path(), grid_len + order))
         }))?;
         let mut free_reqs = [Vec::new(), Vec::new()];
-        fit::reserve(&mut free_reqs[0], free_count, "Canvas free minimum x")?;
-        fit::reserve(&mut free_reqs[1], free_count, "Canvas free minimum y")?;
-        for (order, free_owner) in placements.free_owners().iter().enumerate() {
+        fit::reserve(&mut free_reqs[0], layout_count, "Canvas free minimum x")?;
+        fit::reserve(&mut free_reqs[1], layout_count, "Canvas free minimum y")?;
+        for (pos, &order) in orders.iter().enumerate() {
             let index = grid_len + order;
+            let free_owner = &placements.free_owners()[order];
+            let rect = free_owner.rect().expect("layout free owner");
             let Some(hard) =
-                owner_hard_minimum(placements, root, round, request, index, &containers[order])?
+                owner_hard_minimum(placements, root, round, request, index, &containers[pos])?
             else {
                 continue;
             };
-            let (address, kind) = match &axis_owners[order] {
+            let (address, kind) = match &axis_owners[pos] {
                 Some(axis_address) => (axis_address, FitKind::Tick),
-                None => (&owners[order], FitKind::TrackOrResidual),
+                None => (&owners[pos], FitKind::TrackOrResidual),
             };
             for (axis, span) in [hard.0, hard.1].into_iter().enumerate() {
                 let hard_q = required(span)?;
                 free_reqs[axis].push(FreeAxisRequirement {
-                    rect: free_owner.rect,
+                    rect,
                     hard: hard_q,
                     preferred: hard_q,
                     kind,
                     address,
-                    label: &labels[order],
+                    label: &labels[pos],
                 });
             }
         }
@@ -1300,8 +1366,8 @@ pub(super) fn minimum(
 }
 
 pub(super) struct FreeAssignment {
-    pub owners: Vec<PixelRect>,
-    pub minima: Vec<(f64, f64)>,
+    pub owners: Vec<Option<PixelRect>>,
+    pub minima: Vec<Option<(f64, f64)>>,
     pub y_upper_clamped: bool,
 }
 
@@ -1319,13 +1385,13 @@ pub(super) struct CanvasGridAssignment {
 }
 
 impl CanvasGridAssignment {
-    pub(super) fn free_owners(&self) -> &[PixelRect] {
+    pub(super) fn free_owners(&self) -> &[Option<PixelRect>] {
         self.free
             .as_deref()
             .map_or(&[], |free| free.owners.as_slice())
     }
 
-    pub(super) fn free_owner_minima(&self) -> &[(f64, f64)] {
+    pub(super) fn free_owner_minima(&self) -> &[Option<(f64, f64)>] {
         self.free
             .as_deref()
             .map_or(&[], |free| free.minima.as_slice())
@@ -1341,7 +1407,10 @@ impl CanvasGridAssignment {
         if index < self.owners.len() {
             self.owners[index]
         } else {
-            self.free_owners().get(index - self.owners.len()).copied()
+            self.free_owners()
+                .get(index - self.owners.len())
+                .copied()
+                .flatten()
         }
     }
 
@@ -1358,7 +1427,7 @@ impl CanvasGridAssignment {
         let mut all = Vec::new();
         fit::reserve(&mut all, total, "Canvas combined owners")?;
         all.extend_from_slice(&self.owners);
-        all.extend(free_owners.iter().copied().map(Some));
+        all.extend_from_slice(free_owners);
         Ok(std::borrow::Cow::Owned(all))
     }
 
@@ -1373,7 +1442,9 @@ impl CanvasGridAssignment {
         if !free_owners.is_empty() {
             round.observe_count(free_owners.len())?;
             for &rect in free_owners {
-                round.observe_box(rect)?;
+                if let Some(rect) = rect {
+                    round.observe_box(rect)?;
+                }
             }
         }
         Ok(())
@@ -1568,7 +1639,7 @@ fn measure_free_only(
     content: Option<&ContentSizing<'_, '_>>,
     phase: Phase,
 ) -> Result<FitOutcome<Measurement>, Error> {
-    if !placements.has_free_panels() {
+    if !placements.has_layout_free_panels() {
         return Err(Error::Render(
             "Canvas::free() has no placed free panels".into(),
         ));
@@ -1668,15 +1739,12 @@ fn measure_free_only(
         &free_x.intervals,
         &free_y.intervals,
     )?;
+    let free = build_free_assignment(placements, &prepared, free_owners, free_y.upper_clamped)?;
     Ok(FitOutcome::Measured(Measurement::Complete(
         CanvasGridAssignment {
             owners: Vec::new(),
             owner_minima: Vec::new(),
-            free: Some(Box::new(FreeAssignment {
-                owners: free_owners,
-                minima: prepared.minima,
-                y_upper_clamped: free_y.upper_clamped,
-            })),
+            free: Some(Box::new(free)),
             tracks: None,
             headers: Vec::new(),
             row_titles: Vec::new(),
@@ -1717,7 +1785,7 @@ fn measure(
         ));
     }
     if !placements.is_grid() {
-        if !placements.has_free_panels() {
+        if !placements.has_layout_free_panels() {
             return Ok(FitOutcome::Measured(match phase {
                 Phase::Columns => Measurement::Columns(outer.width(), None),
                 Phase::Complete => Measurement::Complete(CanvasGridAssignment {
@@ -2434,7 +2502,9 @@ fn measure(
         (alloc.inner_sizes, x_positions, grid_width_q, x_upper_max_q)
     };
     let content_left_q = nearest_spatial_quanta(header_outer.x0)?;
-    let (prepared_free, free_x_alloc, grid_width, x_upper_max) = if placements.has_free_panels() {
+    let (prepared_free, free_x_alloc, grid_width, x_upper_max) = if placements
+        .has_layout_free_panels()
+    {
         let prepared = prepare_free_requirements(placements, root, round, request, content)?;
         let column_reqs = free_x_requirements(placements, &prepared)?;
         let natural_width = content.is_some_and(|value| value.width.is_natural());
@@ -2886,12 +2956,9 @@ fn measure(
             &free_x.intervals,
             &free_y.intervals,
         )?;
+        let free = build_free_assignment(placements, &prepared, free_owners, free_y.upper_clamped)?;
         (
-            Some(Box::new(FreeAssignment {
-                owners: free_owners,
-                minima: prepared.minima,
-                y_upper_clamped: free_y.upper_clamped,
-            })),
+            Some(Box::new(free)),
             pixels(total_h_q),
             y_upper_max_q.map(pixels),
         )

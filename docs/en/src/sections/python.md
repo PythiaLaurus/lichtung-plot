@@ -71,9 +71,10 @@ cuts.
 `Canvas.free()` creates a gridless canvas; place panels with
 `canvas.panel(item, *, rect, name=None)` using a bare fractional
 `(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
-`.pixels(...)`. `free_panels()` returns declared panels in order with their
-canonical `PanelPath`, optional name and `LayoutRect`; `get_rect(path)` reads a
-declaration and `set_rect(path, new_rect)` returns the same canvas. Named and
+`.pixels(...)`. `free_panels()` returns declared free items in order with their
+canonical `PanelPath`, optional name and optional declared `LayoutRect`
+(`None` for placement free items); `get_rect(path)` reads a declaration and
+`set_rect(path, new_rect)` returns the same canvas for LayoutRect declarations. Named and
 unnamed free panels work alongside grid/split panels; `RectRef.panel(path)` in
 `Output.layout_report()` reports the frozen measured `Rect`, not the authored
 rectangle. Existing grid panel calls, named templates and image options remain,

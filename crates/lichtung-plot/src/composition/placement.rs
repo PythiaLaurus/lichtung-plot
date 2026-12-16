@@ -791,7 +791,10 @@ pub(super) enum Target {
 }
 
 impl Target {
-    pub(crate) fn visit_panel_paths(&self, visit: &mut impl FnMut(&crate::layout::PanelPath)) -> bool {
+    pub(crate) fn visit_panel_paths(
+        &self,
+        visit: &mut impl FnMut(&crate::layout::PanelPath),
+    ) -> bool {
         match self {
             Self::At(point) => point.visit_panel_paths(visit),
             Self::Box(target) => target.visit_panel_paths(visit),
@@ -930,6 +933,12 @@ impl Placement {
         self
     }
 
+    pub(crate) fn replaced_source(mut self, source: CompositionSource) -> Result<Self> {
+        self.source = source;
+        self.validate()?;
+        Ok(self)
+    }
+
     pub(crate) fn boundary(&self) -> Option<&BoundaryRef> {
         self.boundary.as_ref()
     }
@@ -939,6 +948,38 @@ impl Placement {
         visit: &mut impl FnMut(&crate::layout::PanelPath),
     ) -> bool {
         self.target.visit_panel_paths(visit)
+    }
+
+    pub(crate) fn visit_source_panel_paths(
+        &self,
+        visit: &mut impl FnMut(&crate::layout::PanelPath),
+    ) {
+        match &self.source.0 {
+            Source::Plot(plot) => {
+                for grid in plot.grid_lines_spec() {
+                    if let Some(reference) = grid.get_axis().borrowed_ref() {
+                        visit(&reference.path);
+                    }
+                }
+            }
+            Source::Axis(axis) => {
+                if let Some(reference) = axis.borrowed_ref() {
+                    visit(&reference.path);
+                }
+            }
+            Source::Guide(super::guide::Source::Legend(legend)) => {
+                if let crate::guides::LegendSource::Panel(path) = legend.source() {
+                    visit(path);
+                }
+            }
+            Source::Guide(super::guide::Source::Symbol(_))
+            | Source::Canvas(_)
+            | Source::Text(_)
+            | Source::Fixed(_)
+            | Source::Element(_)
+            | Source::Drawn(_)
+            | Source::DrawnRef(_) => {}
+        }
     }
 
     pub(crate) fn content_borrows_unique_base_projection(&self) -> bool {

@@ -206,12 +206,12 @@ pub(crate) fn capture_selected(
 ) -> Result<TextReplayPlan, Error> {
     let has_root_slot_placements = matches!(
         root.source,
-        RootSource::Canvas(canvas) if !canvas.slot_placements().is_empty()
+        RootSource::Canvas(canvas) if canvas.has_free_placements()
     );
     let has_nested_slot_placements = root
         .nested_canvases
         .iter()
-        .any(|level| !level.canvas.slot_placements().is_empty());
+        .any(|level| level.canvas.has_free_placements());
     let has_slot_placements = has_root_slot_placements || has_nested_slot_placements;
     let (winning_panels, projection_index) =
         capture_winning_panel_projections(root, &plan, has_slot_placements)?;
@@ -223,35 +223,53 @@ pub(crate) fn capture_selected(
             .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
         guard.set_panels(std::sync::Arc::clone(&winning_panels));
     }
-    let report = crate::layout::LayoutReport::capture(root, &plan)?;
-    let render_report = report.clone();
+    let provisional_report = crate::layout::LayoutReport::capture(root, &plan, &[])?;
     let root_drawn_ref = matches!(
         root.source,
         RootSource::Canvas(canvas)
             if canvas
-                .slot_placements()
-                .iter()
-                .any(|placement| placement.live_element_ref().is_some())
+                .free_placement_items()
+                .any(|(_, placement)| placement.live_element_ref().is_some())
     );
     let needs_drawn_entries = has_slot_placements
         && (root_drawn_ref
             || root.nested_canvases.iter().any(|level| {
                 level
                     .canvas
-                    .slot_placements()
-                    .iter()
-                    .any(|placement| placement.live_element_ref().is_some())
+                    .free_placement_items()
+                    .any(|(_, placement)| placement.live_element_ref().is_some())
             }));
     let retained_fonts = if needs_drawn_entries {
         Some(verifier.retain_fonts().map_err(Error::from)?)
     } else {
         None
     };
+    let (prepared_placements, captured_free_nodes): (
+        crate::canvas::PreparedCanvasPlacements,
+        Vec<crate::layout::CapturedCanvasFreeNode>,
+    ) = if has_slot_placements {
+        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+        let prepared = crate::canvas::prepare_captured_canvas_placements(
+            root,
+            &plan,
+            &provisional_report,
+            &winning_panels,
+            projection_index.as_ref(),
+            retained_fonts.as_ref(),
+        )?;
+        crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
+        prepared
+    } else {
+        (crate::canvas::PreparedCanvasPlacements::new(), Vec::new())
+    };
+    let report = crate::layout::LayoutReport::capture(root, &plan, &captured_free_nodes)?;
+    let render_report = report.clone();
     let placement_context = crate::canvas::CapturedSlotPlacementContext::new(
         &render_report,
         &winning_panels,
         projection_index.as_ref(),
         retained_fonts.as_ref(),
+        Some(&prepared_placements),
     );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
     let capture = Some((report, texts));

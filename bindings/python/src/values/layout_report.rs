@@ -142,10 +142,8 @@ impl PyFreePanel {
         self.native.name()
     }
     #[getter]
-    fn rect(&self) -> PyLayoutRect {
-        PyLayoutRect {
-            native: self.native.rect(),
-        }
+    fn rect(&self) -> Option<PyLayoutRect> {
+        self.native.rect().map(|native| PyLayoutRect { native })
     }
 }
 

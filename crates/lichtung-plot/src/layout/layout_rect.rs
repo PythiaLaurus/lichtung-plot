@@ -247,17 +247,18 @@ where
     }
 }
 
-/// One declared free panel in a Canvas, retaining its stable canonical path,
-/// optional unique name, and declared [`LayoutRect`].
+/// One declared free item in a Canvas, retaining its stable canonical path,
+/// optional unique name, and declared [`LayoutRect`] when it was registered
+/// with one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FreePanel {
     path: PanelPath,
     name: Option<Arc<str>>,
-    rect: LayoutRect,
+    rect: Option<LayoutRect>,
 }
 
 impl FreePanel {
-    pub(crate) fn new(path: PanelPath, name: Option<Arc<str>>, rect: LayoutRect) -> Self {
+    pub(crate) fn new(path: PanelPath, name: Option<Arc<str>>, rect: Option<LayoutRect>) -> Self {
         Self { path, name, rect }
     }
 
@@ -273,9 +274,10 @@ impl FreePanel {
         self.name.as_deref()
     }
 
-    /// Declared [`LayoutRect`] relative to the parent content box.
+    /// Declared [`LayoutRect`] relative to the parent content box, if this
+    /// free item was registered through [`LayoutRect`].
     #[must_use]
-    pub const fn rect(&self) -> LayoutRect {
+    pub const fn rect(&self) -> Option<LayoutRect> {
         self.rect
     }
 }

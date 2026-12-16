@@ -57,9 +57,9 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 
 `Canvas.free()` 创建无网格画布；用 `canvas.panel(item, *, rect, name=None)`
 放置面板，`rect` 可为父内容框比例四元组或 `layout.LayoutRect.fraction(...)`／
-`.pixels(...)`。`free_panels()` 按声明顺序返回带有真实 `PanelPath`、可选名称和
-`LayoutRect` 的面板；`get_rect(path)` 读取声明，`set_rect(path, new_rect)` 返回原
-Canvas。有名与无名自由板可与 grid／split 同画面使用；`Output.layout_report()` 中
+`.pixels(...)`。`free_panels()` 按声明顺序返回带有真实 `PanelPath`、可选名称和可选声明
+`LayoutRect`（placement 自由项为 `None`）的自由项；`get_rect(path)` 读取声明，
+`set_rect(path, new_rect)` 对 LayoutRect 声明返回原 Canvas。有名与无名自由板可与 grid／split 同画面使用；`Output.layout_report()` 中
 `RectRef.panel(path)` 给出冻结实测的 `Rect`，区别于作者声明的矩形。原网格面板调用、
 具名模板和图片选项保持不变，混用或非法输入会明确报错。
 

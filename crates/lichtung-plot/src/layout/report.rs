@@ -208,9 +208,9 @@ impl RectRef {
         match &self.0 {
             RefKind::Viewport => {}
             RefKind::Slot { owner, .. } => visit(owner),
-            RefKind::Panel(path)
-            | RefKind::PlotArea(path)
-            | RefKind::Decoration(path, ..) => visit(path),
+            RefKind::Panel(path) | RefKind::PlotArea(path) | RefKind::Decoration(path, ..) => {
+                visit(path);
+            }
         }
     }
 
@@ -711,6 +711,16 @@ impl GridCellReport {
     }
 }
 
+/// One captured placement free-item report node supplied by the lifecycle.
+#[derive(Debug, Clone)]
+pub(crate) struct CapturedCanvasFreeNode {
+    pub(crate) level_id: usize,
+    pub(crate) order: usize,
+    pub(crate) owner: PanelPath,
+    pub(crate) role: LayoutRole,
+    pub(crate) frame: Rect,
+}
+
 /// Frozen canonical topology of one Canvas level for path resolution.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FrozenCanvasLevelInfo {
@@ -757,6 +767,7 @@ impl LayoutReport {
     pub(crate) fn capture(
         root: &crate::orchestrator::root::Root<'_>,
         plan: &crate::orchestrator::plan::MeasuredOwnedPlan,
+        captured_free_nodes: &[CapturedCanvasFreeNode],
     ) -> Result<Self> {
         use crate::orchestrator::{plan::MeasuredRootContent, root::RootSource};
         let (width, viewport_height) = plan.size.dimensions()?;
@@ -794,7 +805,7 @@ impl LayoutReport {
             (MeasuredRootContent::Canvas(plan), RootSource::Canvas(source)) => {
                 let scope = crate::canvas::CanvasScope::root(root);
                 let (grid, free_nodes, grid_cells, levels) =
-                    source.report_layout(scope, plan, height)?;
+                    source.report_layout(scope, plan, height, captured_free_nodes)?;
                 if let Some(grid) = grid {
                     node.children.push(grid);
                 }
