@@ -197,6 +197,11 @@ impl ResolvedLegend {
     }
 }
 
+pub(crate) struct MeasuredPlotRail {
+    pub(crate) track: PixelRect,
+    pub(crate) panel: crate::canvas::element_panel::ElementPanelPlan,
+}
+
 pub(crate) struct MeasuredPlotPlan {
     pub(crate) plot_id: crate::orchestrator::registration::PlotOccurrenceId,
     pub(crate) panel_path: crate::layout::PanelPath,
@@ -207,6 +212,7 @@ pub(crate) struct MeasuredPlotPlan {
     pub(crate) result: PlotRenderResult,
     pub(crate) legend: Option<ResolvedLegend>,
     pub(crate) layers: Option<PlotLayerNames>,
+    pub(crate) rails: Vec<MeasuredPlotRail>,
     pub(crate) surface: crate::Color,
 }
 
@@ -348,6 +354,35 @@ pub(crate) fn plan_plot(
         &request,
         entry.ranges(),
     )?;
+    let rail_split = if let Some(rails) = factory
+        .intrinsic
+        .rail_set()
+        .filter(|rails| !rails.rails.is_empty())
+    {
+        let gutters = round.assigned_axis_gutters(address);
+        let ink = round.insets(address, FeedbackKind::OwnedInk);
+        let minimum_for_rails = (
+            minimum.0 + gutters[0] + gutters[1] + ink[0] + ink[1],
+            minimum.1 + gutters[2] + gutters[3] + ink[2] + ink[3],
+        );
+        match crate::layout::rail::allocate_tracks(
+            entry.frame,
+            rails,
+            minimum_for_rails,
+            &request,
+            address,
+        )? {
+            FitOutcome::Measured(split) => Some(split),
+            FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+        }
+    } else {
+        None
+    };
+    if let Some(split) = &rail_split {
+        entry.frame = split.content;
+        entry.body = split.content;
+        entry.axis_label_width = split.content.width();
+    }
     let position = plot.legend_position_spec();
     let bypass_outside_guide = role == LegendRole::Suppressed
         || discrete_guide.is_none()
@@ -390,6 +425,7 @@ pub(crate) fn plan_plot(
             None,
             entry.frame,
             entry.content_preference,
+            rail_split.as_ref(),
         );
     }
     let initial_scope = FitScope::new(address, 0);
@@ -420,6 +456,7 @@ pub(crate) fn plan_plot(
             Some((discovery_assignment, discovered, discovery)),
             entry.frame,
             entry.content_preference,
+            rail_split.as_ref(),
         );
     }
     let automatic_edges = [
@@ -560,6 +597,7 @@ pub(crate) fn plan_plot(
                 None,
                 trial_frame.0,
                 trial_frame.1,
+                rail_split.as_ref(),
             )?;
             let plan = match outcome {
                 FitOutcome::Measured(plan) => plan,
@@ -794,6 +832,7 @@ fn plan_plot_attempt(
     initial: Option<(PlotMeasureAssignment, PlotRenderResult, GeometrySnapshot)>,
     frame_box: PixelRect,
     content_preference: Option<f64>,
+    rail_split: Option<&crate::layout::rail::RailSplit>,
 ) -> Result<crate::layout::fit::FitOutcome<std::sync::Arc<MeasuredPlotPlan>>, Error> {
     use crate::layout::fit::FitOutcome;
     let scope = FitScope::new(address, round.attempt_ordinal(address));
@@ -1390,7 +1429,10 @@ fn plan_plot_attempt(
         crate::layout::fit::FitOutcome::Miss(reason) => {
             // Content height and outside flow use consumed insets. Changed
             // gutters must reach their parent before residual height is final.
-            if selected.content_height || (is_outside(position) && resolved.is_some()) {
+            if selected.content_height
+                || (is_outside(position) && resolved.is_some())
+                || (rail_split.is_some() && (gutter_request.is_some() || ink_request.is_some()))
+            {
                 round.miss(
                     address,
                     reason.reason.kind,
@@ -1677,23 +1719,140 @@ fn plan_plot_attempt(
     }
     geometry.observe_feedback(round)?;
     selected.insets = insets;
+    let base_preference_height =
+        crate::orchestrator::assignment::completion_frame(kind, &selected, &result).height();
+    let preference_height = if let Some(split) = rail_split {
+        let mut top_bottom = 0.0_f64;
+        let mut left_right = 0.0_f64;
+        if let Some(set) = factory.intrinsic.rail_set() {
+            for track in &split.tracks {
+                let rail = &set.rails[track.index];
+                let (hard, pref) = rail
+                    .intrinsic
+                    .hard_and_preferred()
+                    .unwrap_or(((0.0, 0.0), (0.0, 0.0)));
+                if track.side.is_horizontal() {
+                    top_bottom += track.track.height() + track.gap;
+                    continue;
+                }
+                let mut height = pref.1.max(hard.1);
+                if rail.intrinsic.width_dependent() {
+                    let rail_address = address.child(
+                        AddressRole::ComponentRail,
+                        u32::try_from(track.index).map_err(|_| {
+                            Error::Render("component rail address overflowed".into())
+                        })?,
+                    )?;
+                    let rail_scope = FitScope::new(&rail_address, scope.ordinal);
+                    height = match rail.intrinsic.natural_height(
+                        track.track.width(),
+                        &rail_scope,
+                        &request,
+                    )? {
+                        FitOutcome::Measured(value) => value.max(hard.1),
+                        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                    };
+                }
+                left_right = left_right.max(height);
+            }
+        }
+        base_preference_height.max(left_right) + top_bottom
+    } else {
+        base_preference_height
+    };
     let preference = selected.content_height.then(|| {
         std::sync::Arc::new(crate::orchestrator::assignment::PlotFrameHeightPreference {
-            height: crate::orchestrator::assignment::completion_frame(kind, &selected, &result)
-                .height(),
+            height: preference_height,
         })
     });
     let layers = PlotLayerNames::prepare(&factory.context(&selected, guides, &scope)?)?;
+    let panel_path = factory.registered.scope.panel_path();
+    let mut rails = Vec::new();
+    if let (Some(split), Some(set)) = (rail_split, factory.intrinsic.rail_set()) {
+        let (root_w, root_h) = selected.dimensions.canvas_size().layout_dimensions()?;
+        let (root_id, ancestors, placement_id, declaring_panel) =
+            result.primary_context.as_ref().map_or_else(
+                || {
+                    (
+                        factory.registered.source.identity.clone(),
+                        crate::elements::AncestorChain::EMPTY,
+                        factory.registered.source.identity.clone(),
+                        panel_path.clone(),
+                    )
+                },
+                |context| {
+                    (
+                        context.root_id.clone(),
+                        context.ancestors.clone(),
+                        context.placement_id.clone(),
+                        context.declaring_panel.clone(),
+                    )
+                },
+            );
+        crate::layout::fit::reserve(
+            &mut rails,
+            split.tracks.len(),
+            "measured Plot component rails",
+        )?;
+        let automatic_height = factory.root.request.automatic_height();
+        let scope_ordinal = scope.ordinal;
+        for track in &split.tracks {
+            crate::operation::check()?;
+            let rail = &set.rails[track.index];
+            let rail_address = address.child(
+                AddressRole::ComponentRail,
+                u32::try_from(track.index)
+                    .map_err(|_| Error::Render("component rail address overflowed".into()))?,
+            )?;
+            let rail_scope = FitScope::new(&rail_address, scope_ordinal);
+            let layer_name =
+                match crate::orchestrator::registration::render_name(Some(factory.registered)) {
+                    Some(name) => format!("{name}-component-{}", track.index),
+                    None => format!("component-{}", track.index),
+                };
+            let plan = match crate::canvas::element_panel::ElementPanelPlan::select_rail(
+                rail.source.as_ref(),
+                &rail.intrinsic,
+                track.track,
+                (root_w, root_h),
+                &root_id,
+                &ancestors,
+                &placement_id,
+                &panel_path,
+                &declaring_panel,
+                layer_name,
+                &request,
+                factory.operation,
+                &rail_scope,
+                &rail_address,
+                round,
+                automatic_height,
+            )? {
+                FitOutcome::Measured(plan) => plan,
+                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            };
+            rails.push(MeasuredPlotRail {
+                track: track.track,
+                panel: plan,
+            });
+        }
+        let mut rail_geometry = GeometrySnapshot::new();
+        for rail in &rails {
+            rail.panel.observe_geometry(&mut rail_geometry)?;
+        }
+        rail_geometry.observe_feedback(round)?;
+    }
     Ok(FitOutcome::Measured(crate::data::source::source_arc(
         MeasuredPlotPlan {
             plot_id: selected.plot_id.clone(),
-            panel_path: factory.registered.scope.panel_path(),
+            panel_path,
             selected,
             preference,
             panel_box,
             result,
             legend: resolved,
             layers: Some(layers),
+            rails,
             surface: request.surfaces.plot_panel,
         },
     )?))
