@@ -769,11 +769,13 @@ impl Projection {
             ));
         }
         self.precheck_primary_axis(side, axis_name)?;
-        if self.axis_mapping(side).in_break(value) {
+        let mapping = self.axis_mapping(side);
+        if mapping.in_break(value) {
             return Err(crate::Error::Data(
                 format!("{axis_name} coordinate {value} lies inside an open axis break").into(),
             ));
         }
+        let _ = mapping.scale.evaluate_projection_value(value)?;
         Ok(())
     }
 

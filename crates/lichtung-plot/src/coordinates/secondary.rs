@@ -78,14 +78,6 @@ pub struct TransformFunction {
     identity: ProjectionTransformId,
 }
 
-impl TransformFunction {
-    /// Opaque identity of this custom conversion, preserved across clones.
-    #[must_use]
-    pub fn transform_identity(&self) -> &ProjectionTransformId {
-        &self.identity
-    }
-}
-
 impl PartialEq for TransformFunction {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.forward, &other.forward) && Arc::ptr_eq(&self.inverse, &other.inverse)
@@ -195,6 +187,17 @@ impl UnitTransform {
         match self {
             Self::Function(function) => Some(&function.identity),
             Self::Affine { .. } | Self::Reciprocal { .. } => None,
+        }
+    }
+
+    /// Statically invert built-in conversions for projection prevalidation.
+    ///
+    /// Custom callbacks return `Ok(None)` and are evaluated exactly once later.
+    pub(crate) fn evaluate_inverse_static(&self, secondary: f64) -> Result<Option<f64>> {
+        if self.is_function() {
+            Ok(None)
+        } else {
+            self.inverse(secondary).map(Some)
         }
     }
 

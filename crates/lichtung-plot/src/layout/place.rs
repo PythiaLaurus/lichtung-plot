@@ -382,11 +382,33 @@ impl PlacePoint {
 
     fn select_projected_axis(mut self, axis: AxisRef, horizontal: bool) -> Result<Self> {
         let name = if horizontal { "x_axis" } else { "y_axis" };
-        let PointTarget::Project { x_axis, y_axis, .. } = &mut self.target else {
+        let PointTarget::Project {
+            point,
+            x_axis,
+            y_axis,
+            ..
+        } = &mut self.target
+        else {
             return Err(Error::Data(
                 format!("PlacePoint::{name} is only valid on PlacePoint::project").into(),
             ));
         };
+        if let ProjectedPosition::Text(position) = point {
+            let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                return Err(Error::Data(
+                    "PlacePoint::project does not accept TextPosition::corner".into(),
+                ));
+            };
+            let coordinate = if horizontal { x } else { y };
+            if !matches!(&coordinate.0, crate::text::position::Coordinate::Data(_)) {
+                return Err(Error::Data(
+                    format!(
+                        "PlacePoint::{name} cannot select a scientific axis for a panel or figure fraction component"
+                    )
+                    .into(),
+                ));
+            }
+        }
         let slot = if horizontal { x_axis } else { y_axis };
         match &axis {
             AxisRef::Floating(_) => {

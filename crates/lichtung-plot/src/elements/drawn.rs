@@ -705,14 +705,14 @@ impl CapturedPanelProjection {
             crate::layout::AxisSide::Left
         };
         match axis {
-            AxisRef::X if side == 0 => {
-                let value = self.resolve_data_side(side, coordinate, axis_name)?;
-                self.projection
-                    .0
-                    .precheck_axis_value(axis_side, value, axis_name)?;
-                Ok(PreparedMath::Primary(value))
-            }
-            AxisRef::Y if side == 1 => {
+            AxisRef::X | AxisRef::Y => {
+                let expected = if side == 0 { AxisRef::X } else { AxisRef::Y };
+                if *axis != expected {
+                    return Err(Error::Data(
+                        format!("project {axis_name}: invalid scientific axis selection {axis:?}")
+                            .into(),
+                    ));
+                }
                 let value = self.resolve_data_side(side, coordinate, axis_name)?;
                 self.projection
                     .0
@@ -775,10 +775,26 @@ impl CapturedPanelProjection {
                                 ));
                             }
                         };
-                        Ok(PreparedMath::Converted {
-                            transform,
-                            secondary,
-                        })
+                        let inverse =
+                            transform
+                                .evaluate_inverse_static(secondary)
+                                .map_err(|error| {
+                                    error.with_prefix(&format!(
+                                        "project {axis_name} secondary inverse"
+                                    ))
+                                })?;
+                        match inverse {
+                            Some(primary) => {
+                                self.projection
+                                    .0
+                                    .precheck_axis_value(axis_side, primary, axis_name)?;
+                                Ok(PreparedMath::ConvertedPrimary(primary))
+                            }
+                            None => Ok(PreparedMath::Converted {
+                                transform,
+                                secondary,
+                            }),
+                        }
                     }
                     CapturedSecondaryProjection::Independent {
                         scale,
@@ -789,7 +805,7 @@ impl CapturedPanelProjection {
                         self.projection
                             .0
                             .precheck_scaled_mapping(mapping, axis_name)?;
-                        if let Some(temporal) = temporal {
+                        let value = if let Some(temporal) = temporal {
                             let raw = match (&coordinate.0, temporal.kind) {
                                 (DataValue::Date(value), TemporalKind::Date) => {
                                     i128::from(value.days_since_epoch())
@@ -810,22 +826,9 @@ impl CapturedPanelProjection {
                                     ));
                                 }
                             };
-                            let display = temporal.to_display(raw)?;
-                            if breaks.iter().any(|b| b.contains_open(display)) {
-                                return Err(Error::Data(
-                                    format!(
-                                        "project {axis_name}: secondary coordinate {display} lies inside an open axis break"
-                                    )
-                                    .into(),
-                                ));
-                            }
-                            Ok(PreparedMath::Independent {
-                                scale,
-                                mapping,
-                                input: IndependentInput::TemporalDisplay(display),
-                            })
+                            temporal.to_display(raw)?
                         } else {
-                            let value = match &coordinate.0 {
+                            match &coordinate.0 {
                                 DataValue::Numeric(value) => value.get(),
                                 _ => {
                                     return Err(Error::Data(
@@ -835,25 +838,33 @@ impl CapturedPanelProjection {
                                         .into(),
                                     ));
                                 }
-                            };
-                            if breaks.iter().any(|b| b.contains_open(value)) {
-                                return Err(Error::Data(
-                                    format!(
-                                        "project {axis_name}: secondary coordinate {value} lies inside an open axis break"
-                                    )
-                                    .into(),
-                                ));
                             }
-                            Ok(PreparedMath::Independent {
-                                scale,
-                                mapping,
-                                input: IndependentInput::Numeric(value),
-                            })
+                        };
+                        if breaks.iter().any(|b| b.contains_open(value)) {
+                            return Err(Error::Data(
+                                format!(
+                                    "project {axis_name}: secondary coordinate {value} lies inside an open axis break"
+                                )
+                                .into(),
+                            ));
                         }
+                        let evaluated =
+                            scale.evaluate_projection_value(value).map_err(|error| {
+                                error.with_prefix(&format!("project {axis_name} secondary scale"))
+                            })?;
+                        let input = match evaluated {
+                            Some(scaled) => IndependentInput::Scaled(scaled),
+                            None => IndependentInput::Deferred(value),
+                        };
+                        Ok(PreparedMath::Independent {
+                            scale,
+                            mapping,
+                            input,
+                        })
                     }
                 }
             }
-            _ => Err(Error::Data(
+            AxisRef::Floating(_) => Err(Error::Data(
                 format!("project {axis_name}: invalid scientific axis selection {axis:?}").into(),
             )),
         }
@@ -871,7 +882,9 @@ impl CapturedPanelProjection {
             crate::layout::AxisSide::Left
         };
         match prepared {
-            PreparedMath::Primary(value) => self.projection.0.try_project_axis(axis_side, value),
+            PreparedMath::Primary(value) | PreparedMath::ConvertedPrimary(value) => {
+                self.projection.0.try_project_axis(axis_side, value)
+            }
             PreparedMath::Converted {
                 transform,
                 secondary,
@@ -887,10 +900,10 @@ impl CapturedPanelProjection {
                 input,
             } => {
                 let scaled = match input {
-                    IndependentInput::Numeric(value) => scale.forward(value).map_err(|error| {
+                    IndependentInput::Scaled(value) => value,
+                    IndependentInput::Deferred(value) => scale.forward(value).map_err(|error| {
                         error.with_prefix(&format!("project {axis_name} secondary scale"))
                     })?,
-                    IndependentInput::TemporalDisplay(display) => display,
                 };
                 self.projection
                     .0
@@ -932,21 +945,13 @@ impl CapturedPanelProjection {
         x_axis: Option<&AxisRef>,
         y_axis: Option<&AxisRef>,
     ) -> Result<(f64, f64)> {
-        fn primary(selected: Option<&AxisRef>, side: usize) -> bool {
-            match selected {
-                None => true,
-                Some(AxisRef::X) if side == 0 => true,
-                Some(AxisRef::Y) if side == 1 => true,
-                _ => false,
-            }
-        }
-        if primary(x_axis, 0) && primary(y_axis, 1) {
+        self.ensure_separable_secondary(x_axis, y_axis)?;
+        if self.projection.0.has_custom_coordinates() {
             let x = self.resolve_data_side(0, x_coord, "x-axis")?;
             let y = self.resolve_data_side(1, y_coord, "y-axis")?;
             let (px, py_up) = self.projection.0.try_project(x, y)?;
             return self.finish_css(px, py_up);
         }
-        self.ensure_separable_secondary(x_axis, y_axis)?;
         let prepared_x = self.prepare_data_side(0, x_coord, x_axis, "x-axis")?;
         let prepared_y = self.prepare_data_side(1, y_coord, y_axis, "y-axis")?;
         let px = self.apply_prepared_math(0, prepared_x, "x-axis")?;
@@ -963,10 +968,71 @@ impl CapturedPanelProjection {
         self.project_data_pair_css(point.get_x(), point.get_y(), x_axis, y_axis)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "preserves pure-primary mixed coordinates while prevalidating selected secondary axes"
-    )]
+    fn text_panel_box(&self, needed: bool) -> Result<Option<(f64, f64, f64, f64)>> {
+        if !needed {
+            return Ok(None);
+        }
+        let (x0, x1, y0, y1) = self.projection.0.pixel_box();
+        if ![x0, x1, y0, y1].into_iter().all(f64::is_finite) || x1 <= x0 || y1 <= y0 {
+            return Err(Error::Data("panel has an invalid projection box".into()));
+        }
+        Ok(Some((x0, x1, y0, y1)))
+    }
+
+    fn prepare_text_coordinate<'a>(
+        &'a self,
+        side: usize,
+        coordinate: &crate::text::TextCoordinate,
+        panel_box: Option<(f64, f64, f64, f64)>,
+        original_viewport: crate::layout::Rect,
+        selected: Option<&AxisRef>,
+        axis_name: &str,
+    ) -> Result<PreparedTextCoordinate<'a>> {
+        use crate::text::position::Coordinate;
+        match &coordinate.0 {
+            Coordinate::Data(coord) => Ok(PreparedTextCoordinate::Data(
+                self.prepare_data_side(side, coord, selected, axis_name)?,
+            )),
+            Coordinate::Panel(frac) => {
+                let (x0, x1, y0, y1) = panel_box.expect("validated panel box");
+                let value = if side == 0 {
+                    x0 + frac.get() * (x1 - x0)
+                } else {
+                    let py_up = y0 + frac.get() * (y1 - y0);
+                    self.root_size.1 - py_up
+                };
+                Ok(PreparedTextCoordinate::Css(value))
+            }
+            Coordinate::Figure(frac) => {
+                let value = if side == 0 {
+                    original_viewport.left() + frac.get() * original_viewport.width()
+                } else {
+                    original_viewport.top() + (1.0 - frac.get()) * original_viewport.height()
+                };
+                Ok(PreparedTextCoordinate::Css(value))
+            }
+        }
+    }
+
+    fn apply_text_coordinate(
+        &self,
+        side: usize,
+        prepared: PreparedTextCoordinate<'_>,
+        axis_name: &str,
+    ) -> Result<f64> {
+        match prepared {
+            PreparedTextCoordinate::Data(math) => {
+                let value = self.apply_prepared_math(side, math, axis_name)?;
+                Ok(if side == 0 {
+                    value
+                } else {
+                    self.root_size.1 - value
+                })
+            }
+            PreparedTextCoordinate::Css(value) => Ok(value),
+        }
+    }
+
     pub(crate) fn project_text_coordinates_css(
         &self,
         x: &crate::text::TextCoordinate,
@@ -975,75 +1041,8 @@ impl CapturedPanelProjection {
         x_axis: Option<&AxisRef>,
         y_axis: Option<&AxisRef>,
     ) -> Result<(f64, f64)> {
-        use crate::layout::AxisSide;
         use crate::text::position::Coordinate;
-
-        fn primary(selected: Option<&AxisRef>, side: usize) -> bool {
-            match selected {
-                None => true,
-                Some(AxisRef::X) if side == 0 => true,
-                Some(AxisRef::Y) if side == 1 => true,
-                _ => false,
-            }
-        }
-        if !(primary(x_axis, 0) && primary(y_axis, 1)) {
-            self.ensure_separable_secondary(x_axis, y_axis)?;
-            let panel_box =
-                if matches!(&x.0, Coordinate::Panel(_)) || matches!(&y.0, Coordinate::Panel(_)) {
-                    let (x0, x1, y0, y1) = self.projection.0.pixel_box();
-                    if ![x0, x1, y0, y1].into_iter().all(f64::is_finite) || x1 <= x0 || y1 <= y0 {
-                        return Err(Error::Data("panel has an invalid projection box".into()));
-                    }
-                    Some((x0, x1, y0, y1))
-                } else {
-                    None
-                };
-            let prepared_x = match &x.0 {
-                Coordinate::Data(dx) => {
-                    PreparedTextCoordinate::Data(self.prepare_data_side(0, dx, x_axis, "x-axis")?)
-                }
-                Coordinate::Panel(frac) => {
-                    let (x0, x1, _, _) = panel_box.expect("validated panel box");
-                    PreparedTextCoordinate::Css(x0 + frac.get() * (x1 - x0))
-                }
-                Coordinate::Figure(frac) => PreparedTextCoordinate::Css(
-                    original_viewport.left() + frac.get() * original_viewport.width(),
-                ),
-            };
-            let prepared_y = match &y.0 {
-                Coordinate::Data(dy) => {
-                    PreparedTextCoordinate::Data(self.prepare_data_side(1, dy, y_axis, "y-axis")?)
-                }
-                Coordinate::Panel(frac) => {
-                    let (_, _, y0, y1) = panel_box.expect("validated panel box");
-                    let py_up = y0 + frac.get() * (y1 - y0);
-                    PreparedTextCoordinate::Css(self.root_size.1 - py_up)
-                }
-                Coordinate::Figure(frac) => PreparedTextCoordinate::Css(
-                    original_viewport.top() + (1.0 - frac.get()) * original_viewport.height(),
-                ),
-            };
-            let css_x = match prepared_x {
-                PreparedTextCoordinate::Data(prepared) => {
-                    self.apply_prepared_math(0, prepared, "x-axis")?
-                }
-                PreparedTextCoordinate::Css(value) => value,
-            };
-            let css_y = match prepared_y {
-                PreparedTextCoordinate::Data(prepared) => {
-                    let py_up = self.apply_prepared_math(1, prepared, "y-axis")?;
-                    self.root_size.1 - py_up
-                }
-                PreparedTextCoordinate::Css(value) => value,
-            };
-            if !css_x.is_finite() || !css_y.is_finite() {
-                return Err(Error::Data(
-                    "projected placement coordinates are not finite".into(),
-                ));
-            }
-            return Ok((css_x, css_y));
-        }
-
+        self.ensure_separable_secondary(x_axis, y_axis)?;
         match (&x.0, &y.0) {
             (Coordinate::Data(dx), Coordinate::Data(dy)) => {
                 self.project_data_pair_css(dx, dy, x_axis, y_axis)
@@ -1056,47 +1055,28 @@ impl CapturedPanelProjection {
                         .into(),
                 ))
             }
-            (x_coord, y_coord) => {
-                let panel_box = if matches!(x_coord, Coordinate::Panel(_))
-                    || matches!(y_coord, Coordinate::Panel(_))
-                {
-                    let (x0, x1, y0, y1) = self.projection.0.pixel_box();
-                    if ![x0, x1, y0, y1].into_iter().all(f64::is_finite) || x1 <= x0 || y1 <= y0 {
-                        return Err(Error::Data("panel has an invalid projection box".into()));
-                    }
-                    Some((x0, x1, y0, y1))
-                } else {
-                    None
-                };
-
-                let css_x = match x_coord {
-                    Coordinate::Data(coord) => {
-                        let value = self.resolve_data_side(0, coord, "x-axis")?;
-                        self.projection.0.try_project_axis(AxisSide::Bottom, value)?
-                    }
-                    Coordinate::Panel(frac) => {
-                        let (x0, x1, _, _) = panel_box.expect("validated panel box");
-                        x0 + frac.get() * (x1 - x0)
-                    }
-                    Coordinate::Figure(frac) => {
-                        original_viewport.left() + frac.get() * original_viewport.width()
-                    }
-                };
-                let css_y = match y_coord {
-                    Coordinate::Data(coord) => {
-                        let value = self.resolve_data_side(1, coord, "y-axis")?;
-                        let py_up = self.projection.0.try_project_axis(AxisSide::Left, value)?;
-                        self.root_size.1 - py_up
-                    }
-                    Coordinate::Panel(frac) => {
-                        let (_, _, y0, y1) = panel_box.expect("validated panel box");
-                        let py_up = y0 + frac.get() * (y1 - y0);
-                        self.root_size.1 - py_up
-                    }
-                    Coordinate::Figure(frac) => {
-                        original_viewport.top() + (1.0 - frac.get()) * original_viewport.height()
-                    }
-                };
+            _ => {
+                let needs_panel = matches!(&x.0, Coordinate::Panel(_))
+                    || matches!(&y.0, Coordinate::Panel(_));
+                let panel_box = self.text_panel_box(needs_panel)?;
+                let prepared_x = self.prepare_text_coordinate(
+                    0,
+                    x,
+                    panel_box,
+                    original_viewport,
+                    x_axis,
+                    "x-axis",
+                )?;
+                let prepared_y = self.prepare_text_coordinate(
+                    1,
+                    y,
+                    panel_box,
+                    original_viewport,
+                    y_axis,
+                    "y-axis",
+                )?;
+                let css_x = self.apply_text_coordinate(0, prepared_x, "x-axis")?;
+                let css_y = self.apply_text_coordinate(1, prepared_y, "y-axis")?;
                 if !css_x.is_finite() || !css_y.is_finite() {
                     return Err(Error::Data(
                         "projected placement coordinates are not finite".into(),
@@ -1110,6 +1090,7 @@ impl CapturedPanelProjection {
 
 enum PreparedMath<'a> {
     Primary(f64),
+    ConvertedPrimary(f64),
     Converted {
         transform: &'a crate::coordinates::UnitTransform,
         secondary: f64,
@@ -1122,8 +1103,8 @@ enum PreparedMath<'a> {
 }
 
 enum IndependentInput {
-    Numeric(f64),
-    TemporalDisplay(f64),
+    Scaled(f64),
+    Deferred(f64),
 }
 
 enum PreparedTextCoordinate<'a> {
