@@ -284,7 +284,6 @@ impl Canvas {
             prefix,
             cells: cells.clone(),
             named_free: self.named_free_panels()?,
-            content_box: crate::layout::Rect::from_panel(plan.content_box, root_height)?,
         });
         Ok(LocalCanvasReport {
             grid,

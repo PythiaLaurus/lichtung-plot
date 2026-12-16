@@ -2793,12 +2793,23 @@ width, height)?` validates finite CSS-pixel coordinates with nonnegative
 slots (`slots()` is empty, `grid_cells()` is empty, and `LayoutReport` emits no
 `LayoutRole::Grid` node). Grid-only operations (`panel`, `panel_span`,
 `set_panel`, `set_panel_span`, `reserve`, `name_panel`, `column_header`,
-`row_header`, `row_title`, `panel_placement`, and
-`CanvasCategoryLabels::FirstColumnPerRow`) reject explicitly on `Canvas::free()`.
+`row_header`, `row_title`, and `CanvasCategoryLabels::FirstColumnPerRow`)
+reject explicitly on `Canvas::free()`; reserved-slot placement borrowing also
+rejects because there are no grid slots. An explicitly sized free Canvas (or a
+nested free Canvas assigned a parent box) may still consist only of actual
+`Placement` `at`/`box` content registered through `panel_placement` /
+`place_panel_placement`; this creates no fake grid cell, free panel,
+reservation, occupancy, or `is_filled` state. An empty Canvas without that
+actual placement content retains the existing requirement for at least one
+configured panel or reservation.
 
 `Canvas::free()`, `Canvas::grid(...)`, and `Canvas::split(...)` all accept free
 panels via `.panel_at(item, target)?` and failure-safe `.place_panel_at(item,
-target)?`, where `target` is a `LayoutRect` or `(name, rect)`. Supported native
+target)?`, where a `LayoutRect`, `FreePanelTarget`, or `(name, rect)` target
+declares a free panel. `PlacePoint` and `BoxTarget` targets on `panel_at` are
+direct shorthands for `Placement::at` / `Placement::boxed` registered through
+`panel_placement`, not free-panel declarations, and preserve the same target
+resolution, fit, paint-order, and report/picking path. Supported native
 `PanelContent` values (`Plot` including adapter-forwarded `ndarray`/`polars`
 plots, `Text`/`TextPanel`, `ImageAsset`/`PanelImage`/frozen `Output`/drawn
 elements, standalone and borrowed `Axis`/`Ticks`, and
@@ -3887,14 +3898,29 @@ propagate original callback exceptions without swallowing or cross-frame
 overwriting. A Composite used as content elsewhere has its complete final
 viewport.
 
-An editable Canvas may borrow an actual reserved anchor using
-`panel_placement` (Python `panel(Placement(..., slot=...))`). This
-keeps the reservation, grid occupancy and scientific identities unchanged.
-The item is independently prepared at that allocation in the same render,
-under the actual parent's effective theme unless it has an explicit theme.
-Filling or removing the reservation requires the author to resolve the
-remaining placement's target at the next preflight. A final composition
-never supplies the base's theme as an independent item's parent.
+An editable Canvas may register a complete `Placement` using `panel_placement`
+or the failure-safe `place_panel_placement`. A reserved-slot target borrows an
+actual reserved anchor in its owning Grid, retaining the full spanning
+allocation while leaving reservations, grid occupancy, spans, `is_filled`, and
+scientific identities unchanged; covered cells, ordinary holes, vacant
+template slots, invalid owners, and non-slot owners on slot references reject.
+`PlacePoint` and `BoxTarget` targets resolve against the declaring Canvas
+level's actual report and content box: bare CSS fixed coordinates are relative
+to that level's real content box (after root padding, prose, and outside shared
+legend), layout references resolve within the declaring level and its mounted
+subtree, cross-rectangle axes/corners and scientific projections use the same
+frozen base, and bound element references retain the mounted declaration
+identity. Root and nested levels each use their own content box and declared-
+board namespace, including repeated mounts of the same child. A non-empty
+`boundary` is rejected before registration because boundaries require a frozen
+composed scene. Each item is independently prepared once in the same render
+and operation cache under the declaring level's effective parent theme unless
+it has an explicit theme, preserving implicit/explicit fit, callbacks, report,
+paint order, and picking: root placements paint topmost, while nested
+placements paint after their subtree and before later-drawn free siblings.
+Filling or removing a reserved target requires the author to resolve the
+remaining placement's target at the next preflight. A final composition never
+supplies the base's theme as an independent item's parent.
 
 ### Root Coordination
 

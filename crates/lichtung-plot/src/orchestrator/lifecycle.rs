@@ -172,7 +172,7 @@ fn render_scene_captured(
         );
     let frozen_fonts = scene.native_frozen_fonts();
     scene = scene.with_drawn_registry(drawn.finish(frozen_fonts.clone()));
-    let mut pick_builder = if capture_picking {
+    let pick_builder = if capture_picking {
         let mut pb = crate::elements::picking_scene::PickSceneBuilder::new(frozen_fonts);
         frozen.plan().replay(
             width,
@@ -187,53 +187,6 @@ fn render_scene_captured(
     } else {
         None
     };
-    if let RootSource::Canvas(canvas) = source {
-        if !canvas.slot_placements().is_empty() {
-            let mut resolved = Vec::new();
-            crate::data::source::reserve_source(&mut resolved, canvas.slot_placements().len())?;
-            let mut needs_fallback = false;
-            for placement in canvas.slot_placements() {
-                let theme = canvas.resolve_slot_placement_theme(placement)?;
-                needs_fallback |= theme.is_none();
-                resolved.push((placement.clone(), theme));
-            }
-            let fallback = needs_fallback.then(crate::Theme::publication);
-            let themed = resolved.into_iter().map(|(placement, theme)| {
-                let theme = theme
-                    .or(fallback.as_ref())
-                    .expect("resolved slot placement parent theme");
-                (placement, theme)
-            });
-            let content_box = frozen
-                .plan()
-                .layout_report
-                .as_ref()
-                .ok_or_else(|| {
-                    Error::Render("prepared Canvas has no accepted layout report".into())
-                })?
-                .canvas_content_box(&PanelPath::root())?;
-            scene = crate::composition::append_slot_placements(
-                crate::Output::new(scene),
-                themed,
-                (content_box.left(), content_box.top()),
-                builds,
-            )?;
-            if let (Some(pb), Some(comp)) = (pick_builder.as_mut(), scene.composition()) {
-                use crate::render::backend::Backend as _;
-                for placement in &comp.placements {
-                    let clip_up = crate::layout::PixelRect {
-                        x0: placement.clip.left(),
-                        x1: placement.clip.left() + placement.clip.width(),
-                        y0: height - (placement.clip.top() + placement.clip.height()),
-                        y1: height - placement.clip.top(),
-                    };
-                    pb.begin_clip(clip_up)?;
-                    pb.draw_fixed_content(&placement.content)?;
-                    pb.end_clip()?;
-                }
-            }
-        }
-    }
     if let (Some(pb), Some(col)) = (pick_builder, collector.as_mut()) {
         col.set_scene(pb.finish());
     }
@@ -251,12 +204,17 @@ pub(crate) fn capture_selected(
     verifier: &crate::font::canonical::SealedTextVerifier<'_>,
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
+    let has_root_slot_placements = matches!(
+        root.source,
+        RootSource::Canvas(canvas) if !canvas.slot_placements().is_empty()
+    );
     let has_nested_slot_placements = root
         .nested_canvases
         .iter()
         .any(|level| !level.canvas.slot_placements().is_empty());
+    let has_slot_placements = has_root_slot_placements || has_nested_slot_placements;
     let (winning_panels, projection_index) =
-        capture_winning_panel_projections(root, &plan, has_nested_slot_placements)?;
+        capture_winning_panel_projections(root, &plan, has_slot_placements)?;
     {
         let mut guard = root
             .operation
@@ -267,14 +225,23 @@ pub(crate) fn capture_selected(
     }
     let report = crate::layout::LayoutReport::capture(root, &plan)?;
     let render_report = report.clone();
-    let needs_drawn_entries = has_nested_slot_placements
-        && root.nested_canvases.iter().any(|level| {
-            level
-                .canvas
+    let root_drawn_ref = matches!(
+        root.source,
+        RootSource::Canvas(canvas)
+            if canvas
                 .slot_placements()
                 .iter()
                 .any(crate::composition::Placement::needs_drawn_entries)
-        });
+    );
+    let needs_drawn_entries = has_slot_placements
+        && (root_drawn_ref
+            || root.nested_canvases.iter().any(|level| {
+                level
+                    .canvas
+                    .slot_placements()
+                    .iter()
+                    .any(crate::composition::Placement::needs_drawn_entries)
+            }));
     let retained_fonts = if needs_drawn_entries {
         Some(verifier.retain_fonts().map_err(Error::from)?)
     } else {

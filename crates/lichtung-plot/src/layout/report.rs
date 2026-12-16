@@ -706,7 +706,6 @@ pub(crate) struct FrozenCanvasLevelInfo {
     pub(crate) prefix: PanelPath,
     pub(crate) cells: Vec<GridCellReport>,
     pub(crate) named_free: Vec<(std::sync::Arc<str>, usize)>,
-    pub(crate) content_box: Rect,
 }
 
 /// Geometry of one successfully accepted native root.
@@ -819,18 +818,6 @@ impl LayoutReport {
     /// The root's actual frozen viewport.
     pub const fn viewport(&self) -> Rect {
         self.viewport
-    }
-
-    pub(crate) fn canvas_content_box(&self, prefix: &PanelPath) -> Result<Rect> {
-        self.canvas_levels
-            .iter()
-            .find(|level| level.prefix == *prefix)
-            .map(|level| level.content_box)
-            .ok_or_else(|| {
-                Error::Render(
-                    format!("accepted Canvas level has no content box at {prefix:?}").into(),
-                )
-            })
     }
 
     pub(crate) const fn root_padding(&self) -> [f64; 4] {

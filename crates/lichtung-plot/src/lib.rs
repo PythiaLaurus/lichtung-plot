@@ -138,7 +138,7 @@ pub type Drawing = Plot<kind::Drawing>;
 pub use builder::Plot;
 pub use canvas::Canvas;
 #[doc(hidden)]
-pub use canvas::CanvasPanelAt;
+pub use canvas::PanelAtTarget;
 pub use elements::{Element, Layer};
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;

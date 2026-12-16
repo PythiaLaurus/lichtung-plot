@@ -1717,6 +1717,23 @@ fn measure(
         ));
     }
     if !placements.is_grid() {
+        if !placements.has_free_panels() {
+            return Ok(FitOutcome::Measured(match phase {
+                Phase::Columns => Measurement::Columns(outer.width(), None),
+                Phase::Complete => Measurement::Complete(CanvasGridAssignment {
+                    owners: Vec::new(),
+                    owner_minima: Vec::new(),
+                    free: None,
+                    tracks: None,
+                    headers: Vec::new(),
+                    row_titles: Vec::new(),
+                    size: (outer.width(), outer.height()),
+                    content_insets: Vec::new(),
+                    y_upper_clamped: false,
+                    y_upper_max: None,
+                }),
+            }));
+        }
         return measure_free_only(
             outer, top_origin, placements, root, round, request, scope, content, phase,
         );

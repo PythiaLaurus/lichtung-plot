@@ -1104,92 +1104,131 @@ pub struct Canvas {
     scale_groups: Vec<crate::scales::ScaleGroup>,
 }
 
-/// Target-shorthand dispatch used by [`Canvas::panel_at`].
+/// Built-in target dispatch used by [`Canvas::panel_at`].
 #[doc(hidden)]
-pub trait CanvasPanelAt {
-    /// Apply this item and target pair to `canvas`.
-    fn place(self, canvas: Canvas) -> Result<Canvas, Error>;
+pub struct PanelAtTarget {
+    action: PanelAtAction,
 }
 
-fn panel_at_free<I, T>(mut canvas: Canvas, item: I, target: T) -> Result<Canvas, Error>
+enum PanelAtAction {
+    Free(crate::layout::FreePanelTarget, Box<PanelContent>),
+    Placement(Box<crate::composition::Placement>),
+}
+
+fn panel_at_free_target<I, T>(item: I, target: T) -> Result<PanelAtTarget, Error>
 where
     I: TryInto<PanelContent, Error: Into<Error>>,
     T: TryInto<crate::layout::FreePanelTarget, Error: Into<Error>>,
 {
-    let _ = canvas.place_panel_at(item, target)?;
-    Ok(canvas)
+    let target = target.try_into().map_err(Into::into)?;
+    let item = item.try_into().map_err(Into::into)?;
+    Ok(PanelAtTarget {
+        action: PanelAtAction::Free(target, Box::new(item)),
+    })
 }
 
-impl<I> CanvasPanelAt for (I, crate::layout::LayoutRect)
+impl<I> TryFrom<(I, crate::layout::LayoutRect)> for PanelAtTarget
 where
     I: TryInto<PanelContent, Error: Into<Error>>,
 {
-    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
-        let (item, target) = self;
-        panel_at_free(canvas, item, target)
+    type Error = Error;
+    fn try_from((item, target): (I, crate::layout::LayoutRect)) -> Result<Self, Error> {
+        panel_at_free_target(item, target)
     }
 }
 
-impl<I> CanvasPanelAt for (I, &crate::layout::LayoutRect)
+impl<I> TryFrom<(I, &crate::layout::LayoutRect)> for PanelAtTarget
 where
     I: TryInto<PanelContent, Error: Into<Error>>,
 {
-    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
-        let (item, target) = self;
-        panel_at_free(canvas, item, target)
+    type Error = Error;
+    fn try_from((item, target): (I, &crate::layout::LayoutRect)) -> Result<Self, Error> {
+        panel_at_free_target(item, *target)
     }
 }
 
-impl<I> CanvasPanelAt for (I, crate::layout::FreePanelTarget)
+impl<I> TryFrom<(I, crate::layout::FreePanelTarget)> for PanelAtTarget
 where
     I: TryInto<PanelContent, Error: Into<Error>>,
 {
-    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
-        let (item, target) = self;
-        panel_at_free(canvas, item, target)
+    type Error = Error;
+    fn try_from((item, target): (I, crate::layout::FreePanelTarget)) -> Result<Self, Error> {
+        panel_at_free_target(item, target)
     }
 }
 
-impl<I> CanvasPanelAt for (I, (f64, f64, f64, f64))
+impl<I> TryFrom<(I, (f64, f64, f64, f64))> for PanelAtTarget
 where
     I: TryInto<PanelContent, Error: Into<Error>>,
 {
-    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
-        let (item, target) = self;
-        panel_at_free(canvas, item, target)
+    type Error = Error;
+    fn try_from((item, target): (I, (f64, f64, f64, f64))) -> Result<Self, Error> {
+        panel_at_free_target(item, target)
     }
 }
 
-impl<I, S, R> CanvasPanelAt for (I, (S, R))
+impl<I, S> TryFrom<(I, (S, crate::layout::LayoutRect))> for PanelAtTarget
 where
     I: TryInto<PanelContent, Error: Into<Error>>,
     S: AsRef<str>,
-    R: TryInto<crate::layout::LayoutRect>,
-    R::Error: Into<Error>,
 {
-    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
-        let (item, target) = self;
-        panel_at_free(canvas, item, target)
+    type Error = Error;
+    fn try_from((item, (name, rect)): (I, (S, crate::layout::LayoutRect))) -> Result<Self, Error> {
+        let target = crate::layout::FreePanelTarget::named(name, rect)?;
+        panel_at_free_target(item, target)
     }
 }
 
-impl<I> CanvasPanelAt for (I, crate::layout::PlacePoint)
+impl<I, S> TryFrom<(I, (S, &crate::layout::LayoutRect))> for PanelAtTarget
 where
-    I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
+    I: TryInto<PanelContent, Error: Into<Error>>,
+    S: AsRef<str>,
 {
-    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
-        let (item, target) = self;
-        canvas.panel_placement(crate::composition::Placement::at(item, target)?)
+    type Error = Error;
+    fn try_from((item, (name, rect)): (I, (S, &crate::layout::LayoutRect))) -> Result<Self, Error> {
+        let target = crate::layout::FreePanelTarget::named(name, *rect)?;
+        panel_at_free_target(item, target)
     }
 }
 
-impl<I> CanvasPanelAt for (I, crate::layout::BoxTarget)
+impl<I, S> TryFrom<(I, (S, (f64, f64, f64, f64)))> for PanelAtTarget
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+    S: AsRef<str>,
+{
+    type Error = Error;
+    fn try_from((item, (name, rect)): (I, (S, (f64, f64, f64, f64)))) -> Result<Self, Error> {
+        let name = name.as_ref();
+        let target = crate::layout::FreePanelTarget::try_from((name, rect))?;
+        panel_at_free_target(item, target)
+    }
+}
+
+impl<I> TryFrom<(I, crate::layout::PlacePoint)> for PanelAtTarget
 where
     I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
 {
-    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
-        let (item, target) = self;
-        canvas.panel_placement(crate::composition::Placement::boxed(item, target)?)
+    type Error = Error;
+    fn try_from((item, target): (I, crate::layout::PlacePoint)) -> Result<Self, Error> {
+        Ok(PanelAtTarget {
+            action: PanelAtAction::Placement(Box::new(crate::composition::Placement::at(
+                item, target,
+            )?)),
+        })
+    }
+}
+
+impl<I> TryFrom<(I, crate::layout::BoxTarget)> for PanelAtTarget
+where
+    I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
+{
+    type Error = Error;
+    fn try_from((item, target): (I, crate::layout::BoxTarget)) -> Result<Self, Error> {
+        Ok(PanelAtTarget {
+            action: PanelAtAction::Placement(Box::new(crate::composition::Placement::boxed(
+                item, target,
+            )?)),
+        })
     }
 }
 
@@ -1207,9 +1246,13 @@ impl Canvas {
     /// Construct a gridless canvas that places panels by explicit [`crate::layout::LayoutRect`].
     ///
     /// A free canvas owns no grid cells (`slots()` is empty and grid-only
-    /// operations reject explicitly). Panels are added with [`Self::panel_at`]
-    /// or [`Self::place_panel_at`] and paint in declaration order inside their
-    /// declared rectangles.
+    /// operations reject explicitly, including reserved-slot placement borrows).
+    /// Free panels are added with [`Self::panel_at`] or [`Self::place_panel_at`]
+    /// and paint in declaration order inside their declared rectangles. An
+    /// explicitly sized free canvas may also consist only of actual
+    /// point/box [`Self::panel_placement`] content; this creates no grid cells,
+    /// reservations, or free-panel declarations, while an empty free canvas
+    /// without panels, reservations, or placement content still fails layout.
     #[must_use]
     pub fn free() -> Self {
         Self {
@@ -1680,9 +1723,16 @@ impl Canvas {
     /// the complete placement validation, preparation, and paint-order model.
     pub fn panel_at<I, T>(self, item: I, target: T) -> Result<Self, Error>
     where
-        (I, T): CanvasPanelAt,
+        PanelAtTarget: TryFrom<(I, T), Error = Error>,
     {
-        (item, target).place(self)
+        match PanelAtTarget::try_from((item, target))?.action {
+            PanelAtAction::Free(target, item) => {
+                let mut canvas = self;
+                let _ = canvas.place_panel_at(*item, target)?;
+                Ok(canvas)
+            }
+            PanelAtAction::Placement(placement) => self.panel_placement(*placement),
+        }
     }
 
     /// Place native content at an explicit [`crate::layout::LayoutRect`] without
@@ -1773,8 +1823,19 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Add a floating placement borrowing an actual reserved slot. It retains
-    /// the reservation's full footprint and leaves grid occupancy unchanged.
+    /// Register one editable floating [`crate::composition::Placement`].
+    ///
+    /// The placement target may borrow an actual reserved slot (retaining the
+    /// reservation's full footprint and leaving grid occupancy and `is_filled`
+    /// unchanged), or use a [`crate::layout::PlacePoint`] or
+    /// [`crate::layout::BoxTarget`]. Raw CSS fixed coordinates are resolved
+    /// relative to this declaring Canvas level's actual content box; layout
+    /// references, scientific projections, and drawn references resolve in
+    /// this level and its mounted subtree. Root and nested levels each use
+    /// their own content box, effective parent theme, and paint order. A
+    /// non-empty placement boundary is rejected before registration. A gridless
+    /// Canvas with only at/box placements is valid with an explicit root size or
+    /// parent-assigned box, creating no grid cells or reservations.
     pub fn panel_placement(
         mut self,
         placement: crate::composition::Placement,
@@ -1783,7 +1844,13 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Borrowed, failure-safe registration of a floating reserved-slot item.
+    /// Failure-safe registration of an editable floating [`crate::composition::Placement`].
+    ///
+    /// Validates the placement options, rejects a non-empty paint boundary,
+    /// and validates an actual reserved-slot borrower atomically before
+    /// changing this Canvas. Pointer and box targets retain the placement for
+    /// resolution against this Canvas level's content box during the same
+    /// operation's layout and preparation.
     pub fn place_panel_placement(
         &mut self,
         placement: crate::composition::Placement,
@@ -1870,6 +1937,7 @@ impl Canvas {
         ))
     }
 
+    #[cfg(test)]
     pub(crate) fn resolve_slot_placement_theme(
         &self,
         placement: &crate::composition::Placement,
@@ -2938,7 +3006,10 @@ impl Canvas {
         } else {
             Vec::new()
         };
-        if self.placements.slots().next().is_none() && !self.placements.has_free_panels() {
+        if self.placements.slots().next().is_none()
+            && !self.placements.has_free_panels()
+            && self.slot_placements.is_empty()
+        {
             return Err(Error::Data(
                 "canvas requires at least one configured panel or reservation".into(),
             ));
@@ -4260,6 +4331,7 @@ impl Canvas {
         &self,
         scope: CanvasScope<'_, '_>,
         context: &CapturedSlotPlacementContext<'_>,
+        content_box: PixelRect,
     ) -> Result<Vec<PreparedCanvasSlotPlacement>, Error> {
         let mut prepared = Vec::new();
         if self.slot_placements.is_empty() {
@@ -4274,25 +4346,30 @@ impl Canvas {
             RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
         };
         let builds = scope.root.operation.legend_builds.clone();
-        let content_box = context.report.canvas_content_box(&prefix)?;
-        let raw_origin = (content_box.left(), content_box.top());
+        let raw_origin = (
+            content_box.x0,
+            context.report.viewport().height() - content_box.y1,
+        );
         for (index, placement) in self.slot_placements.iter().enumerate() {
             crate::operation::checkpoint()?;
             let slot = placement.editable_target_borrow()?;
             let full_owner = slot.map(|(owner, _, _)| prefix.prefixed(owner));
-            let theme = if let (Some(full_owner), Some((_, row, column))) = (&full_owner, slot) {
-                root_canvas
-                    .resolve_reserved_slot(full_owner, row, column)?
-                    .1
-            } else {
-                root_canvas.resolve_canvas_owner_with_theme(&prefix)?.1
+            let slot_theme = match (&full_owner, slot) {
+                (Some(full_owner), Some((_, row, column))) => {
+                    root_canvas
+                        .resolve_reserved_slot(full_owner, row, column)?
+                        .1
+                }
+                _ => None,
             };
             let fallback;
-            let parent_theme = if let Some(theme) = theme {
-                theme
-            } else {
-                fallback = Theme::publication();
-                &fallback
+            let parent_theme: &Theme = match slot_theme {
+                Some(theme) => theme,
+                None if slot.is_none() => scope.theme(),
+                None => {
+                    fallback = Theme::publication();
+                    &fallback
+                }
             };
             let prepare_with = |base: &ScopedPlacementBase<'_, '_>| -> Result<crate::composition::PlacedContent, Error> {
                 placement
@@ -4305,9 +4382,13 @@ impl Canvas {
                         &builds,
                     )
                     .map_err(|error| {
-                        error.with_prefix(&format!(
-                            "nested Canvas slot placement {index} at {prefix:?}"
-                        ))
+                        if scope.is_root_level() {
+                            error.with_prefix(&format!("placement {index}"))
+                        } else {
+                            error.with_prefix(&format!(
+                                "nested Canvas slot placement {index} at {prefix:?}"
+                            ))
+                        }
                     })
             };
             let guard = if placement.needs_drawn_entries() {
@@ -4364,6 +4445,28 @@ impl Canvas {
             });
         }
         Ok(prepared)
+    }
+
+    fn render_captured_slot_placements(
+        &self,
+        scope: CanvasScope<'_, '_>,
+        content_box: PixelRect,
+        placement_context: &CapturedSlotPlacementContext<'_>,
+        backend: &mut dyn Backend,
+    ) -> Result<(), Error> {
+        if self.slot_placements.is_empty() {
+            return Ok(());
+        }
+        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+        let placements =
+            self.prepare_captured_slot_placements(scope, placement_context, content_box)?;
+        crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
+        for placement in placements {
+            with_paint(backend, &placement.owner, placement.role, None, |backend| {
+                backend.draw_fixed_content(&placement.content)
+            })?;
+        }
+        Ok(())
     }
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
@@ -4438,6 +4541,15 @@ impl Canvas {
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
     ) -> Result<Root<'src>, Error> {
+        if self.placements.slots().next().is_none()
+            && !self.placements.has_free_panels()
+            && !self.slot_placements.is_empty()
+            && self.root_size.exact_size().is_none()
+        {
+            return Err(Error::Data(
+                "a Canvas with only point or box placements requires an explicit size".into(),
+            ));
+        }
         let nodes = collect_canvas_nodes(self)?;
         let mut themes = Vec::new();
         let mut appearances = Vec::new();
@@ -6623,7 +6735,18 @@ impl Canvas {
         }
         with_paint(backend, &root_path, PaintRole::RootProse, None, |backend| {
             plan.frame.root_text.draw_retained(backend)
-        })
+        })?;
+        if !self.slot_placements.is_empty() {
+            let mut clipped =
+                FreePanelBackend::new(backend, PixelRect::new(0.0, width, 0.0, height));
+            self.render_captured_slot_placements(
+                scope,
+                content.content_box,
+                placement_context,
+                &mut clipped,
+            )?;
+        }
+        Ok(())
     }
 
     fn render_nested_canvas(
@@ -6668,20 +6791,12 @@ impl Canvas {
             None,
             |backend| nested.frame.root_text.draw_retained(backend),
         )?;
-        if !self.slot_placements.is_empty() {
-            crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
-            let placements = self.prepare_captured_slot_placements(scope, placement_context)?;
-            crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
-            for placement in placements {
-                with_paint(
-                    &mut clipped,
-                    &placement.owner,
-                    placement.role,
-                    None,
-                    |backend| backend.draw_fixed_content(&placement.content),
-                )?;
-            }
-        }
+        self.render_captured_slot_placements(
+            scope,
+            nested.content.content_box,
+            placement_context,
+            &mut clipped,
+        )?;
         Ok(())
     }
 
