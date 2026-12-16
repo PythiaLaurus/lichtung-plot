@@ -737,7 +737,7 @@ pub(crate) fn prepare_plot<'src>(
         crate::scales::resolve::ReconciledScales::default()
     } else {
         crate::scales::resolve::reconcile_scale_groups(source.scale_groups_spec(), |sref| {
-            crate::scales::resolve::resolve_plot_scale(source, sref, true).map(|r| (0, r))
+            crate::scales::resolve::resolve_plot_scale(source, sref).map(|r| (0, r))
         })?
     };
     for panel in &mut registry.panels {

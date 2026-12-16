@@ -1132,7 +1132,7 @@ impl PlotDescription {
                             .is_some_and(crate::scales::ColorChannel::is_numeric))
             }
             Target::ColorLabelFor(scale_ref) => {
-                crate::scales::resolve::resolve_plot_scale(self, scale_ref, true).is_ok_and(|r| {
+                crate::scales::resolve::resolve_plot_scale(self, scale_ref).is_ok_and(|r| {
                     matches!(
                         r.descriptor,
                         crate::scales::resolve::ScaleDescriptor::ContinuousColor { .. }
@@ -1484,11 +1484,11 @@ impl PlotDescription {
         &self,
         reference: &crate::scales::ScaleRef,
     ) -> Option<(f64, f64)> {
-        let resolved = crate::scales::resolve::resolve_plot_scale(self, reference, true).ok()?;
+        let resolved = crate::scales::resolve::resolve_plot_scale(self, reference).ok()?;
         if !self.payload.scale_groups.is_empty() {
             if let Ok(reconciled) =
                 crate::scales::resolve::reconcile_scale_groups(&self.payload.scale_groups, |sref| {
-                    crate::scales::resolve::resolve_plot_scale(self, sref, true).map(|r| (0, r))
+                    crate::scales::resolve::resolve_plot_scale(self, sref).map(|r| (0, r))
                 })
             {
                 let root_key = (

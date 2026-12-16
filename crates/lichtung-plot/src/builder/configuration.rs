@@ -1623,8 +1623,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             members: list,
         });
         let reconciled = crate::scales::resolve::reconcile_scale_groups(&staged, |sref| {
-            crate::scales::resolve::resolve_plot_scale(&self.description, sref, true)
-                .map(|r| (0, r))
+            crate::scales::resolve::resolve_plot_scale(&self.description, sref).map(|r| (0, r))
         })?;
         let payload = self.description.payload_mut();
         payload.scale_groups = staged;

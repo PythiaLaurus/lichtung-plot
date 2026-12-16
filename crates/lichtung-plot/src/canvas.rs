@@ -2496,7 +2496,7 @@ impl Canvas {
             }
         }
         if check_scales {
-            scale::validate_canvas_scale_groups(self)?;
+            scale::validate_staged_scale_groups(self, &self.scale_groups)?;
         }
         self.validate_row_titles()?;
         for placement in self.slot_placements.iter() {

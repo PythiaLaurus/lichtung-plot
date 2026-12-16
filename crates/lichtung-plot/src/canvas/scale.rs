@@ -1,13 +1,110 @@
 //! Canvas tree scale-group path resolution and transitive reconciliation.
 
-use super::{collect_canvas_nodes, Canvas, CanvasNodeMeta};
-use crate::layout::PanelPath;
+use super::{Canvas, CanvasNodeMeta};
+use crate::layout::{fit, PanelPath};
 use crate::scales::resolve::{
-    reconcile_resolved_groups, resolve_plot_scale, resolve_plot_scale_in_panel, ReconciledScales,
-    ResolvedPlotScale,
+    resolve_plot_scale, resolve_plot_scale_in_panel, ReconciledScales, ResolvedPlotScale,
 };
 use crate::scales::{ScaleGroup, ScaleRef};
 use crate::Error;
+
+trait ScaleTopology {
+    fn len(&self) -> usize;
+    fn canvas(&self, node: usize) -> &Canvas;
+    fn child(&self, node: usize, placement: usize) -> Option<usize>;
+}
+
+pub(super) struct RenderScaleTopology<'a, 'src> {
+    nodes: &'a [CanvasNodeMeta<'src>],
+}
+
+impl<'a, 'src> RenderScaleTopology<'a, 'src> {
+    pub(super) const fn new(nodes: &'a [CanvasNodeMeta<'src>]) -> Self {
+        Self { nodes }
+    }
+}
+
+impl ScaleTopology for RenderScaleTopology<'_, '_> {
+    fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    fn canvas(&self, node: usize) -> &Canvas {
+        self.nodes[node].canvas
+    }
+
+    fn child(&self, node: usize, placement: usize) -> Option<usize> {
+        self.nodes[node].children.get(placement).copied().flatten()
+    }
+}
+
+struct LightNode<'a> {
+    canvas: &'a Canvas,
+    links_start: usize,
+    links_end: usize,
+}
+
+struct LightScaleTopology<'a> {
+    nodes: Vec<LightNode<'a>>,
+    links: Vec<(usize, usize)>,
+}
+
+impl<'a> LightScaleTopology<'a> {
+    fn collect(root: &'a Canvas) -> Result<Self, Error> {
+        let mut nodes = Vec::new();
+        let mut links = Vec::new();
+        fit::reserve_growth(&mut nodes, 1, "Canvas scale topology nodes")?;
+        nodes.push(LightNode {
+            canvas: root,
+            links_start: 0,
+            links_end: 0,
+        });
+        let mut cursor = 0usize;
+        while cursor < nodes.len() {
+            crate::operation::check()?;
+            let canvas = nodes[cursor].canvas;
+            let start = links.len();
+            for placement in 0..canvas.placements.len() {
+                crate::operation::check()?;
+                let Some(child) = canvas.placements.canvas(placement) else {
+                    continue;
+                };
+                let id = nodes.len();
+                fit::reserve_growth(&mut nodes, 1, "Canvas scale topology nodes")?;
+                nodes.push(LightNode {
+                    canvas: child,
+                    links_start: 0,
+                    links_end: 0,
+                });
+                fit::reserve_growth(&mut links, 1, "Canvas scale topology links")?;
+                links.push((placement, id));
+            }
+            nodes[cursor].links_start = start;
+            nodes[cursor].links_end = links.len();
+            cursor += 1;
+        }
+        Ok(Self { nodes, links })
+    }
+}
+
+impl ScaleTopology for LightScaleTopology<'_> {
+    fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    fn canvas(&self, node: usize) -> &Canvas {
+        self.nodes[node].canvas
+    }
+
+    fn child(&self, node: usize, placement: usize) -> Option<usize> {
+        let node = &self.nodes[node];
+        let links = &self.links[node.links_start..node.links_end];
+        links
+            .binary_search_by_key(&placement, |&(index, _)| index)
+            .ok()
+            .map(|position| links[position].1)
+    }
+}
 
 pub(super) struct CanvasTreeScalePlan {
     reconciled: ReconciledScales,
@@ -15,9 +112,9 @@ pub(super) struct CanvasTreeScalePlan {
 }
 
 impl CanvasTreeScalePlan {
-    fn prepare(nodes: &[CanvasNodeMeta<'_>]) -> Result<Self, Error> {
-        let node_bases = canvas_node_bases(nodes)?;
-        let reconciled = reconcile_tree_scale_groups(nodes, &node_bases, None)?;
+    fn prepare<T: ScaleTopology>(topology: &T) -> Result<Self, Error> {
+        let node_bases = node_bases(topology)?;
+        let reconciled = reconcile_tree_scale_groups(topology, &node_bases, None)?;
         Ok(Self {
             reconciled,
             node_bases,
@@ -41,17 +138,16 @@ pub(super) enum CanvasScalePlan {
 
 impl CanvasScalePlan {
     pub(super) fn prepare(nodes: &[CanvasNodeMeta<'_>]) -> Result<Self, Error> {
-        if scale_groups_need_tree(nodes, None) {
-            return Ok(Self::Tree(CanvasTreeScalePlan::prepare(nodes)?));
+        let topology = RenderScaleTopology::new(nodes);
+        if scale_groups_need_tree(&topology, None)? {
+            return Ok(Self::Tree(CanvasTreeScalePlan::prepare(&topology)?));
         }
         let mut plans = Vec::new();
-        crate::layout::fit::reserve(&mut plans, nodes.len(), "Canvas local scale plans")?;
-        for node in nodes {
+        fit::reserve(&mut plans, topology.len(), "Canvas local scale plans")?;
+        for node in 0..topology.len() {
             crate::operation::check()?;
-            plans.push(reconcile_local_scale_groups(
-                node.canvas,
-                &node.canvas.scale_groups,
-            )?);
+            let canvas = topology.canvas(node);
+            plans.push(reconcile_local_scale_groups(canvas, &canvas.scale_groups)?);
         }
         Ok(Self::Local(plans))
     }
@@ -80,15 +176,15 @@ struct ResolvedCanvasScaleRef {
     resolved: ResolvedPlotScale,
 }
 
-fn canvas_node_bases(nodes: &[CanvasNodeMeta<'_>]) -> Result<Vec<usize>, Error> {
+fn node_bases<T: ScaleTopology>(topology: &T) -> Result<Vec<usize>, Error> {
     let mut bases = Vec::new();
-    crate::layout::fit::reserve(&mut bases, nodes.len(), "Canvas scale node bases")?;
+    fit::reserve(&mut bases, topology.len(), "Canvas scale node bases")?;
     let mut next = 0usize;
-    for node in nodes {
+    for node in 0..topology.len() {
         crate::operation::check()?;
         bases.push(next);
         next = next
-            .checked_add(node.canvas.placements.len())
+            .checked_add(topology.canvas(node).placements.len())
             .ok_or_else(|| Error::Data("Canvas scale occurrence count overflowed".into()))?;
     }
     Ok(bases)
@@ -111,33 +207,26 @@ fn groups_cross_nested_canvas(canvas: &Canvas, groups: &[ScaleGroup]) -> bool {
     false
 }
 
-fn path_crosses_nested_canvas(canvas: &Canvas, panel: &PanelPath) -> bool {
-    let steps = panel.steps();
-    if steps.len() < 2 {
-        return false;
-    }
-    canvas
-        .placements
-        .resolve_step(&steps[0])
-        .ok()
-        .is_some_and(|index| canvas.placements.canvas(index).is_some())
-}
-
-pub(super) fn scale_groups_need_tree(
-    nodes: &[CanvasNodeMeta<'_>],
+fn scale_groups_need_tree<T: ScaleTopology>(
+    topology: &T,
     root_groups: Option<&[ScaleGroup]>,
-) -> bool {
-    if nodes.len() < 2 {
-        return false;
+) -> Result<bool, Error> {
+    if topology.len() < 2 {
+        return Ok(false);
     }
-    nodes.iter().enumerate().any(|(index, node)| {
-        let groups = if index == 0 {
-            root_groups.unwrap_or(&node.canvas.scale_groups)
+    for node in 0..topology.len() {
+        crate::operation::check()?;
+        let canvas = topology.canvas(node);
+        let groups = if node == 0 {
+            root_groups.unwrap_or(&canvas.scale_groups)
         } else {
-            &node.canvas.scale_groups
+            &canvas.scale_groups
         };
-        groups_cross_nested_canvas(node.canvas, groups)
-    })
+        if groups_cross_nested_canvas(canvas, groups) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn resolve_local_canvas_scale_ref(
@@ -171,8 +260,70 @@ fn resolve_local_canvas_scale_ref(
     Ok((index, resolved))
 }
 
-fn resolve_tree_canvas_scale_ref(
-    nodes: &[CanvasNodeMeta<'_>],
+struct CanvasPathHit<'a> {
+    plot: &'a crate::builder::PlotDescription,
+    owner_canvas: &'a Canvas,
+    owner_index: usize,
+    resolved: ResolvedPlotScale,
+    has_cross_groups: bool,
+}
+
+fn drill_canvas_scale_ref<'a>(
+    canvas: &'a Canvas,
+    sref: &ScaleRef,
+) -> Result<CanvasPathHit<'a>, Error> {
+    let steps = sref.panel().steps();
+    if steps.is_empty() {
+        return Err(Error::Data(
+            "Canvas ScaleRef requires a non-empty panel path".into(),
+        ));
+    }
+    let mut current = canvas;
+    let mut has_cross_groups = groups_cross_nested_canvas(current, &current.scale_groups);
+    let mut step_index = 0usize;
+    loop {
+        crate::operation::check()?;
+        let step = &steps[step_index];
+        let index = current.placements.resolve_step(step)?;
+        if current.placements.vacant(index) {
+            return Err(Error::Data(
+                format!("Canvas ScaleRef addresses vacant panel {:?}", sref.panel()).into(),
+            ));
+        }
+        if let Some(plot) = current.placements.plot(index) {
+            let rest = &steps[step_index + 1..];
+            plot.check_panel(rest)?;
+            let local_panel = PanelPath::from_steps(rest);
+            let resolved = resolve_plot_scale_in_panel(plot, &local_panel, sref)?;
+            return Ok(CanvasPathHit {
+                plot,
+                owner_canvas: current,
+                owner_index: index,
+                resolved,
+                has_cross_groups,
+            });
+        }
+        let Some(child) = current.placements.canvas(index) else {
+            break;
+        };
+        if step_index + 1 == steps.len() {
+            break;
+        }
+        current = child;
+        has_cross_groups |= groups_cross_nested_canvas(current, &current.scale_groups);
+        step_index += 1;
+    }
+    Err(Error::Data(
+        format!(
+            "Canvas ScaleRef addresses non-plot or unconfigured panel {:?}",
+            sref.panel()
+        )
+        .into(),
+    ))
+}
+
+fn resolve_tree_canvas_scale_ref<T: ScaleTopology>(
+    topology: &T,
     bases: &[usize],
     start: usize,
     sref: &ScaleRef,
@@ -187,17 +338,15 @@ fn resolve_tree_canvas_scale_ref(
     let mut step_index = 0usize;
     loop {
         crate::operation::check()?;
-        let canvas = nodes.get(node).ok_or_else(|| {
-            Error::Render("nested Canvas scale path references a missing level".into())
-        })?;
+        let canvas = topology.canvas(node);
         let step = &steps[step_index];
-        let index = canvas.canvas.placements.resolve_step(step)?;
-        if canvas.canvas.placements.vacant(index) {
+        let index = canvas.placements.resolve_step(step)?;
+        if canvas.placements.vacant(index) {
             return Err(Error::Data(
                 format!("Canvas ScaleRef addresses vacant panel {:?}", sref.panel()).into(),
             ));
         }
-        if let Some(plot) = canvas.canvas.placements.plot(index) {
+        if let Some(plot) = canvas.placements.plot(index) {
             let rest = &steps[step_index + 1..];
             plot.check_panel(rest)?;
             let local_panel = PanelPath::from_steps(rest);
@@ -213,18 +362,13 @@ fn resolve_tree_canvas_scale_ref(
                 resolved,
             });
         }
-        if canvas.canvas.placements.canvas(index).is_some() {
+        if canvas.placements.canvas(index).is_some() {
             if step_index + 1 == steps.len() {
                 break;
             }
-            node = canvas
-                .children
-                .get(index)
-                .copied()
-                .flatten()
-                .ok_or_else(|| {
-                    Error::Render("nested Canvas scale path is missing its child level".into())
-                })?;
+            node = topology.child(node, index).ok_or_else(|| {
+                Error::Render("nested Canvas scale path is missing its child level".into())
+            })?;
             step_index += 1;
             continue;
         }
@@ -239,25 +383,43 @@ fn resolve_tree_canvas_scale_ref(
     ))
 }
 
-fn push_resolved_groups(
+fn push_resolved_groups<F>(
     combined: &mut Vec<crate::scales::resolve::ResolvedScaleGroup>,
     groups: &[ScaleGroup],
-    mut resolve: impl FnMut(&ScaleRef) -> Result<(usize, ResolvedPlotScale), Error>,
-) -> Result<(), Error> {
+    mut resolve: F,
+) -> Result<(), Error>
+where
+    F: FnMut(&ScaleRef) -> Result<(usize, ResolvedPlotScale), Error>,
+{
     for group in groups {
+        crate::operation::check()?;
         if group.members.len() < 2 {
             return Err(Error::Data(
                 "scale_group requires at least two ScaleRef members".into(),
             ));
         }
-        let mut members = Vec::with_capacity(group.members.len());
+        let mut members = Vec::new();
+        fit::reserve_growth(&mut members, group.members.len(), "scale_group members")?;
         for member in &group.members {
+            crate::operation::check()?;
             let resolved = resolve(member)?;
             members.push((member.clone(), resolved));
         }
+        fit::reserve_growth(combined, 1, "scale_group collection")?;
         combined.push((group.share, members));
     }
     Ok(())
+}
+
+fn push_plot_groups(
+    combined: &mut Vec<crate::scales::resolve::ResolvedScaleGroup>,
+    plot: &crate::builder::PlotDescription,
+    occurrence: usize,
+) -> Result<(), Error> {
+    push_resolved_groups(combined, plot.scale_groups_spec(), |member| {
+        let resolved = resolve_plot_scale(plot, member)?;
+        Ok((occurrence, resolved))
+    })
 }
 
 pub(super) fn reconcile_local_scale_groups(
@@ -266,22 +428,11 @@ pub(super) fn reconcile_local_scale_groups(
 ) -> Result<ReconciledScales, Error> {
     let mut combined = Vec::new();
     for (index, plot) in canvas.placements.plots().enumerate() {
+        crate::operation::check()?;
         let Some(plot) = plot else {
             continue;
         };
-        for group in plot.scale_groups_spec() {
-            if group.members.len() < 2 {
-                return Err(Error::Data(
-                    "scale_group requires at least two ScaleRef members".into(),
-                ));
-            }
-            let mut members = Vec::with_capacity(group.members.len());
-            for member in &group.members {
-                let resolved = resolve_plot_scale(plot, member, true)?;
-                members.push((member.clone(), (index, resolved)));
-            }
-            combined.push((group.share, members));
-        }
+        push_plot_groups(&mut combined, plot, index)?;
     }
     push_resolved_groups(&mut combined, canvas_groups, |member| {
         resolve_local_canvas_scale_ref(canvas, member)
@@ -289,22 +440,22 @@ pub(super) fn reconcile_local_scale_groups(
     if combined.is_empty() {
         Ok(ReconciledScales::default())
     } else {
-        reconcile_resolved_groups(combined)
+        crate::scales::resolve::reconcile_resolved_groups(combined)
     }
 }
 
-fn reconcile_tree_scale_groups(
-    nodes: &[CanvasNodeMeta<'_>],
+fn reconcile_tree_scale_groups<T: ScaleTopology>(
+    topology: &T,
     bases: &[usize],
     root_groups: Option<&[ScaleGroup]>,
 ) -> Result<ReconciledScales, Error> {
     let mut combined = Vec::new();
     let mut stack = Vec::new();
-    crate::layout::fit::reserve(&mut stack, nodes.len(), "Canvas scale traversal stack")?;
+    fit::reserve(&mut stack, topology.len(), "Canvas scale traversal stack")?;
     stack.push((0usize, 0usize, false));
     while let Some(&mut (node, ref mut cursor, ref mut leaving)) = stack.last_mut() {
         crate::operation::check()?;
-        let canvas = nodes[node].canvas;
+        let canvas = topology.canvas(node);
         let placement_count = canvas.placements.len();
         if *leaving {
             stack.pop();
@@ -314,7 +465,7 @@ fn reconcile_tree_scale_groups(
                 &canvas.scale_groups
             };
             push_resolved_groups(&mut combined, groups, |member| {
-                let resolved = resolve_tree_canvas_scale_ref(nodes, bases, node, member)?;
+                let resolved = resolve_tree_canvas_scale_ref(topology, bases, node, member)?;
                 Ok((resolved.occurrence, resolved.resolved))
             })?;
             continue;
@@ -330,27 +481,19 @@ fn reconcile_tree_scale_groups(
                 .get(node)
                 .and_then(|base| base.checked_add(index))
                 .ok_or_else(|| Error::Render("Canvas scale occurrence id overflowed".into()))?;
-            for group in plot.scale_groups_spec() {
-                if group.members.len() < 2 {
-                    return Err(Error::Data(
-                        "scale_group requires at least two ScaleRef members".into(),
-                    ));
-                }
-                let mut members = Vec::with_capacity(group.members.len());
-                for member in &group.members {
-                    let resolved = resolve_plot_scale(plot, member, true)?;
-                    members.push((member.clone(), (occurrence, resolved)));
-                }
-                combined.push((group.share, members));
+            push_plot_groups(&mut combined, plot, occurrence)?;
+        } else if let Some(child) = topology.child(node, index) {
+            if stack.len() == stack.capacity() {
+                let additional = stack.capacity().max(1).min(topology.len());
+                fit::reserve_growth(&mut stack, additional, "Canvas scale traversal stack")?;
             }
-        } else if let Some(child) = nodes[node].children.get(index).copied().flatten() {
             stack.push((child, 0usize, false));
         }
     }
     if combined.is_empty() {
         Ok(ReconciledScales::default())
     } else {
-        reconcile_resolved_groups(combined)
+        crate::scales::resolve::reconcile_resolved_groups(combined)
     }
 }
 
@@ -359,17 +502,13 @@ pub(super) fn validate_staged_scale_groups(
     groups: &[ScaleGroup],
 ) -> Result<(), Error> {
     if groups_cross_nested_canvas(canvas, groups) {
-        let nodes = collect_canvas_nodes(canvas)?;
-        let bases = canvas_node_bases(&nodes)?;
-        let _ = reconcile_tree_scale_groups(&nodes, &bases, Some(groups))?;
+        let topology = LightScaleTopology::collect(canvas)?;
+        let bases = node_bases(&topology)?;
+        let _ = reconcile_tree_scale_groups(&topology, &bases, Some(groups))?;
     } else {
         let _ = reconcile_local_scale_groups(canvas, groups)?;
     }
     Ok(())
-}
-
-pub(super) fn validate_canvas_scale_groups(canvas: &Canvas) -> Result<(), Error> {
-    validate_staged_scale_groups(canvas, &canvas.scale_groups)
 }
 
 fn fallback_scale_domain(
@@ -403,29 +542,32 @@ fn reconciled_domain(
 }
 
 pub(super) fn get_canvas_scale(canvas: &Canvas, reference: &ScaleRef) -> Option<(f64, f64)> {
-    if !path_crosses_nested_canvas(canvas, reference.panel())
-        && !groups_cross_nested_canvas(canvas, &canvas.scale_groups)
-    {
-        let (index, resolved) = resolve_local_canvas_scale_ref(canvas, reference).ok()?;
-        if let Ok(reconciled) = reconcile_local_scale_groups(canvas, &canvas.scale_groups) {
-            if let Some(domain) = reconciled_domain(&reconciled, index, &resolved) {
+    let hit = drill_canvas_scale_ref(canvas, reference).ok()?;
+    if hit.has_cross_groups {
+        let topology = LightScaleTopology::collect(canvas).ok()?;
+        let bases = node_bases(&topology).ok()?;
+        let target = resolve_tree_canvas_scale_ref(&topology, &bases, 0, reference).ok()?;
+        if let Ok(reconciled) = reconcile_tree_scale_groups(&topology, &bases, None) {
+            if let Some(domain) =
+                reconciled_domain(&reconciled, target.occurrence, &target.resolved)
+            {
                 return Some(domain);
             }
         }
-        return fallback_scale_domain(canvas.placements.plot(index)?, reference, &resolved);
+        let plot = topology.canvas(target.node).placements.plot(target.index)?;
+        return fallback_scale_domain(plot, reference, &target.resolved);
     }
-    let nodes = collect_canvas_nodes(canvas).ok()?;
-    let bases = canvas_node_bases(&nodes).ok()?;
-    let target = resolve_tree_canvas_scale_ref(&nodes, &bases, 0, reference).ok()?;
-    if let Ok(reconciled) = reconcile_tree_scale_groups(&nodes, &bases, None) {
-        if let Some(domain) = reconciled_domain(&reconciled, target.occurrence, &target.resolved) {
-            return Some(domain);
+    if !hit.owner_canvas.scale_groups.is_empty() {
+        if let Ok(reconciled) =
+            reconcile_local_scale_groups(hit.owner_canvas, &hit.owner_canvas.scale_groups)
+        {
+            if let Some(domain) = reconciled_domain(&reconciled, hit.owner_index, &hit.resolved) {
+                return Some(domain);
+            }
         }
     }
-    let plot = nodes[target.node].canvas.placements.plot(target.index)?;
-    fallback_scale_domain(plot, reference, &target.resolved)
-}
-
-pub(super) fn validate_after_edit(canvas: &Canvas) -> Result<(), Error> {
-    validate_canvas_scale_groups(canvas)
+    if hit.owner_canvas.scale_groups.is_empty() && hit.plot.scale_groups_spec().is_empty() {
+        return hit.resolved.descriptor.scalar_domain().map(|(d, _)| d);
+    }
+    fallback_scale_domain(hit.plot, reference, &hit.resolved)
 }

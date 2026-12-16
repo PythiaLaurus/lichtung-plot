@@ -222,7 +222,7 @@ impl Canvas {
             )?;
         }
         if touches_scale_channel && !staged.scale_groups.is_empty() {
-            super::scale::validate_after_edit(&staged)?;
+            super::scale::validate_staged_scale_groups(&staged, &staged.scale_groups)?;
         }
         self = staged;
         Ok(self)

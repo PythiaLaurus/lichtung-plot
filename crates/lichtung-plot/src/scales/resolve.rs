@@ -696,17 +696,9 @@ fn collect_slot_candidates(
 pub(crate) fn resolve_plot_scale(
     desc: &PlotDescription,
     reference: &ScaleRef,
-    check_panel: bool,
 ) -> Result<ResolvedPlotScale> {
-    if check_panel {
-        desc.check_panel(reference.panel().steps())?;
-    }
-    let local_panel = if check_panel {
-        reference.panel().clone()
-    } else {
-        crate::layout::PanelPath::from_steps(reference.panel().steps().get(1..).unwrap_or(&[]))
-    };
-    resolve_plot_scale_in_panel(desc, &local_panel, reference)
+    desc.check_panel(reference.panel().steps())?;
+    resolve_plot_scale_in_panel(desc, reference.panel(), reference)
 }
 
 /// Resolve a [`ScaleRef`] whose panel path has already been reduced to the plot-local
@@ -1082,6 +1074,29 @@ pub(crate) struct ReconciledScales {
     pub(crate) full_groups: HashMap<usize, HashMap<ScopedScaleKey, usize>>,
 }
 
+fn insert_panel_value<K, V>(
+    map: &mut HashMap<usize, HashMap<K, V>>,
+    panel_idx: usize,
+    key: K,
+    value: V,
+) -> Result<()>
+where
+    K: Eq + std::hash::Hash,
+{
+    crate::operation::check()?;
+    if !map.contains_key(&panel_idx) {
+        map.try_reserve(1).map_err(|error| {
+            Error::Render(format!("shared scale panel map reservation: {error}").into())
+        })?;
+    }
+    let entries = map.entry(panel_idx).or_default();
+    entries.try_reserve(1).map_err(|error| {
+        Error::Render(format!("shared scale entry map reservation: {error}").into())
+    })?;
+    entries.insert(key, value);
+    Ok(())
+}
+
 impl ReconciledScales {
     pub(crate) fn numeric_domain(
         &self,
@@ -1281,10 +1296,7 @@ pub(crate) fn reconcile_resolved_groups(
             dsu.union(a, b);
         }
         for (i, gkey) in full_keys.into_iter().enumerate() {
-            out.full_groups
-                .entry(gkey.0)
-                .or_default()
-                .insert(gkey.1, dsu.find(i));
+            insert_panel_value(&mut out.full_groups, gkey.0, gkey.1, dsu.find(i))?;
         }
     }
 
@@ -1324,10 +1336,7 @@ pub(crate) fn reconcile_resolved_groups(
             if let Some(resolved) = explicit_dom.or(auto_union) {
                 for &idx in members {
                     let gkey = scalar_keys[idx].clone();
-                    out.numeric_domains
-                        .entry(gkey.0)
-                        .or_default()
-                        .insert(gkey.1, resolved);
+                    insert_panel_value(&mut out.numeric_domains, gkey.0, gkey.1, resolved)?;
                 }
             }
         }
@@ -1356,10 +1365,12 @@ pub(crate) fn reconcile_resolved_groups(
             }
             for &idx in members {
                 let gkey = node_keys[idx].clone();
-                out.categorical_orders
-                    .entry(gkey.0)
-                    .or_default()
-                    .insert(gkey.1, union_order.clone());
+                insert_panel_value(
+                    &mut out.categorical_orders,
+                    gkey.0,
+                    gkey.1,
+                    union_order.clone(),
+                )?;
             }
         }
     }
@@ -1376,7 +1387,7 @@ pub(crate) fn refresh_plot_scale_groups(desc: &mut PlotDescription) -> Result<()
         return Ok(());
     }
     let reconciled = reconcile_scale_groups(&desc.payload.scale_groups, |sref| {
-        resolve_plot_scale(desc, sref, true).map(|r| (0, r))
+        resolve_plot_scale(desc, sref).map(|r| (0, r))
     })?;
     let payload = desc.payload_mut();
     payload.shared_channel_domains.clear();
