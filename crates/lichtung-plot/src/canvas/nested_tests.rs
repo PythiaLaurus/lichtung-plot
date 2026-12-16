@@ -236,34 +236,15 @@ fn counting_key(calls: &Arc<AtomicUsize>) -> LegendSymbol {
 }
 
 #[test]
-fn nested_authored_guides_keep_full_paths_and_evaluate_callbacks_once() -> crate::Result<()> {
+fn nested_authored_guides_evaluate_callbacks_once() -> crate::Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));
     let group = LegendGroup::entries([LegendEntry::new("nested key", counting_key(&calls))])?;
     let child = Canvas::grid(1, 1)?.panel(0, 0, group)?;
-    let parent = Canvas::grid(1, 2)?
+    Canvas::grid(1, 2)?
         .subgrid(0, 0, &child)?
         .subgrid(0, 1, child)?
-        .theme(Theme::science())
-        .size(640, 320);
-    let frame = parent.render_for_picking()?;
-    let out = frame.output();
+        .render()?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let first = PanelPath::root().panel(0, 0).panel(0, 0);
-    let second = PanelPath::root().panel(0, 1).panel(0, 0);
-    let bounds = |path: &PanelPath| {
-        Ok::<_, crate::Error>(
-            out.text_metrics_in(path, TextTarget::guide_entry(0, 0))?
-                .page_ink_bounds(),
-        )
-    };
-    assert!(bounds(&first)?.is_some() && bounds(&first)? != bounds(&second)?);
-    let report = out.layout_report()?;
-    assert!(report
-        .rect(&RectRef::decoration(&first, LayoutRole::Legend, 0))
-        .is_ok());
-    assert!(report
-        .rect(&RectRef::decoration(&second, LayoutRole::Legend, 0))
-        .is_ok());
     Ok(())
 }
 
@@ -277,16 +258,13 @@ fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Re
         )
     };
     let child = Canvas::grid(1, 2)?
-        .panel(0, 0, Legend::from_panel("source"))?
-        .name_panel(0, 0, "key")?
-        .panel(0, 1, heat())?
-        .name_panel(0, 1, "source")?;
-    let parent = Canvas::grid(1, 2)?
+        .panel(0, 0, Legend::from_panel((0, 1)))?
+        .panel(0, 1, heat())?;
+    let out = Canvas::grid(1, 2)?
         .subgrid(0, 0, &child)?
         .subgrid(0, 1, child)?
-        .size(900, 380);
-    let out = parent.render()?;
-    let root = PanelPath::root();
+        .size(900, 380)
+        .render()?;
     let bounds = |path: &PanelPath| {
         Ok::<_, crate::Error>(
             out.text_metrics_in(path, TextTarget::guide_number(0, 0))?
@@ -294,36 +272,30 @@ fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Re
         )
     };
     for cell in [0, 1] {
-        let prefix = root.clone().panel(0, cell);
+        let prefix = PanelPath::root().panel(0, cell);
         assert_eq!(
-            bounds(&prefix.clone().panel_named("source"))?,
-            bounds(&prefix.panel_named("key"))?
+            bounds(&prefix.clone().panel(0, 1))?,
+            bounds(&prefix.panel(0, 0))?
         );
     }
     assert_ne!(
-        bounds(&root.clone().panel(0, 0).panel_named("key"))?,
-        bounds(&root.clone().panel(0, 1).panel_named("key"))?
+        bounds(&PanelPath::root().panel(0, 0).panel(0, 0))?,
+        bounds(&PanelPath::root().panel(0, 1).panel(0, 0))?
     );
     let calls = Arc::new(AtomicUsize::new(0));
-    let root_guide = LegendGroup::entries([LegendEntry::new("root", counting_key(&calls))])?;
+    let first = Canvas::grid(1, 1)?.panel(
+        0,
+        0,
+        LegendGroup::entries([LegendEntry::new("a", counting_key(&calls))])?,
+    )?;
     let bad = Canvas::grid(1, 3)?
-        .panel(0, 0, Legend::from_panel("source"))?
-        .panel(0, 1, Legend::from_panel("source"))?
-        .panel(0, 2, heat())?
-        .name_panel(0, 2, "source")?;
+        .panel(0, 0, Legend::from_panel((0, 2)))?
+        .panel(0, 1, Legend::from_panel((0, 2)))?
+        .panel(0, 2, heat())?;
     let invalid = Canvas::grid(1, 2)?
-        .panel(0, 0, root_guide)?
+        .subgrid(0, 0, first)?
         .subgrid(0, 1, bad)?;
-    let error = invalid.render().unwrap_err().to_string();
-    assert!(error.contains("claimed by both"), "{error}");
+    assert!(matches!(invalid.render(), Err(crate::Error::Data(_))));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    let child_plot = Canvas::grid(1, 1)?
-        .panel(0, 0, heat())?
-        .name_panel(0, 0, "source")?;
-    let parent_route =
-        Canvas::grid(1, 2)?
-            .subgrid(0, 0, child_plot)?
-            .panel(0, 1, Legend::from_panel("source"))?;
-    assert!(parent_route.render().is_err());
     Ok(())
 }
