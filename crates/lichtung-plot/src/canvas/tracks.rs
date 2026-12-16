@@ -59,12 +59,19 @@ const AXIS_COLUMNS: u8 = 0;
 const AXIS_ROWS: u8 = 1;
 
 #[derive(Clone, Copy)]
+enum AspectState {
+    Pending,
+    Visiting,
+    Resolved(i64),
+}
+
+#[derive(Clone, Copy)]
 struct AspectNode {
     axis: u8,
     index: usize,
     opposite_index: usize,
     width_per_height: f64,
-    size: Option<i64>,
+    state: AspectState,
 }
 
 struct AspectResolution {
@@ -74,21 +81,18 @@ struct AspectResolution {
 impl AspectResolution {
     fn column_size(&self, index: usize, owner: &str) -> Result<i64, Error> {
         let key = (AXIS_COLUMNS, index);
-        let position = self
+        let node = self
             .nodes
             .binary_search_by_key(&key, |node| (node.axis, node.index))
-            .map_err(|_| {
-                Error::Render(format!("{owner}: resolved aspect track is missing").into())
-            })?;
-        let node = self.nodes[position];
-        if node.axis != AXIS_COLUMNS {
-            return Err(Error::Render(
-                format!("{owner}: resolved aspect track has the wrong axis").into(),
-            ));
+            .ok()
+            .map(|position| self.nodes[position])
+            .ok_or_else(|| Error::Render(format!("{owner}: missing aspect track").into()))?;
+        match node.state {
+            AspectState::Resolved(size) => Ok(size),
+            _ => Err(Error::Data(
+                format!("{owner}: aspect track is underdetermined").into(),
+            )),
         }
-        node.size.ok_or_else(|| {
-            Error::Data(format!("{owner}: column_track {index} aspect is underdetermined").into())
-        })
     }
 }
 
@@ -99,15 +103,32 @@ enum ResolvedAspects<'a> {
     FromColumns(&'a [i64]),
 }
 
+fn aspect_name(axis: u8, index: usize) -> String {
+    format!(
+        "{}_track {index}",
+        if axis == AXIS_COLUMNS {
+            "column"
+        } else {
+            "row"
+        }
+    )
+}
+
+fn aspect_overflow(axis: &str, index: usize, what: &str) -> Error {
+    Error::Data(
+        format!("Canvas {axis}_track {index} aspect {what} overflowed layout quanta").into(),
+    )
+}
+
 fn declaration_kind(
     declarations: &super::TrackDeclarations,
     index: usize,
 ) -> Option<TrackSizeKind> {
     let entries = declarations.entries();
-    let position = entries
+    entries
         .binary_search_by_key(&index, |&(entry, _)| entry)
-        .ok()?;
-    Some(entries[position].1.kind())
+        .ok()
+        .map(|position| entries[position].1.kind())
 }
 
 fn has_aspect_declaration(declarations: &super::TrackDeclarations) -> Result<bool, Error> {
@@ -118,6 +139,23 @@ fn has_aspect_declaration(declarations: &super::TrackDeclarations) -> Result<boo
         }
     }
     Ok(false)
+}
+
+fn exact_track_quanta(kind: TrackSizeKind) -> Result<Option<i64>, Error> {
+    match kind {
+        TrackSizeKind::Fixed(css_px) => Ok(Some(nearest_spatial_quanta(css_px)?)),
+        TrackSizeKind::MinMax { minimum, maximum } => {
+            let min = nearest_spatial_quanta(minimum)?;
+            let max = nearest_spatial_quanta(maximum)?;
+            if min > max {
+                return Err(Error::Render(
+                    "Canvas aspect track has invalid minmax".into(),
+                ));
+            }
+            Ok((min == max).then_some(min))
+        }
+        _ => Ok(None),
+    }
 }
 
 #[expect(
@@ -142,25 +180,12 @@ fn aspect_quanta(
         (opposite_quanta as f64) / width_per_height
     };
     if !raw.is_finite() {
-        return Err(Error::Data(
-            format!("Canvas {axis}_track {index} aspect ratio overflowed layout quanta").into(),
-        ));
+        return Err(aspect_overflow(axis, index, "ratio"));
     }
-    nearest_spatial_quanta(raw / 1024.0).map_err(|_| {
-        Error::Data(
-            format!(
-                "Canvas {axis}_track {index} aspect ratio is not representable in layout quanta"
-            )
-            .into(),
-        )
-    })
+    nearest_spatial_quanta(raw / 1024.0).map_err(|_| aspect_overflow(axis, index, "ratio"))
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    reason = "hard row requirements and track sizes are bounded layout quanta"
-)]
+/// Exact nearest-even inverse of the forward row ratio, including tie parity and binary64 overflow.
 fn inverse_row_aspect_quanta(
     hard_quanta: i64,
     width_per_height: f64,
@@ -169,77 +194,72 @@ fn inverse_row_aspect_quanta(
     if hard_quanta <= 0 {
         return Ok(0);
     }
-    let raw = (hard_quanta as f64) * width_per_height;
-    if !raw.is_finite() || raw.ceil() >= i64::MAX as f64 {
-        return Err(Error::Data(
-            format!(
-                "Canvas row_track {row_index} aspect content hard minimum overflowed layout quanta"
-            )
-            .into(),
-        ));
-    }
-    Ok(raw.ceil() as i64)
-}
-
-fn apply_row_aspect_hard_limits(
-    column_base: &mut [TrackSpec],
-    row_declarations: &super::TrackDeclarations,
-    row_requirements: &[GridRequirement<'_>],
-    scope: &FitScope,
-) -> Result<Option<fit::FitFailure>, Error> {
-    if !has_aspect_declaration(row_declarations)? {
-        return Ok(None);
-    }
-    for (position, requirement) in row_requirements.iter().enumerate() {
-        check_cancellation(position)?;
-        if requirement.span != 1 {
-            continue;
+    let fail = || aspect_overflow("row", row_index, "inverse");
+    let bits = width_per_height.to_bits();
+    let exponent = i32::try_from((bits >> 52) & 0x7ff).expect("11-bit exponent");
+    let fraction = bits & 0x000f_ffff_ffff_ffff;
+    let (significand, shift) = if exponent == 0 {
+        (fraction, -1075_i32)
+    } else {
+        ((1_u64 << 52) | fraction, exponent - 1076)
+    };
+    let odd = u128::try_from(hard_quanta)
+        .ok()
+        .and_then(|value| value.checked_mul(2)?.checked_sub(1))
+        .ok_or_else(|| Error::Render("Canvas row aspect hard minimum invalid".into()))?;
+    let product = odd.checked_mul(u128::from(significand)).ok_or_else(fail)?;
+    let (floor, remainder) = if shift >= 0 {
+        let shift = u32::try_from(shift).map_err(|_| fail())?;
+        if shift >= u128::BITS || product > (u128::MAX >> shift) {
+            return Err(fail());
         }
-        let Some(TrackSizeKind::Aspect {
-            opposite_index,
-            width_per_height,
-        }) = declaration_kind(row_declarations, requirement.start)
-        else {
-            continue;
-        };
-        let track = column_base.get_mut(opposite_index).ok_or_else(|| {
-            Error::Data(
-                format!(
-                    "Canvas row_track {} aspect opposite column_track {opposite_index} is out of bounds",
-                    requirement.start
-                )
-                .into(),
-            )
-        })?;
-        let required =
-            inverse_row_aspect_quanta(requirement.hard, width_per_height, requirement.start)?;
-        if required <= track.min {
-            continue;
-        }
-        if track.max.is_some_and(|maximum| required > maximum) {
-            return Ok(Some(FitScope::new(requirement.address, scope.ordinal).failure(
-                FitKind::TrackOrResidual,
-                format!(
-                    "row_track {} aspect content hard minimum conflicts with column_track {opposite_index} maximum",
-                    requirement.start
-                ),
-            )));
-        }
-        track.min = required;
-        track.preferred = track.preferred.max(required);
-    }
-    Ok(None)
-}
-
-fn aspect_track_label(axis: u8, index: usize) -> String {
-    format!(
-        "{}_track {index}",
-        if axis == AXIS_COLUMNS {
-            "column"
+        (product << shift, false)
+    } else {
+        let shift = u32::try_from(-shift).expect("bounded binary64 shift");
+        if shift >= u128::BITS {
+            (0, product != 0)
         } else {
-            "row"
+            let mask = (1_u128 << shift) - 1;
+            (product >> shift, product & mask != 0)
         }
-    )
+    };
+    let increment = hard_quanta & 1 != 0 || remainder;
+    let mut width =
+        i64::try_from(floor.saturating_add(u128::from(increment))).map_err(|_| fail())?;
+    let covers = |value: i64| {
+        aspect_quanta(value, width_per_height, false, "row", row_index)
+            .map(|height| height >= hard_quanta)
+    };
+    while width > 0 && covers(width - 1)? {
+        width -= 1;
+        crate::operation::check()?;
+    }
+    while !covers(width)? {
+        width = width.checked_add(1).ok_or_else(fail)?;
+        crate::operation::check()?;
+    }
+    Ok(width)
+}
+
+fn unwind_aspect_path(
+    nodes: &mut [AspectNode],
+    path: &[usize],
+    mut size: i64,
+) -> Result<(), Error> {
+    for &position in path.iter().rev() {
+        crate::operation::check()?;
+        let node = nodes[position];
+        let column = node.axis == AXIS_COLUMNS;
+        size = aspect_quanta(
+            size,
+            node.width_per_height,
+            column,
+            if column { "column" } else { "row" },
+            node.index,
+        )?;
+        nodes[position].state = AspectState::Resolved(size);
+    }
+    Ok(())
 }
 
 fn collect_aspect_nodes(
@@ -247,133 +267,40 @@ fn collect_aspect_nodes(
     row_declarations: &super::TrackDeclarations,
     columns: usize,
     rows: usize,
-) -> Result<Vec<AspectNode>, Error> {
-    let mut aspect_count = 0usize;
-    for (declarations, track_count) in [(column_declarations, columns), (row_declarations, rows)] {
-        for (position, &(index, size)) in declarations.entries().iter().enumerate() {
-            check_cancellation(position)?;
-            if matches!(size.kind(), TrackSizeKind::Aspect { .. }) {
-                if index >= track_count {
-                    return Err(Error::Render(
-                        "Canvas aspect track declaration exceeds its axis".into(),
-                    ));
-                }
-                aspect_count = aspect_count
-                    .checked_add(1)
-                    .ok_or_else(|| Error::Render("Canvas aspect track count overflowed".into()))?;
-            }
-        }
-    }
+) -> Result<Option<Vec<AspectNode>>, Error> {
     let mut nodes = Vec::new();
-    fit::reserve(&mut nodes, aspect_count, "Canvas aspect track declarations")?;
-    for (axis, declarations, opposite_count, track_count, label) in [
-        (AXIS_COLUMNS, column_declarations, rows, columns, "column"),
-        (AXIS_ROWS, row_declarations, columns, rows, "row"),
+    for (axis, declarations, tracks, opposites) in [
+        (AXIS_COLUMNS, column_declarations, columns, rows),
+        (AXIS_ROWS, row_declarations, rows, columns),
     ] {
         for (position, &(index, size)) in declarations.entries().iter().enumerate() {
             check_cancellation(position)?;
-            if let TrackSizeKind::Aspect {
+            let TrackSizeKind::Aspect {
                 opposite_index,
                 width_per_height,
             } = size.kind()
-            {
-                if index >= track_count {
-                    return Err(Error::Render(
-                        "Canvas aspect track declaration exceeds its axis".into(),
-                    ));
-                }
-                if opposite_index >= opposite_count {
-                    return Err(Error::Data(
-                        format!(
-                            "Canvas {label}_track {index} aspect opposite index {opposite_index} out of bounds (opposite axis has {opposite_count} tracks)"
-                        )
-                        .into(),
-                    ));
-                }
-                nodes.push(AspectNode {
-                    axis,
-                    index,
-                    opposite_index,
-                    width_per_height,
-                    size: None,
-                });
-            }
-        }
-    }
-    Ok(nodes)
-}
-
-fn diagnose_unresolved_aspect(
-    nodes: &[AspectNode],
-    column_declarations: &super::TrackDeclarations,
-    row_declarations: &super::TrackDeclarations,
-    start: AspectNode,
-    columns: usize,
-    rows: usize,
-) -> Result<Error, Error> {
-    let start_label = aspect_track_label(start.axis, start.index);
-    let capacity = nodes
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| Error::Render("Canvas aspect dependency count overflowed".into()))?;
-    let mut path = Vec::new();
-    fit::reserve(&mut path, capacity, "Canvas aspect dependency diagnostic")?;
-    let mut axis = start.axis;
-    let mut index = start.index;
-    loop {
-        crate::operation::check()?;
-        if path
-            .iter()
-            .any(|&(seen_axis, seen_index)| seen_axis == axis && seen_index == index)
-        {
-            return Ok(Error::Data(
-                format!(
-                    "Canvas track aspect cycle involving {start_label} and {}",
-                    aspect_track_label(axis, index)
-                )
-                .into(),
-            ));
-        }
-        path.push((axis, index));
-        let declarations = if axis == AXIS_COLUMNS {
-            column_declarations
-        } else {
-            row_declarations
-        };
-        match declaration_kind(declarations, index) {
-            Some(TrackSizeKind::Aspect { opposite_index, .. }) => {
-                axis = if axis == AXIS_COLUMNS {
-                    AXIS_ROWS
-                } else {
-                    AXIS_COLUMNS
-                };
-                index = opposite_index;
-                let count = if axis == AXIS_COLUMNS { columns } else { rows };
-                if index >= count {
-                    return Err(Error::Data(
-                        format!(
-                            "Canvas {start_label} aspect opposite index {index} out of bounds (opposite axis has {count} tracks)"
-                        )
-                        .into(),
-                    ));
-                }
-            }
-            _ => {
-                return Ok(Error::Data(
-                    format!(
-                        "Canvas {start_label} aspect is underdetermined: opposite {} is not fixed before columns are allocated",
-                        aspect_track_label(axis, index)
-                    )
-                    .into(),
+            else {
+                continue;
+            };
+            if index >= tracks || opposite_index >= opposites {
+                return Err(Error::Data(
+                    "Canvas aspect track index is out of bounds".into(),
                 ));
             }
+            fit::reserve_growth(&mut nodes, 1, "Canvas aspect track declarations")?;
+            nodes.push(AspectNode {
+                axis,
+                index,
+                opposite_index,
+                width_per_height,
+                state: AspectState::Pending,
+            });
         }
-        if path.len() > capacity {
-            return Ok(Error::Data(
-                format!("Canvas track aspect cycle involving {start_label}").into(),
-            ));
+        if axis == AXIS_COLUMNS && nodes.is_empty() {
+            return Ok(None);
         }
     }
+    Ok(Some(nodes))
 }
 
 fn resolve_early_aspects(
@@ -382,70 +309,368 @@ fn resolve_early_aspects(
     columns: usize,
     rows: usize,
 ) -> Result<Option<AspectResolution>, Error> {
-    if !has_aspect_declaration(column_declarations)? {
+    let Some(mut nodes) =
+        collect_aspect_nodes(column_declarations, row_declarations, columns, rows)?
+    else {
         return Ok(None);
-    }
-    let mut nodes = collect_aspect_nodes(column_declarations, row_declarations, columns, rows)?;
-    loop {
-        crate::operation::check()?;
-        let mut progress = false;
-        for position in 0..nodes.len() {
-            check_cancellation(position)?;
-            let node = nodes[position];
-            if node.size.is_some() {
-                continue;
-            }
-            let (opposite_declarations, opposite_axis) = if node.axis == AXIS_COLUMNS {
-                (row_declarations, AXIS_ROWS)
-            } else {
-                (column_declarations, AXIS_COLUMNS)
-            };
-            let opposite_size = match declaration_kind(opposite_declarations, node.opposite_index) {
-                Some(TrackSizeKind::Fixed(css_px)) => Some(nearest_spatial_quanta(css_px)?),
-                Some(TrackSizeKind::Aspect { .. }) => {
-                    let key = (opposite_axis, node.opposite_index);
-                    let opposite_position = nodes
-                        .binary_search_by_key(&key, |value| (value.axis, value.index))
-                        .map_err(|_| {
-                            Error::Render("Canvas aspect dependency node is missing".into())
-                        })?;
-                    nodes[opposite_position].size
+    };
+    let capacity = nodes
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("Canvas aspect dependency count overflowed".into()))?;
+    let mut path = Vec::new();
+    fit::reserve(&mut path, capacity, "Canvas aspect dependency path")?;
+    let starts = nodes
+        .iter()
+        .take_while(|node| node.axis == AXIS_COLUMNS)
+        .count();
+    for start in 0..starts {
+        check_cancellation(start)?;
+        if matches!(nodes[start].state, AspectState::Resolved(_)) {
+            continue;
+        }
+        path.clear();
+        let mut current = start;
+        loop {
+            crate::operation::check()?;
+            match nodes[current].state {
+                AspectState::Resolved(size) => {
+                    unwind_aspect_path(&mut nodes, &path, size)?;
+                    break;
                 }
-                _ => None,
-            };
-            let Some(opposite_size) = opposite_size else {
-                continue;
-            };
-            let column = node.axis == AXIS_COLUMNS;
-            let axis = if column { "column" } else { "row" };
-            nodes[position].size = Some(aspect_quanta(
-                opposite_size,
-                node.width_per_height,
-                column,
-                axis,
-                node.index,
-            )?);
-            progress = true;
-        }
-        if !progress {
-            break;
-        }
-    }
-    for position in 0..nodes.len() {
-        check_cancellation(position)?;
-        let node = nodes[position];
-        if node.axis == AXIS_COLUMNS && node.size.is_none() {
-            return Err(diagnose_unresolved_aspect(
-                &nodes,
-                column_declarations,
-                row_declarations,
-                node,
-                columns,
-                rows,
-            )?);
+                AspectState::Visiting => {
+                    return Err(Error::Data("Canvas track aspect cycle detected".into()));
+                }
+                AspectState::Pending => {
+                    let node = nodes[current];
+                    nodes[current].state = AspectState::Visiting;
+                    path.push(current);
+                    let opposite_axis = if node.axis == AXIS_COLUMNS {
+                        AXIS_ROWS
+                    } else {
+                        AXIS_COLUMNS
+                    };
+                    let declarations = if opposite_axis == AXIS_COLUMNS {
+                        column_declarations
+                    } else {
+                        row_declarations
+                    };
+                    let kind = declaration_kind(declarations, node.opposite_index);
+                    if let Some(TrackSizeKind::Aspect { .. }) = kind {
+                        let key = (opposite_axis, node.opposite_index);
+                        current = nodes
+                            .binary_search_by_key(&key, |value| (value.axis, value.index))
+                            .map_err(|_| Error::Render("Canvas aspect node is missing".into()))?;
+                        continue;
+                    }
+                    let Some(size) = kind.map(exact_track_quanta).transpose()?.flatten() else {
+                        return Err(Error::Data(
+                            format!(
+                                "Canvas track aspect is underdetermined before columns: {} depends on {}",
+                                aspect_name(nodes[start].axis, nodes[start].index),
+                                aspect_name(opposite_axis, node.opposite_index)
+                            )
+                            .into(),
+                        ));
+                    };
+                    unwind_aspect_path(&mut nodes, &path, size)?;
+                    break;
+                }
+            }
         }
     }
     Ok(Some(AspectResolution { nodes }))
+}
+
+#[derive(Clone, Copy)]
+struct AspectRow {
+    column: usize,
+    row: usize,
+    width_per_height: f64,
+}
+
+struct AspectGroup {
+    column: usize,
+    start: usize,
+    end: usize,
+    cost: f64,
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "row content hard limits and track widths are bounded layout quanta"
+)]
+fn aspect_rows_height(
+    column_quanta: i64,
+    rows: &[AspectRow],
+    start: usize,
+    end: usize,
+    cap: i64,
+) -> Result<i64, Error> {
+    if cap <= 0 {
+        return Ok(0);
+    }
+    let mut total = 0_i64;
+    for (offset, entry) in rows[start..end].iter().enumerate() {
+        check_cancellation(offset)?;
+        let raw = (column_quanta as f64) / entry.width_per_height;
+        let height = if !raw.is_finite() || raw >= i64::MAX as f64 {
+            cap
+        } else {
+            nearest_spatial_quanta(raw / 1024.0).map_or(cap, |height| height.min(cap))
+        };
+        total = total.saturating_add(height).min(cap);
+        if total >= cap {
+            return Ok(cap);
+        }
+    }
+    Ok(total)
+}
+
+fn minimal_group_column(
+    group: &AspectGroup,
+    rows: &[AspectRow],
+    column_min: i64,
+    column_max: Option<i64>,
+    target: i64,
+) -> Result<Option<i64>, Error> {
+    if group.end - group.start == 1 {
+        let entry = rows[group.start];
+        let width =
+            inverse_row_aspect_quanta(target, entry.width_per_height, entry.row)?.max(column_min);
+        return Ok(column_max.is_none_or(|max| width <= max).then_some(width));
+    }
+    if aspect_rows_height(column_min, rows, group.start, group.end, target)? >= target {
+        return Ok(Some(column_min));
+    }
+    let (mut low, mut high) = if let Some(max) = column_max {
+        if column_min > max
+            || aspect_rows_height(max, rows, group.start, group.end, target)? < target
+        {
+            return Ok(None);
+        }
+        (column_min, max)
+    } else {
+        let mut high = column_min.max(1);
+        while aspect_rows_height(high, rows, group.start, group.end, target)? < target {
+            crate::operation::check()?;
+            if high == i64::MAX {
+                return Err(Error::Data("Canvas aspect hard minimum overflowed".into()));
+            }
+            high = high.checked_mul(2).unwrap_or(i64::MAX);
+        }
+        (column_min, high)
+    };
+    while low < high {
+        crate::operation::check()?;
+        let middle = low + (high - low) / 2;
+        if aspect_rows_height(middle, rows, group.start, group.end, target)? >= target {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    Ok(Some(low))
+}
+
+fn span_failure(
+    requirement: &GridRequirement<'_>,
+    scope: &FitScope,
+    message: String,
+) -> fit::FitFailure {
+    FitScope::new(requirement.address, scope.ordinal).failure(FitKind::TrackOrResidual, message)
+}
+
+fn prepare_span_aspect(
+    column_count: usize,
+    row_declarations: &super::TrackDeclarations,
+    requirement: &GridRequirement<'_>,
+    row_gap: i64,
+    rows: &mut Vec<AspectRow>,
+    groups: &mut Vec<AspectGroup>,
+) -> Result<Option<i64>, Error> {
+    if requirement.hard <= 0 || requirement.span == 0 {
+        return Ok(None);
+    }
+    let overflow = || Error::Render("Canvas row span aspect arithmetic overflowed".into());
+    let end = requirement
+        .start
+        .checked_add(requirement.span)
+        .ok_or_else(overflow)?;
+    rows.clear();
+    let (mut fixed, mut flex_cap, mut unbounded) = (0_i128, 0_i128, false);
+    for row in requirement.start..end {
+        check_cancellation(row - requirement.start)?;
+        let Some(kind) = declaration_kind(row_declarations, row) else {
+            unbounded = true;
+            continue;
+        };
+        match kind {
+            TrackSizeKind::Aspect {
+                opposite_index,
+                width_per_height,
+            } => {
+                if opposite_index >= column_count {
+                    return Err(Error::Data(
+                        "Canvas row aspect opposite column is out of bounds".into(),
+                    ));
+                }
+                fit::reserve_growth(rows, 1, "Canvas row aspect span owners")?;
+                rows.push(AspectRow {
+                    column: opposite_index,
+                    row,
+                    width_per_height,
+                });
+            }
+            _ => {
+                if let Some(exact) = exact_track_quanta(kind)? {
+                    fixed = fixed.checked_add(i128::from(exact)).ok_or_else(overflow)?;
+                } else if let TrackSizeKind::MinMax { maximum, .. } = kind {
+                    flex_cap = flex_cap
+                        .checked_add(i128::from(nearest_spatial_quanta(maximum)?))
+                        .ok_or_else(overflow)?;
+                } else {
+                    unbounded = true;
+                }
+            }
+        }
+    }
+    if rows.is_empty() || unbounded {
+        return Ok(None);
+    }
+    let gaps = row_gap
+        .checked_mul(i64::try_from(requirement.span - 1).map_err(|_| overflow())?)
+        .ok_or_else(overflow)?;
+    let constant = i128::from(gaps)
+        .checked_add(fixed)
+        .and_then(|value| value.checked_add(flex_cap))
+        .ok_or_else(overflow)?;
+    let residual = i128::from(requirement.hard) - constant;
+    if residual <= 0 {
+        return Ok(None);
+    }
+    let residual = i64::try_from(residual).map_err(|_| overflow())?;
+    rows.sort_unstable_by_key(|entry| (entry.column, entry.row));
+    groups.clear();
+    let mut cursor = 0usize;
+    while cursor < rows.len() {
+        check_cancellation(cursor)?;
+        let start = cursor;
+        let column = rows[cursor].column;
+        while cursor < rows.len() && rows[cursor].column == column {
+            cursor += 1;
+        }
+        fit::reserve_growth(groups, 1, "Canvas row aspect span groups")?;
+        let gain: f64 = rows[start..cursor]
+            .iter()
+            .map(|entry| 1.0 / entry.width_per_height)
+            .sum();
+        groups.push(AspectGroup {
+            column,
+            start,
+            end: cursor,
+            cost: if gain.is_finite() && gain > 0.0 {
+                1.0 / gain
+            } else {
+                f64::INFINITY
+            },
+        });
+    }
+    Ok(Some(residual))
+}
+
+fn apply_row_aspect_hard_limits(
+    column_base: &mut [TrackSpec],
+    row_declarations: &super::TrackDeclarations,
+    row_requirements: &[GridRequirement<'_>],
+    row_gap: i64,
+    scope: &FitScope,
+) -> Result<Option<fit::FitFailure>, Error> {
+    if !has_aspect_declaration(row_declarations)? {
+        return Ok(None);
+    }
+    let (mut rows, mut groups) = (Vec::new(), Vec::new());
+    for (position, requirement) in row_requirements.iter().enumerate() {
+        check_cancellation(position)?;
+        let Some(residual) = prepare_span_aspect(
+            column_base.len(),
+            row_declarations,
+            requirement,
+            row_gap,
+            &mut rows,
+            &mut groups,
+        )?
+        else {
+            continue;
+        };
+        let mut total = 0_i64;
+        for group in &groups {
+            let column = column_base[group.column].min;
+            let contribution = aspect_rows_height(column, &rows, group.start, group.end, residual)?;
+            total = total.saturating_add(contribution).min(residual);
+        }
+        if total >= residual {
+            continue;
+        }
+        groups.sort_unstable_by(|left, right| {
+            left.cost
+                .total_cmp(&right.cost)
+                .then_with(|| left.column.cmp(&right.column))
+        });
+        for group in &groups {
+            if total >= residual {
+                break;
+            }
+            let track = &column_base[group.column];
+            let current = aspect_rows_height(track.min, &rows, group.start, group.end, residual)?;
+            let headroom = match track.max {
+                Some(max) if max >= track.min => {
+                    aspect_rows_height(max, &rows, group.start, group.end, residual)?
+                        .saturating_sub(current)
+                }
+                Some(_) => 0,
+                None => residual - total,
+            };
+            let take = headroom.min(residual - total);
+            if take <= 0 {
+                continue;
+            }
+            let Some(width) = minimal_group_column(
+                group,
+                &rows,
+                track.min,
+                track.max,
+                current.saturating_add(take),
+            )?
+            else {
+                return Ok(Some(span_failure(
+                    requirement,
+                    scope,
+                    format!(
+                        "row span aspect hard minimum conflicts with column_track {} maximum",
+                        group.column
+                    ),
+                )));
+            };
+            let track = &mut column_base[group.column];
+            if width > track.min {
+                track.min = width;
+                track.preferred = track.preferred.max(width);
+            }
+            let updated = aspect_rows_height(width, &rows, group.start, group.end, residual)?;
+            total = total
+                .saturating_add(updated.saturating_sub(current))
+                .min(residual);
+        }
+        if total < residual {
+            return Ok(Some(span_failure(
+                requirement,
+                scope,
+                "row span aspect hard limits conflict with column track maxima".into(),
+            )));
+        }
+    }
+    Ok(None)
 }
 
 fn base_track_specs(
@@ -1616,6 +1841,8 @@ pub(super) fn minimum(
         let row_insets = (!header_min.row_title_insets.is_empty())
             .then_some(header_min.row_title_insets.as_slice());
         let gaps = request.canvas_gaps()?;
+        let column_gap = required(gaps.column)?;
+        let row_gap = required(gaps.row)?;
         let column_aspects = resolve_early_aspects(
             &root.canvas().column_tracks,
             &root.canvas().row_tracks,
@@ -1634,13 +1861,14 @@ pub(super) fn minimum(
             &mut column_base,
             &root.canvas().row_tracks,
             &requirements[1],
+            row_gap,
             scope,
         )? {
             return Ok(FitOutcome::Miss(failure));
         }
         let column_min = match minimum_axis_span(
             columns,
-            required(gaps.column)?,
+            column_gap,
             cuts.0,
             CutAxisKind::Columns,
             col_origin,
@@ -1673,7 +1901,7 @@ pub(super) fn minimum(
         )?;
         let row_min = match minimum_axis_span(
             rows,
-            required(gaps.row)?,
+            row_gap,
             cuts.1,
             CutAxisKind::Rows,
             row_origin,
@@ -2760,9 +2988,13 @@ fn measure(
             .as_ref()
             .map_or(ResolvedAspects::None, ResolvedAspects::EarlyColumns),
     )?;
-    if let Some(failure) =
-        apply_row_aspect_hard_limits(&mut column_base, &root.canvas().row_tracks, &heights, scope)?
-    {
+    if let Some(failure) = apply_row_aspect_hard_limits(
+        &mut column_base,
+        &root.canvas().row_tracks,
+        &heights,
+        row_gap,
+        scope,
+    )? {
         return Ok(FitOutcome::Miss(failure));
     }
     let column_require_full = root.canvas().column_tracks.is_empty();

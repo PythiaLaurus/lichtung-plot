@@ -299,7 +299,7 @@ fn aspect_track_uses_settled_opposite_and_rejects_content_hard_conflict() {
 
     let conflicting = Canvas::grid(1, 1)
         .unwrap()
-        .theme(theme)
+        .theme(theme.clone())
         .reserve(0, 0, ReservedSlot::at_least(250.0, 10.0).unwrap())
         .unwrap()
         .row_track(0, TrackSize::fixed(100.0).unwrap())
@@ -314,6 +314,26 @@ fn aspect_track_uses_settled_opposite_and_rejects_content_hard_conflict() {
         reason.address.segments().last().unwrap().role,
         AddressRole::CanvasCell
     );
+
+    let span = Canvas::grid(2, 1)
+        .unwrap()
+        .theme(theme.clone())
+        .row_track(0, TrackSize::aspect(0, 2.0).unwrap())
+        .unwrap()
+        .row_track(1, TrackSize::aspect(0, 2.0).unwrap())
+        .unwrap()
+        .reserve(
+            0,
+            0,
+            ReservedSlot::at_least(1.0, 100.0)
+                .unwrap()
+                .span(2, 1)
+                .unwrap(),
+        )
+        .unwrap();
+    let natural = span.clone().render().unwrap();
+    assert_eq!((natural.width(), natural.height()), (100.0, 100.0));
+    assert!(span.size(110, 120).render().is_ok());
 }
 
 #[test]
