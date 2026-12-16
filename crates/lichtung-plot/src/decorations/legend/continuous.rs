@@ -350,6 +350,8 @@ impl ColorContent {
             preferred,
             max: Some(preferred),
             flexible: !self.horizontal,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         })
     }
 

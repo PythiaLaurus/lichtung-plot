@@ -65,12 +65,16 @@ pub(crate) fn native_right(
             preferred: hard,
             max: None,
             flexible: true,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         },
         TrackSpec {
             min: width,
             preferred: width,
             max: Some(width),
             flexible: false,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         },
     ];
     let children: [GridRequirement<'_>; 0] = [];

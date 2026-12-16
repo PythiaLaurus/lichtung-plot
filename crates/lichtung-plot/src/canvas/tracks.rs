@@ -8,10 +8,10 @@ use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
     allocate_cut_axis, allocate_free_axis, allocate_grid_axis, nearest_spatial_quanta,
     normalize_local_tracks, CutAxisKind, CutRequirement, FeedbackKind, FitKind,
-    FreeAxisRequirement, GridRequirement, TrackSpec,
+    FreeAxisRequirement, GridRequirement, TrackSizing, TrackSpec,
 };
 use crate::layout::text::placement;
-use crate::layout::{AddressRole, ComponentAddress, PixelRect, PositionComponent};
+use crate::layout::{AddressRole, ComponentAddress, PixelRect, PositionComponent, TrackSizeKind};
 use crate::orchestrator::registration::PlotRegistration;
 use crate::orchestrator::root::CanvasHeaderRole;
 use crate::render::backend::PlacedText;
@@ -53,6 +53,74 @@ fn check_cancellation(index: usize) -> Result<(), Error> {
         crate::operation::checkpoint()?;
     }
     crate::operation::check()
+}
+
+fn base_track_specs(
+    declarations: &super::TrackDeclarations,
+    count: usize,
+    owner: &str,
+) -> Result<Vec<TrackSpec>, Error> {
+    let legacy = TrackSpec {
+        min: 0,
+        preferred: 0,
+        max: None,
+        flexible: false,
+        sizing: TrackSizing::Legacy,
+        weight: 0.0,
+    };
+    let mut specs = Vec::new();
+    fit::reserve(&mut specs, count, owner)?;
+    for index in 0..count {
+        check_cancellation(index)?;
+        specs.push(legacy);
+    }
+    for (position, &(index, size)) in declarations.entries().iter().enumerate() {
+        check_cancellation(position)?;
+        if index >= count {
+            return Err(Error::Render(
+                format!("{owner}: track declaration {index} lies outside the axis").into(),
+            ));
+        }
+        let spec = match size.kind() {
+            TrackSizeKind::Natural => TrackSpec {
+                sizing: TrackSizing::Natural,
+                ..legacy
+            },
+            TrackSizeKind::Fixed(css_px) => {
+                let size = nearest_spatial_quanta(css_px)?;
+                TrackSpec {
+                    min: size,
+                    preferred: size,
+                    max: Some(size),
+                    sizing: TrackSizing::Fixed,
+                    ..legacy
+                }
+            }
+            TrackSizeKind::Weight(weight) => TrackSpec {
+                sizing: TrackSizing::Weight,
+                weight,
+                ..legacy
+            },
+            TrackSizeKind::MinMax { minimum, maximum } => {
+                let min = nearest_spatial_quanta(minimum)?;
+                let max = nearest_spatial_quanta(maximum)?;
+                if min > max {
+                    return Err(Error::Render(
+                        format!("{owner}: quantized minimum exceeds maximum").into(),
+                    ));
+                }
+                TrackSpec {
+                    min,
+                    preferred: min,
+                    max: Some(max),
+                    sizing: TrackSizing::MinMax,
+                    ..legacy
+                }
+            }
+        };
+        specs[index] = spec;
+    }
+    Ok(specs)
 }
 
 fn interior_insets(insets: &[[i64; 2]], start: usize, span: usize, rows: bool) -> i128 {
@@ -353,6 +421,7 @@ fn minimum_axis_span(
     kind: CutAxisKind,
     origin_q: i64,
     insets: Option<&[[i64; 2]]>,
+    base: &[TrackSpec],
     requirements: &[GridRequirement<'_>],
     cut_requirements: &[CutRequirement<'_>],
     scope: &FitScope,
@@ -384,17 +453,9 @@ fn minimum_axis_span(
             },
         );
     }
-    let base = crate::data::source::collect_source((0..count).map(|_| {
-        Ok(TrackSpec {
-            min: 0,
-            preferred: 0,
-            max: None,
-            flexible: false,
-        })
-    }))?;
     Ok(
         match allocate_grid_axis(
-            &base,
+            base,
             requirements,
             None,
             [0, 0],
@@ -1113,13 +1174,32 @@ pub(super) fn minimum(
         let row_origin = checked(i128::from(origin.1) + i128::from(col_header_q))?;
         let row_insets = (!header_min.row_title_insets.is_empty())
             .then_some(header_min.row_title_insets.as_slice());
+        let column_base = base_track_specs(
+            &root.canvas().column_tracks,
+            columns,
+            "Canvas column minimum tracks",
+        )?;
+        let row_base =
+            base_track_specs(&root.canvas().row_tracks, rows, "Canvas row minimum tracks")?;
         let gaps = request.canvas_gaps()?;
-        for (axis, ((count, axis_cuts), (kind, origin_q, extra_q, insets))) in [columns, rows]
+        for (axis, ((count, axis_cuts), (kind, origin_q, extra_q, insets, base))) in [columns, rows]
             .into_iter()
             .zip([cuts.0, cuts.1])
             .zip([
-                (CutAxisKind::Columns, col_origin, row_header_q, None),
-                (CutAxisKind::Rows, row_origin, col_header_q, row_insets),
+                (
+                    CutAxisKind::Columns,
+                    col_origin,
+                    row_header_q,
+                    None,
+                    column_base.as_slice(),
+                ),
+                (
+                    CutAxisKind::Rows,
+                    row_origin,
+                    col_header_q,
+                    row_insets,
+                    row_base.as_slice(),
+                ),
             ])
             .enumerate()
         {
@@ -1131,6 +1211,7 @@ pub(super) fn minimum(
                 kind,
                 origin_q,
                 insets,
+                base,
                 &requirements[axis],
                 &cut_requirements[axis],
                 scope,
@@ -2198,18 +2279,14 @@ fn measure(
             "Canvas measured gutters leave no cell tracks",
         )));
     }
-    let base = TrackSpec {
-        min: 0,
-        preferred: 0,
-        max: None,
-        flexible: false,
-    };
-    let mut column_base = Vec::new();
-    let mut row_base = Vec::new();
-    crate::layout::fit::reserve(&mut column_base, columns, "Canvas column tracks")?;
-    crate::layout::fit::reserve(&mut row_base, rows, "Canvas row tracks")?;
-    column_base.resize(columns, base);
-    row_base.resize(rows, base);
+    let column_base = base_track_specs(
+        &root.canvas().column_tracks,
+        columns,
+        "Canvas column tracks",
+    )?;
+    let row_base = base_track_specs(&root.canvas().row_tracks, rows, "Canvas row tracks")?;
+    let column_require_full = root.canvas().column_tracks.is_empty();
+    let row_require_full = root.canvas().row_tracks.is_empty();
     // A single ruler may already exceed the entire available track span.
     // Keep that miss at the offending declaration; joint shortages remain
     // grid conflicts.
@@ -2283,7 +2360,7 @@ fn measure(
             column_gap,
             Some(em),
             &local_columns,
-            true,
+            column_require_full,
             scope,
         )? {
             FitOutcome::Measured(value) => value.sizes,
@@ -2623,7 +2700,7 @@ fn measure(
             row_gap,
             Some(em),
             &local_rows,
-            true,
+            row_require_full,
             scope,
         )? {
             FitOutcome::Measured(value) => value.sizes,

@@ -288,6 +288,8 @@ fn assigned_columns<'a>(
             preferred: min.max(preferred),
             max: None,
             flexible: true,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         })
     }))?;
     let start = crate::layout::kernel::nearest_spatial_quanta(panel.x0)?;
@@ -439,6 +441,8 @@ fn assigned_rows(
             preferred: min.max(preferred),
             max: None,
             flexible: true,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         })
     }))?;
     let bottom = crate::layout::kernel::nearest_spatial_quanta(panel.y0)?;
