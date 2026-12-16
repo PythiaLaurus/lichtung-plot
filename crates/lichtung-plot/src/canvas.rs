@@ -761,9 +761,9 @@ impl<'a, 'src> CanvasScope<'a, 'src> {
         let CanvasAnchor::Guide(panel) = self.canvas_topology().slots[index].as_ref()? else {
             return None;
         };
-        let theme = panel.source.map_or(self.theme(), |source| {
-            &self.canvas_plot(source).expect("routed Plot").appearance
-        });
+        let theme = panel
+            .source_slot
+            .map_or(self.theme(), |slot| &self.root.plots[slot].appearance);
         Some((
             panel,
             crate::text::TextRequestContext::new(theme, &self.root.text),
@@ -778,7 +778,7 @@ impl<'a, 'src> CanvasScope<'a, 'src> {
         let routes = &self.canvas_topology().legend_routes;
         match plot.policy.discrete_guide_use {
             crate::decorations::legend::discrete::scoped::GuideUse::Local
-                if routes.0.contains_key(&guide_panel::Source::Plot(index)) =>
+                if routes.claimed_plots.contains(&index) =>
             {
                 crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
             }
@@ -4950,12 +4950,7 @@ impl Canvas {
         }
         let mut scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
         scale_plan.resolve_categorical_defaults(&appearances)?;
-        let mut level_routes = Vec::new();
-        crate::layout::fit::reserve(&mut level_routes, nodes.len(), "Canvas legend routes")?;
-        for node in &nodes {
-            crate::operation::check()?;
-            level_routes.push(node.canvas.legend_routes(&node.prefix_path)?);
-        }
+        let level_routes = guide_panel::resolve_legend_routes(&nodes)?;
         let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
             stage.operation().root_identity(),
         );
@@ -5078,9 +5073,7 @@ impl Canvas {
                 sizing_request,
             )?);
         }
-        for (index, routes) in level_routes.into_iter().enumerate() {
-            routes.install(&mut topologies[index], &plots)?;
-        }
+        guide_panel::install_legend_routes(level_routes, &mut topologies, &plots, &nodes)?;
         let mut nodes_iter = nodes.into_iter();
         let mut themes_iter = themes.into_iter();
         let mut topologies_iter = topologies.into_iter();
