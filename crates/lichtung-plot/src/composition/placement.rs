@@ -127,6 +127,7 @@ impl ContentAxes {
 pub(crate) struct FullPlacementBase<'a> {
     pub(super) report: Option<&'a crate::layout::LayoutReport>,
     pub(super) registry: Option<&'a crate::elements::drawn::DrawnRegistry>,
+    pub(super) captured_legends: Option<&'a crate::decorations::legend::CapturedLegends>,
     pub(super) viewport: crate::layout::Rect,
 }
 
@@ -144,8 +145,78 @@ impl<'a> FullPlacementBase<'a> {
         Ok(Self {
             report: Some(report),
             registry: Some(registry),
+            captured_legends: output.scene().captured_legends(),
             viewport: Rect::new(0., 0., output.width(), output.height())?,
         })
+    }
+}
+
+fn flat_legend_error() -> Error {
+    Error::Data(
+        "Legend::from_panel(...) and Legend::shared() require a native Output base; a flat SVG, PNG or image has no addressable native legends"
+            .into(),
+    )
+}
+
+fn frozen_legend_from_base(
+    report: Option<&crate::layout::LayoutReport>,
+    captured: Option<&crate::decorations::legend::CapturedLegends>,
+    legend: &crate::guides::Legend,
+) -> Result<crate::decorations::legend::FrozenLegend> {
+    use crate::guides::LegendSource;
+    crate::operation::check()?;
+    match legend.source() {
+        LegendSource::Groups(_) => Err(Error::Data(
+            "independent authored Legend::groups is not a frozen legend route".into(),
+        )),
+        LegendSource::Shared => {
+            let _report = report.ok_or_else(flat_legend_error)?;
+            captured
+                .and_then(crate::decorations::legend::CapturedLegends::shared)
+                .cloned()
+                .ok_or_else(|| {
+                    Error::Data(
+                        "Legend::shared(): base Output has no effective Canvas Shared legend to copy"
+                            .into(),
+                    )
+                })
+        }
+        LegendSource::Panel(path) => {
+            let report = report.ok_or_else(flat_legend_error)?;
+            let canonical = report
+                .canonical_panel(path)
+                .map_err(|error| error.with_prefix(&format!("Legend::from_panel({path:?})")))?;
+            if let Some(captured) = captured {
+                if let Some(found) = captured.panel(&canonical)? {
+                    return Ok(found.clone());
+                }
+            }
+            if report.is_plot_owner(&canonical)? {
+                let hint = if captured.is_some_and(|legends| legends.shared().is_some()) {
+                    "; use Legend::shared() for this Canvas's shared legend"
+                } else {
+                    ""
+                };
+                return Err(Error::Data(
+                    format!(
+                        "Legend::from_panel({path:?}): Plot at {canonical:?} has no effective PerPlot legend{hint}"
+                    )
+                    .into(),
+                ));
+            }
+            let Some(role) = report.owner_role(&canonical)? else {
+                return Err(Error::Data(
+                    format!("Legend::from_panel({path:?}): no actual panel at {canonical:?}")
+                        .into(),
+                ));
+            };
+            Err(Error::Data(
+                format!(
+                    "Legend::from_panel({path:?}): owner at {canonical:?} has layout role {role:?}, not an actual Plot PerPlot legend owner"
+                )
+                .into(),
+            ))
+        }
     }
 }
 
@@ -253,6 +324,13 @@ impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
             })?
             .get(reference, panel)
     }
+
+    fn frozen_legend(
+        &self,
+        legend: &crate::guides::Legend,
+    ) -> Result<crate::decorations::legend::FrozenLegend> {
+        frozen_legend_from_base(self.report, self.captured_legends, legend)
+    }
 }
 
 /// Resolved frozen base views for one actual Plot occurrence's floating
@@ -262,6 +340,7 @@ pub(crate) struct PlotFloatingOccurrence<'a> {
     host_panel: crate::layout::PanelPath,
     scope_prefix: crate::layout::PanelPath,
     captured: &'a crate::elements::drawn::CapturedPanelProjection,
+    captured_legends: Option<&'a crate::decorations::legend::CapturedLegends>,
     origin: crate::layout::Rect,
     root_viewport: crate::layout::Rect,
 }
@@ -294,6 +373,7 @@ impl<'a> PlotFloatingOccurrence<'a> {
             host_panel,
             scope_prefix,
             captured,
+            captured_legends: context.captured_legends,
             origin,
             root_viewport,
         })
@@ -445,6 +525,18 @@ impl crate::elements::drawn::PlacementBase for PlotFloatingOccurrence<'_> {
                 .into(),
         ))
     }
+
+    fn frozen_legend(
+        &self,
+        legend: &crate::guides::Legend,
+    ) -> Result<crate::decorations::legend::FrozenLegend> {
+        if let crate::guides::LegendSource::Panel(path) = legend.source() {
+            let canonical = self.canonical_panel(path)?;
+            let resolved = crate::guides::Legend::from_panel(canonical);
+            return frozen_legend_from_base(Some(self.report), self.captured_legends, &resolved);
+        }
+        frozen_legend_from_base(Some(self.report), self.captured_legends, legend)
+    }
 }
 
 /// Prepare all Plot-attached floating components for one actual Plot
@@ -525,20 +617,10 @@ impl TryFrom<&crate::Text> for CompositionSource {
 impl TryFrom<crate::guides::Legend> for CompositionSource {
     type Error = Error;
     fn try_from(legend: crate::guides::Legend) -> Result<Self> {
-        match legend.source() {
-            crate::guides::LegendSource::Groups(_) => Ok(Self(
-                Source::Guide(super::guide::Source::Legend(legend)),
-                None,
-            )),
-            crate::guides::LegendSource::Shared => Err(Error::Data(
-                "cannot compose Legend::shared(): an automatic shared legend requires its owning Canvas"
-                    .into(),
-            )),
-            crate::guides::LegendSource::Panel(_) => Err(Error::Data(
-                "cannot compose Legend::from_panel(...): a routed Plot legend requires its owning Canvas"
-                    .into(),
-            )),
-        }
+        Ok(Self(
+            Source::Guide(super::guide::Source::Legend(legend)),
+            None,
+        ))
     }
 }
 impl TryFrom<&crate::guides::Legend> for CompositionSource {
@@ -850,6 +932,20 @@ impl CompositionSource {
                         "projection_from applies only to native Element/Layer declarations or ElementRef, not Legend/LegendGroup/LegendEntry/LegendSymbol sources".into(),
                     ));
                 }
+                let guide = match guide {
+                    super::guide::Source::Legend(legend)
+                        if !matches!(legend.source(), crate::guides::LegendSource::Groups(_)) =>
+                    {
+                        let base = base.ok_or_else(|| {
+                            Error::Data(
+                                "Legend::from_panel(...) and Legend::shared() require a native Output base"
+                                    .into(),
+                            )
+                        })?;
+                        super::guide::Source::Frozen(base.frozen_legend(&legend)?)
+                    }
+                    other => other,
+                };
                 super::guide::prepare(guide, constraint, parent_theme, builds)
                     .map(FixedSource::frozen)
             }
@@ -858,6 +954,7 @@ impl CompositionSource {
                 projection_from,
                 constraint,
                 parent_theme,
+                base,
             ),
         }
     }
@@ -867,13 +964,19 @@ impl CompositionSource {
         projection_from: Option<&ProjectionFrom>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
     ) -> Result<FixedSource> {
         if projection_from.is_some() {
             return Err(Error::Data(
                 "projection_from cannot be applied to a standalone axis or tick band".into(),
             ));
         }
-        crate::canvas::standalone_axis::prepare_standalone_axis(axis, constraint, parent_theme)
+        crate::canvas::standalone_axis::prepare_standalone_axis(
+            axis,
+            constraint,
+            parent_theme,
+            base,
+        )
     }
 
     fn prepare_authored_snapshot(
@@ -1017,6 +1120,17 @@ impl CompositionSource {
         matches!(self.0, Source::Fixed(FixedSource::Image(_)))
     }
 
+    pub(crate) fn has_owner_dependent_legend(&self) -> bool {
+        matches!(
+            &self.0,
+            Source::Guide(super::guide::Source::Legend(legend))
+                if !matches!(
+                    legend.source(),
+                    crate::guides::LegendSource::Groups(_)
+                )
+        )
+    }
+
     fn supports_content_axes(&self) -> bool {
         let Source::Element(snapshot) = &self.0 else {
             return false;
@@ -1055,10 +1169,6 @@ impl CompositionSource {
 
     fn is_standalone_axis(&self) -> bool {
         matches!(self.0, Source::Axis(_))
-    }
-
-    fn is_borrowed_axis(&self) -> bool {
-        matches!(&self.0, Source::Axis(axis) if axis.is_borrowed())
     }
 }
 
@@ -1389,6 +1499,10 @@ impl Placement {
         }
     }
 
+    pub(crate) fn has_owner_dependent_legend(&self) -> bool {
+        self.source.has_owner_dependent_legend()
+    }
+
     /// Validate this placement's authored options without resolving a base.
     pub fn validate(&self) -> Result<()> {
         if self
@@ -1429,12 +1543,6 @@ impl Placement {
         if self.projection_from.is_some() && self.source.is_standalone_axis() {
             return Err(Error::Data(
                 "projection_from cannot be applied to a standalone axis or tick band".into(),
-            ));
-        }
-        if self.source.is_borrowed_axis() {
-            return Err(Error::Data(
-                "borrowed Axis/Ticks placement requires a Canvas supplier and is not yet supported"
-                    .into(),
             ));
         }
         if !self.content_axes.is_empty() {

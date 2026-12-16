@@ -1,4 +1,5 @@
 //! Python configuration owners and native renderer boundaries.
+#![recursion_limit = "256"]
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;

@@ -42,6 +42,15 @@ Python 用 `range_group("x", ["overview", "detail"])`，Rust 用
 Shared 图例保留原始身份／画笔兼容要求，使用 Canvas 的组合策略；alias 或样式冲突
 会报错，不作启发式合并，参见[主题](#themes)。
 
+Python 用 `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")`，
+Rust 用 `Canvas::align(AxisRef::X, ["upper", "lower"])?`，对齐同一 Canvas 层级上直接
+兄弟 Plot 实际科学绘图区的两端。面板选择器接受名称、`(row, column)` 锚点或
+`PanelPath`；`alignments()` 按声明顺序读回 `(axis, tuple[PanelPath, ...])` 分组，
+`clear_alignments()` 与 `clear_alignment(axis)` 返回同一 `Canvas`。对齐只改变几何，
+各成员保留自己的科学域、刻度、变换与标签，`range_group`／`scale_group` 仍执行各自
+的科学检查。目前仅暴露默认的 `plot_area`／`both` 选项值；非法选择器、重复地址、
+少于两个成员以及非 Plot 或跨层级目标都会失败且不改原配置。
+
 应在插入前配置精确类型的子图。Canvas 克隆共享不可变放置数据，编辑时分离；未改变的
 原生 Plot 载荷仍共享，但不会与外部子图形成实时别名。需要借用式、失败安全编辑时，使用
 `place_panel(row,column,row_span,column_span,item,overwrite)`。
@@ -197,8 +206,9 @@ Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和�
 原生轴测量、刻度与文字规划、独立布局反馈以及冻结后的文字／度量读回；精确刻度
 标签保留结构化 `Text`（含数学与 `alt`）。`at`、`box` 与预留 `slot` 放置支持
 显式尺寸和 `fit`。捕获时快照声明及回调根：工作中保活回调，原异常原样传播；
-冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。合成中明确拒绝借用
-`Axis.from_panel(...)`、`GridLines`，以及独立轴放置的配方。
+冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。冻结基图中的借用主
+`Axis.from_panel(...)` 与 `Ticks.major`／`Ticks.minor` 副本也可进入 `compose`，
+在目标跨度上重新测量且不重跑供方回调；`GridLines` 与独立轴放置配方仍明确拒绝。
 
 ```python
 from lichtung_plot.coordinates import Axis, Ticks
@@ -215,9 +225,21 @@ plate = out.compose([
 `GuidePanel` 测量、指南字体普查、真实键框，以及不带 Canvas 外层留白或伪标题的
 透明独立底图。独立源使用 Publication；可编辑 Canvas 预留槽放置继承实际父主题。
 `box` 或槽位放置未显式给 `fit` 时按目标约束重排指南；显式 `fit` 先按自然
-指南视口布局，再整体缩放。自动路由（`Legend.shared()` 与
-`Legend::from_panel(...)`）仍归原 Canvas 所有，在合成中明确拒绝；配方明确
-拒绝手写指南放置。
+指南视口布局，再整体缩放。在冻结的原生 `Output` 基图上，Rust 最终合成还会
+复制依赖原拥有者的指南：
+`Placement::at/boxed/in_slot(Legend::shared() | Legend::from_panel(path), ...)`
+冻结已接受的最终有效图例，不保留或重跑格式器、编辑或构建回调，且不改变
+原基图。`Legend::shared()` 只复制根 Canvas 的有效 Shared 图例；嵌套 Canvas
+的 Shared 图例仍留在本级。`Legend::from_panel(path)` 按完整规范 Plot
+拥有者路径解析嵌套 Canvas 网格与自由板，涵盖向下跨层路由源、重复挂载、
+静态插图子面板以及实际 Marginal 区域（选中其所属 Plot 的图例），并拒绝
+非 Plot 拥有者、伪造子路径以及缺失或隐藏的图例。新放置复用原生指南测量与
+`fit` 重排，在硬性适配失败时报错。可编辑 Canvas 的 `panel_placement` 仍
+拒绝这些路由（请改用 Canvas 面板路由）；配方拒绝手写指南放置。Python 最终
+合成也通过 `Placement`、`compose`、`Output.compose` 与
+`Composite.compose` 提供同样的冻结复制，包括链式合成累积有效图例（如
+2→3→4）且不重跑格式器或构建回调；扁平 `ImageAsset` 基图与可编辑
+`Canvas.panel(Placement(...))` 预留槽入口仍拒绝自动路由。
 
 ```python
 from lichtung_plot import Color

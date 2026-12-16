@@ -191,7 +191,8 @@ fn render_scene_captured(
                 .layout_report
                 .clone()
                 .expect("native accepted layout"),
-        );
+        )
+        .with_captured_legends(frozen.plan().captured_legends.clone());
     let frozen_fonts = scene.native_frozen_fonts();
     scene = scene.with_drawn_registry(drawn.finish(frozen_fonts.clone()));
     let mut pick_builder = if capture_picking {
@@ -300,14 +301,16 @@ pub(crate) fn capture_selected(
     } else {
         None
     };
+    let captured_legends = crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new);
     let placement_context = crate::canvas::CapturedSlotPlacementContext::new(
         &render_report,
         &winning_panels,
         projection_index.as_ref(),
         retained_fonts.as_ref(),
+        captured_legends.as_deref(),
     );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
-    let capture = Some((report, texts));
+    let capture = Some((report, texts, captured_legends.clone()));
     capture_calls(
         plan.size,
         verifier,
@@ -326,6 +329,7 @@ pub(crate) fn capture_selected(
                     &plan,
                     &placement_context,
                     backend,
+                    root.operation.pick_collector.as_deref(),
                 ),
                 RootSource::Canvas(source) => source.render_planned_canvas(
                     root,
@@ -429,6 +433,7 @@ fn capture_winning_panel_projections(
                     registered,
                     &plot.result.layout,
                     plot.result.secondary_axes.clone(),
+                    &plot.result.frozen_primary_scaled,
                 )?;
                 push_panel(
                     &mut panels,
@@ -766,6 +771,31 @@ pub(super) fn complete_plot_root<'src>(
             super::root::PlotIntrinsics::for_kind(plot.source.kind()),
         ))
     }))?;
+    {
+        let operation = prepared_stage.operation();
+        for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
+            crate::operation::check()?;
+            let rails = crate::canvas::plot_rail::PlotRailSet::prepare(
+                registered.source,
+                registered,
+                &operation,
+            )?;
+            intrinsic.set_rails(rails)?;
+        }
+    }
+    let rails = match &composition {
+        PreparedComposition::Single { plot_id } => {
+            let intrinsic = plot_intrinsics
+                .get(plot_id.slot)
+                .filter(|(id, _)| id == plot_id)
+                .map(|(_, intrinsic)| intrinsic)
+                .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
+            Some(intrinsic.rail_set().ok_or_else(|| {
+                Error::Render("Plot component rail declarations were not prepared".into())
+            })?)
+        }
+        PreparedComposition::Facets(_) | PreparedComposition::Canvas(_) => None,
+    };
     let mut requirements = crate::layout::foundational_plot_requirements(
         Some(&plots[..parent_count]),
         root_guide.as_ref(),
@@ -777,6 +807,7 @@ pub(super) fn complete_plot_root<'src>(
         true,
         true,
         Some(prepared_stage),
+        rails,
     )?;
     crate::layout::PreparedTextRequirement::append_preference_metrics(
         &mut requirements,
@@ -787,6 +818,7 @@ pub(super) fn complete_plot_root<'src>(
     super::insets::append_text_requirements(
         &insets,
         &plots,
+        &plot_intrinsics,
         &text,
         &mut requirements,
         prepared_stage,
@@ -1122,7 +1154,7 @@ impl PlotPlan {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "standalone plot replay keeps its root, source, measured plan, frozen placement context and backend explicit"
+    reason = "standalone scene rendering keeps root occurrence, frozen placement and pick contexts, measured layout and backend explicit"
 )]
 fn render_plot_scene(
     root: &Root<'_>,
@@ -1133,6 +1165,7 @@ fn render_plot_scene(
     layout: &MeasuredOwnedPlan,
     placement_context: &crate::canvas::CapturedSlotPlacementContext<'_>,
     backend: &mut dyn Backend,
+    picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
     crate::decorations::apply::root_surface(
         backend,
@@ -1152,6 +1185,7 @@ fn render_plot_scene(
                 placement_context,
                 &PanelPath::root(),
                 backend,
+                picking,
             )?;
             super::insets::render_parent_insets(
                 root,
@@ -1161,6 +1195,7 @@ fn render_plot_scene(
                 placement_context,
                 &plot.panel_path,
                 backend,
+                picking,
             )
         }
         MeasuredRootContent::Facets(plan) => plan.render(source, kind, &layout.frame, backend),
@@ -1351,7 +1386,7 @@ pub(crate) fn complete_single(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "single-plot replay carries root, source, measured plan, prose owner, placement context, inset host prefix and backend"
+    reason = "owned single-plot rendering keeps prose owner, floating host prefix, placement/frozen plot inputs, picking and backend explicit"
 )]
 pub(crate) fn render_single_plot_owned(
     root: &Root<'_>,
@@ -1364,6 +1399,7 @@ pub(crate) fn render_single_plot_owned(
     placement_context: &crate::canvas::CapturedSlotPlacementContext<'_>,
     floating_scope: &PanelPath,
     backend: &mut dyn Backend,
+    picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
     crate::decorations::apply::panel_surface(plot, backend)?;
     if plot.result.decoration_mode == DecorationMode::Standard {
@@ -1401,7 +1437,7 @@ pub(crate) fn render_single_plot_owned(
         DecorationMode::SelfManaged => {}
     }
     for rail in &plot.rails {
-        rail.panel.paint(backend, &plot.panel_path)?;
+        rail.panel.paint(backend, &rail.owner, picking)?;
     }
     with_paint(
         backend,

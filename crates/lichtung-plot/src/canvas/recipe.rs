@@ -766,6 +766,22 @@ impl Canvas {
                         .into(),
                     ));
                 }
+                if !plot.text_components_spec().is_empty() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "{panel_path}: Plot Text components cannot be exported in a portable recipe"
+                        )
+                        .into(),
+                    ));
+                }
+                if !plot.guide_components_spec().is_empty() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "{panel_path}: Plot guide components cannot be exported in a portable recipe"
+                        )
+                        .into(),
+                    ));
+                }
             }
             let mut panel = capture_slot(&slot);
             if let Some((width, height)) = slot.reservation() {

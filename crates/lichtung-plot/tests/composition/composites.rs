@@ -295,6 +295,107 @@ fn standalone_axis_places_on_real_span_and_freezes_readback() -> lichtung_plot::
 }
 
 #[test]
+fn frozen_output_borrowed_axis_and_tick_bands_reuse_primary_state_without_callbacks(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{Axis, AxisRef, AxisScale, MinorTicks, Ticks},
+        layout::PanelPath,
+        output::Format,
+        Text, TextTarget,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let scaled = Arc::clone(&calls);
+    let formatted = Arc::clone(&calls);
+    let base = Plot::scatter(
+        NumericValues::new("x", [1., 2., 7.]),
+        NumericValues::new("y", [3., 1., 2.]),
+    )
+    .size(1400, 560)
+    .x_limits(1., 7.)
+    .x_reversed(true)
+    .x_label("spin")
+    .x_scale(AxisScale::function(
+        move |value| {
+            scaled.fetch_add(1, Ordering::Relaxed);
+            Ok(value * value)
+        },
+        |value| Ok(value.sqrt()),
+    ))
+    .x_ticks(vec![
+        (1., Text::new("A-start")),
+        (3.125, Text::math("x^2").alt_text("curved-tick")),
+        (7., Text::new("C-end")),
+    ])
+    .x_minor_ticks(
+        MinorTicks::positions([2., 2.4])?
+            .show_labels(true)
+            .format(Some(
+                lichtung_plot::NumericFormat::default().value_function(move |ctx| {
+                    formatted.fetch_add(1, Ordering::Relaxed);
+                    Ok(["mAA", "mBB"][ctx.index()].to_owned())
+                }),
+            )),
+    )
+    .render()?;
+    let before = calls.load(Ordering::Relaxed);
+    assert!(before > 0);
+    let axis = Axis::from_panel(PanelPath::root(), AxisRef::X);
+    let (major, minor) = (Ticks::major(&axis), Ticks::minor(&axis));
+    let frozen = base.compose([
+        Placement::boxed(&axis, (38., 20., 1100., 120.))?,
+        Placement::boxed(&major, (38., 150., 1100., 93.))?,
+        Placement::boxed(&minor, (38., 250., 1100., 64.))?,
+    ])?;
+    let svg = frozen.output().encode(Format::svg().preserve_text(true))?;
+    let text = std::str::from_utf8(&svg).unwrap();
+    let count = |label: &str| text.matches(label).count();
+    assert_eq!(count("curved-tick"), 3);
+    assert_eq!(count(">A-start</text>"), 3);
+    assert_eq!(count(">C-end</text>"), 3);
+    assert_eq!(count(">spin</text>"), 2);
+    assert_eq!(calls.load(Ordering::Relaxed), before);
+
+    // Visible frozen minor labels set natural spacing by actual ink bounds;
+    // compositions must include them instead of passing while hidden.
+    let ink = |index| {
+        base.text_metrics(TextTarget::minor_tick_label(AxisRef::X, index))
+            .unwrap()
+            .page_ink_bounds()
+            .expect("visible source minor label")
+    };
+    let inks = [ink(0), ink(1)];
+    let x = |svg: &str, key: &str| {
+        let (before, _) = svg.rsplit_once(&format!(">{key}</text>")).expect("label");
+        let value = before.rsplit_once(" x=\"").expect("x").1;
+        value.split('"').next().unwrap().parse::<f64>().unwrap()
+    };
+    let source_svg = base.encode(Format::svg().preserve_text(true))?;
+    let source = std::str::from_utf8(&source_svg).unwrap();
+    let source_x = [x(source, "mAA"), x(source, "mBB")];
+    let left = usize::from(source_x[1] < source_x[0]);
+    let right = 1 - left;
+    let minimum = source_x[right] - source_x[left] + inks[left].left() + inks[left].width()
+        - inks[right].left();
+    assert!(minimum > 0.);
+    let band = minor.show_labels(true);
+    for output in [
+        base.compose([Placement::at(&axis, (0., 75.))?])?,
+        base.compose([Placement::at(&band, (25., 230.))?])?,
+    ] {
+        let svg = output.output().encode(Format::svg().preserve_text(true))?;
+        let text = std::str::from_utf8(&svg).unwrap();
+        let count = text.matches(">mAA</text>").count();
+        assert_eq!((count, text.matches(">mBB</text>").count()), (2, 2));
+        let values = [x(text, "mAA"), x(text, "mBB")];
+        let distance = values[right] - values[left];
+        assert!(distance >= minimum, "spacing {distance} < {minimum}");
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), before);
+    Ok(())
+}
+
+#[test]
 fn local_anchor_preserves_original_local_origin_before_scaling() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         elements::Path2D,
