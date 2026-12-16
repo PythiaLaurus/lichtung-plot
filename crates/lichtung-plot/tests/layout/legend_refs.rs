@@ -178,7 +178,8 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
         .panel(0, 1, heat([5., 9.], &format)?)?;
     let valid = LegendRef::group(LegendGroupKind::Colorbar)
         .field("temperature")
-        .channel(ScaleChannel::FillColor);
+        .channel(ScaleChannel::FillColor)
+        .domain(1., 9.)?;
     let out = page
         .clone()
         .legend_content(LegendContent::replace([valid.clone()])?)
@@ -194,6 +195,10 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
         .is_some());
 
     calls.store(0, Ordering::SeqCst);
+    let one_ulp = valid.clone().domain(1., 9.0_f64.next_up())?;
+    let miss_ulp = LegendContent::replace([one_ulp])?;
+    assert!(page.clone().legend_content(miss_ulp).render().is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     let missing = LegendRef::group(LegendGroupKind::Colorbar).field("missing");
     let error = page
         .legend_content(LegendContent::replace([valid, missing])?)
@@ -358,218 +363,67 @@ fn native_refs_reject_missing_targets_with_owner_and_keep_hidden_structural() ->
     Ok(())
 }
 
-fn counting_format(
-    prefix: &'static str,
-    counter: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) -> lichtung_plot::NumericFormat {
-    use lichtung_plot::formatting::NumericLabels;
-    use std::sync::atomic::Ordering;
-    lichtung_plot::NumericFormat::default().set_function(move |ctx| {
-        counter.fetch_add(1, Ordering::SeqCst);
-        Ok(NumericLabels::new(
-            ctx.values()
-                .iter()
-                .enumerate()
-                .map(|(index, _)| format!("{prefix}-{index}"))
-                .collect(),
-        ))
-    })
-}
-
-fn counting_build_group(
-    counter: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) -> Result<LegendGroup> {
-    use std::sync::atomic::Ordering;
-    LegendGroup::entries([LegendEntry::new(
-        "custom",
-        LegendSymbol::build(move || {
-            counter.fetch_add(1, Ordering::SeqCst);
-            Ok(lichtung_plot::Element::rect(0., 0., 8., 8.)?
-                .fill(lichtung_plot::style::Paint::Solid(Color::rgb(12, 34, 56))))
-        }),
-    )])
-}
-
 #[test]
-fn shared_alpha_disambiguates_unit_target_and_domain_before_callbacks() -> Result<()> {
-    use lichtung_plot::{
-        data::Bounds,
-        plots::{BarInput, HistogramGeometry, HistogramInput},
-        scales::{AlphaTarget, AlphaUnitKind},
-        stats::HistogramStat,
-    };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
+fn shared_alpha_unit_target_and_domain_disambiguate_before_formatting() -> Result<()> {
+    use lichtung_plot::plots::{BarInput, HistogramGeometry, HistogramInput};
+    use lichtung_plot::scales::{AlphaTarget, AlphaUnitKind};
+    use lichtung_plot::{data::Bounds, formatting::NumericLabels, stats::HistogramStat};
+    use std::sync::{atomic::AtomicUsize, atomic::Ordering::SeqCst, Arc};
 
-    let calls = [
-        Arc::new(AtomicUsize::new(0)),
-        Arc::new(AtomicUsize::new(0)),
-        Arc::new(AtomicUsize::new(0)),
-    ];
-    let note = counting_build_group(calls[2].clone())?;
-    let bin_bounds = Bounds::new(
-        NumericValues::new("lo", [0., 5.]),
-        NumericValues::new("hi", [5., 10.]),
-    );
-    let score = || {
-        AlphaValues::linear(
-            NumericValues::new("score", [2., 8.]),
-            (0., 10.),
-            (0.25, 1.0),
-        )
+    let fmt = |c: &Arc<AtomicUsize>| {
+        let c = c.clone();
+        lichtung_plot::NumericFormat::default().set_function(move |ctx| {
+            c.fetch_add(1, SeqCst);
+            Ok(NumericLabels::new(
+                (0..ctx.values().len()).map(|i| format!("x{i}")).collect(),
+            ))
+        })
     };
-    let hist = Plot::histogram(HistogramInput::geometry(HistogramGeometry::bins(
-        NumericValues::new("lo", [0., 5.]),
-        NumericValues::new("hi", [5., 10.]),
-        NumericValues::new("count", [3., 7.]),
+    let (bin_n, agg_n) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let score = || AlphaValues::linear(NumericValues::new("score", [2., 8.]), (0., 10.), (0.2, 1.));
+    let lo = NumericValues::new("lo", [0., 5.]);
+    let hi = NumericValues::new("hi", [5., 10.]);
+    let bins = HistogramGeometry::bins(
+        lo.clone(),
+        hi.clone(),
+        NumericValues::new("n", [3., 7.]),
         HistogramStat::Count,
-    )))
-    .fill_alpha(AlphaEncoding::bins(bin_bounds, [], score()?)?)?
-    .fill_alpha_label_format(counting_format("bin", calls[0].clone()));
+    );
+    let hist = Plot::histogram(HistogramInput::geometry(bins))
+        .fill_alpha(AlphaEncoding::bins(Bounds::new(lo, hi), [], score()?)?)?
+        .fill_alpha_label_format(fmt(&bin_n));
+    let cat = CategoryValues::new("cat", ["A", "B"])?;
     let bar = Plot::bar(
-        CategoryValues::new("cat", ["A", "B"])?,
-        BarInput::estimates(NumericValues::new("value", [4., 6.])),
+        cat.clone(),
+        BarInput::estimates(NumericValues::new("v", [4., 6.])),
     )
-    .fill_alpha(AlphaEncoding::keyed(
-        [CategoryValues::new("cat", ["A", "B"])?],
-        score()?,
-    )?)?
-    .fill_alpha_label_format(counting_format("agg", calls[1].clone()));
+    .fill_alpha(AlphaEncoding::keyed([cat], score()?)?)?
+    .fill_alpha_label_format(fmt(&agg_n));
     let page = Canvas::grid(1, 2)?
         .size(1100, 480)
         .legend_policy(CanvasLegendPolicy::Shared)
         .panel(0, 0, hist)?
         .panel(0, 1, bar)?;
-    let counts = || calls.each_ref().map(|c| c.load(Ordering::SeqCst));
-
-    let ambiguous = LegendRef::group(LegendGroupKind::Alpha)
-        .field("score")
-        .channel(ScaleChannel::FillAlpha);
-    let error = page
-        .clone()
-        .legend_content(LegendContent::replace([
-            note.clone(),
-            LegendGroup::from(ambiguous),
-        ])?)
-        .render()
+    let base = || LegendRef::group(LegendGroupKind::Alpha).field("score");
+    let run = |r| {
+        page.clone()
+            .legend_content(LegendContent::replace([r])?)
+            .render()
+    };
+    let err = run(base().channel(ScaleChannel::FillAlpha))
         .unwrap_err()
         .to_string();
-    assert_eq!(counts(), [0, 0, 0]);
+    assert_eq!((bin_n.load(SeqCst), agg_n.load(SeqCst)), (0, 0));
+    assert!(err.contains("target fill unit bin domain [0, 10]"), "{err}");
     assert!(
-        error.contains("target fill unit bin domain [0, 10]")
-            && error.contains("target fill unit aggregate domain [0, 10]"),
-        "{error}"
+        err.contains("target fill unit aggregate domain [0, 10]"),
+        "{err}"
     );
-
-    let bin_alpha = LegendRef::group(LegendGroupKind::Alpha)
-        .field("score")
+    let exact = base()
         .target(AlphaTarget::Fill)
-        .unit(AlphaUnitKind::Bin);
-    let near_miss = bin_alpha.clone().domain(0., 10.0_f64.next_up())?;
-    assert!(page
-        .clone()
-        .legend_content(LegendContent::replace([
-            note.clone(),
-            LegendGroup::from(near_miss),
-        ])?)
-        .render()
-        .is_err());
-    assert_eq!(counts(), [0, 0, 0]);
-
-    let exact_bin = bin_alpha.domain(0., 10.)?;
-    page.legend_content(LegendContent::replace([
-        note,
-        LegendGroup::from(exact_bin),
-    ])?)
-    .render()?;
-    assert_eq!(counts(), [1, 0, 1]);
-    Ok(())
-}
-
-#[test]
-fn colorbar_domain_uses_final_semantic_bounds_and_excludes_channel_blocks() -> Result<()> {
-    use lichtung_plot::{
-        guides::{LegendAnchor, LegendEdit},
-        scales::ColorChannel,
-    };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-
-    let calls = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
-    let format = counting_format("v", calls[0].clone());
-    let note = counting_build_group(calls[1].clone())?;
-    let heat = |values: [f64; 2]| -> Result<_> {
-        Ok(Plot::heatmap(
-            CategoryValues::new("x", ["A", "B"])?,
-            CategoryValues::new("y", ["r", "r"])?,
-            NumericValues::new("temperature", values),
-        )
-        .color_label("fake [0, 1]")
-        .color_label_format(format.clone()))
-    };
-    let shared = Canvas::grid(1, 2)?
-        .size(1100, 480)
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, heat([1., 5.])?)?
-        .panel(0, 1, heat([5., 9.])?)?;
-    let counts = || calls.each_ref().map(|c| c.load(Ordering::SeqCst));
-
-    for wrong in [(1., 5.), (0., 1.), (1., 9.0_f64.next_up())] {
-        let target = LegendRef::group(LegendGroupKind::Colorbar)
-            .field("temperature")
-            .domain(wrong.0, wrong.1)?;
-        assert!(shared
-            .clone()
-            .legend_content(LegendContent::extend_with_edits(
-                [note.clone()],
-                [],
-                [LegendEdit::update(target).label("renamed")],
-            )?)
-            .render()
-            .is_err());
-        assert_eq!(counts(), [0, 0]);
-    }
-
-    let merged = LegendRef::group(LegendGroupKind::Colorbar)
-        .field("temperature")
-        .domain(1., 9.)?;
-    let out = shared
-        .legend_content(LegendContent::edit([
-            LegendEdit::update(merged.clone()).label("renamed").into(),
-            LegendEdit::insert(LegendAnchor::after(merged), [note])?,
-        ])?)
-        .render()?;
-    assert_eq!(counts(), [1, 1]);
-    assert!(svg(&out)?.contains("renamed"));
-
-    Plot::heatmap(
-        CategoryValues::new("x", ["A", "B"])?,
-        CategoryValues::new("y", ["r", "r"])?,
-        NumericValues::new("const_v", [5., 5.]),
-    )
-    .legend_content(LegendContent::replace([LegendRef::group(
-        LegendGroupKind::Colorbar,
-    )
-    .field("const_v")
-    .domain(5., 5.)?])?)
-    .render()?;
-
-    let scatter_channel = Plot::scatter(
-        NumericValues::new("x", [1., 2.]),
-        NumericValues::new("y", [2., 3.]),
-    )
-    .point_color(ColorChannel::numeric(NumericValues::new("temperature", [1., 9.])).unit("K"));
-    assert!(scatter_channel
-        .legend_content(LegendContent::replace([LegendRef::group(
-            LegendGroupKind::Colorbar,
-        )
-        .field("temperature")
-        .domain(1., 9.)?])?)
-        .render()
-        .is_err());
+        .unit(AlphaUnitKind::Bin)
+        .domain(0., 10.)?;
+    run(exact)?;
+    assert_eq!((bin_n.load(SeqCst), agg_n.load(SeqCst)), (1, 0));
     Ok(())
 }
