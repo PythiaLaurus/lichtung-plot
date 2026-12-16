@@ -1304,6 +1304,10 @@ pub(crate) trait PlacementBase {
         reference: &ElementRef,
         panel: Option<&PanelPath>,
     ) -> Result<DrawnElement>;
+    fn frozen_legend(
+        &self,
+        legend: &crate::guides::Legend,
+    ) -> Result<crate::decorations::legend::FrozenLegend>;
 }
 
 /// Borrowed scoped view over captured panel projections and drawn entries.

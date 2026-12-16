@@ -239,6 +239,24 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
         crate::elements::drawn::DrawnView::new(self.panels, entries, self.fonts, Some(self.prefix))
             .get(&mounted, panel)
     }
+
+    fn frozen_legend(
+        &self,
+        legend: &crate::guides::Legend,
+    ) -> Result<crate::decorations::legend::FrozenLegend, Error> {
+        match legend.source() {
+            crate::guides::LegendSource::Shared => Err(Error::Data(
+                "editable Canvas slot placement cannot copy Legend::shared(); use Canvas panel routing or compose on a frozen Output"
+                    .into(),
+            )),
+            crate::guides::LegendSource::Panel(path) => Err(Error::Data(
+                format!("editable Canvas slot placement cannot copy Legend::from_panel({path:?}); use Canvas panel routing or compose on a frozen Output").into(),
+            )),
+            crate::guides::LegendSource::Groups(_) => Err(Error::Data(
+                "editable Canvas slot placement cannot use a routed legend source".into(),
+            )),
+        }
+    }
 }
 
 struct CanvasAttempt {
@@ -1697,6 +1715,12 @@ impl Canvas {
         &mut self,
         placement: crate::composition::Placement,
     ) -> Result<(), Error> {
+        if placement.has_owner_dependent_legend() {
+            return Err(Error::Data(
+                "editable Canvas panel_placement cannot copy Legend::from_panel(...) or Legend::shared(); use Canvas panel routing to move the actual legend or compose on a frozen Output"
+                    .into(),
+            ));
+        }
         let (owner, row, column) = placement.slot_borrow()?;
         self.resolve_reserved_slot(owner, row, column)?;
         let items = Arc::make_mut(&mut self.slot_placements);
@@ -2733,6 +2757,12 @@ impl Canvas {
 
     fn validate_slot_placements(&self) -> Result<(), Error> {
         for placement in self.slot_placements.iter() {
+            if placement.has_owner_dependent_legend() {
+                return Err(Error::Data(
+                    "editable Canvas panel_placement cannot copy Legend::from_panel(...) or Legend::shared(); use Canvas panel routing to move the actual legend or compose on a frozen Output"
+                        .into(),
+                ));
+            }
             let (owner, row, column) = placement.slot_borrow()?;
             self.resolve_reserved_slot(owner, row, column)?;
         }
@@ -7455,12 +7485,12 @@ impl Backend for FreePanelBackend<'_> {
 
 fn native_plot_legend(
     plot: &crate::decorations::plan::MeasuredPlotPlan,
-) -> crate::Result<Option<(std::sync::Arc<PreparedGuide>, GuidePlacement)>> {
+) -> Option<(std::sync::Arc<PreparedGuide>, GuidePlacement)> {
     if let Some(resolved) = &plot.legend {
-        return Ok(Some((
+        return Some((
             std::sync::Arc::clone(resolved.legend.descriptor()),
             resolved.legend.placement(),
-        )));
+        ));
     }
     let native = match plot.result.marks.as_deref().map(|marks| &marks.payload) {
         Some(crate::layout::interior::MarkPayload::Heatmap(payload))
@@ -7489,7 +7519,7 @@ fn native_plot_legend(
         }
         _ => None,
     };
-    Ok(native)
+    native
 }
 
 /// Collect the callback-free final legends actually owned by this native output.
@@ -7513,7 +7543,7 @@ pub(crate) fn captured_legends(
             crate::decorations::legend::CapturedLegends::new(shared, panels).map(Some)
         }
         (MeasuredRootContent::Single { plot, .. }, RootSource::Plot(_)) => {
-            let Some((descriptor, placement)) = native_plot_legend(plot)? else {
+            let Some((descriptor, placement)) = native_plot_legend(plot) else {
                 return Ok(None);
             };
             let legend =
@@ -7527,10 +7557,6 @@ pub(crate) fn captured_legends(
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ordered traversal records local, routed, shared and nested legends together"
-)]
 fn collect_level_legends(
     root: &Root<'_>,
     topology: &PreparedCanvasTopology,
@@ -7541,7 +7567,7 @@ fn collect_level_legends(
     crate::operation::checkpoint()?;
     for panel in &content.plots {
         crate::operation::checkpoint()?;
-        if let Some((descriptor, placement)) = native_plot_legend(&panel.plot)? {
+        if let Some((descriptor, placement)) = native_plot_legend(&panel.plot) {
             let legend =
                 crate::decorations::legend::FrozenLegend::from_live(&descriptor, placement)?;
             crate::data::source::reserve_source(panels, 1)?;

@@ -177,6 +177,7 @@ impl FrozenComposition {
                 let base = super::placement::FullPlacementBase {
                     report: self.report(),
                     registry: self.base_drawn_registry(),
+                    captured_legends: self.captured_legends(),
                     viewport: self.original,
                 };
                 let content = item.prepare(
