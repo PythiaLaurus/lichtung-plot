@@ -666,8 +666,8 @@ fn nested_shared_guides_keep_local_domains_routes_and_callbacks() -> crate::Resu
         .panel(0, 2, shared_heat(25., 30., &fmt))?;
     let b = Canvas::grid(1, 2)?
         .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, shared_heat(120., 125., &fmt))?
-        .panel(0, 1, shared_heat(125., 130., &fmt))?;
+        .panel(0, 0, shared_heat(20., 28., &fmt))?
+        .panel(0, 1, shared_heat(22., 30., &fmt))?;
     let out = Canvas::grid(1, 3)?
         .size(1800, 620)
         .legend_policy(CanvasLegendPolicy::Shared)
@@ -698,7 +698,7 @@ fn nested_shared_guides_keep_local_domains_routes_and_callbacks() -> crate::Resu
     let mut domains = seen.lock().expect("domain lock").clone();
     assert_eq!(domains.len(), 3);
     domains.sort_by(|left, right| left.0.partial_cmp(&right.0).expect("finite domain"));
-    assert_eq!(domains, [(-10., -5.), (20., 30.), (120., 130.)]);
+    assert_eq!(domains, [(-10., -5.), (20., 30.), (20., 30.)]);
     let duplicate = Canvas::grid(1, 2)?
         .legend_policy(CanvasLegendPolicy::Shared)
         .panel(0, 0, Legend::shared())?

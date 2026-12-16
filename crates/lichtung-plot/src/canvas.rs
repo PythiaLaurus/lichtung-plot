@@ -3223,6 +3223,7 @@ impl Canvas {
         registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
         operation: &crate::font::canonical::OperationContext,
+        level: usize,
     ) -> Result<(), Error> {
         if self.legend_policy != CanvasLegendPolicy::Shared
             || self.placements.plots().flatten().next().is_none()
@@ -3235,6 +3236,7 @@ impl Canvas {
             operation,
             contributors,
             crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed,
+            Some(level),
         )?;
         Ok(())
     }
@@ -3244,6 +3246,7 @@ impl Canvas {
         registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
         operation: &crate::font::canonical::OperationContext,
+        level: usize,
     ) -> Result<Option<crate::decorations::legend::descriptor::ContinuousDescriptor>, Error> {
         if self.legend_policy != CanvasLegendPolicy::Shared {
             return Ok(None);
@@ -3269,6 +3272,7 @@ impl Canvas {
             operation,
             contributors,
             ticks_mode,
+            Some(level),
         )
     }
 
@@ -3414,6 +3418,7 @@ impl Canvas {
         root_theme: &ResolvedTheme,
         prefix_path: &PanelPath,
         resources: &crate::font::canonical::OperationContext,
+        level: usize,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
         let mut contributions = Vec::new();
         crate::data::source::reserve_source(&mut contributions, self.placements.len())?;
@@ -3458,6 +3463,7 @@ impl Canvas {
                 &[],
                 self.legend_composition,
                 owner_scope,
+                Some(level),
                 root_theme,
                 self.labels.as_ref(),
                 resources,
@@ -3472,6 +3478,7 @@ impl Canvas {
             &plot_append,
             self.legend_composition,
             owner_scope,
+            Some(level),
             root_theme,
             self.labels.as_ref(),
             resources,
@@ -3648,8 +3655,10 @@ impl Canvas {
             let origin = self.placements.owner_origin(index);
             scope.numeric_owner.canvas = origin.grid_cell();
             scope.numeric_owner.free_panel = origin.free_panel();
+            scope.numeric_owner.canvas_occurrence = Some(level);
             scope.axis_numeric_owner.canvas = scope.numeric_owner.canvas;
             scope.axis_numeric_owner.free_panel = scope.numeric_owner.free_panel;
+            scope.axis_numeric_owner.canvas_occurrence = Some(level);
             if plot.kind() == PlotKind::Matrix {
                 slots.push(None);
                 continue;
@@ -4338,6 +4347,7 @@ impl Canvas {
         theme: &ResolvedTheme,
         prefix_address: &crate::layout::ComponentAddress,
         operation: &crate::font::canonical::OperationContext,
+        level: usize,
     ) -> Result<(), Error> {
         for (index, slot) in slots.iter_mut().enumerate() {
             crate::operation::check()?;
@@ -4348,6 +4358,7 @@ impl Canvas {
                             self.placements
                                 .owner_container_address_prefixed(prefix_address, index)?,
                             self.placements.owner_origin(index),
+                            Some(level),
                             groups,
                             theme,
                             self.labels.as_ref(),
@@ -4383,13 +4394,14 @@ impl Canvas {
         root: &ResolvedTheme,
         prefix_path: &crate::layout::PanelPath,
         operation: &crate::font::canonical::OperationContext,
+        level: usize,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
         self.prepare_color_domains(registry, slots)?;
-        let continuous = self.prepare_continuous_shared_guide(registry, slots, operation)?;
+        let continuous = self.prepare_continuous_shared_guide(registry, slots, operation, level)?;
         if let Some(descriptor) = &continuous {
             self.install_shared_continuous_domain(registry, slots, descriptor)?;
         }
-        self.prepare_discrete_guides(registry, slots, root, prefix_path, operation)
+        self.prepare_discrete_guides(registry, slots, root, prefix_path, operation, level)
     }
 
     #[expect(
@@ -4422,9 +4434,15 @@ impl Canvas {
         )?;
         topology.headers = self.prepared_headers()?;
         let operation = stage.operation();
-        self.prepare_authored_guides(&mut topology.slots, root, prefix_address, &operation)?;
-        let descriptor =
-            self.prepare_level_guides(registry, &topology.slots, root, prefix_path, &operation)?;
+        self.prepare_authored_guides(&mut topology.slots, root, prefix_address, &operation, level)?;
+        let descriptor = self.prepare_level_guides(
+            registry,
+            &topology.slots,
+            root,
+            prefix_path,
+            &operation,
+            level,
+        )?;
         if let Some(descriptor) = descriptor {
             topology.shared_guide = Some(GuideSlot {
                 descriptor,
@@ -4673,6 +4691,7 @@ impl Canvas {
                 &registry,
                 &topologies[index].slots,
                 &operation,
+                index,
             )?;
         }
         for (index, node) in nodes.iter().enumerate() {
@@ -4684,6 +4703,7 @@ impl Canvas {
                 &themes[index],
                 &node.prefix_path,
                 &operation,
+                index,
             )?;
             if let Some(descriptor) = descriptor {
                 topology.shared_guide = Some(GuideSlot {
@@ -4701,6 +4721,7 @@ impl Canvas {
                 &themes[index],
                 &node.prefix_address,
                 &operation,
+                index,
             )?;
         }
         let mut plots = registry.finish()?;
@@ -4940,6 +4961,7 @@ impl Canvas {
                         operation,
                         self.placements.owner_origin(index),
                         axis::axis_numeric_scope(level, index)?,
+                        level,
                     )?,
                     crate::orchestrator::root::PreparedAxisAnchor::Borrowed(target) => {
                         let supplier = plots
@@ -5845,7 +5867,7 @@ impl Canvas {
                 }
             }
             if !frame.started {
-                crate::layout::kernel::reset_origin_parity_sensitivity();
+                let mut parity = crate::layout::kernel::OriginParity::default();
                 let outcome = {
                     let PendingCanvasLayout {
                         scope,
@@ -5877,9 +5899,10 @@ impl Canvas {
                         children,
                         measurements.as_deref_mut(),
                         *embedded,
+                        &mut parity,
                     )?
                 };
-                frame.parity_sensitive |= crate::layout::kernel::take_origin_parity_sensitivity();
+                frame.parity_sensitive |= parity.mask();
                 match outcome {
                     FitOutcome::Measured(local) => {
                         let LocalCanvasAttempt {
@@ -6163,6 +6186,7 @@ impl Canvas {
         children: &mut crate::decorations::plan::children::ChildPlans,
         mut measurements: Option<&mut sizing::HeightMeasurements>,
         embedded: Option<EmbeddedCanvas>,
+        parity: &mut crate::layout::kernel::OriginParity,
     ) -> Result<crate::layout::fit::FitOutcome<LocalCanvasAttempt>, Error> {
         use crate::layout::fit;
         let root_address = root.prefix_address();
@@ -6177,7 +6201,8 @@ impl Canvas {
         let natural_grid_height = |grid_rect: PixelRect,
                                    top_origin: i64,
                                    shared: bool,
-                                   round: &crate::layout::kernel::FeedbackRound|
+                                   round: &crate::layout::kernel::FeedbackRound,
+                                   parity: &mut crate::layout::kernel::OriginParity|
          -> Result<FitOutcome<(f64, bool, Option<f64>)>, Error> {
             // Both height composition and final allocation consume the same
             // root-owned gutters. A probe at a provisional height can choose
@@ -6209,6 +6234,7 @@ impl Canvas {
                     width: tracks::WidthSizing::Assigned,
                     natural_height: true,
                 }),
+                parity,
             )?;
             Ok(match grid {
                 FitOutcome::Measured(grid) => {
@@ -6239,6 +6265,7 @@ impl Canvas {
                 round,
                 request,
                 &scope,
+                parity,
             )? {
                 FitOutcome::Measured(minimum) => minimum,
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
@@ -6284,6 +6311,7 @@ impl Canvas {
                     crate::layout::kernel::nearest_spatial_quanta(top_origin)?,
                     true,
                     round,
+                    parity,
                 )? {
                     FitOutcome::Measured(value) => value,
                     FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -6321,6 +6349,7 @@ impl Canvas {
                     crate::layout::kernel::nearest_spatial_quanta(canvas_layout.insets.top)?,
                     false,
                     round,
+                    parity,
                 )? {
                     FitOutcome::Measured(value) => value,
                     FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -6400,6 +6429,7 @@ impl Canvas {
                         natural_height: false,
                     })
                     .as_ref(),
+                parity,
             )? {
                 FitOutcome::Measured(grid) => grid,
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -6569,6 +6599,7 @@ impl Canvas {
                     natural_height: false,
                 })
                 .as_ref(),
+            parity,
         )? {
             FitOutcome::Measured(grid) => grid,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),

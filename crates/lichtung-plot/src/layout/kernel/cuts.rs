@@ -1,6 +1,5 @@
 //! Quantized axis cuts and closed-form linear constraint solving for `Canvas::split`.
 
-use std::cell::Cell;
 use std::cmp::Ordering;
 
 use num_bigint::BigInt;
@@ -11,28 +10,25 @@ use crate::layout::layout_rect::LayoutRectKind;
 use crate::layout::{ComponentAddress, LayoutRect, PositionComponent};
 use crate::Error;
 
-pub(crate) const ORIGIN_PARITY_X: u8 = 1;
-pub(crate) const ORIGIN_PARITY_Y: u8 = 2;
+const ORIGIN_PARITY_X: u8 = 1;
+const ORIGIN_PARITY_Y: u8 = 2;
 
-thread_local! {
-    static ORIGIN_PARITY_SENSITIVE: Cell<u8> = const { Cell::new(0) };
+/// Local origin-parity sensitivity observed while quantizing one Canvas layout.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct OriginParity {
+    mask: u8,
 }
 
-pub(crate) fn reset_origin_parity_sensitivity() {
-    ORIGIN_PARITY_SENSITIVE.with(|mask| mask.set(0));
-}
+impl OriginParity {
+    pub(crate) const fn mask(self) -> u8 {
+        self.mask
+    }
 
-pub(crate) fn take_origin_parity_sensitivity() -> u8 {
-    ORIGIN_PARITY_SENSITIVE.with(|mask| mask.replace(0))
-}
-
-fn mark_origin_parity(axis: CutAxisKind, value: &Rational) {
-    if value.has_half_fraction() {
-        let bit = match axis {
+    fn mark(&mut self, axis: CutAxisKind) {
+        self.mask |= match axis {
             CutAxisKind::Columns => ORIGIN_PARITY_X,
             CutAxisKind::Rows => ORIGIN_PARITY_Y,
         };
-        ORIGIN_PARITY_SENSITIVE.with(|mask| mask.set(mask.get() | bit));
     }
 }
 
@@ -259,21 +255,14 @@ impl Rational {
             .map_err(|_| Error::Render("cut linear bound overflowed layout quanta".into()))
     }
 
-    fn has_half_fraction(&self) -> bool {
-        if self.den == BigInt::from(1) {
-            return false;
-        }
-        let remainder = &self.num % &self.den;
-        let twice = remainder.magnitude() << 1_u8;
-        twice.cmp(self.den.magnitude()) == Ordering::Equal
-    }
-
-    fn round_nearest_even_i64(&self) -> Result<i64, Error> {
+    fn round_nearest_even_parts(&self) -> Result<(i64, bool), Error> {
         let q = &self.num / &self.den;
         let r = &self.num % &self.den;
         let twice_r = r.magnitude() << 1_u8;
         let d_mag = self.den.magnitude();
-        let away = match twice_r.cmp(d_mag) {
+        let order = twice_r.cmp(d_mag);
+        let half = order == Ordering::Equal;
+        let away = match order {
             Ordering::Less => false,
             Ordering::Greater => true,
             Ordering::Equal => q.magnitude().bit(0),
@@ -287,8 +276,17 @@ impl Rational {
         } else {
             q
         };
-        i64::try_from(&rounded)
-            .map_err(|_| Error::Render("cut position overflowed layout quanta".into()))
+        let value = i64::try_from(&rounded)
+            .map_err(|_| Error::Render("cut position overflowed layout quanta".into()))?;
+        Ok((value, half))
+    }
+
+    fn round_origin_i64(&self, axis: CutAxisKind, parity: &mut OriginParity) -> Result<i64, Error> {
+        let (value, half) = self.round_nearest_even_parts()?;
+        if half {
+            parity.mark(axis);
+        }
+        Ok(value)
     }
 }
 
@@ -326,12 +324,17 @@ impl DecodedCut {
         })
     }
 
-    fn quantize(&self, axis: CutAxisKind, origin_q: i64, span_q: i64) -> Result<i64, Error> {
-        let value = Rational::from_i128(i128::from(origin_q))
+    fn quantize(
+        &self,
+        axis: CutAxisKind,
+        origin_q: i64,
+        span_q: i64,
+        parity: &mut OriginParity,
+    ) -> Result<i64, Error> {
+        Rational::from_i128(i128::from(origin_q))
             .add(&self.fraction.mul_i128(i128::from(span_q)))
-            .add(&self.offset_q);
-        mark_origin_parity(axis, &value);
-        value.round_nearest_even_i64()
+            .add(&self.offset_q)
+            .round_origin_i64(axis, parity)
     }
 }
 
@@ -517,12 +520,13 @@ fn quantize_ordered_cuts(
     origin_q: i64,
     span_q: i64,
     scope: &FitScope,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<Vec<i128>>, Error> {
     let cuts_name = axis.cuts_name();
     let mut rel_cuts = admitted(decoded.len())?;
     for (index, cut) in decoded.iter().enumerate() {
         crate::operation::check()?;
-        let abs_q = cut.quantize(axis, origin_q, span_q)?;
+        let abs_q = cut.quantize(axis, origin_q, span_q, parity)?;
         let rel_q = i128::from(abs_q) - i128::from(origin_q);
         if rel_q <= 0 || rel_q >= i128::from(span_q) {
             return Ok(FitOutcome::Miss(scope.failure(
@@ -574,6 +578,7 @@ fn evaluate_at_span(
     order: &[usize],
     scope: &FitScope,
     upper_clamped: bool,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<CutAxisAllocation>, Error> {
     if span_q <= 0 {
         return Ok(FitOutcome::Miss(scope.failure(
@@ -581,7 +586,7 @@ fn evaluate_at_span(
             format!("Canvas {} have no positive content span", axis.cuts_name()),
         )));
     }
-    let rel_cuts = match quantize_ordered_cuts(axis, decoded, origin_q, span_q, scope)? {
+    let rel_cuts = match quantize_ordered_cuts(axis, decoded, origin_q, span_q, scope, parity)? {
         FitOutcome::Measured(cuts) => cuts,
         FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
     };
@@ -705,6 +710,7 @@ pub(crate) fn allocate_cut_axis(
     declared_em: Option<i64>,
     local_tracks: &[(usize, usize)],
     scope: &FitScope,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<CutAxisAllocation>, Error> {
     let track_count = cuts
         .len()
@@ -768,7 +774,7 @@ pub(crate) fn allocate_cut_axis(
 
     if let Some(span_q) = total {
         return evaluate_at_span(
-            axis, &decoded, origin_q, span_q, gap_q, insets, children, &order, scope, false,
+            axis, &decoded, origin_q, span_q, gap_q, insets, children, &order, scope, false, parity,
         );
     }
 
@@ -857,7 +863,7 @@ pub(crate) fn allocate_cut_axis(
         let rhs = Rational::from_i128(c.hard_total).sub(&c.constant);
         if c.slope.is_zero() {
             let infeasible = if c.start == 0 && c.end < last_track {
-                let end_q = decoded[c.end].quantize(axis, origin_q, 0)?;
+                let end_q = decoded[c.end].quantize(axis, origin_q, 0, parity)?;
                 let span = i128::from(end_q) - i128::from(origin_q) - i128::from(half_before);
                 span < c.hard_total
             } else if c.start > 0
@@ -865,8 +871,8 @@ pub(crate) fn allocate_cut_axis(
                 && decoded[c.start - 1].fraction.is_zero()
                 && decoded[c.end].fraction.is_zero()
             {
-                let start_q = decoded[c.start - 1].quantize(axis, origin_q, 0)?;
-                let end_q = decoded[c.end].quantize(axis, origin_q, 0)?;
+                let start_q = decoded[c.start - 1].quantize(axis, origin_q, 0, parity)?;
+                let end_q = decoded[c.end].quantize(axis, origin_q, 0, parity)?;
                 let span = i128::from(end_q) - i128::from(start_q) - i128::from(gap_q);
                 span < c.hard_total
             } else {
@@ -989,6 +995,7 @@ pub(crate) fn allocate_cut_axis(
             &order,
             scope,
             upper_clamped,
+            parity,
         )? {
             alloc.upper_bound = raw_upper;
             if upper_clamped || satisfies_positive_preferences(&alloc, &constraints)? {
@@ -1009,6 +1016,7 @@ pub(crate) fn allocate_cut_axis(
         &order,
         scope,
         upper_clamped,
+        parity,
     )? {
         FitOutcome::Measured(mut alloc) => {
             alloc.upper_bound = raw_upper;
@@ -1042,6 +1050,7 @@ pub(crate) fn allocate_cut_axis(
                     &order,
                     scope,
                     upper_clamped,
+                    parity,
                 )? {
                     alloc.upper_bound = if upper_clamped {
                         Some(alloc.total)
@@ -1128,6 +1137,7 @@ impl DecodedFreeAxis {
         axis: CutAxisKind,
         origin_q: i64,
         span_q: i64,
+        parity: &mut OriginParity,
     ) -> Result<(i128, i128), Error> {
         let origin = Rational::from_i128(i128::from(origin_q));
         let (start, end) = match self {
@@ -1137,10 +1147,8 @@ impl DecodedFreeAxis {
             ),
             Self::Pixels { start_q, end_q } => (origin.add(start_q), origin.add(end_q)),
         };
-        mark_origin_parity(axis, &start);
-        mark_origin_parity(axis, &end);
-        let abs_start = start.round_nearest_even_i64()?;
-        let abs_end = end.round_nearest_even_i64()?;
+        let abs_start = start.round_origin_i64(axis, parity)?;
+        let abs_end = end.round_origin_i64(axis, parity)?;
         Ok((
             i128::from(abs_start) - i128::from(origin_q),
             i128::from(abs_end) - i128::from(origin_q),
@@ -1153,9 +1161,10 @@ pub(crate) fn free_axis_span(
     axis: CutAxisKind,
     origin_q: i64,
     span_q: i64,
+    parity: &mut OriginParity,
 ) -> Result<i64, Error> {
     let decoded = DecodedFreeAxis::decode(rect, axis)?;
-    let (start, end) = decoded.quantize(axis, origin_q, span_q)?;
+    let (start, end) = decoded.quantize(axis, origin_q, span_q, parity)?;
     i64::try_from(end - start)
         .map_err(|_| Error::Render("Canvas free panel allocated span overflowed".into()))
 }
@@ -1173,6 +1182,7 @@ fn evaluate_free_at_span(
     order: &[usize],
     scope: &FitScope,
     upper_clamped: bool,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<FreeAxisAllocation>, Error> {
     let dim = axis.dimension_name();
     if span_q <= 0 {
@@ -1187,7 +1197,7 @@ fn evaluate_free_at_span(
     for &index in order {
         crate::operation::check()?;
         let child = &children[index];
-        let (rel_start, rel_end) = decoded[index].quantize(axis, origin_q, span_q)?;
+        let (rel_start, rel_end) = decoded[index].quantize(axis, origin_q, span_q, parity)?;
         let owner_scope = FitScope::new(child.address, scope.ordinal);
         if rel_start < 0 || rel_end > i128::from(span_q) {
             FitFailure::retain_least(
@@ -1268,6 +1278,7 @@ fn free_satisfies_preferences(
 /// from sibling grid/cut tracks) and verifies all quantized hard constraints
 /// at `origin_q` without root-width search.
 #[expect(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "free-panel edge decoding, closed-form linear solving, and origin-quantized verification share one axis model"
 )]
@@ -1279,6 +1290,7 @@ pub(crate) fn allocate_free_axis(
     upper_q: Option<i64>,
     children: &[FreeAxisRequirement<'_>],
     scope: &FitScope,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<FreeAxisAllocation>, Error> {
     if children.is_empty() {
         let span = total.unwrap_or_else(|| floor_q.unwrap_or(1).max(1));
@@ -1314,7 +1326,7 @@ pub(crate) fn allocate_free_axis(
     }
     if let Some(span_q) = total {
         return evaluate_free_at_span(
-            axis, &decoded, origin_q, span_q, children, &order, scope, false,
+            axis, &decoded, origin_q, span_q, children, &order, scope, false, parity,
         );
     }
 
@@ -1331,7 +1343,7 @@ pub(crate) fn allocate_free_axis(
         let owner_scope = FitScope::new(child.address, scope.ordinal);
         match &decoded[index] {
             DecodedFreeAxis::Pixels { .. } => {
-                let (rel_start, rel_end) = decoded[index].quantize(axis, origin_q, 0)?;
+                let (rel_start, rel_end) = decoded[index].quantize(axis, origin_q, 0, parity)?;
                 if rel_start < 0 {
                     FitFailure::retain_least(
                         &mut fixed_miss,
@@ -1436,6 +1448,7 @@ pub(crate) fn allocate_free_axis(
             &order,
             scope,
             upper_clamped,
+            parity,
         )? {
             if upper_clamped || free_satisfies_preferences(&alloc, &decoded, children)? {
                 return Ok(FitOutcome::Measured(alloc));
@@ -1453,6 +1466,7 @@ pub(crate) fn allocate_free_axis(
         &order,
         scope,
         upper_clamped,
+        parity,
     )? {
         FitOutcome::Measured(alloc) => Ok(FitOutcome::Measured(alloc)),
         FitOutcome::Miss(reason) => {
@@ -1479,6 +1493,7 @@ pub(crate) fn allocate_free_axis(
                     &order,
                     scope,
                     upper_clamped,
+                    parity,
                 )? {
                     return Ok(FitOutcome::Measured(alloc));
                 }
@@ -1502,6 +1517,7 @@ mod tests {
             .unwrap();
         // At origin 0 and S = 6, cuts [0.25, 0.75] land on 1.5 and 4.5, rounding to even
         // (2 and 4) for inner span 2 < hard 3; stepping to S = 7 gives 5 - 2 = 3.
+        let mut parity = OriginParity::default();
         let FitOutcome::Measured(alloc) = allocate_cut_axis(
             CutAxisKind::Columns,
             &[
@@ -1523,6 +1539,7 @@ mod tests {
             Some(1),
             &[],
             &FitScope::root(),
+            &mut parity,
         )
         .unwrap() else {
             panic!("double half-tie must step by one quantum");
@@ -1536,6 +1553,7 @@ mod tests {
         let addr = ComponentAddress::root()
             .child(AddressRole::CanvasFreePanel, 0)
             .unwrap();
+        let mut parity = OriginParity::default();
         let FitOutcome::Measured(flush) = allocate_free_axis(
             CutAxisKind::Columns,
             16 * 1024,
@@ -1551,6 +1569,7 @@ mod tests {
                 label: "#0",
             }],
             &FitScope::root(),
+            &mut parity,
         )
         .unwrap() else {
             panic!("0.2 + 0.8 must fit flush inside parent content span");
@@ -1563,6 +1582,7 @@ mod tests {
         let addr = ComponentAddress::root()
             .child(AddressRole::CanvasFreePanel, 0)
             .unwrap();
+        let mut parity = OriginParity::default();
         let outcome = allocate_free_axis(
             CutAxisKind::Columns,
             0,
@@ -1578,6 +1598,7 @@ mod tests {
                 label: "\"fixed\"",
             }],
             &FitScope::root(),
+            &mut parity,
         )
         .unwrap();
         let FitOutcome::Miss(miss) = outcome else {
