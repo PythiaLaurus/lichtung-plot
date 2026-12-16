@@ -1,10 +1,15 @@
 use super::*;
+use crate::guides::{Legend, LegendEntry, LegendGroup, LegendSymbol};
 use crate::layout::{
     GridGap, Insets, LayoutNode, LayoutRect, LayoutRole, PanelPath, RectRef, ReservedSlot,
     TextPanel,
 };
 use crate::style::Stroke;
-use crate::{Color, Element, NumericValues, Plot, TextTarget, Theme};
+use crate::{CategoryValues, Color, Element, NumericValues, Plot, TextTarget, Theme};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 
 fn scatter() -> Plot<crate::kind::Scatter> {
     Plot::scatter(
@@ -284,6 +289,126 @@ fn nested_reserved_slot_ownership_theme_and_non_coverage() -> crate::Result<()> 
     Ok(())
 }
 
+fn counting_key(calls: &Arc<AtomicUsize>) -> LegendSymbol {
+    let seen = calls.clone();
+    LegendSymbol::build(move || {
+        seen.fetch_add(1, Ordering::SeqCst);
+        Ok(Element::segment(0., 0., 8., 0.)?.stroke(Stroke::new(Color::rgb(20, 40, 80), 2.)?))
+    })
+}
+
+#[test]
+fn nested_authored_guides_evaluate_callbacks_once() -> crate::Result<()> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let group = LegendGroup::entries([LegendEntry::new("nested key", counting_key(&calls))])?;
+    let child = Canvas::grid(1, 1)?.panel(0, 0, group)?;
+    Canvas::grid(1, 2)?
+        .subgrid(0, 0, &child)?
+        .subgrid(0, 1, child)?
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Result<()> {
+    let heat = || {
+        Plot::heatmap(
+            CategoryValues::new("x", ["A", "B"]).unwrap(),
+            CategoryValues::new("y", ["run", "run"]).unwrap(),
+            NumericValues::new("mass", [12., 19.]),
+        )
+    };
+    let child = Canvas::grid(1, 2)?
+        .panel(0, 0, Legend::from_panel((0, 1)))?
+        .panel(0, 1, heat())?;
+    let out = Canvas::grid(1, 2)?
+        .subgrid(0, 0, &child)?
+        .subgrid(0, 1, child)?
+        .size(900, 380)
+        .render()?;
+    let bounds = |path: &PanelPath| {
+        Ok::<_, crate::Error>(
+            out.text_metrics_in(path, TextTarget::guide_number(0, 0))?
+                .page_ink_bounds(),
+        )
+    };
+    for cell in [0, 1] {
+        let prefix = PanelPath::root().panel(0, cell);
+        assert_eq!(
+            bounds(&prefix.clone().panel(0, 1))?,
+            bounds(&prefix.panel(0, 0))?
+        );
+    }
+    assert_ne!(
+        bounds(&PanelPath::root().panel(0, 0).panel(0, 0))?,
+        bounds(&PanelPath::root().panel(0, 1).panel(0, 0))?
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let first = Canvas::grid(1, 1)?.panel(
+        0,
+        0,
+        LegendGroup::entries([LegendEntry::new("a", counting_key(&calls))])?,
+    )?;
+    let bad = Canvas::grid(1, 3)?
+        .panel(0, 0, Legend::from_panel((0, 2)))?
+        .panel(0, 1, Legend::from_panel((0, 2)))?
+        .panel(0, 2, heat())?;
+    let invalid = Canvas::grid(1, 2)?
+        .subgrid(0, 0, first)?
+        .subgrid(0, 1, bad)?;
+    assert!(matches!(invalid.render(), Err(crate::Error::Data(_))));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn nested_split_headers_keep_owner_theme_clip_and_start_vs_ordinal() -> crate::Result<()> {
+    use crate::layout::{PaintRole, PositionComponent as Pc};
+    use crate::{output::Format, Text};
+    let frac = Pc::fraction;
+    let child = |alt: &str, title: &str| -> crate::Result<Canvas> {
+        let col = Text::math(r"\frac{1}{2}").alt_text(alt);
+        let split = Canvas::split([frac(0.3)?, frac(0.65)?], [frac(0.5)?])?;
+        let split = split.panel(0, 0, scatter())?.panel(1, 1, Text::new("c"))?;
+        let split = split.column_header(1, 2, col)?.row_header(0, 2, "RH")?;
+        split.row_title(1, title)
+    };
+    let wrap = |c| -> crate::Result<Canvas> {
+        let grid = Canvas::grid(1, 1)?;
+        grid.subgrid(0, 0, c)?.name_panel(0, 0, "sub")
+    };
+    let (paper, science) = (Theme::publication(), Theme::science());
+    let left = wrap(child("l-alt", "L1")?.default_theme(Theme::nature()))?;
+    let right = wrap(child("r-alt", "R1")?.theme(science.clone()))?;
+    let root = Canvas::free().theme(paper.clone());
+    let root = root.panel_at(left, ("a", LayoutRect::pixels(40., 20., 480., 340.)?))?;
+    let root = root.panel_at(right, ("b", LayoutRect::pixels(560., 20., 480., 340.)?))?;
+    let out = root.render()?;
+    let (report, col1) = (out.layout_report()?, TextTarget::column_header(1));
+    assert!(out.text_metrics(col1.clone()).is_err());
+    let left_path = PanelPath::from("a").panel_named("sub");
+    let lm = out.text_metrics_in(&left_path, col1.clone())?;
+    let rm = out.text_metrics_in(&PanelPath::from("b").panel_named("sub"), col1.clone())?;
+    let size = |t: &Theme| t.typography.composition.composition_header.get_font_size();
+    assert_eq!(lm.font_size().to_bits(), size(&paper).to_bits());
+    assert_eq!(rm.font_size().to_bits(), size(&science).to_bits());
+    let vb = |m: &crate::TextMetrics| m.visible_bounds().unwrap();
+    assert!(vb(&lm).left() > 40. && vb(&rm).left() > 560.);
+    let missing = TextTarget::column_header(0);
+    assert!(out.text_metrics_in(&left_path, missing).is_err());
+    assert!(!out.text_outline_in(&left_path, col1.clone())?.is_empty());
+    let dec = |role| report.rect(&RectRef::decoration(&left_path, role, 0));
+    assert!(dec(LayoutRole::ColumnHeader)?.left() > 40.);
+    let canon = report.canonical_panel(&left_path)?;
+    let mut headers = report.paint_order().iter().filter(|p| p.owner() == &canon);
+    assert!(headers.any(|p| p.role() == PaintRole::Headers && !p.clips().is_empty()));
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains("aria-label=\"l-alt\"") && text.contains("aria-label=\"r-alt\""));
+    Ok(())
+}
+
 #[test]
 fn nested_canvas_shorthand_rejects_outer_name_fallback() -> crate::Result<()> {
     use crate::coordinates::{Axis, AxisRef};
@@ -339,5 +464,49 @@ fn nested_canvas_fixed_and_frozen_keep_prefix_sizing_and_isolation() -> crate::R
     let leaf = Canvas::grid(1, 1)?.panel(0, 0, &ratio)?;
     let px = LayoutRect::pixels(10.0, 10.0, 160.0, 90.0)?;
     Canvas::free().panel_at(leaf, px)?.preflight()?;
+    Ok(())
+}
+
+#[test]
+fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<()> {
+    use crate::scales::{ColorChannel, ScaleChannel};
+    let plot = |vals| scatter().point_color(ColorChannel::numeric(NumericValues::new("v", vals)));
+    let child = |vals: [[f64; 3]; 2]| -> crate::Result<Canvas> {
+        Canvas::grid(1, 2)?
+            .panel(0, 0, plot(vals[0]))?
+            .panel(0, 1, plot(vals[1]))?
+            .name_panel(0, 0, "left")?
+            .name_panel(0, 1, "right")?
+            .scale_group(ScaleChannel::PointColor, ["left", "right"])
+    };
+    let left = child([[50.0, 0.0, 50.0], [50.0, 100.0, 50.0]])?;
+    let right = child([[2000.0, 1000.0, 2000.0], [2000.0, 3000.0, 2000.0]])?;
+    let root = Canvas::grid(2, 2)?
+        .size(900, 560)
+        .panel(0, 0, plot([10100.0, 10000.0, 10100.0]))?
+        .panel(0, 1, plot([10100.0, 10200.0, 10100.0]))?
+        .subgrid(1, 0, left)?
+        .subgrid(1, 1, right)?
+        .scale_group(ScaleChannel::PointColor, [(0, 0), (0, 1)])?;
+    let frame = root.render_for_picking()?;
+    let pixels = frame.output().pixels()?;
+    let at = |panel: &PanelPath, x: f64| -> [u8; 4] {
+        let (x, y) = frame.project_in(panel, (x, 0.5)).unwrap().unwrap();
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (px, py) = (x.round() as usize, y.round() as usize);
+        let off = py * pixels.stride() + px * 4;
+        pixels.as_bytes()[off..off + 4].try_into().unwrap()
+    };
+    let level = |a: &PanelPath, b: &PanelPath| {
+        let [a0, a1, b0, b1] = [at(a, 0.0), at(a, 1.0), at(b, 0.0), at(b, 1.0)];
+        assert!(a0 == b0 && a0 != a1 && a0 != b1 && a1 != b1);
+        a0
+    };
+    let root_panel = |r, c| PanelPath::root().panel(r, c);
+    let path = |r, c, i| PanelPath::root().panel(r, c).panel(0, i);
+    let root_mid = level(&root_panel(0, 0), &root_panel(0, 1));
+    let left_mid = level(&path(1, 0, 0), &path(1, 0, 1));
+    let right_mid = level(&path(1, 1, 0), &path(1, 1, 1));
+    assert_eq!([left_mid, right_mid], [root_mid; 2]);
     Ok(())
 }

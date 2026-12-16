@@ -107,6 +107,12 @@ pub(crate) enum SharedTicksMaterialization {
     Suppressed,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContinuousGuideSource {
+    pub(crate) owner: crate::layout::ComponentAddress,
+    pub(crate) channel: crate::scales::ScaleChannel,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ContinuousDescriptor {
     /// Only scientific contributors have a raw field and producer-owned title.
@@ -123,6 +129,9 @@ pub(crate) struct ContinuousDescriptor {
     /// Actual aesthetic channel for semantic references; absent for authored
     /// colorbars and ambiguous cross-channel merged guides.
     pub channel: Option<crate::scales::ScaleChannel>,
+    /// Actual scientific contributors and their per-panel aesthetic channels;
+    /// omitted from scientific merge equality.
+    pub(crate) sources: Arc<[ContinuousGuideSource]>,
     pub(crate) pending: Option<Arc<PendingContinuous>>,
 }
 
@@ -225,6 +234,7 @@ impl ContinuousDescriptor {
             format,
             ticks,
             channel: None,
+            sources: Arc::default(),
             pending: None,
         })
     }
@@ -403,6 +413,7 @@ pub(crate) fn merge_continuous<'v>(
                 format: contributor.format,
                 ticks: Arc::default(),
                 channel: contributor.channel,
+                sources: Arc::default(),
                 pending: None,
             });
         }

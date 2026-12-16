@@ -316,6 +316,49 @@ def test_legend_ref_target_unit_and_domain_protocol():
     assert caught.value is failure
 
 
+def test_legend_ref_owner_path_readback_and_protocol():
+    ref = LegendRef.group("entries", owner="left")
+    assert LegendRef.group("entries", owner=None).owner_path is None
+    assert ref.owner_path == PanelPath.root().panel("left")
+    assert LegendEdit.remove(ref).target.owner_path == ref.owner_path
+    assert ref == LegendRef.group("entries", owner="left")
+    assert ref != LegendRef.group("entries", owner="right")
+
+    failure = AttributeError("original")
+
+    class Raising:
+        def __index__(self):
+            raise failure
+
+    with pytest.raises(AttributeError) as caught:
+        LegendRef.group("entries", owner=(Raising(), 0))
+    assert caught.value is failure
+
+    calls = []
+
+    class Lying:
+        def __index__(self):
+            calls.append(1)
+            return 6
+
+        def __getattribute__(self, name):
+            if name == "__index__":
+                return lambda: 8
+            return object.__getattribute__(self, name)
+
+    lying = LegendRef.group("entries", owner=(Lying(), 0))
+    assert lying.owner_path == PanelPath.root().panel(6, 0)
+    assert calls == [1]
+
+    class Fake:
+        pass
+
+    fake = Fake()
+    fake.__index__ = lambda: 4
+    with pytest.raises(TypeError):
+        LegendRef.group("entries", owner=(fake, 0))
+
+
 def test_legend_symbol_build_custom_hit_and_python_roots():
     from lichtung_plot import Element
     from lichtung_plot.layout import PanelPath, RectRef

@@ -443,6 +443,7 @@ impl PreparedBeeswarm {
                 format: mapped.format.clone(),
                 ticks: values.clone(),
                 channel: Some(crate::scales::ScaleChannel::PointColor),
+                sources: std::sync::Arc::default(),
                 pending: mapped.pending.clone(),
             },
         ))
