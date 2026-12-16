@@ -6624,6 +6624,7 @@ pub(crate) fn replace_element(
         .retain(|k, _| !dead_ids.contains(&k.instance));
     path_text::prune_delegated_edits(desc, &mut staged);
     path_text::validate_change(desc, &staged, scope, &dead_ids)?;
+    crate::scales::resolve::refresh_plot_scale_groups(&mut staged)?;
     *desc = staged;
     Ok(new_ref)
 }
@@ -7055,6 +7056,7 @@ pub(crate) fn remove_elements(
     };
     path_text::prune_delegated_edits(desc, &mut staged);
     path_text::validate_change(desc, &staged, scope, &dead_ids)?;
+    crate::scales::resolve::refresh_plot_scale_groups(&mut staged)?;
     *desc = staged;
     Ok(())
 }

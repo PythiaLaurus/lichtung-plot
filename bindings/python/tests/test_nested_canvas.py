@@ -172,6 +172,38 @@ def test_canvas_primary_read_keeps_plot_callbacks_and_isolates_siblings():
         assert all(ref() is None for ref in left_refs)
 
 
+def test_shared_scale_group_rejects_structural_layer_edits_atomically():
+    from lichtung_plot import Element, Layer
+    from lichtung_plot.scales import ScaleChannel, ScaleRef
+
+    def chart(value: float):
+        marker = scatter(x=[1.0, 2.0], y=[1.0, 2.0]).point_color(
+            numeric=[value, value + 5.0], name="v"
+        )
+        return scatter(x=[0.0, 1.0], y=[1.0, 3.0]).overlay(marker, name="points")
+
+    for nested in (False, True):
+        page = Canvas.grid(1, 2).panel(0, 0, chart(0.0)).panel(0, 1, chart(10.0))
+        members = [
+            ScaleRef.at((0, column), layer=0, channel=ScaleChannel.POINT_COLOR)
+            for column in range(2)
+        ]
+        page.scale_group(members, mode="domain")
+        if nested:
+            page = Canvas.grid(1, 1).panel(0, 0, page)
+        refs = page.elements()
+        added = next(ref for ref in refs if ref.layer_slot == 0)
+        with pytest.raises(DataError):
+            page.remove_elements([added])
+        assert page.elements() == refs
+        with pytest.raises(DataError):
+            page.replace_element(
+                added, Layer(Element.point(), x=[0.0, 1.0], y=[0.5, 1.5])
+            )
+        assert page.elements() == refs
+        page.size(1340, 520).render()
+
+
 def test_rect_ref_slot_owner_forwarding_and_rejection():
     inner = Canvas.grid(1, 2).panel(0, 0, Text("L")).reserve(0, 1, min_width=60, min_height=60)
     outer = Canvas.grid(1, 1).subgrid(0, 0, inner).name_panel(0, 0, "inner")

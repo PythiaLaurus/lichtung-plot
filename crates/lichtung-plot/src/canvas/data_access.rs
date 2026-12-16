@@ -497,6 +497,8 @@ impl Canvas {
     ) -> Result<Self> {
         let mut staged = self.clone();
         let indices = staged.resolve_plot_for_ref(reference)?.indices;
+        let owners = indices.len() - 1;
+        let owner_path = indices[..owners].to_vec();
         let (ancestors, id, declaring) = staged.plot_identity_at(&indices);
         let root_id = staged.placements.root_id.clone();
         let plot = staged.plot_mut_at(&indices);
@@ -509,6 +511,7 @@ impl Canvas {
             reference,
             replacement.into(),
         )?;
+        staged.reconcile_scale_groups_at(&owner_path)?;
         self = staged;
         Ok(self)
     }
@@ -572,8 +575,11 @@ impl Canvas {
         let mut staged = self.clone();
         let mut by_panel: std::collections::BTreeMap<Vec<usize>, Vec<ElementRef>> =
             std::collections::BTreeMap::new();
+        let mut scale_canvases = std::collections::BTreeSet::new();
         for r in refs {
             let indices = staged.resolve_plot_for_ref(&r)?.indices;
+            let owners = indices.len() - 1;
+            scale_canvases.insert(indices[..owners].to_vec());
             by_panel.entry(indices).or_default().push(r);
         }
         let root_id = staged.placements.root_id.clone();
@@ -583,6 +589,9 @@ impl Canvas {
             crate::elements::ops::remove_elements(
                 plot, &root_id, &ancestors, &id, &declaring, &group,
             )?;
+        }
+        for path in scale_canvases {
+            staged.reconcile_scale_groups_at(&path)?;
         }
         self = staged;
         Ok(self)
