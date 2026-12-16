@@ -1,5 +1,6 @@
 //! Mutable Python Plot handles over one exact-family native configuration.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::operation::{self, PyCancelToken};
@@ -724,11 +725,10 @@ impl PyPlotOwner {
     pub(super) fn snapshot_inset(
         &self,
         py: Python<'_>,
-        prefix: &core::layout::PanelPath,
+        slot: usize,
     ) -> PyResult<(Arc<NativePlot>, PlotRoots)> {
         let native = native_snapshot(self.native.as_ref())?;
-        let mut roots = PlotRoots::default();
-        self.roots.clone_into_with_prefix(py, &mut roots, prefix)?;
+        let roots = self.roots.snapshot_inset(py, slot)?;
         Ok((native, roots))
     }
 
@@ -1662,10 +1662,9 @@ owner_api! {
             )
         };
         let rect = crate::values::layout_report::parse_inset_rect(rect)?;
-        let panel = core::layout::PanelPath::root().inset(slot);
         let (child_native, child_roots) = {
             let child = child.try_borrow()?;
-            child.snapshot_inset(py, &panel)?
+            child.snapshot_inset(py, slot)?
         };
         let child_plot = all_families!(
             call_configs,
@@ -1696,10 +1695,13 @@ owner_api! {
                     "plot changed during inset preparation; the stale inset was not committed",
                 ));
             }
-            owner.roots.prepare_inset()?;
+            owner.roots.prepare_inset(
+                incoming_roots
+                    .as_ref()
+                    .expect("prepared inset roots are committed once"),
+            )?;
             retired = owner.native.replace(incoming);
             owner.roots.push_inset(
-                panel,
                 incoming_roots
                     .take()
                     .expect("prepared inset roots are committed once"),
@@ -2237,23 +2239,29 @@ owner_api! {
         ) {
             let declaration = reference.native.declaration();
             let panel = declaration.panel();
-            let roots = self.roots.roots_at(panel).unwrap_or(&self.roots);
-            match reference.native.layer_slot() {
-                core::elements::LayerSlot::Primary => {
-                    crate::callbacks::clone_roots(py, roots.for_slot(&CallbackSlot::PointColor))?
+            if let Some(roots) = self.roots.roots_at(panel) {
+                match reference.native.layer_slot() {
+                    core::elements::LayerSlot::Primary => {
+                        crate::callbacks::clone_roots(
+                            py,
+                            roots.for_slot(&CallbackSlot::PointColor),
+                        )?
+                    }
+                    core::elements::LayerSlot::Added(slot_id) => {
+                        let mut out = crate::callbacks::clone_roots(
+                            py,
+                            roots.for_slot(&CallbackSlot::LayerPointColor(slot_id)),
+                        )?;
+                        out.extend(crate::callbacks::clone_roots(
+                            py,
+                            roots.for_slot(&CallbackSlot::LayerExtra(slot_id)),
+                        )?);
+                        out
+                    }
+                    _ => roots.own_non_projection_pins(py)?,
                 }
-                core::elements::LayerSlot::Added(slot_id) => {
-                    let mut out = crate::callbacks::clone_roots(
-                        py,
-                        roots.for_slot(&CallbackSlot::LayerPointColor(slot_id)),
-                    )?;
-                    out.extend(crate::callbacks::clone_roots(
-                        py,
-                        roots.for_slot(&CallbackSlot::LayerExtra(slot_id)),
-                    )?);
-                    out
-                }
-                _ => roots.own_non_projection_pins(py)?,
+            } else {
+                Vec::new()
             }
         } else {
             Vec::new()
@@ -2270,7 +2278,7 @@ owner_api! {
         let panel = declaration.panel();
         let roots = match self.roots.roots_at(panel) {
             Some(scope) => scope.own_pins(py)?,
-            None => self.roots.pins(py)?,
+            None => Vec::new(),
         };
         values::object_model::snapshot_to_py_with_roots(py, snap, roots)
     }
@@ -2289,24 +2297,26 @@ owner_api! {
         let touched_point_color = edit_list
             .iter()
             .any(|e| e.field() == core::elements::ElementEditField::PointColor);
-        let pc_targets: Vec<(core::layout::PanelPath, CallbackSlot)> = if touched_point_color {
-            refs.iter()
-                .filter(|r| r.selection().is_none() && !r.is_occurrence_restricted())
-                .map(|r| {
-                    let panel = r.declaration().panel().clone();
-                    let slot = match r.layer_slot() {
-                        core::elements::LayerSlot::Primary => CallbackSlot::PointColor,
-                        core::elements::LayerSlot::Added(slot_id) => {
-                            CallbackSlot::LayerPointColor(slot_id)
-                        }
-                        _ => CallbackSlot::AppendExtra,
-                    };
-                    (panel, slot)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut pc_targets: Vec<(core::layout::PanelPath, CallbackSlot)> = Vec::new();
+        if touched_point_color {
+            pc_targets
+                .try_reserve(refs.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            for reference in &refs {
+                if reference.selection().is_some() || reference.is_occurrence_restricted() {
+                    continue;
+                }
+                let panel = reference.declaration().panel().clone();
+                let slot = match reference.layer_slot() {
+                    core::elements::LayerSlot::Primary => CallbackSlot::PointColor,
+                    core::elements::LayerSlot::Added(slot_id) => {
+                        CallbackSlot::LayerPointColor(slot_id)
+                    }
+                    _ => CallbackSlot::AppendExtra,
+                };
+                pc_targets.push((panel, slot));
+            }
+        }
         macro_rules! edit_all {
             ([$($kind:ident),+] $val:expr) => {
                 match $val {
@@ -2343,13 +2353,6 @@ owner_api! {
                     "plot changed during configuration preparation; the stale edit was not committed",
                 ));
             }
-            for (panel, _) in &pc_targets {
-                if owner.roots.roots_at(panel).is_none() {
-                    return Err(PyRuntimeError::new_err(
-                        "plot panel identity could not be resolved for element roots",
-                    ));
-                }
-            }
             if let Some(payloads) = incoming_roots.as_ref() {
                 for ((panel, slot), payload) in pc_targets.iter().zip(payloads.iter()) {
                     if payload.is_empty() {
@@ -2357,8 +2360,7 @@ owner_api! {
                     }
                     owner
                         .roots
-                        .roots_at_mut(panel)
-                        .expect("validated element root panel")
+                        .roots_at_mut_or_insert(panel)?
                         .prepare_slot(slot, payload)?;
                 }
             }
@@ -2367,15 +2369,17 @@ owner_api! {
                 .take()
                 .expect("prepared element roots are committed once");
             for ((panel, slot), payload) in pc_targets.into_iter().zip(payloads) {
-                let old = owner
-                    .roots
-                    .roots_at_mut(&panel)
-                    .expect("validated element root panel")
-                    .replace(slot, payload);
+                let old = if let Some(scope) = owner.roots.roots_at_mut(&panel) {
+                    scope.replace(slot, payload)
+                } else {
+                    debug_assert!(payload.is_empty());
+                    Vec::new()
+                };
                 if !old.is_empty() {
                     retired_roots.push(old);
                 }
             }
+            owner.roots.prune_empty_insets();
             Ok(())
         })();
         drop((retired_native, retired_roots, incoming_roots));
@@ -2432,19 +2436,18 @@ owner_api! {
                     "plot changed during configuration preparation; the stale edit was not committed",
                 ));
             }
-            owner
-                .roots
-                .roots_at(&target_panel)
-                .ok_or_else(|| {
-                    PyRuntimeError::new_err(
-                        "plot panel identity could not be resolved for element roots",
-                    )
-                })?;
+            if incoming_roots
+                .as_ref()
+                .is_some_and(|roots| !roots.is_empty())
             {
-                let scope = owner
+                owner
                     .roots
-                    .roots_at_mut(&target_panel)
-                    .expect("validated element root panel");
+                    .roots_at_mut_or_insert(&target_panel)?
+                    .prepare_slot(
+                        &target_slot,
+                        incoming_roots.as_ref().expect("prepared callback roots"),
+                    )?;
+            } else if let Some(scope) = owner.roots.roots_at_mut(&target_panel) {
                 scope.prepare_slot(
                     &target_slot,
                     incoming_roots.as_ref().expect("prepared callback roots"),
@@ -2454,14 +2457,19 @@ owner_api! {
             let payload = incoming_roots
                 .take()
                 .expect("prepared callback roots are committed once");
-            let scope = owner
-                .roots
-                .roots_at_mut(&target_panel)
-                .expect("validated element root panel");
-            let old_roots = scope.replace(target_slot, payload);
-            let old_pc = clear_layer_pc
-                .map(|id| scope.replace(CallbackSlot::LayerPointColor(id), Vec::new()))
-                .unwrap_or_default();
+            let (old_roots, old_pc) = if let Some(scope) =
+                owner.roots.roots_at_mut(&target_panel)
+            {
+                let old_roots = scope.replace(target_slot, payload);
+                let old_pc = clear_layer_pc
+                    .map(|id| scope.replace(CallbackSlot::LayerPointColor(id), Vec::new()))
+                    .unwrap_or_default();
+                (old_roots, old_pc)
+            } else {
+                debug_assert!(payload.is_empty());
+                (Vec::new(), Vec::new())
+            };
+            owner.roots.prune_empty_insets();
             retired = Some((old_native, old_roots, old_pc));
             Ok(())
         })();
@@ -2496,7 +2504,7 @@ owner_api! {
 
     fn remove_elements(slf: &Bound<'_, Self>, targets: &Bound<'_, PyAny>) -> PyResult<()> {
         let refs = values::object_model::extract_target_refs(targets)?;
-        let mut inset_layers: Vec<(core::layout::PanelPath, Vec<usize>)> = Vec::new();
+        let mut inset_layers: HashMap<core::layout::PanelPath, Vec<usize>> = HashMap::new();
         for reference in &refs {
             if reference.role() != core::elements::ElementRole::Layer {
                 continue;
@@ -2508,10 +2516,19 @@ owner_api! {
             if panel.is_root() {
                 continue;
             }
-            if let Some((_, ids)) = inset_layers.iter_mut().find(|(owner, _)| owner == &panel) {
+            if let Some(ids) = inset_layers.get_mut(&panel) {
+                ids.try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
                 ids.push(slot_id);
             } else {
-                inset_layers.push((panel, vec![slot_id]));
+                inset_layers
+                    .try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                let mut ids = Vec::new();
+                ids.try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                ids.push(slot_id);
+                inset_layers.insert(panel, ids);
             }
         }
         Self::update(slf, |native| {
@@ -2538,6 +2555,7 @@ owner_api! {
                         retired.extend(scope.remove_layers(&ids));
                     }
                 }
+                owner.roots.prune_empty_insets();
             }
             retired
         };
@@ -3066,7 +3084,7 @@ owner_api! {
                 ));
             }
             let old_roots = std::mem::replace(
-                &mut owner.roots.legend_content,
+                &mut owner.roots.root.legend_content,
                 incoming_roots
                     .take()
                     .expect("prepared legend content roots are committed once"),
@@ -3083,7 +3101,7 @@ owner_api! {
     fn get_legend_content(&self, py: Python<'_>) -> PyResult<values::PyLegendContent> {
         let native = native_snapshot(self.native.as_ref())?;
         let content = native.legend_content().clone();
-        let roots = self.roots.legend_content.clone_roots(py)?;
+        let roots = self.roots.root.legend_content.clone_roots(py)?;
         Ok(values::PyLegendContent::new(content, roots))
     }
 
@@ -3547,6 +3565,7 @@ owner_api! {
             config.native.get_grid_lines());
         let grid_roots = self
             .roots
+            .root
             .components
             .iter()
             .filter_map(ComponentRoots::grid_roots);
