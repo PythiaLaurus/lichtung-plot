@@ -348,7 +348,7 @@ fn logical_positions<'py>(
                     "a logical address requires an integer",
                 ));
             }
-            let indexed = if value.is_instance_of::<PyInt>() {
+            let indexed = if value.is_exact_instance_of::<PyInt>() {
                 value
             } else {
                 if crate::input::instance(&value, "numpy", "bool_")? {

@@ -321,21 +321,40 @@ def test_legend_ref_owner_path_readback_and_protocol():
     assert LegendRef.group("entries", owner=None).owner_path is None
     assert ref.owner_path == PanelPath.root().panel("left")
     assert LegendEdit.remove(ref).target.owner_path == ref.owner_path
-    assert ref == LegendRef.group("entries", owner="left") != LegendRef.group("entries", owner="right")
+    assert ref == LegendRef.group("entries", owner="left")
+    assert ref != LegendRef.group("entries", owner="right")
+
     failure = AttributeError("original")
+
     class Raising:
-        def __index__(self): raise failure
+        def __index__(self):
+            raise failure
+
     with pytest.raises(AttributeError) as caught:
         LegendRef.group("entries", owner=(Raising(), 0))
     assert caught.value is failure
+
     calls = []
+
     class Lying:
-        def __index__(self): calls.append(1); return 6
-        def __getattribute__(self, name): return (lambda: 8) if name == "__index__" else object.__getattribute__(self, name)
-    assert LegendRef.group("entries", owner=(Lying(), 0)).owner_path == PanelPath.root().panel(6, 0)
+        def __index__(self):
+            calls.append(1)
+            return 6
+
+        def __getattribute__(self, name):
+            if name == "__index__":
+                return lambda: 8
+            return object.__getattribute__(self, name)
+
+    lying = LegendRef.group("entries", owner=(Lying(), 0))
+    assert lying.owner_path == PanelPath.root().panel(6, 0)
     assert calls == [1]
-    class Fake: pass
-    fake = Fake(); fake.__index__ = lambda: 4
+
+    class Fake:
+        pass
+
+    fake = Fake()
+    fake.__index__ = lambda: 4
     with pytest.raises(TypeError):
         LegendRef.group("entries", owner=(fake, 0))
 
