@@ -234,21 +234,28 @@ multiplied by `width_per_height`, or a row track whose height is the settled
 actual width of column track `opposite_index` divided by `width_per_height`.
 Only that opposite single-track size participates; gaps and gutters are excluded.
 The ratio must be finite and positive, and the opposite index must lie in the
-opposite axis. Fixed declarations determine columns/rows before the normal
-columns-first allocation, including chains of aspect declarations that close on
-fixed declarations, so a column aspect can resolve against a fixed row even for
-a natural root. Row aspects resolve after columns settle, using actual natural,
-weighted, minmax, legacy, aspect, or split-cut column track sizes. Aspect tracks
-are exact like fixed tracks: they neither grow with soft content preferences nor
-absorb surplus. Content hard minima must fit the derived track; row-aspect hard
-minima raise the opposite flexible column minimum before column allocation, and
-a conflicting explicit maximum or fixed track is a fit miss. Cycles, aspect
-columns whose opposite row is not determined before columns (including reverse
-dependencies through non-fixed rows or split rows), and out-of-range or invalid
-declarations are rejected without guessing; resolution is iterative over the
-finite sparse declaration set and introduces no recursive layout rounds or
-arbitrary nesting depth. Python and recipe round trips do not yet expose aspect
-tracks.
+opposite axis. Fixed declarations and equal-bounded `minmax(h,h)` declarations determine
+columns/rows before the normal columns-first allocation, including chains of
+aspect declarations that close on them, so a column aspect can resolve against
+a fixed row even for a natural root. Row aspects resolve after columns settle,
+using actual natural, weighted, minmax, legacy, aspect, or split-cut column
+track sizes. Aspect tracks are exact like fixed tracks: they neither grow with
+soft content preferences nor absorb surplus. Content hard minima must fit the
+derived track. Hard row requirements, including spans, are translated before
+column allocation using the same nearest-even forward conversion in exact
+integer arithmetic: gaps and fixed/`minmax(h,h)` contributions are deducted,
+finite minmax headroom is respected, repeated references to one column are
+merged by summing their forward contributions (tie parity included, never
+ceil-padded into a larger budget), declared column maxima are enforced, and
+only the exact minimal feasible column quanta are required. Residual hard
+requirements that cannot fit a fixed or capped aspect column are fit misses.
+Cycles, aspect columns whose opposite row is not determined before columns
+(including reverse dependencies through non-fixed or split rows), and
+out-of-range or invalid declarations are rejected without guessing. Early
+dependency resolution uses an explicit iterative path with per-node state so
+each sparse aspect declaration is visited once with logarithmic lookups; no
+repeated full scans, recursive layout rounds, or arbitrary nesting depth are
+introduced. Python and recipe round trips do not yet expose aspect tracks.
 
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
 Declared Canvas/facet tracks have hard 1 quantum and preferred one
