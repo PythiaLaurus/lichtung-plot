@@ -272,19 +272,6 @@ impl AxisSource {
         crate::layout::text::push_tick_labels(requirements, &owner, labels, role, Some(stage))
     }
 
-    pub(super) fn intrinsics(
-        &self,
-        theme: &TextRequestContext<'_, '_>,
-        categories: &[DisplayTick],
-        size: crate::layout::RootRequest,
-        operation: &crate::font::canonical::OperationContext,
-        origin: crate::numeric::context::CanvasPanelOrigin,
-        scope: Option<String>,
-    ) -> Result<AxisIntrinsics> {
-        let owner = Self::owner(origin, scope);
-        self.intrinsics_for_owner(theme, categories, size, operation, &owner)
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "standalone axis intrinsics compute hard minimum, natural span, and vertical gutter in one pass"
@@ -801,15 +788,17 @@ impl AxisSource {
             })
     }
 
-    fn owner(
+    pub(super) fn owner(
         origin: crate::numeric::context::CanvasPanelOrigin,
         scope: Option<String>,
+        level: usize,
     ) -> OwnerInfo {
         OwnerInfo {
             kind: None,
             canvas: origin.grid_cell(),
             free_panel: origin.free_panel(),
             shared: false,
+            canvas_occurrence: Some(level),
             layer_slot: crate::elements::LayerSlot::Primary,
             facet: None,
             original_facet: None,
@@ -837,7 +826,7 @@ impl AxisSource {
         categories: &[DisplayTick],
         scope: &FitScope,
     ) -> Result<FitOutcome<Option<AxisPanelPlan>>> {
-        let owner = Self::owner(origin, numeric_scope);
+        let owner = Self::owner(origin, numeric_scope, root.level_id());
         let binding = NumericBinding {
             operation: &root.operation,
             owner: &owner,
