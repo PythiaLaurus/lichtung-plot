@@ -120,7 +120,7 @@ impl FrozenComposition {
 
     pub(crate) fn project_point(
         &self,
-        point: &crate::coordinates::DataPosition,
+        point: &crate::layout::ProjectedPosition,
         panel: Option<&crate::layout::PanelPath>,
     ) -> Result<(f64, f64)> {
         operation::checkpoint()?;
@@ -129,14 +129,45 @@ impl FrozenComposition {
                 "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images".into(),
             )
         })?;
-        let canonical = panel
-            .map(|path| {
-                self.report()
-                    .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
-            })
-            .transpose()?;
-        let captured = registry.scientific_panel_projection(canonical.as_ref())?;
-        let css = captured.project_position_css(point)?;
+        let resolve_panel = |panel: Option<&crate::layout::PanelPath>| -> Result<&crate::elements::drawn::CapturedPanelProjection> {
+            let canonical = panel
+                .map(|path| {
+                    self.report()
+                        .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
+                })
+                .transpose()?;
+            registry.scientific_panel_projection(canonical.as_ref())
+        };
+        let css = match point {
+            crate::layout::ProjectedPosition::Data(position) => {
+                resolve_panel(panel)?.project_position_css(position)?
+            }
+            crate::layout::ProjectedPosition::Text(position) => {
+                let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                    return Err(Error::Data(
+                        "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
+                            .into(),
+                    ));
+                };
+                if let (
+                    None,
+                    crate::text::position::Coordinate::Figure(fx),
+                    crate::text::position::Coordinate::Figure(fy),
+                ) = (panel, &x.0, &y.0)
+                {
+                    let css_x = self.original.left() + fx.get() * self.original.width();
+                    let css_y = self.original.top() + (1.0 - fy.get()) * self.original.height();
+                    if !css_x.is_finite() || !css_y.is_finite() {
+                        return Err(Error::Data(
+                            "projected placement coordinates are not finite".into(),
+                        ));
+                    }
+                    (css_x, css_y)
+                } else {
+                    resolve_panel(panel)?.project_text_coordinates_css(x, y, self.original)?
+                }
+            }
+        };
         operation::checkpoint()?;
         Ok(css)
     }

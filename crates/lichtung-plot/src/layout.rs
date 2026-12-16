@@ -26,7 +26,9 @@ pub(crate) mod panel;
 mod path;
 mod place;
 mod position;
-pub use place::{Anchor, BoxTarget, PlacePoint, RectAxisPosition};
+pub use place::{
+    Anchor, BoxTarget, IntoProjectedPosition, PlacePoint, ProjectedPosition, RectAxisPosition,
+};
 pub(crate) mod recipe;
 mod report;
 mod report_json;
