@@ -194,12 +194,7 @@ pub(crate) struct PreparedPlotRail {
 
 impl PreparedPlotRail {
     pub(crate) fn owner_panel(&self, plot_panel: &PanelPath) -> PanelPath {
-        match self.intrinsic {
-            PlotRailIntrinsic::Element { .. } => plot_panel.clone(),
-            PlotRailIntrinsic::Text { .. } | PlotRailIntrinsic::Guide { .. } => {
-                plot_panel.clone().component_rail(self.index)
-            }
-        }
+        plot_panel.clone().component_rail(self.index)
     }
 }
 
