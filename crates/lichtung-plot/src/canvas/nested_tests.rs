@@ -1,4 +1,5 @@
 use super::*;
+use crate::elements::{ElementEdit, ElementQuery, ElementRole, LayerSlot};
 use crate::guides::{Legend, LegendEntry, LegendGroup, LegendSymbol};
 use crate::layout::{
     GridGap, Insets, LayoutNode, LayoutRect, LayoutRole, PanelPath, RectRef, ReservedSlot,
@@ -163,6 +164,126 @@ fn nested_canvas_prepares_each_registered_plot_once() -> crate::Result<()> {
     parent.preflight()?;
     let after = crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
     assert_eq!(after - before, 1);
+    Ok(())
+}
+
+#[test]
+fn nested_canvas_plot_access_edits_and_ancestor_identity() -> crate::Result<()> {
+    let tagged = |x0: f64| {
+        Plot::scatter(
+            NumericValues::new("x", [x0, x0 + 1.]),
+            NumericValues::new("y", [0.5, 1.5]),
+        )
+    };
+    let over = ("over", LayoutRect::fraction(0.2, 0.2, 0.6, 0.6)?);
+    let child = Canvas::grid(1, 2)?
+        .panel_span(0, 0, 1, 2, tagged(10.))?
+        .name_panel(0, 0, "dup")?
+        .panel_at(tagged(20.), over)?;
+    let parent = Canvas::grid(1, 2)?
+        .size(760, 400)
+        .subgrid(0, 0, child.clone())?
+        .name_panel(0, 0, "dup")?
+        .subgrid(0, 1, child.clone())?
+        .name_panel(0, 1, "right")?;
+
+    let p_l = PanelPath::from("dup").panel_named("dup");
+    let p_o = PanelPath::from("dup").panel_named("over");
+    let p_r = PanelPath::from("right").panel_named("dup");
+    let prim = |c: &Canvas, p: &PanelPath| {
+        c.element_ref(
+            ElementQuery::root()
+                .slot(LayerSlot::Primary)
+                .panel(p.clone()),
+        )
+    };
+    let (r_l, r_o, r_r) = (
+        prim(&parent, &p_l)?,
+        prim(&parent, &p_o)?,
+        prim(&parent, &p_r)?,
+    );
+    let all = parent.elements(ElementQuery::root().slot(LayerSlot::Primary))?;
+    assert_eq!(
+        (all.len(), &all[..3]),
+        (4, &[r_l.clone(), r_o, r_r.clone()][..])
+    );
+    assert!(parent
+        .elements(ElementQuery::root().panel("dup".into()))
+        .is_err());
+    assert!(prim(&parent, &PanelPath::from("dup").panel(0, 1)).is_err());
+
+    let left_pts = parent.element_ref(ElementQuery::children(&r_l).role(ElementRole::Point))?;
+    let right_pts = parent.element_ref(ElementQuery::children(&r_r).role(ElementRole::Point))?;
+    let edited = parent.clone().edit_elements(
+        [left_pts.clone(), right_pts],
+        [ElementEdit::point_size(8.)?],
+    )?;
+    assert_eq!(
+        edited.element_properties(&left_pts)?.point_size()?,
+        Some(8.)
+    );
+    assert_ne!(
+        parent.element_properties(&left_pts)?.point_size()?,
+        Some(8.)
+    );
+
+    let frozen = parent.render_for_picking()?;
+    let point = frozen.project_in(&p_l, (11., 1.5))?.expect("projected");
+    assert!(frozen
+        .hit_test_with_radius(point, 8.)?
+        .iter()
+        .any(|hit| hit.element().and_then(|e| e.declaration()) == Some(&left_pts)));
+    assert!(frozen
+        .output()
+        .drawn_element_in(&p_l, &left_pts)?
+        .ink_bounds()
+        .is_some());
+
+    let replaced = parent.clone().set_panel(0, 0, child)?;
+    assert_ne!(
+        prim(&replaced, &PanelPath::root().panel(0, 0).panel(0, 0))?,
+        r_l
+    );
+    assert!(replaced.element_info(&r_l).is_err());
+    assert!(replaced.render()?.drawn_element(&left_pts).is_err());
+    assert!(replaced.element_info(&r_r).is_ok());
+    assert!(frozen
+        .output()
+        .drawn_element(&left_pts)?
+        .ink_bounds()
+        .is_some());
+    Ok(())
+}
+
+#[test]
+fn nested_local_element_refs_do_not_cross_replaced_or_fresh_parents() -> crate::Result<()> {
+    let child = Canvas::grid(1, 2)?
+        .panel(0, 0, Element::text("station"))?
+        .panel(
+            0,
+            1,
+            Element::group([Element::text("signal")]).layout(crate::layout::BadgeLayout)?,
+        )?;
+    let mount = || Canvas::grid(1, 1)?.size(640, 240).panel(0, 0, &child);
+    let page = mount()?;
+    let original = page.render_for_picking()?;
+    let replaced = page.clone().set_panel(0, 0, &child)?.render_for_picking()?;
+    let fresh = mount()?.render_for_picking()?;
+    for column in 0..2 {
+        let panel = PanelPath::from((0, 0)).panel(0, column);
+        let old = original
+            .elements()
+            .iter()
+            .filter_map(|hit| hit.reference())
+            .find(|r| r.panel() == &panel && original.output().text_metrics(*r).is_ok())
+            .cloned()
+            .expect("local element reference");
+        assert!(!original.output().drawn_element(&old)?.is_empty());
+        assert!(replaced.output().text_metrics(&old).is_err());
+        assert!(replaced.output().drawn_element(&old).is_err());
+        assert!(fresh.output().text_metrics(&old).is_err());
+        assert!(fresh.output().drawn_element(&old).is_err());
+    }
     Ok(())
 }
 
@@ -509,5 +630,204 @@ fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<
     let left_mid = level(&path(1, 0, 0), &path(1, 0, 1));
     let right_mid = level(&path(1, 1, 0), &path(1, 1, 1));
     assert_eq!([left_mid, right_mid], [root_mid; 2]);
+    Ok(())
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test samples lie inside the assigned viewport"
+)]
+fn pixel(buffer: &crate::output::PixelBuffer, x: f64, y: f64) -> [u8; 4] {
+    let offset = y as usize * buffer.stride() + x as usize * 4;
+    buffer.as_bytes()[offset..offset + 4].try_into().unwrap()
+}
+
+fn color_box(color: &str) -> crate::Result<crate::composition::ImageAsset> {
+    crate::composition::ImageAsset::from_svg_bytes(
+        format!("<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'><rect width='100' height='100' fill='{color}'/></svg>").as_bytes(),
+    )
+}
+
+#[test]
+fn nested_slot_placement_stays_between_subtree_and_later_free_sibling() -> crate::Result<()> {
+    use crate::composition::Placement;
+    let blue = color_box("#0000ff")?;
+    let child = Canvas::grid(1, 1)?
+        .reserve(0, 0, ReservedSlot::at_least(40., 40.)?)?
+        .panel_at(scatter(), LayoutRect::fraction(0., 0., 1., 1.)?)?
+        .panel_placement(Placement::in_slot(&blue, 0, 0)?)?;
+    let parent = Canvas::grid(1, 1)?
+        .subgrid(0, 0, child)?
+        .panel_at(scatter(), ("sib", LayoutRect::fraction(0., 0., 0.5, 0.5)?))?
+        .size(640, 480);
+    let pick = parent.render_for_picking()?;
+    let base_path = PanelPath::root().panel(0, 0).free_panel(0);
+    let sib_path = PanelPath::root().free_panel(0);
+    let bp = pick.project_in(&base_path, (1.0, 0.5))?.expect("base");
+    let sp = pick.project_in(&sib_path, (1.0, 0.5))?.expect("sib");
+    assert!(pick.hit_test(bp)?.is_empty());
+    assert!(pick
+        .hit_test(sp)?
+        .iter()
+        .any(|hit| hit.panel() == &sib_path));
+    let pixels = pick.output().pixels()?;
+    assert_eq!(pixel(&pixels, bp.0, bp.1), [0, 0, 255, 255]);
+    assert_ne!(pixel(&pixels, sp.0, sp.1), [0, 0, 255, 255]);
+    Ok(())
+}
+
+#[test]
+fn child_slot_placements_resolve_multistep_names_per_mount_below_root_float() -> crate::Result<()> {
+    use crate::composition::Placement;
+    let (green, blue) = (color_box("#00ff00")?, color_box("#0000ff")?);
+    let leaf = Canvas::grid(1, 2)?.reserve(0, 1, ReservedSlot::at_least(40., 40.)?)?;
+    let layer = Canvas::grid(1, 1)?
+        .subgrid(0, 0, leaf)?
+        .name_panel(0, 0, "d")?;
+    let local = PanelPath::from("i").panel_named("d");
+    let root_owner = PanelPath::from("l").panel_named("i").panel_named("d");
+    let child = Canvas::grid(1, 1)?
+        .subgrid(0, 0, layer)?
+        .name_panel(0, 0, "i")?
+        .panel_placement(Placement::in_slot(&blue, 0, 1)?.slot_owner(&local)?)?;
+    let parent = Canvas::grid(1, 2)?
+        .subgrid(0, 0, &child)?
+        .name_panel(0, 0, "l")?
+        .subgrid(0, 1, &child)?
+        .name_panel(0, 1, "r")?
+        .panel_placement(Placement::in_slot(&green, 0, 1)?.slot_owner(&root_owner)?)?
+        .size(800, 400);
+    let out = parent.render()?;
+    let report = out.layout_report()?;
+    let px = out.pixels()?;
+    for (name, color) in [("l", [0, 255, 0, 255]), ("r", [0, 0, 255, 255])] {
+        let owner = PanelPath::from(name).panel_named("i").panel_named("d");
+        let rect = report.rect(&RectRef::slot(0, 1).slot_owner(&owner)?)?;
+        let (cx, cy) = (
+            rect.left() + rect.width() / 2.0,
+            rect.top() + rect.height() / 2.0,
+        );
+        assert_eq!(pixel(&px, cx, cy), color);
+    }
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "reserved slot pixel bounds are finite non-negative layout coordinates"
+)]
+fn child_slot_descendant_refs_follow_mount_identity() -> crate::Result<()> {
+    use crate::composition::{ObjectFit, Placement};
+    use crate::elements::{ElementQuery, LayerSlot};
+    use crate::errors::DiagnosticKind;
+    use crate::layout::RectRef;
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [2., 1.]),
+    )
+    .point_color(crate::scales::ColorChannel::Fixed(crate::Color::rgb(
+        253, 17, 31,
+    )));
+    let src = Canvas::grid(1, 1)?
+        .panel(0, 0, &plot)?
+        .name_panel(0, 0, "sample")?;
+    let make = || {
+        Canvas::grid(1, 2)?
+            .panel(0, 0, &src)?
+            .name_panel(0, 0, "raw")?
+            .reserve(0, 1, ReservedSlot::at_least(130., 120.)?)
+    };
+    let local = make()?;
+    let reference = local.element_ref(
+        ElementQuery::root()
+            .panel(PanelPath::from("raw").panel_named("sample"))
+            .slot(LayerSlot::Primary),
+    )?;
+    let pin = Placement::in_slot(&reference, 0, 1)?
+        .fit(ObjectFit::Fill)
+        .projection_from(PanelPath::from("raw").panel_named("sample"));
+    let base = local.clone().panel_placement(pin.clone())?;
+    let wrapped = |canvas: Canvas| {
+        Canvas::grid(1, 1)?
+            .panel(0, 0, canvas)?
+            .name_panel(0, 0, "group")
+    };
+    let mounted = wrapped(base)?;
+    let page = Canvas::grid(1, 2)?
+        .size(1790, 710)
+        .panel(0, 0, &mounted)?
+        .panel(0, 1, &mounted)?;
+    let output = page.render()?;
+    let report = output.layout_report()?;
+    let pixels = output.pixels()?;
+    for column in 0..2 {
+        let owner = PanelPath::from((0, column)).panel_named("group");
+        let rect = report.rect(&RectRef::slot(0, 1).slot_owner(&owner)?)?;
+        let mut red = 0;
+        for y in rect.top().ceil() as usize..(rect.top() + rect.height()) as usize {
+            for x in rect.left().ceil() as usize..(rect.left() + rect.width()) as usize {
+                let offset = y * pixels.stride() + x * 4;
+                if pixels.as_bytes()[offset..offset + 3] == [253, 17, 31] {
+                    red += 1;
+                }
+            }
+        }
+        assert!(red > 20);
+    }
+    let foreign = make()?.panel_placement(pin.clone())?;
+    let stale = local.set_panel(0, 0, &src)?.panel_placement(pin)?;
+    for rejected in [foreign, stale] {
+        let error = Canvas::grid(1, 1)?
+            .panel(0, 0, &rejected)?
+            .render()
+            .unwrap_err();
+        assert!(error.diagnostic().is_some_and(|diagnostic| {
+            matches!(diagnostic.kind(), DiagnosticKind::StaleReference { .. })
+        }));
+    }
+    Ok(())
+}
+
+#[test]
+fn child_slot_projection_reads_only_its_own_mounted_panel() -> crate::Result<()> {
+    use crate::composition::Placement;
+    use crate::coordinates::Transform2D;
+    use crate::elements::ElementQuery;
+    use crate::output::Format;
+    let plot = || {
+        Plot::scatter(
+            NumericValues::new("x", [0., 20.]),
+            NumericValues::new("y", [0., 20.]),
+        )
+    };
+    let label = Element::text("HERE").at((5., 10.), Transform2D::data())?;
+    let src = Plot::drawing().add(label.name("here")?)?;
+    let reference = src.element_ref(ElementQuery::default().name("here"))?;
+    let snapshot = src.read_element(&reference)?;
+    let child = Canvas::grid(1, 3)?
+        .size(750, 400)
+        .panel(0, 0, plot())?
+        .name_panel(0, 0, "plot")?
+        .reserve(0, 1, ReservedSlot::at_least(100., 80.)?)?
+        .reserve(0, 2, ReservedSlot::at_least(100., 80.)?)?
+        .panel_placement(
+            Placement::in_slot(snapshot.clone(), 0, 1)?.projection_from(PanelPath::from("plot")),
+        )?
+        .panel_placement(Placement::in_slot(snapshot, 0, 2)?)?;
+    let outer = Canvas::grid(1, 2)?
+        .size(1700, 500)
+        .panel(0, 0, &child)?
+        .panel(0, 1, plot().y_limits(100., 200.))?
+        .name_panel(0, 1, "plot")?;
+    let svg = outer.render()?.encode(Format::svg().preserve_text(true))?;
+    assert_eq!(
+        String::from_utf8_lossy(&svg)
+            .matches(">HERE</text>")
+            .count(),
+        2
+    );
     Ok(())
 }

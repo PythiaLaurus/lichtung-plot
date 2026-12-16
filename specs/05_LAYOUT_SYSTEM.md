@@ -2936,6 +2936,25 @@ global projection without replaying preparation, shared training or source
 data; projecting a new requested point evaluates only the necessary frozen
 transforms once.
 
+An embedded child Canvas may carry its own `slot_placements`. Each declaration
+addresses its owning Grid through a complete `PanelPath` relative to that
+Canvas level, including multi-step and free-panel owners; embedding prefixes it
+by the actual mount path and revalidates the reserved anchor's occupancy and
+full spanned allocation at addition and preparation while keeping same-name
+mounts independent. Only an actual reserved Rect target with no inset is
+borrowed. The item is independently prepared once in the same render under the
+target Grid's actual parent theme chain (explicit theme > parent effective theme
+including implicit `Publication` > default theme), without changing scientific
+domains, reservations, spans, `is_filled`, or root sizing. Explicit
+`projection_from` and implicit unique-panel resolution read only the declaring
+Canvas mount's complete subtree of frozen current projections and drawn
+references, never the host or siblings. The item paints above its own subtree's
+actual paint layers and below later-drawn sibling free panels; root floating
+placements remain topmost, and occlusion and picking follow the same order.
+Child-only floating placements validate and prepare through `preflight`,
+`layout_report`, `render_for_picking`, and `render` without re-rendering the
+subtree, rerunning on failure, or bypassing ancestor clipping.
+
 Each nested Canvas level resolves and prepares its own `scale_group`
 declarations against that level's direct panels in the same operation,
 preserving the existing `Full`/`Domain`, intra-Plot transitivity, continuous
@@ -2962,12 +2981,22 @@ unsupported and are explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
 preparation time instead of dropping them: shared Canvas legends,
-cross-panel range groups, embedded child
-`slot_placements`, and Matrix/Marginal/faceted plots. Canvas recipe capture
-(`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas content
-explicitly; element access/editing through a nested Canvas path is not yet
-exposed and rejects explicitly. Existing root-only paths, plots, picking, fonts
-and free-panel behavior are unchanged.
+cross-panel range groups, and Matrix/Marginal/faceted plots. Canvas recipe
+capture (`Full`, `Layout` and `Style`) and recipe parsing reject
+nested Canvas content explicitly. Scientific `Plot` element discovery,
+readback, atomic editing, replacement, same-panel reordering, removal, and
+`data_roles`/`data` access support full prefixed `PanelPath` selectors across
+nested grid and free panels (rejecting covered cells, containers addressed as
+plots, and invalid paths); whole-tree queries walk each level's grid cells in
+row-major order followed by its free panels recursively and preserve
+multi-plot uniqueness semantics. Manual queries, `PickFrame`,
+`Output::drawn_element`, text metrics, and scientific results share one nested
+declaration identity that retains the root ID, ancestor attachment identities,
+leaf placement identity, and canonical `PanelPath`: re-attaching the same
+child snapshot to another root, another anchor, or overwriting the same
+ancestor anchor invalidates old references, while `clone()` and non-replacing
+edits preserve them. Existing root-only paths, plots, picking, fonts and
+free-panel behavior are unchanged.
 
 Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
 row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`
@@ -2981,16 +3010,18 @@ GC-collectable, re-entrant parent edits and unsupported native structures fail
 atomically, and frozen outputs (including direct publication terminals) retain
 only effective custom projection roots. Full prefixed `PanelPath` selectors
 distinguish repeated local names across `LayoutReport.rect`,
-`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Nested
-reserved and vacant slot anchors bind through
-`RectRef.slot(row, column, *, owner=None)` (accepting
+`Output.text_metrics`, `PickFrame.project`/`unproject`, pick hits, and nested
+scientific `Plot` element/data access and edits (binding declaration-scoped
+callback roots and binding edit/replacement callback roots to the enclosing
+top-level attachment anchor; edits, replacements and removals retire stale
+roots while preserving sibling declarations). Nested reserved and vacant slot
+anchors bind through `RectRef.slot(row, column, *, owner=None)` (accepting
 `PanelPath | tuple[int, int] | str`, defaulting to root, reusing
 `panel_selector` and native `RectRef::slot(...).slot_owner(...)` with no
 duplicate Python lookup/validation) and retain their owner across
 `LayoutReport.rect`, `Placement(..., slot=/box=)`, `Canvas.panel(Placement)`,
 `compose`/`Output.compose`, `PlacePoint`/`BoxTarget` and `ExportRegion`.
-Native unsupported nested-Canvas boundaries (including embedded child
-`slot_placements`, recipes and nested element access) remain unchanged.
+Native unsupported nested-Canvas boundaries remain unchanged.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 

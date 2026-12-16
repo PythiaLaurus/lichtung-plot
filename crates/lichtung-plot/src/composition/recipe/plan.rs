@@ -262,7 +262,6 @@ pub(crate) fn freeze_composition_source(source: CompositionSource) -> Result<cra
         None,
         None,
         None,
-        None,
         &crate::decorations::legend::build::SharedLegendBuilds::default(),
     )? {
         super::FixedSource::Frozen { output, .. } => Ok(output),

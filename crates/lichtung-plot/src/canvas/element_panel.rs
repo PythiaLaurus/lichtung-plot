@@ -1656,6 +1656,7 @@ impl ElementPanelPlan {
         cell: PixelRect,
         root_size: (f64, f64),
         root_id: &InstanceId,
+        ancestors: &crate::elements::AncestorChain,
         placement_id: &InstanceId,
         panel_path: &PanelPath,
         request: &TextRequestContext<'_, '_>,
@@ -1722,7 +1723,13 @@ impl ElementPanelPlan {
                 request,
                 operation,
                 &cell_scope,
-                Some((root_id, placement_id, panel_path, panel_path)),
+                Some(crate::orchestrator::elements_draw::PickRefContext {
+                    root: root_id,
+                    ancestors,
+                    placement: placement_id,
+                    declaring_panel: panel_path,
+                    active_panel: panel_path,
+                }),
                 capturing_picks,
                 &mut ops,
             )?;
@@ -1793,7 +1800,13 @@ impl ElementPanelPlan {
             request,
             scope,
             Some(operation),
-            Some((root_id, placement_id, panel_path, panel_path)),
+            Some(crate::orchestrator::elements_draw::PickRefContext {
+                root: root_id,
+                ancestors,
+                placement: placement_id,
+                declaring_panel: panel_path,
+                active_panel: panel_path,
+            }),
             capturing_picks,
             &mut ops,
         )?;
