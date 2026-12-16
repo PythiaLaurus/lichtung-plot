@@ -22,6 +22,19 @@ use crate::spec::{DecorationMode, PlotKind};
 use crate::text::{TextRequestContext, TextService};
 use crate::theme::ResolvedTheme;
 
+const MIN_RECURSIVE_RENDER_STACK: usize = 768 * 1024;
+
+pub(crate) fn check_recursive_render_stack() -> Result<(), Error> {
+    if let Some(remaining) = stacker::remaining_stack() {
+        if remaining < MIN_RECURSIVE_RENDER_STACK {
+            return Err(Error::Render(
+                "insufficient thread stack space for nested native rendering".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn plan_scene(
     source: RootSource<'_>,
 ) -> Result<crate::layout::FrozenRoot<TextReplayPlan>, Error> {
@@ -144,6 +157,7 @@ fn render_scene_captured(
     capture_picking: bool,
     builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<RenderedSceneCapture, Error> {
+    check_recursive_render_stack()?;
     let (frozen, results, mut collector, drawn) =
         plan_scene_captured(source, capture_results, capture_picking, builds)?;
     let (width, height) = frozen.size().layout_dimensions()?;
@@ -246,8 +260,15 @@ pub(crate) fn capture_selected(
         .nested_canvases
         .iter()
         .any(|level| !level.canvas.slot_placements().is_empty());
-    let (winning_panels, projection_index) =
-        capture_winning_panel_projections(root, &plan, has_nested_slot_placements)?;
+    let has_floating_components = root
+        .plots
+        .iter()
+        .any(|plot| !plot.source.floating_components_spec().is_empty());
+    let (winning_panels, projection_index) = capture_winning_panel_projections(
+        root,
+        &plan,
+        has_nested_slot_placements || has_floating_components,
+    )?;
     {
         let mut guard = root
             .operation
@@ -288,9 +309,16 @@ pub(crate) fn capture_selected(
         |backend| {
             let (width, height) = plan.size.layout_dimensions()?;
             match root.source {
-                RootSource::Plot(source) => {
-                    render_plot_scene(source, source.kind(), width, height, &plan, backend)
-                }
+                RootSource::Plot(source) => render_plot_scene(
+                    root,
+                    source,
+                    source.kind(),
+                    width,
+                    height,
+                    &plan,
+                    &placement_context,
+                    backend,
+                ),
                 RootSource::Canvas(source) => source.render_planned_canvas(
                     root,
                     &plan,
@@ -1020,12 +1048,18 @@ impl PlotPlan {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "standalone plot replay keeps its root, source, measured plan, frozen placement context and backend explicit"
+)]
 fn render_plot_scene(
+    root: &Root<'_>,
     source: &PlotDescription,
     kind: PlotKind,
     width: f64,
     height: f64,
     layout: &MeasuredOwnedPlan,
+    placement_context: &crate::canvas::CapturedSlotPlacementContext<'_>,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
     crate::decorations::apply::root_surface(
@@ -1034,9 +1068,16 @@ fn render_plot_scene(
         layout.root_paint,
     )?;
     match &layout.content {
-        MeasuredRootContent::Single { plot, legend } => {
-            render_single_plot(source, kind, plot, legend.as_ref(), &layout.frame, backend)
-        }
+        MeasuredRootContent::Single { plot, legend } => render_single_plot(
+            root,
+            source,
+            kind,
+            plot,
+            legend.as_ref(),
+            &layout.frame,
+            placement_context,
+            backend,
+        ),
         MeasuredRootContent::Facets(plan) => plan.render(source, kind, &layout.frame, backend),
         MeasuredRootContent::Canvas(_) => unreachable!("standalone measured content"),
     }
@@ -1221,12 +1262,18 @@ pub(crate) fn complete_single(
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "standalone plot replay retains its root, measured plot, legend, frame, frozen placement context and backend"
+)]
 fn render_single_plot(
+    root: &Root<'_>,
     source: &PlotDescription,
     kind: PlotKind,
     plot: &MeasuredPlotPlan,
     legend: Option<&(String, crate::decorations::legend::LegendDrawPlan)>,
     frame: &crate::layout::RootFramePlan,
+    placement_context: &crate::canvas::CapturedSlotPlacementContext<'_>,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
     crate::decorations::apply::panel_surface(plot, backend)?;
@@ -1274,7 +1321,73 @@ fn render_single_plot(
         None,
         |backend| frame.root_text.draw(source.prose(), backend),
     )?;
+    let scope_prefix = PanelPath::root();
+    paint_plot_floating_components(
+        root,
+        source,
+        plot,
+        &scope_prefix,
+        placement_context,
+        backend,
+    )?;
     debug_assert_eq!(rendered, plot.result.decoration_mode);
+    Ok(())
+}
+
+pub(crate) fn paint_plot_floating_components(
+    root: &Root<'_>,
+    source: &PlotDescription,
+    plot: &MeasuredPlotPlan,
+    scope_prefix: &PanelPath,
+    placement_context: &crate::canvas::CapturedSlotPlacementContext<'_>,
+    backend: &mut dyn Backend,
+) -> Result<(), Error> {
+    let placements = source.floating_components_spec();
+    if placements.is_empty() {
+        return Ok(());
+    }
+    let registered = root.plot(&plot.plot_id)?;
+    crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+    let occurrence = crate::composition::PlotFloatingOccurrence::resolve(
+        placement_context,
+        &plot.panel_path,
+        scope_prefix,
+    )?;
+    let prepared = crate::composition::prepare_plot_floating_placements(
+        placements,
+        &registered.appearance,
+        &root.operation.legend_builds,
+        &occurrence,
+    )?;
+    crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
+    let host_panel = occurrence.host_panel();
+    let panel_rect = placement_context
+        .report
+        .rect(&crate::layout::RectRef::panel(host_panel.clone()))?;
+    let root_height = occurrence.root_height();
+    let clip = PixelRect::new(
+        panel_rect.left(),
+        panel_rect.left() + panel_rect.width(),
+        root_height - (panel_rect.top() + panel_rect.height()),
+        root_height - panel_rect.top(),
+    );
+    for content in prepared {
+        if content.is_empty() {
+            continue;
+        }
+        crate::operation::checkpoint()?;
+        let role = if content.is_frozen() {
+            PaintRole::FrozenPanel
+        } else {
+            PaintRole::ImagePanel
+        };
+        with_paint(backend, host_panel, role, None, |backend| {
+            backend.begin_clip(clip)?;
+            let drawn = backend.draw_fixed_content(&content);
+            let closed = backend.end_clip();
+            crate::render::backend::finish_scope(drawn, closed, "plot floating component clip")
+        })?;
+    }
     Ok(())
 }
 #[cfg(test)]

@@ -231,6 +231,13 @@ impl RectAxisPosition {
         })
     }
 
+    fn references_reservation_slot(&self) -> bool {
+        matches!(
+            &self.source,
+            AxisPosition::Rect { reference, .. } if reference.reservation_slot().is_some()
+        )
+    }
+
     fn fixed(value: f64) -> Result<Self> {
         finite_point((value, 0.))?;
         Ok(Self {
@@ -487,6 +494,16 @@ impl PlacePoint {
         Ok(self)
     }
 
+    pub(crate) fn references_reservation_slot(&self) -> bool {
+        match &self.target {
+            PointTarget::On(reference, _) => reference.reservation_slot().is_some(),
+            PointTarget::Axes(x, y) => {
+                x.references_reservation_slot() || y.references_reservation_slot()
+            }
+            PointTarget::Absolute(_) | PointTarget::Project { .. } => false,
+        }
+    }
+
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
@@ -604,6 +621,16 @@ impl BoxTarget {
         match &self.target {
             RectTarget::Reference(reference) => reference.reservation_slot(),
             _ => None,
+        }
+    }
+
+    pub(crate) fn references_reservation_slot(&self) -> bool {
+        match &self.target {
+            RectTarget::Reference(reference) => reference.reservation_slot().is_some(),
+            RectTarget::Corners(points) => {
+                points.0.references_reservation_slot() || points.1.references_reservation_slot()
+            }
+            RectTarget::Absolute(_) => false,
         }
     }
 

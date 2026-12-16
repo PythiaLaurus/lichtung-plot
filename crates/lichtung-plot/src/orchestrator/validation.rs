@@ -147,6 +147,19 @@ impl PlotDescription {
                 "Plot Element component rails are not yet supported on faceted plots".into(),
             ));
         }
+        if !self.floating_components_spec().is_empty() {
+            if self.has_facets() {
+                return Err(Error::Data(
+                    "Plot floating placement components are not yet supported on faceted plots"
+                        .into(),
+                ));
+            }
+            if matches!(kind, PlotKind::Matrix | PlotKind::Marginal) {
+                return Err(Error::Data(
+                    "Plot floating placement components require a single-panel plot".into(),
+                ));
+            }
+        }
         if !self.grid_lines_spec().is_empty() {
             if self.has_facets() {
                 return Err(Error::Data(

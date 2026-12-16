@@ -734,15 +734,15 @@ impl PlacedContent {
         })
     }
 
-    pub(crate) fn shifted_y(&self, dy: f64) -> Result<Self> {
+    pub(crate) fn shifted(&self, dx: f64, dy: f64) -> Result<Self> {
         let frame = Rect::new(
-            self.frame.left(),
+            self.frame.left() + dx,
             self.frame.top() + dy,
             self.frame.width(),
             self.frame.height(),
         )?;
         let object = Rect::new(
-            self.object.left(),
+            self.object.left() + dx,
             self.object.top() + dy,
             self.object.width(),
             self.object.height(),
@@ -755,6 +755,10 @@ impl PlacedContent {
             rendering: self.rendering,
             view: Arc::clone(&self.view),
         })
+    }
+
+    pub(crate) fn shifted_y(&self, dy: f64) -> Result<Self> {
+        self.shifted(0.0, dy)
     }
 
     pub(crate) fn is_frozen(&self) -> bool {

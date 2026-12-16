@@ -758,6 +758,14 @@ impl Canvas {
                         .into(),
                     ));
                 }
+                if !plot.floating_components_spec().is_empty() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "{panel_path}: Plot floating placement components cannot be exported in a portable recipe"
+                        )
+                        .into(),
+                    ));
+                }
             }
             let mut panel = capture_slot(&slot);
             if let Some((width, height)) = slot.reservation() {

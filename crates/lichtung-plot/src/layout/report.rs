@@ -202,6 +202,25 @@ impl RectRef {
     pub(crate) fn decoration(path: &PanelPath, role: LayoutRole, index: usize) -> Self {
         Self(RefKind::Decoration(path.clone(), role, index))
     }
+
+    pub(crate) fn canonical_paths(
+        &self,
+        canonical: &impl Fn(&PanelPath) -> Result<PanelPath>,
+    ) -> Result<Self> {
+        Ok(Self(match &self.0 {
+            RefKind::Viewport => RefKind::Viewport,
+            RefKind::Slot { owner, row, column } => RefKind::Slot {
+                owner: canonical(owner)?,
+                row: *row,
+                column: *column,
+            },
+            RefKind::Panel(path) => RefKind::Panel(canonical(path)?),
+            RefKind::PlotArea(path) => RefKind::PlotArea(canonical(path)?),
+            RefKind::Decoration(path, role, index) => {
+                RefKind::Decoration(canonical(path)?, *role, *index)
+            }
+        }))
+    }
 }
 
 /// Semantic role of a retained layout node.

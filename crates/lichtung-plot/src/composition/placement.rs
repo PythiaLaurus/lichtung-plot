@@ -242,6 +242,228 @@ impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
     }
 }
 
+/// Resolved frozen base views for one actual Plot occurrence's floating
+/// components.
+pub(crate) struct PlotFloatingOccurrence<'a> {
+    report: &'a crate::layout::LayoutReport,
+    host_panel: crate::layout::PanelPath,
+    scope_prefix: crate::layout::PanelPath,
+    captured: &'a crate::elements::drawn::CapturedPanelProjection,
+    origin: crate::layout::Rect,
+    root_viewport: crate::layout::Rect,
+}
+
+impl<'a> PlotFloatingOccurrence<'a> {
+    pub(crate) fn resolve(
+        context: &'a crate::canvas::CapturedSlotPlacementContext<'_>,
+        plot_panel: &crate::layout::PanelPath,
+        scope_prefix: &crate::layout::PanelPath,
+    ) -> Result<Self> {
+        let report = context.report;
+        let host_panel = report.canonical_panel(plot_panel)?;
+        let scope_prefix = if scope_prefix.is_root() {
+            crate::layout::PanelPath::root()
+        } else {
+            report.canonical_panel(scope_prefix)?
+        };
+        let projections = context.projections.ok_or_else(|| {
+            Error::Render(
+                "prepared plot occurrence has no projection index for its floating components"
+                    .into(),
+            )
+        })?;
+        let captured = projections.panel_projection(context.panels, &scope_prefix, &host_panel)?;
+        let origin = report.rect(&crate::layout::RectRef::plot_area(host_panel.clone()))?;
+        let root_viewport =
+            crate::layout::Rect::new(0., 0., captured.root_size.0, captured.root_size.1)?;
+        Ok(Self {
+            report,
+            host_panel,
+            scope_prefix,
+            captured,
+            origin,
+            root_viewport,
+        })
+    }
+
+    pub(crate) fn host_panel(&self) -> &crate::layout::PanelPath {
+        &self.host_panel
+    }
+
+    pub(crate) fn root_height(&self) -> f64 {
+        self.captured.root_size.1
+    }
+
+    fn canonical_panel(
+        &self,
+        panel: &crate::layout::PanelPath,
+    ) -> Result<crate::layout::PanelPath> {
+        if panel.is_root() || panel == &self.host_panel {
+            return Ok(self.host_panel.clone());
+        }
+        let prefixed = self.scope_prefix.prefixed(panel);
+        let canonical = self.report.canonical_panel(&prefixed)?;
+        if canonical == self.host_panel || canonical.steps().starts_with(self.scope_prefix.steps())
+        {
+            Ok(canonical)
+        } else {
+            Err(Error::Data(
+                format!(
+                    "plot floating component panel {panel:?} is outside its actual layout occurrence"
+                )
+                .into(),
+            ))
+        }
+    }
+
+    fn resolve_local(&self, reference: &crate::layout::RectRef) -> Result<crate::layout::Rect> {
+        let reference = reference.canonical_paths(&|path| self.canonical_panel(path))?;
+        let rect = self.report.rect(&reference)?;
+        crate::layout::Rect::new(
+            rect.left() - self.origin.left(),
+            rect.top() - self.origin.top(),
+            rect.width(),
+            rect.height(),
+        )
+    }
+}
+
+impl crate::elements::drawn::PlacementBase for PlotFloatingOccurrence<'_> {
+    fn canonical_panel(
+        &self,
+        panel: &crate::layout::PanelPath,
+    ) -> Result<crate::layout::PanelPath> {
+        PlotFloatingOccurrence::canonical_panel(self, panel)
+    }
+
+    fn project_point(
+        &self,
+        point: &crate::layout::ProjectedPosition,
+        panel: Option<&crate::layout::PanelPath>,
+        x_axis: Option<&crate::coordinates::AxisRef>,
+        y_axis: Option<&crate::coordinates::AxisRef>,
+    ) -> Result<(f64, f64)> {
+        crate::operation::checkpoint()?;
+        let resolved = panel.map(|path| self.canonical_panel(path)).transpose()?;
+        if let Some(path) = &resolved {
+            if path != &self.host_panel {
+                return Err(Error::Data(
+                    format!("target plot has no scientific panel at path {path:?}").into(),
+                ));
+            }
+        }
+        let css = match point {
+            crate::layout::ProjectedPosition::Data(position) => self
+                .captured
+                .project_position_css(position, x_axis, y_axis)?,
+            crate::layout::ProjectedPosition::Text(position) => {
+                let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                    return Err(Error::Data(
+                        "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
+                            .into(),
+                    ));
+                };
+                if let (
+                    None,
+                    crate::text::position::Coordinate::Figure(fx),
+                    crate::text::position::Coordinate::Figure(fy),
+                ) = (resolved.as_ref(), &x.0, &y.0)
+                {
+                    let css_x = self.root_viewport.left() + fx.get() * self.root_viewport.width();
+                    let css_y =
+                        self.root_viewport.top() + (1.0 - fy.get()) * self.root_viewport.height();
+                    if !css_x.is_finite() || !css_y.is_finite() {
+                        return Err(Error::Data(
+                            "projected placement coordinates are not finite".into(),
+                        ));
+                    }
+                    (css_x, css_y)
+                } else {
+                    self.captured.project_text_coordinates_css(
+                        x,
+                        y,
+                        self.root_viewport,
+                        x_axis,
+                        y_axis,
+                    )?
+                }
+            }
+        };
+        let local = (css.0 - self.origin.left(), css.1 - self.origin.top());
+        if !local.0.is_finite() || !local.1.is_finite() {
+            return Err(Error::Data(
+                "projected placement coordinates are not finite".into(),
+            ));
+        }
+        crate::operation::checkpoint()?;
+        Ok(local)
+    }
+
+    fn panel_projection(
+        &self,
+        path: &crate::layout::PanelPath,
+    ) -> Result<&crate::elements::drawn::CapturedPanelProjection> {
+        let canonical = self.canonical_panel(path)?;
+        if canonical == self.host_panel {
+            Ok(self.captured)
+        } else {
+            Err(Error::Data(
+                format!("plot floating component source has no native panel at path {path:?}")
+                    .into(),
+            ))
+        }
+    }
+
+    fn unique_panel(&self) -> Option<&crate::elements::drawn::CapturedPanelProjection> {
+        Some(self.captured)
+    }
+
+    fn panel_count(&self) -> usize {
+        1
+    }
+
+    fn drawn_element(
+        &self,
+        _reference: &crate::elements::ElementRef,
+        _panel: Option<&crate::layout::PanelPath>,
+    ) -> Result<crate::elements::DrawnElement> {
+        Err(Error::Data(
+            "Plot floating components do not support ElementRef shorthand; pass a drawn element or source declaration"
+                .into(),
+        ))
+    }
+}
+
+/// Prepare all Plot-attached floating components for one actual Plot
+/// occurrence on its frozen layout report and captured panel projection.
+pub(crate) fn prepare_plot_floating_placements(
+    placements: &[Placement],
+    parent_theme: &crate::Theme,
+    builds: &SharedLegendBuilds,
+    occurrence: &PlotFloatingOccurrence<'_>,
+) -> Result<Vec<PlacedContent>> {
+    if placements.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut prepared = Vec::new();
+    crate::data::source::reserve_source(&mut prepared, placements.len())?;
+    for (index, placement) in placements.iter().enumerate() {
+        crate::operation::checkpoint()?;
+        let placed = placement
+            .clone()
+            .prepare(
+                |reference| occurrence.resolve_local(reference),
+                Some(parent_theme),
+                Some(occurrence as &dyn crate::elements::drawn::PlacementBase),
+                builds,
+            )
+            .map_err(|error| error.with_prefix(&format!("Plot component placement {index}")))?;
+        let placed = placed.shifted(occurrence.origin.left(), occurrence.origin.top())?;
+        prepared.push(placed);
+    }
+    Ok(prepared)
+}
+
 impl<K: crate::kind::Marker> From<Plot<K>> for CompositionSource {
     fn from(plot: Plot<K>) -> Self {
         Self(Source::Plot(Box::new(plot.into_description())), None)
@@ -807,6 +1029,12 @@ pub struct Placement {
     pub(super) projection_from: Option<ProjectionFrom>,
 }
 
+impl std::fmt::Debug for Placement {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Placement").finish_non_exhaustive()
+    }
+}
+
 impl Placement {
     pub(super) fn new(source: CompositionSource, target: Target) -> Self {
         Self {
@@ -909,6 +1137,37 @@ impl Placement {
         self
     }
 
+    /// Validate one Plot-attached floating placement without a base scene.
+    ///
+    /// Plot components reuse ordinary [`Placement`] preparation, but boundary
+    /// insertion and reserved Canvas slots belong to explicit editable/frozen
+    /// Canvas placement rather than a single Plot.
+    pub(crate) fn validate_plot_component(&self) -> Result<()> {
+        self.validate()?;
+        if self.boundary.is_some() {
+            return Err(Error::Data(
+                "Plot floating components do not support a paint boundary; use final composition for boundary insertion"
+                    .into(),
+            ));
+        }
+        let reserved_slot = match &self.target {
+            Target::At(point) => point.references_reservation_slot(),
+            Target::Box(target) => target.references_reservation_slot(),
+        };
+        if reserved_slot {
+            return Err(Error::Data(
+                "Plot floating components do not support reserved-slot targets".into(),
+            ));
+        }
+        if matches!(self.source.0, Source::DrawnRef(_)) {
+            return Err(Error::Data(
+                "Plot floating components do not support ElementRef shorthand; pass a drawn element or source declaration"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Borrow the frozen projection of one native base panel when preparing a
     /// standalone declaration (or narrow a multi-facet [`crate::elements::ElementRef`] shorthand) (`01a`).
     ///
@@ -923,6 +1182,22 @@ impl Placement {
 
     pub(crate) fn boundary(&self) -> Option<&BoundaryRef> {
         self.boundary.as_ref()
+    }
+
+    pub(crate) fn take_recursive_contents(
+        self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        let CompositionSource(source, _) = self.source;
+        match source {
+            Source::Plot(plot) => {
+                pending.push(crate::composition::release::Pending::Plot(plot));
+            }
+            Source::Canvas(canvas) => {
+                pending.push(crate::composition::release::Pending::Canvas(canvas));
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn projection_from_path(&self) -> Option<&crate::layout::PanelPath> {

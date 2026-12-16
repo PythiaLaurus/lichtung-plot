@@ -1512,11 +1512,16 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Attach a plot component to its default destination.
     ///
-    /// [`crate::coordinates::GridLines`] attach to the data area. Local
-    /// [`crate::Element`] rails require a physical side: bare elements are
-    /// rejected here with a guiding error through [`Self::component_with`],
-    /// while a view obtained from [`Self::get_components`] carries its original
-    /// side and gap and may be reattached directly.
+    /// [`crate::coordinates::GridLines`] attach to the data area. A
+    /// [`crate::composition::Placement`] created with
+    /// [`crate::composition::Placement::at`] or
+    /// [`crate::composition::Placement::boxed`] floats over the single plot's
+    /// actual plot area without allocating a rail or changing the scientific
+    /// domain. Local [`crate::Element`] rails require a physical side: bare
+    /// elements are rejected here with a guiding error through
+    /// [`Self::component_with`], while a view obtained from
+    /// [`Self::get_components`] carries its original side, gap, or floating
+    /// placement and may be reattached directly.
     pub fn component(
         mut self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1569,6 +1574,43 @@ impl<K: crate::kind::Marker> Plot<K> {
                 "Element components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
                     .into(),
             )),
+            super::description::PlotComponentKind::Placement { placement } => {
+                if self.description.has_facets() {
+                    return Err(crate::Error::Data(
+                        "Plot floating placement components are not yet supported on faceted plots"
+                            .into(),
+                    ));
+                }
+                if matches!(
+                    self.description.kind(),
+                    crate::spec::PlotKind::Matrix | crate::spec::PlotKind::Marginal
+                ) {
+                    return Err(crate::Error::Data(
+                        "Plot floating placement components require a single-panel plot".into(),
+                    ));
+                }
+                let payload = self.description.payload_mut();
+                if payload.floating_components.len() == payload.floating_components.capacity() {
+                    let additional = payload.floating_components.capacity().max(4);
+                    crate::data::source::reserve_source(
+                        &mut payload.floating_components,
+                        additional,
+                    )?;
+                }
+                if payload.component_order.len() == payload.component_order.capacity() {
+                    let additional = payload.component_order.capacity().max(4);
+                    crate::data::source::reserve_source(
+                        &mut payload.component_order,
+                        additional,
+                    )?;
+                }
+                let index = payload.floating_components.len();
+                payload.floating_components.push(*placement);
+                payload
+                    .component_order
+                    .push(super::description::ComponentOrder::Placement(index));
+                Ok(self)
+            }
         }
     }
 
@@ -1577,7 +1619,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Local [`crate::Element`] rails accept one of the four physical sides and
     /// an exact CSS-pixel gap. Explicit options override any side or gap carried
     /// by a reattached view. Gridlines have no side option and keep their
-    /// default data-area behavior through [`Self::component`].
+    /// default data-area behavior through [`Self::component`]. Floating
+    /// placements reject side or gap options because their target already
+    /// specifies the position.
     pub fn component_with(
         self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1587,6 +1631,10 @@ impl<K: crate::kind::Marker> Plot<K> {
         match component.kind {
             super::description::PlotComponentKind::GridLines { .. } => Err(crate::Error::Data(
                 "GridLines components do not accept side or gap options; use Plot::component(item)"
+                    .into(),
+            )),
+            super::description::PlotComponentKind::Placement { .. } => Err(crate::Error::Data(
+                "Plot floating placements do not accept side or gap options; pass Placement::at or Placement::boxed directly to Plot::component"
                     .into(),
             )),
             super::description::PlotComponentKind::Element { declaration, .. } => {

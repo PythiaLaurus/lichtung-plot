@@ -502,7 +502,38 @@ pub(crate) struct Placements {
     free_lookup: Option<std::collections::HashMap<usize, usize>>,
     name_index: Option<std::collections::HashMap<Arc<str>, usize>>,
 }
+fn take_recursive_payload(
+    payload: Payload,
+    pending: &mut Vec<crate::composition::release::Pending>,
+) {
+    match payload {
+        Payload::Plot(plot) => {
+            pending.push(crate::composition::release::Pending::Plot(Box::new(plot)));
+        }
+        Payload::Canvas(canvas) => {
+            if let Ok(canvas) = Arc::try_unwrap(canvas) {
+                pending.push(crate::composition::release::Pending::Canvas(Box::new(
+                    canvas,
+                )));
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Placements {
+    pub(crate) fn take_recursive_contents(
+        &mut self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        for owner in self.owners.drain(..).flatten() {
+            take_recursive_payload(owner.payload, pending);
+        }
+        for owner in self.free_owners.drain(..) {
+            take_recursive_payload(owner.payload, pending);
+        }
+    }
+
     pub fn new(rows: usize, columns: usize) -> Result<Self, Error> {
         let count = rows
             .checked_mul(columns)

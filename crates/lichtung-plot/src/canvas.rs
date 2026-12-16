@@ -1269,6 +1269,21 @@ impl TrackDeclarations {
     }
 }
 
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        let placements_nested =
+            Arc::strong_count(&self.placements) == 1 && self.placements.len() > 0;
+        let slots_nested =
+            Arc::strong_count(&self.slot_placements) == 1 && !self.slot_placements.is_empty();
+        if !placements_nested && !slots_nested {
+            return;
+        }
+        let mut pending = Vec::new();
+        self.take_recursive_contents(&mut pending);
+        crate::composition::release::drain(pending);
+    }
+}
+
 /// A typed grid of independently configured charts rendered on one canvas.
 ///
 /// Canvas owns one root theme, which defaults to [`Theme::publication`]. Plots
@@ -1312,6 +1327,29 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    pub(crate) fn take_recursive_contents(
+        &mut self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        if Arc::strong_count(&self.placements) == 1 && self.placements.len() > 0 {
+            let placements = std::mem::replace(
+                &mut self.placements,
+                Arc::new(placement::Placements::free()),
+            );
+            if let Ok(mut placements) = Arc::try_unwrap(placements) {
+                placements.take_recursive_contents(pending);
+            }
+        }
+        if Arc::strong_count(&self.slot_placements) == 1 && !self.slot_placements.is_empty() {
+            let placements = std::mem::replace(&mut self.slot_placements, Arc::new(Vec::new()));
+            if let Ok(placements) = Arc::try_unwrap(placements) {
+                for placement in placements {
+                    placement.take_recursive_contents(pending);
+                }
+            }
+        }
+    }
+
     /// Replace a guide role's layout default for Shared and independent Canvas guides.
     #[must_use]
     pub fn guide_text_layout(
@@ -7516,6 +7554,7 @@ impl Canvas {
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
+        crate::orchestrator::check_recursive_render_stack()?;
         let mut clipped = FreePanelBackend::new(backend, nested.outer);
         let owner = scope.prefix_path();
         with_paint(
@@ -7612,7 +7651,7 @@ impl Canvas {
                 .iter()
                 .filter(|panel| panel.anchor.0 < grid_len)
             {
-                self.render_plot_content(panel, backend)?;
+                self.render_plot_content(scope, panel, placement_context, backend)?;
             }
             for panel in content.axes.iter().filter(|panel| panel.anchor < grid_len) {
                 if let Some(plan) = &panel.plan {
@@ -7761,7 +7800,7 @@ impl Canvas {
                         panel.extra_grid.as_ref(),
                         &mut clipped,
                     )?;
-                    self.render_plot_content(panel, &mut clipped)?;
+                    self.render_plot_content(scope, panel, placement_context, &mut clipped)?;
                 } else if let Some(panel) = free_axes.next_if(|panel| panel.anchor == index) {
                     if let Some(plan) = &panel.plan {
                         with_paint(&mut clipped, &owner, PaintRole::Axes, None, |backend| {
@@ -7815,7 +7854,9 @@ impl Canvas {
 
     fn render_plot_content(
         &self,
+        scope: CanvasScope<'_, '_>,
         panel: &OwnedCanvasPlot,
+        placement_context: &CapturedSlotPlacementContext<'_>,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
         use crate::decorations::apply;
@@ -7843,7 +7884,16 @@ impl Canvas {
             with_layer(backend, &panel.prose_layer, |backend| {
                 panel.prose.draw_retained(backend)
             })
-        })
+        })?;
+        let scope_prefix = scope.prefix_path();
+        crate::orchestrator::paint_plot_floating_components(
+            scope.root,
+            plot,
+            &panel.plot,
+            &scope_prefix,
+            placement_context,
+            backend,
+        )
     }
 
     fn preflight_shared_legend(

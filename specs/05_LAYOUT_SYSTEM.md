@@ -3402,7 +3402,8 @@ compact declaration-order indices: `len()`, `is_empty()`, `get(i)`,
 `iter()` and `IntoIterator` allocate no table and copy no element or gridline
 payload. It exposes no indexing operator; callers use `get(i)`, then
 `PlotComponentRef<'_>` methods `get_side()`, `get_gap()`,
-`get_element()` and `get_grid_lines()`. Copying a view entry is lightweight
+`get_element()`, `get_grid_lines()` and `get_placement()`. Copying a view
+entry is lightweight
 and accepted by `component` or `component_with`, revalidating the original
 declaration and preserving GridLines breaks as well as a rail view's side and
 gap. A bare live
@@ -3451,6 +3452,32 @@ picking attribution that neither overrides nor aliases same-board original
 element hits/text, text targets, report allocation and operation cancellation;
 the selected plan is measured once in the existing feedback lifecycle and
 replayed without callbacks during freeze or publication.
+
+##### Plot floating placement components (Rust)
+
+A complete `Placement` with an `at` or `boxed` target attaches through
+`Plot::component(placement)?` or a readback `PlotComponentRef` and floats over
+the single plot's actual plot area without adding a rail, changing layout or
+changing scientific domains. Local elements (including responsive groups),
+`Text`/`TextPanel`, fixed assets and other natively placeable sources reuse
+ordinary `Placement` preparation inside the same operation and captured plot
+layout. Bare CSS coordinates are relative to that plot area's top-left; a box
+or point may mix actual rectangle/axis components, projected data positions on
+the plot's real reversed/log/temporal axes, corner targets and source-local
+anchors. Every mounted Plot occurrence resolves its own plot area and relative
+panel paths independently, including nested equal names and repeated mounts of
+one cloned Plot. Floating components paint over plot content in declaration
+order with the host panel clip and pick occlusion, without callbacks on freeze
+or publication. A non-empty paint boundary, any reserved-slot reference in an
+`at` or `boxed` target, explicit component side option, unsupported
+`ElementRef` shorthand, faceted or multi-panel Matrix/Marginal target rejects
+before mutating the Plot. Portable recipe capture rejects floating components
+explicitly. Nested Plot/Canvas ownership releases through an explicit stack,
+and recursive native render entry returns a stack error when real thread stack
+headroom is insufficient rather than overflowing or imposing a depth cap.
+`Plot::component` without a `Placement` preserves existing GridLines and
+Element rail behavior; readback `get_placement()` returns the floating
+declaration for exact reattachment.
 
 ##### Python axis windows
 

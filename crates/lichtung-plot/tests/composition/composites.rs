@@ -1046,3 +1046,101 @@ fn external_projection_validates_deep_authored_groups_iteratively() -> lichtung_
     assert_eq!(sample(&pixels, 20., 15.), [255, 0, 0, 255]);
     Ok(())
 }
+
+#[test]
+fn plot_floating_component_uses_plot_area_projection_and_component_readback(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisScale,
+        layout::{BoxTarget, PlacePoint},
+        Element,
+    };
+
+    let plot = Plot::scatter(
+        NumericValues::new("x", [20., 80., 40.]),
+        NumericValues::new("y", [0., 4., 1.]),
+    )
+    .x_scale(AxisScale::Log10)
+    .x_limits(20., 80.)
+    .y_limits(0., 4.)
+    .size(300, 200);
+    let green = image(20, 10, [0, 255, 0, 255]);
+    let red = image(6, 6, [255, 0, 0, 255]);
+    let placed = Placement::boxed(&green, (10., 10., 20., 10.))?
+        .fit(ObjectFit::Fill)
+        .image_rendering(ImageRendering::CrispEdges);
+    let projected = Placement::at(&red, PlacePoint::project((40., 1.))?)?.anchor(Anchor::Center);
+    let plot = plot.component(placed)?.component(projected)?;
+    let components = plot.get_components();
+    assert_eq!(components.len(), 2);
+    assert!(components.get(0).unwrap().get_placement().is_some());
+    assert!(components.get(1).unwrap().get_placement().is_some());
+    let pick = plot.render_for_picking()?;
+    let out = pick.output();
+    let report = out.layout_report()?;
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    let pixels = out.pixels()?;
+    assert_eq!(
+        sample(&pixels, area.left() + 15., area.top() + 15.),
+        [0, 255, 0, 255]
+    );
+    let center = (
+        area.left() + area.width() * 0.5,
+        area.top() + area.height() * 0.75,
+    );
+    assert_eq!(sample(&pixels, center.0, center.1), [255, 0, 0, 255]);
+    assert!(pick.hit_test(center)?.is_empty());
+    let reattached = plot.clone().component(components.get(0).unwrap())?;
+    let again = reattached.render()?.pixels()?;
+    assert_eq!(
+        sample(&again, area.left() + 15., area.top() + 15.),
+        [0, 255, 0, 255]
+    );
+
+    let element = Element::rect(0., 0., 5., 7.)?;
+    let slot = RectRef::slot(0, 1);
+    for rejected in [
+        Placement::in_slot(&element, 0, 1)?,
+        Placement::at(&element, PlacePoint::on(slot.clone(), Anchor::Center))?,
+        Placement::at(&element, PlacePoint::axes(slot.x(0.5)?, 36.)?)?,
+        Placement::boxed(
+            &element,
+            BoxTarget::corners(
+                PlacePoint::xy(1., 1.)?,
+                PlacePoint::axes(290., slot.y(0.7)?)?,
+            ),
+        )?,
+    ] {
+        assert!(plot.clone().component(rejected).is_err());
+    }
+
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| -> lichtung_plot::Result<()> {
+            let base = Plot::scatter(
+                NumericValues::new("x", [1., 2.]),
+                NumericValues::new("y", [0., 1.]),
+            )
+            .size(860, 650);
+            let mut tree = base.clone();
+            for _ in 0..4000 {
+                tree = base
+                    .clone()
+                    .component(Placement::boxed(tree, (0., 0., 740., 510.))?)?;
+            }
+            drop(tree);
+            let mut tree = base.clone();
+            for _ in 0..48 {
+                tree = base
+                    .clone()
+                    .component(Placement::boxed(tree, (0., 0., 740., 510.))?)?;
+            }
+            assert!(tree.render().is_err());
+            drop(tree);
+            Ok(())
+        })
+        .unwrap()
+        .join()
+        .unwrap()?;
+    Ok(())
+}
