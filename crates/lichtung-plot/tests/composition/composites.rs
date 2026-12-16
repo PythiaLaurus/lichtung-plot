@@ -781,3 +781,37 @@ fn projected_temporal_secondary_is_exact_after_reverse() -> lichtung_plot::Resul
     assert_eq!(sample(&pixels, px, py), [0, 255, 0, 255]);
     Ok(())
 }
+
+#[test]
+fn external_projection_validates_deep_authored_groups_iteratively() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Layer, scales::ColorChannel, Color, Element};
+
+    let supplier = Plot::scatter(
+        NumericValues::new("x", [0., 2.]),
+        NumericValues::new("y", [0., 2.]),
+    )
+    .x_limits(0., 2.)
+    .y_limits(0., 2.)
+    .size(200, 160)
+    .render()?;
+    let mut nested = Element::point();
+    for _ in 0..2048 {
+        nested = Element::group([nested]);
+    }
+    let layer = Layer::new([nested])
+        .x(NumericValues::new("x", [1.]))?
+        .y(NumericValues::new("y", [1.]))?
+        .point_color(ColorChannel::fixed(Color::rgb(255, 0, 0)))?;
+    let placement = Placement::boxed(layer, (0., 0., 40., 30.))?
+        .projection_from((&supplier, PanelPath::root()))
+        .fit(ObjectFit::Fill);
+    let base = image(40, 30, [0, 255, 0, 255]);
+    let pixels = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || -> lichtung_plot::Result<_> { base.compose([placement])?.pixels() })
+        .unwrap()
+        .join()
+        .unwrap()?;
+    assert_eq!(sample(&pixels, 20., 15.), [255, 0, 0, 255]);
+    Ok(())
+}
