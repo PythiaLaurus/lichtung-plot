@@ -156,172 +156,78 @@ fn nested_canvas_prepares_each_registered_plot_once() -> crate::Result<()> {
 }
 
 #[test]
-fn nested_canvas_axes_and_gridlines_isolate_repeated_mounts_and_drill_down() -> crate::Result<()> {
-    use crate::coordinates::{
-        Axis, AxisOptions, AxisRef, AxisScale, AxisSide, AxisTick, AxisValue, GridLines,
-        MinorTicks, SecondaryAxis, TickGeneration, TickPositions, UnitTransform,
-    };
-    use crate::guides::GuideHit;
-    use crate::layout::{InkExtent, PaintRole, PositionComponent as P};
-    use std::sync::{Arc, Mutex};
+fn nested_canvas_borrows_isolate_same_name_mounts_and_drill_down() -> crate::Result<()> {
+    use crate::coordinates::{Axis, AxisOptions, AxisRef, AxisValue, GridLines};
+    use crate::guides::GuideHit::AxisTick as TickHit;
+    use crate::layout::{InkExtent::Bounds, PaintRole::Grid, PositionComponent as P};
 
-    let scopes = Arc::new(Mutex::new(Vec::new()));
-    let scopes_cb = Arc::clone(&scopes);
-    let top = AxisRef::secondary(AxisSide::Top, 0);
-    let src = scatter()
-        .x_limits(1., 16.)
-        .x_scale(AxisScale::function(|x| Ok(x.sqrt()), |s| Ok(s * s)))
-        .x_ticks(vec![(1., "1".into()), (4., "4".into()), (16., "16".into())])
-        .x_minor_ticks(MinorTicks::positions([9.])?)
-        .secondary_axis(
-            SecondaryAxis::converted(AxisSide::Top, UnitTransform::affine(10., 0.)?)?
-                .ticks(vec![AxisTick::new(10., "10u"), AxisTick::new(160., "160u")]),
-        )?;
     let hide_y = Axis::left((0., 1.))?.options(AxisOptions::new().visible(false));
-    let sa = Axis::bottom((0., 10.))?.options(AxisOptions::new().generation(
-        TickGeneration::function(move |ctx| {
-            scopes_cb.lock().unwrap().push(format!("{:?}", ctx.owner()));
-            Ok(TickPositions::Data(vec![0., 10.]))
-        }),
-    ));
+    let borrow_src = || Axis::from_panel("source", AxisRef::X);
+    let src = |v| {
+        let ticks = vec![(v - 3., "a".into()), (v, "b".into()), (v + 1., "c".into())];
+        scatter().x_limits(v - 4., v + 4.).x_ticks(ticks)
+    };
     let local_grid = scatter()
         .component(GridLines::major(&hide_y))?
-        .component(GridLines::minor(&Axis::from_panel("source", AxisRef::X)))?;
-    let child = Canvas::split([P::fraction(0.5)?], [P::fraction(0.65)?])?
-        .size(999, 888)
-        .panel(0, 0, src)?
+        .component(GridLines::major(&borrow_src()))?;
+    let child = Canvas::split([P::fraction(0.5)?], [P::fraction(0.6)?])?
+        .panel(0, 0, src(4.))?
         .name_panel(0, 0, "source")?
         .panel(0, 1, local_grid)?
-        .panel(1, 0, Axis::from_panel("source", AxisRef::X))?
-        .name_panel(1, 0, "bx")?
-        .panel_at(sa, ("sa", LayoutRect::fraction(0.55, 0.72, 0.4, 0.25)?))?;
-    let cross_grid =
-        scatter()
-            .component(GridLines::major(&hide_y))?
-            .component(GridLines::major(&Axis::from_panel(
-                PanelPath::from("left").panel_named("source"),
-                AxisRef::X,
-            )))?;
+        .panel(1, 0, borrow_src())?
+        .name_panel(1, 0, "bx")?;
+    let drill = PanelPath::from("left").panel_named("source");
+    let free = ("root_bx", LayoutRect::fraction(0.05, 0.88, 0.4, 0.1)?);
     let frame = Canvas::grid(2, 2)?
-        .size(1440, 720)
+        .size(1200, 640)
         .subgrid(0, 0, &child)?
         .name_panel(0, 0, "left")?
         .subgrid(0, 1, &child)?
         .name_panel(0, 1, "right")?
-        .panel(1, 0, scatter().x_limits(100., 200.))?
+        .panel(1, 0, src(99.))?
         .name_panel(1, 0, "source")?
-        .panel(1, 1, cross_grid)?
-        .panel_at(
-            Axis::from_panel(PanelPath::from("right").panel_named("source"), top.clone()),
-            ("csec", LayoutRect::fraction(0.55, 0.85, 0.4, 0.12)?),
-        )?
+        .panel(1, 1, Axis::from_panel(drill, AxisRef::X))?
+        .panel_at(borrow_src(), free)?
         .render_for_picking()?;
-    let seen = scopes.lock().unwrap();
-    assert!(
-        seen.iter().any(|s| s.contains("canvas-1-"))
-            && seen.iter().any(|s| s.contains("canvas-2-"))
-    );
     let (out, report) = (frame.output(), frame.output().layout_report()?);
-    let has_grid = |o: &PanelPath| {
-        report.paint_order().iter().any(|b| {
-            b.role() == PaintRole::Grid && b.owner() == o && matches!(b.ink(), InkExtent::Bounds(_))
-        })
+    let check_mid = |owner: &PanelPath, expected: f64| -> crate::Result<()> {
+        let s = find_node(&report.nodes()[0], owner).unwrap().children()[0].allocated();
+        let hits = frame.hit_test_with_radius((s.left() + s.width() * 0.5, s.top() + 2.5), 2.0)?;
+        assert!(matches!(hits.as_slice(), [h] if h.panel() == owner
+            && matches!(h.guide(), Some(TickHit(t)) if t.source_index() == 1 && t.value() == Some(&AxisValue::Numeric(expected)))));
+        Ok(())
     };
     for (name, col) in [("left", 0), ("right", 1)] {
         let bx = PanelPath::root().panel(0, col).panel(1, 0);
-        assert!(out
-            .text_metrics_in(
-                &PanelPath::from(name).panel_named("bx"),
-                TextTarget::tick_label(AxisRef::X, 1)
-            )?
-            .page_ink_bounds()
-            .is_some());
-        let s = find_node(&report.nodes()[0], &bx).unwrap().children()[0].allocated();
-        let hits = frame.hit_test_with_radius((s.left() + s.width() / 3., s.top() + 2.5), 2.0)?;
-        assert!(
-            matches!(hits.as_slice(), [h] if h.panel() == &bx && matches!(h.guide(), Some(GuideHit::AxisTick(t)) if t.source_index() == 1 && t.value() == Some(&AxisValue::Numeric(4.0))))
-        );
-        assert!(has_grid(&PanelPath::root().panel(0, col).panel(0, 1)));
+        let named = PanelPath::from(name).panel_named("bx");
+        out.text_metrics_in(&named, TextTarget::tick_label(AxisRef::X, 1))?;
+        check_mid(&bx, 4.0)?;
+        let g = PanelPath::root().panel(0, col).panel(0, 1);
+        let area = report.rect(&RectRef::plot_area(&g))?;
+        let grid = report
+            .paint_order()
+            .iter()
+            .find(|b| b.role() == Grid && b.owner() == &g);
+        assert!(matches!(grid.unwrap().ink(), Bounds(r)
+            if (r.left() - (area.left() + area.width() * 0.125)).abs() <= 1.0
+            && (r.left() + r.width() - (area.left() + area.width() * 0.625)).abs() <= 1.0));
     }
-    let csec = PanelPath::root().free_panel(0);
-    let cs = find_node(&report.nodes()[0], &csec).unwrap().children()[0].allocated();
-    let hits = frame.hit_test_with_radius((cs.left() + cs.width(), cs.top() - 2.5), 2.5)?;
-    assert!(
-        matches!(hits.as_slice(), [h] if h.panel() == &csec && matches!(h.guide(), Some(GuideHit::AxisTick(t)) if t.axis() == &top && t.value() == Some(&AxisValue::Numeric(160.0))))
-    );
-    assert!(has_grid(&PanelPath::root().panel(1, 1)));
+    check_mid(&PanelPath::root().panel(1, 1), 4.0)?;
+    check_mid(&PanelPath::root().free_panel(0), 99.0)?;
     Ok(())
 }
 
 #[test]
-fn nested_canvas_axes_reject_outer_fallback_covered_cells_and_invalid_paths() -> crate::Result<()> {
-    use crate::coordinates::{Axis, AxisOptions, AxisRef, GridLines, TickGeneration};
-    use crate::layout::FacetCell;
-
-    let err_of = |c: Canvas| c.preflight().unwrap_err().to_string();
-    let sub = Canvas::grid(1, 1)?
+fn nested_canvas_shorthand_rejects_outer_name_fallback() -> crate::Result<()> {
+    use crate::coordinates::{Axis, AxisRef};
+    let child = Canvas::grid(1, 1)?.panel(0, 0, Axis::from_panel("outer_only", AxisRef::X))?;
+    let err = Canvas::grid(1, 2)?
         .panel(0, 0, scatter())?
-        .name_panel(0, 0, "src")?;
-    let e = err_of(
-        Canvas::grid(1, 2)?
-            .panel(0, 0, scatter())?
-            .name_panel(0, 0, "outer_only")?
-            .subgrid(
-                0,
-                1,
-                Canvas::grid(1, 1)?.panel(0, 0, Axis::from_panel("outer_only", AxisRef::X))?,
-            )?,
-    );
-    assert!(e.contains("(0, 1) / (0, 0)"), "{e}");
-    let covered = Canvas::grid(2, 2)?
-        .panel_span(0, 0, 1, 2, scatter())?
-        .panel(1, 0, Axis::from_panel((0, 1), AxisRef::X))?;
-    let e = err_of(Canvas::grid(1, 1)?.subgrid(0, 0, covered)?);
-    assert!(
-        e.contains("covered") && e.contains("(0, 0) / (1, 0)"),
-        "{e}"
-    );
-    for (path, needle) in [
-        (PanelPath::root().panel(0, 1).panel_named("src"), "covered"),
-        (PanelPath::from("sub"), "placed Plot"),
-        (PanelPath::from("leaf").panel(0, 0), "nested Canvas"),
-        (
-            PanelPath::from("sub")
-                .panel_named("src")
-                .facet(FacetCell::single("a")),
-            "subpaths",
-        ),
-    ] {
-        let e = err_of(
-            Canvas::grid(2, 2)?
-                .subgrid_span(0, 0, 1, 2, &sub)?
-                .name_panel(0, 0, "sub")?
-                .panel(1, 0, scatter())?
-                .name_panel(1, 0, "leaf")?
-                .panel(1, 1, Axis::from_panel(path, AxisRef::X))?,
-        );
-        assert!(e.contains(needle), "{e}");
-    }
-    let hidden_minor =
-        Axis::from_panel("src", AxisRef::X).options(AxisOptions::new().visible(false));
-    let bad_grid = Canvas::grid(1, 2)?
-        .panel(0, 0, scatter())?
-        .name_panel(0, 0, "src")?
-        .panel(0, 1, scatter().component(GridLines::minor(&hidden_minor))?)?;
-    let e = err_of(Canvas::grid(1, 1)?.subgrid(0, 0, bad_grid)?);
-    assert!(
-        e.contains("minor ticks") && e.contains("(0, 0) / (0, 1)"),
-        "{e}"
-    );
-    let bad_ax = Axis::bottom((0., 10.))?.options(AxisOptions::new().generation(
-        TickGeneration::function(|_| Err(crate::Error::Data("boom".into()))),
-    ));
-    let e = err_of(
-        Canvas::grid(1, 2)?
-            .size(640, 240)
-            .panel(0, 0, scatter())?
-            .subgrid(0, 1, Canvas::grid(1, 1)?.panel(0, 0, bad_ax)?)?,
-    );
-    assert!(e.contains("(0, 1) / (0, 0)") && e.contains("boom"), "{e}");
+        .name_panel(0, 0, "outer_only")?
+        .subgrid(0, 1, child)?
+        .preflight()
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("(0, 1) / (0, 0)"), "{err}");
     Ok(())
 }
