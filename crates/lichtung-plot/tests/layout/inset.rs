@@ -1,5 +1,5 @@
 use lichtung_plot::{
-    coordinates::Inverse2D,
+    coordinates::{AxisInterval, AxisWindow2D, Inverse2D},
     elements::{ElementEdit, ElementQuery, ElementRole, LayerSlot},
     formatting::NumericLabels,
     guides::{LegendContent, LegendGroup, LegendSymbol},
@@ -7,7 +7,7 @@ use lichtung_plot::{
     output::Format,
     plots::HistogramInput,
     scales::AlphaMapping,
-    AxisWindow2D, Canvas, Color, InsetOptions, NumericFormat, NumericValues, Plot,
+    Canvas, Color, InsetOptions, NumericFormat, NumericValues, Plot,
 };
 use std::sync::{Arc, Mutex};
 
@@ -242,6 +242,11 @@ fn inset_numeric_owners_follow_each_mounted_occurrence() -> lichtung_plot::Resul
 }
 
 #[test]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "page pixel sampling addresses integral raster rows and columns"
+)]
 fn inset_source_windows_and_connectors_follow_actual_projections() -> lichtung_plot::Result<()> {
     let parent = line([0., 10., 20., 30.], [0., 5., 15., 20.])
         .x_limits(0., 30.)
@@ -252,95 +257,83 @@ fn inset_source_windows_and_connectors_follow_actual_projections() -> lichtung_p
         NumericValues::new("y", [4., 9., 16.]),
     );
     let rect = LayoutRect::fraction(0.62, 0.08, 0.33, 0.32)?;
-    let child_path = PanelPath::root().inset(0);
-    let within = |a: f64, b: f64| (a - b).abs() < 1.0;
+    let root = PanelPath::root();
+    let path = root.clone().inset(0);
 
-    let plain = parent.clone().inset(&child, rect)?.render()?;
-    let plain_report = plain.layout_report()?;
-    assert!(plain_report
-        .paint_order()
-        .iter()
-        .all(|batch| batch.role() != PaintRole::Annotation));
-    let plain_child_area = plain_report.rect(&RectRef::plot_area(&child_path))?;
-
-    let frame = parent
+    let auto = parent
         .clone()
         .inset_with(&child, rect, InsetOptions::default().connectors(true))?
         .render_for_picking()?;
-    let report = frame.output().layout_report()?;
-    let child_area = report.rect(&RectRef::plot_area(&child_path))?;
-    let child_outer = report.rect(&RectRef::panel(&child_path))?;
-    assert_eq!(child_area, plain_child_area);
-    let inverse = |x: f64, y: f64| -> Option<[f64; 2]> {
-        match frame.unproject_in(&child_path, (x, y)).ok()? {
+    let report = auto.output().layout_report()?;
+    let child_area = report.rect(&RectRef::plot_area(&path))?;
+    let child_outer = report.rect(&RectRef::panel(&path))?;
+    let invert = |x: f64, y: f64| -> Option<[f64; 2]> {
+        match auto.unproject_in(&path, (x, y)).ok()? {
             Inverse2D::Unique(point) => point.as_numeric(),
             _ => None,
         }
     };
     let mid_x = child_area.left() + child_area.width() * 0.5;
     let mid_y = child_area.top() + child_area.height() * 0.5;
-    let x_low = inverse(child_area.left(), mid_y).unwrap()[0];
-    let x_high = inverse(child_area.left() + child_area.width(), mid_y).unwrap()[0];
-    let y_high = inverse(mid_x, child_area.top()).unwrap()[1];
-    let y_low = inverse(mid_x, child_area.top() + child_area.height()).unwrap()[1];
+    let x_low = invert(child_area.left(), mid_y).unwrap()[0];
+    let x_high = invert(child_area.left() + child_area.width(), mid_y).unwrap()[0];
+    let y_high = invert(mid_x, child_area.top()).unwrap()[1];
+    let y_low = invert(mid_x, child_area.top() + child_area.height()).unwrap()[1];
     assert!(x_low < 8.0 && x_high > 22.0 && y_low < 4.0 && y_high > 16.0);
-    let root = PanelPath::root();
-    let source_tl = frame.project_in(&root, (x_low, y_high))?.unwrap();
-    let source_br = frame.project_in(&root, (x_high, y_low))?.unwrap();
-    let batch = report
-        .paint_order()
-        .iter()
-        .position(|batch| batch.role() == PaintRole::Annotation)
-        .expect("auto source annotation");
-    assert!(
-        batch
-            < report
-                .paint_order()
-                .iter()
-                .position(|batch| batch.owner() == &child_path)
-                .expect("child paint")
-    );
-    let InkExtent::Bounds(ink) = report.paint_order()[batch].ink() else {
-        panic!("frame ink must have reliable bounds");
-    };
-    assert!(within(ink.left(), source_tl.0.min(child_outer.left())));
-    assert!(within(ink.top(), source_tl.1.min(child_outer.top())));
-    assert!(within(
-        ink.left() + ink.width(),
-        source_br.0.max(child_outer.left() + child_outer.width())
-    ));
-    assert!(within(
-        ink.top() + ink.height(),
-        source_br.1.max(child_outer.top() + child_outer.height())
-    ));
-
-    let explicit = parent
-        .clone()
-        .inset_with(
-            &child,
-            rect,
-            InsetOptions::default().source_window(AxisWindow2D::new((10., 20.), (5., 15.))?),
-        )?
-        .render_for_picking()?;
-    let report = explicit.output().layout_report()?;
-    assert_eq!(
-        report.rect(&RectRef::plot_area(&root))?,
-        plain_report.rect(&RectRef::plot_area(&root))?
-    );
-    let top_left = explicit.project_in(&root, (10., 15.))?.unwrap();
-    let bottom_right = explicit.project_in(&root, (20., 5.))?.unwrap();
-    let batch = report
+    let source_tl = auto.project_in(&root, (x_low, y_high))?.unwrap();
+    let source_br = auto.project_in(&root, (x_high, y_low))?.unwrap();
+    let InkExtent::Bounds(ink) = report
         .paint_order()
         .iter()
         .find(|batch| batch.role() == PaintRole::Annotation)
-        .cloned()
-        .expect("explicit source annotation");
-    let InkExtent::Bounds(ink) = batch.ink() else {
-        panic!("explicit frame ink must have reliable bounds");
+        .expect("auto source annotation")
+        .ink()
+    else {
+        panic!("frame ink must have reliable bounds");
     };
-    assert!(within(ink.left(), top_left.0));
-    assert!(within(ink.top(), top_left.1));
-    assert!(within(ink.left() + ink.width(), bottom_right.0));
-    assert!(within(ink.top() + ink.height(), bottom_right.1));
+    let bounds = [
+        (ink.left(), source_tl.0.min(child_outer.left())),
+        (ink.top(), source_tl.1.min(child_outer.top())),
+        (
+            ink.left() + ink.width(),
+            source_br.0.max(child_outer.left() + child_outer.width()),
+        ),
+        (
+            ink.top() + ink.height(),
+            source_br.1.max(child_outer.top() + child_outer.height()),
+        ),
+    ];
+    assert!(bounds
+        .into_iter()
+        .all(|(actual, expected)| (actual - expected).abs() < 1.0));
+
+    let broken = line([0., 10.], [0., 10.])
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .size(1250, 810)
+        .x_breaks([AxisInterval::open(2., 4.)?])?;
+    let plain = broken.clone().inset(&child, rect)?.render_for_picking()?;
+    let base_pixels = plain.output().pixels()?;
+    for (lo, hi, edge_x) in [(1., 2., 2.), (4., 8., 4.)] {
+        let marked = broken
+            .clone()
+            .inset_with(
+                &child,
+                rect,
+                InsetOptions::default().source_window(AxisWindow2D::new((lo, hi), (1., 5.))?),
+            )?
+            .render_for_picking()?;
+        let pixels = marked.output().pixels()?;
+        let top = marked.project_in(&root, (edge_x, 5.))?.unwrap();
+        let bottom = marked.project_in(&root, (edge_x, 1.))?.unwrap();
+        let painted_rows = ((top.1 as usize + 4)..(bottom.1 as usize - 4))
+            .filter(|&y| {
+                let offset = y * pixels.stride() + 4 * (top.0 as usize - 2);
+                base_pixels.as_bytes()[offset..offset + 20]
+                    != pixels.as_bytes()[offset..offset + 20]
+            })
+            .count();
+        assert!(painted_rows > 150, "open break edge at x={edge_x} erased");
+    }
     Ok(())
 }

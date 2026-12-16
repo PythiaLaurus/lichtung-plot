@@ -1120,6 +1120,13 @@ impl PiecewiseBreakMap {
     pub(crate) fn gaps(&self) -> &[(f64, f64)] {
         &self.gaps
     }
+
+    /// Scaled gap boundary pairs between consecutive retained pieces.
+    pub(crate) fn scaled_gaps(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.segments
+            .windows(2)
+            .map(|pair| (pair[0].0 .1, pair[1].0 .0))
+    }
 }
 
 /// A retained part of one segment. Endpoint incidence, not screen

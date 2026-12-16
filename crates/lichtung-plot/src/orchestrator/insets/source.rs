@@ -1,12 +1,13 @@
 //! Frozen inset source-window projection and connector geometry.
 
-use crate::coordinates::{AxisWindow, AxisWindow2D};
+use crate::coordinates::{AxisInterval, AxisScale, AxisWindow, AxisWindow2D};
 use crate::decorations::plan::MeasuredPlotPlan;
 use crate::layout::{AxisSide, PixelRect, Projection};
-use crate::orchestrator::registration::{PlotOccurrenceId, PlotRegistration};
+use crate::orchestrator::layers::clip_segment;
+use crate::orchestrator::registration::PlotRegistration;
 use crate::orchestrator::root::Root;
 use crate::render::backend::Point2D;
-use crate::spec::AxisDomain;
+use crate::spec::{AxisDomain, PlotKind};
 use crate::Error;
 
 /// Projected parent-side frame and optional corner connectors for one inset.
@@ -31,11 +32,49 @@ fn projection_range(projection: &Projection, side: usize) -> (f64, f64) {
     }
 }
 
-fn projection_scale(projection: &Projection, side: usize) -> crate::coordinates::AxisScale {
+fn projection_scale(projection: &Projection, side: usize) -> AxisScale {
     if side == 0 {
         projection.x_scale()
     } else {
         projection.y_scale()
+    }
+}
+
+fn prelogged_forest(registered: &PlotRegistration<'_>, side: usize) -> bool {
+    side == 0
+        && registered.source.kind() == PlotKind::Forest
+        && registered.source.axis_scale_spec() == AxisScale::Log10
+}
+
+fn effective_scale(
+    registered: &PlotRegistration<'_>,
+    projection: &Projection,
+    side: usize,
+) -> AxisScale {
+    if prelogged_forest(registered, side) {
+        AxisScale::Log10
+    } else {
+        projection_scale(projection, side)
+    }
+}
+
+fn explicit_parent_input(
+    registered: &PlotRegistration<'_>,
+    side: usize,
+    value: f64,
+) -> Result<f64, Error> {
+    if prelogged_forest(registered, side) {
+        crate::numeric::log10(value).map_err(|error| {
+            Error::Data(
+                format!(
+                    "inset source_window {} coordinate {value} cannot be projected: {error}",
+                    axis_label(side)
+                )
+                .into(),
+            )
+        })
+    } else {
+        Ok(value)
     }
 }
 
@@ -65,30 +104,9 @@ fn project_parent_value(projection: &Projection, side: usize, value: f64) -> Res
 
 fn explicit_axis_display(
     parent: &PlotRegistration<'_>,
-    projection: &Projection,
-    domains: [AxisDomain; 2],
     side: usize,
     window: &AxisWindow,
 ) -> Result<(f64, f64), Error> {
-    if domains[side] == AxisDomain::Categorical || projection.category_counts()[side].is_some() {
-        return Err(Error::Data(
-            format!(
-                "inset source_window cannot address the categorical parent {}",
-                axis_label(side)
-            )
-            .into(),
-        ));
-    }
-    let scale = projection_scale(projection, side);
-    if scale.is_function() {
-        return Err(Error::Data(
-            format!(
-                "inset source_window cannot project the parent {} through a custom function scale without rerunning parent callbacks",
-                axis_label(side)
-            )
-            .into(),
-        ));
-    }
     let bounds = [window.lower(), window.upper()];
     if let Some(temporal) = parent.scope.temporal_axes[side].as_ref() {
         if bounds
@@ -150,14 +168,11 @@ fn auto_axis_display(
     child: &PlotRegistration<'_>,
     parent_projection: &Projection,
     child_projection: &Projection,
-    parent_domains: [AxisDomain; 2],
     child_domains: [AxisDomain; 2],
     side: usize,
 ) -> Result<(f64, f64), Error> {
     let label = axis_label(side);
-    if parent_domains[side] == AxisDomain::Categorical
-        || child_domains[side] == AxisDomain::Categorical
-        || parent_projection.category_counts()[side].is_some()
+    if child_domains[side] == AxisDomain::Categorical
         || child_projection.category_counts()[side].is_some()
     {
         return Err(Error::Data(
@@ -167,25 +182,11 @@ fn auto_axis_display(
             .into(),
         ));
     }
-    if parent_projection.has_custom_coordinates() || child_projection.has_custom_coordinates() {
-        return Err(Error::Data(
-            format!(
-                "inset connectors without source_window cannot infer {label} correspondence through a custom 2D coordinate transform; provide an explicit source_window in parent coordinates or disable connectors"
-            )
-            .into(),
-        ));
-    }
-    let parent_scale = projection_scale(parent_projection, side);
-    let child_scale = projection_scale(child_projection, side);
-    if parent_scale.is_function() || child_scale.is_function() {
-        return Err(Error::Data(
-            format!(
-                "inset connectors without source_window cannot infer {label} correspondence through a custom function scale without rerunning callbacks; provide an explicit source_window in parent coordinates or disable connectors"
-            )
-            .into(),
-        ));
-    }
-    if parent_scale != child_scale {
+    let parent_scale = effective_scale(parent, parent_projection, side);
+    let child_scale = effective_scale(child, child_projection, side);
+    if prelogged_forest(parent, side) != prelogged_forest(child, side)
+        || parent_scale != child_scale
+    {
         return Err(Error::Data(
             format!(
                 "inset connectors without source_window cannot infer {label} coordinate correspondence: parent {} scale differs from child {} scale; provide an explicit source_window in parent coordinates or disable connectors",
@@ -245,183 +246,162 @@ fn auto_axis_display(
     }
 }
 
-fn parent_panel_has_projected_axes(registered: &PlotRegistration<'_>) -> bool {
-    registered.axes.coordinate().is_some()
-}
-
-fn gap_rectangles(projection: &Projection) -> Vec<(f64, f64, f64, f64)> {
-    let area = projection.panel_box();
-    let mut gaps = Vec::new();
-    for &(lower, upper) in projection.x_gap_fractions() {
-        let (lower, upper) = if projection.x_reversed() {
-            (1.0 - upper, 1.0 - lower)
-        } else {
-            (lower, upper)
-        };
-        let x0 = area.x0 + lower * area.width();
-        let x1 = area.x0 + upper * area.width();
-        if x1 > x0 {
-            gaps.push((x0, x1, area.y0, area.y1));
-        }
-    }
-    for &(lower, upper) in projection.y_gap_fractions() {
-        let (lower, upper) = if projection.y_reversed() {
-            (1.0 - upper, 1.0 - lower)
-        } else {
-            (lower, upper)
-        };
-        let y0 = area.y0 + lower * area.height();
-        let y1 = area.y0 + upper * area.height();
-        if y1 > y0 {
-            gaps.push((area.x0, area.x1, y0, y1));
-        }
-    }
-    gaps
-}
-
-fn split_segment_by_gaps(
-    start: Point2D,
-    end: Point2D,
-    gaps: &[(f64, f64, f64, f64)],
-) -> Vec<[Point2D; 2]> {
-    let dx = end.x - start.x;
-    let dy = end.y - start.y;
-    let mut kept = vec![(0.0_f64, 1.0_f64)];
-    for &(x0, x1, y0, y1) in gaps {
-        let mut enter = 0.0_f64;
-        let mut exit = 1.0_f64;
-        let mut hit = true;
-        for (origin, delta, lower, upper) in [(start.x, dx, x0, x1), (start.y, dy, y0, y1)] {
-            if delta == 0.0 {
-                if origin < lower || origin > upper {
-                    hit = false;
-                    break;
+fn canvas_breaks(projection: &Projection) -> Result<(Vec<AxisInterval>, Vec<AxisInterval>), Error> {
+    let mut x_breaks = Vec::new();
+    let mut y_breaks = Vec::new();
+    crate::data::source::reserve_source(&mut x_breaks, projection.x_gap_fractions().len())?;
+    crate::data::source::reserve_source(&mut y_breaks, projection.y_gap_fractions().len())?;
+    for (side, breaks) in [
+        (AxisSide::Bottom, &mut x_breaks),
+        (AxisSide::Left, &mut y_breaks),
+    ] {
+        for (first, second) in projection.axis_scaled_gaps(side) {
+            crate::operation::check()?;
+            let first = projection.try_project_scaled_axis(side, first)?;
+            let second = projection.try_project_scaled_axis(side, second)?;
+            let lower = first.min(second);
+            let upper = first.max(second);
+            if lower < upper {
+                if breaks.len() == breaks.capacity() {
+                    crate::data::source::reserve_source(breaks, 1)?;
                 }
-            } else {
-                let mut a = (lower - origin) / delta;
-                let mut b = (upper - origin) / delta;
-                if a > b {
-                    std::mem::swap(&mut a, &mut b);
-                }
-                enter = enter.max(a);
-                exit = exit.min(b);
-                if enter > exit {
-                    hit = false;
-                    break;
-                }
+                breaks.push(AxisInterval::open(lower, upper)?);
             }
         }
-        if !hit {
-            continue;
-        }
-        let cut_start = enter.clamp(0.0, 1.0);
-        let cut_end = exit.clamp(0.0, 1.0);
-        if cut_end <= cut_start {
-            continue;
-        }
-        let mut next = Vec::new();
-        for (a, b) in kept {
-            if cut_end <= a || cut_start >= b {
-                next.push((a, b));
-            } else {
-                if cut_start > a {
-                    next.push((a, cut_start));
-                }
-                if cut_end < b {
-                    next.push((cut_end, b));
-                }
-            }
-        }
-        kept = next;
     }
-    kept.into_iter()
-        .filter_map(|(a, b)| {
-            if b - a <= 1e-12 {
-                return None;
-            }
-            Some([
-                Point2D::new(start.x + dx * a, start.y + dy * a),
-                Point2D::new(start.x + dx * b, start.y + dy * b),
-            ])
-        })
-        .collect()
+    Ok((x_breaks, y_breaks))
 }
 
-fn split_all(
+fn split_segments(
     segments: impl IntoIterator<Item = (Point2D, Point2D)>,
-    gaps: &[(f64, f64, f64, f64)],
-) -> Vec<[Point2D; 2]> {
+    clip: PixelRect,
+    x_breaks: &[AxisInterval],
+    y_breaks: &[AxisInterval],
+) -> Result<Vec<[Point2D; 2]>, Error> {
+    let ranges = [(clip.x0, clip.x1), (clip.y0, clip.y1)];
     let mut out = Vec::new();
     for (start, end) in segments {
-        out.extend(split_segment_by_gaps(start, end, gaps));
+        crate::operation::check()?;
+        let Some([p0, p1]) = clip_segment([(start.x, start.y), (end.x, end.y)], ranges)? else {
+            continue;
+        };
+        let pieces =
+            crate::coordinates::scale::split_segment_by_breaks(p0, p1, x_breaks, y_breaks)?;
+        crate::layout::fit::reserve_growth(&mut out, pieces.len(), "inset source segments")?;
+        for piece in pieces {
+            crate::operation::check()?;
+            out.push([
+                Point2D::new(piece.points[0].0, piece.points[0].1),
+                Point2D::new(piece.points[1].0, piece.points[1].1),
+            ]);
+        }
     }
-    out
+    Ok(out)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct AxisFrame<'a> {
-    pub(crate) projection: &'a Projection,
-    pub(crate) domains: [AxisDomain; 2],
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct SourceRequest<'a> {
-    pub(crate) source_window: Option<&'a AxisWindow2D>,
-    pub(crate) connectors: bool,
-}
-
-fn measure_source_rect(
-    parent: &PlotRegistration<'_>,
-    child: &PlotRegistration<'_>,
-    parent_frame: AxisFrame<'_>,
-    child_frame: AxisFrame<'_>,
-    request: SourceRequest<'_>,
-) -> Result<(PixelRect, bool), Error> {
-    let parent_projection = parent_frame.projection;
-    let child_projection = child_frame.projection;
-    let parent_domains = parent_frame.domains;
-    let child_domains = child_frame.domains;
-    let source_window = request.source_window;
-    let connectors = request.connectors;
-    if !parent_panel_has_projected_axes(parent) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one inset source mark freezes parent/child validation, projection, clipping and break splitting together"
+)]
+pub(crate) fn measure_source_mark(
+    root: &Root<'_>,
+    parent_plot: &MeasuredPlotPlan,
+    source_window: Option<&AxisWindow2D>,
+    connectors: bool,
+    child_plot: &MeasuredPlotPlan,
+    child_outer: PixelRect,
+) -> Result<Option<MeasuredSourceMark>, Error> {
+    if source_window.is_none() && !connectors {
+        return Ok(None);
+    }
+    crate::operation::check()?;
+    let parent = root.plot(&parent_plot.plot_id)?;
+    let child = root.plot(&child_plot.plot_id)?;
+    let parent_projection = &parent_plot.result.layout.projection;
+    let child_projection = &child_plot.result.layout.projection;
+    let parent_domains = [parent_plot.result.x_domain, parent_plot.result.y_domain];
+    let child_domains = [child_plot.result.x_domain, child_plot.result.y_domain];
+    if parent.axes.coordinate().is_none() {
         return Err(Error::Data(
             "inset source_window requires a projected parent scientific coordinate axis".into(),
         ));
     }
     if parent_projection.has_custom_coordinates() {
         return Err(Error::Data(
-            "inset source_window cannot project through a custom 2D coordinate transform".into(),
+            if source_window.is_some() {
+                "inset source_window cannot project through a custom 2D coordinate transform"
+            } else {
+                "inset connectors without source_window cannot infer coordinate correspondence through a custom 2D coordinate transform; provide an explicit source_window in parent coordinates or disable connectors"
+            }
+            .into(),
         ));
     }
-    for side in 0..2 {
+    for (side, domain) in parent_domains.into_iter().enumerate() {
+        let label = axis_label(side);
+        if domain == AxisDomain::Categorical || parent_projection.category_counts()[side].is_some()
+        {
+            return Err(Error::Data(
+                if source_window.is_some() {
+                    format!("inset source_window cannot address the categorical parent {label}")
+                } else {
+                    format!(
+                        "inset connectors without source_window cannot infer categorical {label} correspondence; provide an explicit source_window in parent coordinates or disable connectors"
+                    )
+                }
+                .into(),
+            ));
+        }
         if projection_scale(parent_projection, side).is_function() {
             return Err(Error::Data(
-                format!(
-                    "inset source_window cannot project the parent {} through a custom function scale without rerunning parent callbacks",
-                    axis_label(side)
-                )
+                if source_window.is_some() {
+                    format!(
+                        "inset source_window cannot project the parent {label} through a custom function scale without rerunning parent callbacks"
+                    )
+                } else {
+                    format!(
+                        "inset connectors without source_window cannot infer {label} correspondence through a custom function scale without rerunning callbacks; provide an explicit source_window in parent coordinates or disable connectors"
+                    )
+                }
                 .into(),
             ));
         }
     }
     let (x_lower, x_upper, y_lower, y_upper) = if let Some(window) = source_window {
-        let (x_lower, x_upper) =
-            explicit_axis_display(parent, parent_projection, parent_domains, 0, window.get_x())?;
-        let (y_lower, y_upper) =
-            explicit_axis_display(parent, parent_projection, parent_domains, 1, window.get_y())?;
-        (x_lower, x_upper, y_lower, y_upper)
+        let (x_lower, x_upper) = explicit_axis_display(parent, 0, window.get_x())?;
+        let (y_lower, y_upper) = explicit_axis_display(parent, 1, window.get_y())?;
+        (
+            explicit_parent_input(parent, 0, x_lower)?,
+            explicit_parent_input(parent, 0, x_upper)?,
+            explicit_parent_input(parent, 1, y_lower)?,
+            explicit_parent_input(parent, 1, y_upper)?,
+        )
     } else {
-        if !parent_panel_has_projected_axes(child) {
+        if child.axes.coordinate().is_none() {
             return Err(Error::Data(
                 "inset connectors without source_window require a projected child coordinate axis; provide an explicit source_window in parent coordinates or disable connectors".into(),
             ));
+        }
+        if child_projection.has_custom_coordinates() {
+            return Err(Error::Data(
+                "inset connectors without source_window cannot infer coordinate correspondence through a custom 2D coordinate transform; provide an explicit source_window in parent coordinates or disable connectors".into(),
+            ));
+        }
+        for side in 0..2 {
+            if projection_scale(child_projection, side).is_function() {
+                return Err(Error::Data(
+                    format!(
+                        "inset connectors without source_window cannot infer {} correspondence through a custom function scale without rerunning callbacks; provide an explicit source_window in parent coordinates or disable connectors",
+                        axis_label(side)
+                    )
+                    .into(),
+                ));
+            }
         }
         let (x_lower, x_upper) = auto_axis_display(
             parent,
             child,
             parent_projection,
             child_projection,
-            parent_domains,
             child_domains,
             0,
         )?;
@@ -430,7 +410,6 @@ fn measure_source_rect(
             child,
             parent_projection,
             child_projection,
-            parent_domains,
             child_domains,
             1,
         )?;
@@ -459,62 +438,25 @@ fn measure_source_rect(
             "inset source_window projects to an empty parent frame".into(),
         ));
     }
-    Ok((PixelRect::new(x0, x1, y0, y1), connectors))
-}
-
-pub(crate) fn measure_source_mark(
-    root: &Root<'_>,
-    parent_id: &PlotOccurrenceId,
-    parent_frame: AxisFrame<'_>,
-    request: SourceRequest<'_>,
-    child_plot: &MeasuredPlotPlan,
-    child_outer: PixelRect,
-) -> Result<Option<MeasuredSourceMark>, Error> {
-    if request.source_window.is_none() && !request.connectors {
-        return Ok(None);
-    }
-    let parent = root.plot(parent_id)?;
-    let child = root.plot(&child_plot.plot_id)?;
-    let child_projection = &child_plot.result.layout.projection;
-    let child_domains = [child_plot.result.x_domain, child_plot.result.y_domain];
-    let (source_rect, draw_connectors) = measure_source_rect(
-        parent,
-        child,
-        parent_frame,
-        AxisFrame {
-            projection: child_projection,
-            domains: child_domains,
-        },
-        request,
-    )?;
-    let gaps = gap_rectangles(parent_frame.projection);
-    let frame = split_all(
+    let (x_breaks, y_breaks) = canvas_breaks(parent_projection)?;
+    let clip = parent_projection.panel_box();
+    let frame = split_segments(
         [
-            (
-                Point2D::new(source_rect.x0, source_rect.y1),
-                Point2D::new(source_rect.x1, source_rect.y1),
-            ),
-            (
-                Point2D::new(source_rect.x0, source_rect.y0),
-                Point2D::new(source_rect.x1, source_rect.y0),
-            ),
-            (
-                Point2D::new(source_rect.x0, source_rect.y0),
-                Point2D::new(source_rect.x0, source_rect.y1),
-            ),
-            (
-                Point2D::new(source_rect.x1, source_rect.y0),
-                Point2D::new(source_rect.x1, source_rect.y1),
-            ),
+            (Point2D::new(x0, y1), Point2D::new(x1, y1)),
+            (Point2D::new(x0, y0), Point2D::new(x1, y0)),
+            (Point2D::new(x0, y0), Point2D::new(x0, y1)),
+            (Point2D::new(x1, y0), Point2D::new(x1, y1)),
         ],
-        &gaps,
-    );
-    let connectors = if draw_connectors {
+        clip,
+        &x_breaks,
+        &y_breaks,
+    )?;
+    let connectors = if connectors {
         let source_corners = [
-            Point2D::new(source_rect.x0, source_rect.y1),
-            Point2D::new(source_rect.x1, source_rect.y1),
-            Point2D::new(source_rect.x1, source_rect.y0),
-            Point2D::new(source_rect.x0, source_rect.y0),
+            Point2D::new(x0, y1),
+            Point2D::new(x1, y1),
+            Point2D::new(x1, y0),
+            Point2D::new(x0, y0),
         ];
         let child_corners = [
             Point2D::new(child_outer.x0, child_outer.y1),
@@ -522,7 +464,12 @@ pub(crate) fn measure_source_mark(
             Point2D::new(child_outer.x1, child_outer.y0),
             Point2D::new(child_outer.x0, child_outer.y0),
         ];
-        split_all(source_corners.into_iter().zip(child_corners), &gaps)
+        split_segments(
+            source_corners.into_iter().zip(child_corners),
+            clip,
+            &x_breaks,
+            &y_breaks,
+        )?
     } else {
         Vec::new()
     };

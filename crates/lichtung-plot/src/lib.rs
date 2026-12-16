@@ -137,7 +137,6 @@ pub type Drawing = Plot<kind::Drawing>;
 
 pub use builder::{InsetOptions, Plot};
 pub use canvas::Canvas;
-pub use coordinates::AxisWindow2D;
 pub use elements::{Element, Layer};
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;

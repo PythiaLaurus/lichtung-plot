@@ -676,6 +676,54 @@ impl Projection {
             .map_or(&[], crate::coordinates::scale::PiecewiseBreakMap::gaps)
     }
 
+    /// Scaled gap boundaries for one axis, matching the frozen break map.
+    pub(crate) fn axis_scaled_gaps(&self, side: AxisSide) -> impl Iterator<Item = (f64, f64)> + '_ {
+        let map = self.transforms.as_ref().and_then(|transforms| match side {
+            AxisSide::Bottom => transforms.x_break_map.as_ref(),
+            AxisSide::Left => transforms.y_break_map.as_ref(),
+        });
+        map.into_iter()
+            .flat_map(crate::coordinates::scale::PiecewiseBreakMap::scaled_gaps)
+    }
+
+    /// Project an already-scaled axis coordinate through the frozen axis mapping.
+    pub(crate) fn try_project_scaled_axis(
+        &self,
+        side: AxisSide,
+        scaled: f64,
+    ) -> Result<f64, crate::Error> {
+        if !scaled.is_finite() {
+            return Err(crate::Error::Data(
+                "projected placement coordinates must be finite".into(),
+            ));
+        }
+        self.validate_pixel_box()?;
+        self.validate_axis(side)?;
+        let mapping = self.axis_mapping(side);
+        let (start, end) = match side {
+            AxisSide::Bottom => {
+                let (x0, x1, _, _) = self.pixel_box;
+                (x0, x1)
+            }
+            AxisSide::Left => {
+                let (_, _, y0, y1) = self.pixel_box;
+                (y0, y1)
+            }
+        };
+        let px = mapping.project_scaled(
+            scaled,
+            start,
+            end,
+            self.category_counts[usize::from(side == AxisSide::Left)],
+        );
+        if !px.is_finite() {
+            return Err(crate::Error::Data(
+                "axis gap cannot be projected into the panel domain".into(),
+            ));
+        }
+        Ok(px)
+    }
+
     /// Invert a math-style canvas pixel position `(px, py)` back into raw scientific `(x, y)`.
     /// Returns `None` if outside the panel box, inside an open axis break gap, or outside the inverse domain.
     #[must_use]

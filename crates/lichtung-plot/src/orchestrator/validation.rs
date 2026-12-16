@@ -39,6 +39,12 @@ impl PlotDescription {
         let Some(window) = source_window else {
             return Ok(());
         };
+        if !self.coordinates_spec().is_cartesian() {
+            return Err(Error::Data(
+                "inset source_window cannot project through a custom 2D coordinate transform"
+                    .into(),
+            ));
+        }
         for side in 0..2 {
             let (axis, spec, window) = if side == 0 {
                 ("x-axis", self.x_axis_spec(), window.get_x())
@@ -51,6 +57,15 @@ impl PlotDescription {
                         "{axis}: inset source_window cannot be projected through a custom function scale without rerunning parent callbacks"
                     )
                     .into(),
+                ));
+            }
+            if self
+                .automatic_axis_category_values(self.kind(), side == 0)
+                .is_some()
+            {
+                return Err(Error::Data(
+                    format!("{axis}: inset source_window cannot address a categorical parent axis")
+                        .into(),
                 ));
             }
             let bounds = [window.lower(), window.upper()];
@@ -67,13 +82,42 @@ impl PlotDescription {
                         .into(),
                     ));
                 }
-            } else if bounds.iter().any(|bound| bound.as_numeric().is_none()) {
-                return Err(Error::Data(
-                    format!(
-                        "{axis}: inset source_window requires numeric bounds for the parent numeric axis"
-                    )
-                    .into(),
-                ));
+            } else {
+                let (Some(lower), Some(upper)) = (bounds[0].as_numeric(), bounds[1].as_numeric())
+                else {
+                    return Err(Error::Data(
+                        format!(
+                            "{axis}: inset source_window requires numeric bounds for the parent numeric axis"
+                        )
+                        .into(),
+                    ));
+                };
+                for value in [lower, upper] {
+                    if spec.breaks.iter().any(|b| b.contains_open(value)) {
+                        return Err(Error::Data(
+                            format!(
+                                "{axis}: inset source_window coordinate {value} lies inside an open axis break"
+                            )
+                            .into(),
+                        ));
+                    }
+                    let projected = spec.scale.forward(value).map_err(|error| {
+                        Error::Data(
+                            format!(
+                                "{axis}: inset source_window coordinate {value} cannot be projected: {error}"
+                            )
+                            .into(),
+                        )
+                    })?;
+                    if !projected.is_finite() {
+                        return Err(Error::Data(
+                            format!(
+                                "{axis}: inset source_window coordinate {value} projected to a non-finite parent coordinate"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
             }
         }
         Ok(())

@@ -3199,19 +3199,28 @@ correspond; (4) an explicit `source_window` with `connectors(true)` marks that p
 draws four corner connectors, allowing different parent/child scientific coordinates while
 leaving the child window untouched. Explicit windows are projected on the winning parent axes
 (including reversed, temporal and built-in log/nonlinear scales), remain clipped to the parent
-plotting area and ancestor inset clips, and never retrain or expand a domain. Open-break gaps
-split frame and connector segments so no stroke crosses a gap. Explicit windows that cannot be
-projected on the actual parent axes (wrong temporal kind or numeric/temporal mismatch,
-categorical axis, endpoint inside an open break, non-finite/invalid scale domain, degenerate
-projected frame) fail explicitly, as do parent custom function scales or joint custom 2D
-transforms because projecting would rerun user callbacks or approximate them. Automatic
-inference requires the same continuous axis family and equal built-in `AxisScale` on each side
-(equal temporal kind for temporal axes); categorical axes, differing parent/child scales or axis
-families, custom function scales and custom 2D transforms report the missing explicit parent
-region and direct the caller to provide `source_window` or disable connectors. Source geometry
-is computed once from the same prepared parent and child final projections without re-running
-child preparation or user callbacks and without substituting sample extrema for actual auto
-windows.
+plotting area and ancestor inset clips, and never retrain or expand a domain. Frame and connector
+segments are clipped exactly to the visible parent plotting area, so even a source window far
+outside the parent domain keeps precisely clipped visible edges. Open-break gaps subtract only
+their open strips from those clipped segments, preserving strokes on break-boundary endpoints;
+canvas-space gap bounds and projected window endpoints are taken from the same frozen parent
+projection so no stroke crosses a gap and boundary edges are not lost. Statically detectable
+explicit-window errors (wrong temporal kind or numeric/temporal mismatch, categorical axis,
+invalid built-in scale domain, endpoint inside an open break, parent custom function scale or
+joint custom 2D transform) fail at attachment and are checked again against the final parent
+configuration before preparation; projection-dependent errors such as a non-finite or degenerate
+projected frame fail during preparation. Parent custom function scales and joint custom 2D
+transforms always fail explicitly because projecting would rerun user callbacks or approximate
+them. Automatic inference requires the same continuous axis family and equal built-in
+`AxisScale` on each side (equal temporal kind for temporal axes), converting exact child
+temporal windows through the parent temporal origin; categorical axes, differing parent/child
+scales or axis families, custom function scales and custom 2D transforms report the missing
+explicit parent region and direct the caller to provide `source_window` or disable connectors.
+No physical-unit compatibility is inferred yet: mutable display titles and data-column names are
+never treated as scientific units, so only the actual prepared axis types, scales and temporal
+frames decide automatic correspondence. Source geometry is computed once from the same prepared
+parent and child final projections without re-running child preparation or user callbacks and
+without substituting sample extrema for actual auto windows.
 
 Each inset child is registered in the same root preparation, font census, feedback, freeze,
 replay and picking operation as its parent, with its own single-plot registration, axes, guides,
