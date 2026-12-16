@@ -282,9 +282,19 @@ pub(crate) struct RailSplit {
     pub(crate) tracks: Vec<RailTrack>,
 }
 
+fn zero_quanta(len: usize, label: &str) -> Result<Vec<i64>> {
+    let mut out = Vec::new();
+    fit::reserve(&mut out, len, label)?;
+    for _ in 0..len {
+        crate::operation::check()?;
+        out.push(0);
+    }
+    Ok(out)
+}
+
 fn shrink(
-    hard: &[i64],
-    desired: &[i64],
+    mut hard: Vec<i64>,
+    desired: Vec<i64>,
     capacity: i128,
     indices: &[usize],
     plot_address: &ComponentAddress,
@@ -293,7 +303,7 @@ fn shrink(
     let hard_sum: i128 = hard.iter().map(|&value| i128::from(value)).sum();
     let desired_sum: i128 = desired.iter().map(|&value| i128::from(value)).sum();
     if capacity >= desired_sum {
-        return Ok(FitOutcome::Measured(desired.to_vec()));
+        return Ok(FitOutcome::Measured(desired));
     }
     if capacity < hard_sum {
         let mut remaining = capacity;
@@ -318,31 +328,29 @@ fn shrink(
             ),
         )));
     }
-    let mut out = hard.to_vec();
     let remaining = capacity - hard_sum;
-    let flex: Vec<i64> = desired
-        .iter()
-        .zip(hard)
-        .map(|(&high, &low)| (high - low).max(0))
-        .collect();
+    let mut flex = Vec::new();
+    fit::reserve(&mut flex, desired.len(), "component rail shrink flex")?;
+    for (&high, &low) in desired.iter().zip(&hard) {
+        crate::operation::check()?;
+        flex.push((high - low).max(0));
+    }
     let flex_sum: i128 = flex.iter().map(|&value| i128::from(value)).sum();
     if remaining <= 0 || flex_sum <= 0 {
-        return Ok(FitOutcome::Measured(out));
+        return Ok(FitOutcome::Measured(hard));
     }
     let remaining = u128::try_from(remaining)
         .map_err(|_| Error::Render("component rail shrink capacity overflowed".into()))?;
     let flex_sum = u128::try_from(flex_sum)
         .map_err(|_| Error::Render("component rail shrink capacity overflowed".into()))?;
-    let mut floors = Vec::new();
     let mut remainders = Vec::new();
-    fit::reserve(&mut floors, flex.len(), "component rail shrink floors")?;
     fit::reserve(
         &mut remainders,
         flex.len(),
         "component rail shrink remainders",
     )?;
     let mut used = 0_u128;
-    for (position, (&flexible, &low)) in flex.iter().zip(hard).enumerate() {
+    for (position, &flexible) in flex.iter().enumerate() {
         crate::operation::check()?;
         let flexible = u128::try_from(flexible)
             .map_err(|_| Error::Render("component rail shrink width overflowed".into()))?;
@@ -353,10 +361,11 @@ fn shrink(
         let remainder = product % flex_sum;
         let delta = i64::try_from(floor)
             .map_err(|_| Error::Render("component rail shrink width overflowed".into()))?;
+        let low = hard[position];
         let value = low
             .checked_add(delta)
             .ok_or_else(|| Error::Render("component rail shrink width overflowed".into()))?;
-        floors.push(value);
+        hard[position] = value;
         remainders.push((remainder, position));
         used = used
             .checked_add(floor)
@@ -372,17 +381,15 @@ fn shrink(
             break;
         }
         crate::operation::check()?;
-        if floors[position] < desired[position] {
-            floors[position] = floors[position]
+        if hard[position] < desired[position] {
+            hard[position] = hard[position]
                 .checked_add(1)
                 .ok_or_else(|| Error::Render("component rail shrink width overflowed".into()))?;
             leftover -= 1;
         }
     }
-    out = floors;
-    Ok(FitOutcome::Measured(out))
+    Ok(FitOutcome::Measured(hard))
 }
-
 struct HorizontalAllocation {
     content_width: i64,
     widths: Vec<i64>,
@@ -425,7 +432,7 @@ fn allocate_horizontal(
     }
     let capacity =
         i128::from(total_width) - i128::from(effective_minimum) - i128::from(visible_gaps);
-    let widths = match shrink(&hard, &preferred, capacity, &indices, plot_address, "wide")? {
+    let widths = match shrink(hard, preferred, capacity, &indices, plot_address, "wide")? {
         FitOutcome::Measured(widths) => widths,
         FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
     };
@@ -443,8 +450,9 @@ fn allocate_horizontal(
             "Plot component rails leave no plot content width",
         )));
     }
-    let mut widths_by_rail = vec![0_i64; set.rails.len()];
+    let mut widths_by_rail = zero_quanta(set.rails.len(), "Plot rail width table")?;
     for (&index, &width) in indices.iter().zip(&widths) {
+        crate::operation::check()?;
         widths_by_rail[index] = width;
     }
     Ok(FitOutcome::Measured(HorizontalAllocation {
@@ -592,8 +600,8 @@ pub(crate) fn allocate_tracks(
     let vertical_capacity =
         i128::from(total_height) - i128::from(effective_min_height) - i128::from(visible_gaps);
     let heights = match shrink(
-        &hard_heights,
-        &desired_heights,
+        hard_heights,
+        desired_heights,
         vertical_capacity,
         &tb_indices,
         plot_address,
@@ -602,8 +610,9 @@ pub(crate) fn allocate_tracks(
         FitOutcome::Measured(heights) => heights,
         FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
     };
-    let mut heights_by_rail = vec![0_i64; rails.rails.len()];
+    let mut heights_by_rail = zero_quanta(rails.rails.len(), "Plot rail height table")?;
     for (&index, &height) in tb_indices.iter().zip(&heights) {
+        crate::operation::check()?;
         heights_by_rail[index] = height;
     }
     let mut left_total = 0_i64;
@@ -657,12 +666,15 @@ pub(crate) fn allocate_tracks(
     }
     let mut tracks = Vec::new();
     fit::reserve(&mut tracks, rails.rails.len(), "Plot rail tracks")?;
-    tracks.resize_with(rails.rails.len(), || RailTrack {
-        index: 0,
-        side: AxisSide::Right,
-        gap: 0.0,
-        track: PixelRect::new(0.0, 0.0, 0.0, 0.0),
-    });
+    for _ in 0..rails.rails.len() {
+        crate::operation::check()?;
+        tracks.push(RailTrack {
+            index: 0,
+            side: AxisSide::Right,
+            gap: 0.0,
+            track: PixelRect::new(0.0, 0.0, 0.0, 0.0),
+        });
+    }
     let mut left_cursor = content_left;
     let mut right_cursor = content_right;
     let mut bottom_cursor = content_bottom;
