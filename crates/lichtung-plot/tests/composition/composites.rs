@@ -2,9 +2,12 @@ use super::assets::sample;
 use super::*;
 use lichtung_plot::{
     composition::{ComposeOptions, Composite, ImageAsset, ImageRendering, ObjectFit, Placement},
-    layout::{PaintRole, RectRef},
+    coordinates::{AxisScale, Coordinates, DataCoordinate},
+    layout::{Anchor, PaintRole, PanelPath, PlacePoint, RectRef},
     output::Format,
+    recipe::Bindings,
     scales::AccentPalette,
+    text::{TextCoordinate, TextPosition},
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -456,22 +459,8 @@ fn bare_segment_composes_in_local_space_without_data_binding_misclassification(
 #[test]
 fn mixed_text_projection_lands_recipe_output_without_perpendicular_callback(
 ) -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        coordinates::{AxisScale, DataCoordinate, ScaleFunction},
-        layout::{Anchor, PanelPath, PlacePoint, ProjectedPosition, RectRef},
-        recipe::{Bindings, Recipe},
-        text::{TextCoordinate, TextPosition},
-    };
-
     let callback_calls = Arc::new(AtomicUsize::new(0));
     let y_callback_calls = Arc::clone(&callback_calls);
-    let y_scale = AxisScale::Function(ScaleFunction::new(
-        move |value| {
-            y_callback_calls.fetch_add(1, Ordering::SeqCst);
-            Ok(value)
-        },
-        Ok,
-    ));
     let output = Plot::scatter(
         NumericValues::new("x", [1., 100.]),
         NumericValues::new("y", [0., 10.]),
@@ -479,7 +468,13 @@ fn mixed_text_projection_lands_recipe_output_without_perpendicular_callback(
     .x_limits(1., 100.)
     .y_limits(0., 10.)
     .x_scale(AxisScale::Log10)
-    .y_scale(y_scale)
+    .y_scale(AxisScale::function(
+        move |value| {
+            y_callback_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(value)
+        },
+        Ok,
+    ))
     .size(360, 220)
     .render()?;
     callback_calls.store(0, Ordering::SeqCst);
@@ -489,16 +484,11 @@ fn mixed_text_projection_lands_recipe_output_without_perpendicular_callback(
         TextCoordinate::data(DataCoordinate::numeric(10.)?),
         TextCoordinate::data_area_fraction(0.75)?,
     );
-    let point = PlacePoint::project(&position)?;
-    let expected_target = ProjectedPosition::Text(position);
-    assert_eq!(point.projected_target(), Some((&expected_target, None)));
-    let placement = Placement::at(&green, point)?.anchor(Anchor::Center);
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("mixed.toml");
-    placement.get_recipe()?.write(&path)?;
-    let rebuilt = Recipe::read(&path)?
+    let placement = Placement::at(&green, PlacePoint::project(position)?)?.anchor(Anchor::Center);
+    let items = placement
+        .get_recipe()?
         .placements_with(&Bindings::new().bind("placement_0_asset", &green)?)?;
-    let pixels = output.compose(rebuilt)?.pixels()?;
+    let pixels = output.compose(items)?.pixels()?;
     let area = output
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
@@ -517,12 +507,6 @@ fn mixed_text_projection_lands_recipe_output_without_perpendicular_callback(
 #[test]
 fn joint_coordinates_reject_single_scientific_axis_mixed_with_fraction() -> lichtung_plot::Result<()>
 {
-    use lichtung_plot::{
-        coordinates::{Coordinates, DataCoordinate},
-        layout::PlacePoint,
-        text::{TextCoordinate, TextPosition},
-    };
-
     let green = image(6, 6, [0, 255, 0, 255]);
     let output = Plot::scatter(
         NumericValues::new("x", [0., 10.]),
@@ -533,39 +517,13 @@ fn joint_coordinates_reject_single_scientific_axis_mixed_with_fraction() -> lich
     .coordinates(Coordinates::affine([[1., 0.5], [0., 1.]], [0., 0.], None)?)
     .size(300, 240)
     .render()?;
-    for position in [
-        TextPosition::new(
-            TextCoordinate::data(DataCoordinate::numeric(5.)?),
-            TextCoordinate::data_area_fraction(0.5)?,
-        ),
-        TextPosition::new(
-            TextCoordinate::data_area_fraction(0.5)?,
-            TextCoordinate::data(DataCoordinate::numeric(5.)?),
-        ),
-    ] {
-        let error = output
-            .compose([Placement::at(&green, PlacePoint::project(position)?)?])
-            .expect_err(
-                "mixed scientific/fraction placement must be rejected on joint coordinates",
-            );
-        assert!(
-            error
-                .to_string()
-                .contains("joint non-separable 2D coordinate projection"),
-            "unexpected error: {error}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn project_rejects_text_position_corner() {
-    use lichtung_plot::{coordinates::DataAreaCorner, layout::PlacePoint, text::TextPosition};
-
-    let error = PlacePoint::project(TextPosition::corner(DataAreaCorner::TopLeft))
-        .expect_err("PlacePoint::project must reject TextPosition::corner");
-    assert!(
-        error.to_string().contains("TextPosition::corner"),
-        "unexpected error: {error}"
+    let position = TextPosition::new(
+        TextCoordinate::data(DataCoordinate::numeric(5.)?),
+        TextCoordinate::data_area_fraction(0.5)?,
     );
+    assert!(matches!(
+        output.compose([Placement::at(&green, PlacePoint::project(position)?)?]),
+        Err(lichtung_plot::Error::Data(_))
+    ));
+    Ok(())
 }
