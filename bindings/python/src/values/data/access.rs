@@ -11,7 +11,7 @@ use lichtung_plot::{
     layout::{FacetCell, MarginalRegion, PanelPath, PanelSlot},
 };
 use pyo3::{
-    exceptions::{PyAttributeError, PyTypeError},
+    exceptions::PyTypeError,
     prelude::*,
     types::{PyBool, PyInt, PyString, PyTuple},
 };
@@ -343,8 +343,7 @@ fn logical_positions<'py>(
 ) -> PyResult<Vec<usize>> {
     let original = values
         .map(|value| {
-            if value.is_instance_of::<PyBool>() || crate::input::instance(&value, "numpy", "bool_")?
-            {
+            if value.is_instance_of::<PyBool>() {
                 return Err(PyTypeError::new_err(
                     "a logical address requires an integer",
                 ));
@@ -352,23 +351,13 @@ fn logical_positions<'py>(
             let indexed = if value.is_instance_of::<PyInt>() {
                 value
             } else {
-                match value.call_method0("__index__") {
-                    Ok(indexed) => {
-                        if indexed.is_instance_of::<PyBool>() || !indexed.is_instance_of::<PyInt>()
-                        {
-                            return Err(PyTypeError::new_err(
-                                "a logical address requires an integer",
-                            ));
-                        }
-                        indexed
-                    }
-                    Err(error) if error.is_instance_of::<PyAttributeError>(value.py()) => {
-                        return Err(PyTypeError::new_err(
-                            "a logical address requires an integer",
-                        ));
-                    }
-                    Err(error) => return Err(error),
+                if crate::input::instance(&value, "numpy", "bool_")? {
+                    return Err(PyTypeError::new_err(
+                        "a logical address requires an integer",
+                    ));
                 }
+                let operator = value.py().import("operator")?;
+                operator.getattr("index")?.call1((value,))?
             };
             super::exact_integer(&indexed)
         })

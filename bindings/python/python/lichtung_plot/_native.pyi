@@ -3,7 +3,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Seq
 from datetime import date, date as _date, datetime, timedelta
 from os import PathLike
 from pathlib import Path
-from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, TypeAlias, TypeVar, final, overload
+from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, SupportsIndex, TypeAlias, TypeVar, final, overload
 
 from ._owners import (
     _Array,
@@ -4823,7 +4823,7 @@ class LegendRef:
         target: Literal["point", "line", "fill"] | None = None,
         unit: Literal["observation", "series", "aggregate", "bin", "single"] | None = None,
         domain: tuple[float, float] | None = None,
-        owner: PanelPath | str | tuple[int, int] | None = None,
+        owner: PanelPath | str | tuple[SupportsIndex, SupportsIndex] | None = None,
     ) -> LegendRef: ...
     def entry(self, value: RawKey) -> LegendRef: ...
     def entry_pair(self, pairs: Sequence[tuple[RawKey, RawKey]]) -> LegendRef: ...

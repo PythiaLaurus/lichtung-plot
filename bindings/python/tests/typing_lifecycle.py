@@ -284,8 +284,13 @@ def guide_panel_contract(guide: GuideHit) -> None:
         LegendRef,
     )
     assert_type(LegendRef.group("colorbar", domain=(0, 1)), LegendRef)
+    class PanelIndex:
+        def __index__(self) -> int:
+            return 0
+
     assert_type(LegendRef.group("entries", owner="panel"), LegendRef)
     assert_type(LegendRef.group("entries", owner=(0, 1)), LegendRef)
+    assert_type(LegendRef.group("entries", owner=(PanelIndex(), PanelIndex())), LegendRef)
     assert_type(LegendRef.group("entries", owner=PanelPath.root().panel("panel")), LegendRef)
     assert_type(LegendRef.group("alpha").alpha_interval(None, 2.5), LegendRef)
     assert_type(LegendRef.group("entries").entry_pair([(True, 1), ("site", "A")]), LegendRef)
