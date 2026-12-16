@@ -258,9 +258,22 @@ with no Canvas outer padding or fabricated title. Direct sources use Publication
 an editable Canvas reserved-slot placement inherits its actual parent theme.
 Box or slot placement without explicit `fit` relayouts the guide under the
 target constraints; explicit `fit` lays out the natural guide viewport first
-and then scales it. Automatic routes (`Legend.shared()` and
-`Legend::from_panel(...)`) remain owned by their Canvas and are rejected in
-composition; recipes reject authored guide placements.
+and then scales it. On a frozen native `Output` base, Rust final composition
+also copies owner-dependent guides:
+`Placement::at/boxed/in_slot(Legend::shared() | Legend::from_panel(path), ...)`
+freezes the accepted effective legend without retaining or rerunning formatter,
+edit or build callbacks and leaves the base unchanged. `Legend::shared()`
+copies only the root Canvas Shared legend; nested-Canvas Shared legends stay
+local. `Legend::from_panel(path)` resolves the full canonical Plot owner path
+across nested Canvas grids and free panels, including downward cross-level
+route sources, repeated mounts, static inset children and actual Marginal
+regions selecting their owning Plot's legend, and rejects non-Plot owners,
+forged subpaths, and absent or hidden legends. The new
+placement reflows through native guide measurement/fit and fails on hard fit
+misses. Editable Canvas `panel_placement` still rejects these routes (use
+Canvas routing); recipes reject authored guide placements. Python final
+composition does not expose or promise this frozen legend copy and continues
+to reject automatic routes.
 
 ```python
 from lichtung_plot import Color

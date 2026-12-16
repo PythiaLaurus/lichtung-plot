@@ -169,7 +169,8 @@ fn render_scene_captured(
                 .layout_report
                 .clone()
                 .expect("native accepted layout"),
-        );
+        )
+        .with_captured_legends(frozen.plan().captured_legends.clone());
     let frozen_fonts = scene.native_frozen_fonts();
     scene = scene.with_drawn_registry(drawn.finish(frozen_fonts.clone()));
     let mut pick_builder = if capture_picking {
@@ -278,7 +279,8 @@ pub(crate) fn capture_selected(
         retained_fonts.as_ref(),
     );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
-    let capture = Some((report, texts));
+    let captured_legends = crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new);
+    let capture = Some((report, texts, captured_legends));
     capture_calls(
         plan.size,
         verifier,

@@ -1499,6 +1499,7 @@ fn measure_uncached(
             .theme
             .get_font_size(),
         descriptor,
+        placement,
         metrics: Arc::new(metrics),
         available_width: assignment.width,
         available_height: assignment.height,

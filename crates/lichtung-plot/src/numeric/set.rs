@@ -117,6 +117,16 @@ impl FormattedSet {
         )
     }
 
+    pub(crate) fn detached(&self) -> Result<Self> {
+        let mut copy = self.try_copy()?;
+        copy.context = self
+            .context
+            .as_ref()
+            .map(|context| crate::data::source::source_arc(context.without_callbacks()))
+            .transpose()?;
+        Ok(copy)
+    }
+
     pub(crate) fn try_copy(&self) -> Result<Self> {
         Ok(Self {
             members: crate::data::source::collect_source(self.members.iter().cloned().map(Ok))?,

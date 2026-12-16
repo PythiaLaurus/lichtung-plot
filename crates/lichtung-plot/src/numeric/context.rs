@@ -360,6 +360,21 @@ pub(crate) struct ContextInfo {
     pub(crate) window: Option<[(u64, u64); 2]>,
 }
 
+impl ContextInfo {
+    /// Clone the complete semantic context without retaining user callbacks.
+    pub(crate) fn without_callbacks(&self) -> Self {
+        let mut copy = self.clone();
+        if copy
+            .generation
+            .as_ref()
+            .is_some_and(crate::coordinates::TickGeneration::is_function)
+        {
+            copy.generation = None;
+        }
+        copy
+    }
+}
+
 /// Ordered complete semantic input and nonrecursive built-in helper.
 #[derive(Debug, Clone)]
 pub struct NumericSetContext<'a> {

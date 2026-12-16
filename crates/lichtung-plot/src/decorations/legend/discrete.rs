@@ -66,7 +66,48 @@ pub(crate) enum GuideSectionBody {
     AuthoredAlpha(Arc<super::alpha::PreparedAuthoredAlphaSection>),
 }
 
+impl PreparedGuideEntry {
+    pub(crate) fn detached(&self) -> Result<Self> {
+        crate::operation::checkpoint()?;
+        Ok(Self {
+            identity: self.identity.clone(),
+            display_label: std::sync::Arc::clone(&self.display_label),
+            key: self.key.detached()?,
+            sources: std::sync::Arc::clone(&self.sources),
+        })
+    }
+}
+
 impl PreparedGuideSection {
+    pub(crate) fn detached(&self) -> Result<Self> {
+        crate::operation::checkpoint()?;
+        let body = match &self.body {
+            GuideSectionBody::Swatches(strip) => GuideSectionBody::Swatches(strip.clone()),
+            GuideSectionBody::Symbols(entries) => {
+                let entries = crate::data::source::collect_source(
+                    entries.iter().map(PreparedGuideEntry::detached),
+                )?;
+                GuideSectionBody::Symbols(shared_slice(entries)?)
+            }
+            GuideSectionBody::Symbol(key) => {
+                GuideSectionBody::Symbol(crate::data::source::source_arc(key.detached()?)?)
+            }
+            GuideSectionBody::ContinuousColor(color) => GuideSectionBody::ContinuousColor(
+                crate::data::source::source_arc(color.detached()?)?,
+            ),
+            GuideSectionBody::Alpha(alpha) => GuideSectionBody::Alpha(alpha.detached()?),
+            GuideSectionBody::AuthoredAlpha(alpha) => {
+                GuideSectionBody::AuthoredAlpha(alpha.detached()?)
+            }
+        };
+        Ok(Self {
+            identity: self.identity.clone(),
+            display_title: self.display_title.clone(),
+            orientation: self.orientation,
+            body,
+        })
+    }
+
     pub(crate) fn is_horizontal(&self, placement: super::GuidePlacement) -> bool {
         self.orientation.map_or_else(
             || placement.horizontal(),
@@ -1499,6 +1540,19 @@ fn merge_entry(
 }
 
 impl PreparedGuide {
+    /// Copy the final resolved guide without retaining formatter or build callbacks.
+    pub(crate) fn detached(&self) -> Result<Arc<Self>> {
+        let sections = crate::data::source::collect_source(self.sections.iter().map(|section| {
+            crate::operation::checkpoint()?;
+            section.detached()
+        }))?;
+        crate::data::source::source_arc(Self {
+            composition: self.composition,
+            counts: self.counts,
+            sections: shared_slice(sections)?,
+        })
+    }
+
     pub(crate) fn continuous(&self) -> Option<&Arc<super::descriptor::ContinuousDescriptor>> {
         self.sections
             .iter()
