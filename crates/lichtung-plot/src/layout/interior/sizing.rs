@@ -291,7 +291,7 @@ pub(crate) fn combined_body_minimum(
 ) -> Result<(f64, f64), Error> {
     let body =
         super::intrinsic_body_minimum_for_ranges(registered, intrinsic, operation, theme, ranges)?;
-    let envelope = crate::layout::rail::envelope(intrinsic.rail_set());
+    let envelope = crate::layout::rail::envelope(intrinsic.rail_set())?;
     Ok(envelope.hard(body))
 }
 
@@ -318,7 +318,7 @@ pub(crate) fn combined_body_preference(
         theme,
         body_hard,
     )?;
-    let envelope = crate::layout::rail::envelope(intrinsic.rail_set());
+    let envelope = crate::layout::rail::envelope(intrinsic.rail_set())?;
     let hard = envelope.hard(body_hard);
     let preferred = envelope.preferred(body_pref);
     Ok((
@@ -659,7 +659,7 @@ pub(crate) fn plot_size(
     let registered = Some(occurrence);
     let content_hard =
         plot.intrinsic_body_minimum(registered, intrinsic, operation, theme, None)?;
-    let rails = crate::layout::rail::envelope(intrinsic.rail_set());
+    let rails = crate::layout::rail::envelope(intrinsic.rail_set())?;
     let preference = body_preference(plot, registered, intrinsic, operation, theme, content_hard)?;
     let (title_size, title_extent) = axis_title_preference(registered, theme, 0)?;
     let lengths = theme

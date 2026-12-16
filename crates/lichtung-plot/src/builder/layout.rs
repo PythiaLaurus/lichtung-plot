@@ -28,7 +28,7 @@ pub(crate) fn measure_root_frame(
     let body_minimum = crate::layout::interior::intrinsic_body_minimum(
         registered, domains, intrinsic, operation, request,
     )?;
-    let minimum = crate::layout::rail::envelope(intrinsic.rail_set()).hard(body_minimum);
+    let minimum = crate::layout::rail::envelope(intrinsic.rail_set())?.hard(body_minimum);
     let source = registered.source;
     let mut root = RootFramePlan::measure(
         size.layout_dimensions()?,

@@ -1,9 +1,11 @@
 //! Parent-owned track allocation for Plot-attached local Element rails.
 
-use crate::canvas::element_panel::{PlotRailSet, PreparedPlotRail};
+use crate::canvas::element_panel::PlotRailSet;
 use crate::coordinates::AxisSide;
 use crate::layout::fit::{self, FitOutcome, FitScope};
-use crate::layout::kernel::{AddressRole, ComponentAddress, FitKind};
+use crate::layout::kernel::{
+    AddressRole, ComponentAddress, FitKind, LayoutScalar, SpatialRounding,
+};
 use crate::layout::PixelRect;
 use crate::text::TextRequestContext;
 use crate::{Error, Result};
@@ -36,84 +38,212 @@ impl RailEnvelope {
     }
 }
 
-fn requirement(rail: &PreparedPlotRail) -> ((f64, f64), (f64, f64)) {
-    rail.intrinsic
-        .hard_and_preferred()
-        .unwrap_or(((0.0, 0.0), (0.0, 0.0)))
+#[derive(Clone, Copy)]
+struct RailReq {
+    hard_w: i64,
+    hard_h: i64,
+    pref_w: i64,
+    pref_h: i64,
+    gap: i64,
 }
 
-pub(crate) fn envelope(set: Option<&PlotRailSet>) -> RailEnvelope {
-    let mut out = RailEnvelope::default();
-    let Some(set) = set else { return out };
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "rail lengths are checked i64 layout quanta converted back to bounded CSS pixels"
+)]
+fn css(quanta: i64) -> f64 {
+    quanta as f64 / 1024.0
+}
+
+fn checked_add(a: i64, b: i64, label: &str) -> Result<i64> {
+    i64::try_from(i128::from(a) + i128::from(b))
+        .map_err(|_| Error::Render(format!("component rail {label} overflowed").into()))
+}
+
+fn checked_sub(a: i64, b: i64, label: &str) -> Result<i64> {
+    i64::try_from(i128::from(a) - i128::from(b))
+        .map_err(|_| Error::Render(format!("component rail {label} overflowed").into()))
+}
+
+fn required_quanta(value: f64, label: &str) -> Result<i64> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(Error::Render(
+            format!("component rail {label} must be finite and nonnegative").into(),
+        ));
+    }
+    let quanta = LayoutScalar::from_css_pixels(value, SpatialRounding::Ceil)?.quanta();
+    if quanta < 0 {
+        return Err(Error::Render(
+            format!("component rail {label} must be nonnegative").into(),
+        ));
+    }
+    Ok(quanta)
+}
+
+fn nearest_quanta(value: f64, label: &str) -> Result<i64> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(Error::Render(
+            format!("component rail {label} must be finite and nonnegative").into(),
+        ));
+    }
+    let quanta = LayoutScalar::from_css_pixels(value, SpatialRounding::NearestEven)?.quanta();
+    if quanta < 0 {
+        return Err(Error::Render(
+            format!("component rail {label} must be nonnegative").into(),
+        ));
+    }
+    Ok(quanta)
+}
+
+fn coordinate_quanta(value: f64, label: &str) -> Result<i64> {
+    if !value.is_finite() {
+        return Err(Error::Render(
+            format!("component rail {label} must be finite").into(),
+        ));
+    }
+    Ok(LayoutScalar::from_css_pixels(value, SpatialRounding::NearestEven)?.quanta())
+}
+
+fn rail_address(plot: &ComponentAddress, index: usize) -> Result<ComponentAddress> {
+    plot.child(
+        AddressRole::ComponentRail,
+        u32::try_from(index)
+            .map_err(|_| Error::Render("component rail address overflowed".into()))?,
+    )
+}
+
+fn metrics(set: &PlotRailSet) -> Result<Vec<RailReq>> {
+    let mut out = Vec::new();
+    fit::reserve(&mut out, set.rails.len(), "Plot rail requirements")?;
     for rail in &set.rails {
-        let (hard, mut pref) = requirement(rail);
-        pref.0 = pref.0.max(hard.0);
-        pref.1 = pref.1.max(hard.1);
-        if rail.side.is_horizontal() {
-            out.top_bottom_hard_h += hard.1 + rail.gap;
-            out.top_bottom_pref_h += pref.1 + rail.gap;
-            out.top_bottom_hard_w = out.top_bottom_hard_w.max(hard.0);
-            out.top_bottom_pref_w = out.top_bottom_pref_w.max(pref.0);
-        } else {
-            out.left_right_hard_w += hard.0 + rail.gap;
-            out.left_right_pref_w += pref.0 + rail.gap;
-            out.left_right_hard_h = out.left_right_hard_h.max(hard.1);
-            out.left_right_pref_h = out.left_right_pref_h.max(pref.1);
-        }
+        crate::operation::check()?;
+        let ((hard_w, hard_h), (pref_w, pref_h)) = rail
+            .intrinsic
+            .hard_and_preferred()
+            .unwrap_or(((0.0, 0.0), (0.0, 0.0)));
+        let hard_w = required_quanta(hard_w, "hard width")?;
+        let hard_h = required_quanta(hard_h, "hard height")?;
+        let pref_w = nearest_quanta(pref_w, "preferred width")?.max(hard_w);
+        let pref_h = nearest_quanta(pref_h, "preferred height")?.max(hard_h);
+        let gap = nearest_quanta(rail.gap, "gap")?;
+        out.push(RailReq {
+            hard_w,
+            hard_h,
+            pref_w,
+            pref_h,
+            gap,
+        });
     }
-    out
+    Ok(out)
 }
 
-pub(crate) fn envelope_for_width(
-    set: Option<&PlotRailSet>,
-    total_width: f64,
-    minimum_content_width: f64,
-    request: &TextRequestContext<'_, '_>,
-    plot_address: &ComponentAddress,
-) -> Result<FitOutcome<(RailEnvelope, f64)>> {
-    let Some(set) = set else {
-        return Ok(FitOutcome::Measured((RailEnvelope::default(), total_width)));
-    };
-    let horizontal = match fit_horizontal(Some(set), total_width, minimum_content_width)? {
-        FitOutcome::Measured(fit) => fit,
-        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-    };
-    let content_width = (total_width - horizontal.total).max(0.0);
-    let mut lr_pos = 0usize;
-    let mut out = RailEnvelope::default();
-    for (index, rail) in set.rails.iter().enumerate() {
-        let (hard, mut pref) = requirement(rail);
-        pref.0 = pref.0.max(hard.0);
-        pref.1 = pref.1.max(hard.1);
-        let width = if rail.side.is_horizontal() {
-            content_width
-        } else {
-            let width = horizontal.widths.get(lr_pos).copied().unwrap_or(pref.0);
-            lr_pos += 1;
-            width
-        };
-        if rail.intrinsic.width_dependent() {
-            let address = rail_address(plot_address, index)?;
-            let scope = FitScope::new(&address, 0);
-            let measured = match rail.intrinsic.natural_height(width, &scope, request)? {
-                FitOutcome::Measured(height) => height,
-                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-            };
-            pref.1 = measured.max(hard.1);
-        }
-        if rail.side.is_horizontal() {
-            out.top_bottom_hard_h += hard.1 + rail.gap;
-            out.top_bottom_pref_h += pref.1 + rail.gap;
-            out.top_bottom_hard_w = out.top_bottom_hard_w.max(hard.0);
-            out.top_bottom_pref_w = out.top_bottom_pref_w.max(pref.0);
-        } else {
-            out.left_right_hard_w += hard.0 + rail.gap;
-            out.left_right_pref_w += pref.0 + rail.gap;
-            out.left_right_hard_h = out.left_right_hard_h.max(hard.1);
-            out.left_right_pref_h = out.left_right_pref_h.max(pref.1);
+#[derive(Clone, Copy, Default)]
+struct EnvelopeQuanta {
+    left_right_hard_w: i64,
+    left_right_pref_w: i64,
+    top_bottom_hard_h: i64,
+    top_bottom_pref_h: i64,
+    left_right_hard_h: i64,
+    left_right_pref_h: i64,
+    top_bottom_hard_w: i64,
+    top_bottom_pref_w: i64,
+}
+
+impl EnvelopeQuanta {
+    fn into_envelope(self) -> RailEnvelope {
+        RailEnvelope {
+            left_right_hard_w: css(self.left_right_hard_w),
+            left_right_pref_w: css(self.left_right_pref_w),
+            top_bottom_hard_h: css(self.top_bottom_hard_h),
+            top_bottom_pref_h: css(self.top_bottom_pref_h),
+            left_right_hard_h: css(self.left_right_hard_h),
+            left_right_pref_h: css(self.left_right_pref_h),
+            top_bottom_hard_w: css(self.top_bottom_hard_w),
+            top_bottom_pref_w: css(self.top_bottom_pref_w),
         }
     }
-    Ok(FitOutcome::Measured((out, content_width)))
+}
+
+struct MeasureContext<'a, 'b, 'c> {
+    request: &'a TextRequestContext<'b, 'c>,
+    plot_address: &'a ComponentAddress,
+    content_width: i64,
+    lr_widths: Option<&'a [i64]>,
+}
+
+fn build_envelope(
+    set: &PlotRailSet,
+    requirements: &[RailReq],
+    measure: Option<MeasureContext<'_, '_, '_>>,
+) -> Result<FitOutcome<RailEnvelope>> {
+    let mut out = EnvelopeQuanta::default();
+    for (index, rail) in set.rails.iter().enumerate() {
+        crate::operation::check()?;
+        let req = requirements[index];
+        let mut pref_h = req.pref_h;
+        if rail.intrinsic.width_dependent() {
+            if let Some(measure) = &measure {
+                let width = if rail.side.is_horizontal() {
+                    measure.content_width
+                } else {
+                    measure
+                        .lr_widths
+                        .and_then(|widths| widths.get(index).copied())
+                        .unwrap_or(req.pref_w)
+                };
+                let address = rail_address(measure.plot_address, index)?;
+                let scope = FitScope::new(&address, 0);
+                let measured =
+                    match rail
+                        .intrinsic
+                        .natural_height(css(width), &scope, measure.request)?
+                    {
+                        FitOutcome::Measured(height) => height,
+                        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                    };
+                pref_h = required_quanta(measured, "measured height")?.max(req.hard_h);
+            }
+        }
+        if rail.side.is_horizontal() {
+            out.top_bottom_hard_h = checked_add(
+                out.top_bottom_hard_h,
+                checked_add(req.hard_h, req.gap, "hard height sum")?,
+                "hard height sum",
+            )?;
+            out.top_bottom_pref_h = checked_add(
+                out.top_bottom_pref_h,
+                checked_add(pref_h, req.gap, "preferred height sum")?,
+                "preferred height sum",
+            )?;
+            out.top_bottom_hard_w = out.top_bottom_hard_w.max(req.hard_w);
+            out.top_bottom_pref_w = out.top_bottom_pref_w.max(req.pref_w);
+        } else {
+            out.left_right_hard_w = checked_add(
+                out.left_right_hard_w,
+                checked_add(req.hard_w, req.gap, "hard width sum")?,
+                "hard width sum",
+            )?;
+            out.left_right_pref_w = checked_add(
+                out.left_right_pref_w,
+                checked_add(req.pref_w, req.gap, "preferred width sum")?,
+                "preferred width sum",
+            )?;
+            out.left_right_hard_h = out.left_right_hard_h.max(req.hard_h);
+            out.left_right_pref_h = out.left_right_pref_h.max(req.pref_h);
+        }
+    }
+    Ok(FitOutcome::Measured(out.into_envelope()))
+}
+
+pub(crate) fn envelope(set: Option<&PlotRailSet>) -> Result<RailEnvelope> {
+    let Some(set) = set else {
+        return Ok(RailEnvelope::default());
+    };
+    let requirements = metrics(set)?;
+    match build_envelope(set, &requirements, None)? {
+        FitOutcome::Measured(envelope) => Ok(envelope),
+        FitOutcome::Miss(failure) => Err(failure.into_error()),
+    }
 }
 
 pub(crate) fn envelope_at_width(
@@ -125,38 +255,18 @@ pub(crate) fn envelope_at_width(
     let Some(set) = set else {
         return Ok(FitOutcome::Measured(RailEnvelope::default()));
     };
-    let mut out = RailEnvelope::default();
-    for (index, rail) in set.rails.iter().enumerate() {
-        let (hard, mut pref) = requirement(rail);
-        pref.0 = pref.0.max(hard.0);
-        pref.1 = pref.1.max(hard.1);
-        if rail.intrinsic.width_dependent() {
-            let width = if rail.side.is_horizontal() {
-                content_width
-            } else {
-                pref.0
-            };
-            let address = rail_address(plot_address, index)?;
-            let scope = FitScope::new(&address, 0);
-            let measured = match rail.intrinsic.natural_height(width, &scope, request)? {
-                FitOutcome::Measured(height) => height,
-                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-            };
-            pref.1 = measured.max(hard.1);
-        }
-        if rail.side.is_horizontal() {
-            out.top_bottom_hard_h += hard.1 + rail.gap;
-            out.top_bottom_pref_h += pref.1 + rail.gap;
-            out.top_bottom_hard_w = out.top_bottom_hard_w.max(hard.0);
-            out.top_bottom_pref_w = out.top_bottom_pref_w.max(pref.0);
-        } else {
-            out.left_right_hard_w += hard.0 + rail.gap;
-            out.left_right_pref_w += pref.0 + rail.gap;
-            out.left_right_hard_h = out.left_right_hard_h.max(hard.1);
-            out.left_right_pref_h = out.left_right_pref_h.max(pref.1);
-        }
-    }
-    Ok(FitOutcome::Measured(out))
+    let requirements = metrics(set)?;
+    let content_width = nearest_quanta(content_width, "content width")?;
+    build_envelope(
+        set,
+        &requirements,
+        Some(MeasureContext {
+            request,
+            plot_address,
+            content_width,
+            lr_widths: None,
+        }),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -172,94 +282,220 @@ pub(crate) struct RailSplit {
     pub(crate) tracks: Vec<RailTrack>,
 }
 
-fn rail_address(plot: &ComponentAddress, index: usize) -> Result<ComponentAddress> {
-    plot.child(
-        AddressRole::ComponentRail,
-        u32::try_from(index)
-            .map_err(|_| Error::Render("component rail address overflowed".into()))?,
-    )
-}
-
-fn shrink(hard: &[f64], desired: &[f64], capacity: f64) -> Vec<f64> {
-    let hard_sum: f64 = hard.iter().sum();
-    let desired_sum: f64 = desired.iter().sum();
+fn shrink(
+    hard: &[i64],
+    desired: &[i64],
+    capacity: i128,
+    indices: &[usize],
+    plot_address: &ComponentAddress,
+    label: &str,
+) -> Result<FitOutcome<Vec<i64>>> {
+    let hard_sum: i128 = hard.iter().map(|&value| i128::from(value)).sum();
+    let desired_sum: i128 = desired.iter().map(|&value| i128::from(value)).sum();
     if capacity >= desired_sum {
-        return desired.to_vec();
+        return Ok(FitOutcome::Measured(desired.to_vec()));
     }
-    let capacity = capacity.max(0.0);
     if capacity < hard_sum {
-        if hard_sum <= 0.0 || capacity <= 0.0 {
-            return vec![0.0; hard.len()];
+        let mut remaining = capacity;
+        let mut fail = 0usize;
+        for (position, &value) in hard.iter().enumerate() {
+            crate::operation::check()?;
+            if remaining < i128::from(value) {
+                fail = position;
+                break;
+            }
+            remaining -= i128::from(value);
         }
-        return hard
-            .iter()
-            .map(|&value| capacity * value / hard_sum)
-            .collect();
+        let index = indices.get(fail).copied().unwrap_or(0);
+        let address = rail_address(plot_address, index)?;
+        let available = capacity.max(0);
+        return Ok(FitOutcome::Miss(FitScope::new(&address, 0).failure(
+            FitKind::Constraint,
+            format!(
+                "Plot component rail {index} requires at least {} px {label}, but only {} px are available",
+                css(i64::try_from(hard_sum).unwrap_or(i64::MAX)),
+                css(i64::try_from(available).unwrap_or(i64::MAX)),
+            ),
+        )));
     }
     let mut out = hard.to_vec();
     let remaining = capacity - hard_sum;
-    let flex: Vec<f64> = desired
+    let flex: Vec<i64> = desired
         .iter()
         .zip(hard)
-        .map(|(d, h)| (d - h).max(0.0))
+        .map(|(&high, &low)| (high - low).max(0))
         .collect();
-    let flex_sum: f64 = flex.iter().sum();
-    if remaining <= 0.0 || flex_sum <= 0.0 {
-        return out;
+    let flex_sum: i128 = flex.iter().map(|&value| i128::from(value)).sum();
+    if remaining <= 0 || flex_sum <= 0 {
+        return Ok(FitOutcome::Measured(out));
     }
-    for ((value, &flex), &high) in out.iter_mut().zip(&flex).zip(desired) {
-        *value = (*value + remaining * flex / flex_sum).min(high);
+    let remaining = u128::try_from(remaining)
+        .map_err(|_| Error::Render("component rail shrink capacity overflowed".into()))?;
+    let flex_sum = u128::try_from(flex_sum)
+        .map_err(|_| Error::Render("component rail shrink capacity overflowed".into()))?;
+    let mut floors = Vec::new();
+    let mut remainders = Vec::new();
+    fit::reserve(&mut floors, flex.len(), "component rail shrink floors")?;
+    fit::reserve(
+        &mut remainders,
+        flex.len(),
+        "component rail shrink remainders",
+    )?;
+    let mut used = 0_u128;
+    for (position, (&flexible, &low)) in flex.iter().zip(hard).enumerate() {
+        crate::operation::check()?;
+        let flexible = u128::try_from(flexible)
+            .map_err(|_| Error::Render("component rail shrink width overflowed".into()))?;
+        let product = remaining
+            .checked_mul(flexible)
+            .ok_or_else(|| Error::Render("component rail shrink product overflowed".into()))?;
+        let floor = product / flex_sum;
+        let remainder = product % flex_sum;
+        let delta = i64::try_from(floor)
+            .map_err(|_| Error::Render("component rail shrink width overflowed".into()))?;
+        let value = low
+            .checked_add(delta)
+            .ok_or_else(|| Error::Render("component rail shrink width overflowed".into()))?;
+        floors.push(value);
+        remainders.push((remainder, position));
+        used = used
+            .checked_add(floor)
+            .ok_or_else(|| Error::Render("component rail shrink total overflowed".into()))?;
     }
-    out
+    let mut leftover = remaining
+        .checked_sub(used)
+        .ok_or_else(|| Error::Render("component rail shrink remainder overflowed".into()))?;
+    remainders
+        .sort_unstable_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    for (_, position) in remainders {
+        if leftover == 0 {
+            break;
+        }
+        crate::operation::check()?;
+        if floors[position] < desired[position] {
+            floors[position] = floors[position]
+                .checked_add(1)
+                .ok_or_else(|| Error::Render("component rail shrink width overflowed".into()))?;
+            leftover -= 1;
+        }
+    }
+    out = floors;
+    Ok(FitOutcome::Measured(out))
 }
 
-pub(crate) struct HorizontalRailFit {
-    pub(crate) total: f64,
-    pub(crate) widths: Vec<f64>,
+struct HorizontalAllocation {
+    content_width: i64,
+    widths: Vec<i64>,
 }
 
-pub(crate) fn fit_horizontal(
-    set: Option<&PlotRailSet>,
-    available_width: f64,
-    minimum_content: f64,
-) -> Result<FitOutcome<HorizontalRailFit>> {
-    let Some(set) = set else {
-        return Ok(FitOutcome::Measured(HorizontalRailFit {
-            total: 0.0,
-            widths: Vec::new(),
-        }));
-    };
+fn allocate_horizontal(
+    set: &PlotRailSet,
+    requirements: &[RailReq],
+    total_width: i64,
+    minimum_content_width: i64,
+    plot_address: &ComponentAddress,
+) -> Result<FitOutcome<HorizontalAllocation>> {
     let mut indices = Vec::new();
     fit::reserve(
         &mut indices,
         set.rails.len(),
         "Plot rail horizontal indices",
     )?;
+    let mut top_bottom_hard_w = 0_i64;
     for (index, rail) in set.rails.iter().enumerate() {
-        if !rail.side.is_horizontal() {
+        crate::operation::check()?;
+        if rail.side.is_horizontal() {
+            top_bottom_hard_w = top_bottom_hard_w.max(requirements[index].hard_w);
+        } else {
             indices.push(index);
         }
     }
-    let hard = crate::data::source::collect_source(
-        indices
-            .iter()
-            .map(|&index| Ok(requirement(&set.rails[index]).0 .0)),
-    )?;
-    let preferred = crate::data::source::collect_source(indices.iter().map(|&index| {
-        let (hard, pref) = requirement(&set.rails[index]);
-        Ok(pref.0.max(hard.0))
-    }))?;
-    let gaps: f64 = indices.iter().map(|&index| set.rails[index].gap).sum();
-    let pref_sum: f64 = preferred.iter().sum();
-    let capacity = available_width - minimum_content - gaps;
-    let widths = shrink(&hard, &preferred, capacity.min(pref_sum));
-    let total: f64 = widths.iter().sum::<f64>() + gaps;
-    Ok(FitOutcome::Measured(HorizontalRailFit { total, widths }))
+    let effective_minimum = minimum_content_width.max(top_bottom_hard_w);
+    let mut hard = Vec::new();
+    let mut visible_gaps = 0_i64;
+    fit::reserve(&mut hard, indices.len(), "Plot rail hard widths")?;
+    let mut preferred = Vec::new();
+    fit::reserve(&mut preferred, indices.len(), "Plot rail preferred widths")?;
+    for &index in &indices {
+        crate::operation::check()?;
+        let req = requirements[index];
+        hard.push(req.hard_w);
+        preferred.push(req.pref_w);
+        visible_gaps = checked_add(visible_gaps, req.gap, "horizontal gap sum")?;
+    }
+    let capacity =
+        i128::from(total_width) - i128::from(effective_minimum) - i128::from(visible_gaps);
+    let widths = match shrink(&hard, &preferred, capacity, &indices, plot_address, "wide")? {
+        FitOutcome::Measured(widths) => widths,
+        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+    };
+    let mut allocated = 0_i64;
+    for &width in &widths {
+        allocated = checked_add(allocated, width, "horizontal rail width sum")?;
+    }
+    let allocated = checked_add(allocated, visible_gaps, "horizontal rail allocation")?;
+    let content_width = checked_sub(total_width, allocated, "content width")?;
+    if content_width <= 0 {
+        let index = indices.first().copied().unwrap_or(0);
+        let address = rail_address(plot_address, index)?;
+        return Ok(FitOutcome::Miss(FitScope::new(&address, 0).failure(
+            FitKind::TrackOrResidual,
+            "Plot component rails leave no plot content width",
+        )));
+    }
+    let mut widths_by_rail = vec![0_i64; set.rails.len()];
+    for (&index, &width) in indices.iter().zip(&widths) {
+        widths_by_rail[index] = width;
+    }
+    Ok(FitOutcome::Measured(HorizontalAllocation {
+        content_width,
+        widths: widths_by_rail,
+    }))
+}
+
+pub(crate) fn envelope_for_width(
+    set: Option<&PlotRailSet>,
+    total_width: f64,
+    minimum_content_width: f64,
+    request: &TextRequestContext<'_, '_>,
+    plot_address: &ComponentAddress,
+) -> Result<FitOutcome<(RailEnvelope, f64)>> {
+    let Some(set) = set else {
+        if !total_width.is_finite() || total_width < 0.0 {
+            return Err(Error::Render("plot content width must be finite".into()));
+        }
+        return Ok(FitOutcome::Measured((RailEnvelope::default(), total_width)));
+    };
+    let requirements = metrics(set)?;
+    let total_width = nearest_quanta(total_width, "plot cell width")?;
+    let minimum = required_quanta(minimum_content_width, "minimum content width")?;
+    let horizontal =
+        match allocate_horizontal(set, &requirements, total_width, minimum, plot_address)? {
+            FitOutcome::Measured(horizontal) => horizontal,
+            FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+        };
+    let envelope = match build_envelope(
+        set,
+        &requirements,
+        Some(MeasureContext {
+            request,
+            plot_address,
+            content_width: horizontal.content_width,
+            lr_widths: Some(&horizontal.widths),
+        }),
+    )? {
+        FitOutcome::Measured(envelope) => envelope,
+        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+    };
+    Ok(FitOutcome::Measured((
+        envelope,
+        css(horizontal.content_width),
+    )))
 }
 
 #[expect(
     clippy::too_many_lines,
-    reason = "one deterministic parent allocation resolves four side tracks, responsive rail heights, gaps and declaration order"
+    reason = "one quantized parent allocation resolves four side tracks, responsive rail heights, gaps and declaration order"
 )]
 pub(crate) fn allocate_tracks(
     outer: PixelRect,
@@ -268,6 +504,32 @@ pub(crate) fn allocate_tracks(
     request: &TextRequestContext<'_, '_>,
     plot_address: &ComponentAddress,
 ) -> Result<FitOutcome<RailSplit>> {
+    let requirements = metrics(rails)?;
+    let outer_x0 = coordinate_quanta(outer.x0, "outer x0")?;
+    let outer_x1 = coordinate_quanta(outer.x1, "outer x1")?;
+    let outer_y0 = coordinate_quanta(outer.y0, "outer y0")?;
+    let outer_y1 = coordinate_quanta(outer.y1, "outer y1")?;
+    let total_width = checked_sub(outer_x1, outer_x0, "outer width")?;
+    let total_height = checked_sub(outer_y1, outer_y0, "outer height")?;
+    if total_width <= 0 || total_height <= 0 {
+        let address = rail_address(plot_address, 0)?;
+        return Ok(FitOutcome::Miss(FitScope::new(&address, 0).failure(
+            FitKind::TrackOrResidual,
+            "Plot component rails require a positive parent cell",
+        )));
+    }
+    let minimum_width = required_quanta(minimum_content.0, "minimum content width")?;
+    let minimum_height = required_quanta(minimum_content.1, "minimum content height")?;
+    let horizontal = match allocate_horizontal(
+        rails,
+        &requirements,
+        total_width,
+        minimum_width,
+        plot_address,
+    )? {
+        FitOutcome::Measured(horizontal) => horizontal,
+        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+    };
     let mut lr_indices = Vec::new();
     let mut tb_indices = Vec::new();
     fit::reserve(
@@ -280,113 +542,119 @@ pub(crate) fn allocate_tracks(
         rails.rails.len(),
         "Plot rail top/bottom indices",
     )?;
+    let mut max_lr_hard_h = 0_i64;
     for (index, rail) in rails.rails.iter().enumerate() {
+        crate::operation::check()?;
         if rail.side.is_horizontal() {
             tb_indices.push(index);
         } else {
             lr_indices.push(index);
+            max_lr_hard_h = max_lr_hard_h.max(requirements[index].hard_h);
         }
     }
-    let lr_hard = crate::data::source::collect_source(
-        lr_indices
-            .iter()
-            .map(|&index| Ok(requirement(&rails.rails[index]).0 .0)),
-    )?;
-    let lr_pref = crate::data::source::collect_source(lr_indices.iter().map(|&index| {
-        let (hard, pref) = requirement(&rails.rails[index]);
-        Ok(pref.0.max(hard.0))
-    }))?;
-    let lr_gaps: f64 = lr_indices.iter().map(|&index| rails.rails[index].gap).sum();
-    let lr_pref_sum: f64 = lr_pref.iter().sum();
-    let available_lr = outer.width() - minimum_content.0 - lr_gaps;
-    let widths = shrink(&lr_hard, &lr_pref, available_lr.max(0.0).min(lr_pref_sum));
-    let lr_allocated_w: f64 = widths.iter().sum();
-    let available_content_width = outer.width() - lr_allocated_w - lr_gaps;
-    if available_content_width <= 0.0 {
-        let address = rail_address(plot_address, lr_indices.first().copied().unwrap_or(0))?;
-        return Ok(FitOutcome::Miss(FitScope::new(&address, 0).failure(
-            FitKind::TrackOrResidual,
-            "Plot component rails leave no plot content width",
-        )));
-    }
-
-    let mut tb_hard = Vec::new();
-    let mut tb_desired = Vec::new();
+    let effective_min_height = minimum_height.max(max_lr_hard_h);
+    let mut hard_heights = Vec::new();
+    let mut desired_heights = Vec::new();
+    let mut visible_gaps = 0_i64;
     fit::reserve(
-        &mut tb_hard,
+        &mut hard_heights,
         tb_indices.len(),
-        "Plot rail top/bottom hard heights",
+        "Plot rail hard heights",
     )?;
     fit::reserve(
-        &mut tb_desired,
+        &mut desired_heights,
         tb_indices.len(),
-        "Plot rail top/bottom preferred heights",
+        "Plot rail preferred heights",
     )?;
     for &index in &tb_indices {
+        crate::operation::check()?;
         let rail = &rails.rails[index];
-        let (hard, pref) = requirement(rail);
-        let hard_h = hard.1;
-        let desired_h = if rail.intrinsic.width_dependent() {
+        let req = requirements[index];
+        let desired = if rail.intrinsic.width_dependent() {
             let address = rail_address(plot_address, index)?;
             let scope = FitScope::new(&address, 0);
-            let measured =
-                match rail
-                    .intrinsic
-                    .natural_height(available_content_width, &scope, request)?
-                {
-                    FitOutcome::Measured(height) => height,
-                    FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-                };
-            measured.max(hard_h)
+            let measured = match rail.intrinsic.natural_height(
+                css(horizontal.content_width),
+                &scope,
+                request,
+            )? {
+                FitOutcome::Measured(height) => height,
+                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            };
+            required_quanta(measured, "measured height")?.max(req.hard_h)
         } else {
-            pref.1.max(hard_h)
+            req.pref_h
         };
-        tb_hard.push(hard_h);
-        tb_desired.push(desired_h);
+        hard_heights.push(req.hard_h);
+        desired_heights.push(desired);
+        visible_gaps = checked_add(visible_gaps, req.gap, "vertical gap sum")?;
     }
-    let tb_gaps: f64 = tb_indices.iter().map(|&index| rails.rails[index].gap).sum();
-    let tb_desired_sum: f64 = tb_desired.iter().sum();
-    let available_tb = outer.height() - minimum_content.1 - tb_gaps;
-    let heights = shrink(
-        &tb_hard,
-        &tb_desired,
-        available_tb.max(0.0).min(tb_desired_sum),
-    );
-
-    let mut left_total = 0.0;
-    let mut right_total = 0.0;
-    for (pos, &index) in lr_indices.iter().enumerate() {
-        let total = widths[pos] + rails.rails[index].gap;
-        match rails.rails[index].side {
-            AxisSide::Left => left_total += total,
-            AxisSide::Right => right_total += total,
-            _ => unreachable!(),
+    let vertical_capacity =
+        i128::from(total_height) - i128::from(effective_min_height) - i128::from(visible_gaps);
+    let heights = match shrink(
+        &hard_heights,
+        &desired_heights,
+        vertical_capacity,
+        &tb_indices,
+        plot_address,
+        "tall",
+    )? {
+        FitOutcome::Measured(heights) => heights,
+        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+    };
+    let mut heights_by_rail = vec![0_i64; rails.rails.len()];
+    for (&index, &height) in tb_indices.iter().zip(&heights) {
+        heights_by_rail[index] = height;
+    }
+    let mut left_total = 0_i64;
+    let mut right_total = 0_i64;
+    let mut bottom_total = 0_i64;
+    let mut top_total = 0_i64;
+    for (index, rail) in rails.rails.iter().enumerate() {
+        crate::operation::check()?;
+        let req = requirements[index];
+        match rail.side {
+            AxisSide::Left => {
+                left_total = checked_add(
+                    left_total,
+                    checked_add(horizontal.widths[index], req.gap, "left rail total")?,
+                    "left rail total",
+                )?;
+            }
+            AxisSide::Right => {
+                right_total = checked_add(
+                    right_total,
+                    checked_add(horizontal.widths[index], req.gap, "right rail total")?,
+                    "right rail total",
+                )?;
+            }
+            AxisSide::Bottom => {
+                bottom_total = checked_add(
+                    bottom_total,
+                    checked_add(heights_by_rail[index], req.gap, "bottom rail total")?,
+                    "bottom rail total",
+                )?;
+            }
+            AxisSide::Top => {
+                top_total = checked_add(
+                    top_total,
+                    checked_add(heights_by_rail[index], req.gap, "top rail total")?,
+                    "top rail total",
+                )?;
+            }
         }
     }
-    let mut bottom_total = 0.0;
-    let mut top_total = 0.0;
-    for (pos, &index) in tb_indices.iter().enumerate() {
-        let total = heights[pos] + rails.rails[index].gap;
-        match rails.rails[index].side {
-            AxisSide::Bottom => bottom_total += total,
-            AxisSide::Top => top_total += total,
-            _ => unreachable!(),
-        }
-    }
-    let content = PixelRect::new(
-        outer.x0 + left_total,
-        outer.x1 - right_total,
-        outer.y0 + bottom_total,
-        outer.y1 - top_total,
-    );
-    if content.width() <= 0.0 || content.height() <= 0.0 {
+    let content_x0 = checked_add(outer_x0, left_total, "content x")?;
+    let content_x1 = checked_sub(outer_x1, right_total, "content x")?;
+    let content_y0 = checked_add(outer_y0, bottom_total, "content y")?;
+    let content_y1 = checked_sub(outer_y1, top_total, "content y")?;
+    if content_x1 <= content_x0 || content_y1 <= content_y0 {
         let address = rail_address(plot_address, 0)?;
         return Ok(FitOutcome::Miss(FitScope::new(&address, 0).failure(
             FitKind::TrackOrResidual,
             "Plot component rails leave no positive content cell",
         )));
     }
-
     let mut tracks = Vec::new();
     fit::reserve(&mut tracks, rails.rails.len(), "Plot rail tracks")?;
     tracks.resize_with(rails.rails.len(), || RailTrack {
@@ -395,57 +663,56 @@ pub(crate) fn allocate_tracks(
         gap: 0.0,
         track: PixelRect::new(0.0, 0.0, 0.0, 0.0),
     });
-    let mut left_cursor = content.x0;
-    let mut right_cursor = content.x1;
-    let mut bottom_cursor = content.y0;
-    let mut top_cursor = content.y1;
-    let mut lr_pos = 0usize;
-    let mut tb_pos = 0usize;
+    let mut left_cursor = content_x0;
+    let mut right_cursor = content_x1;
+    let mut bottom_cursor = content_y0;
+    let mut top_cursor = content_y1;
     for (index, rail) in rails.rails.iter().enumerate() {
-        let track = match rail.side {
+        crate::operation::check()?;
+        let req = requirements[index];
+        let (x0, x1, y0, y1) = match rail.side {
             AxisSide::Left => {
-                let w = widths[lr_pos];
-                lr_pos += 1;
-                left_cursor -= rail.gap;
-                let x1 = left_cursor;
-                let x0 = x1 - w;
+                let x1 = checked_sub(left_cursor, req.gap, "left rail edge")?;
+                let x0 = checked_sub(x1, horizontal.widths[index], "left rail edge")?;
                 left_cursor = x0;
-                PixelRect::new(x0, x1, content.y0, content.y1)
+                (x0, x1, content_y0, content_y1)
             }
             AxisSide::Right => {
-                let w = widths[lr_pos];
-                lr_pos += 1;
-                right_cursor += rail.gap;
-                let x0 = right_cursor;
-                let x1 = x0 + w;
+                let x0 = checked_add(right_cursor, req.gap, "right rail edge")?;
+                let x1 = checked_add(x0, horizontal.widths[index], "right rail edge")?;
                 right_cursor = x1;
-                PixelRect::new(x0, x1, content.y0, content.y1)
+                (x0, x1, content_y0, content_y1)
             }
             AxisSide::Bottom => {
-                let h = heights[tb_pos];
-                tb_pos += 1;
-                bottom_cursor -= rail.gap;
-                let y1 = bottom_cursor;
-                let y0 = y1 - h;
+                let y1 = checked_sub(bottom_cursor, req.gap, "bottom rail edge")?;
+                let y0 = checked_sub(y1, heights_by_rail[index], "bottom rail edge")?;
                 bottom_cursor = y0;
-                PixelRect::new(content.x0, content.x1, y0, y1)
+                (content_x0, content_x1, y0, y1)
             }
             AxisSide::Top => {
-                let h = heights[tb_pos];
-                tb_pos += 1;
-                top_cursor += rail.gap;
-                let y0 = top_cursor;
-                let y1 = y0 + h;
+                let y0 = checked_add(top_cursor, req.gap, "top rail edge")?;
+                let y1 = checked_add(y0, heights_by_rail[index], "top rail edge")?;
                 top_cursor = y1;
-                PixelRect::new(content.x0, content.x1, y0, y1)
+                (content_x0, content_x1, y0, y1)
             }
         };
+        if x0 > x1 || y0 > y1 {
+            return Err(Error::Render("component rail track reversed".into()));
+        }
         tracks[index] = RailTrack {
             index,
             side: rail.side,
-            gap: rail.gap,
-            track,
+            gap: css(req.gap),
+            track: PixelRect::new(css(x0), css(x1), css(y0), css(y1)),
         };
     }
-    Ok(FitOutcome::Measured(RailSplit { content, tracks }))
+    Ok(FitOutcome::Measured(RailSplit {
+        content: PixelRect::new(
+            css(content_x0),
+            css(content_x1),
+            css(content_y0),
+            css(content_y1),
+        ),
+        tracks,
+    }))
 }

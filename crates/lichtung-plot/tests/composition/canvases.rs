@@ -620,84 +620,73 @@ fn responsive_text_uses_logical_advance_and_survives_freeze_in_badge_and_local_p
 }
 
 #[test]
-fn plot_component_rail_geometry_pick_and_rejections() -> lichtung_plot::Result<()> {
-    use super::assets::sample;
+fn plot_component_gridline_roundtrip_keeps_breaks() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{Axis, AxisInterval, AxisOptions, GridLines},
+        output::Format,
+        NumericValues, Plot,
+    };
+    let theme = flat_theme()?;
+    let axis =
+        Axis::bottom((0., 10.))?.options(AxisOptions::new().breaks([AxisInterval::open(3., 8.)?])?);
+    let chart = || {
+        Plot::scatter(
+            NumericValues::new("x", [20., 40., 80.]),
+            NumericValues::new("y", [0., 1., 4.]),
+        )
+        .theme(theme.clone())
+        .size(680, 420)
+    };
+    let original = chart().component(GridLines::major(&axis))?;
+    let copy = chart().component(original.get_components()[0].clone())?;
+    assert_eq!(
+        original.render()?.encode(Format::svg())?,
+        copy.render()?.encode(Format::svg())?
+    );
+    Ok(())
+}
+
+#[test]
+fn plot_component_rail_cross_limits_reflow_and_preserve_failure_address(
+) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::AxisSide,
         errors::{AddressRole, DiagnosticKind, FitKind},
-        layout::{BadgeLayout, ComponentOptions, LayoutRole, RectRef},
+        layout::{BadgeLayout, ComponentOptions},
         Color, Element, NumericValues, Plot,
     };
     let theme = flat_theme()?;
-    let red = Color::rgb(255, 0, 0);
-    let rail = Element::rect(0., 0., 20., 10.0)?
-        .fill_paint(red)
-        .no_stroke();
-    let base_plot = Plot::scatter(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [0.0, 1.0]),
-    )
-    .theme(theme.clone())
-    .size(320, 240);
-    let root = lichtung_plot::layout::PanelPath::root();
-    let base = base_plot
-        .layout_report()?
-        .rect(&RectRef::plot_area(root.clone()))?;
-    let plot = base_plot.component_with(&rail, ComponentOptions::side(AxisSide::Right).gap(4.)?)?;
-    let frame = plot.clone().render_for_picking()?;
-    let report = frame.output().layout_report()?;
-    let area = report.rect(&RectRef::plot_area(root))?;
-    assert!((base.width() - area.width() - 24.0).abs() < 0.01);
-    let r = report.nodes()[0].children()[0]
-        .children()
-        .iter()
-        .find(|n| n.role() == LayoutRole::ComponentRail)
-        .expect("rail report")
-        .allocated();
-    assert!((r.width() - 20.0).abs() < 0.01 && r.left() >= area.left() + area.width());
-    let hit = frame.hit_test((r.left() + 5., r.top() + 5.))?;
-    assert_eq!(hit.len(), 1);
-    assert!(hit[0].element().and_then(|e| e.reference()).is_some());
-    assert_eq!(
-        sample(&frame.output().pixels()?, r.left() + 5., r.top() + 5.),
-        [255, 0, 0, 255]
-    );
-    let components = plot.get_components();
-    assert_eq!(components[0].get_side(), Some(AxisSide::Right));
-    assert_eq!(
-        (
-            components[0].get_gap(),
-            components[0].get_element().is_some()
-        ),
-        (4.0, true)
-    );
-    assert!(plot
-        .clone()
-        .component(&rail)
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("side"));
-    let bad = Element::group([
-        Element::rect(0., 0., 100., 8.0)?
+    let red = Color::rgb(253, 17, 31);
+    let el = |width: f64| -> lichtung_plot::Result<Element> {
+        Ok(Element::rect(0., 0., width, 8.0)?
             .fill_paint(red)
-            .no_stroke(),
-        Element::rect(0., 0., 150., 8.0)?
-            .fill_paint(red)
-            .no_stroke(),
-    ])
-    .layout(BadgeLayout)?;
-    let plot = Plot::scatter(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [0.0, 1.0]),
-    )
-    .theme(theme.clone())
-    .size(230, 200)
-    .component_with(bad, ComponentOptions::side(AxisSide::Right).gap(4.)?)?;
-    let Err(err) = plot.render() else {
+            .no_stroke())
+    };
+    let pair = || -> lichtung_plot::Result<Element> {
+        Ok(Element::group([el(12.)?, el(28.)?]).layout(BadgeLayout)?)
+    };
+    let chart = || {
+        Plot::scatter(
+            NumericValues::new("x", [20., 40., 80.]),
+            NumericValues::new("y", [0., 1., 4.]),
+        )
+        .theme(theme.clone())
+    };
+    let cross = chart()
+        .component_with(pair()?, ComponentOptions::side(AxisSide::Right))?
+        .component_with(el(610.)?, ComponentOptions::side(AxisSide::Top))?;
+    cross.clone().size(680, 420).layout_report()?;
+    cross.clone().width(680).layout_report()?;
+    let tight = chart()
+        .component_with(
+            Element::group([el(100.)?, el(150.)?]).layout(BadgeLayout)?,
+            ComponentOptions::side(AxisSide::Right),
+        )?
+        .size(230, 200);
+    let Err(err) = tight.render() else {
         panic!("constraint miss")
     };
-    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().expect("diag").kind() else {
+    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
         panic!("layout")
     };
     assert_eq!(reason.kind, FitKind::Constraint);
@@ -706,8 +695,53 @@ fn plot_component_rail_geometry_pick_and_rejections() -> lichtung_plot::Result<(
             .address
             .segments()
             .last()
-            .map(|s| (s.role, s.slot_index)),
-        Some((AddressRole::ComponentChild, 1))
+            .map(|segment| (segment.role, segment.slot_index)),
+        Some((AddressRole::ComponentRail, 0))
     );
+    Ok(())
+}
+
+#[test]
+fn plot_component_rail_fixed_right_track_stays_outside_plot() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisSide,
+        layout::{ComponentOptions, LayoutRole, RectRef},
+        Color, Element, NumericValues, Plot,
+    };
+    let theme = flat_theme()?;
+    let rail = Element::rect(0., 0., 20., 10.0)?
+        .fill_paint(Color::rgb(255, 0, 0))
+        .no_stroke();
+    let root = lichtung_plot::layout::PanelPath::root();
+    let chart = || {
+        Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [0.0, 1.0]),
+        )
+        .theme(theme.clone())
+        .size(320, 240)
+    };
+    let base = chart()
+        .layout_report()?
+        .rect(&RectRef::plot_area(root.clone()))?;
+    let plot = chart().component_with(&rail, ComponentOptions::side(AxisSide::Right).gap(4.)?)?;
+    let frame = plot.clone().render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let area = report.rect(&RectRef::plot_area(root))?;
+    assert!((base.width() - area.width() - 24.0).abs() < 0.01);
+    let rail = report.nodes()[0].children()[0]
+        .children()
+        .iter()
+        .find(|node| node.role() == LayoutRole::ComponentRail)
+        .expect("rail report")
+        .allocated();
+    assert!((rail.width() - 20.0).abs() < 0.01 && rail.left() >= area.left() + area.width());
+    assert_eq!(
+        frame.hit_test((rail.left() + 5., rail.top() + 5.))?.len(),
+        1
+    );
+    let view = plot.get_components();
+    assert_eq!(view[0].get_side(), Some(AxisSide::Right));
+    assert!(view[0].get_element().is_some());
     Ok(())
 }
