@@ -209,28 +209,6 @@ impl Canvas {
             .expect("resolved Plot placement")
     }
 
-    fn reconcile_scale_groups_at(&mut self, path: &[usize]) -> Result<()> {
-        let mut current = self;
-        for &idx in path {
-            current = std::sync::Arc::make_mut(&mut current.placements)
-                .canvas_mut(idx)
-                .expect("resolved nested Canvas container");
-        }
-        let has_groups = !current.scale_groups.is_empty()
-            || current
-                .placements
-                .plots()
-                .flatten()
-                .any(|plot| !plot.scale_groups_spec().is_empty());
-        if !has_groups {
-            return Ok(());
-        }
-        let reconciled = current.reconcile_all_scale_groups(&current.scale_groups)?;
-        let placements = std::sync::Arc::make_mut(&mut current.placements);
-        Self::install_reconciled_scales(placements, &reconciled);
-        Ok(())
-    }
-
     fn walk_plots_in_tree(
         &self,
         mut visit: impl FnMut(
@@ -463,12 +441,11 @@ impl Canvas {
         let mut staged = self.clone();
         let mut by_panel: std::collections::BTreeMap<Vec<usize>, Vec<ElementRef>> =
             std::collections::BTreeMap::new();
-        let mut scale_canvases = std::collections::BTreeSet::new();
+        let mut scale_plots = std::collections::BTreeSet::new();
         for r in refs {
             let resolved = staged.resolve_plot_for_ref(&r)?;
             if touches_scale_channel {
-                let owners = resolved.indices.len() - 1;
-                scale_canvases.insert(resolved.indices[..owners].to_vec());
+                scale_plots.insert(resolved.indices.clone());
             }
             by_panel.entry(resolved.indices).or_default().push(r);
         }
@@ -481,9 +458,7 @@ impl Canvas {
             )?;
         }
         if touches_scale_channel {
-            for path in scale_canvases {
-                staged.reconcile_scale_groups_at(&path)?;
-            }
+            super::scale::validate_edited_scale_groups(&staged, scale_plots.iter())?;
         }
         self = staged;
         Ok(self)
@@ -497,8 +472,6 @@ impl Canvas {
     ) -> Result<Self> {
         let mut staged = self.clone();
         let indices = staged.resolve_plot_for_ref(reference)?.indices;
-        let owners = indices.len() - 1;
-        let owner_path = indices[..owners].to_vec();
         let (ancestors, id, declaring) = staged.plot_identity_at(&indices);
         let root_id = staged.placements.root_id.clone();
         let plot = staged.plot_mut_at(&indices);
@@ -511,7 +484,7 @@ impl Canvas {
             reference,
             replacement.into(),
         )?;
-        staged.reconcile_scale_groups_at(&owner_path)?;
+        super::scale::validate_edited_scale_groups(&staged, std::iter::once(&indices))?;
         self = staged;
         Ok(self)
     }
@@ -575,11 +548,10 @@ impl Canvas {
         let mut staged = self.clone();
         let mut by_panel: std::collections::BTreeMap<Vec<usize>, Vec<ElementRef>> =
             std::collections::BTreeMap::new();
-        let mut scale_canvases = std::collections::BTreeSet::new();
+        let mut scale_plots = std::collections::BTreeSet::new();
         for r in refs {
             let indices = staged.resolve_plot_for_ref(&r)?.indices;
-            let owners = indices.len() - 1;
-            scale_canvases.insert(indices[..owners].to_vec());
+            scale_plots.insert(indices.clone());
             by_panel.entry(indices).or_default().push(r);
         }
         let root_id = staged.placements.root_id.clone();
@@ -590,9 +562,7 @@ impl Canvas {
                 plot, &root_id, &ancestors, &id, &declaring, &group,
             )?;
         }
-        for path in scale_canvases {
-            staged.reconcile_scale_groups_at(&path)?;
-        }
+        super::scale::validate_edited_scale_groups(&staged, scale_plots.iter())?;
         self = staged;
         Ok(self)
     }

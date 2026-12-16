@@ -267,7 +267,13 @@ again. Hidden, suppressed or replaced declarations are not invoked. In replaceme
 content all native `LegendRef` targets are validated before authored entries are
 prepared, so an unresolved or ambiguous reference prevents even earlier build
 callbacks from executing. Callback errors are returned unchanged and remain
-retryable; no internal lock is held while invoking the callback.
+retryable; no internal lock is held while invoking the callback. One outer
+composition or Canvas render operation shares only this operation-local
+validated callback-result cache across its independent source preparations, so
+one declaration runs once even across base and placed sources; each source keeps
+its own font sealing, numeric presentation, coordinate and picking context,
+reentrant independent operations use a separate cache, and frozen outputs or
+picking frames do not retain callback roots.
 
 Returned local geometry may contain paths (including holes and fill rules),
 polygons, rectangles, inline points/lines/segments/arcs/curves/ribbons, image
@@ -349,7 +355,10 @@ literal RGBA.
   and can be retried after failure. Python symbol, entry, group, legend content,
   Canvas/Plot copies and readback keep the callback alive independently; replacing
   a declaration releases its roots and frozen output/picking frames do not retain
-  non-projection callback roots. A visible custom key reports
+  non-projection callback roots. Python `Placement` and `compose` also accept
+  `Legend`, `LegendGroup`, `LegendEntry` and `LegendSymbol` values directly
+  (including Canvas reserved-slot placements) while preserving the same callback
+  roots, exceptions, retry and collection. A visible custom key reports
   `kind == "custom"`, real `section`, `index` and `part`, with `color`, `outline`
   and other inapplicable fields `None`. Responsive `Element::layout` results,
   nested custom callbacks and host/data-bound elements are rejected explicitly.
@@ -392,6 +401,20 @@ upper left of the cell, and retains the exact `GuideHit::Symbol` / lone
 outline-free `GuideHit::Swatch` picking contract (`section: 0`, `index: 0`).
 Both remain independent of `Shared`, `PerPlot` and `Hidden`, and are rejected
 by `Full`, `Style` and `Layout` Canvas recipes.
+
+Rust `CompositionSource`, `Placement::at/boxed/in_slot` and `compose` also
+accept owned or borrowed `Legend::groups`, `LegendGroup` (including colorbars),
+`LegendEntry` and bare `LegendSymbol` directly without a wrapper Canvas. They
+reuse the same native guide preparation, `GuidePanel` measurement, font census,
+key boxes, paint batch/text ownership, freezing and transparent independent base
+with no Canvas outer padding or fabricated title. Standalone sources use
+Publication, an editable Canvas reserved-slot placement inherits its actual
+parent theme, and frozen composition never supplies the base's theme. Box or slot
+placement without explicit `fit` relayouts the guide under target constraints;
+explicit `fit` lays out the natural guide viewport first and scales it.
+`projection_from` rejects guide sources, owner-dependent routes
+`Legend::shared()` and `Legend::from_panel(...)` require their owning Canvas
+and are rejected, and recipes reject authored guide placements.
 
 Python `Canvas.panel` accepts the same `guides.LegendEntry` and bare
 `guides.LegendSymbol` values directly in positional, `plot=`, named, spanned,
@@ -1343,6 +1366,10 @@ Panel-side channel blocks have their own actual `ScaleRef` addresses. Use
 section remains a legend section. Channel blocks consume no legend ordinals.
 For `ScaleShare::Full`, only the first emitting slot owns a deduplicated block;
 distinct titles, mappings, domains or formats may retain separate blocks.
+Cross-level Canvas `scale_group` declarations resolve through the actual
+descendant `ScaleRef` addresses, so final domains, categorical orders and
+`Full` guide identities reach each leaf while unrelated sibling Canvas mounts
+retain independent identities.
 
 Index categorical entries in resolved raw-key order, numeric labels in the
 formatter's representative order and components in original scale order,

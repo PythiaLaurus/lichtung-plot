@@ -405,6 +405,12 @@ impl Blueprint {
                     )))
                 }
                 DeclaredContent::Canvas(_) => return Err(unsupported_nested_canvas(&panel.path)),
+                DeclaredContent::Guide(_) => {
+                    return Err(invalid(format!(
+                        "{}: Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
+                        panel.path
+                    )))
+                }
             };
             let placements = Arc::make_mut(&mut canvas.placements);
             placements.insert(panel.footprint, payload)?;
@@ -682,6 +688,11 @@ impl Canvas {
                 "{path}: Canvas::split cut declarations are not supported in recipes"
             )));
         }
+        if self.has_track_declarations() {
+            return Err(invalid(format!(
+                "{path}: Canvas track size declarations are not supported in recipes"
+            )));
+        }
         Ok(())
     }
 
@@ -737,6 +748,14 @@ impl Canvas {
             if let placement::Payload::Plot(plot) = payload {
                 if !plot.grid_lines_spec().is_empty() {
                     return Err(unsupported_grid_lines(&panel_path));
+                }
+                if !plot.element_components_spec().is_empty() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "{panel_path}: Plot Element components cannot be exported in a portable recipe"
+                        )
+                        .into(),
+                    ));
                 }
             }
             let mut panel = capture_slot(&slot);

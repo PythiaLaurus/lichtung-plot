@@ -47,7 +47,7 @@ impl PlotDescription {
         if !self.scale_groups_spec().is_empty() {
             let _ =
                 crate::scales::resolve::reconcile_scale_groups(self.scale_groups_spec(), |sref| {
-                    crate::scales::resolve::resolve_plot_scale(self, sref, true).map(|r| (0, r))
+                    crate::scales::resolve::resolve_plot_scale(self, sref).map(|r| (0, r))
                 })?;
         }
         if !self.significance_annotations().is_empty() && !kind.supports_significance_annotations()
@@ -142,6 +142,11 @@ impl PlotDescription {
         self.validate_interval_configuration(kind)?;
         self.validate_facet_configuration()?;
         self.validate_supplemental_configuration(kind)?;
+        if !self.element_components_spec().is_empty() && self.has_facets() {
+            return Err(Error::Data(
+                "Plot Element component rails are not yet supported on faceted plots".into(),
+            ));
+        }
         if !self.grid_lines_spec().is_empty() {
             if self.has_facets() {
                 return Err(Error::Data(
