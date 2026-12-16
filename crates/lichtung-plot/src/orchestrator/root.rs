@@ -100,8 +100,8 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) headers: Vec<CanvasHeaderSource>,
     pub(crate) range_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) y_range_groups: Vec<Vec<PlotOccurrenceId>>,
-    /// Merged direct-panel alignment equivalence classes, indexed by primary axis (X, Y).
-    pub(crate) alignment_groups: [Vec<Vec<usize>>; 2],
+    /// Prepared direct-panel alignment constraints, indexed by primary axis (X, Y).
+    pub(crate) alignment_groups: crate::canvas::PreparedAlignment,
     pub(crate) x_tick_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) y_tick_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) secondary_tick_groups: Vec<(crate::coordinates::AxisRef, Vec<PlotOccurrenceId>)>,
