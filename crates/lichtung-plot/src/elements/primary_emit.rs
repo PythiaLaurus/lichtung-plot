@@ -649,7 +649,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         if let Some(clip) = eff_clip {
             if let Some((svg_d, rule)) = self.clip_to_svg_path(clip) {
                 self.inner.begin_path_clip(&svg_d, rule)?;
-                self.scope_table.push_path_clip(&svg_d, rule);
+                self.scope_table.push_path_clip(&svg_d, rule)?;
                 self.root_clip_open = true;
             }
         }
@@ -665,7 +665,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             let isolation = rec.isolation.unwrap_or(Isolation::Auto);
             self.inner
                 .begin_composite_group(opacity, blend, isolation)?;
-            self.scope_table.push_group(opacity, blend, isolation);
+            self.scope_table.push_group(opacity, blend, isolation)?;
             self.root_composite_open = true;
         }
         Ok(())
@@ -697,12 +697,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
 
     pub(crate) fn finish(mut self) -> Result<()> {
         if self.root_composite_open {
-            self.scope_table.pop();
+            self.scope_table.pop()?;
             self.inner.end_composite_group()?;
             self.root_composite_open = false;
         }
         if self.root_clip_open {
-            self.scope_table.pop();
+            self.scope_table.pop()?;
             self.inner.end_clip()?;
             self.root_clip_open = false;
         }
@@ -1355,7 +1355,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         let clip_svg = rec.clip.as_ref().and_then(|c| self.clip_to_svg_path(c));
         if let Some((ref d, rule)) = clip_svg {
             self.inner.begin_path_clip(d, rule)?;
-            self.scope_table.push_path_clip(d, rule);
+            self.scope_table.push_path_clip(d, rule)?;
         }
         let needs_group = rec.opacity.is_some()
             || rec.blend.is_some_and(|b| b != BlendMode::Normal)
@@ -1366,7 +1366,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             let isolation = rec.isolation.unwrap_or(Isolation::Auto);
             self.inner
                 .begin_composite_group(opacity, blend, isolation)?;
-            self.scope_table.push_group(opacity, blend, isolation);
+            self.scope_table.push_group(opacity, blend, isolation)?;
         }
 
         let effects = rec.path_effects.as_deref().unwrap_or(&[]);
@@ -1408,7 +1408,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         Isolation::Isolate,
                     )?;
                     self.scope_table
-                        .push_group(alpha, BlendMode::Normal, Isolation::Isolate);
+                        .push_group(alpha, BlendMode::Normal, Isolation::Isolate)?;
                 }
                 // A Paint pass can fill the original open polyline. Only
                 // its stroke uses the connector's vertex reservations.
@@ -1434,7 +1434,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     })?;
                 }
                 if pass.shadow_opacity.is_some() {
-                    self.scope_table.pop();
+                    self.scope_table.pop()?;
                     self.inner.end_composite_group()?;
                 }
             }
@@ -1449,11 +1449,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
         emit_res?;
 
         if needs_group {
-            self.scope_table.pop();
+            self.scope_table.pop()?;
             self.inner.end_composite_group()?;
         }
         if clip_svg.is_some() {
-            self.scope_table.pop();
+            self.scope_table.pop()?;
             self.inner.end_clip()?;
         }
         Ok(())
@@ -1820,17 +1820,17 @@ impl Backend for PrimaryOverrideBackend<'_> {
         blend: BlendMode,
         isolation: Isolation,
     ) -> Result<()> {
-        self.scope_table.push_group(opacity, blend, isolation);
+        self.scope_table.push_group(opacity, blend, isolation)?;
         self.inner.begin_composite_group(opacity, blend, isolation)
     }
 
     fn end_composite_group(&mut self) -> Result<()> {
-        self.scope_table.pop();
+        self.scope_table.pop()?;
         self.inner.end_composite_group()
     }
 
     fn begin_path_clip(&mut self, svg_d: &str, fill_rule: FillRule) -> Result<()> {
-        self.scope_table.push_path_clip(svg_d, fill_rule);
+        self.scope_table.push_path_clip(svg_d, fill_rule)?;
         self.inner.begin_path_clip(svg_d, fill_rule)
     }
 
@@ -1876,7 +1876,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
         if self.paint_batch_depth == 0 {
             if let Some(svg_d) = &self.domain_clip_d {
                 self.inner.begin_path_clip(svg_d, FillRule::EvenOdd)?;
-                self.scope_table.push_path_clip(svg_d, FillRule::EvenOdd);
+                self.scope_table.push_path_clip(svg_d, FillRule::EvenOdd)?;
             }
         }
         self.paint_batch_depth += 1;
@@ -1886,7 +1886,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
     fn end_paint_batch(&mut self) -> Result<()> {
         self.paint_batch_depth = self.paint_batch_depth.saturating_sub(1);
         let clip_res = if self.paint_batch_depth == 0 && self.domain_clip_d.is_some() {
-            self.scope_table.pop();
+            self.scope_table.pop()?;
             self.inner.end_clip()
         } else {
             Ok(())
@@ -1971,7 +1971,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
             return Ok(());
         }
         self.clip_stack.push(region);
-        self.scope_table.push_rect_clip(region);
+        self.scope_table.push_rect_clip(region)?;
         self.inner.begin_clip(region)
     }
 
@@ -1980,7 +1980,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
         if matches!(self.ctx.clip_override, Some(DataClip::Visible)) && self.clip_stack.is_empty() {
             return Ok(());
         }
-        self.scope_table.pop();
+        self.scope_table.pop()?;
         self.inner.end_clip()
     }
 
@@ -2697,14 +2697,14 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 let bl = r.blend.unwrap_or(BlendMode::Normal);
                 let iso = r.isolation.unwrap_or(Isolation::Auto);
                 self.inner.begin_composite_group(op, bl, iso)?;
-                self.scope_table.push_group(op, bl, iso);
+                self.scope_table.push_group(op, bl, iso)?;
             }
             record_grad(self);
             let res = self.emit_owned(GeometryKind::Rectangle, |b| {
                 b.draw_linear_gradient(bounds, start, end, stops)
             });
             if needs_group {
-                self.scope_table.pop();
+                self.scope_table.pop()?;
                 self.inner.end_composite_group()?;
             }
             return res;
@@ -2905,7 +2905,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 self.end_composite_group()?;
             }
             if clip.is_some() {
-                self.scope_table.pop();
+                self.scope_table.pop()?;
                 self.inner.end_clip()?;
             }
             return res;
@@ -3019,14 +3019,14 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 let bl = rec.blend.unwrap_or(BlendMode::Normal);
                 let iso = rec.isolation.unwrap_or(Isolation::Auto);
                 self.inner.begin_composite_group(op, bl, iso)?;
-                self.scope_table.push_group(op, bl, iso);
+                self.scope_table.push_group(op, bl, iso)?;
             }
             record_rrect(self, &modified);
             let res = self.emit_owned(GeometryKind::Rectangle, |b| {
                 b.draw_rounded_rect(x, y, w, h, r, &modified)
             });
             if needs_group {
-                self.scope_table.pop();
+                self.scope_table.pop()?;
                 self.inner.end_composite_group()?;
             }
             return res;

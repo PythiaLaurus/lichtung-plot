@@ -2754,7 +2754,7 @@ fn record_authored_layer_drawn(
     let layer_len = u32::try_from(layer_ops.len())
         .map_err(|_| Error::Render("authored layer draw operation count overflow".into()))?;
     let (scopes, ancestor) =
-        crate::elements::drawn_store::ScopeTable::from_open_ops(&ops[..layer_start]);
+        crate::elements::drawn_store::ScopeTable::from_open_ops(&ops[..layer_start])?;
     let layer_indexed = Arc::new(crate::elements::drawn_store::IndexedDrawnOps::new(
         scopes,
         ancestor,
@@ -3498,7 +3498,7 @@ fn emit_leaf_captured(
             let body_len = u32::try_from(body_vec.len())
                 .map_err(|_| Error::Render("authored draw operation count overflow".into()))?;
             let (scopes, ancestor_scope) =
-                crate::elements::drawn_store::ScopeTable::from_open_ops(&wrapper_ops);
+                crate::elements::drawn_store::ScopeTable::from_open_ops(&wrapper_ops)?;
             let indexed = Arc::new(crate::elements::drawn_store::IndexedDrawnOps::new(
                 scopes,
                 ancestor_scope,

@@ -2918,11 +2918,20 @@ invalid owners, and frozen paint boundaries). In `36a` recipes,
 `PanelStep::Free` paths alongside grid/named segments, and round-trips preserve
 non-root owners); Canvas recipes still reject nested Canvas bodies, free
 panels, and non-root floating slot owners without falling back to the root
-grid. Reports, text owners, pick records, paint batches, local
-transforms, global projections and fit failures use the full prefixed path or
-component address; a child's local `(0, 0)` is never treated as the root.
-Frozen projection lookup and inverse projection reuse the accepted global
-projection without re-running shared or projection callbacks.
+grid. Nested grid and split Canvases (including under free-panel ancestors)
+also own local `column_header`, `row_header`, and `row_title` declarations
+inside their assigned content box without hoisting them to the root or
+occupying outer tracks: they share root registration, font census, intrinsic
+sizing, track allocation, feedback, rendering, freezing, and `LayoutReport`,
+retaining full prefixed paths, same-name sibling isolation, ancestor
+offset/clipping, effective theme inheritance, spanning tracks, math/rich text
+`alt_text`, full prefixed fit-failure addresses, declaration-ordinal report
+decorations, and zero-based start-track `Output::text_metrics_in` /
+`Output::text_outline_in` queries. Reports, text owners, pick records, paint
+batches, local transforms, global projections and fit failures use the full
+prefixed path or component address; a child's local `(0, 0)` is never treated
+as the root. Frozen projection lookup and inverse projection reuse the accepted
+global projection without re-running shared or projection callbacks.
 
 `scale_group`, `scale_group_channel_with`, `scale_group_with(ScaleRef)` and
 `get_scale` resolve `PanelPath`s relative to the declaring Canvas level:
@@ -2941,14 +2950,29 @@ values or unrelated sibling mounts. Wrong-level paths, non-anchor cells,
 duplicate resolved aliases, and explicit-domain or mapping conflicts reject
 atomically.
 
-Nested Canvases intentionally reject unsupported structures at addition or
-preparation time instead of dropping them: authored legend panels, shared
-Canvas legends, column/row headers and row titles, cross-panel range groups,
-embedded child `slot_placements`, and Matrix/Marginal/faceted plots.
-Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject
-nested Canvas content explicitly; element access/editing through a nested
-Canvas path is not yet exposed and rejects explicitly. Existing root-only
-paths, plots, picking, fonts and free-panel behavior are unchanged.
+Authored legend panels (entries, multi-group sections, colorbars, image and
+callback-built keys) and same-level `CanvasLegendPolicy::PerPlot`
+`Legend::from_panel` routes participate in the same native preparation,
+materialization, font census, measurement, feedback, freezing, paint batches,
+report and text ownership, and picking at every nested Grid, Split and Free
+level. Authored guides keep the level's effective theme (including inherited
+parent theme); callback-built keys evaluate once per declaration identity per
+operation. Route names, cells and canonical Free paths resolve only in their
+own Canvas level; same-name sibling levels and repeated mounts of one subtree
+retain separate source and destination paths, and a parent route cannot use a
+child's local shorthand. Absent or Hidden legends and Shared requests under
+PerPlot remain dormant. Invalid sources and duplicate claims at any level fail
+atomically before callbacks. Cross-level routes and nested Shared legends remain
+unsupported and are explicitly rejected.
+
+Nested Canvases intentionally reject other unsupported structures at addition or
+preparation time instead of dropping them: shared Canvas legends,
+cross-panel range groups, embedded child
+`slot_placements`, and Matrix/Marginal/faceted plots. Canvas recipe capture
+(`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas content
+explicitly; element access/editing through a nested Canvas path is not yet
+exposed and rejects explicitly. Existing root-only paths, plots, picking, fonts
+and free-panel behavior are unchanged.
 
 Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
 row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`
@@ -3516,6 +3540,23 @@ rectangles and fixed coordinates independently; every rectangular reference
 must resolve against the same frozen base report, after which one signed
 CSS-pixel offset is applied to the combined point. Two fixed axes normalize to
 `xy`.
+
+`CompositionSource`, `Placement`, `compose` and receiver compose also accept
+`Text`/`&Text` as body-only prose and `TextPanel`/`&TextPanel` with both
+authored rows; `Text` never creates an empty title, and strings and paths
+remain images. Standalone prose reuses PanelProse body/text-panel roles,
+measurement, font shaping and formula resources. A directly placed single
+`Text` keeps the TextPanel body's own padding, but does not borrow Canvas outer
+`root_padding`; standalone prose has no wrapper Canvas paper or
+construction-context theme. Standalone sources use Publication, a borrowed
+editable Canvas reservation uses its actual parent theme, and frozen composition
+never supplies the base's theme. Its natural
+viewport is the logical prose layout box while exact ink remains actual
+glyph/formula ink. At placement measures naturally or under explicit
+dimensions; box or slot placement without explicit `fit` relayouts under target
+constraints and fails on hard requirements, while explicit `fit` lays out the
+natural viewport first and then object-fit scales it. `projection_from` rejects
+text sources.
 
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,

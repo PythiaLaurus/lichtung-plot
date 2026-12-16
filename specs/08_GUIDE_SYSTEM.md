@@ -155,6 +155,10 @@ Switching back to PerPlot resolves current paths again. Replacing a source
 rebinds its route if the path still resolves. Replacing the destination
 releases the source to its own placement. Failed operations can be retried
 after repairing the grid; previously frozen outputs retain their own routes.
+Inside nested Canvas levels the same resolution is level-local: names, cells
+and canonical Free paths address only that level's direct panels; same-name
+siblings and repeated mounts keep distinct source and destination paths, and
+cross-level paths are rejected before callbacks.
 
 ## Placing the Shared legend
 
@@ -685,7 +689,7 @@ fields, channel, target, unit, domain, owner or member, listing candidate
 fields, channels, targets, units, domains and contributing owners for
 disambiguation.
 
-Python `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None, target=None, unit=None, domain=None)`
+Python `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None, target=None, unit=None, domain=None, owner=None)`
 exposes the same four lowercase `kind` literals (`"entries"`, `"swatches"`,
 `"colorbar"`, `"alpha"`), mutually exclusive raw `field` or ordered `fields`,
 the existing `scales.ScaleChannel`, alpha `target` (`"point"`, `"line"`,
@@ -699,10 +703,11 @@ members with the same structural validation and native errors. Raw keys use the
 existing Python `RawKey` protocol, preserving Boolean/integer/string/tuple
 identities and ordered field/key pairs. Read-only `kind`, `field_key`,
 `fields_keys`, `channel_value`, `target_value`, `unit_value`, `domain_bounds`,
-`entry_value`, `entry_pairs`, `alpha_sample_value` and `alpha_interval_bounds`
-mirror the native declaration (with `target_value`/`unit_value` returning the
-native lowercase `as_str` spellings and `domain_bounds` returning canonical
-`(float, float)` or `None`). Python
+`entry_value`, `entry_pairs`, `alpha_sample_value`, `owner_path` and
+`alpha_interval_bounds` mirror the native declaration (with
+`target_value`/`unit_value` returning the native lowercase `as_str`
+spellings and `domain_bounds` returning canonical `(float, float)` or
+`None`). Python
 `Plot`/`Canvas.legend_content(replace=...)` accepts `LegendRef` mixed with
 `LegendGroup`, and `LegendGroup.entries(...)` accepts `LegendEntry` mixed with
 entry `LegendRef`; readback returns actual `LegendRef` or `LegendGroup` values.
@@ -725,7 +730,12 @@ GC collection, and exposes ordered declarations through
 `get_legend_content().edits` where every extracted edit and item retains only
 its own callback roots. Independent groups, panel placement, `Legend.groups`
 and incremental `prepend`/`append` continue to reject native references without
-an automatic baseline. The deferred `owner` limiter is not exposed yet.
+an automatic baseline. `owner` accepts the same panel selector as
+`Legend.from_panel`: a name, `(row, column)` pair or native `PanelPath`
+(preserving canonical free-panel and facet paths; `None` adds no limiter),
+using the existing integer protocol while rejecting Boolean values, wrong
+tuples and non-integer grids; `owner_path` reads it back, for example
+`LegendRef.group("entries", field="group", owner="left")`.
 
 Reusing a native group preserves its complete prepared section, title, glyph
 paints, sources, projection mask, numeric format scope and hit semantics;
@@ -746,7 +756,7 @@ retrains scales, marks, domains or Shared compatibility rules. Native Rust
 exposes raw field, ordered fields, actual channel, alpha `target` and `unit`,
 continuous `domain`, raw entry keys/pairs, alpha sample/category/interval
 identity and contributing-panel `owner`; Python additionally exposes
-`target`/`unit`/`domain`; `owner`, categorical domains, and recipe capture
+`target`/`unit`/`domain`/`owner`; categorical domains and recipe capture
 remain separate.
 
 When no automatic mappings exist, active `LegendContent` still produces a real

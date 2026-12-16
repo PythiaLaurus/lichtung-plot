@@ -55,6 +55,14 @@ impl Captured {
 }
 
 fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
+    if let Ok(text) = value.extract::<PyRef<'_, crate::values::PyText>>() {
+        let source =
+            CompositionSource::try_from(text.native.clone()).map_err(crate::native_error)?;
+        return Ok(Captured::native(source));
+    }
+    if let Ok(panel) = value.extract::<PyRef<'_, crate::values::text_owners::PyTextPanel>>() {
+        return Ok(Captured::native(&panel.native));
+    }
     if let Ok(asset) = value.extract::<PyRef<'_, PyImageAsset>>() {
         return Ok(Captured::native(&asset.native));
     }
@@ -180,6 +188,14 @@ pub(crate) fn recipe_binding_split_pins(
 pub(crate) fn recipe_binding_content(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<Option<CompositionSource>> {
+    if let Ok(text) = value.extract::<PyRef<'_, crate::values::PyText>>() {
+        return CompositionSource::try_from(text.native.clone())
+            .map(Some)
+            .map_err(crate::native_error);
+    }
+    if let Ok(panel) = value.extract::<PyRef<'_, crate::values::text_owners::PyTextPanel>>() {
+        return Ok(Some(CompositionSource::from(&panel.native)));
+    }
     if let Ok(asset) = value.extract::<PyRef<'_, PyImageAsset>>() {
         return Ok(Some((&asset.native).into()));
     }
