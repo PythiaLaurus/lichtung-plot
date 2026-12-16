@@ -65,6 +65,7 @@ fn collect_canvas_subtree<'a, 'src>(
 #[derive(Default)]
 pub(crate) struct HeightMeasurements {
     records: std::collections::HashMap<crate::layout::ComponentAddress, HeightMeasurement>,
+    next_stamp: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,6 +95,7 @@ struct HeightInputs {
 struct HeightMeasurement {
     inputs: HeightInputs,
     height: f64,
+    stamp: u64,
 }
 
 impl HeightInputs {
@@ -201,6 +203,14 @@ impl HeightInputs {
 }
 
 impl HeightMeasurements {
+    pub(super) fn checkpoint(&self) -> u64 {
+        self.next_stamp
+    }
+
+    pub(super) fn rollback(&mut self, checkpoint: u64) {
+        self.records.retain(|_, entry| entry.stamp < checkpoint);
+    }
+
     fn measured(
         &self,
         inputs: &HeightInputs,
@@ -251,11 +261,18 @@ impl HeightMeasurements {
         self.records.try_reserve(1).map_err(|error| {
             Error::Render(format!("content height measurement reservation: {error}").into())
         })?;
+        let height = crate::layout::kernel::required_length(height)?;
+        let stamp = self.next_stamp;
+        self.next_stamp = self
+            .next_stamp
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("content height measurement stamp overflowed".into()))?;
         self.records.insert(
             owner.clone(),
             HeightMeasurement {
                 inputs,
-                height: crate::layout::kernel::required_length(height)?,
+                height,
+                stamp,
             },
         );
         Ok(())

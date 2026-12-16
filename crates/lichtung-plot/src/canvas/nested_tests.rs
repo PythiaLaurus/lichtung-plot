@@ -517,7 +517,8 @@ fn nested_shared_guides_keep_local_domains_routes_and_callbacks() -> crate::Resu
     let root_ink = out
         .text_metrics_in(&PanelPath::root(), target())?
         .page_ink_bounds();
-    assert!(root_ink.is_some() && b_ink.is_some() && root_ink != a_ink && a_ink != b_ink);
+    assert!(root_ink.is_some() && a_ink.is_some() && b_ink.is_some());
+    assert!(root_ink != a_ink && a_ink != b_ink);
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     let duplicate = Canvas::grid(1, 2)?
         .legend_policy(CanvasLegendPolicy::Shared)
@@ -530,5 +531,49 @@ fn nested_shared_guides_keep_local_domains_routes_and_callbacks() -> crate::Resu
         .subgrid(0, 1, duplicate)?;
     assert!(matches!(bad.render(), Err(crate::Error::Data(_))));
     assert_eq!(calls.load(Ordering::SeqCst), 3);
+    Ok(())
+}
+
+#[test]
+fn nested_shared_middle_keeps_cross_level_borrowed_source_measured() -> crate::Result<()> {
+    use crate::coordinates::{Axis, AxisRef, GridLines};
+    use crate::guides::CanvasLegendPolicy;
+    let inner = Canvas::grid(1, 1)?
+        .panel(0, 0, scatter())?
+        .name_panel(0, 0, "src")?;
+    let middle = Canvas::free()
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel_at(inner, ("inner", LayoutRect::fraction(0.0, 0.0, 0.5, 1.0)?))?
+        .panel_at(
+            shared_heat(0.0, 1.0, &NumericFormat::default()),
+            ("map", LayoutRect::fraction(0.5, 0.0, 0.5, 1.0)?),
+        )?;
+    let donor = PanelPath::from("middle")
+        .panel_named("inner")
+        .panel_named("src");
+    let borrowed = Axis::from_panel(&donor, AxisRef::X);
+    let borrower = scatter().component(GridLines::major(&borrowed))?;
+    let root = Canvas::free()
+        .size(1200, 600)
+        .panel_at(
+            middle,
+            ("middle", LayoutRect::fraction(0.0, 0.0, 0.65, 1.0)?),
+        )?
+        .panel_at(
+            borrower,
+            ("dst", LayoutRect::fraction(0.7, 0.0, 0.25, 1.0)?),
+        )?;
+    let frame = root.render_for_picking()?;
+    let output = frame.output();
+    let report = output.layout_report()?;
+    assert!(output
+        .text_metrics_in(&donor, TextTarget::tick_label(AxisRef::X, 0))?
+        .page_ink_bounds()
+        .is_some());
+    assert!(report
+        .paint_order()
+        .iter()
+        .any(|batch| batch.role() == crate::layout::PaintRole::Grid
+            && batch.owner() == &PanelPath::root().free_panel(1)));
     Ok(())
 }
