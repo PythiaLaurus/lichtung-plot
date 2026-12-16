@@ -213,6 +213,39 @@ impl PyUnitTransform {
     }
 }
 
+fn axis_value_kind_name(value: &core::coordinates::AxisValue) -> &'static str {
+    use core::coordinates::AxisValue;
+    match value {
+        AxisValue::Numeric(_) => "numeric",
+        AxisValue::Date(_) => "date",
+        AxisValue::Instant(_) => "instant",
+        AxisValue::Duration(_) => "duration",
+        _ => "axis value",
+    }
+}
+
+fn validate_display_ticks_declaration(
+    ticks: &[(core::coordinates::AxisValue, core::Text)],
+) -> core::Result<()> {
+    if ticks.is_empty() {
+        return Err(core::Error::Data("explicit ticks must not be empty".into()));
+    }
+    let first_disc = std::mem::discriminant(&ticks[0].0);
+    for (idx, (position, _)) in ticks.iter().enumerate() {
+        if std::mem::discriminant(position) != first_disc {
+            return Err(core::Error::Data(
+                format!(
+                    "explicit tick {idx} kind {} differs from tick 0 kind {}",
+                    axis_value_kind_name(position),
+                    axis_value_kind_name(&ticks[0].0),
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Secondary axis declaration (`converted` or `independent`).
 #[pyclass(name = "SecondaryAxis", module = "lichtung_plot.coordinates", weakref)]
 pub(crate) struct PySecondaryAxis {
@@ -276,7 +309,7 @@ impl PySecondaryAxis {
     fn independent(
         py: Python<'_>,
         side: &str,
-        limits: Option<(f64, f64)>,
+        limits: Option<&Bound<'_, PyTuple>>,
         scale: Option<&Bound<'_, PyAny>>,
         reversed: bool,
         label: Option<&Bound<'_, PyAny>>,
@@ -291,8 +324,14 @@ impl PySecondaryAxis {
             axis = axis.scale(sc).map_err(native_error)?;
             roots.extend(sc_roots);
         }
-        if let Some((lo, hi)) = limits {
-            axis = axis.limits(lo, hi).map_err(native_error)?;
+        if let Some(limits_tuple) = limits {
+            let (lo, hi) = crate::values::data::capture_axis_window(limits_tuple)?;
+            let opts = axis
+                .get_options()
+                .clone()
+                .axis_limits(lo, hi)
+                .map_err(native_error)?;
+            axis = axis.options(opts).map_err(native_error)?;
         }
         if reversed {
             axis = axis.reversed(true).map_err(native_error)?;
@@ -338,11 +377,12 @@ impl PySecondaryAxis {
     fn ticks(slf: &Bound<'_, Self>, ticks: &Bound<'_, PyAny>) -> PyResult<Self> {
         let py = slf.py();
         let (native, roots) = slf.try_borrow()?.snapshot(py)?;
+        let display = crate::input::display_ticks(ticks)?;
+        validate_display_ticks_declaration(&display).map_err(native_error)?;
         let options = native
             .get_options()
             .clone()
-            .axis_ticks(crate::input::ticks(ticks)?)
-            .map_err(native_error)?;
+            .major(core::coordinates::MajorTicks::exact(display));
         Ok(Self::from_parts(
             native.options(options).map_err(native_error)?,
             roots,
@@ -385,9 +425,18 @@ impl PySecondaryAxis {
     }
 
     #[getter]
-    fn window(&self, py: Python<'_>) -> PyResult<Option<(f64, f64)>> {
+    fn window(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Py<PyAny>)>> {
         let (native, _) = self.snapshot(py)?;
-        Ok(native.get_options().window)
+        native
+            .get_options()
+            .get_axis_limits()
+            .map(|(lo, hi)| {
+                Ok((
+                    crate::values::data::axis_value_object(py, &lo)?,
+                    crate::values::data::axis_value_object(py, &hi)?,
+                ))
+            })
+            .transpose()
     }
 
     #[getter]
