@@ -21,6 +21,25 @@ struct ResolvedPlot<'a> {
     canonical_panel: PanelPath,
 }
 
+struct PlotTreeFrame<'a> {
+    canvas: &'a Canvas,
+    next: usize,
+    ancestor_len: usize,
+    prefix_len: usize,
+}
+
+fn reserve_growth<T>(values: &mut Vec<T>, additional: usize, owner: &str) -> Result<()> {
+    let needed = values
+        .len()
+        .checked_add(additional)
+        .ok_or_else(|| Error::Render(format!("{owner} length overflow").into()))?;
+    if needed <= values.capacity() {
+        return Ok(());
+    }
+    let grown = values.capacity().saturating_mul(2).max(needed).max(4);
+    crate::layout::fit::reserve(values, grown - values.len(), owner)
+}
+
 impl Canvas {
     pub(super) fn panel_index(&self, panel: &PanelPath) -> Result<usize> {
         let index = match panel.steps().first() {
@@ -190,69 +209,109 @@ impl Canvas {
             .expect("resolved Plot placement")
     }
 
-    fn count_plots_capped(&self, count: &mut usize) {
-        for index in 0..self.placements.len() {
-            if self.placements.plot(index).is_some() {
-                *count += 1;
-                if *count > 1 {
-                    return;
+    fn walk_plots_in_tree(
+        &self,
+        mut visit: impl FnMut(
+            &PlotDescription,
+            &InstanceId,
+            &[InstanceId],
+            &[PanelStep],
+        ) -> Result<bool>,
+    ) -> Result<()> {
+        let mut stack = Vec::new();
+        reserve_growth(&mut stack, 1, "Canvas plot traversal stack")?;
+        let mut ancestor_ids: Vec<InstanceId> = Vec::new();
+        let mut prefix_steps: Vec<PanelStep> = Vec::new();
+        stack.push(PlotTreeFrame {
+            canvas: self,
+            next: 0,
+            ancestor_len: 0,
+            prefix_len: 0,
+        });
+        loop {
+            crate::operation::check()?;
+            let Some(frame) = stack.last_mut() else {
+                return Ok(());
+            };
+            let canvas = frame.canvas;
+            if frame.next >= canvas.placements.len() {
+                let frame = stack.pop().expect("plot traversal frame");
+                ancestor_ids.truncate(frame.ancestor_len);
+                prefix_steps.truncate(frame.prefix_len);
+                continue;
+            }
+            let index = frame.next;
+            frame.next += 1;
+            if let Some(plot) = canvas.placements.plot(index) {
+                let identity = canvas
+                    .placements
+                    .plot_identity(index)
+                    .expect("actual plot placement identity");
+                let owner_path = canvas.placements.owner_path(index);
+                let prefix_len = prefix_steps.len();
+                reserve_growth(
+                    &mut prefix_steps,
+                    owner_path.steps().len(),
+                    "Canvas plot traversal panel path",
+                )?;
+                prefix_steps.extend_from_slice(owner_path.steps());
+                let keep_going = visit(plot, identity, &ancestor_ids, &prefix_steps)?;
+                prefix_steps.truncate(prefix_len);
+                if !keep_going {
+                    return Ok(());
                 }
-            } else if let Some(child) = self.placements.canvas(index) {
-                child.count_plots_capped(count);
-                if *count > 1 {
-                    return;
-                }
+            } else if let Some(child) = canvas.placements.canvas(index) {
+                let owner_id = canvas
+                    .placements
+                    .owner_identity(index)
+                    .expect("configured nested Canvas owner identity");
+                let owner_path = canvas.placements.owner_path(index);
+                let ancestor_len = ancestor_ids.len();
+                let prefix_len = prefix_steps.len();
+                reserve_growth(&mut ancestor_ids, 1, "Canvas plot traversal ancestor chain")?;
+                reserve_growth(
+                    &mut prefix_steps,
+                    owner_path.steps().len(),
+                    "Canvas plot traversal panel path",
+                )?;
+                reserve_growth(&mut stack, 1, "Canvas plot traversal stack")?;
+                ancestor_ids.push(owner_id.clone());
+                prefix_steps.extend_from_slice(owner_path.steps());
+                stack.push(PlotTreeFrame {
+                    canvas: child,
+                    next: 0,
+                    ancestor_len,
+                    prefix_len,
+                });
             }
         }
     }
 
-    fn has_multiple_plots(&self) -> bool {
-        let mut count = 0;
-        self.count_plots_capped(&mut count);
-        count > 1
+    fn has_multiple_plots(&self) -> Result<bool> {
+        let mut count = 0usize;
+        self.walk_plots_in_tree(|_, _, _, _| {
+            count += 1;
+            Ok(count < 2)
+        })?;
+        Ok(count > 1)
     }
 
     fn collect_elements_in_tree(
         &self,
         root_id: &InstanceId,
-        ancestor_ids: &mut Vec<InstanceId>,
-        prefix_steps: &mut Vec<PanelStep>,
         query: &ElementQuery,
         out: &mut Vec<ElementRef>,
     ) -> Result<()> {
-        let ancestors = AncestorChain::from_slice(ancestor_ids);
-        for index in 0..self.placements.len() {
-            if let Some(plot) = self.placements.plot(index) {
-                let identity = self
-                    .placements
-                    .plot_identity(index)
-                    .expect("actual plot placement identity");
-                let owner_path = self.placements.owner_path(index);
-                let prev_len = prefix_steps.len();
-                prefix_steps.extend_from_slice(owner_path.steps());
-                let declaring = PanelPath::from_steps(prefix_steps);
-                let found = crate::elements::ops::query_elements(
-                    plot, root_id, &ancestors, identity, &declaring, &declaring, query,
-                );
-                prefix_steps.truncate(prev_len);
-                out.extend(found?);
-            } else if let Some(child) = self.placements.canvas(index) {
-                let owner_id = self
-                    .placements
-                    .owner_identity(index)
-                    .expect("configured nested Canvas owner identity");
-                let owner_path = self.placements.owner_path(index);
-                let prev_len = prefix_steps.len();
-                ancestor_ids.push(owner_id.clone());
-                prefix_steps.extend_from_slice(owner_path.steps());
-                let result =
-                    child.collect_elements_in_tree(root_id, ancestor_ids, prefix_steps, query, out);
-                prefix_steps.truncate(prev_len);
-                ancestor_ids.pop();
-                result?;
-            }
-        }
-        Ok(())
+        self.walk_plots_in_tree(|plot, identity, ancestor_ids, declaring_steps| {
+            let ancestors = AncestorChain::from_slice(ancestor_ids);
+            let declaring = PanelPath::from_steps(declaring_steps);
+            let found = crate::elements::ops::query_elements(
+                plot, root_id, &ancestors, identity, &declaring, &declaring, query,
+            )?;
+            reserve_growth(out, found.len(), "Canvas element query output")?;
+            out.extend(found);
+            Ok(true)
+        })
     }
 
     fn query_resolved(
@@ -294,22 +353,14 @@ impl Canvas {
             return self.query_resolved(&resolved, &query);
         }
         let mut references = Vec::new();
-        let mut ancestor_ids = Vec::new();
-        let mut prefix_steps = Vec::new();
-        self.collect_elements_in_tree(
-            &self.placements.root_id,
-            &mut ancestor_ids,
-            &mut prefix_steps,
-            &query,
-            &mut references,
-        )?;
+        self.collect_elements_in_tree(&self.placements.root_id, &query, &mut references)?;
         Ok(references)
     }
 
     /// Select one actual declaration in the canvas (`02`).
     pub fn element_ref(&self, query: impl Into<ElementQuery>) -> Result<ElementRef> {
         let query = query.into();
-        if query.panel.is_none() && query.parent.is_none() && self.has_multiple_plots() {
+        if query.panel.is_none() && query.parent.is_none() && self.has_multiple_plots()? {
             return Err(Error::Data(
                 "multiple independent plots; select an actual panel".into(),
             ));
