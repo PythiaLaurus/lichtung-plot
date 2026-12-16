@@ -3840,9 +3840,26 @@ evaluates only the new points' necessary transforms. Explicit and implicit
 provider resolution runs through the active placement base's current mounted
 subtree: nested Canvas child slot placements resolve relative to their own
 mount, multi-panel ambiguity rejects, and shared authored guide builds are
-preserved. This contract covers primary `x`/`y` scientific layer bindings;
-secondary-axis and other non-default axis projections remain outside this
-scope.
+preserved.
+
+`Placement::x_axis(AxisRef)?` and `Placement::y_axis(AxisRef)?` select the
+content provider's actual horizontal and vertical scientific axes,
+independently of target `PlacePoint::project` axis selection. Floating axes,
+wrong orientation, responsive groups and non-scientific content reject
+statically. After provider resolution, the same selection call point serves
+`read_element` primary layers and authored `Layer`/`Element` content: primary
+axes, independent numeric and temporal secondary axes, and converted secondary
+axes retain the provider's frozen range, scale, direction, breaks, exact
+temporal kind/origin/divisor, category centers and positioned-series geometry;
+joint non-separable coordinate projections reject secondary selection. Static
+errors reject before custom callbacks, absent secondary indices and domain kind
+mismatches report explicitly, and content depending on only one data axis
+validates only that axis. Conversion, scale, category, live transform and
+other required callbacks remain intact; content is never retrained, switched
+per point, given a fabricated scientific axis, or fitted to tight ink instead
+of the borrowed plot-area viewport. This Rust contract covers the native frozen
+provider tree; external Output-tree providers, Python bindings and recipe
+encoding are not yet connected.
 
 A standalone local responsive `Element` group placed by `Placement::at`,
 `boxed` or `in_slot` reuses the Canvas local component intrinsic,
