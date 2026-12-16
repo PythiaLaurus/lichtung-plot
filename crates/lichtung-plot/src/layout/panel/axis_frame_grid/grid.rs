@@ -547,8 +547,8 @@ pub(crate) fn build_plot_grid_lines<'a, 'b>(
             PreparedGridLineSource::SelfAxis { side } => {
                 append_self_grid_lines(grid.is_minor(), side, target_axes, bounds, &mut lines)?;
             }
-            PreparedGridLineSource::CanvasPlot { source_index, side } => {
-                let measured = supplier(source_index).ok_or_else(|| {
+            PreparedGridLineSource::CanvasPlot { source_slot, side } => {
+                let measured = supplier(source_slot).ok_or_else(|| {
                     Error::Render("borrowed gridlines source Plot was not measured".into())
                 })?;
                 append_borrowed_grid_lines(grid, side, measured, target_panel, scope, &mut lines)?;

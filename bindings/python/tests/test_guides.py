@@ -295,6 +295,27 @@ def test_legend_ref_raw_keys_readback_and_sequence_errors():
     assert caught.value is failure
 
 
+def test_legend_ref_target_unit_and_domain_protocol():
+    from decimal import Decimal
+    from fractions import Fraction
+    import numpy as np
+
+    ref = LegendRef.group("alpha", target="fill", unit="bin", domain=(Decimal("-0.0"), Fraction(3, 2)))
+    assert (ref.target_value, ref.unit_value, ref.domain_bounds) == ("fill", "bin", (0.0, 1.5))
+    for bad in ([0.0, 1.0], (0.0,), (True, 1.0), (0.0, np.bool_(True))):
+        with pytest.raises(TypeError):
+            LegendRef.group("colorbar", domain=bad)
+    failure = LookupError("bad float")
+
+    class BadFloat:
+        def __float__(self):
+            raise failure
+
+    with pytest.raises(LookupError) as caught:
+        LegendRef.group("colorbar", domain=(BadFloat(), 1.0))
+    assert caught.value is failure
+
+
 def test_legend_symbol_build_custom_hit_and_python_roots():
     from lichtung_plot import Element
     from lichtung_plot.layout import PanelPath, RectRef

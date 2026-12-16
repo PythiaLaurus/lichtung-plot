@@ -234,6 +234,20 @@ pub(crate) fn reserve<T>(values: &mut Vec<T>, count: usize, owner: &str) -> Resu
         .map_err(|error| Error::Render(format!("{owner} allocation: {error}").into()))
 }
 
+pub(crate) fn reserve_growth<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    owner: &str,
+) -> Result<(), Error> {
+    crate::operation::check()?;
+    if values.try_reserve(additional).is_err() {
+        values
+            .try_reserve_exact(additional)
+            .map_err(|error| Error::Render(format!("{owner} allocation: {error}").into()))?;
+    }
+    Ok(())
+}
+
 /// Complete constructible siblings before choosing their least recoverable miss.
 pub(crate) fn collect<T>(
     owner: &str,
