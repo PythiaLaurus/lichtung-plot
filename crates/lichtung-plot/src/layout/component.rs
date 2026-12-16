@@ -364,15 +364,10 @@ impl<'a> ComponentIntrinsicContext<'a> {
 
     /// Actual measured requirements of direct child index.
     pub fn child(&self, index: usize) -> Result<Requirements> {
-        self.children.get(index).copied().ok_or_else(|| {
-            Error::Data(
-                format!(
-                    "component child index {index} is outside {} declared children",
-                    self.children.len()
-                )
-                .into(),
-            )
-        })
+        self.children
+            .get(index)
+            .copied()
+            .ok_or_else(|| child_index_error(index, self.children.len()))
     }
 }
 
@@ -430,7 +425,16 @@ impl<'a> ComponentMeasureContext<'a> {
         self.backend.child_requirements(index)
     }
 
+    fn check_child_index(&self, index: usize) -> Result<()> {
+        let count = self.backend.child_count();
+        if index >= count {
+            return Err(child_index_error(index, count));
+        }
+        Ok(())
+    }
+
     fn child_scope(&self, index: usize) -> Result<FitScope> {
+        self.check_child_index(index)?;
         self.scope
             .child(crate::layout::AddressRole::ComponentChild, index)
     }
@@ -441,24 +445,12 @@ impl<'a> ComponentMeasureContext<'a> {
         index: usize,
         constraints: Constraints,
     ) -> Result<ComponentOutcome> {
-        if index >= self.backend.child_count() {
-            return Err(Error::Data(
-                format!(
-                    "component child index {index} is outside {} declared children",
-                    self.backend.child_count()
-                )
-                .into(),
-            ));
-        }
+        self.check_child_index(index)?;
         constraints.validate()?;
         let measured = match self.backend.measure_child(index, constraints)? {
             ChildMeasureResult::Measured(child) => ComponentPlan::leaf(self.token.clone(), child),
             ChildMeasureResult::Miss { kind, message } => {
-                let scope = self.child_scope(index)?;
-                return Ok(ComponentOutcome::Miss(ComponentFitMiss {
-                    token: self.token.clone(),
-                    failure: scope.failure(kind, message),
-                }));
+                return self.miss_child(index, kind, message);
             }
         };
         crate::operation::check()?;
@@ -468,15 +460,7 @@ impl<'a> ComponentMeasureContext<'a> {
 
     /// Record one measured child at component-local box position.
     pub fn place(&mut self, index: usize, position: (f64, f64)) -> Result<ComponentPlacement> {
-        if index >= self.backend.child_count() {
-            return Err(Error::Data(
-                format!(
-                    "component child index {index} is outside {} declared children",
-                    self.backend.child_count()
-                )
-                .into(),
-            ));
-        }
+        self.check_child_index(index)?;
         let plan = self
             .measured
             .get(index)
@@ -653,6 +637,12 @@ impl<'a> ComponentMeasureContext<'a> {
                 .max_height
                 .is_some_and(|bound| size.1 > bound)
     }
+}
+
+fn child_index_error(index: usize, count: usize) -> Error {
+    Error::Data(
+        format!("component child index {index} is outside {count} declared children").into(),
+    )
 }
 
 fn shift_rect(rect: Rect, offset: (f64, f64)) -> Result<Rect> {
