@@ -159,7 +159,7 @@ fn plot_minimum(
     theme: &crate::text::TextRequestContext<'_, '_>,
     ranges: [(f64, f64); 2],
 ) -> Result<(f64, f64), Error> {
-    let mut hard = crate::layout::interior::intrinsic_body_minimum_for_ranges(
+    let mut hard = crate::layout::interior::sizing::combined_body_minimum(
         registered,
         intrinsic,
         operation,
@@ -669,7 +669,7 @@ fn prepare_free_requirements(
             .0;
             let child_theme =
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text);
-            let body_min = crate::layout::interior::intrinsic_body_minimum_for_ranges(
+            let body_min = crate::layout::interior::sizing::combined_body_minimum(
                 registered,
                 intrinsic,
                 &root.operation,
@@ -694,13 +694,13 @@ fn prepare_free_requirements(
             let sources = registered.source.prose();
             let present = sources.map(|value| value.is_some());
             let preferred = if content.is_some() {
-                let body = crate::layout::interior::sizing::body_preference(
+                let (_, body) = crate::layout::interior::sizing::combined_body_preference(
                     registered.source,
-                    Some(registered),
+                    registered,
                     intrinsic,
                     &root.operation,
                     child_theme,
-                    body_min,
+                    Some(ranges),
                 )?;
                 let mut width = body.0;
                 if root.canvas_guide_use(index, registered) == GuideUse::Local {
@@ -1918,19 +1918,13 @@ fn measure(
             let sources = registered.source.prose();
             let present = sources.map(|value| value.is_some());
             let preferred = if content.is_some() {
-                let body = crate::layout::interior::sizing::body_preference(
+                let (_, body) = crate::layout::interior::sizing::combined_body_preference(
                     registered.source,
-                    Some(registered),
+                    registered,
                     intrinsic,
                     &root.operation,
                     child_theme,
-                    crate::layout::interior::intrinsic_body_minimum_for_ranges(
-                        registered,
-                        intrinsic,
-                        &root.operation,
-                        child_theme,
-                        Some(ranges),
-                    )?,
+                    Some(ranges),
                 )?;
                 let mut width = body.0;
                 if root.canvas_guide_use(index, registered) == GuideUse::Local {

@@ -3331,6 +3331,69 @@ on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
 panels (facets, matrix cells or marginal regions), covered cells at any level,
 dangling anchors, and non-Plot targets.
 
+##### Plot local Element component rails (Rust)
+
+Attach a supported local `Element` outside the plot body through
+`Plot::component_with(item, layout::ComponentOptions::side(AxisSide))?`, with
+optional `.gap(css_pixels)?` specifying an exact finite nonnegative CSS-pixel
+clearance. All four physical `coordinates::AxisSide` edges are supported.
+`layout::ComponentOptions::get_side()` and `get_gap()` read back the options.
+`Plot::get_components()` returns a genuinely O(1) borrowed ordered
+`layout::PlotComponents<'_>` view over the unique stored declarations and
+compact declaration-order indices: `len()`, `is_empty()`, `get(i)`,
+`iter()` and `IntoIterator` allocate no table and copy no element or gridline
+payload. It exposes no indexing operator; callers use `get(i)`, then
+`PlotComponentRef<'_>` methods `get_side()`, `get_gap()`,
+`get_element()` and `get_grid_lines()`. Copying a view entry is lightweight
+and accepted by `component` or `component_with`, revalidating the original
+declaration and preserving GridLines breaks as well as a rail view's side and
+gap. A bare live
+`Element` still requires an explicit side through `component_with`; explicit
+options in `component_with` override options carried by a view. Rail
+declaration identities are generated and stored once at attachment, so
+repeated renders of the same owner preserve references, attaching the same
+element on two sides gives distinct identities, and installed references
+combine the actual Canvas root ID, placement, ancestor chain and that original
+rail declaration identity. Replacing an ancestor retires old references in its
+subtree while sibling references remain valid, and unchanged Canvas clones
+retain installed declaration identities. Owned and borrowed elements are
+accepted, and the ndarray and Polars adapters forward `component_with` and
+`get_components`.
+
+`Plot::component(item)` keeps its existing data-area behavior for
+`GridLines`; passing `ComponentOptions` with `GridLines` explicitly rejects
+the side option, while passing an `Element` without an explicit side rejects
+with a diagnostic directing the caller to `component_with`. Supported rail
+elements are local static geometry, real `Element::text` declarations
+(including top-level text, distinct from the bare `Text` type), groups, and
+recursive `Element::group.layout` responsive groups at any nesting depth;
+validation is iterative rather than call-stack recursive. Images, markers,
+path text, custom callbacks, frozen fragments and faceted target plots are
+rejected explicitly. Nested scientific Canvas boards (including ordinary
+nested plot panels, not faceted plots) are supported without an added rail
+depth limit. Portable recipe capture (Full, Style, and Canvas Layout scopes)
+rejects Plot elements as unsupported.
+
+A Plot parent allocates one track per declared rail from its complete body
+cell in declaration order, outside axes, titles, captions and guides. The
+single quantized allocator uses checked finite CSS-quanta arithmetic, cancels
+with the operation, makes left/right width allocation yield the horizontal
+hard minima of top/bottom rails and makes top/bottom height allocation yield
+the vertical hard minima of left/right rails; it never scales hard minima
+below their constraints and returns a typed miss at the specific rail address
+when capacity is insufficient. Side tracks consume element hard/preferred
+sizes plus declared gap; cross dimensions and
+natural/width/max_width/exact-size selection include rail requirements, and
+a rail that cannot fit its track or parent fails rather than overlapping plot
+content. Scientific domains are unaffected. Without rails, layout is
+unchanged. Rails reuse the native `canvas::element_panel` source, intrinsic,
+measurement and frozen plan for negative origins, responsive wrapping,
+text/ink clipping, host theme, distinct rail element/text identity and
+picking attribution that neither overrides nor aliases same-board original
+element hits/text, text targets, report allocation and operation cancellation;
+the selected plan is measured once in the existing feedback lifecycle and
+replayed without callbacks during freeze or publication.
+
 ##### Python axis windows
 
 Python exposes `Axis` and the read-only `AxisOptions` view in
