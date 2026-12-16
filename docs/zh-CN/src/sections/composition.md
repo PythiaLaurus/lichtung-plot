@@ -137,8 +137,15 @@ comp.svg("plate")
 `PlacePoint.axes(x, y)` 的两个分量可各自取自实际矩形坐标
 `rect.x(f)`／`rect.y(f)` 或有限 CSS px 数值。混合分量在同一冻结基图报告上
 解析后统一加一次有符号 CSS px 偏移；双固定数值等价于 `PlacePoint.xy`。
-`BoxTarget.corners` 的两个角点走同一解析路径；配方捕获将固定分量保留为
-CSS px 标量，双固定点使用 `xy` 表示。
+`PlacePoint.project(point, *, panel=None)`（Rust `PlacePoint::project`）在两维上接受
+`DataPosition` 或类型化 `(x, y)` 二元组——有限数值、字符串类别、`date`、
+`Timestamp`／带时区 `datetime`（保留纳秒与 `fold`）、`Duration`／`timedelta`
+或显式 `DataCoordinate`（布尔／整数／浮点／元组原键用 `key`，定位系列用
+`key_series`／`category_series`）——沿冻结基图实际科学面板投影解析后再加
+`.offset(dx, dy)`。歧义裸值（布尔、元组、无时区 `datetime`／`LocalTimestamp`、
+`timedelta64`）抛出 `TypeError` 而不猜测；`projected_target` 与 `get_offset()`
+读回原声明。`BoxTarget.corners` 的两个角点走同一解析路径；配方捕获保留固定
+CSS px 标量、双固定 `xy` 点及类型化投影声明。
 
 Rust 可用 `out.compose([Placement::in_slot(&photo,0,1)?])?` 或
 `composition::compose(&out, items)?`。Python 单项也可写
