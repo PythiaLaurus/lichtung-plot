@@ -282,6 +282,10 @@ fn fixed_track_failures_keep_header_and_nested_owners() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single regression covers aspect bounds, span limits, and coupled row/column spans"
+)]
 fn aspect_track_uses_settled_opposite_and_rejects_content_hard_conflict() {
     let theme = compact_theme();
     let forward = Canvas::grid(1, 1)
@@ -334,6 +338,37 @@ fn aspect_track_uses_settled_opposite_and_rejects_content_hard_conflict() {
     let natural = span.clone().render().unwrap();
     assert_eq!((natural.width(), natural.height()), (100.0, 100.0));
     assert!(span.size(110, 120).render().is_ok());
+
+    let cross = Canvas::grid(2, 2)
+        .unwrap()
+        .theme(theme.clone())
+        .size(120, 180)
+        .row_track(0, TrackSize::aspect(0, 1.0).unwrap())
+        .unwrap()
+        .row_track(1, TrackSize::aspect(1, 1.0).unwrap())
+        .unwrap()
+        .reserve(
+            0,
+            0,
+            ReservedSlot::at_least(100.0, 10.0)
+                .unwrap()
+                .span(1, 2)
+                .unwrap(),
+        )
+        .unwrap()
+        .reserve(1, 1, ReservedSlot::at_least(1.0, 90.0).unwrap())
+        .unwrap()
+        .column_track(0, TrackSize::weight(1.0).unwrap())
+        .unwrap()
+        .column_track(1, TrackSize::weight(1.0).unwrap())
+        .unwrap()
+        .render()
+        .unwrap();
+    let report = cross.layout_report().unwrap();
+    let vertical = report.rect(&RectRef::slot(0, 0)).unwrap();
+    let lower = report.rect(&RectRef::slot(1, 1)).unwrap();
+    assert!(vertical.width() >= 100.0 && vertical.height() >= 10.0);
+    assert!(lower.width() >= 1.0 && lower.height() >= 90.0);
 
     let overlap = Canvas::grid(3, 3)
         .unwrap()

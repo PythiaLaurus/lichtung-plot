@@ -673,6 +673,7 @@ fn apply_sequential_row_aspect_hard_limits(
     Ok(None)
 }
 
+#[derive(Clone, Copy)]
 struct AspectVar {
     row: usize,
     column: usize,
@@ -970,25 +971,43 @@ fn min_cost_circulation_potentials(
     Ok(Some(dist))
 }
 
+#[derive(Clone, Copy)]
+struct AspectInterval {
+    requirement: usize,
+    left: usize,
+    right: usize,
+    residual: i64,
+}
+
+#[derive(Clone, Copy)]
+struct HorizontalSpanSpec {
+    start: usize,
+    span: usize,
+    residual: i64,
+}
+
 #[expect(
     clippy::too_many_lines,
-    reason = "one lower-bound system couples column hard bounds, aspect spans, and exact height-to-width inversion"
+    reason = "one lower-bound system decomposes independent components and maps exact height potentials back to column quanta"
 )]
 fn solve_joint_aspect_spans(
     column_base: &mut [TrackSpec],
     row_requirements: &[GridRequirement<'_>],
-    constraints: &[SpanConstraint],
+    intervals: &[AspectInterval],
     vars: &[AspectVar],
     scope: &FitScope,
 ) -> Result<Option<fit::FitFailure>, Error> {
     let overflow = || Error::Render("Canvas aspect constraint arithmetic overflowed".into());
-    let node_count = vars.len().checked_add(1).ok_or_else(overflow)?;
     let mut low_heights = Vec::new();
     fit::reserve(&mut low_heights, vars.len(), "Canvas aspect low heights")?;
     let mut upper_rooms = Vec::new();
     fit::reserve(&mut upper_rooms, vars.len(), "Canvas aspect upper rooms")?;
     let mut low_prefix = Vec::new();
-    fit::reserve(&mut low_prefix, node_count, "Canvas aspect low prefixes")?;
+    fit::reserve(
+        &mut low_prefix,
+        vars.len().checked_add(1).ok_or_else(overflow)?,
+        "Canvas aspect low prefixes",
+    )?;
     low_prefix.push(0_i128);
     for (index, var) in vars.iter().enumerate() {
         check_cancellation(index)?;
@@ -1000,7 +1019,7 @@ fn solve_joint_aspect_spans(
             .transpose()?;
         let room = match high {
             Some(high) if high < low => {
-                let requirement = &row_requirements[constraints[0].requirement];
+                let requirement = &row_requirements[intervals[0].requirement];
                 return Ok(Some(span_failure(
                     requirement,
                     scope,
@@ -1022,25 +1041,238 @@ fn solve_joint_aspect_spans(
             .ok_or_else(overflow)?;
         low_prefix.push(next);
     }
-    let mut graph: Vec<Vec<AspectFlowEdge>> = Vec::new();
-    fit::reserve(&mut graph, node_count, "Canvas aspect flow graph")?;
-    for _ in 0..node_count {
-        graph.push(Vec::new());
-    }
-    for (index, var) in vars.iter().enumerate() {
+    let mut active = Vec::new();
+    fit::reserve(
+        &mut active,
+        intervals.len(),
+        "Canvas active aspect intervals",
+    )?;
+    for (index, interval) in intervals.iter().enumerate() {
         check_cancellation(index)?;
-        add_aspect_flow_edge(&mut graph, index + 1, index, var.width_per_height, 0)?;
-        if let Some(room) = upper_rooms[index] {
-            add_aspect_flow_edge(&mut graph, index + 1, index, f64::INFINITY, room)?;
+        if interval.right <= interval.left {
+            return Err(Error::Render(
+                "Canvas aspect interval has no variables".into(),
+            ));
+        }
+        let span_low = low_prefix[interval.right]
+            .checked_sub(low_prefix[interval.left])
+            .ok_or_else(overflow)?;
+        let shifted = i128::from(interval.residual)
+            .checked_sub(span_low)
+            .ok_or_else(overflow)?;
+        if shifted <= 0 {
+            continue;
+        }
+        let residual = i64::try_from(shifted).map_err(|_| overflow())?;
+        active.push(AspectInterval {
+            requirement: interval.requirement,
+            left: interval.left,
+            right: interval.right,
+            residual,
+        });
+    }
+    if active.is_empty() {
+        return Ok(None);
+    }
+    active.sort_unstable_by(|left, right| {
+        left.left
+            .cmp(&right.left)
+            .then_with(|| right.right.cmp(&left.right))
+    });
+    let mut components = Vec::new();
+    fit::reserve(&mut components, active.len(), "Canvas aspect components")?;
+    let mut cursor = 0usize;
+    while cursor < active.len() {
+        check_cancellation(cursor)?;
+        let start = active[cursor].left;
+        let mut end = active[cursor].right;
+        let first = cursor;
+        cursor += 1;
+        while cursor < active.len() && active[cursor].left < end {
+            end = end.max(active[cursor].right);
+            cursor += 1;
+        }
+        components.push((start, end, first, cursor));
+    }
+    for (component_index, &(start, end, first, last)) in components.iter().enumerate() {
+        check_cancellation(component_index)?;
+        let variable_count = end.checked_sub(start).ok_or_else(overflow)?;
+        let node_count = variable_count.checked_add(1).ok_or_else(overflow)?;
+        let mut graph: Vec<Vec<AspectFlowEdge>> = Vec::new();
+        fit::reserve(&mut graph, node_count, "Canvas aspect flow graph")?;
+        for _ in 0..node_count {
+            graph.push(Vec::new());
+        }
+        for local in 0..variable_count {
+            crate::operation::check()?;
+            let global = start + local;
+            let var = vars[global];
+            add_aspect_flow_edge(&mut graph, local + 1, local, var.width_per_height, 0)?;
+            if let Some(room) = upper_rooms[global] {
+                add_aspect_flow_edge(&mut graph, local + 1, local, f64::INFINITY, room)?;
+            }
+        }
+        for interval in &active[first..last] {
+            crate::operation::check()?;
+            let left = interval.left.checked_sub(start).ok_or_else(overflow)?;
+            let right = interval.right.checked_sub(start).ok_or_else(overflow)?;
+            add_aspect_flow_edge(
+                &mut graph,
+                left,
+                right,
+                f64::INFINITY,
+                interval.residual.checked_neg().ok_or_else(overflow)?,
+            )?;
+        }
+        let Some(potentials) = min_cost_circulation_potentials(&mut graph, node_count)? else {
+            let requirement = &row_requirements[active[first].requirement];
+            return Ok(Some(span_failure(
+                requirement,
+                scope,
+                "overlapping aspect spans exceed column maxima in combination".into(),
+            )));
+        };
+        for local in 0..variable_count {
+            check_cancellation(local)?;
+            let global = start + local;
+            let var = vars[global];
+            let difference = potentials[local]
+                .checked_sub(potentials[local + 1])
+                .ok_or_else(overflow)?;
+            let raised = i64::try_from(difference.max(0)).map_err(|_| overflow())?;
+            if let Some(room) = upper_rooms[global] {
+                if raised > room {
+                    let requirement = &row_requirements[active[first].requirement];
+                    return Ok(Some(span_failure(
+                        requirement,
+                        scope,
+                        format!(
+                            "row aspect hard minimum conflicts with column_track {} maximum",
+                            var.column
+                        ),
+                    )));
+                }
+            }
+            let height = low_heights[global]
+                .checked_add(raised)
+                .ok_or_else(overflow)?;
+            let width = inverse_row_aspect_quanta(height, var.width_per_height, var.row)?;
+            let track = &mut column_base[var.column];
+            if let Some(max) = track.max {
+                if width > max {
+                    let requirement = &row_requirements[active[first].requirement];
+                    return Ok(Some(span_failure(
+                        requirement,
+                        scope,
+                        format!(
+                            "row aspect hard minimum conflicts with column_track {} maximum",
+                            var.column
+                        ),
+                    )));
+                }
+            }
+            if width > track.min {
+                track.min = width;
+                track.preferred = track.preferred.max(width);
+            }
         }
     }
-    for (index, constraint) in constraints.iter().enumerate() {
+    Ok(None)
+}
+
+fn single_span_column_requirements<'a>(
+    requirements: &[GridRequirement<'a>],
+) -> Result<Vec<GridRequirement<'a>>, Error> {
+    let mut single = Vec::new();
+    fit::reserve(
+        &mut single,
+        requirements.len(),
+        "Canvas single-span column requirements",
+    )?;
+    for (index, requirement) in requirements.iter().enumerate() {
+        check_cancellation(index)?;
+        if requirement.span != 1 {
+            continue;
+        }
+        single.push(GridRequirement {
+            start: requirement.start,
+            span: 1,
+            hard: requirement.hard,
+            preferred: requirement.preferred,
+            fill: requirement.fill,
+            address: requirement.address,
+        });
+    }
+    Ok(single)
+}
+
+fn aspect_rows_by_column(
+    row_declarations: &super::TrackDeclarations,
+) -> Result<Vec<(usize, usize)>, Error> {
+    let mut rows = Vec::new();
+    fit::reserve(
+        &mut rows,
+        row_declarations.entries().len(),
+        "Canvas aspect columns",
+    )?;
+    for (position, &(row, size)) in row_declarations.entries().iter().enumerate() {
+        check_cancellation(position)?;
+        if let TrackSizeKind::Aspect { opposite_index, .. } = size.kind() {
+            rows.push((opposite_index, row));
+        }
+    }
+    rows.sort_unstable();
+    Ok(rows)
+}
+
+fn unique_aspect_row(rows: &[(usize, usize)], column: usize) -> Option<usize> {
+    let start = rows.partition_point(|&(candidate, _)| candidate < column);
+    let end = rows.partition_point(|&(candidate, _)| candidate <= column);
+    (end == start + 1).then_some(rows[start].1)
+}
+
+fn install_column_hard_minima(
+    column_base: &mut [TrackSpec],
+    requirements: &[GridRequirement<'_>],
+    column_gap: i64,
+    column_declared_em: Option<i64>,
+    column_local_tracks: &[(usize, usize)],
+    scope: &FitScope,
+) -> Result<Option<fit::FitFailure>, Error> {
+    let prepared = match grid_hard_minima(
+        column_base,
+        requirements,
+        column_gap,
+        column_declared_em,
+        column_local_tracks,
+        scope,
+    )? {
+        FitOutcome::Measured(tracks) => tracks,
+        FitOutcome::Miss(failure) => return Ok(Some(failure)),
+    };
+    column_base.copy_from_slice(&prepared);
+    Ok(None)
+}
+
+fn map_aspect_intervals_row_order(
+    vars: &[AspectVar],
+    row_requirements: &[GridRequirement<'_>],
+    vertical: &[SpanConstraint],
+    horizontal: &[HorizontalSpanSpec],
+) -> Result<Option<Vec<AspectInterval>>, Error> {
+    let mut intervals = Vec::new();
+    fit::reserve(
+        &mut intervals,
+        vertical.len().saturating_add(horizontal.len()),
+        "Canvas aspect interval constraints",
+    )?;
+    for (index, constraint) in vertical.iter().enumerate() {
         check_cancellation(index)?;
         let requirement = &row_requirements[constraint.requirement];
         let end = requirement
             .start
             .checked_add(requirement.span)
-            .ok_or_else(overflow)?;
+            .ok_or_else(|| Error::Render("Canvas aspect span overflowed".into()))?;
         let left = vars.partition_point(|var| var.row < requirement.start);
         let right = vars.partition_point(|var| var.row < end);
         if right <= left {
@@ -1048,77 +1280,121 @@ fn solve_joint_aspect_spans(
                 "Canvas aspect span constraint has no variables".into(),
             ));
         }
-        let span_low = low_prefix[right]
-            .checked_sub(low_prefix[left])
-            .ok_or_else(overflow)?;
-        let shifted = i128::from(constraint.residual)
-            .checked_sub(span_low)
-            .ok_or_else(overflow)?;
-        if shifted <= 0 {
-            continue;
-        }
-        let shifted = i64::try_from(shifted).map_err(|_| overflow())?;
-        add_aspect_flow_edge(
-            &mut graph,
+        intervals.push(AspectInterval {
+            requirement: constraint.requirement,
             left,
             right,
-            f64::INFINITY,
-            shifted.checked_neg().ok_or_else(overflow)?,
-        )?;
+            residual: constraint.residual,
+        });
     }
-    let Some(potentials) = min_cost_circulation_potentials(&mut graph, node_count)? else {
-        let requirement = &row_requirements[constraints[0].requirement];
-        return Ok(Some(span_failure(
-            requirement,
-            scope,
-            "overlapping row aspect spans exceed column maxima in combination".into(),
-        )));
-    };
+    if horizontal.is_empty() {
+        return Ok(Some(intervals));
+    }
+    let mut by_column = Vec::new();
+    fit::reserve(&mut by_column, vars.len(), "Canvas aspect column indices")?;
     for (index, var) in vars.iter().enumerate() {
-        check_cancellation(index)?;
-        let difference = potentials[index]
-            .checked_sub(potentials[index + 1])
-            .ok_or_else(overflow)?;
-        let raised = i64::try_from(difference.max(0)).map_err(|_| overflow())?;
-        if let Some(room) = upper_rooms[index] {
-            if raised > room {
-                let requirement = &row_requirements[constraints[0].requirement];
-                return Ok(Some(span_failure(
-                    requirement,
-                    scope,
-                    format!(
-                        "row aspect hard minimum conflicts with column_track {} maximum",
-                        var.column
-                    ),
-                )));
-            }
-        }
-        let height = low_heights[index]
-            .checked_add(raised)
-            .ok_or_else(overflow)?;
-        let width = inverse_row_aspect_quanta(height, var.width_per_height, var.row)?;
-        let track = &mut column_base[var.column];
-        if let Some(max) = track.max {
-            if width > max {
-                let requirement = &row_requirements[constraints[0].requirement];
-                return Ok(Some(span_failure(
-                    requirement,
-                    scope,
-                    format!(
-                        "row aspect hard minimum conflicts with column_track {} maximum",
-                        var.column
-                    ),
-                )));
-            }
-        }
-        if width > track.min {
-            track.min = width;
-            track.preferred = track.preferred.max(width);
-        }
+        by_column.push((var.column, index));
     }
-    Ok(None)
+    by_column.sort_unstable();
+    for (index, spec) in horizontal.iter().enumerate() {
+        check_cancellation(index)?;
+        let mut minimum = usize::MAX;
+        let mut maximum = 0usize;
+        for column in spec.start..spec.start.saturating_add(spec.span) {
+            let Ok(position) = by_column.binary_search_by_key(&column, |&(candidate, _)| candidate)
+            else {
+                return Ok(None);
+            };
+            let variable = by_column[position].1;
+            minimum = minimum.min(variable);
+            maximum = maximum.max(variable);
+        }
+        if maximum - minimum + 1 != spec.span {
+            return Ok(None);
+        }
+        intervals.push(AspectInterval {
+            requirement: vertical[0].requirement,
+            left: minimum,
+            right: maximum + 1,
+            residual: spec.residual,
+        });
+    }
+    Ok(Some(intervals))
 }
 
+fn map_aspect_intervals_column_order(
+    vars: &[AspectVar],
+    row_requirements: &[GridRequirement<'_>],
+    vertical: &[SpanConstraint],
+    horizontal: &[HorizontalSpanSpec],
+) -> Result<Option<Vec<AspectInterval>>, Error> {
+    let mut by_row = Vec::new();
+    fit::reserve(&mut by_row, vars.len(), "Canvas aspect row indices")?;
+    for (position, var) in vars.iter().enumerate() {
+        by_row.push((var.row, position));
+    }
+    by_row.sort_unstable();
+    let mut intervals = Vec::new();
+    fit::reserve(
+        &mut intervals,
+        vertical.len().saturating_add(horizontal.len()),
+        "Canvas aspect interval constraints",
+    )?;
+    for (index, constraint) in vertical.iter().enumerate() {
+        check_cancellation(index)?;
+        let requirement = &row_requirements[constraint.requirement];
+        let end = requirement
+            .start
+            .checked_add(requirement.span)
+            .ok_or_else(|| Error::Render("Canvas aspect span overflowed".into()))?;
+        let left = by_row.partition_point(|&(row, _)| row < requirement.start);
+        let right = by_row.partition_point(|&(row, _)| row < end);
+        if right <= left {
+            return Err(Error::Render(
+                "Canvas aspect span constraint has no variables".into(),
+            ));
+        }
+        let mut minimum = usize::MAX;
+        let mut maximum = 0usize;
+        for &(_, variable) in &by_row[left..right] {
+            minimum = minimum.min(variable);
+            maximum = maximum.max(variable);
+        }
+        if maximum - minimum + 1 != right - left {
+            return Ok(None);
+        }
+        intervals.push(AspectInterval {
+            requirement: constraint.requirement,
+            left: minimum,
+            right: maximum + 1,
+            residual: constraint.residual,
+        });
+    }
+    for (index, spec) in horizontal.iter().enumerate() {
+        check_cancellation(index)?;
+        let end = spec
+            .start
+            .checked_add(spec.span)
+            .ok_or_else(|| Error::Render("Canvas aspect span overflowed".into()))?;
+        let left = vars.partition_point(|var| var.column < spec.start);
+        let right = vars.partition_point(|var| var.column < end);
+        if right - left != spec.span {
+            return Ok(None);
+        }
+        intervals.push(AspectInterval {
+            requirement: vertical[0].requirement,
+            left,
+            right,
+            residual: spec.residual,
+        });
+    }
+    Ok(Some(intervals))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the joint column/aspect lower-bound pass consumes the existing column and row allocation inputs together"
+)]
 #[expect(
     clippy::too_many_arguments,
     reason = "the joint column/aspect lower-bound pass consumes the existing column and row allocation inputs together"
@@ -1137,7 +1413,132 @@ fn apply_row_aspect_hard_limits(
     if !has_aspect_declaration(row_declarations)? {
         return Ok(None);
     }
-    let prepared = match grid_hard_minima(
+    let overflow = || Error::Render("Canvas row aspect constraint arithmetic overflowed".into());
+    let mut vertical = Vec::new();
+    let mut flat_rows = Vec::new();
+    collect_span_constraints(
+        column_base.len(),
+        row_declarations,
+        row_requirements,
+        row_gap,
+        &mut vertical,
+        &mut flat_rows,
+    )?;
+    if vertical.is_empty() {
+        return Ok(None);
+    }
+    let aspect_by_column = aspect_rows_by_column(row_declarations)?;
+    let mut mapped_rows = Vec::new();
+    fit::reserve(
+        &mut mapped_rows,
+        flat_rows.len(),
+        "Canvas aspect row variables",
+    )?;
+    mapped_rows.extend_from_slice(&flat_rows);
+    let mut horizontal_specs = Vec::new();
+    let mut horizontal_supported = true;
+    for (index, requirement) in column_requirements.iter().enumerate() {
+        check_cancellation(index)?;
+        if requirement.span <= 1 {
+            continue;
+        }
+        let end = requirement
+            .start
+            .checked_add(requirement.span)
+            .ok_or_else(overflow)?;
+        if end > column_base.len() {
+            horizontal_supported = false;
+            break;
+        }
+        let gaps = column_gap
+            .checked_mul(i64::try_from(requirement.span - 1).map_err(|_| overflow())?)
+            .ok_or_else(overflow)?;
+        let residual = i128::from(requirement.hard) - i128::from(gaps);
+        if residual <= 0 {
+            continue;
+        }
+        let residual = i64::try_from(residual).map_err(|_| overflow())?;
+        for column in requirement.start..end {
+            let Some(row) = unique_aspect_row(&aspect_by_column, column) else {
+                horizontal_supported = false;
+                break;
+            };
+            let Some(TrackSizeKind::Aspect {
+                width_per_height, ..
+            }) = declaration_kind(row_declarations, row)
+            else {
+                horizontal_supported = false;
+                break;
+            };
+            if width_per_height.to_bits() != 1.0_f64.to_bits() {
+                horizontal_supported = false;
+                break;
+            }
+            fit::reserve_growth(&mut mapped_rows, 1, "Canvas aspect row variables")?;
+            mapped_rows.push(row);
+        }
+        if !horizontal_supported {
+            break;
+        }
+        fit::reserve_growth(&mut horizontal_specs, 1, "Canvas horizontal aspect spans")?;
+        horizontal_specs.push(HorizontalSpanSpec {
+            start: requirement.start,
+            span: requirement.span,
+            residual,
+        });
+    }
+    if horizontal_supported && !horizontal_specs.is_empty() {
+        let (row_vars, unique) =
+            build_aspect_vars(row_declarations, &mapped_rows, column_base.len())?;
+        if unique {
+            let row_intervals = map_aspect_intervals_row_order(
+                &row_vars,
+                row_requirements,
+                &vertical,
+                &horizontal_specs,
+            )?;
+            let solution = if let Some(intervals) = row_intervals {
+                Some((row_vars.clone(), intervals))
+            } else {
+                let mut column_vars = Vec::new();
+                fit::reserve(
+                    &mut column_vars,
+                    row_vars.len(),
+                    "Canvas column-ordered aspect variables",
+                )?;
+                column_vars.extend_from_slice(&row_vars);
+                column_vars.sort_unstable_by_key(|var| var.column);
+                map_aspect_intervals_column_order(
+                    &column_vars,
+                    row_requirements,
+                    &vertical,
+                    &horizontal_specs,
+                )?
+                .map(|intervals| (column_vars, intervals))
+            };
+            if let Some((vars, intervals)) = solution {
+                let single = single_span_column_requirements(column_requirements)?;
+                if let Some(failure) = install_column_hard_minima(
+                    column_base,
+                    &single,
+                    column_gap,
+                    column_declared_em,
+                    column_local_tracks,
+                    scope,
+                )? {
+                    return Ok(Some(failure));
+                }
+                return solve_joint_aspect_spans(
+                    column_base,
+                    row_requirements,
+                    &intervals,
+                    &vars,
+                    scope,
+                );
+            }
+        }
+    }
+    if let Some(failure) = install_column_hard_minima(
         column_base,
         column_requirements,
         column_gap,
@@ -1145,22 +1546,7 @@ fn apply_row_aspect_hard_limits(
         column_local_tracks,
         scope,
     )? {
-        FitOutcome::Measured(tracks) => tracks,
-        FitOutcome::Miss(failure) => return Ok(Some(failure)),
-    };
-    column_base.copy_from_slice(&prepared);
-    let mut constraints = Vec::new();
-    let mut flat_rows = Vec::new();
-    collect_span_constraints(
-        column_base.len(),
-        row_declarations,
-        row_requirements,
-        row_gap,
-        &mut constraints,
-        &mut flat_rows,
-    )?;
-    if constraints.is_empty() {
-        return Ok(None);
+        return Ok(Some(failure));
     }
     let (vars, unique) = build_aspect_vars(row_declarations, &flat_rows, column_base.len())?;
     if !unique {
@@ -1172,7 +1558,9 @@ fn apply_row_aspect_hard_limits(
             scope,
         );
     }
-    solve_joint_aspect_spans(column_base, row_requirements, &constraints, &vars, scope)
+    let intervals = map_aspect_intervals_row_order(&vars, row_requirements, &vertical, &[])?
+        .ok_or_else(|| Error::Render("Canvas aspect interval mapping failed".into()))?;
+    solve_joint_aspect_spans(column_base, row_requirements, &intervals, &vars, scope)
 }
 
 fn base_track_specs(
