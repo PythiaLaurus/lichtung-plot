@@ -25,6 +25,7 @@ fn primary(source: RootSource<'_>, panel: &PanelPath) -> Result<ElementRef> {
             Ok(source
                 .layer_refs(
                     &source.identity,
+                    &crate::elements::AncestorChain::EMPTY,
                     &source.identity,
                     &PanelPath::root(),
                     panel,

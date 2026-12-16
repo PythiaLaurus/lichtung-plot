@@ -1521,6 +1521,69 @@ impl ElementPanelIntrinsics {
         matches!(self, Self::Responsive(_))
     }
 
+    pub(crate) fn responsive_viewport(&self) -> Option<Rect> {
+        match self {
+            Self::Responsive(panel) => panel.viewport,
+            Self::Static { .. } => None,
+        }
+    }
+
+    /// Emit one already-measured standalone local responsive component into
+    /// its own transparent viewport using the Canvas local-element capture path.
+    pub(crate) fn emit_standalone(
+        &self,
+        source: &ElementPanelSource,
+        plan: &ComponentPlan,
+        scope: &FitScope,
+        request: &TextRequestContext<'_, '_>,
+        operation: &OperationContext,
+        ops: &mut Vec<DrawOp>,
+    ) -> Result<(f64, f64)> {
+        let Self::Responsive(panel) = self else {
+            return Err(Error::Render(
+                "standalone responsive element capture requires a responsive component plan".into(),
+            ));
+        };
+        let (logical_origin, logical_size) = panel.viewport.map_or_else(
+            || ((0.0, 0.0), plan.size()),
+            |viewport| {
+                (
+                    (viewport.left(), viewport.top()),
+                    (viewport.width(), viewport.height()),
+                )
+            },
+        );
+        if !(logical_size.0.is_finite()
+            && logical_size.1.is_finite()
+            && logical_size.0 > 0.0
+            && logical_size.1 > 0.0)
+        {
+            return Ok(logical_size);
+        }
+        emit_responsive_panel_plan(
+            source,
+            panel,
+            plan,
+            logical_origin,
+            logical_size,
+            PixelRect::new(0.0, logical_size.0, 0.0, logical_size.1),
+            logical_size,
+            request,
+            operation,
+            scope,
+            None,
+            false,
+            ops,
+        )?;
+        let has_drawable = ops
+            .iter()
+            .any(|op| matches!(op, DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Text { .. }));
+        if !has_drawable {
+            ops.clear();
+        }
+        Ok(logical_size)
+    }
+
     pub(crate) fn natural_height(
         &self,
         width: f64,
@@ -1629,6 +1692,62 @@ pub(crate) fn prepare_plot_rails(
     Ok(PlotRailSet { rails })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "captures one measured responsive Element component through the shared local layer emission path"
+)]
+fn emit_responsive_panel_plan(
+    source: &ElementPanelSource,
+    panel: &ResponsivePanel,
+    plan: &ComponentPlan,
+    logical_origin: (f64, f64),
+    logical_size: (f64, f64),
+    cell: PixelRect,
+    root_size: (f64, f64),
+    request: &TextRequestContext<'_, '_>,
+    operation: &OperationContext,
+    scope: &FitScope,
+    pick_ref: Option<crate::orchestrator::elements_draw::PickRefContext<'_>>,
+    capturing_picks: bool,
+    ops: &mut Vec<DrawOp>,
+) -> Result<()> {
+    if matches!(plan.ink(), InkExtent::Empty) {
+        return Ok(());
+    }
+    let cell_left = cell.x0;
+    let cell_top = root_size.1 - cell.y1;
+    let frame =
+        crate::coordinates::space::FrameContext::local_only(LOCAL_MEASURE_SPAN, root_size.1)
+            .with_local_shift((cell_left - logical_origin.0, cell_top - logical_origin.1))
+            .with_component_plan(Some(plan));
+    let vp_clip = PixelRect::new(
+        cell_left,
+        cell_left + logical_size.0,
+        root_size.1 - (cell_top + logical_size.1),
+        root_size.1 - cell_top,
+    );
+    if panel.viewport.is_some() {
+        ops.push(DrawOp::BeginRectClip(vp_clip));
+    }
+    emit_local_authored_layer_captured(
+        &source.layer,
+        &frame,
+        vp_clip,
+        root_size.1,
+        request.theme,
+        request,
+        scope,
+        Some(operation),
+        pick_ref,
+        capturing_picks,
+        ops,
+    )?;
+    if panel.viewport.is_some() {
+        ops.push(DrawOp::EndClip);
+    }
+    Ok(())
+}
+
 pub(crate) struct ElementPanelPlan {
     pub(crate) anchor: usize,
     pub(super) layer: String,
@@ -1647,6 +1766,7 @@ impl ElementPanelPlan {
         cell: PixelRect,
         root_size: (f64, f64),
         root_id: &InstanceId,
+        ancestors: &crate::elements::AncestorChain,
         placement_id: &InstanceId,
         panel_path: &PanelPath,
         request: &TextRequestContext<'_, '_>,
@@ -1663,6 +1783,7 @@ impl ElementPanelPlan {
             cell,
             root_size,
             root_id,
+            ancestors,
             placement_id,
             panel_path,
             panel_path,
@@ -1680,7 +1801,7 @@ impl ElementPanelPlan {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "rail selection carries the exact plot owner, layer and strict ink containment"
+        reason = "rail selection carries the exact plot owner, ancestry, layer and strict ink containment"
     )]
     pub(crate) fn select_rail(
         source: &ElementPanelSource,
@@ -1688,6 +1809,7 @@ impl ElementPanelPlan {
         cell: PixelRect,
         root_size: (f64, f64),
         root_id: &InstanceId,
+        ancestors: &crate::elements::AncestorChain,
         placement_id: &InstanceId,
         panel_path: &PanelPath,
         declaring_panel: &PanelPath,
@@ -1706,6 +1828,7 @@ impl ElementPanelPlan {
             cell,
             root_size,
             root_id,
+            ancestors,
             placement_id,
             panel_path,
             declaring_panel,
@@ -1733,6 +1856,7 @@ impl ElementPanelPlan {
         cell: PixelRect,
         root_size: (f64, f64),
         root_id: &InstanceId,
+        ancestors: &crate::elements::AncestorChain,
         placement_id: &InstanceId,
         panel_path: &PanelPath,
         declaring_panel: &PanelPath,
@@ -1757,6 +1881,13 @@ impl ElementPanelPlan {
             }
         }
         round.observe_box(cell)?;
+        let pick_ref = crate::orchestrator::elements_draw::PickRefContext {
+            root: root_id,
+            ancestors,
+            placement: placement_id,
+            declaring_panel,
+            active_panel: panel_path,
+        };
 
         if let ElementPanelIntrinsics::Responsive(panel) = intrinsic {
             let cell_scope = FitScope::new(owner_address, scope.ordinal);
@@ -1815,48 +1946,23 @@ impl ElementPanelPlan {
                     }
                 }
             }
-            if matches!(plan.ink(), InkExtent::Empty) {
-                return Ok(FitOutcome::Measured(Self {
-                    anchor,
-                    layer,
-                    ops: Vec::new(),
-                }));
-            }
-            let cell_left = cell.x0;
-            let cell_top = root_size.1 - cell.y1;
-            let frame = crate::coordinates::space::FrameContext::local_only(
-                LOCAL_MEASURE_SPAN,
-                root_size.1,
-            )
-            .with_local_shift((cell_left - logical_origin.0, cell_top - logical_origin.1))
-            .with_component_plan(Some(&plan));
-            let vp_clip = PixelRect::new(
-                cell_left,
-                cell_left + logical_size.0,
-                root_size.1 - (cell_top + logical_size.1),
-                root_size.1 - cell_top,
-            );
             let mut ops = Vec::new();
-            if panel.viewport.is_some() {
-                ops.push(DrawOp::BeginRectClip(vp_clip));
-            }
             let capturing_picks = operation.pick_collector.is_some();
-            emit_local_authored_layer_captured(
-                &source.layer,
-                &frame,
-                vp_clip,
-                root_size.1,
-                request.theme,
+            emit_responsive_panel_plan(
+                source,
+                panel,
+                &plan,
+                logical_origin,
+                logical_size,
+                cell,
+                root_size,
                 request,
+                operation,
                 &cell_scope,
-                Some(operation),
-                Some((root_id, placement_id, declaring_panel, panel_path)),
+                Some(pick_ref),
                 capturing_picks,
                 &mut ops,
             )?;
-            if panel.viewport.is_some() {
-                ops.push(DrawOp::EndClip);
-            }
             let has_drawable = ops
                 .iter()
                 .any(|op| matches!(op, DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Text { .. }));
@@ -1922,7 +2028,7 @@ impl ElementPanelPlan {
             request,
             scope,
             Some(operation),
-            Some((root_id, placement_id, declaring_panel, panel_path)),
+            Some(pick_ref),
             capturing_picks,
             &mut ops,
         )?;
@@ -1944,7 +2050,6 @@ impl ElementPanelPlan {
         }
         Ok(FitOutcome::Measured(Self { anchor, layer, ops }))
     }
-
     pub(crate) fn observe_geometry(&self, geometry: &mut GeometrySnapshot) -> Result<()> {
         for op in &self.ops {
             if let DrawOp::Text { placed, .. } = op {

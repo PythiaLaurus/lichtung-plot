@@ -160,19 +160,25 @@ Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
 `PlacePoint.axes(x, y)` 的两个分量可各自取自实际矩形坐标
 `rect.x(f)`／`rect.y(f)` 或有限 CSS px 数值。混合分量在同一冻结基图报告上
 解析后统一加一次有符号 CSS px 偏移；双固定数值等价于 `PlacePoint.xy`。
-`PlacePoint.project(point, *, panel=None)`（Rust `PlacePoint::project`）在两维上接受
-`DataPosition` 或类型化 `(x, y)` 二元组——有限数值、字符串类别、`date`、
-`Timestamp`／带时区 `datetime`（保留纳秒与 `fold`）、`Duration`／`timedelta`
-或显式 `DataCoordinate`（布尔／整数／浮点／元组原键用 `key`，定位系列用
-`key_series`／`category_series`）——沿冻结基图实际科学面板投影解析后再加
-`.offset(dx, dy)`。它也接受混合 `TextCoordinate.data`、
-`data_area_fraction` 与 `figure_fraction` 的 `TextPosition`，直接转交原生投影；
-`TextPosition.corner` 会被拒绝。歧义裸值（布尔、元组、无时区
-`datetime`／`LocalTimestamp`、`timedelta64`）抛出 `TypeError` 而不猜测。
-`projected_target` 返回 `(TextPosition | DataPosition, PanelPath | None)` 或
-`None`，`get_offset()` 读回 `(dx, dy)`。`BoxTarget.corners` 的两个角点走同一解析
-路径；配方捕获保留固定 CSS px 标量、双固定 `xy` 点及类型化投影声明
-（`project = [x, y]` 或 `project = { x = ..., y = ... }`）。
+`PlacePoint.project(point, *, panel=None, x_axis=None, y_axis=None)`（Rust
+`PlacePoint::project`）在两维上接受 `DataPosition` 或类型化 `(x, y)` 二元组——
+有限数值、字符串类别、`date`、`Timestamp`／带时区 `datetime`（保留纳秒与
+`fold`）、`Duration`／`timedelta` 或显式 `DataCoordinate`（布尔／整数／浮点／
+元组原键用 `key`，定位系列用 `key_series`／`category_series`）——沿冻结基图
+实际科学面板投影解析后再加 `.offset(dx, dy)`。它也接受混合
+`TextCoordinate.data`、`data_area_fraction` 与 `figure_fraction` 的
+`TextPosition`，直接转交原生投影；`TextPosition.corner` 会被拒绝。
+`x_axis`／`y_axis` 可用 `"x"`／`"y"` 或 `AxisRef`（例如
+`AxisRef.secondary("top", 0)`）选择非默认科学分量；省略时使用主轴，显式
+选择须与该分量方向匹配且属于科学轴（浮动轴及比例分量会被拒绝），只读属性
+`.x_axis`／`.y_axis` 返回显式 `AxisRef` 或 `None`。投影使用冻结面板的真实次轴
+独立、时间或换算映射，并在 Output 存活期间仅保活所需的冻结变换回调。歧义裸值
+（布尔、元组、无时区 `datetime`／`LocalTimestamp`、`timedelta64`）抛出
+`TypeError` 而不猜测。`projected_target` 返回 `(TextPosition | DataPosition,
+PanelPath | None)` 或 `None`，`get_offset()` 读回 `(dx, dy)`。`BoxTarget.corners`
+的两个角点走同一解析路径；配方捕获保留固定 CSS px 标量、双固定 `xy` 点及
+类型化投影声明（`project = [x, y]` 或 `project = { x = ..., y = ... }`，非默认
+轴以同级 `x_axis`／`y_axis` 保存）。
 
 ```python
 from lichtung_plot.coordinates import DataCoordinate

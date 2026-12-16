@@ -811,21 +811,6 @@ impl PlotDescription {
         Arc::make_mut(&mut self.payload)
     }
 
-    pub(crate) fn refresh_element_component_identities(&mut self) -> crate::Result<()> {
-        if self.payload.element_components.is_empty() {
-            return Ok(());
-        }
-        crate::operation::check()?;
-        for component in &mut self.payload_mut().element_components {
-            crate::operation::check()?;
-            let declaration = component.declaration().clone();
-            component.source = crate::data::source::source_arc(
-                crate::canvas::element_panel::ElementPanelSource::from_attached_rail(declaration),
-            )?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn added_layers_spec(&self) -> &[AddedLayerEntry] {
         &self.payload.added_layers
     }

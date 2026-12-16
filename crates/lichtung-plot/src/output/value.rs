@@ -82,8 +82,10 @@ impl Output {
 
     /// Lazily yield custom projection transform identities referenced by captured winning panels.
     ///
-    /// The iterator allocates nothing, preserves panel order, may repeat an identity used by
-    /// multiple panels, and can be invoked repeatedly for the same frozen output.
+    /// Includes custom primary/coordinate transforms and transforms captured from selected
+    /// secondary axes. The iterator allocates nothing, preserves panel order, may repeat an
+    /// identity used by multiple panels, and can be invoked repeatedly for the same frozen
+    /// output.
     pub fn projection_transform_ids(
         &self,
     ) -> impl Iterator<Item = &crate::coordinates::ProjectionTransformId> + '_ {
@@ -91,7 +93,13 @@ impl Output {
             .drawn_registry()
             .into_iter()
             .flat_map(crate::elements::drawn::DrawnRegistry::panels)
-            .flat_map(|panel| panel.projection.0.custom_transform_ids())
+            .flat_map(|panel| {
+                panel
+                    .projection
+                    .0
+                    .custom_transform_ids()
+                    .chain(panel.metadata.custom_transform_ids())
+            })
     }
 
     /// Read the selected local metrics and page geometry of a native root
@@ -271,7 +279,11 @@ impl Output {
                 "cannot extract a native drawn element from a flat or non-native output".into(),
             )
         })?;
-        registry.get(reference, Some(panel))
+        let canonical = match self.scene.layout_report() {
+            Ok(report) => Some(report.canonical_panel(panel)?),
+            Err(_) => None,
+        };
+        registry.get(reference, Some(canonical.as_ref().unwrap_or(panel)))
     }
 
     /// Extract one frozen native vector fragment using a stable `36a` recipe selector.
@@ -284,6 +296,13 @@ impl Output {
                 "cannot select a native drawn element from a flat or non-native output".into(),
             )
         })?;
+        if let (Some(panel), Ok(report)) = (selector.panel.as_ref(), self.scene.layout_report()) {
+            let canonical = report.canonical_panel(panel)?;
+            if &canonical != panel {
+                let resolved = selector.clone().panel(canonical);
+                return registry.select(&resolved);
+            }
+        }
         registry.select(selector)
     }
 

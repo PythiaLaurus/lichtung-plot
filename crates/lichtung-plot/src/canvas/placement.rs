@@ -39,28 +39,6 @@ pub(super) enum Payload {
 #[derive(Clone)]
 pub struct PanelContent(pub(super) Payload);
 
-fn payload_has_rail_components(payload: &Payload) -> bool {
-    match payload {
-        Payload::Plot(plot) => !plot.element_components_spec().is_empty(),
-        Payload::Canvas(canvas) => canvas.has_rail_components(),
-        _ => false,
-    }
-}
-
-impl Payload {
-    fn refresh_rail_identities(&mut self) -> crate::Result<()> {
-        match self {
-            Payload::Plot(plot) => plot.refresh_element_component_identities()?,
-            Payload::Canvas(canvas) if canvas.has_rail_components() => {
-                let canvas = Arc::make_mut(canvas);
-                canvas.refresh_rail_identities()?;
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-}
-
 impl TryFrom<crate::coordinates::Axis> for PanelContent {
     type Error = Error;
     fn try_from(value: crate::coordinates::Axis) -> crate::Result<Self> {
@@ -206,9 +184,8 @@ impl From<&TextPanel> for PanelContent {
 
 impl TryFrom<Canvas> for PanelContent {
     type Error = Error;
-    fn try_from(mut value: Canvas) -> crate::Result<Self> {
+    fn try_from(value: Canvas) -> crate::Result<Self> {
         value.validate_embedded()?;
-        value.refresh_rail_identities()?;
         Ok(Self(Payload::Canvas(Arc::new(value))))
     }
 }
@@ -217,9 +194,7 @@ impl TryFrom<&Canvas> for PanelContent {
     type Error = Error;
     fn try_from(value: &Canvas) -> crate::Result<Self> {
         value.validate_embedded()?;
-        let mut value = value.clone();
-        value.refresh_rail_identities()?;
-        Ok(Self(Payload::Canvas(Arc::new(value))))
+        Ok(Self(Payload::Canvas(Arc::new(value.clone()))))
     }
 }
 
@@ -349,30 +324,28 @@ impl TryFrom<&crate::Layer> for PanelContent {
         panel_content_from_snapshot(crate::elements::ElementSnapshot::Layer(value.clone()))
     }
 }
-impl TryFrom<crate::elements::Path2D> for PanelContent {
-    type Error = Error;
-    fn try_from(value: crate::elements::Path2D) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
-    }
+macro_rules! geometry_content {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl TryFrom<$ty> for PanelContent {
+            type Error = Error;
+            fn try_from(value: $ty) -> crate::Result<Self> {
+                panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
+            }
+        }
+        impl TryFrom<&$ty> for PanelContent {
+            type Error = Error;
+            fn try_from(value: &$ty) -> crate::Result<Self> {
+                value.clone().try_into()
+            }
+        }
+    )+};
 }
-impl TryFrom<crate::elements::Polygon> for PanelContent {
-    type Error = Error;
-    fn try_from(value: crate::elements::Polygon) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
-    }
-}
-impl TryFrom<crate::elements::MultiPolygon> for PanelContent {
-    type Error = Error;
-    fn try_from(value: crate::elements::MultiPolygon) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
-    }
-}
-impl TryFrom<crate::elements::Geometry2D> for PanelContent {
-    type Error = Error;
-    fn try_from(value: crate::elements::Geometry2D) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
-    }
-}
+geometry_content!(
+    crate::elements::Path2D,
+    crate::elements::Polygon,
+    crate::elements::MultiPolygon,
+    crate::elements::Geometry2D,
+);
 
 /// A deliberate empty slot with a minimum allocated size in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -527,29 +500,6 @@ pub(crate) struct Placements {
     name_index: Option<std::collections::HashMap<Arc<str>, usize>>,
 }
 impl Placements {
-    pub(crate) fn has_rail_components(&self) -> bool {
-        self.owners
-            .iter()
-            .flatten()
-            .any(|owner| payload_has_rail_components(&owner.payload))
-            || self
-                .free_owners
-                .iter()
-                .any(|owner| payload_has_rail_components(&owner.payload))
-    }
-
-    pub(crate) fn refresh_rail_identities(&mut self) -> crate::Result<()> {
-        for owner in self.owners.iter_mut().flatten() {
-            crate::operation::check()?;
-            owner.payload.refresh_rail_identities()?;
-        }
-        for owner in &mut self.free_owners {
-            crate::operation::check()?;
-            owner.payload.refresh_rail_identities()?;
-        }
-        Ok(())
-    }
-
     pub fn new(rows: usize, columns: usize) -> Result<Self, Error> {
         let count = rows
             .checked_mul(columns)
@@ -821,6 +771,12 @@ impl Placements {
     pub fn canvas(&self, index: usize) -> Option<&Canvas> {
         match self.payload(index)? {
             Payload::Canvas(canvas) => Some(canvas.as_ref()),
+            _ => None,
+        }
+    }
+    pub fn canvas_mut(&mut self, index: usize) -> Option<&mut Canvas> {
+        match self.payload_mut(index)? {
+            Payload::Canvas(canvas) => Some(Arc::make_mut(canvas)),
             _ => None,
         }
     }
@@ -1209,6 +1165,7 @@ impl Placements {
                 plot,
                 crate::elements::ops::path_text::Scope {
                     root: &self.root_id,
+                    ancestors: &crate::elements::AncestorChain::EMPTY,
                     placement: &identity,
                     declaring_panel: &panel,
                 },
@@ -1397,6 +1354,7 @@ impl Placements {
                 plot,
                 crate::elements::ops::path_text::Scope {
                     root: &self.root_id,
+                    ancestors: &crate::elements::AncestorChain::EMPTY,
                     placement: &identity,
                     declaring_panel: &panel,
                 },

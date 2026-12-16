@@ -191,6 +191,53 @@ def test_projected_point_propagates_exception_and_reentrant_compose():
     assert len(caught) == 2 and all(error is inner_error for error in caught)
 
 
+def test_projected_secondary_axis_callbacks_lifetime_and_exception_identity():
+    from lichtung_plot.coordinates import AxisRef, SecondaryAxis, UnitTransform
+    from lichtung_plot.layout import PlacePoint
+
+    calls, armed = [], {"raise": False}
+    boom = LookupError("inverse failure")
+
+    def forward(v):
+        return v * 3 + 7
+
+    def inverse(v):
+        calls.append(v)
+        if armed["raise"] and v == 19.0:
+            raise boom
+        return (v - 7) / 3
+
+    axis = SecondaryAxis.converted("top", UnitTransform.function(forward, inverse))
+    plot = (scatter(x=[1., 11.], y=[1., 9.]).x_limits(1., 11.).y_limits(1., 10.)
+            .secondary_axis(axis).size(420, 300))
+    out = plot.render()
+    ref = weakref.ref(inverse)
+    top = AxisRef.secondary("top", 0)
+    pin = PlacePoint.project((19., 10.), x_axis=top, y_axis="y")
+    assert pin.x_axis == top and pin.y_axis == AxisRef.y()
+    assert PlacePoint.project((19., 10.)).x_axis is None
+    del plot, axis, forward, inverse
+    gc.collect()
+    assert ref() is not None
+    calls.clear()
+    mark = solid(4, 4, "#00ff00")
+    result = out.compose(mark, at=pin)
+    assert calls == [19.0]
+    armed["raise"] = True
+    with pytest.raises(LookupError) as caught:
+        out.compose(mark, at=pin)
+    assert caught.value is boom
+    del caught
+    armed["raise"] = False
+    boom.__traceback__ = None
+    derived = result.compose(mark, at=pin)
+    assert calls == [19.0, 19.0, 19.0]
+    assert derived.encode("png")
+    del out, result, derived
+    gc.collect()
+    assert ref() is None
+
+
 def test_projected_point_python_protocols_ambiguity_and_readback():
     import datetime as dt
     from decimal import Decimal

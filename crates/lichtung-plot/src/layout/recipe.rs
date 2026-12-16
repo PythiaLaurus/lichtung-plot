@@ -573,6 +573,8 @@ const POINT_PROJECT: &[grammar::Field] = &[
         ])
     }),
     grammar::optional::<PanelPath>("panel"),
+    grammar::optional::<AxisRef>("x_axis"),
+    grammar::optional::<AxisRef>("y_axis"),
     grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
 ];
 
@@ -602,7 +604,12 @@ impl Codec for PlacePoint {
                 fields.insert("x", x.encode());
                 fields.insert("y", y.encode());
             }
-            PointTarget::Project { point, panel } => {
+            PointTarget::Project {
+                point,
+                panel,
+                x_axis,
+                y_axis,
+            } => {
                 let encoded = match point {
                     ProjectedPosition::Data(pos) => {
                         let coordinates = [pos.get_x().clone(), pos.get_y().clone()];
@@ -613,6 +620,16 @@ impl Codec for PlacePoint {
                 fields.insert("project", encoded);
                 if let Some(p) = panel {
                     fields.insert("panel", p.encode());
+                }
+                if let Some(axis) = x_axis {
+                    if axis != &AxisRef::X {
+                        fields.insert("x_axis", axis.encode());
+                    }
+                }
+                if let Some(axis) = y_axis {
+                    if axis != &AxisRef::Y {
+                        fields.insert("y_axis", axis.encode());
+                    }
                 }
             }
         }
@@ -629,7 +646,9 @@ impl Codec for PlacePoint {
         }
         let fields = table(
             item,
-            &["xy", "on", "anchor", "x", "y", "project", "panel", "offset"],
+            &[
+                "xy", "on", "anchor", "x", "y", "project", "panel", "x_axis", "y_axis", "offset",
+            ],
         )?;
         let point = if let Some(xy) = fields.get("xy") {
             grammar::record_fields(item, POINT_XY)?;
@@ -651,6 +670,12 @@ impl Codec for PlacePoint {
             };
             if let Some(panel) = field::<Option<PanelPath>>(fields, "panel", Some(None))? {
                 p = p.panel(panel)?;
+            }
+            if let Some(axis) = field::<Option<AxisRef>>(fields, "x_axis", Some(None))? {
+                p = p.x_axis(axis)?;
+            }
+            if let Some(axis) = field::<Option<AxisRef>>(fields, "y_axis", Some(None))? {
+                p = p.y_axis(axis)?;
             }
             p
         } else {
