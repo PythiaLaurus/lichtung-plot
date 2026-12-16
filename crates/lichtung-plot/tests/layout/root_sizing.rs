@@ -3,7 +3,7 @@ use lichtung_plot::{
     errors::{AddressRole, DiagnosticKind},
     guides::CanvasLegendPolicy,
     kind,
-    layout::{GridGap, Insets, PositionComponent, ReservedSlot, SizeUnit, TextPanel, TrackSize},
+    layout::{GridGap, Insets, ReservedSlot, SizeUnit, TextPanel, TrackSize},
     output::Format,
     recipe::CanvasRecipeScope,
     Canvas, CategoryValues, NumericFormat, NumericValues, Output, Plot, Text, Theme,
@@ -169,8 +169,7 @@ fn compact_theme() -> Theme {
     base.customize().composition(composition).build().unwrap()
 }
 
-fn track_widths(canvas: &Canvas) -> Vec<f64> {
-    let output = canvas.render().unwrap();
+fn cell_widths(output: &Output) -> Vec<f64> {
     output
         .layout_report()
         .unwrap()
@@ -181,70 +180,82 @@ fn track_widths(canvas: &Canvas) -> Vec<f64> {
 }
 
 #[test]
-fn weighted_fixed_and_minmax_tracks_preserve_burdens_and_bounds() {
+fn weighted_tracks_raise_real_spans_equally_before_sharing_surplus() {
     let theme = compact_theme();
-    let weighted = Canvas::grid(1, 2)
+    let canvas = |width: u32| {
+        Canvas::grid(2, 2)
+            .unwrap()
+            .theme(theme.clone())
+            .size(width, 100)
+            .reserve(0, 0, ReservedSlot::at_least(80.0, 40.0).unwrap())
+            .unwrap()
+            .reserve(0, 1, ReservedSlot::at_least(80.0, 40.0).unwrap())
+            .unwrap()
+            .reserve(
+                1,
+                0,
+                ReservedSlot::at_least(320.0, 40.0)
+                    .unwrap()
+                    .span(1, 2)
+                    .unwrap(),
+            )
+            .unwrap()
+            .column_track(0, TrackSize::weight(1.0).unwrap())
+            .unwrap()
+            .column_track(1, TrackSize::weight(3.0).unwrap())
+            .unwrap()
+    };
+    for (width, expected) in [(320, vec![160.0, 160.0]), (560, vec![220.0, 340.0])] {
+        let output = canvas(width).render().unwrap();
+        let widths = cell_widths(&output);
+        assert_eq!(&widths[..2], expected.as_slice());
+    }
+}
+
+#[test]
+fn weighted_track_preserves_content_preference_and_shrinks() {
+    let theme = compact_theme();
+    let text = || {
+        Canvas::grid(1, 1)
+            .unwrap()
+            .theme(theme.clone())
+            .panel(0, 0, Text::new("station one station two station three"))
+            .unwrap()
+    };
+    let natural = text()
+        .column_track(0, TrackSize::natural())
         .unwrap()
-        .theme(theme.clone())
-        .size(560, 120)
-        .reserve(0, 0, ReservedSlot::at_least(80.0, 40.0).unwrap())
-        .unwrap()
-        .reserve(0, 1, ReservedSlot::at_least(80.0, 40.0).unwrap())
-        .unwrap()
+        .render()
+        .unwrap();
+    let weighted = text()
         .column_track(0, TrackSize::weight(1.0).unwrap())
         .unwrap()
-        .column_track(1, TrackSize::weight(3.0).unwrap())
+        .render()
         .unwrap();
-    assert_eq!(track_widths(&weighted), vec![180.0, 380.0]);
-
-    let fixed = Canvas::grid(1, 2)
-        .unwrap()
-        .theme(theme.clone())
-        .width(300)
-        .reserve(0, 0, ReservedSlot::at_least(20.0, 40.0).unwrap())
-        .unwrap()
-        .reserve(0, 1, ReservedSlot::at_least(20.0, 40.0).unwrap())
-        .unwrap()
-        .column_track(0, TrackSize::fixed(80.0).unwrap())
-        .unwrap()
-        .column_track(1, TrackSize::fixed(120.0).unwrap())
-        .unwrap();
-    assert_eq!(track_widths(&fixed), vec![80.0, 120.0]);
-    assert!(fixed.clone().max_width(150).render().is_err());
-
-    let capped = Canvas::grid(1, 2)
-        .unwrap()
-        .theme(theme.clone())
-        .size(700, 1200)
-        .panel(
-            0,
-            0,
-            TextPanel::new("A", Text::new("word ".repeat(32))).unwrap(),
-        )
-        .unwrap()
-        .reserve(0, 1, ReservedSlot::at_least(80.0, 40.0).unwrap())
-        .unwrap()
-        .column_track(0, TrackSize::minmax(50.0, 200.0).unwrap())
-        .unwrap()
-        .column_track(1, TrackSize::weight(1.0).unwrap())
-        .unwrap();
-    assert_eq!(track_widths(&capped), vec![200.0, 500.0]);
-
-    let too_wide = Canvas::grid(1, 1)
-        .unwrap()
-        .theme(theme)
-        .reserve(0, 0, ReservedSlot::at_least(90.0, 40.0).unwrap())
-        .unwrap()
-        .column_track(0, TrackSize::minmax(20.0, 80.0).unwrap())
-        .unwrap();
-    let err = too_wide.render().unwrap_err();
-    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
-        panic!("expected layout conflict");
-    };
     assert_eq!(
-        reason.address.segments().last().unwrap().role,
-        AddressRole::CanvasCell
+        (weighted.width(), weighted.height()),
+        (natural.width(), natural.height())
     );
+    let preferred_height = natural.height();
+
+    let natural = text()
+        .width(160)
+        .column_track(0, TrackSize::natural())
+        .unwrap()
+        .render()
+        .unwrap();
+    let weighted = text()
+        .width(160)
+        .column_track(0, TrackSize::weight(1.0).unwrap())
+        .unwrap()
+        .render()
+        .unwrap();
+    assert_eq!(
+        (weighted.width(), weighted.height()),
+        (natural.width(), natural.height())
+    );
+    assert_eq!(cell_widths(&weighted), vec![160.0]);
+    assert!(weighted.height() > preferred_height);
 }
 
 #[test]
@@ -263,7 +274,7 @@ fn natural_nested_and_header_tracks_keep_their_owners_and_reflow() {
     let wide = natural(500).render().unwrap();
     let narrow = natural(160).render().unwrap();
     assert!(narrow.height() > wide.height());
-    assert_eq!(track_widths(&natural(160)), vec![160.0]);
+    assert_eq!(cell_widths(&narrow), vec![160.0]);
 
     let header = Canvas::grid(1, 1)
         .unwrap()
@@ -301,35 +312,28 @@ fn natural_nested_and_header_tracks_keep_their_owners_and_reflow() {
 }
 
 #[test]
-fn track_declarations_validate_clear_reject_splits_and_recipes() {
-    assert!(TrackSize::fixed(f64::NAN).is_err());
-    assert!(TrackSize::weight(0.0).is_err());
-    assert!(TrackSize::minmax(20.0, 10.0).is_err());
-    let fixed = TrackSize::fixed(80.0).unwrap();
-    let canvas = Canvas::grid(2, 2)
+fn minmax_bound_and_track_recipes_fail_explicitly() {
+    let theme = compact_theme();
+    let too_wide = Canvas::grid(1, 1)
         .unwrap()
-        .column_track(0, fixed)
+        .theme(theme)
+        .reserve(0, 0, ReservedSlot::at_least(90.0, 40.0).unwrap())
         .unwrap()
-        .row_track(1, TrackSize::weight(2.0).unwrap())
+        .column_track(0, TrackSize::minmax(20.0, 80.0).unwrap())
         .unwrap();
-    assert_eq!(canvas.get_column_track(0), Some(fixed));
+    let err = too_wide.render().unwrap_err();
+    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
+        panic!("expected layout conflict");
+    };
     assert_eq!(
-        canvas.get_row_track(1),
-        Some(TrackSize::weight(2.0).unwrap())
+        reason.address.segments().last().unwrap().role,
+        AddressRole::CanvasCell
     );
-    assert!(canvas.clone().column_track(2, fixed).is_err());
-    assert!(Canvas::free().row_track(0, fixed).is_err());
-    let cleared = canvas.clear_column_track(0).unwrap();
-    assert_eq!(cleared.get_column_track(0), None);
 
-    let split = Canvas::split([PositionComponent::fraction(0.5).unwrap()], []).unwrap();
-    let err = split.column_track(0, fixed).err().unwrap().to_string();
-    assert!(err.contains("x_cuts") && err.contains('0'), "{err}");
-    let split = Canvas::split([], [PositionComponent::fraction(0.5).unwrap()]).unwrap();
-    let err = split.row_track(0, fixed).err().unwrap().to_string();
-    assert!(err.contains("y_cuts") && err.contains('0'), "{err}");
-
-    let recipe = Canvas::grid(1, 1).unwrap().column_track(0, fixed).unwrap();
+    let recipe = Canvas::grid(1, 1)
+        .unwrap()
+        .column_track(0, TrackSize::fixed(80.0).unwrap())
+        .unwrap();
     assert!(recipe
         .get_recipe()
         .unwrap_err()

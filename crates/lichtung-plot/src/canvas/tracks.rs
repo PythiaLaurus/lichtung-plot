@@ -11,7 +11,9 @@ use crate::layout::kernel::{
     FreeAxisRequirement, GridRequirement, TrackSizing, TrackSpec,
 };
 use crate::layout::text::placement;
-use crate::layout::{AddressRole, ComponentAddress, PixelRect, PositionComponent, TrackSize};
+use crate::layout::{
+    AddressRole, ComponentAddress, PixelRect, PositionComponent, TrackSize, TrackSizeKind,
+};
 use crate::orchestrator::registration::PlotRegistration;
 use crate::orchestrator::root::CanvasHeaderRole;
 use crate::render::backend::PlacedText;
@@ -72,13 +74,18 @@ fn base_track_specs(
             sizing: TrackSizing::Legacy,
             weight: 0.0,
         };
-        let spec = match declarations.get(index).copied().flatten() {
+        let spec = match declarations
+            .get(index)
+            .copied()
+            .flatten()
+            .map(TrackSize::kind)
+        {
             None => legacy,
-            Some(TrackSize::Natural) => TrackSpec {
+            Some(TrackSizeKind::Natural) => TrackSpec {
                 sizing: TrackSizing::Natural,
                 ..legacy
             },
-            Some(TrackSize::Fixed(css_px)) => {
+            Some(TrackSizeKind::Fixed(css_px)) => {
                 let size = nearest_spatial_quanta(css_px)?;
                 TrackSpec {
                     min: size,
@@ -88,12 +95,12 @@ fn base_track_specs(
                     ..legacy
                 }
             }
-            Some(TrackSize::Weight(weight)) => TrackSpec {
+            Some(TrackSizeKind::Weight(weight)) => TrackSpec {
                 sizing: TrackSizing::Weight,
                 weight,
                 ..legacy
             },
-            Some(TrackSize::MinMax { minimum, maximum }) => {
+            Some(TrackSizeKind::MinMax { minimum, maximum }) => {
                 let min = nearest_spatial_quanta(minimum)?;
                 let max = nearest_spatial_quanta(maximum)?;
                 if min > max {

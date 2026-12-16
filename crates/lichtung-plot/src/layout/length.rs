@@ -184,21 +184,20 @@ impl Insets {
 }
 
 /// Authored sizing policy for one grid track.
+///
+/// Construct values with [Self::natural], [Self::fixed], [Self::weight] or
+/// [Self::minmax]; invalid payloads cannot be attached to a Canvas.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TrackSize {
-    /// Size the track from its content's natural demand.
+pub struct TrackSize {
+    kind: TrackSizeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum TrackSizeKind {
     Natural,
-    /// Keep the track at an exact CSS-pixel size.
     Fixed(f64),
-    /// Share remaining space in proportion to the authored positive weight.
     Weight(f64),
-    /// Bound a content-sized track between minimum and maximum CSS pixels.
-    MinMax {
-        /// Nonnegative minimum CSS pixels.
-        minimum: f64,
-        /// Maximum CSS pixels, at least the minimum.
-        maximum: f64,
-    },
+    MinMax { minimum: f64, maximum: f64 },
 }
 
 fn track_pixels(value: f64, owner: &str) -> Result<f64> {
@@ -218,22 +217,28 @@ impl TrackSize {
     /// Content-sized natural track; it does not absorb surplus space.
     #[must_use]
     pub const fn natural() -> Self {
-        Self::Natural
+        Self {
+            kind: TrackSizeKind::Natural,
+        }
     }
 
     /// Exact fixed CSS-pixel track.
     pub fn fixed(css_px: f64) -> Result<Self> {
-        Ok(Self::Fixed(track_pixels(css_px, "TrackSize::fixed")?))
+        Ok(Self {
+            kind: TrackSizeKind::Fixed(track_pixels(css_px, "TrackSize::fixed")?),
+        })
     }
 
-    /// Weighted track that shares only the space left after other burdens.
+    /// Weighted track that shares only surplus after content preferences.
     pub fn weight(weight: f64) -> Result<Self> {
         if !weight.is_finite() || weight <= 0.0 {
             return Err(Error::Data(
                 "TrackSize::weight requires a finite positive weight".into(),
             ));
         }
-        Ok(Self::Weight(weight))
+        Ok(Self {
+            kind: TrackSizeKind::Weight(weight),
+        })
     }
 
     /// Content-sized track constrained between a minimum and maximum.
@@ -245,7 +250,13 @@ impl TrackSize {
                 "TrackSize::minmax requires minimum <= maximum".into(),
             ));
         }
-        Ok(Self::MinMax { minimum, maximum })
+        Ok(Self {
+            kind: TrackSizeKind::MinMax { minimum, maximum },
+        })
+    }
+
+    pub(crate) const fn kind(self) -> TrackSizeKind {
+        self.kind
     }
 }
 

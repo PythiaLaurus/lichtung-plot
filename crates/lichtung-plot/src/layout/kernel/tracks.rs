@@ -32,25 +32,16 @@ impl TrackSpec {
     fn shrinkable(self) -> bool {
         match self.sizing {
             TrackSizing::Legacy => self.flexible,
-            TrackSizing::Natural | TrackSizing::MinMax => true,
-            TrackSizing::Fixed | TrackSizing::Weight => false,
-        }
-    }
-
-    fn raises_span(self, hard: bool) -> bool {
-        match self.sizing {
-            TrackSizing::Legacy => self.flexible,
-            TrackSizing::Natural | TrackSizing::MinMax => true,
-            TrackSizing::Weight => hard,
+            TrackSizing::Natural | TrackSizing::MinMax | TrackSizing::Weight => true,
             TrackSizing::Fixed => false,
         }
     }
 
-    fn growth_weight(self) -> f64 {
-        if self.sizing == TrackSizing::Weight {
-            self.weight
-        } else {
-            1.0
+    fn raises_span(self) -> bool {
+        match self.sizing {
+            TrackSizing::Legacy => self.flexible,
+            TrackSizing::Natural | TrackSizing::MinMax | TrackSizing::Weight => true,
+            TrackSizing::Fixed => false,
         }
     }
 
@@ -63,7 +54,7 @@ impl TrackSpec {
     }
 
     fn raises_preferred(self) -> bool {
-        self.sizing != TrackSizing::Weight
+        self.sizing != TrackSizing::Fixed
     }
 }
 
@@ -279,6 +270,40 @@ fn distribute_quanta(total: i64, shares: &[TrackShare]) -> Result<(Vec<i64>, i64
     Ok((grants, 0))
 }
 
+/// Distribute capped quanta equally in active-index order, preserving the
+/// legacy quotient/remainder pass when a capped track leaves the active set.
+fn distribute_equal_capped(total: i128, shares: &[TrackShare]) -> Result<(Vec<i64>, i128), Error> {
+    let count = shares.len();
+    let mut grants = admitted(count)?;
+    grants.resize(count, 0_i64);
+    if total <= 0 || count == 0 {
+        return Ok((grants, total));
+    }
+    let mut active = admitted(count)?;
+    active.extend(0..count);
+    let mut remaining = total;
+    while remaining > 0 && !active.is_empty() {
+        let active_count = i128::try_from(active.len())
+            .map_err(|_| Error::Render("track count overflowed".into()))?;
+        let quotient = remaining / active_count;
+        let remainder = remaining % active_count;
+        let mut spent = 0_i128;
+        for (order, &position) in active.iter().enumerate() {
+            check_cancellation(order)?;
+            let order = i128::try_from(order)
+                .map_err(|_| Error::Render("track index overflowed".into()))?;
+            let proposal = quotient + i128::from(order < remainder);
+            let headroom = i128::from(shares[position].cap) - i128::from(grants[position]);
+            let grant = proposal.min(headroom).max(0);
+            grants[position] = checked(i128::from(grants[position]) + grant)?;
+            spent += grant;
+        }
+        remaining -= spent;
+        active.retain(|&position| i128::from(grants[position]) < i128::from(shares[position].cap));
+    }
+    Ok((grants, remaining))
+}
+
 /// Allocate once in canonical order. Excess after all maxima is visible parent
 /// slack, while unsatisfied hard requirements are typed fit misses.
 #[expect(
@@ -389,6 +414,7 @@ pub(crate) fn allocate_tracks(
         }
     } else {
         let mut surplus = checked(remainder - flexible_preferred)?;
+        let weighted = specs.iter().any(|spec| spec.sizing == TrackSizing::Weight);
         let mut shares = admitted(count)?;
         for (index, spec) in specs.iter().enumerate() {
             check_cancellation(index)?;
@@ -402,41 +428,17 @@ pub(crate) fn allocate_tracks(
                 shares.push(TrackShare { index, cap, weight });
             }
         }
-        let weighted = shares.iter().any(|share| !specs[share.index].is_legacy());
-        if surplus > 0 && !shares.is_empty() && weighted {
-            let (grants, leftover) = distribute_quanta(surplus, &shares)?;
+        if surplus > 0 && !shares.is_empty() {
+            let (grants, leftover) = if weighted {
+                distribute_quanta(surplus, &shares)?
+            } else {
+                let (grants, leftover) = distribute_equal_capped(i128::from(surplus), &shares)?;
+                (grants, checked(leftover)?)
+            };
             for (share, grant) in shares.iter().zip(grants) {
                 sizes[share.index] = checked(i128::from(sizes[share.index]) + i128::from(grant))?;
             }
             surplus = leftover;
-        } else if surplus > 0 && !shares.is_empty() {
-            let mut active = admitted(shares.len())?;
-            active.extend(shares.iter().map(|share| share.index));
-            while surplus > 0 && !active.is_empty() {
-                let count = i64::try_from(active.len())
-                    .map_err(|_| Error::Render("track count overflowed".into()))?;
-                let quotient = surplus / count;
-                let remainder = surplus % count;
-                let mut spent = 0_i64;
-                for (order, &index) in active.iter().enumerate() {
-                    check_cancellation(order)?;
-                    let order = i64::try_from(order)
-                        .map_err(|_| Error::Render("track index overflowed".into()))?;
-                    let grant = quotient + i64::from(order < remainder);
-                    let headroom = specs[index]
-                        .max
-                        .map_or(i64::MAX - sizes[index], |max| max - sizes[index]);
-                    let grant = grant.min(headroom);
-                    sizes[index] = sizes[index]
-                        .checked_add(grant)
-                        .ok_or_else(|| Error::Render("track surplus overflowed".into()))?;
-                    spent = spent
-                        .checked_add(grant)
-                        .ok_or_else(|| Error::Render("track surplus overflowed".into()))?;
-                }
-                surplus -= spent;
-                active.retain(|&index| specs[index].max.is_none_or(|max| sizes[index] < max));
-            }
         }
         if require_full && surplus > 0 {
             return Ok(FitOutcome::Miss(scope.failure(
@@ -480,13 +482,13 @@ fn raise_span(
         check_cancellation(offset)?;
         current += i128::from(if hard { track.min } else { track.preferred });
     }
-    let mut deficit = i128::from(target) - current;
+    let deficit = i128::from(target) - current;
     if deficit <= 0 {
         return Ok(true);
     }
     let mut shares = admitted(span)?;
     for (offset, track) in tracks[start..start + span].iter().enumerate() {
-        if !track.raises_span(hard) {
+        if !track.raises_span() {
             continue;
         }
         let size = if hard { track.min } else { track.preferred };
@@ -499,53 +501,13 @@ fn raise_span(
         shares.push(TrackShare {
             index: start + offset,
             cap,
-            weight: track.growth_weight(),
+            weight: 1.0,
         });
     }
     if shares.is_empty() {
         return Ok(false);
     }
-    let legacy_only = shares.iter().all(|share| tracks[share.index].is_legacy());
-    if legacy_only {
-        let mut active = admitted(shares.len())?;
-        active.extend(shares.iter().map(|share| share.index));
-        while deficit > 0 && !active.is_empty() {
-            let count = i128::try_from(active.len())
-                .map_err(|_| Error::Render("Grid span count overflowed".into()))?;
-            let quotient = deficit / count;
-            let remainder = deficit % count;
-            let mut spent = 0_i128;
-            for (order, &index) in active.iter().enumerate() {
-                check_cancellation(order)?;
-                let proposal = quotient
-                    + i128::from(
-                        i128::try_from(order)
-                            .map_err(|_| Error::Render("Grid span index overflowed".into()))?
-                            < remainder,
-                    );
-                let track = &mut tracks[index];
-                let size = if hard {
-                    &mut track.min
-                } else {
-                    &mut track.preferred
-                };
-                let headroom = i128::from(track.max.unwrap_or(i64::MAX) - *size);
-                let grant = proposal.min(headroom);
-                *size = checked(i128::from(*size) + grant)?;
-                spent += grant;
-            }
-            deficit -= spent;
-            active.retain(|&index| {
-                let track = &tracks[index];
-                let size = if hard { track.min } else { track.preferred };
-                track.max.is_none_or(|max| size < max)
-            });
-        }
-        return Ok(deficit == 0);
-    }
-    let deficit_q =
-        i64::try_from(deficit).map_err(|_| Error::Render("Grid span growth overflowed".into()))?;
-    let (grants, leftover) = distribute_quanta(deficit_q, &shares)?;
+    let (grants, leftover) = distribute_equal_capped(deficit, &shares)?;
     for (share, grant) in shares.iter().zip(grants) {
         let track = &mut tracks[share.index];
         let field = if hard {
