@@ -650,10 +650,12 @@ Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
 `slot` targets. They keep structured exact labels, snapshot and pin callback
 roots during work, preserve original exceptions, and release locator/formatter
 roots after freezing so readback and exports do not rerun callbacks. Borrowed
-primary `Axis.from_panel(...)` and its `Ticks.major` / `Ticks.minor` copies
-also enter `compose` and re-measure against the first frozen base output
-without replaying supplier callbacks; `GridLines` and standalone axis
-placement recipes remain rejected in composition.
+`Axis.from_panel(...)` primary and `AxisRef.secondary(side, index)` copies and
+their `Ticks.major` / `Ticks.minor` bands also enter `compose` and re-measure
+against the first frozen base output without replaying supplier callbacks,
+preserving same-side slots, visibility, rich labels, explanations, direction,
+breaks, temporal nanoseconds, fit and scale reflow; `GridLines` and standalone
+axis placement recipes remain rejected in composition.
 
 `Axis.from_panel(path, axis)` borrows one placed Plot's primary numeric,
 categorical or temporal axis (`"x"`, `"y"`, `AxisRef.x()`, `AxisRef.y()`) or a

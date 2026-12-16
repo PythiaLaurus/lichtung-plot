@@ -237,10 +237,16 @@ exact tick labels retain structured `Text` (including math and `alt`). `at`,
 snapshots the declaration and its callback roots: callbacks stay pinned during
 working operations, original exceptions propagate unchanged, and frozen
 compositions release locator/formatter roots and replay exports and readback
-without re-running callbacks. Borrowed primary `Axis.from_panel(...)` and its
-`Ticks.major`/`Ticks.minor` copies from a frozen base are also accepted by
-`compose` and re-measure on the destination span without replaying supplier
-callbacks; `GridLines` and standalone axis placement recipes remain rejected.
+without re-running callbacks. Borrowed `Axis.from_panel(...)` primary and
+`AxisRef.secondary(side, index)` copies and their `Ticks.major`/`Ticks.minor`
+bands from a frozen base are also accepted by `compose` and re-measure on the
+destination span from the frozen ticks, labels, explanations, mappings and
+scaled minor coordinates without replaying supplier callbacks. Same-side slots
+(including hidden declarations), source visibility, converted/independent
+direction and breaks, exact temporal values, natural/minimum widths, fit
+scaling and label-overlap rejection are preserved; missing or non-projectable
+sources report addressed diagnostics. `GridLines`, floating axes and standalone
+axis placement recipes remain rejected.
 
 ```python
 from lichtung_plot.coordinates import Axis, Ticks

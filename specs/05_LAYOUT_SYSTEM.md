@@ -3391,11 +3391,18 @@ pick indexing, every captured winning ordinary coordinate panel retains compact
 frozen primary-axis state for later finalized composition (title, selected
 major/minor ticks and rich labels, source kind, explanation and temporal
 context text, category count and label eligibility, frozen mapping and
-pre-evaluated scaled tick coordinates for nonlinear scales). That frozen
-primary snapshot retains no supplier `AxisScale` or other callbacks, picking
-slots or source tables, and capturing it adds no supplier callback execution;
-alongside it the projection metadata retains only the compact prepared
-temporal bounds and ordered category/series metadata needed by typed
+pre-evaluated scaled tick coordinates for nonlinear scales). The existing
+secondary-axis capture also retains one compact frozen secondary-axis snapshot
+per declared secondary axis at render time (same-side declaration index,
+visibility, title, measured major/minor ticks with rich labels, numeric
+explanations, mapping and pre-evaluated scaled coordinates, and temporal
+context). Panels without secondary declarations add no secondary copy, and
+repeated borrowed copies reuse that snapshot instead of recapturing or
+re-running supplier transform, formatter or locator callbacks. These frozen
+snapshots retain no supplier `AxisScale`, formatter, locator or other callbacks,
+picking slots or source tables, and capturing them adds no supplier callback
+execution; alongside them the projection metadata retains only the compact
+prepared temporal bounds and ordered category/series metadata needed by typed
 `PlacePoint::project` resolution.
 
 ##### Plot gridlines (Rust)
@@ -3694,7 +3701,11 @@ shared borrowed-panel contract above with no separate Python path: supplier
 callbacks are kept alive only by the original Plot anchor, rejected panel
 placement leaves the previous owner and its callbacks intact, replacing the
 supplier panel re-resolves the borrowed axis on the next render, and previously
-frozen `Output` values remain unchanged.
+frozen `Output` values remain unchanged. Python finalized `compose` forwards
+these `Axis.from_panel` primary and secondary declarations and their
+`Ticks.major`/`Ticks.minor` copies through the same native composition snapshot
+and frozen panel metadata, reusing the existing frozen axis capture without
+re-running or retaining supplier callbacks.
 
 Python `SecondaryAxis.independent(side, *, limits=...)` accepts matching
 `datetime.date`, `Timestamp`/timezone-aware `datetime` (preserving exact
@@ -4166,20 +4177,27 @@ operations pin that snapshot, original exceptions propagate unchanged, and
 frozen outputs release locator/formatter roots and replay readback and exports
 without re-running callbacks.
 
-Finalized `compose` / `Placement` accepts
-borrowed primary `Axis::from_panel(path, AxisRef::X | AxisRef::Y)` and
-`Ticks::major`/`Ticks::minor` copies resolved against the first frozen base
-Output's canonical `LayoutReport` and captured winning panel; the original
-supplier output and its own axis remain unchanged. Copies re-project and
-re-measure on the destination span from the captured frozen ticks, rich labels,
-title, category/temporal identity, direction, breaks, nonlinear pre-evaluated
-coordinates, explanations and temporal context without re-running supplier
-callbacks, and preserve the title override, independent part switches and band
-presentation rules (including hidden minor validation and omitted label/
-explanation/context semantics) on finalized outputs and repeated compositions.
-Secondary, floating and `projection_from`-qualified standalone axis placements,
-flat image bases, unknown/covered/non-Plot/non-ordinary/faceted/non-Cartesian
-sources and specialized grids are rejected with explicit errors, and portable
+Finalized `compose` / `Placement` accepts borrowed
+`Axis::from_panel(path, AxisRef::X | AxisRef::Y | AxisRef::secondary(side,
+index))` and `Ticks::major`/`Ticks::minor` copies resolved against the first
+frozen base Output's canonical `LayoutReport` and captured winning panel; the
+original supplier output and its own axis remain unchanged. Copies re-project
+and re-measure on the destination span from the captured frozen ticks, rich
+labels, title, category/temporal identity, direction, breaks, pre-evaluated
+scaled coordinates, explanations and temporal context without re-running
+supplier callbacks, and preserve the title override, independent part switches
+and band presentation rules (including hidden minor validation and omitted
+label/explanation/context semantics) on finalized outputs and repeated
+compositions. Borrowed secondary copies preserve side-relative multi-axis slots
+(including hidden declarations and source visibility), converted and
+independent direction, exact temporal nanosecond identity, open breaks,
+specified/fit reflow, natural and minimum label widths including frozen minor
+scaled coordinates, and major/minor label-overlap rejection without retaining
+supplier callbacks. Missing and non-projectable primary or secondary sources
+report addressed diagnostics naming the `Axis::from_panel` path and reference.
+Floating and `projection_from`-qualified standalone axis placements, flat image
+bases, unknown/covered/non-Plot/non-ordinary/faceted/non-Cartesian sources and
+specialized grids are rejected with explicit errors, and portable
 independent-axis placement recipes explicitly reject pending the unified 36a
 declaration codec. `GridLines` remains a Plot component.
 
