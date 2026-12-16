@@ -1077,8 +1077,9 @@ including secondary axes), independently of target `PlacePoint.project`.
 Floating, wrong-orientation, non-scientific and responsive sources reject;
 external suppliers validate eagerly while local providers validate at compose.
 Primary, converted and independent selections reuse the provider's frozen
-projection, retain only required callback roots (including explicit authored
-axis bindings), release unselected supplier branches, keep Python callback
+projection, retain only callback roots required by effective component axes and
+present data (including explicit authored bindings that take effect), release
+overridden defaults and unselected supplier branches, keep Python callback
 exception identity across retries and reentrant composition, and run no
 callbacks during frozen export. Recipe capture rejects selected content
 provider axes explicitly. `PlacePoint.axes(x, y)` accepts

@@ -410,109 +410,61 @@ def test_selected_content_axes_retain_supplier_roots_and_explicit_bindings():
     from lichtung_plot.layout import PanelPath
 
     paper = ImageAsset.from_svg_bytes(
-        b'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200">'
-        b'<rect width="300" height="200" fill="lime"/></svg>')
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="350" height="280">'
+        b'<rect width="350" height="280" fill="lime"/></svg>')
     boom = LookupError("selected content axis failed")
-    armed = {"raise": False}
-    calls = []
-
-    def make_selected():
-        def scale_fwd(v):
-            calls.append(("scale", v))
-            return v
-        def scale_inv(v):
-            calls.append(("scale_inv", v))
-            return v
-        def top_fwd(v):
-            return 2. * v + 1.
-        def top_inv(q):
-            calls.append(("top", q))
-            if armed["raise"] and q == 19.:
-                raise boom
-            return (q - 1.) / 2.
-        def other_fwd(v):
-            return v
-        def other_inv(q):
-            calls.append(("other", q))
-            return q
-        chart = (scatter(x=[1., 9.], y=[1., 9.]).x_limits(0., 10.).y_limits(0., 10.)
-                 .x_scale(AxisScale.function(scale_fwd, scale_inv))
-                 .secondary_axis(SecondaryAxis.converted(
-                     "top", UnitTransform.function(top_fwd, top_inv)))
-                 .secondary_axis(SecondaryAxis.converted(
-                     "top", UnitTransform.function(other_fwd, other_inv))))
-        page = Canvas.grid(1, 1).panel(0, 0, chart).name_panel(0, 0, "src")
-        out = page.render()
-        layer = Layer([Element.point()], x=[19.], y=[4.], point_color=Color(250, 13, 117))
-        return (out, PanelPath.root().panel("src"), layer,
-                [weakref.ref(f) for f in (scale_fwd, scale_inv, top_fwd, top_inv,
-                                          other_fwd, other_inv)])
-
-    out, path, layer, refs = make_selected()
-    placed = Placement(layer, box=(10., 10., 200., 150.), projection_from=(out, path),
-                       x_axis=AxisRef.secondary("top", 0), y_axis="y", fit="fill")
-    del out, layer
+    armed, calls = [False], []
+    primary_fwd = lambda v: v
+    primary_inv = lambda v: v
+    selected_fwd = lambda v: (
+        calls.append(v),
+        (_ for _ in ()).throw(boom) if armed[0] and v == 3. else v * v,
+    )[1]
+    selected_inv = lambda v: v ** 0.5
+    other_fwd = lambda v: v
+    other_inv = lambda v: v
+    callbacks = (primary_fwd, primary_inv, selected_fwd, selected_inv, other_fwd, other_inv)
+    chart = (scatter(x=[1., 9.], y=[1., 9.]).x_limits(1., 10.).y_limits(1., 10.)
+             .x_scale(AxisScale.function(primary_fwd, primary_inv))
+             .secondary_axis(SecondaryAxis.independent(
+                 "top", limits=(1., 10.), scale=AxisScale.function(selected_fwd, selected_inv)))
+             .secondary_axis(SecondaryAxis.converted(
+                 "top", UnitTransform.function(other_fwd, other_inv))))
+    out = Canvas.grid(1, 1).panel(0, 0, chart).name_panel(0, 0, "src").render()
+    path = PanelPath.root().panel("src")
+    top = AxisRef.secondary("top", 0)
+    point = Layer([Element.point()], x=[3.], y=[3.], point_color=Color(250, 13, 117))
+    explicit = Layer([Element.point()], x=[3.], y=[3.], x_axis=top,
+                     point_color=Color(250, 13, 117))
+    selected = Placement(point, box=(20., 20., 300., 200.), projection_from=(out, path),
+                         x_axis=top, fit="fill")
+    bound = Placement(explicit, box=(20., 20., 300., 200.), projection_from=(out, path),
+                      fit="fill")
+    refs = [weakref.ref(f) for f in callbacks]
+    del out, chart, point, explicit, callbacks
+    del primary_fwd, primary_inv, selected_fwd, selected_inv, other_fwd, other_inv
     gc.collect()
-    assert [ref() is not None for ref in refs] == [True, True, True, True, False, False]
-    armed["raise"] = True
+    assert [ref() is not None for ref in refs] == [False, False, True, True, False, False]
+
+    armed[0] = True
     with pytest.raises(LookupError) as caught:
-        paper.compose([placed])
+        paper.compose([selected])
     assert caught.value is boom
     del caught
-    armed["raise"] = False
+    armed[0] = False
     boom.__traceback__ = None
     calls.clear()
-    result = paper.compose([placed])
-    assert ("top", 19.) in calls and ("scale", 9.) in calls
-    assert not any(name == "other" for name, _ in calls)
-    px = result.pixels()
-    data = px.view.cast("B")
-    assert any(tuple(data[y * px.stride + 4 * x : y * px.stride + 4 * x + 3])
-               == (250, 13, 117) for x in range(188, 193) for y in range(98, 103))
+    result = paper.compose([selected])
+    bound_result = paper.compose([bound])
+    assert 3. in calls
+    for image in (result, bound_result):
+        px = image.pixels()
+        data = px.view.cast("B")
+        assert any(tuple(data[y * px.stride + 4 * x : y * px.stride + 4 * x + 3])
+                   == (250, 13, 117) for x in range(40, 48) for y in range(171, 180))
     calls.clear()
-    assert result.encode("svg") and calls == []
-    del placed, result
-    gc.collect()
-    assert all(ref() is None for ref in refs)
-
-    def make_explicit():
-        events = []
-        def first_fwd(v):
-            return 2. * v + 1.
-        def first_inv(q):
-            events.append(("first", q))
-            return (q - 1.) / 2.
-        def second_fwd(v):
-            return v + 10.
-        def second_inv(q):
-            events.append(("second", q))
-            return q - 10.
-        chart = (scatter(x=[1., 9.], y=[1., 9.]).x_limits(0., 10.).y_limits(0., 10.)
-                 .secondary_axis(SecondaryAxis.converted(
-                     "top", UnitTransform.function(first_fwd, first_inv)))
-                 .secondary_axis(SecondaryAxis.converted(
-                     "top", UnitTransform.function(second_fwd, second_inv))))
-        page = Canvas.grid(1, 1).panel(0, 0, chart).name_panel(0, 0, "src")
-        out = page.render()
-        layer = Layer([Element.point()], x=[15.], y=[4.],
-                      x_axis=AxisRef.secondary("top", 1), y_axis="y",
-                      point_color=Color(250, 13, 117))
-        return (out, PanelPath.root().panel("src"), layer, events,
-                [weakref.ref(f) for f in (first_fwd, first_inv, second_fwd, second_inv)])
-
-    out, path, layer, events, refs = make_explicit()
-    explicit = Placement(layer, box=(10., 10., 200., 150.), projection_from=(out, path), fit="fill")
-    del out, layer
-    gc.collect()
-    assert [ref() is not None for ref in refs] == [False, False, True, True]
-    events.clear()
-    result = paper.compose([explicit])
-    assert ("second", 15.) in events and not any(name == "first" for name, _ in events)
-    px = result.pixels()
-    data = px.view.cast("B")
-    assert any(tuple(data[y * px.stride + 4 * x : y * px.stride + 4 * x + 3])
-               == (250, 13, 117) for x in range(108, 113) for y in range(98, 103))
-    del explicit, result, paper
+    assert result.encode("svg") and bound_result.encode("svg") and calls == []
+    del selected, bound, result, bound_result, paper
     gc.collect()
     assert all(ref() is None for ref in refs)
 

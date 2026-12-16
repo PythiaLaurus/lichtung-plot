@@ -498,18 +498,6 @@ macro_rules! local_source {
 local_source!(&str, String, &Path, PathBuf, &PathBuf);
 
 impl CompositionSource {
-    /// Axis bindings declared directly by native Element/Layer content.
-    ///
-    /// Bindings use these to retain only frozen-supplier callback roots that
-    /// the content can actually evaluate through its own explicit axes.
-    #[must_use]
-    pub fn explicit_projection_axes(&self) -> Vec<crate::coordinates::AxisRef> {
-        match &self.0 {
-            Source::Element(snapshot) => snapshot.explicit_projection_axes(),
-            _ => Vec::new(),
-        }
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "one source prepare keeps the complete native/fixed branch table explicit"
@@ -1118,6 +1106,40 @@ impl Placement {
                         || crate::orchestrator::elements_draw::element_uses_data_space(el))
             }
         }
+    }
+
+    /// Resolve custom projection transform identities required by this
+    /// placement's external frozen supplier without evaluating callbacks.
+    ///
+    /// Validates the selected provider axes and walks the effective content
+    /// transforms to retain only transforms used by declared data. Bindings use
+    /// the result to keep only the required supplier callback roots alive.
+    #[doc(hidden)]
+    pub fn external_projection_transform_ids(
+        &self,
+    ) -> Result<Vec<crate::coordinates::ProjectionTransformId>> {
+        let Some(projection) = self.projection_from.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let Some(output) = projection.output() else {
+            return Ok(Vec::new());
+        };
+        let canonical = output
+            .layout_report()?
+            .canonical_panel_cow(projection.panel())?;
+        let registry = output
+            .scene()
+            .drawn_registry()
+            .ok_or_else(|| Error::Data("output has no native panel projection registry".into()))?;
+        let captured = registry.panel_projection(&canonical)?;
+        let selected =
+            captured.select_axes(self.content_axes.x.as_ref(), self.content_axes.y.as_ref())?;
+        let Source::Element(snapshot) = &self.source.0 else {
+            return Ok(Vec::new());
+        };
+        crate::orchestrator::elements_draw::external_projection_transform_ids(
+            snapshot, captured, &selected,
+        )
     }
 
     /// Validate this placement's authored options without resolving a base.

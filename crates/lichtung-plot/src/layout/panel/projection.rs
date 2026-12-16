@@ -472,6 +472,16 @@ impl Projection {
         self.axis_mapping(side).scale.transform_identity()
     }
 
+    /// Opaque identity of the attached joint 2D coordinate transform, if any.
+    pub(crate) fn coordinates_transform_id(
+        &self,
+    ) -> Option<&crate::coordinates::ProjectionTransformId> {
+        self.transforms
+            .as_deref()
+            .and_then(|transforms| transforms.coordinates.as_deref())
+            .and_then(|coordinates| coordinates.transform_identity())
+    }
+
     /// Lazily yield the custom transform identities referenced by this frozen projection.
     pub(crate) fn custom_transform_ids(
         &self,

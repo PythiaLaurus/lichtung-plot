@@ -121,27 +121,6 @@ impl Output {
             .chain(captured.metadata.custom_transform_ids()))
     }
 
-    /// Yield custom projection transform identities needed by one captured
-    /// panel's selected content axes, validating the selection against that
-    /// panel without evaluating callbacks. Unselected secondary axes and other
-    /// panels are excluded.
-    pub fn projection_transform_ids_for_content_axes_in(
-        &self,
-        panel: &crate::layout::PanelPath,
-        x_axis: Option<&crate::coordinates::AxisRef>,
-        y_axis: Option<&crate::coordinates::AxisRef>,
-        explicit_axes: &[crate::coordinates::AxisRef],
-    ) -> Result<Vec<&crate::coordinates::ProjectionTransformId>, Error> {
-        let canonical = self.layout_report()?.canonical_panel_cow(panel)?;
-        let registry = self
-            .scene()
-            .drawn_registry()
-            .ok_or_else(|| Error::Data("output has no native panel projection registry".into()))?;
-        let captured = registry.panel_projection(&canonical)?;
-        let selected = captured.select_axes(x_axis, y_axis)?;
-        captured.selected_projection_transform_ids(&selected, explicit_axes)
-    }
-
     /// Read the selected local metrics and page geometry of a native root
     /// slot (including Canvas headers), text element or layer with one
     /// unambiguous text placement. Narrow repeated labels by original row

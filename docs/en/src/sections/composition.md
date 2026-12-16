@@ -242,8 +242,9 @@ Primary, independent and converted secondary axes reuse the frozen range,
 scale, direction, breaks, temporal/category mapping and conversion callbacks for
 authored `Element`/`Layer` content and `read_element` `Primary` layers, while
 explicit authored axis bindings remain supported. Only callback roots needed by
-the selected axes and explicit content bindings stay pinned until frozen;
-unselected supplier secondary branches are released, original Python callback
+the effective content component axes and actually present data (honoring nested
+blends and ancestor/element overrides) stay pinned until frozen; overridden
+defaults and unselected supplier secondary branches are released, original Python callback
 exceptions retain identity across retries and reentrant composition, and frozen
 outputs do not rerun callbacks during export. Portable recipes explicitly reject
 selected content-provider axes instead of dropping them.

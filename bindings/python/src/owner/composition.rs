@@ -322,14 +322,13 @@ impl PyPlacement {
 
 fn parse_projection_from(
     value: &Bound<'_, PyAny>,
-    explicit_axes: &[lichtung_plot::coordinates::AxisRef],
-    x_axis: Option<&lichtung_plot::coordinates::AxisRef>,
-    y_axis: Option<&lichtung_plot::coordinates::AxisRef>,
-) -> PyResult<(lichtung_plot::composition::ProjectionFrom, CallbackRoots)> {
+) -> PyResult<(
+    lichtung_plot::composition::ProjectionFrom,
+    Option<Py<PyOutput>>,
+)> {
     if let Ok(panel) = value.extract::<PyRef<'_, crate::values::data::access::PyPanelPath>>() {
-        return Ok((panel.native.clone().into(), Vec::new()));
+        return Ok((panel.native.clone().into(), None));
     }
-    let py = value.py();
     let pair = value.cast::<PyTuple>().map_err(|_| {
         PyTypeError::new_err("projection_from requires a PanelPath or a (Output, PanelPath) tuple")
     })?;
@@ -338,25 +337,21 @@ fn parse_projection_from(
             "projection_from requires a PanelPath or a (Output, PanelPath) tuple",
         ));
     }
-    let output = pair
-        .get_item(0)?
-        .extract::<PyRef<'_, PyOutput>>()
-        .map_err(|_| {
-            PyTypeError::new_err("external projection_from requires an Output supplier")
-        })?;
+    let output_item = pair.get_item(0)?;
+    let output = output_item.extract::<PyRef<'_, PyOutput>>().map_err(|_| {
+        PyTypeError::new_err("external projection_from requires an Output supplier")
+    })?;
+    let output_handle = output_item.extract::<Py<PyOutput>>().map_err(|_| {
+        PyTypeError::new_err("external projection_from requires an Output supplier")
+    })?;
     let panel = pair
         .get_item(1)?
         .extract::<PyRef<'_, crate::values::data::access::PyPanelPath>>()
         .map_err(|_| PyTypeError::new_err("external projection_from requires a PanelPath"))?;
-    // The frozen Output owns a lazy sparse identity index; validate the panel
-    // and selected content axes together, then clone only roots for the
-    // transform identities actually needed by that selected projection.
-    let identities = output
-        .native
-        .projection_transform_ids_for_content_axes_in(&panel.native, x_axis, y_axis, explicit_axes)
-        .map_err(crate::native_error)?;
-    let roots = output.projection_roots(py, identities)?;
-    Ok(((&output.native, panel.native.clone()).into(), roots))
+    Ok((
+        (&output.native, panel.native.clone()).into(),
+        Some(output_handle),
+    ))
 }
 
 fn reserved_reference(value: &Bound<'_, PyAny>) -> PyResult<RectRef> {
@@ -429,7 +424,6 @@ impl PyPlacement {
             )?
             .into(),
         };
-        let explicit_axes = source.explicit_projection_axes();
         let mut native = if let Some(slot) = slot {
             Placement::boxed(source, reserved_reference(slot)?)
         } else if let Some(frame) = r#box {
@@ -463,16 +457,24 @@ impl PyPlacement {
             native = native.y_axis(axis).map_err(crate::native_error)?;
         }
         let mut projection_roots = captured.projection_roots;
+        let mut supplier_output = None;
         if let Some(value) = projection_from {
-            let (projection, supplier_roots) =
-                parse_projection_from(value, &explicit_axes, x_axis.as_ref(), y_axis.as_ref())?;
+            let (projection, output) = parse_projection_from(value)?;
             native = native.projection_from(projection);
-            append_roots(&mut projection_roots, supplier_roots)?;
+            supplier_output = output;
         }
         if let Some(rendering) = image_rendering {
             native = native.image_rendering(rendering.parse().map_err(crate::native_error)?);
         }
         native.validate().map_err(crate::native_error)?;
+        if let Some(output) = supplier_output {
+            let identities = native
+                .external_projection_transform_ids()
+                .map_err(crate::native_error)?;
+            let py = asset.py();
+            let roots = output.borrow(py).projection_roots(py, identities.iter())?;
+            append_roots(&mut projection_roots, roots)?;
+        }
         Ok(Self {
             native: Some(native),
             roots: captured.roots,

@@ -4084,10 +4084,13 @@ the same native validation and selection, independent of target
 receiver `compose` on `Output`, `Composite`, `Plot`, `Canvas` and `ImageAsset`,
 direct `Canvas.panel(Placement)`, and placements passed to
 `CompositionPlan.then`. External `projection_from=(output, path)` validates
-the selected supplier panel and axes while the placement is constructed and
-filters only callback roots required by the selected axes and explicit authored
-axis bindings declared by the content; unselected supplier secondary branches
-stay released. Local path providers validate during composition, matching Rust.
+the selected supplier panel and axes while the placement is constructed, then
+resolves content components by effective transform priority (including nested
+blends, ancestor or element overrides, and only data-bearing sides and rows)
+and filters callback roots to transforms required by those effective axes and
+bindings; overridden default axes, hidden or empty elements and unselected
+supplier secondary branches stay released. Local path providers validate during
+composition, matching Rust.
 Selected primary, independent and converted axes preserve frozen projection,
 callbacks, exception identity across retries, reentrancy and GC clearing on the
 same ownership paths as other placements; frozen outputs and composites retain
