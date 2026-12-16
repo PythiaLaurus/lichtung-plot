@@ -76,25 +76,30 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 `guides.Legend.groups([...])`
 将多个独立 `LegendGroup` 区段叠放在同一面板。
-`plot.legend_content(prepend=..., append=...)`／`canvas.legend_content(...)`
-在自动图例前后添加有序 `LegendGroup` 区段（每个关键字可给单个组或有序组列）；
-`replace=` 以非空单组或组列替换图例，并与显式增量关键字互斥；无参数恢复自动生成。
-Canvas 内容作用于 `Shared` 图例，在 `per_plot`／`hidden` 下保持休眠。
-`get_legend_content()` 返回只读 `guides.LegendContent`，读取 `is_auto`、
-`is_replace`、`prepend_groups`、`append_groups` 与 `replace_groups`（非替换为 `None`）；
-返回的组各自保活其回调；直接声明为 `LegendRef` 的替换项在 `replace_groups` 中仍为
-实际 `LegendRef`。`guides.LegendRef.group(kind, *, field=None, fields=None,
-channel=None)` 在 `replace=` 方案中引用原生图例组或成员：`kind` 为 `"entries"`、
-`"swatches"`、`"colorbar"` 或 `"alpha"`，原始 `field` 与有序 `fields` 互斥，
-`channel` 为原有 `scales.ScaleChannel`。用 `.entry(value)`、`.entry_pair(pairs)`、
-`.alpha_sample(raw)` 或 `.alpha_interval(lo, hi)` 选择成员；只读属性 `kind`、
-`field_key`、`fields_keys`、`channel_value`、`entry_value`、`entry_pairs`、
-`alpha_sample_value` 与 `alpha_interval_bounds` 对应同域原生声明，并按现有
-`RawKey` 规则保留布尔／整数／字符串／元组身份及有序字段／键配对。`replace=` 接受
-`LegendRef` 与 `LegendGroup` 混排，`LegendGroup.entries(...)` 接受 `LegendEntry`
-与条目 `LegendRef` 混排。引用依赖所属拥有者的自动基线：独立组、面板、
-`Legend.groups` 与 `prepend=`／`append=` 增量添加均拒绝原生引用，隐藏或休眠拥有者只做
-结构校验而不解析目标；增量编辑及 `target`／`unit`／`domain`／`owner` 限定仍待后续开放。
+`plot.legend_content(prepend=..., append=..., edit=...)`／`canvas.legend_content(...)`
+在自动图例前后添加有序 `LegendGroup` 区段，并对未编辑基线声明有序增量 `LegendEdit`
+操作（每个增量关键字可给单个值或有序序列）；`replace=` 以非空单组／引用或序列替换图例，
+并与显式增量关键字互斥；无参数恢复自动生成。Canvas 内容作用于 `Shared` 图例，在
+`per_plot`／`hidden` 下保持休眠。`get_legend_content()` 返回只读 `guides.LegendContent`，
+读取 `is_auto`、`is_replace`、`prepend_groups`、`append_groups`、`edits` 与
+`replace_groups`（非替换为 `None`）；返回的组、编辑与编辑条目各自仅保活自身回调根，
+直接声明的原生引用仍为实际 `LegendRef`。`guides.LegendRef.group(kind, *, field=None,
+fields=None, channel=None)` 在 `replace=` 与 `edit=` 方案中引用原生图例组或成员：
+`kind` 为 `"entries"`、`"swatches"`、`"colorbar"` 或 `"alpha"`，原始 `field` 与有序
+`fields` 互斥，`channel` 为原有 `scales.ScaleChannel`。用 `.entry(value)`、
+`.entry_pair(pairs)`、`.alpha_sample(raw)` 或 `.alpha_interval(lo, hi)` 选择成员；只读
+属性 `kind`、`field_key`、`fields_keys`、`channel_value`、`entry_value`、`entry_pairs`、
+`alpha_sample_value` 与 `alpha_interval_bounds` 对应同域原生声明，并按现有 `RawKey`
+规则保留布尔／整数／字符串／元组身份及有序字段／键配对。`replace=` 接受 `LegendRef`
+与 `LegendGroup` 混排，`LegendGroup.entries(...)` 接受 `LegendEntry` 与条目 `LegendRef`
+混排。`guides.LegendAnchor.before(reference)`／`.after(reference)`（只读 `reference`、
+`is_before`、`is_after`）配合 `guides.LegendEdit.insert(anchor, items)`、
+`.remove(target)`、`.move_to(target, anchor)`、`.update(target, *, label=None,
+symbol=None)` 与 `.replace(target, item)` 沿用同一原生声明与验证，通过只读 `kind`、
+`target`、`anchor`、`items`、`item`、`label`（保留结构化 `Text`）与 `symbol` 回读真实声明。
+引用依赖所属拥有者的自动基线：独立组、面板、`Legend.groups` 与 `prepend=`／`append=`
+增量添加均拒绝原生引用，隐藏或休眠拥有者只做结构校验而不解析目标；
+`target`／`unit`／`domain`／`owner` 限定仍待后续开放。
 `Canvas.panel` 也可直接接受单个 `guides.LegendEntry` 或裸 `guides.LegendSymbol`，
 沿原生单条目／无标签符号指南面板放置，不构造伪组或隐式标签，并拒绝图片选项。
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center",
