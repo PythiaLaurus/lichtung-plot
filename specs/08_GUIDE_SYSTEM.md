@@ -667,16 +667,24 @@ or ambiguous references report the owning legend and requested raw kind,
 fields, channel, target, unit, domain or member, listing candidate fields,
 channels, targets, units and domains for disambiguation.
 
-Python `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None)`
+Python `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None, target=None, unit=None, domain=None)`
 exposes the same four lowercase `kind` literals (`"entries"`, `"swatches"`,
 `"colorbar"`, `"alpha"`), mutually exclusive raw `field` or ordered `fields`,
-and the existing `scales.ScaleChannel`. `.entry(value)`, `.entry_pair(pairs)`,
-`.alpha_sample(raw)` and `.alpha_interval(lo, hi)` select members with the same
-structural validation and native errors. Raw keys use the existing Python
-`RawKey` protocol, preserving Boolean/integer/string/tuple identities and
-ordered field/key pairs. Read-only `kind`, `field_key`, `fields_keys`,
-`channel_value`, `entry_value`, `entry_pairs`, `alpha_sample_value` and
-`alpha_interval_bounds` mirror the native declaration. Python
+the existing `scales.ScaleChannel`, alpha `target` (`"point"`, `"line"`,
+`"fill"`) and `unit` (`"observation"`, `"series"`, `"aggregate"`, `"bin"`,
+`"single"`) literals, and a finite ordered `(min, max)` 2-tuple `domain`
+(honoring Python's numeric protocol and original exceptions while rejecting
+non-tuples, wrong arity and bare `bool`/`numpy.bool_`, delegated to native
+`LegendRef::domain` and structural validation). `.entry(value)`,
+`.entry_pair(pairs)`, `.alpha_sample(raw)` and `.alpha_interval(lo, hi)` select
+members with the same structural validation and native errors. Raw keys use the
+existing Python `RawKey` protocol, preserving Boolean/integer/string/tuple
+identities and ordered field/key pairs. Read-only `kind`, `field_key`,
+`fields_keys`, `channel_value`, `target_value`, `unit_value`, `domain_bounds`,
+`entry_value`, `entry_pairs`, `alpha_sample_value` and `alpha_interval_bounds`
+mirror the native declaration (with `target_value`/`unit_value` returning the
+native lowercase `as_str` spellings and `domain_bounds` returning canonical
+`(float, float)` or `None`). Python
 `Plot`/`Canvas.legend_content(replace=...)` accepts `LegendRef` mixed with
 `LegendGroup`, and `LegendGroup.entries(...)` accepts `LegendEntry` mixed with
 entry `LegendRef`; readback returns actual `LegendRef` or `LegendGroup` values.
@@ -699,8 +707,7 @@ GC collection, and exposes ordered declarations through
 `get_legend_content().edits` where every extracted edit and item retains only
 its own callback roots. Independent groups, panel placement, `Legend.groups`
 and incremental `prepend`/`append` continue to reject native references without
-an automatic baseline. The deferred `target`/`unit`/`domain`/`owner` limiters
-are not exposed in Python yet.
+an automatic baseline. The deferred `owner` limiter is not exposed yet.
 
 Reusing a native group preserves its complete prepared section, title, glyph
 paints, sources, projection mask, numeric format scope and hit semantics;
@@ -717,11 +724,11 @@ incremental removal/replacement. Incremental edits retain untouched automatic
 entries, owners, binding scopes, duplicate/same-name items and existing
 projection identities; only selected retained or newly inserted native content
 materializes its formatter once after validation. Reference resolution never
-retrains scales, marks, domains or Shared compatibility rules. Native Rust
-exposes raw field, ordered fields, actual channel, alpha `target` and `unit`,
-continuous `domain`, raw entry keys/pairs and alpha sample/category/interval
-identity; `owner`, categorical domains, Python bindings for `target`/`unit`/
-`domain`, and recipe capture remain separate.
+retrains scales, marks, domains or Shared compatibility rules. Native Rust and
+Python expose raw field, ordered fields, actual channel, alpha `target` and
+`unit`, continuous `domain`, raw entry keys/pairs and alpha
+sample/category/interval identity; `owner`, categorical domains, and recipe
+capture remain separate.
 
 When no automatic mappings exist, active `LegendContent` still produces a real
 native legend in the owner's guide track or routed `Legend::from_panel` /

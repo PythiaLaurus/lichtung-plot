@@ -103,12 +103,19 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 读取 `is_auto`、`is_replace`、`prepend_groups`、`append_groups`、`edits` 与
 `replace_groups`（非替换为 `None`）；返回的组、编辑与编辑条目各自仅保活自身回调根，
 直接声明的原生引用仍为实际 `LegendRef`。`guides.LegendRef.group(kind, *, field=None,
-fields=None, channel=None)` 在 `replace=` 与 `edit=` 方案中引用原生图例组或成员：
-`kind` 为 `"entries"`、`"swatches"`、`"colorbar"` 或 `"alpha"`，原始 `field` 与有序
-`fields` 互斥，`channel` 为原有 `scales.ScaleChannel`。用 `.entry(value)`、
+fields=None, channel=None, target=None, unit=None, domain=None)` 在 `replace=` 与
+`edit=` 方案中引用原生图例组或成员：`kind` 为 `"entries"`、`"swatches"`、`"colorbar"`
+或 `"alpha"`，原始 `field` 与有序 `fields` 互斥，`channel` 为原有 `scales.ScaleChannel`；
+alpha 限定 `target` 为 `"point"`、`"line"` 或 `"fill"`，`unit` 为 `"observation"`、
+`"series"`、`"aggregate"`、`"bin"` 或 `"single"`；`domain` 仅接受有限有序 `(min, max)`
+二元 `tuple`（沿用 Python 数值协议并拒绝非元组与布尔值），用于 `"colorbar"`（`min <= max`）
+或连续 `"alpha"`（`min < max`，不可与 `.alpha_interval` 组合），例如
+`LegendRef.group("alpha", field="score", target="fill", unit="bin", domain=(0.0, 10.0))`
+或 `LegendRef.group("colorbar", field="temp", domain=(1.0, 9.0))`。用 `.entry(value)`、
 `.entry_pair(pairs)`、`.alpha_sample(raw)` 或 `.alpha_interval(lo, hi)` 选择成员；只读
-属性 `kind`、`field_key`、`fields_keys`、`channel_value`、`entry_value`、`entry_pairs`、
-`alpha_sample_value` 与 `alpha_interval_bounds` 对应同域原生声明，并按现有 `RawKey`
+属性 `kind`、`field_key`、`fields_keys`、`channel_value`、`target_value`、`unit_value`、
+`domain_bounds`、`entry_value`、`entry_pairs`、`alpha_sample_value` 与
+`alpha_interval_bounds` 对应同域原生声明，并按现有 `RawKey`
 规则保留布尔／整数／字符串／元组身份及有序字段／键配对。`replace=` 接受 `LegendRef`
 与 `LegendGroup` 混排，`LegendGroup.entries(...)` 接受 `LegendEntry` 与条目 `LegendRef`
 混排。`guides.LegendAnchor.before(reference)`／`.after(reference)`（只读 `reference`、
@@ -118,7 +125,7 @@ symbol=None)` 与 `.replace(target, item)` 沿用同一原生声明与验证，�
 `target`、`anchor`、`items`、`item`、`label`（保留结构化 `Text`）与 `symbol` 回读真实声明。
 引用依赖所属拥有者的自动基线：独立组、面板、`Legend.groups` 与 `prepend=`／`append=`
 增量添加均拒绝原生引用，隐藏或休眠拥有者只做结构校验而不解析目标；
-`target`／`unit`／`domain`／`owner` 限定仍待后续开放。
+`owner` 限定仍待后续开放。
 `Canvas.panel` 也可直接接受单个 `guides.LegendEntry` 或裸 `guides.LegendSymbol`，
 沿原生单条目／无标签符号指南面板放置，不构造伪组或隐式标签，并拒绝图片选项。
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center",
