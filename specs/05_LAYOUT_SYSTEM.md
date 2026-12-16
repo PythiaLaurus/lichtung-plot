@@ -4011,8 +4011,25 @@ without running unused transforms. Conversion, scale, category, live transform
 and other required callbacks remain intact; content is never retrained, switched
 per point, given a fabricated scientific axis, or fitted to tight ink instead
 of the borrowed plot-area viewport. Portable recipes explicitly reject selected
-content provider axes rather than dropping them. Python bindings are not yet
-connected.
+content provider axes rather than dropping them.
+
+Python `Placement(..., x_axis=None, y_axis=None)` accepts `"x"`/`"y"` or the
+shared `AxisRef` input convention (including secondary axes) and routes through
+the same native validation and selection, independent of target
+`PlacePoint.project` axes. The same options are accepted by module `compose`,
+receiver `compose` on `Output`, `Composite`, `Plot`, `Canvas` and `ImageAsset`,
+direct `Canvas.panel(Placement)`, and placements passed to
+`CompositionPlan.then`. External `projection_from=(output, path)` validates
+the selected supplier panel and axes while the placement is constructed and
+filters only callback roots required by the selected axes and explicit authored
+axis bindings declared by the content; unselected supplier secondary branches
+stay released. Local path providers validate during composition, matching Rust.
+Selected primary, independent and converted axes preserve frozen projection,
+callbacks, exception identity across retries, reentrancy and GC clearing on the
+same ownership paths as other placements; frozen outputs and composites retain
+no unused external roots and encode without replaying callbacks. Portable
+Python recipe capture surfaces the native explicit rejection of selected content
+provider axes.
 
 A standalone local responsive `Element` group placed by `Placement::at`,
 `boxed` or `in_slot` reuses the Canvas local component intrinsic,
