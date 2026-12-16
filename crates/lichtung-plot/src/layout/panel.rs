@@ -34,6 +34,7 @@ mod semantics;
 mod sources;
 mod ticks;
 mod titles;
+pub(crate) use projection::FrozenProjectionAxis;
 pub(crate) use semantics::{
     range_policies, AxisSemanticInputs, CoordinateLayoutInputs, RangePolicy, RangeProvenance,
 };

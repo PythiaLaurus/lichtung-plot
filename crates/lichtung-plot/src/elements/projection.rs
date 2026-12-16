@@ -9,8 +9,9 @@ use crate::coordinates::{
 };
 use crate::data::source::{reserve_source, source_arc};
 use crate::data::RawKey;
+use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
 use crate::layout::panel::BorrowedAxisMapping;
-use crate::layout::Layout;
+use crate::layout::{FrozenProjectionAxis, Layout, Projection};
 use crate::orchestrator::registration::{FamilyRef, PlotRegistration};
 use crate::plots::bar_data::BarMode;
 use crate::text::position::DataValue;
@@ -28,13 +29,276 @@ pub(crate) struct CapturedSecondaryAxis {
 pub(crate) enum CapturedSecondaryProjection {
     Converted {
         transform: UnitTransform,
+        domain: (f64, f64),
     },
     Independent {
+        range: (f64, f64),
         scale: AxisScale,
         mapping: BorrowedAxisMapping,
         breaks: Vec<AxisInterval>,
         temporal: Option<PreparedTemporalAxis>,
     },
+}
+
+/// Effective frozen behavior of one selected content axis.
+#[derive(Clone, Copy)]
+pub(crate) enum SelectedAxisBehavior<'a> {
+    Primary,
+    Independent {
+        range: (f64, f64),
+        scale: &'a AxisScale,
+        mapping: &'a BorrowedAxisMapping,
+        breaks: &'a [AxisInterval],
+    },
+    Converted {
+        transform: &'a UnitTransform,
+        domain: (f64, f64),
+    },
+}
+
+/// One resolved content-provider axis and its frozen metadata.
+pub(crate) struct SelectedPanelAxis<'a> {
+    pub(crate) axis: AxisRef,
+    pub(crate) kind: PanelAxisKind,
+    pub(crate) temporal: Option<&'a PreparedTemporalAxis>,
+    pub(crate) categories: Option<&'a CategoryProjectionMetadata>,
+    pub(crate) behavior: SelectedAxisBehavior<'a>,
+}
+
+/// Resolved x/y content-provider axes from one captured scientific panel.
+pub(crate) struct SelectedPanelAxes<'a> {
+    pub(crate) axes: [SelectedPanelAxis<'a>; 2],
+}
+
+impl<'a> SelectedPanelAxes<'a> {
+    pub(crate) fn temporal_axes(&self) -> [Option<&'a PreparedTemporalAxis>; 2] {
+        [self.axes[0].temporal, self.axes[1].temporal]
+    }
+
+    pub(crate) fn host_categories(
+        &self,
+    ) -> [Option<&'a crate::coordinates::space::HostCategoryMap>; 2] {
+        [
+            self.axes[0]
+                .categories
+                .map(|categories| categories.positions.as_slice()),
+            self.axes[1]
+                .categories
+                .map(|categories| categories.positions.as_slice()),
+        ]
+    }
+
+    pub(crate) fn frame_default_axes(&self) -> [Option<&AxisRef>; 2] {
+        [
+            matches!(self.axes[0].axis, AxisRef::Secondary { .. }).then_some(&self.axes[0].axis),
+            matches!(self.axes[1].axis, AxisRef::Secondary { .. }).then_some(&self.axes[1].axis),
+        ]
+    }
+
+    pub(crate) fn effective_projection(&self, primary: &Projection) -> Result<Projection> {
+        if matches!(self.axes[0].behavior, SelectedAxisBehavior::Primary)
+            && matches!(self.axes[1].behavior, SelectedAxisBehavior::Primary)
+        {
+            return Ok(primary.clone());
+        }
+        let x = self.frozen_axis_input(0, primary)?;
+        let y = self.frozen_axis_input(1, primary)?;
+        Ok(primary.with_frozen_axes(x, y))
+    }
+
+    fn frozen_axis_input(&self, side: usize, primary: &Projection) -> Result<FrozenProjectionAxis> {
+        let primary_side = if side == 0 {
+            crate::layout::AxisSide::Bottom
+        } else {
+            crate::layout::AxisSide::Left
+        };
+        match self.axes[side].behavior {
+            SelectedAxisBehavior::Primary => Ok(primary.frozen_axis_input(primary_side)),
+            SelectedAxisBehavior::Independent {
+                range,
+                scale,
+                mapping,
+                breaks,
+            } => Ok(FrozenProjectionAxis {
+                range,
+                scale: scale.clone(),
+                scaled_range: mapping.scaled_range,
+                reversed: mapping.reversed,
+                breaks: breaks.to_vec(),
+                break_map: mapping.map.clone(),
+                category_count: None,
+            }),
+            SelectedAxisBehavior::Converted { transform, domain } => {
+                let base = primary.frozen_axis_input(primary_side);
+                let mut transformed = Vec::new();
+                reserve_source(&mut transformed, base.breaks.len())?;
+                for interval in &base.breaks {
+                    crate::operation::check()?;
+                    let a = transform.forward(interval.lower())?;
+                    let b = transform.forward(interval.upper())?;
+                    let (lower, upper) = if a <= b { (a, b) } else { (b, a) };
+                    transformed.push(AxisInterval::open(lower, upper)?);
+                }
+                let transformed =
+                    crate::coordinates::scale::normalize_breaks(&transformed, "converted axis")?;
+                let FrozenProjectionAxis {
+                    scaled_range,
+                    reversed,
+                    break_map,
+                    scale: primary_scale,
+                    ..
+                } = base;
+                let inv_transform = transform.clone();
+                let fwd_transform = transform.clone();
+                let primary_fwd = primary_scale.clone();
+                let primary_inv = primary_scale;
+                let scale = AxisScale::function(
+                    move |value| {
+                        let primary = inv_transform.inverse(value)?;
+                        primary_fwd.forward(primary)
+                    },
+                    move |scaled| {
+                        let primary = primary_inv.inverse(scaled)?;
+                        fwd_transform.forward(primary)
+                    },
+                );
+                Ok(FrozenProjectionAxis {
+                    range: domain,
+                    scale,
+                    scaled_range,
+                    reversed,
+                    breaks: transformed,
+                    break_map,
+                    category_count: None,
+                })
+            }
+        }
+    }
+}
+
+impl CapturedPanelProjection {
+    /// Resolve optional explicit x/y content axes against this frozen panel's
+    /// actual primary and secondary metadata without evaluating callbacks.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "resolves optional horizontal and vertical frozen axes with all metadata checks in one call point"
+    )]
+    pub(crate) fn select_axes(
+        &self,
+        x_axis: Option<&AxisRef>,
+        y_axis: Option<&AxisRef>,
+    ) -> Result<SelectedPanelAxes<'_>> {
+        let resolve = |side: usize, selected: Option<&AxisRef>| -> Result<SelectedPanelAxis<'_>> {
+            let (primary, name) = if side == 0 {
+                (AxisRef::X, "x-axis")
+            } else {
+                (AxisRef::Y, "y-axis")
+            };
+            let axis = selected.cloned().unwrap_or(primary.clone());
+            match &axis {
+                AxisRef::Floating(_) => Err(Error::Data(
+                    format!("content {name} requires a scientific axis, not a floating axis")
+                        .into(),
+                )),
+                AxisRef::X | AxisRef::Y => {
+                    if axis != primary {
+                        return Err(Error::Data(
+                            format!("content {name} has the wrong orientation for {axis:?}").into(),
+                        ));
+                    }
+                    Ok(SelectedPanelAxis {
+                        axis,
+                        kind: self.axis_kinds[side],
+                        temporal: self.metadata.temporal[side].as_ref(),
+                        categories: self.metadata.categories[side].as_ref(),
+                        behavior: SelectedAxisBehavior::Primary,
+                    })
+                }
+                AxisRef::Secondary { side: sec_side, .. } => {
+                    if sec_side.is_horizontal() != (side == 0) {
+                        return Err(Error::Data(
+                            format!("content {name} has the wrong orientation for {axis:?}").into(),
+                        ));
+                    }
+                    let entry = self
+                        .metadata
+                        .secondary
+                        .iter()
+                        .find(|entry| entry.axis == axis)
+                        .ok_or_else(|| {
+                            Error::Data(
+                                format!(
+                                    "panel {:?} has no frozen secondary {name} {axis:?}",
+                                    self.panel
+                                )
+                                .into(),
+                            )
+                        })?;
+                    match &entry.projection {
+                        CapturedSecondaryProjection::Converted { transform, domain } => {
+                            if matches!(
+                                self.axis_kinds[side],
+                                PanelAxisKind::Categorical | PanelAxisKind::Unprojected
+                            ) {
+                                return Err(Error::Data(
+                                    format!(
+                                        "panel {:?} cannot select converted {name} {axis:?} on a non-continuous primary axis",
+                                        self.panel
+                                    )
+                                    .into(),
+                                ));
+                            }
+                            Ok(SelectedPanelAxis {
+                                axis,
+                                kind: PanelAxisKind::Numeric,
+                                temporal: None,
+                                categories: None,
+                                behavior: SelectedAxisBehavior::Converted {
+                                    transform,
+                                    domain: *domain,
+                                },
+                            })
+                        }
+                        CapturedSecondaryProjection::Independent {
+                            range,
+                            scale,
+                            mapping,
+                            breaks,
+                            temporal,
+                        } => {
+                            let kind = temporal.as_ref().map_or(PanelAxisKind::Numeric, |t| {
+                                PanelAxisKind::Temporal(t.kind)
+                            });
+                            Ok(SelectedPanelAxis {
+                                axis,
+                                kind,
+                                temporal: temporal.as_ref(),
+                                categories: None,
+                                behavior: SelectedAxisBehavior::Independent {
+                                    range: *range,
+                                    scale,
+                                    mapping,
+                                    breaks,
+                                },
+                            })
+                        }
+                    }
+                }
+            }
+        };
+        let axes = [resolve(0, x_axis)?, resolve(1, y_axis)?];
+        if axes
+            .iter()
+            .any(|selected| matches!(selected.axis, AxisRef::Secondary { .. }))
+            && self.projection.0.has_custom_coordinates()
+        {
+            return Err(Error::Data(
+                "content secondary axes cannot be used with a joint non-separable 2D coordinate projection"
+                    .into(),
+            ));
+        }
+        Ok(SelectedPanelAxes { axes })
+    }
 }
 
 /// Captured per-axis scientific projection metadata for one frozen panel.
@@ -165,7 +429,7 @@ impl PanelProjectionMetadata {
         self.secondary
             .iter()
             .filter_map(|entry| match &entry.projection {
-                CapturedSecondaryProjection::Converted { transform } => {
+                CapturedSecondaryProjection::Converted { transform, .. } => {
                     transform.transform_identity()
                 }
                 CapturedSecondaryProjection::Independent { scale, .. } => {

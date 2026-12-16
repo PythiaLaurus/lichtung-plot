@@ -809,6 +809,7 @@ impl SupplyPlacement {
             rendering: self.rendering,
             boundary: self.boundary,
             projection_from: self.projection_from,
+            content_axes: super::placement::ContentAxes::default(),
         };
         placement.validate()?;
         Ok(placement)

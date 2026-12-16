@@ -419,17 +419,60 @@ impl Transform2D {
     /// True if transforming a path requires nonlinear curve subdivision under `frame`.
     #[must_use]
     pub(crate) fn is_nonlinear_in(&self, frame: &FrameContext<'_>) -> bool {
-        if !self.uses_data_x() && !self.uses_data_y() {
+        let uses_x = self.uses_data_x();
+        let uses_y = self.uses_data_y();
+        if !uses_x && !uses_y {
             return false;
         }
         let Some(proj) = frame.projection else {
             return false;
         };
-        proj.has_custom_coordinates()
-            || !matches!(proj.x_scale(), crate::coordinates::AxisScale::Linear)
-            || !matches!(proj.y_scale(), crate::coordinates::AxisScale::Linear)
-            || !proj.x_breaks().is_empty()
-            || !proj.y_breaks().is_empty()
+        if proj.has_custom_coordinates() {
+            return true;
+        }
+        if (uses_x
+            && (!matches!(proj.x_scale(), crate::coordinates::AxisScale::Linear)
+                || !proj.x_breaks().is_empty()))
+            || (uses_y
+                && (!matches!(proj.y_scale(), crate::coordinates::AxisScale::Linear)
+                    || !proj.y_breaks().is_empty()))
+        {
+            return true;
+        }
+        let mut nonlinear_secondary = false;
+        for side in 0..2 {
+            if ![uses_x, uses_y][side] {
+                continue;
+            }
+            let selected = if side == 0 {
+                self.get_x_axis().or(frame.default_x_axis)
+            } else {
+                self.get_y_axis().or(frame.default_y_axis)
+            };
+            let Some(axis @ AxisRef::Secondary { .. }) = selected else {
+                continue;
+            };
+            let Some(resolve) = frame.secondary else {
+                continue;
+            };
+            let Ok(binding) = resolve(axis, side == 0) else {
+                continue;
+            };
+            match binding.as_ref() {
+                secondary::SecondaryProjection::Independent {
+                    scale, breaks, map, ..
+                } => {
+                    nonlinear_secondary |= !matches!(scale, crate::coordinates::AxisScale::Linear)
+                        || !breaks.is_empty()
+                        || map.is_some();
+                }
+                secondary::SecondaryProjection::Converted { transform } => {
+                    nonlinear_secondary |=
+                        !matches!(transform, crate::coordinates::UnitTransform::Affine { .. });
+                }
+            }
+        }
+        nonlinear_secondary
     }
 
     /// Composed pre-projection affine transform (`None` when empty/identity or overflow).
@@ -542,16 +585,7 @@ impl Transform2D {
         let eff_x_axis = self.x_axis.as_ref().or(override_axis);
         let mut out_x = match &self.kind {
             TransformKind::Space(CoordSpace::Data) => {
-                let y_ref = frame.projection.map_or(0.0, |pr| {
-                    let r = pr.y_range();
-                    let mid = f64::midpoint(r.0, r.1);
-                    if pr.y_breaks().iter().any(|b| b.contains_open(mid)) {
-                        r.0
-                    } else {
-                        mid
-                    }
-                });
-                frame.project_data_css((p.0, y_ref), eff_x_axis, None)?.0
+                frame.project_data_axis_css(0, p.0, eff_x_axis)?
             }
             TransformKind::Space(CoordSpace::Panel) => frame.panel_left + p.0 * frame.panel_width,
             TransformKind::Space(CoordSpace::Figure) => p.0 * frame.figure_width,
@@ -579,16 +613,7 @@ impl Transform2D {
         let eff_y_axis = self.y_axis.as_ref().or(override_axis);
         let mut out_y = match &self.kind {
             TransformKind::Space(CoordSpace::Data) => {
-                let x_ref = frame.projection.map_or(0.0, |pr| {
-                    let r = pr.x_range();
-                    let mid = f64::midpoint(r.0, r.1);
-                    if pr.x_breaks().iter().any(|b| b.contains_open(mid)) {
-                        r.0
-                    } else {
-                        mid
-                    }
-                });
-                frame.project_data_css((x_ref, p.1), None, eff_y_axis)?.1
+                frame.project_data_axis_css(1, p.1, eff_y_axis)?
             }
             TransformKind::Space(CoordSpace::Panel) => {
                 (frame.panel_top + frame.panel_height) - p.1 * frame.panel_height
@@ -642,6 +667,8 @@ pub(crate) struct FrameContext<'a> {
     pub(crate) secondary_temporal: Option<
         &'a std::collections::HashMap<AxisRef, crate::coordinates::time::PreparedTemporalAxis>,
     >,
+    pub(crate) default_x_axis: Option<&'a AxisRef>,
+    pub(crate) default_y_axis: Option<&'a AxisRef>,
     pub(crate) component_plan: Option<&'a crate::layout::ComponentPlan>,
     pub(crate) component_text: Option<&'a crate::layout::ResolvedTextPlan>,
 }
@@ -671,6 +698,8 @@ impl<'a> FrameContext<'a> {
             host_categories: [None, None],
             host_temporal: [None, None],
             secondary_temporal: None,
+            default_x_axis: None,
+            default_y_axis: None,
             component_plan: None,
             component_text: None,
         }
@@ -694,6 +723,8 @@ impl<'a> FrameContext<'a> {
             host_categories: [None, None],
             host_temporal: [None, None],
             secondary_temporal: None,
+            default_x_axis: None,
+            default_y_axis: None,
             component_plan: None,
             component_text: None,
         }
@@ -775,6 +806,65 @@ impl<'a> FrameContext<'a> {
         self
     }
 
+    #[must_use]
+    pub(crate) fn with_default_axes(
+        mut self,
+        x_axis: Option<&'a AxisRef>,
+        y_axis: Option<&'a AxisRef>,
+    ) -> Self {
+        self.default_x_axis = x_axis;
+        self.default_y_axis = y_axis;
+        self
+    }
+
+    fn project_data_axis_math(
+        &self,
+        side: usize,
+        value: f64,
+        axis: Option<&AxisRef>,
+    ) -> Option<f64> {
+        let proj = self.projection?;
+        let fallback = if side == 0 {
+            self.default_x_axis
+        } else {
+            self.default_y_axis
+        };
+        let effective = axis.or(fallback);
+        let primary = if side == 0 { AxisRef::X } else { AxisRef::Y };
+        let custom = effective.filter(|selected| **selected != primary);
+        if let Some(selected) = custom {
+            if proj.has_custom_coordinates() {
+                return None;
+            }
+            return self.secondary?(selected, side == 0)
+                .ok()?
+                .project_axis(proj, value, side == 0);
+        }
+        if proj.has_custom_coordinates() {
+            return None;
+        }
+        let axis_side = if side == 0 {
+            crate::layout::AxisSide::Bottom
+        } else {
+            crate::layout::AxisSide::Left
+        };
+        proj.try_project_axis(axis_side, value).ok()
+    }
+
+    fn project_data_axis_css(
+        &self,
+        side: usize,
+        value: f64,
+        axis: Option<&AxisRef>,
+    ) -> Option<f64> {
+        let math = self.project_data_axis_math(side, value, axis)?;
+        Some(if side == 0 {
+            math
+        } else {
+            self.figure_height - math
+        })
+    }
+
     fn project_data_css(
         &self,
         pt: (f64, f64),
@@ -782,8 +872,10 @@ impl<'a> FrameContext<'a> {
         y_axis: Option<&AxisRef>,
     ) -> Option<(f64, f64)> {
         let proj = self.projection?;
-        let custom_x = x_axis.filter(|a| !matches!(a, AxisRef::X));
-        let custom_y = y_axis.filter(|a| !matches!(a, AxisRef::Y));
+        let effective_x = x_axis.or(self.default_x_axis);
+        let effective_y = y_axis.or(self.default_y_axis);
+        let custom_x = effective_x.filter(|a| **a != AxisRef::X);
+        let custom_y = effective_y.filter(|a| **a != AxisRef::Y);
         if custom_x.is_none() && custom_y.is_none() {
             let (px, py_up) = proj.project(pt.0, pt.1);
             if px.is_finite() && py_up.is_finite() {
@@ -791,21 +883,12 @@ impl<'a> FrameContext<'a> {
             }
             return None;
         }
-        let px = if let Some(ax) = custom_x {
-            self.secondary?(ax, true).ok()?.project(proj, pt.0, true)?
-        } else {
-            let ym = f64::midpoint(proj.y_range().0, proj.y_range().1);
-            proj.project(pt.0, ym).0
-        };
-        let py_up = if let Some(ay) = custom_y {
-            self.secondary?(ay, false)
-                .ok()?
-                .project(proj, pt.1, false)?
-        } else {
-            let xm = f64::midpoint(proj.x_range().0, proj.x_range().1);
-            proj.project(xm, pt.1).1
-        };
-        (px.is_finite() && py_up.is_finite()).then_some((px, self.figure_height - py_up))
+        if proj.has_custom_coordinates() {
+            return None;
+        }
+        let css_x = self.project_data_axis_css(0, pt.0, effective_x)?;
+        let css_y = self.project_data_axis_css(1, pt.1, effective_y)?;
+        (css_x.is_finite() && css_y.is_finite()).then_some((css_x, css_y))
     }
 }
 
