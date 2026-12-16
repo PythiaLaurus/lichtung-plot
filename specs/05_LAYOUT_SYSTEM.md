@@ -2573,10 +2573,23 @@ baseline, viewport/clip scopes and the frozen text command follow the measured
 plan. Width-dependent text height participates in Canvas sizing, and the
 accepted text plan is replayed without re-measuring during capture,
 publication or picking. A responsive group keeps its declared transforms,
-clips, opacity, child order and child identities. Declarations are immutable
-and unchanged by measurement. Plot layers, overlays, markers and other old
-paths, portable recipes, `PathText` children, text inside nested groups, and
-nested responsive groups reject this declaration explicitly rather than
+clips, opacity, child order and child identities; ancestor transforms, clips
+and opacity apply once along the group chain. A responsive
+`Element::group(...).layout(...)` may appear as a direct child of another
+responsive group without an arbitrary nesting-depth cap, recursively reusing
+the same `ComponentLayout`, text/local geometry/viewport measurement,
+independent per-occurrence host identity and constraint caching, placement,
+capture, picking and freeze pipeline; non-callback tree stages run iteratively
+and synchronous recursive layout callbacks check actual remaining thread stack
+space, failing cleanly on insufficient stack instead of aborting. Cross-level
+`ctx.child` exposes the nested group's real `Requirements`, `ctx.measure_child`
+forwards actual constraints while preserving logical size, baseline, ink,
+clips, origin and full descendant `ComponentChild` miss addresses, and
+returning a direct child group plan without `ctx.finish` remains rejected.
+Declarations are immutable and unchanged by measurement. Plot layers, overlays,
+markers and other old paths, marginal tracks, portable recipes, `PathText`
+children, responsive groups inside ordinary non-layout groups, and text inside
+ordinary non-layout groups reject this declaration explicitly rather than
 treating it as an ordinary group.
 
 Python exposes the same native responsive component protocol through
@@ -2835,8 +2848,10 @@ live alias to the source value. A nested Canvas is a native composition owner:
 it keeps its own grid/split/free topology, names, reservations, free panels,
 theme, padding, grid gaps, local cuts, text, local elements, fixed/frozen
 panels (`PanelImage`, local image paths/`ImageAsset`, frozen `Output`,
-`Composite`, and placeable `DrawnElement`), and plots, and paints through the
-same backend without pre-rendering the nested Canvas into an `Output`,
+`Composite`, and placeable `DrawnElement`), plots, and level-local
+non-positional `scale_group` / `scale_group_channel_with` /
+`scale_group_with(ScaleRef)` declarations, and paints through the same
+backend without pre-rendering the nested Canvas into an `Output`,
 encoding SVG/PNG, re-entering public render/preflight, or opening a second
 engine. A Canvas without nested children retains the existing direct path and
 does not allocate nested plans or layers.
@@ -2903,17 +2918,49 @@ invalid owners, and frozen paint boundaries). In `36a` recipes,
 `PanelStep::Free` paths alongside grid/named segments, and round-trips preserve
 non-root owners); Canvas recipes still reject nested Canvas bodies, free
 panels, and non-root floating slot owners without falling back to the root
-grid. Reports, text owners, pick records, paint batches, local
-transforms, global projections and fit failures use the full prefixed path or
-component address; a child's local `(0, 0)` is never treated as the root.
-Frozen projection lookup and inverse projection reuse the accepted global
-projection without re-running shared or projection callbacks.
+grid. Nested grid and split Canvases (including under free-panel ancestors)
+also own local `column_header`, `row_header`, and `row_title` declarations
+inside their assigned content box without hoisting them to the root or
+occupying outer tracks: they share root registration, font census, intrinsic
+sizing, track allocation, feedback, rendering, freezing, and `LayoutReport`,
+retaining full prefixed paths, same-name sibling isolation, ancestor
+offset/clipping, effective theme inheritance, spanning tracks, math/rich text
+`alt_text`, full prefixed fit-failure addresses, declaration-ordinal report
+decorations, and zero-based start-track `Output::text_metrics_in` /
+`Output::text_outline_in` queries. Reports, text owners, pick records, paint
+batches, local transforms, global projections and fit failures use the full
+prefixed path or component address; a child's local `(0, 0)` is never treated
+as the root. Frozen projection lookup and inverse projection reuse the accepted
+global projection without re-running shared or projection callbacks.
 
-Nested Canvases intentionally reject unsupported structures at addition or
-preparation time instead of dropping them: authored legend panels, shared
-Canvas legends, column/row headers and row titles, cross-panel range or scale
-groups, embedded child `slot_placements`, and Matrix/Marginal/faceted plots.
-Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject
+Each nested Canvas level resolves and prepares its own `scale_group`
+declarations against that level's direct panels in the same operation,
+preserving the existing `Full`/`Domain`, intra-Plot transitivity, continuous
+and component domains, categorical order and mapping, alias/conflict
+validation, named/span/free-panel, replace and clear contracts. Sibling
+subtrees and the parent retain independent local panel indices, group ordinals
+and effective scale overrides, so repeated local names or `#0` groups never
+cross-contaminate another level.
+
+Authored legend panels (entries, multi-group sections, colorbars, image and
+callback-built keys) and same-level `CanvasLegendPolicy::PerPlot`
+`Legend::from_panel` routes participate in the same native preparation,
+materialization, font census, measurement, feedback, freezing, paint batches,
+report and text ownership, and picking at every nested Grid, Split and Free
+level. Authored guides keep the level's effective theme (including inherited
+parent theme); callback-built keys evaluate once per declaration identity per
+operation. Route names, cells and canonical Free paths resolve only in their
+own Canvas level; same-name sibling levels and repeated mounts of one subtree
+retain separate source and destination paths, and a parent route cannot use a
+child's local shorthand. Absent or Hidden legends and Shared requests under
+PerPlot remain dormant. Invalid sources and duplicate claims at any level fail
+atomically before callbacks. Cross-level routes and nested Shared legends remain
+unsupported and are explicitly rejected.
+
+Nested Canvases intentionally reject other unsupported structures at addition or
+preparation time instead of dropping them: shared Canvas legends,
+cross-panel range groups, embedded child
+`slot_placements`, and Matrix/Marginal/faceted plots. Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly. Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and
 `data_roles`/`data` access support full prefixed `PanelPath` selectors across

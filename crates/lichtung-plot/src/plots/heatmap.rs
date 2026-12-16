@@ -201,6 +201,7 @@ impl HeatmapData {
                 format: semantics.format,
                 ticks: values.clone(),
                 channel: Some(crate::scales::ScaleChannel::FillColor),
+                sources: std::sync::Arc::default(),
                 pending: self.pending_colorbar.clone(),
             },
         ))

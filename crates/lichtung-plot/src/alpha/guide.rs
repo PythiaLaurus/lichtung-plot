@@ -112,6 +112,17 @@ impl AlphaValues {
         ))
     }
 
+    pub(crate) fn declaration_ordinal(&self, index: usize) -> Result<Option<usize>> {
+        match &self.data.members {
+            AlphaMembers::Categorical(_, values) | AlphaMembers::Threshold(_, values) => {
+                values.get(index).copied().map(Some).ok_or_else(|| {
+                    Error::Render("retained alpha member index is outside its input".into())
+                })
+            }
+            AlphaMembers::Numeric(_) | AlphaMembers::Undeclared(_) => Ok(None),
+        }
+    }
+
     pub(crate) fn guide_examples(
         &self,
         consumed: impl IntoIterator<Item = ResolvedAlpha>,
