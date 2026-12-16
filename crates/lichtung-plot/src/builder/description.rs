@@ -547,6 +547,31 @@ impl TryFrom<&crate::Element> for PlotComponent {
     }
 }
 
+macro_rules! geometry_component {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl TryFrom<$ty> for PlotComponent {
+            type Error = crate::Error;
+
+            fn try_from(value: $ty) -> crate::Result<Self> {
+                Self::try_from(crate::Element::from(value))
+            }
+        }
+        impl TryFrom<&$ty> for PlotComponent {
+            type Error = crate::Error;
+
+            fn try_from(value: &$ty) -> crate::Result<Self> {
+                Self::try_from(crate::Element::from(value.clone()))
+            }
+        }
+    )+};
+}
+geometry_component!(
+    crate::elements::Path2D,
+    crate::elements::Polygon,
+    crate::elements::MultiPolygon,
+    crate::elements::Geometry2D,
+);
+
 impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
     type Error = crate::Error;
 
