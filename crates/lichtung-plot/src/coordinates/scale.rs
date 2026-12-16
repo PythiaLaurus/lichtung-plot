@@ -305,6 +305,18 @@ impl AxisScale {
         }
     }
 
+    /// Statically evaluate a built-in scale for projection prevalidation.
+    ///
+    /// Custom callbacks return `Ok(None)` and are evaluated exactly once later.
+    pub(crate) fn evaluate_projection_value(&self, value: f64) -> Result<Option<f64>> {
+        self.validate()?;
+        if self.is_function() {
+            Ok(None)
+        } else {
+            self.forward(value).map(Some)
+        }
+    }
+
     /// Transform a raw scientific coordinate into projected scale space.
     pub fn forward(&self, value: f64) -> Result<f64> {
         if !value.is_finite() {

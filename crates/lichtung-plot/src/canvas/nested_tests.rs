@@ -403,18 +403,19 @@ fn nested_authored_guides_evaluate_callbacks_once() -> crate::Result<()> {
 fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Result<()> {
     let heat = || {
         Plot::heatmap(
-            CategoryValues::new("x", ["A", "B"]).unwrap(),
-            CategoryValues::new("y", ["run", "run"]).unwrap(),
-            NumericValues::new("mass", [12., 19.]),
+            CategoryValues::new("site", ["A", "B"]).unwrap(),
+            CategoryValues::new("run", ["i", "i"]).unwrap(),
+            NumericValues::new("temp", [20., 30.]),
         )
     };
     let child = Canvas::grid(1, 2)?
         .panel(0, 0, Legend::from_panel((0, 1)))?
         .panel(0, 1, heat())?;
+    // Natural width keeps the routed source cell narrow enough to exercise
+    // its gutter probe rather than masking it with spare fixed-width space.
     let out = Canvas::grid(1, 2)?
         .subgrid(0, 0, &child)?
         .subgrid(0, 1, child)?
-        .size(900, 380)
         .render()?;
     let bounds = |path: &PanelPath| {
         Ok::<_, crate::Error>(

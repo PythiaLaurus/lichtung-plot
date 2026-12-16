@@ -680,7 +680,7 @@ struct CanvasHeader {
     text: crate::Text,
 }
 
-struct TextPanelPlan {
+pub(crate) struct TextPanelPlan {
     anchor: usize,
     layer: String,
     cell: PixelRect,
@@ -710,7 +710,7 @@ impl From<TextPanel> for PanelProse {
 }
 
 impl PanelProse {
-    fn body_only(body: crate::Text) -> crate::Result<Self> {
+    pub(crate) fn body_only(body: crate::Text) -> crate::Result<Self> {
         body.validate_content("text panel body")?;
         Ok(Self { title: None, body })
     }
@@ -4386,37 +4386,13 @@ impl Canvas {
                 )?;
             }
             let Some(panel) = panel else { continue };
-            let address = root.child(
-                crate::layout::AddressRole::TextPanelContent,
-                u32::try_from(index)
-                    .map_err(|_| Error::Render("text-panel census index overflowed".into()))?,
+            panel.append_census_requirements(
+                request,
+                &root,
+                index,
+                requirements,
+                prepared_stage,
             )?;
-            let typography = request.typography.get_composition();
-            for (slot, role, source, appearance) in [
-                (
-                    crate::layout::AddressRole::TextPanelTitle,
-                    crate::layout::PreparedTextRole::Header,
-                    panel.title.as_ref(),
-                    typography.get_text_panel_title(),
-                ),
-                (
-                    crate::layout::AddressRole::TextPanelBody,
-                    crate::layout::PreparedTextRole::Body,
-                    Some(&panel.body),
-                    typography.get_body(),
-                ),
-            ] {
-                let Some(source) = source else { continue };
-                crate::layout::PreparedTextRequirement::push_authored(
-                    requirements,
-                    address.child(slot, 0)?,
-                    role,
-                    Some(source),
-                    appearance,
-                    true,
-                    Some(prepared_stage),
-                )?;
-            }
         }
 
         for (index, plot) in self.placements.plots().enumerate() {
@@ -4784,6 +4760,7 @@ impl Canvas {
                 round,
             )?;
             let guides = GuideConsumption {
+                use_kind: root.canvas_guide_use(index, registered),
                 dependencies: &dependencies,
                 ..SUPPRESSED_GUIDES
             };
@@ -5315,6 +5292,7 @@ impl Canvas {
                         round,
                     )?;
                     let guides = GuideConsumption {
+                        use_kind: root.canvas_guide_use(first_index, first),
                         dependencies: &dependencies,
                         ..SUPPRESSED_GUIDES
                     };
@@ -5347,6 +5325,7 @@ impl Canvas {
                             round,
                         )?;
                         let guides = GuideConsumption {
+                            use_kind: root.canvas_guide_use(index, registered),
                             dependencies: &dependencies,
                             ..SUPPRESSED_GUIDES
                         };
@@ -6416,7 +6395,11 @@ impl Canvas {
                 Some(MeasurementPhase::Legend),
             )?;
             let scope = FitScope::root();
-            let context = factory.context(&entry, SUPPRESSED_GUIDES, &scope)?;
+            let guides = GuideConsumption {
+                use_kind: root.canvas_guide_use(index, registered),
+                ..SUPPRESSED_GUIDES
+            };
+            let context = factory.context(&entry, guides, &scope)?;
             let result = crate::layout::fit::measured(canvas_probe(
                 &factory,
                 &context,
@@ -6571,7 +6554,10 @@ fn draw_canvas_headers(
     })
 }
 
-fn draw_text_panel(panel: &TextPanelPlan, backend: &mut dyn Backend) -> Result<(), Error> {
+pub(crate) fn draw_text_panel(
+    panel: &TextPanelPlan,
+    backend: &mut dyn Backend,
+) -> Result<(), Error> {
     with_layer(backend, &panel.layer, |backend| {
         if let Some((title, placement)) = &panel.title {
             backend.draw_layout_text(LayoutTextSlot::TextPanelTitle, *placement, title.plan())?;

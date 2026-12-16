@@ -1901,7 +1901,7 @@ impl PendingElement {
                 let mut fragment = match content.0 {
                     crate::composition::DeclaredContent::Drawn(piece) => piece,
                     crate::composition::DeclaredContent::Fixed(
-                        crate::composition::FixedSource::Frozen(_)
+                        crate::composition::FixedSource::Frozen { .. }
                         | crate::composition::FixedSource::Empty,
                     ) => {
                         return Err(requirement.context(invalid(

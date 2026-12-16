@@ -22,7 +22,7 @@ ImageRendering: _TypeAlias = _Literal["auto", "crisp-edges"]
 PositionInput: _TypeAlias = str | ObjectPosition | tuple[_PositionComponent | float, _PositionComponent | float]
 
 if _TYPE_CHECKING:
-    from ._native import Element as _Element, Layer as _Layer
+    from ._native import Element as _Element, Layer as _Layer, Text as _Text, TextPanel as _TextPanel
     from ._owners import Canvas as _Canvas, Plot as _Plot
     from .elements import (
         DrawnElement as _DrawnElement,
@@ -33,7 +33,7 @@ if _TYPE_CHECKING:
         Polygon as _Polygon,
     )
     _Source: _TypeAlias = (
-        _Canvas | _Plot | _Output | Composite | ImageAsset
+        _Canvas | _Plot | _Output | Composite | ImageAsset | _Text | _TextPanel
         | _Layer | _Element | _Path2D | _Polygon | _MultiPolygon | _Geometry2D
         | _DrawnElement | _ElementRef
         | str | _PathLike[str] | _PathLike[bytes]
