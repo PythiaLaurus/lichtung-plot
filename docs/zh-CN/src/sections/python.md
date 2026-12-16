@@ -187,10 +187,15 @@ symbol=None)` 与 `.replace(target, item)` 沿用同一原生声明与验证，�
 增量添加均拒绝原生引用，隐藏或休眠拥有者只做结构校验而不解析目标。
 `Canvas.panel` 也可直接接受单个 `guides.LegendEntry` 或裸 `guides.LegendSymbol`，
 沿原生单条目／无标签符号指南面板放置，不构造伪组或隐式标签，并拒绝图片选项。
-`composition.Placement` 与 `compose` 同样直接接受独立手写的 `Legend`、
-`LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，支持 Canvas 预留槽放置；
-自动路由仍在 Python 合成中明确拒绝，不复制或丢弃依赖原拥有者的配置；Rust
-冻结 `Output` 最终合成的图例复制不在本 Python 接口的承诺范围内。
+`composition.Placement` 与 `compose` 同样直接接受 `Legend`、
+`LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，独立手写组支持
+Canvas 预留槽放置。自动路由（`Legend.shared()` 与
+`Legend.from_panel(path)`）通过 `Placement`、`compose`、`Output.compose`
+与 `Composite.compose` 按原生规范拥有者、根 Shared 限定、Marginal／插图、
+重排与回调释放规则复制基图冻结后的有效图例；链式复制按有效图例累积（如
+2→3→4），且不重跑回调。扁平 `ImageAsset` 基图与可编辑
+`Canvas.panel(Placement(...))`／`panel_placement` 仍拒绝自动路由；配方
+拒绝手写或路由指南放置。
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center",
 key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图也不隐式读取路径。
 `fit` 与 `position` 沿用固定图片的 `ObjectFit`／`PositionInput` 规则；`key_size`

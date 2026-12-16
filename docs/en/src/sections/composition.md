@@ -272,8 +272,11 @@ forged subpaths, and absent or hidden legends. The new
 placement reflows through native guide measurement/fit and fails on hard fit
 misses. Editable Canvas `panel_placement` still rejects these routes (use
 Canvas routing); recipes reject authored guide placements. Python final
-composition does not expose or promise this frozen legend copy and continues
-to reject automatic routes.
+composition mirrors this copy through `Placement`, `compose`,
+`Output.compose` and `Composite.compose`, including chained copies that
+accumulate effective occurrences (for example 2→3→4) without rerunning
+formatters or build callbacks; flat `ImageAsset` bases and editable
+`Canvas.panel(Placement(...))` reserved slots still reject automatic routes.
 
 ```python
 from lichtung_plot import Color

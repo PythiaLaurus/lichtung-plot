@@ -3882,12 +3882,15 @@ Canvas grids and free or named panels, including downward cross-level PerPlot
 route sources and repeated mounts, a standalone single-Plot root, actual inset
 child paths, and actual Marginal Joint, Top or Right subregions; non-Plot
 owners, forged or missing subregions, hidden or absent PerPlot legends, and
-bases without an effective root Shared legend fail explicitly. The copied legend uses native `GuidePanel` measurement, text
-census, box/fit reflow and frozen drawing without changing the base output.
-Editable Canvas `panel_placement` still rejects these routes (use Canvas panel
-routing), and portable recipes explicitly reject authored guide placements.
-Python final composition does not expose or promise this frozen legend copy
-and continues to reject automatic routes.
+bases without an effective root Shared legend fail explicitly. The copied
+legend uses native `GuidePanel` measurement, text census, box/fit reflow and
+frozen drawing without changing the base output. Editable Canvas
+`panel_placement` still rejects these routes (use Canvas panel routing), and
+portable recipes explicitly reject authored guide placements. Python final
+composition mirrors this frozen-Output copy through `Placement`, `compose`,
+`Output.compose` and `Composite.compose`, including chained copies that
+accumulate effective occurrences without rerunning callbacks; flat image bases
+and editable Canvas reserved-slot placements still reject automatic routes.
 
 `CompositionSource`, `Placement`, `compose` and receiver compose also accept
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,

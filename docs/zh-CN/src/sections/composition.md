@@ -223,10 +223,13 @@ plate = out.compose([
 的 Shared 图例仍留在本级。`Legend::from_panel(path)` 按完整规范 Plot
 拥有者路径解析嵌套 Canvas 网格与自由板，涵盖向下跨层路由源、重复挂载、
 静态插图子面板以及实际 Marginal 区域（选中其所属 Plot 的图例），并拒绝
-非 Plot 拥有者、伪造子路径以及缺失或隐藏的图例。新放置复用原生指南测量与 `fit` 重排，在硬性适配失败时报错。可编辑
-Canvas 的 `panel_placement` 仍拒绝这些路由（请改用 Canvas 面板路由）；配方
-拒绝手写指南放置。Python 最终合成不暴露也不承诺这一冻结图例复制，并继续
-拒绝自动路由。
+非 Plot 拥有者、伪造子路径以及缺失或隐藏的图例。新放置复用原生指南测量与
+`fit` 重排，在硬性适配失败时报错。可编辑 Canvas 的 `panel_placement` 仍
+拒绝这些路由（请改用 Canvas 面板路由）；配方拒绝手写指南放置。Python 最终
+合成也通过 `Placement`、`compose`、`Output.compose` 与
+`Composite.compose` 提供同样的冻结复制，包括链式合成累积有效图例（如
+2→3→4）且不重跑格式器或构建回调；扁平 `ImageAsset` 基图与可编辑
+`Canvas.panel(Placement(...))` 预留槽入口仍拒绝自动路由。
 
 ```python
 from lichtung_plot import Color

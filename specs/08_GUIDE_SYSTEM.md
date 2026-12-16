@@ -434,8 +434,11 @@ with normal native guide measurement and fit reflow; original outputs remain
 unchanged and callbacks do not rerun. Non-Plot owners, forged or missing
 subregions, absent or hidden legends and missing root Shared guides fail
 explicitly. Editable Canvas reserved-slot placement still rejects these routes
-and recipes reject authored guide placements. Python final composition does not
-promise or enable this copy and still rejects automatic routes.
+and recipes reject authored guide placements. Python final composition mirrors
+this copy through `Placement`, `compose`, `Output.compose` and
+`Composite.compose`, including chained effective copies without callback
+reruns; flat image bases and editable Canvas reserved-slot placement still
+reject automatic routes.
 
 Python `Canvas.panel` accepts the same `guides.LegendEntry` and bare
 `guides.LegendSymbol` values directly in positional, `plot=`, named, spanned,

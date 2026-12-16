@@ -727,6 +727,13 @@ Place each legend once. Replacing a source updates the next render;
 replacing a route restores the usual placement. Previously rendered
 outputs keep their original legends.
 
+On a frozen native `Output`, `Placement(Legend.from_panel(...), ...)` /
+`Placement(Legend.shared(), ...)`, `compose`, `output.compose` and
+`composite.compose` copy the effective legend into the new output without
+rerunning callbacks; chained copies accumulate occurrences (for example
+2→3→4). Flat `ImageAsset` bases and editable `Canvas.panel(Placement(...))`
+reserved slots still reject automatic routes; use Canvas panel routing there.
+
 ## Independent legend panels
 
 Use a `LegendGroup` for a colorbar or literal keys in a Canvas grid. It needs
