@@ -250,8 +250,10 @@ exact tick labels retain structured `Text` (including math and `alt`). `at`,
 snapshots the declaration and its callback roots: callbacks stay pinned during
 working operations, original exceptions propagate unchanged, and frozen
 compositions release locator/formatter roots and replay exports and readback
-without re-running callbacks. Borrowed `Axis.from_panel(...)`, `GridLines` and
-standalone axis placement recipes are rejected in composition.
+without re-running callbacks. Borrowed primary `Axis.from_panel(...)` and its
+`Ticks.major`/`Ticks.minor` copies from a frozen base are also accepted by
+`compose` and re-measure on the destination span without replaying supplier
+callbacks; `GridLines` and standalone axis placement recipes remain rejected.
 
 ```python
 from lichtung_plot.coordinates import Axis, Ticks
@@ -271,9 +273,25 @@ with no Canvas outer padding or fabricated title. Direct sources use Publication
 an editable Canvas reserved-slot placement inherits its actual parent theme.
 Box or slot placement without explicit `fit` relayouts the guide under the
 target constraints; explicit `fit` lays out the natural guide viewport first
-and then scales it. Automatic routes (`Legend.shared()` and
-`Legend::from_panel(...)`) remain owned by their Canvas and are rejected in
-composition; recipes reject authored guide placements.
+and then scales it. On a frozen native `Output` base, Rust final composition
+also copies owner-dependent guides:
+`Placement::at/boxed/in_slot(Legend::shared() | Legend::from_panel(path), ...)`
+freezes the accepted effective legend without retaining or rerunning formatter,
+edit or build callbacks and leaves the base unchanged. `Legend::shared()`
+copies only the root Canvas Shared legend; nested-Canvas Shared legends stay
+local. `Legend::from_panel(path)` resolves the full canonical Plot owner path
+across nested Canvas grids and free panels, including downward cross-level
+route sources, repeated mounts, static inset children and actual Marginal
+regions selecting their owning Plot's legend, and rejects non-Plot owners,
+forged subpaths, and absent or hidden legends. The new
+placement reflows through native guide measurement/fit and fails on hard fit
+misses. Editable Canvas `panel_placement` still rejects these routes (use
+Canvas routing); recipes reject authored guide placements. Python final
+composition mirrors this copy through `Placement`, `compose`,
+`Output.compose` and `Composite.compose`, including chained copies that
+accumulate effective occurrences (for example 2→3→4) without rerunning
+formatters or build callbacks; flat `ImageAsset` bases and editable
+`Canvas.panel(Placement(...))` reserved slots still reject automatic routes.
 
 ```python
 from lichtung_plot import Color

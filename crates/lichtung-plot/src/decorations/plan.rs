@@ -199,7 +199,8 @@ impl ResolvedLegend {
 
 pub(crate) struct MeasuredPlotRail {
     pub(crate) track: PixelRect,
-    pub(crate) panel: crate::canvas::element_panel::ElementPanelPlan,
+    pub(crate) owner: crate::layout::PanelPath,
+    pub(crate) panel: crate::canvas::plot_rail::PlotRailPlan,
 }
 
 pub(crate) struct MeasuredPlotPlan {
@@ -1790,9 +1791,9 @@ fn plan_plot_attempt(
                     Some(name) => format!("{name}-component-{}", track.index),
                     None => format!("component-{}", track.index),
                 };
-            let plan = match crate::canvas::element_panel::ElementPanelPlan::select_rail(
-                rail.source.as_ref(),
-                &rail.intrinsic,
+            let owner = rail.owner_panel(&panel_path);
+            let plan = match crate::canvas::plot_rail::select_plot_rail(
+                rail,
                 track.track,
                 (root_w, root_h),
                 &root_id,
@@ -1813,6 +1814,7 @@ fn plan_plot_attempt(
             };
             rails.push(MeasuredPlotRail {
                 track: track.track,
+                owner,
                 panel: plan,
             });
         }

@@ -331,6 +331,7 @@ pub(crate) fn prepare_children<'src>(
 pub(crate) fn append_text_requirements(
     insets: &PreparedInsets,
     plots: &[PlotRegistration<'_>],
+    plot_intrinsics: &[(PlotOccurrenceId, crate::orchestrator::root::PlotIntrinsics)],
     text: &TextService,
     requirements: &mut Vec<crate::layout::PreparedTextRequirement>,
     stage: &mut crate::layout::kernel::PreparedStage<'_>,
@@ -342,6 +343,14 @@ pub(crate) fn append_text_requirements(
             .get(slot)
             .filter(|plot| plot.scope.id == level.plot_id)
             .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?;
+        let intrinsic = plot_intrinsics
+            .get(slot)
+            .filter(|(id, _)| id == &level.plot_id)
+            .map(|(_, intrinsic)| intrinsic)
+            .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
+        let rails = intrinsic.rail_set().ok_or_else(|| {
+            Error::Render("Plot component rail declarations were not prepared".into())
+        })?;
         let request = TextRequestContext::new(&registered.appearance, text);
         let slice = std::slice::from_ref(registered);
         crate::layout::PreparedTextRequirement::append_plot(
@@ -356,6 +365,7 @@ pub(crate) fn append_text_requirements(
             true,
             true,
             Some(&mut *stage),
+            Some(rails),
         )?;
         crate::layout::PreparedTextRequirement::append_preference_metrics(
             requirements,
@@ -500,6 +510,7 @@ pub(crate) fn render_parent_insets(
     parent_id: &PlotOccurrenceId,
     parent_plot_area: PixelRect,
     backend: &mut dyn crate::render::backend::Backend,
+    picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
     let roots = plan.inset_roots_for(parent_id);
     if roots.is_empty() {
@@ -529,6 +540,7 @@ pub(crate) fn render_parent_insets(
                 &node.frame,
                 &node.plot.panel_path,
                 &mut clipped,
+                picking,
             )?;
         }
         if !node.children.is_empty() {
@@ -587,13 +599,14 @@ fn measure_inset_node(
             &fit_scope,
         )
         .map_err(crate::layout::fit::PlanError::into_error)?;
-    let minimum = crate::layout::interior::intrinsic_body_minimum(
+    let body_minimum = crate::layout::interior::intrinsic_body_minimum(
         registered,
         crate::builder::RootFrameDomainInput::Prepared,
         intrinsic,
         &root.operation,
         &request,
     )?;
+    let minimum = crate::layout::rail::envelope(intrinsic.rail_set())?.hard(body_minimum);
     let alignments = crate::decorations::title_block::plan::RootAlignments::resolve(
         &request,
         source.prose_alignments(),

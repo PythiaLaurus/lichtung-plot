@@ -663,8 +663,10 @@ Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
 `slot` targets. They keep structured exact labels, snapshot and pin callback
 roots during work, preserve original exceptions, and release locator/formatter
 roots after freezing so readback and exports do not rerun callbacks. Borrowed
-`Axis.from_panel(...)`, `GridLines` and standalone axis placement recipes are
-rejected in composition.
+primary `Axis.from_panel(...)` and its `Ticks.major` / `Ticks.minor` copies
+also enter `compose` and re-measure against the first frozen base output
+without replaying supplier callbacks; `GridLines` and standalone axis
+placement recipes remain rejected in composition.
 
 `Axis.from_panel(path, axis)` borrows one placed Plot's primary numeric,
 categorical or temporal axis (`"x"`, `"y"`, `AxisRef.x()`, `AxisRef.y()`) or a
@@ -739,6 +741,13 @@ The default `"per_plot"` policy uses `from_panel`; `"shared"` uses only
 Place each legend once. Replacing a source updates the next render;
 replacing a route restores the usual placement. Previously rendered
 outputs keep their original legends.
+
+On a frozen native `Output`, `Placement(Legend.from_panel(...), ...)` /
+`Placement(Legend.shared(), ...)`, `compose`, `output.compose` and
+`composite.compose` copy the effective legend into the new output without
+rerunning callbacks; chained copies accumulate occurrences (for example
+2→3→4). Flat `ImageAsset` bases and editable `Canvas.panel(Placement(...))`
+reserved slots still reject automatic routes; use Canvas panel routing there.
 
 ## Independent legend panels
 
