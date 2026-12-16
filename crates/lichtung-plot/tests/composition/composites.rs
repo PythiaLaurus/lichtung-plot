@@ -479,6 +479,63 @@ fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Re
 }
 
 #[test]
+fn projected_scientific_layer_reuses_frozen_temporal_axis() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::{TimeValues, Timestamp},
+        elements::{ElementQuery, LayerSlot},
+        scales::ColorChannel,
+    };
+
+    let at = |offset: i128| Timestamp::from_unix_ns(1_844_993_112_999_999_993 + offset);
+    let frame = Plot::scatter(
+        TimeValues::new("t", [at(0)?, at(13)?])?,
+        NumericValues::new("y", [0., 100.]),
+    )
+    .x_limits(at(0)?, at(13)?)
+    .x_reversed(true)
+    .y_limits(0., 100.)
+    .size(420, 260)
+    .render_for_picking()?;
+    let output = frame.output();
+    let area = output
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let mark = Plot::scatter(
+        TimeValues::new("t", [at(2)?, at(9)?])?,
+        NumericValues::new("y", [20., 80.]),
+    )
+    .point_color(ColorChannel::fixed(lichtung_plot::Color::rgb(253, 7, 111)));
+    let layer =
+        mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    let pixels = output
+        .compose([Placement::boxed(&layer, area)?.projection_from(PanelPath::root())])?
+        .pixels()?;
+    for (ts, y) in [(at(2)?, 20.), (at(9)?, 80.)] {
+        let expected = frame.project((ts, y))?.expect("projected instant point");
+        let hit = (-3..=3).any(|dx| {
+            (-3..=3).any(|dy| {
+                sample(
+                    &pixels,
+                    expected.0 + f64::from(dx),
+                    expected.1 + f64::from(dy),
+                ) == [253, 7, 111, 255]
+            })
+        });
+        assert!(hit, "missing projected instant mark near {expected:?}");
+    }
+    let numeric = Plot::scatter(
+        NumericValues::new("t", [2., 9.]),
+        NumericValues::new("y", [20., 80.]),
+    );
+    let numeric_layer = numeric
+        .read_element(&numeric.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    assert!(output
+        .compose([Placement::boxed(&numeric_layer, area)?.projection_from(PanelPath::root())])
+        .is_err());
+    Ok(())
+}
+
+#[test]
 fn typed_temporal_projection_preserves_raw_value_and_recipe() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         data::{TimeValues, TimeZone, Timestamp},

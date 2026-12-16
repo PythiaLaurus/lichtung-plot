@@ -2112,13 +2112,56 @@ fn standalone_scientific_layer(
             ..crate::layout::AuthoredAxisSpec::default()
         };
         let (lower, upper) = ranges[side];
-        if !kinds[side].is_categorical() && lower.is_finite() && upper.is_finite() && lower < upper
+        if matches!(
+            kinds[side],
+            crate::elements::overlay::AxisDomainKind::Numeric
+        ) && lower.is_finite()
+            && upper.is_finite()
+            && lower < upper
         {
             spec.window = Some(crate::layout::RawWindow::from_pair((lower, upper)));
         }
         sci.source.payload_mut().axes[side] = spec;
     }
     sci
+}
+
+fn validate_projected_axis_domains(
+    source: &PlotDescription,
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+) -> Result<()> {
+    use crate::elements::drawn::PanelAxisKind;
+    use crate::elements::overlay::AxisDomainKind;
+    let source_kinds = crate::elements::overlay::plot_axis_domain_kinds(source);
+    for (side, axis_name) in ["x-axis", "y-axis"].into_iter().enumerate() {
+        let host_kind = match captured.axis_kinds[side] {
+            PanelAxisKind::Numeric => AxisDomainKind::Numeric,
+            PanelAxisKind::Temporal(kind) => AxisDomainKind::Temporal(kind),
+            PanelAxisKind::Categorical => AxisDomainKind::Categorical { reversed: false },
+            PanelAxisKind::Unprojected => AxisDomainKind::None,
+        };
+        if !source_kinds[side].compatible_with_host(host_kind) {
+            let host_label = match captured.axis_kinds[side] {
+                PanelAxisKind::Unprojected => "unprojected",
+                _ => host_kind.describe(),
+            };
+            return Err(Error::Data(
+                format!(
+                    "projected scientific layer {axis_name}: {} source is incompatible with frozen {host_label} axis",
+                    source_kinds[side].describe()
+                )
+                .into(),
+            ));
+        }
+        if matches!(captured.axis_kinds[side], PanelAxisKind::Temporal(_))
+            && captured.metadata.temporal[side].is_none()
+        {
+            return Err(Error::Render(
+                format!("frozen panel is missing {axis_name} temporal projection metadata").into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Prepare one native scientific primary layer on a base panel's frozen
@@ -2139,6 +2182,7 @@ fn prepare_standalone_projected_layer(
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return Ok(FixedSource::Empty);
     }
+    validate_projected_axis_domains(owned, captured)?;
     let local_projection = captured.projection.0.with_local_viewport()?;
     let size = crate::layout::RootSize::new(width, height);
     let host_appearance = match owned.theme_spec().or(parent_theme) {
@@ -2160,6 +2204,7 @@ fn prepare_standalone_projected_layer(
             let overlay =
                 crate::orchestrator::scientific_overlay::prepare_standalone_scientific_layer(
                     &sci,
+                    &captured.metadata.temporal,
                     appearance.clone(),
                     &operation,
                 )?;

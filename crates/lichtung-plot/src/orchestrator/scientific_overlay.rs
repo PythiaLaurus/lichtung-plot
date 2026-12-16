@@ -1822,10 +1822,11 @@ pub(crate) fn measure_scientific_layer(
 /// Prepare one standalone scientific layer under a new operation without a host Plot.
 pub(crate) fn prepare_standalone_scientific_layer<'src>(
     sci: &'src ScientificLayer,
+    temporal_axes: &[Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
     appearance: ResolvedTheme,
     operation: &OperationContext,
 ) -> Result<PreparedScientificOverlay<'src>> {
-    let host_scope = Scope::new(
+    let mut host_scope = Scope::new(
         &sci.source,
         operation,
         0,
@@ -1834,6 +1835,7 @@ pub(crate) fn prepare_standalone_scientific_layer<'src>(
         None,
         None,
     )?;
+    host_scope.temporal_axes.clone_from(temporal_axes);
     let secondary_temporal = std::collections::HashMap::new();
     prepare_overlay_registration(
         0,
