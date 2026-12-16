@@ -6,6 +6,7 @@ from typing import Protocol as _Protocol
 from ._native import (
     BadgeLayout,
     ComponentFitMiss,
+    PlotComponent,
     ComponentIntrinsicContext,
     ComponentMeasureContext,
     ComponentPlacement,
@@ -34,6 +35,7 @@ from ._native import (
     Length,
     Insets,
     GridGap,
+    TrackSize,
     PositionComponent,
     Anchor,
     BoxTarget,
@@ -115,6 +117,7 @@ class ComponentLayout(_Protocol):
 __all__ = [
     "BadgeLayout",
     "ComponentFitMiss",
+    "PlotComponent",
     "ComponentIntrinsicContext",
     "ComponentLayout",
     "ComponentMeasureContext",
@@ -152,5 +155,6 @@ __all__ = [
     "Length",
     "Insets",
     "GridGap",
+    "TrackSize",
     "PositionComponent",
 ]

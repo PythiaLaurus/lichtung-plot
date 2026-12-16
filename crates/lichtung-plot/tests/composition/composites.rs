@@ -23,6 +23,16 @@ fn image(width: u32, height: u32, pixel: [u8; 4]) -> ImageAsset {
     .unwrap()
 }
 
+fn color_near(
+    pixels: &lichtung_plot::output::PixelBuffer,
+    point: (f64, f64),
+    color: [u8; 4],
+) -> bool {
+    (-3..=3).any(|dx| {
+        (-3..=3).any(|dy| sample(pixels, point.0 + f64::from(dx), point.1 + f64::from(dy)) == color)
+    })
+}
+
 #[test]
 fn expansion_uses_actual_png_alpha_and_clipped_support() {
     let base = image(40, 30, [255; 4]);
@@ -218,6 +228,73 @@ fn responsive_element_group_placements_layout_and_freeze_through_placement(
 }
 
 #[test]
+fn standalone_axis_places_on_real_span_and_freezes_readback() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::compose,
+        coordinates::{Axis, AxisOptions, AxisRef, MajorTicks, TickGeneration, Ticks},
+        layout::{LayoutNode, LayoutRole},
+        output::Format,
+        TextTarget,
+    };
+    let spans = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&spans);
+    let axis = Axis::bottom((0., 10.))?.options(AxisOptions::new().label("Time").generation(
+        TickGeneration::function(move |ctx| {
+            recorded.lock().unwrap().push(ctx.span());
+            Ok(vec![0., 2., 10.].into())
+        }),
+    ));
+    let solo = compose(&axis, [])?;
+    let report = solo.output().layout_report()?;
+    let panel = report
+        .nodes()
+        .iter()
+        .flat_map(LayoutNode::children)
+        .find(|node| node.role() == LayoutRole::AxisPanel)
+        .expect("standalone axis panel");
+    let spine_node = &panel.children()[0];
+    assert_eq!(spine_node.role(), LayoutRole::AxisSpine);
+    let spine = spine_node.allocated();
+    let calls = spans.lock().unwrap().clone();
+    assert!((*calls.last().expect("measured axis span") - spine.width()).abs() <= 1. / 1024.);
+    assert!(report
+        .paint_order()
+        .iter()
+        .any(|batch| batch.role() == PaintRole::Axes));
+    let label = solo
+        .output()
+        .text_metrics(TextTarget::tick_label(AxisRef::X, 0))?;
+    assert!(label.logical_bounds().width() > 0.);
+    assert!(
+        solo.output()
+            .text_outline(TextTarget::tick_label(AxisRef::X, 1))?
+            .filled_area()
+            > 0.
+    );
+    let count = calls.len();
+    let svg = solo.output().encode(Format::svg().preserve_text(true))?;
+    assert!(std::str::from_utf8(&svg).unwrap().contains("Time"));
+    let _ = solo.output().pixels()?;
+    assert_eq!(spans.lock().unwrap().len(), count);
+
+    // A fixed near-end label used to fail at natural width before capture.
+    let exact = Axis::bottom((0., 13.))?.major(MajorTicks::exact([
+        (0., lichtung_plot::Text::new("start")),
+        (2., lichtung_plot::Text::math("t_2")),
+        (13., lichtung_plot::Text::new("end")),
+    ]));
+    let band = compose(Ticks::major(&exact), [])?;
+    let ink = |i| {
+        band.output()
+            .text_metrics(TextTarget::tick_label(AxisRef::X, i))
+            .map(|metrics| metrics.page_ink_bounds().expect("visible tick"))
+    };
+    let first = ink(0)?;
+    assert!(first.left() >= 0. && first.left() + first.width() < ink(1)?.left());
+    Ok(())
+}
+
+#[test]
 fn local_anchor_preserves_original_local_origin_before_scaling() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         elements::Path2D,
@@ -404,6 +481,204 @@ fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Resul
         ])?
         .pixels()?;
     assert_eq!(sample(&raster, px + 8., py - 6.), [0, 255, 0, 255]);
+    Ok(())
+}
+
+#[test]
+fn external_output_projection_supplier_preserves_named_reversed_scale_and_recipe_boundary(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Layer, scales::ColorChannel, Color, Element};
+
+    let supplier = Canvas::grid(1, 1)?
+        .size(1380, 620)
+        .panel(
+            0,
+            0,
+            Plot::scatter(
+                NumericValues::new("x", [1., 10.]),
+                NumericValues::new("y", [1., 100.]),
+            )
+            .x_limits(1., 10.)
+            .y_limits(0., 100.)
+            .x_reversed(true)
+            .x_scale(AxisScale::function(
+                |value| Ok(value * value),
+                |value| Ok(value.sqrt()),
+            )),
+        )?
+        .name_panel(0, 0, "survey")?
+        .render()?;
+    let path = PanelPath::root().panel_named("survey");
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [2.]))?
+        .y(NumericValues::new("y", [20.]))?
+        .point_color(ColorChannel::fixed(Color::rgb(235, 7, 91)))?;
+    let placement = Placement::boxed(layer, (31., 39., 594., 360.))?
+        .projection_from((&supplier, path))
+        .fit(ObjectFit::Fill);
+    let err = placement.get_recipe().unwrap_err().to_string();
+    assert!(err.contains("projection_from"), "{err}");
+    let base = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="780" height="480"><rect width="780" height="480" fill="lime"/></svg>"#,
+    )?;
+    let pixels = base.compose([placement])?.pixels()?;
+    let px = 31. + 594. * (100. - 2. * 2.) / 99.;
+    let py = 39. + 360. * (1. - 20. / 100.);
+    assert_eq!(sample(&pixels, px, py), [235, 7, 91, 255]);
+    Ok(())
+}
+
+#[test]
+fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::TickGeneration,
+        elements::{ElementQuery, LayerSlot},
+        scales::ColorChannel,
+    };
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let frame = Plot::scatter(
+        NumericValues::new("x", [1., 10.]),
+        NumericValues::new("y", [0., 100.]),
+    )
+    .x_limits(1., 10.)
+    .y_limits(0., 100.)
+    .x_reversed(true)
+    .x_scale(AxisScale::function(
+        move |value| {
+            seen.lock().unwrap().push(value);
+            Ok(value * value)
+        },
+        |value| Ok(value.sqrt()),
+    ))
+    .size(820, 540)
+    .render_for_picking()?;
+    let expected = frame.project((2., 20.))?.expect("projected point");
+    let area = frame
+        .output()
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let mark = Plot::scatter(
+        NumericValues::new("x", [2.]),
+        NumericValues::new("y", [20.]),
+    )
+    .point_color(ColorChannel::fixed(lichtung_plot::Color::rgb(253, 7, 111)))
+    .x_limits(0., 17.)
+    .x_scale(AxisScale::function(
+        |_| panic!("private donor scale must not run"),
+        Ok,
+    ))
+    .x_tick_generation(TickGeneration::function(|_| {
+        panic!("private donor locator must not run")
+    }))
+    .title("PRIVATE DONOR");
+    let layer =
+        mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    calls.lock().unwrap().clear();
+    let composed = frame
+        .output()
+        .compose([Placement::boxed(&layer, area)?.projection_from(PanelPath::root())])?;
+    let svg = composed.encode(Format::svg().preserve_text(true))?;
+    let used = calls.lock().unwrap().clone();
+    assert_eq!(used.len(), 1, "unexpected forward calls: {used:?}");
+    assert_eq!(used[0].to_bits(), 2.0_f64.to_bits());
+    assert!(!String::from_utf8_lossy(&svg).contains("PRIVATE DONOR"));
+    assert!(color_near(
+        &composed.pixels()?,
+        expected,
+        [253, 7, 111, 255]
+    ));
+    Ok(())
+}
+
+#[test]
+fn projected_scientific_layer_reuses_frozen_temporal_axis() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::{TimeValues, Timestamp},
+        elements::{ElementQuery, LayerSlot},
+        scales::ColorChannel,
+    };
+
+    let at = |offset: i128| Timestamp::from_unix_ns(1_844_993_112_999_999_993 + offset);
+    let frame = Plot::scatter(
+        TimeValues::new("t", [at(0)?, at(13)?])?,
+        NumericValues::new("y", [0., 100.]),
+    )
+    .x_limits(at(0)?, at(13)?)
+    .x_reversed(true)
+    .y_limits(0., 100.)
+    .size(420, 260)
+    .render_for_picking()?;
+    let output = frame.output();
+    let area = output
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let mark = Plot::scatter(
+        TimeValues::new("t", [at(2)?, at(9)?])?,
+        NumericValues::new("y", [20., 80.]),
+    )
+    .point_color(ColorChannel::fixed(lichtung_plot::Color::rgb(253, 7, 111)));
+    let layer =
+        mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    let pixels = output
+        .compose([Placement::boxed(&layer, area)?.projection_from(PanelPath::root())])?
+        .pixels()?;
+    for (ts, y) in [(at(2)?, 20.), (at(9)?, 80.)] {
+        let expected = frame.project((ts, y))?.expect("projected instant point");
+        assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
+    }
+    let numeric = Plot::scatter(
+        NumericValues::new("t", [2., 9.]),
+        NumericValues::new("y", [20., 80.]),
+    );
+    let numeric_layer = numeric
+        .read_element(&numeric.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    assert!(output
+        .compose([Placement::boxed(&numeric_layer, area)?.projection_from(PanelPath::root())])
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn projected_scientific_layer_maps_categories_by_original_key() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{ElementQuery, LayerSlot};
+
+    let frame = Plot::beeswarm(
+        CategoryValues::new("category", ["first", "second", "third"])?,
+        NumericValues::new("value", [1., 2., 3.]),
+    )
+    .x_limits(0., 10.)
+    .size(420, 260)
+    .render_for_picking()?;
+    let output = frame.output();
+    let area = output
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let mark = Plot::beeswarm_colored(
+        CategoryValues::new("category", ["third", "first"])?,
+        NumericValues::new("value", [7., 8.]),
+        lichtung_plot::Color::rgb(253, 7, 111),
+    );
+    let layer =
+        mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    let pixels = output
+        .compose([Placement::boxed(&layer, area)?.projection_from(PanelPath::root())])?
+        .pixels()?;
+    for (x, key) in [(7., "third"), (8., "first")] {
+        let expected = frame.project((x, key))?.expect("projected category point");
+        assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
+    }
+    let unknown = Plot::beeswarm_colored(
+        CategoryValues::new("category", ["first", "absent"])?,
+        NumericValues::new("value", [7., 8.]),
+        lichtung_plot::Color::rgb(253, 7, 111),
+    );
+    let unknown_layer = unknown
+        .read_element(&unknown.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    assert!(output
+        .compose([Placement::boxed(&unknown_layer, area)?.projection_from(PanelPath::root())])
+        .is_err());
     Ok(())
 }
 
@@ -735,5 +1010,39 @@ fn projected_temporal_secondary_is_exact_after_reverse() -> lichtung_plot::Resul
     let px = area.left() + area.width() * (1. - 13. / 100.);
     let py = area.top() + area.height() * 0.5;
     assert_eq!(sample(&pixels, px, py), [0, 255, 0, 255]);
+    Ok(())
+}
+
+#[test]
+fn external_projection_validates_deep_authored_groups_iteratively() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Layer, scales::ColorChannel, Color, Element};
+
+    let supplier = Plot::scatter(
+        NumericValues::new("x", [0., 2.]),
+        NumericValues::new("y", [0., 2.]),
+    )
+    .x_limits(0., 2.)
+    .y_limits(0., 2.)
+    .size(200, 160)
+    .render()?;
+    let mut nested = Element::point();
+    for _ in 0..2048 {
+        nested = Element::group([nested]);
+    }
+    let layer = Layer::new([nested])
+        .x(NumericValues::new("x", [1.]))?
+        .y(NumericValues::new("y", [1.]))?
+        .point_color(ColorChannel::fixed(Color::rgb(255, 0, 0)))?;
+    let placement = Placement::boxed(layer, (0., 0., 40., 30.))?
+        .projection_from((&supplier, PanelPath::root()))
+        .fit(ObjectFit::Fill);
+    let base = image(40, 30, [0, 255, 0, 255]);
+    let pixels = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || -> lichtung_plot::Result<_> { base.compose([placement])?.pixels() })
+        .unwrap()
+        .join()
+        .unwrap()?;
+    assert_eq!(sample(&pixels, 20., 15.), [255, 0, 0, 255]);
     Ok(())
 }

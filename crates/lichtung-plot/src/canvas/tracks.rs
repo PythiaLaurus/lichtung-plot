@@ -8,7 +8,7 @@ use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
     allocate_cut_axis, allocate_free_axis, allocate_grid_axis, nearest_spatial_quanta,
     normalize_local_tracks, CutAxisKind, CutRequirement, FeedbackKind, FitKind,
-    FreeAxisRequirement, GridRequirement, TrackSizing, TrackSpec,
+    FreeAxisRequirement, GridRequirement, OriginParity, TrackSizing, TrackSpec,
 };
 use crate::layout::text::placement;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect, PositionComponent, TrackSizeKind};
@@ -425,6 +425,7 @@ fn minimum_axis_span(
     requirements: &[GridRequirement<'_>],
     cut_requirements: &[CutRequirement<'_>],
     scope: &FitScope,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<f64>, Error> {
     if !axis_cuts.is_empty() {
         let mut owned_insets = Vec::new();
@@ -447,6 +448,7 @@ fn minimum_axis_span(
                 None,
                 &[],
                 scope,
+                parity,
             )? {
                 FitOutcome::Measured(assignment) => FitOutcome::Measured(pixels(assignment.total)),
                 FitOutcome::Miss(failure) => FitOutcome::Miss(failure),
@@ -545,6 +547,7 @@ fn owner_hard_minimum(
     request: &crate::text::TextRequestContext<'_, '_>,
     index: usize,
     container_address: &ComponentAddress,
+    parity: &mut OriginParity,
 ) -> Result<Option<(f64, f64)>, Error> {
     if let Some(registered) = root.canvas_plot(index) {
         let mut hard = plot_minimum(
@@ -595,7 +598,11 @@ fn owner_hard_minimum(
         return Ok(Some(image.minimum()));
     }
     if let Some(child_scope) = root.child_scope(index) {
-        return Ok(Some(super::sizing::nested_minimum(child_scope, round)?));
+        return Ok(Some(super::sizing::nested_minimum(
+            child_scope,
+            round,
+            parity,
+        )?));
     }
     match empty_canvas_owner(placements, root, index)? {
         EmptyCanvasOwner::Reserved(minimum) => Ok(Some(minimum)),
@@ -626,6 +633,7 @@ fn prepare_free_requirements(
     round: Option<&crate::layout::kernel::FeedbackRound>,
     request: &crate::text::TextRequestContext<'_, '_>,
     content: Option<&ContentSizing<'_, '_>>,
+    parity: &mut OriginParity,
 ) -> Result<PreparedFreeRequirements, Error> {
     let grid_len = placements.grid_len();
     let free_count = placements.free_count();
@@ -789,7 +797,7 @@ fn prepare_free_requirements(
             )
         } else if let Some(child_scope) = root.child_scope(index) {
             let child_round = round.expect("Canvas nested free panel round");
-            let hard = super::sizing::nested_minimum(child_scope, child_round)?;
+            let hard = super::sizing::nested_minimum(child_scope, child_round, parity)?;
             let preferred = if let Some(content) = content.filter(|_| free_owner.rect.is_fraction())
             {
                 super::sizing::nested_preferred_width(
@@ -797,6 +805,7 @@ fn prepare_free_requirements(
                     content.round,
                     content.measurements,
                     content.width.requires_fixed_width(),
+                    parity,
                 )?
             } else {
                 hard.0
@@ -851,6 +860,7 @@ fn resolve_free_width_miss(
     origin_q: i64,
     total: Option<i64>,
     fallback: crate::layout::fit::FitFailure,
+    parity: &mut OriginParity,
 ) -> Result<crate::layout::fit::FitFailure, Error> {
     let mut least = None;
     for (order, free_owner) in placements.free_owners().iter().enumerate() {
@@ -871,6 +881,7 @@ fn resolve_free_width_miss(
             CutAxisKind::Columns,
             origin_q,
             total.unwrap_or(0),
+            parity,
         )?;
         if span_q <= 0 || span_q >= prepared.hard_x[order] {
             continue;
@@ -923,6 +934,7 @@ fn free_y_requirements<'a>(
     root: CanvasScope<'_, '_>,
     request: &crate::text::TextRequestContext<'_, '_>,
     content: Option<&ContentSizing<'_, '_>>,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<Vec<FreeAxisRequirement<'a>>>, Error> {
     let grid_len = placements.grid_len();
     let mut reqs = Vec::new();
@@ -1004,6 +1016,7 @@ fn free_y_requirements<'a>(
                     width,
                     content.round,
                     content.measurements,
+                    parity,
                 )?
             } else {
                 0.0
@@ -1061,6 +1074,7 @@ fn free_boxes_from_intervals(
 }
 
 #[expect(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "computes combined hard minima across grid tracks, split cuts, and free LayoutRect panels"
 )]
@@ -1072,6 +1086,7 @@ pub(super) fn minimum(
     round: &crate::layout::kernel::FeedbackRound,
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<(f64, f64)>, Error> {
     let mut result = [0.0; 2];
     if placements.is_grid() {
@@ -1096,8 +1111,15 @@ pub(super) fn minimum(
             let Some(footprint) = placements.footprint(index) else {
                 continue;
             };
-            let Some(hard) =
-                owner_hard_minimum(placements, root, round, request, index, &containers[index])?
+            let Some(hard) = owner_hard_minimum(
+                placements,
+                root,
+                round,
+                request,
+                index,
+                &containers[index],
+                parity,
+            )?
             else {
                 continue;
             };
@@ -1215,6 +1237,7 @@ pub(super) fn minimum(
                 &requirements[axis],
                 &cut_requirements[axis],
                 scope,
+                parity,
             )? {
                 FitOutcome::Measured(span) => {
                     result[axis] = if extra_q > 0 {
@@ -1250,8 +1273,15 @@ pub(super) fn minimum(
         fit::reserve(&mut free_reqs[1], free_count, "Canvas free minimum y")?;
         for (order, free_owner) in placements.free_owners().iter().enumerate() {
             let index = grid_len + order;
-            let Some(hard) =
-                owner_hard_minimum(placements, root, round, request, index, &containers[order])?
+            let Some(hard) = owner_hard_minimum(
+                placements,
+                root,
+                round,
+                request,
+                index,
+                &containers[order],
+                parity,
+            )?
             else {
                 continue;
             };
@@ -1290,6 +1320,7 @@ pub(super) fn minimum(
                 None,
                 &free_reqs[axis],
                 scope,
+                parity,
             )? {
                 FitOutcome::Measured(alloc) => result[axis] = pixels(alloc.total),
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
@@ -1467,6 +1498,7 @@ pub(super) fn allocate(
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
     content: Option<&ContentSizing<'_, '_>>,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<CanvasGridAssignment>, Error> {
     Ok(
         match measure(
@@ -1484,6 +1516,7 @@ pub(super) fn allocate(
             scope,
             content,
             Phase::Complete,
+            parity,
         )? {
             FitOutcome::Measured(Measurement::Complete(assignment)) => {
                 FitOutcome::Measured(assignment)
@@ -1508,6 +1541,7 @@ pub(super) fn natural_width(
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
     content: &ContentSizing<'_, '_>,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<(f64, Option<f64>)>, Error> {
     if !content.width.is_natural() {
         return Err(Error::Render(
@@ -1530,6 +1564,7 @@ pub(super) fn natural_width(
             scope,
             Some(content),
             Phase::Columns,
+            parity,
         )? {
             FitOutcome::Measured(Measurement::Columns(width, upper_max)) => {
                 FitOutcome::Measured((width, upper_max))
@@ -1567,13 +1602,14 @@ fn measure_free_only(
     scope: &FitScope,
     content: Option<&ContentSizing<'_, '_>>,
     phase: Phase,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<Measurement>, Error> {
     if !placements.has_free_panels() {
         return Err(Error::Render(
             "Canvas::free() has no placed free panels".into(),
         ));
     }
-    let prepared = prepare_free_requirements(placements, root, round, request, content)?;
+    let prepared = prepare_free_requirements(placements, root, round, request, content, parity)?;
     let column_reqs = free_x_requirements(placements, &prepared)?;
     let content_left_q = nearest_spatial_quanta(outer.x0)?;
     let natural_width = content.is_some_and(|value| value.width.is_natural());
@@ -1597,6 +1633,7 @@ fn measure_free_only(
         None,
         &column_reqs,
         scope,
+        parity,
     )? {
         FitOutcome::Measured(value) => value,
         FitOutcome::Miss(reason) => {
@@ -1609,6 +1646,7 @@ fn measure_free_only(
                 content_left_q,
                 total_x,
                 reason,
+                parity,
             )?;
             return Ok(FitOutcome::Miss(reason));
         }
@@ -1626,6 +1664,7 @@ fn measure_free_only(
         root,
         request,
         content,
+        parity,
     )? {
         FitOutcome::Measured(reqs) => reqs,
         FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -1653,6 +1692,7 @@ fn measure_free_only(
         None,
         &row_reqs,
         scope,
+        parity,
     )? {
         FitOutcome::Measured(value) => value,
         FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -1708,6 +1748,7 @@ fn measure(
     scope: &FitScope,
     content: Option<&ContentSizing<'_, '_>>,
     phase: Phase,
+    parity: &mut OriginParity,
 ) -> Result<FitOutcome<Measurement>, Error> {
     if root.canvas_topology().slots.len() != placements.len()
         || root.canvas_panels().len() != placements.len()
@@ -1718,7 +1759,7 @@ fn measure(
     }
     if !placements.is_grid() {
         return measure_free_only(
-            outer, top_origin, placements, root, round, request, scope, content, phase,
+            outer, top_origin, placements, root, round, request, scope, content, phase, parity,
         );
     }
     let (rows, columns) = placements.shape();
@@ -1965,13 +2006,14 @@ fn measure(
             Some((hard, hard.0.max(preferred)))
         } else if let Some(child_scope) = root.child_scope(index) {
             let child_round = round.expect("Canvas nested grid round");
-            let hard = super::sizing::nested_minimum(child_scope, child_round)?;
+            let hard = super::sizing::nested_minimum(child_scope, child_round, parity)?;
             let preferred = if let Some(content) = content {
                 super::sizing::nested_preferred_width(
                     child_scope,
                     content.round,
                     content.measurements,
                     content.width.requires_fixed_width(),
+                    parity,
                 )?
             } else {
                 hard.0
@@ -2397,6 +2439,7 @@ fn measure(
             Some(em),
             &local_columns,
             scope,
+            parity,
         )? {
             FitOutcome::Measured(value) => value,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -2418,7 +2461,8 @@ fn measure(
     };
     let content_left_q = nearest_spatial_quanta(header_outer.x0)?;
     let (prepared_free, free_x_alloc, grid_width, x_upper_max) = if placements.has_free_panels() {
-        let prepared = prepare_free_requirements(placements, root, round, request, content)?;
+        let prepared =
+            prepare_free_requirements(placements, root, round, request, content, parity)?;
         let column_reqs = free_x_requirements(placements, &prepared)?;
         let natural_width = content.is_some_and(|value| value.width.is_natural());
         let total_x = if natural_width {
@@ -2436,6 +2480,7 @@ fn measure(
             if natural_width { x_upper_max_q } else { None },
             &column_reqs,
             scope,
+            parity,
         )? {
             FitOutcome::Measured(value) => value,
             FitOutcome::Miss(reason) => {
@@ -2448,6 +2493,7 @@ fn measure(
                     content_left_q,
                     total_x,
                     reason,
+                    parity,
                 )?;
                 return Ok(FitOutcome::Miss(reason));
             }
@@ -2466,6 +2512,7 @@ fn measure(
                 Some(em),
                 &local_columns,
                 scope,
+                parity,
             )? {
                 return Ok(FitOutcome::Miss(reason));
             }
@@ -2651,6 +2698,7 @@ fn measure(
                     width,
                     content.round,
                     content.measurements,
+                    parity,
                 )?
             } else if let Some(text) = placements.text(index) {
                 super::text_panel::natural_height(text.as_ref(), width, theme)?
@@ -2765,6 +2813,7 @@ fn measure(
             Some(em),
             &local_rows,
             scope,
+            parity,
         )? {
             FitOutcome::Measured(value) => value,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -2805,6 +2854,7 @@ fn measure(
             root,
             request,
             content,
+            parity,
         )? {
             FitOutcome::Measured(reqs) => reqs,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -2826,6 +2876,7 @@ fn measure(
             if natural_height { y_upper_max_q } else { None },
             &row_reqs,
             scope,
+            parity,
         )? {
             FitOutcome::Measured(value) => value,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -2849,6 +2900,7 @@ fn measure(
                 Some(em),
                 &local_rows,
                 scope,
+                parity,
             )? {
                 return Ok(FitOutcome::Miss(reason));
             }

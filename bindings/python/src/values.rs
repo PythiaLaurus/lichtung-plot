@@ -2,6 +2,7 @@
 
 mod alpha;
 pub(crate) mod color_scales;
+pub(crate) mod component;
 pub(crate) mod composition;
 pub(crate) mod data;
 pub(crate) mod elements;
@@ -21,6 +22,7 @@ pub(crate) mod significance;
 mod text;
 pub(crate) mod text_owners;
 mod theme;
+mod track;
 
 pub(crate) use alpha::{PyAlphaEncoding, PyAlphaMapping};
 pub(crate) use guides::{
@@ -43,6 +45,7 @@ pub(crate) use text::{
     text_intent, text_syntax, text_value, PyFormulaBox, PyText, PyTextLayout, TextIntent,
 };
 pub(crate) use theme::{PyColor, PyInsets, PyOpaqueColor, PyTextTheme, PyTheme};
+pub(crate) use track::PyTrackSize;
 
 use pyo3::exceptions::PyMemoryError;
 use pyo3::prelude::*;
@@ -125,6 +128,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     alpha::register(m)?;
     data::register(m)?;
     elements::register(m)?;
+    m.add_class::<component::PyPlotComponent>()?;
     object_model::register(m)?;
     layout_report::register(m)?;
     composition::register(m)?;
@@ -132,5 +136,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     significance::register(m)?;
     histogram::register(m)?;
     results::register(m)?;
-    position::register(m)
+    position::register(m)?;
+    track::register(m)
 }

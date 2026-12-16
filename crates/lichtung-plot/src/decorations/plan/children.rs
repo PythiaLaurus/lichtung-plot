@@ -134,6 +134,7 @@ struct Measurement {
     inputs: PlotEntryInputs,
     phase: MeasurementPhase,
     result: Arc<PlotRenderResult>,
+    stamp: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -161,12 +162,14 @@ struct CompleteChildCacheEntry {
     role: LegendRole,
     result: Arc<MeasuredPlotPlan>,
     feedback: ChildFeedback,
+    stamp: u64,
 }
 
 pub(crate) struct ChildPlans {
     source: AddressRole,
     measurements: Vec<Measurement>,
     panels: Vec<CompleteChildCacheEntry>,
+    next_stamp: u64,
 }
 
 impl ChildPlans {
@@ -175,6 +178,7 @@ impl ChildPlans {
             source: AddressRole::CanvasCell,
             measurements: Vec::new(),
             panels: Vec::new(),
+            next_stamp: 0,
         }
     }
 
@@ -183,7 +187,28 @@ impl ChildPlans {
             source: AddressRole::FacetCell,
             measurements: Vec::new(),
             panels: Vec::new(),
+            next_stamp: 0,
         }
+    }
+
+    pub(crate) fn checkpoint(&self) -> u64 {
+        self.next_stamp
+    }
+
+    /// Discard cache entries produced after a failed trial. Earlier entries
+    /// remain; an entry overwritten by the trial is simply gone, never stale.
+    pub(crate) fn rollback(&mut self, checkpoint: u64) {
+        self.measurements.retain(|entry| entry.stamp < checkpoint);
+        self.panels.retain(|entry| entry.stamp < checkpoint);
+    }
+
+    fn stamp(&mut self) -> Result<u64, Error> {
+        let stamp = self.next_stamp;
+        self.next_stamp = self
+            .next_stamp
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("child plan stamp overflowed".into()))?;
+        Ok(stamp)
     }
 
     fn validate_owner(&self, owner: &ComponentAddress) -> Result<(), Error> {
@@ -243,10 +268,13 @@ impl ChildPlans {
         self.measurements
             .retain(|entry| entry.inputs.owners[0] != *owner || entry.phase != phase);
         crate::render::backend::reserve_text_records(&mut self.measurements, 1)?;
+        let inputs = PlotEntryInputs::new(context, owner, round, Some(phase))?;
+        let stamp = self.stamp()?;
         self.measurements.push(Measurement {
-            inputs: PlotEntryInputs::new(context, owner, round, Some(phase))?,
+            inputs,
             phase,
             result: Arc::clone(&result),
+            stamp,
         });
         Ok(FitOutcome::Measured(result))
     }
@@ -304,11 +332,13 @@ impl ChildPlans {
             let inputs = PlotEntryInputs::new(&context, owner, round, None)?;
             if round.child_stable(&inputs.owners) {
                 crate::render::backend::reserve_text_records(&mut self.panels, 1)?;
+                let stamp = self.stamp()?;
                 self.panels.push(CompleteChildCacheEntry {
                     inputs,
                     role,
                     result: Arc::clone(&result),
                     feedback,
+                    stamp,
                 });
             }
         }

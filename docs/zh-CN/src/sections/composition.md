@@ -64,6 +64,27 @@ Rust 用 `panel_named(name,item)`、`set_panel_named(name,item)` 和
 传给 `panel`。科学引用可用 Rust `PanelPath::panel_named` 或 Python
 `PanelPath.root().panel(name)` 选择具名锚点。
 
+用 `layout.TrackSize` 声明真实 Canvas 轨道：`natural()` 跟随内容需求且不吸收余量，
+`fixed(css_px)` 保持精确尺寸，`weight(w)` 保留内容偏好并只分其他负担后的余量，
+`minmax(min_px, max_px)` 约束内容轨上下界。声明是不可变原生值；设置和清除返回同一
+`Canvas`：
+
+```python
+from lichtung_plot.layout import TrackSize
+
+page = (Canvas.grid(2, 2)
+    .column_track(0, TrackSize.weight(1))
+    .column_track(1, TrackSize.weight(3))
+    .row_track(0, TrackSize.fixed(80))
+    .row_track(1, TrackSize.minmax(40, 160)))
+
+assert page.get_column_track(1) == TrackSize.weight(3)
+page.clear_row_track(0)  # 恢复普通轨道分配
+```
+
+副本在编辑分离前共享声明；非法索引、数值和切分冲突报告原生错误。Rust 使用同一套
+`TrackSize` 工厂与消费式 `Canvas` 方法；配方捕获拒绝无法表示的声明。
+
 实际分配框可从定稿直接读回。例如 Python：
 
 ```python
@@ -156,6 +177,38 @@ plate = out.compose([
 Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
 `Placement::boxed(&TextPanel::new("说明", "正文")?, frame)?`；`compose`
 基图同样直接接收文字。
+
+`Placement(..., projection_from=path)` 借链首基图上这一实际冻结板；显式给另一份
+`Output` 用 `projection_from=(src_out, path)`（Rust
+`.projection_from((&src_out, path))`），按该定稿自己的真实绘图区、方向、尺度、
+断区、类别与时间映射独立解析投影，只准备新增的 authored `Element`／`Layer` 或
+`read_element` `Primary` 层，不拷贝旧表、不重训或重绘供方，也不执行该声明的
+私有尺度、标题或定位器。供方与目标的同名根级／子级面板路径各自独立解析。成品
+`ImageAsset` 底图也可在明确给出目标框或点时使用明给的外源板放置新声明；目标
+`PlacePoint.project` 与矩形引用仍只查链首基图。authored 数据轴绑定在准备前按
+供方冻结的数值、具体时间或类别轴类型及原类别键校验：不匹配或未知的现存键在
+准备前拒绝，本来就缺失的观测仍可跳过，仅用一轴的角色只校验实际使用的轴。被选
+供方板的必要转换回调由 Placement 及持有者在存活期间保留，冻结后的输出与
+Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和冻结片段拒绝
+`projection_from`；现阶段配方捕获显式拒绝外源供方，不丢弃该供方。
+
+独立的 `coordinates.Axis` 与 `Ticks` 也可直接放置，无需内部包装 Canvas；
+`compose(axis, ...)` 可直接以轴为基图，接收者 `compose` 也接受它们。它们复用
+原生轴测量、刻度与文字规划、独立布局反馈以及冻结后的文字／度量读回；精确刻度
+标签保留结构化 `Text`（含数学与 `alt`）。`at`、`box` 与预留 `slot` 放置支持
+显式尺寸和 `fit`。捕获时快照声明及回调根：工作中保活回调，原异常原样传播；
+冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。合成中明确拒绝借用
+`Axis.from_panel(...)`、`GridLines`，以及独立轴放置的配方。
+
+```python
+from lichtung_plot.coordinates import Axis, Ticks
+
+axis = Axis.bottom(window=(0, 13), title="时长", major=[(0, "起点"), (2, "中段"), (13, "终点")])
+plate = out.compose([
+    Placement(axis, at=(15, 16), width=794),
+    Placement(Ticks.major(axis), box=(40, 176, 620, 100)),
+])
+```
 
 独立的 `Legend::groups`、`LegendGroup`（含色条）、`LegendEntry` 和
 `LegendSymbol` 也可直接放置，无需内部包装 Canvas。它们复用原生指南准备、

@@ -569,18 +569,14 @@ impl AuthoredElementsSnapshot {
                         )
                     })?;
                     Some(base.panel_projection(path)?)
-                } else if constraint.is_none() {
-                    if let Some(base) = base {
-                        if let Some(unique) = base.unique_panel() {
-                            Some(unique)
-                        } else if base.panel_count() > 1 {
-                            return Err(Error::Data(
-                                "read_element primary layer needs explicit projection_from on a multi-panel Output base"
-                                    .into(),
-                            ));
-                        } else {
-                            None
-                        }
+                } else if let Some(base) = base {
+                    if let Some(unique) = base.unique_panel() {
+                        Some(unique)
+                    } else if base.panel_count() > 1 {
+                        return Err(Error::Data(
+                            "read_element primary layer needs explicit projection_from on a multi-panel Output base"
+                                .into(),
+                        ));
                     } else {
                         None
                     }
@@ -588,65 +584,7 @@ impl AuthoredElementsSnapshot {
                     None
                 };
                 if let Some(captured) = resolved_panel {
-                    let proj = &captured.projection.0;
-                    let pbox = proj.panel_box();
-                    let panel_w = (pbox.x1 - pbox.x0).max(0.0);
-                    let panel_h = (pbox.y1 - pbox.y0).max(0.0);
-                    if panel_w <= 0.0 || panel_h <= 0.0 {
-                        return Ok(FixedSource::Empty);
-                    }
-                    let (xr, yr) = (proj.x_range(), proj.y_range());
-                    let kinds = crate::elements::overlay::plot_axis_domain_kinds(&owned);
-                    if !kinds[0].is_categorical()
-                        && xr.0.is_finite()
-                        && xr.1.is_finite()
-                        && xr.0 < xr.1
-                    {
-                        owned.payload_mut().axes[0].window =
-                            Some(crate::layout::RawWindow::from_pair(xr));
-                    }
-                    if !kinds[1].is_categorical()
-                        && yr.0.is_finite()
-                        && yr.1.is_finite()
-                        && yr.0 < yr.1
-                    {
-                        owned.payload_mut().axes[1].window =
-                            Some(crate::layout::RawWindow::from_pair(yr));
-                    }
-                    if let Some(req) = constraint {
-                        owned.set_sizing_request(req);
-                    } else {
-                        owned.set_sizing_request(crate::layout::RootRequest::ExactSize(
-                            crate::layout::RootSize::css(
-                                captured.root_size.0,
-                                captured.root_size.1,
-                            ),
-                        ));
-                    }
-                    let scene = crate::orchestrator::render_scene(
-                        crate::orchestrator::root::RootSource::Plot(&owned),
-                    )?;
-                    let rendered = crate::Output::new(scene);
-                    if let Ok(mut refs) = crate::elements::ops::query_elements(
-                        &owned,
-                        &owned.identity,
-                        &crate::elements::AncestorChain::EMPTY,
-                        &owned.identity,
-                        &crate::layout::PanelPath::root(),
-                        &crate::layout::PanelPath::root(),
-                        &crate::elements::ElementQuery::root()
-                            .slot(crate::elements::LayerSlot::Primary),
-                    ) {
-                        if let Some(primary_ref) = refs.pop() {
-                            if let Ok(drawn) = rendered.drawn_element(&primary_ref) {
-                                return Ok(match drawn.to_output()? {
-                                    Some(out) => FixedSource::frozen(out),
-                                    None => FixedSource::Empty,
-                                });
-                            }
-                        }
-                    }
-                    return Ok(FixedSource::frozen(rendered));
+                    return prepare_standalone_projected_layer(&owned, captured, parent_theme);
                 }
                 if let Some(req) = constraint {
                     owned.set_sizing_request(req);
@@ -732,11 +670,23 @@ impl AuthoredElementsSnapshot {
         };
 
         if let Some(captured) = resolved_panel {
+            validate_authored_projection_compatibility(&layer, captured)?;
+            let metadata = captured.metadata.as_ref();
+            let host_categories = [
+                metadata.categories[0]
+                    .as_ref()
+                    .map(|categories| categories.positions.as_slice()),
+                metadata.categories[1]
+                    .as_ref()
+                    .map(|categories| categories.positions.as_slice()),
+            ];
+            let host_temporal = [metadata.temporal[0].as_ref(), metadata.temporal[1].as_ref()];
             let frame = FrameContext::from_projection(
                 &captured.projection.0,
                 captured.root_size.0,
                 captured.root_size.1,
-            );
+            )
+            .with_host_axes(host_categories, host_temporal);
             let panel_clip = captured.projection.0.panel_box();
             return prepare_standalone_authored_layer(
                 &layer,
@@ -2140,6 +2090,229 @@ struct PreparedStandaloneContent {
     census: Option<crate::layout::PreparedTextCensus>,
 }
 
+#[derive(Default)]
+enum StandaloneMeasurement {
+    #[default]
+    Pending,
+    Ready(Option<Box<MeasuredScientificDraw>>),
+}
+
+struct PreparedStandaloneScientific<'a> {
+    operation: crate::font::canonical::OperationContext,
+    text: crate::text::TextService,
+    census: crate::layout::PreparedTextCensus,
+    overlay: crate::orchestrator::scientific_overlay::PreparedScientificOverlay<'a>,
+    projection: Projection,
+    measurement: std::cell::RefCell<StandaloneMeasurement>,
+}
+
+struct StandaloneScientificPlan {
+    draw: Option<MeasuredScientificDraw>,
+}
+
+fn standalone_scientific_layer(
+    owned: &PlotDescription,
+    projection: &Projection,
+) -> crate::builder::ScientificLayer {
+    let mut sci = crate::builder::ScientificLayer::from_description(owned.clone(), 0);
+    sci.from_read_element = true;
+    let kinds = crate::elements::overlay::plot_axis_domain_kinds(&sci.source);
+    let ranges = [projection.x_range(), projection.y_range()];
+    for side in 0..2 {
+        let category_labels = sci.source.payload_mut().axes[side].category_labels.clone();
+        let mut spec = crate::layout::AuthoredAxisSpec {
+            category_labels,
+            ..crate::layout::AuthoredAxisSpec::default()
+        };
+        let (lower, upper) = ranges[side];
+        if matches!(
+            kinds[side],
+            crate::elements::overlay::AxisDomainKind::Numeric
+        ) && lower.is_finite()
+            && upper.is_finite()
+            && lower < upper
+        {
+            spec.window = Some(crate::layout::RawWindow::from_pair((lower, upper)));
+        }
+        sci.source.payload_mut().axes[side] = spec;
+    }
+    sci
+}
+
+fn validate_projected_axis_domains(
+    source: &PlotDescription,
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+) -> Result<()> {
+    use crate::elements::drawn::PanelAxisKind;
+    use crate::elements::overlay::AxisDomainKind;
+    let source_kinds = crate::elements::overlay::plot_axis_domain_kinds(source);
+    for (side, axis_name) in ["x-axis", "y-axis"].into_iter().enumerate() {
+        let host_kind = match captured.axis_kinds[side] {
+            PanelAxisKind::Numeric => AxisDomainKind::Numeric,
+            PanelAxisKind::Temporal(kind) => AxisDomainKind::Temporal(kind),
+            PanelAxisKind::Categorical => AxisDomainKind::Categorical { reversed: false },
+            PanelAxisKind::Unprojected => AxisDomainKind::None,
+        };
+        if !source_kinds[side].compatible_with_host(host_kind) {
+            let host_label = match captured.axis_kinds[side] {
+                PanelAxisKind::Unprojected => "unprojected",
+                _ => host_kind.describe(),
+            };
+            return Err(Error::Data(
+                format!(
+                    "projected scientific layer {axis_name}: {} source is incompatible with frozen {host_label} axis",
+                    source_kinds[side].describe()
+                )
+                .into(),
+            ));
+        }
+        if matches!(captured.axis_kinds[side], PanelAxisKind::Temporal(_))
+            && captured.metadata.temporal[side].is_none()
+        {
+            return Err(Error::Render(
+                format!("frozen panel is missing {axis_name} temporal projection metadata").into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Prepare one native scientific primary layer on a base panel's frozen
+/// logical projection and viewport, without rebuilding the base plot or axes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "prepares one standalone scientific layer through canonical census, measurement, sealing and transparent replay"
+)]
+fn prepare_standalone_projected_layer(
+    owned: &PlotDescription,
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    parent_theme: Option<&crate::Theme>,
+) -> Result<crate::composition::FixedSource> {
+    use crate::composition::FixedSource;
+    let panel_box = captured.projection.0.panel_box();
+    let width = panel_box.width();
+    let height = panel_box.height();
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Ok(FixedSource::Empty);
+    }
+    validate_projected_axis_domains(owned, captured)?;
+    let local_projection = captured.projection.0.with_local_viewport()?;
+    let size = crate::layout::RootSize::new(width, height);
+    let host_appearance = match owned.theme_spec().or(parent_theme) {
+        Some(theme) => theme.resolve()?,
+        None => crate::Theme::publication().resolve()?,
+    };
+    let sci = standalone_scientific_layer(owned, &local_projection);
+    let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
+        crate::layout::RootRequest::ExactSize(size),
+        false,
+        false,
+        |prepared_stage| {
+            let text = crate::text::TextService::default();
+            let operation = prepared_stage.operation();
+            let appearance = crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
+                &sci,
+                &host_appearance,
+            )?;
+            let overlay =
+                crate::orchestrator::scientific_overlay::prepare_standalone_scientific_layer(
+                    &sci,
+                    &captured.metadata.temporal,
+                    appearance.clone(),
+                    &operation,
+                )?;
+            let frozen_categories = [
+                captured.metadata.categories[0]
+                    .as_ref()
+                    .map(|categories| categories.positions.as_slice()),
+                captured.metadata.categories[1]
+                    .as_ref()
+                    .map(|categories| categories.positions.as_slice()),
+            ];
+            let projection =
+                crate::orchestrator::scientific_overlay::project_standalone_categories(
+                    local_projection.clone(),
+                    &sci.source,
+                    &overlay.registration,
+                    frozen_categories,
+                )?;
+            let mut requirements = Vec::new();
+            crate::layout::text::append_standalone_scientific_requirements(
+                &overlay.registration,
+                &mut requirements,
+                Some(prepared_stage),
+            )?;
+            let census = text.prepare_font_environment_from_requirements(
+                requirements,
+                prepared_stage,
+                "prepared standalone scientific text census",
+            )?;
+            Ok(PreparedStandaloneScientific {
+                operation,
+                text,
+                census,
+                overlay,
+                projection,
+                measurement: std::cell::RefCell::new(StandaloneMeasurement::Pending),
+            })
+        },
+        |prepared, assigned, _round| {
+            let _ = &prepared.census;
+            let size = assigned.exact_size().unwrap_or(size);
+            size.dimensions()?;
+            let cached = match &*prepared.measurement.borrow() {
+                StandaloneMeasurement::Pending => None,
+                StandaloneMeasurement::Ready(draw) => Some(draw.as_deref().cloned()),
+            };
+            let draw = if let Some(cached) = cached {
+                cached
+            } else {
+                let draw =
+                    crate::orchestrator::scientific_overlay::measure_standalone_scientific_layer(
+                        &sci,
+                        &prepared.overlay.registration,
+                        &prepared.projection,
+                        (width, height),
+                        &prepared.operation,
+                        &prepared.text,
+                    )?;
+                *prepared.measurement.borrow_mut() =
+                    StandaloneMeasurement::Ready(draw.clone().map(Box::new));
+                draw
+            };
+            Ok(crate::layout::MeasuredLayout::new(
+                size,
+                StandaloneScientificPlan { draw },
+            ))
+        },
+        |prepared, size, plan, _final_stage| {
+            let _ = &prepared.census;
+            let StandaloneScientificPlan { draw } = plan;
+            let Some(draw) = draw else {
+                return Ok(FixedSource::Empty);
+            };
+            size.dimensions()?;
+            let verifier = crate::font::canonical::SealedTextVerifier::new(
+                prepared.text.prepared_font_environment()?,
+            );
+            let fonts = Some(verifier.retain_fonts().map_err(Error::from)?);
+            let mut backend = crate::render::svg_backend::SvgBackend::in_memory_with_frozen_fonts(
+                width, height, fonts,
+            );
+            Backend::begin(&mut backend, width, height)?;
+            let draw_result = draw.draw(&mut backend, None);
+            let end_result = Backend::end(&mut backend);
+            crate::render::backend::finish_scope(
+                draw_result,
+                end_result,
+                "standalone scientific layer",
+            )?;
+            let scene = crate::scene::RenderedScene::new(size, backend.into_output())?;
+            Ok(FixedSource::frozen(crate::Output::new(scene)))
+        },
+    )?;
+    Ok(frozen.plan().clone())
+}
 impl PreparedStandaloneContent {
     fn validate_and_retain_fonts(&self, ops: &[DrawOp]) -> Result<Option<Arc<FrozenFontRegistry>>> {
         if self.census.is_none() {
@@ -6841,6 +7014,512 @@ fn axis_coord(
             temp.to_display(raw).ok().filter(|v| v.is_finite())
         }
     }
+}
+
+fn incompatible_authored_axis(
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    side_name: &str,
+    source_kind: crate::elements::overlay::AxisDomainKind,
+    host_kind: crate::elements::overlay::AxisDomainKind,
+) -> Error {
+    Error::Data(
+        format!(
+            "incompatible {side_name}-axis domain for authored content on frozen supplier panel {:?}: source has {} {side_name}-axis, supplier has {} {side_name}-axis",
+            captured.panel,
+            source_kind.describe(),
+            host_kind.describe(),
+        )
+        .into(),
+    )
+}
+
+fn captured_axis_domain_kind(
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    side: usize,
+) -> crate::elements::overlay::AxisDomainKind {
+    use crate::elements::drawn::PanelAxisKind;
+    use crate::elements::overlay::AxisDomainKind;
+
+    match captured.axis_kinds[side] {
+        PanelAxisKind::Numeric => AxisDomainKind::Numeric,
+        PanelAxisKind::Temporal(kind) => AxisDomainKind::Temporal(kind),
+        PanelAxisKind::Categorical => AxisDomainKind::Categorical { reversed: false },
+        PanelAxisKind::Unprojected => AxisDomainKind::None,
+    }
+}
+
+fn validate_authored_axis_column(
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    side: usize,
+    side_name: &str,
+    host_kind: crate::elements::overlay::AxisDomainKind,
+    column: &AxisValues,
+) -> Result<()> {
+    use crate::elements::overlay::AxisDomainKind;
+    use crate::errors::{Diagnostic, DiagnosticKind};
+
+    let source_kind = AxisDomainKind::from_axis_values(column);
+    if !source_kind.compatible_with_host(host_kind) {
+        return Err(incompatible_authored_axis(
+            captured,
+            side_name,
+            source_kind,
+            host_kind,
+        ));
+    }
+    if !matches!(source_kind, AxisDomainKind::Categorical { .. }) {
+        return Ok(());
+    }
+    let categories = captured.metadata.categories[side].as_ref();
+    let check_key = |key: &RawKey| -> Result<()> {
+        if categories.is_some_and(|categories| categories.contains_key(key)) {
+            return Ok(());
+        }
+        Err(Error::Data(Diagnostic::new(
+            DiagnosticKind::UnknownKey {
+                key: Some(key.clone()),
+            },
+            format!(
+                "authored {side_name}-axis uses unknown original category key {key:?} absent from frozen supplier panel {:?}",
+                captured.panel,
+            ),
+        )))
+    };
+    match column {
+        AxisValues::Category(category) => {
+            for index in 0..category.len() {
+                crate::operation::checkpoint()?;
+                if let Some(key) = category.key_at(index) {
+                    check_key(&key)?;
+                }
+            }
+        }
+        AxisValues::Keys(keys) => {
+            for key in keys.iter().flatten() {
+                crate::operation::checkpoint()?;
+                check_key(key)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn kept_authored_row(row_mask: Option<&[bool]>, index: usize) -> bool {
+    row_mask.is_none_or(|mask| mask.get(index).copied().unwrap_or(false))
+}
+
+fn numeric_values_have_finite(
+    values: &crate::NumericValues,
+    row_mask: Option<&[bool]>,
+) -> Result<bool> {
+    for (index, value) in values.iter().enumerate() {
+        crate::operation::checkpoint()?;
+        if kept_authored_row(row_mask, index) && value.is_some_and(f64::is_finite) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn finite_values_have_kept_row(values: &[f64], row_mask: Option<&[bool]>) -> Result<bool> {
+    for (index, &value) in values.iter().enumerate() {
+        crate::operation::checkpoint()?;
+        if kept_authored_row(row_mask, index) && value.is_finite() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn optional_finite_values_have_kept_row(
+    values: Option<&Vec<f64>>,
+    row_mask: Option<&[bool]>,
+) -> Result<bool> {
+    let Some(values) = values else {
+        return Ok(false);
+    };
+    finite_values_have_kept_row(values, row_mask)
+}
+
+fn element_has_numeric_axis_value(
+    element: &Element,
+    horizontal: bool,
+    row_mask: Option<&[bool]>,
+) -> Result<bool> {
+    use ElementKind;
+
+    match &element.kind {
+        ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+            let column = if horizontal { x } else { y };
+            optional_finite_values_have_kept_row(column.as_ref(), row_mask)
+        }
+        ElementKind::Segment { x0, y0, x1, y1 } | ElementKind::Curve { x0, y0, x1, y1, .. } => {
+            let columns = if horizontal { [x0, x1] } else { [y0, y1] };
+            for column in columns {
+                if optional_finite_values_have_kept_row(column.as_ref(), row_mask)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        ElementKind::Path { path } => Ok(path.bounds().is_some()),
+        ElementKind::Rect {
+            x,
+            y,
+            width,
+            height,
+        } => {
+            let (origin, extent) = if horizontal {
+                (*x, *width)
+            } else {
+                (*y, *height)
+            };
+            let end = origin + extent;
+            Ok(origin.is_finite() || end.is_finite())
+        }
+        ElementKind::Polygon { geometry } => Ok(geometry.to_path2d().bounds().is_some()),
+        ElementKind::Arc { cx, cy, radius, .. } => {
+            let Some(centers) = (if horizontal { cx } else { cy }) else {
+                return Ok(false);
+            };
+            for (index, &center) in centers.iter().enumerate() {
+                crate::operation::checkpoint()?;
+                if !kept_authored_row(row_mask, index) || !center.is_finite() {
+                    continue;
+                }
+                let radius = radius
+                    .as_ref()
+                    .and_then(|values| values.get(index).copied())
+                    .filter(|value| value.is_finite() && *value >= 0.0)
+                    .unwrap_or(0.0);
+                if (center - radius).is_finite() || (center + radius).is_finite() {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        ElementKind::Ribbon { x, lower, upper } => {
+            if horizontal {
+                return optional_finite_values_have_kept_row(x.as_ref(), row_mask);
+            }
+            for column in [lower, upper] {
+                if optional_finite_values_have_kept_row(column.as_ref(), row_mask)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        ElementKind::PixelImage { pixels } => {
+            let (x0, x1, y0, y1) = pixels.resolved_extent();
+            Ok(if horizontal {
+                x0.is_finite() || x1.is_finite()
+            } else {
+                y0.is_finite() || y1.is_finite()
+            })
+        }
+        ElementKind::Markers { x, y, .. } => {
+            let column = if horizontal { x } else { y };
+            match column {
+                AxisValues::Numeric(values) => numeric_values_have_finite(values, row_mask),
+                _ => Ok(false),
+            }
+        }
+        _ => Ok(false),
+    }
+}
+
+fn transform_uses_target_axis(
+    transform: Option<&Transform2D>,
+    layer_axis: Option<&AxisRef>,
+    horizontal: bool,
+    target_axis: &AxisRef,
+) -> bool {
+    let uses_data = transform.is_none_or(|transform| {
+        if horizontal {
+            transform.uses_data_x()
+        } else {
+            transform.uses_data_y()
+        }
+    });
+    if !uses_data {
+        return false;
+    }
+    let default_axis = if horizontal { AxisRef::X } else { AxisRef::Y };
+    let axis = transform
+        .and_then(|transform| {
+            if horizontal {
+                transform.get_x_axis()
+            } else {
+                transform.get_y_axis()
+            }
+        })
+        .or(layer_axis)
+        .unwrap_or(&default_axis);
+    axis == target_axis
+}
+
+fn validate_authored_layer_axes(
+    layer: &AuthoredLayer,
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    host_kinds: [crate::elements::overlay::AxisDomainKind; 2],
+    row_mask: Option<&[bool]>,
+    numeric_rows_allowed: bool,
+) -> Result<[bool; 2]> {
+    use crate::elements::overlay::AxisDomainKind;
+
+    let axes = [AxisRef::X, AxisRef::Y];
+    let mut validated_layer_columns = [false; 2];
+    for side in 0..2 {
+        crate::operation::checkpoint()?;
+        let horizontal = side == 0;
+        let side_name = if horizontal { "x" } else { "y" };
+        let target_axis = &axes[side];
+        let layer_axis = if horizontal {
+            layer.x_axis.as_ref()
+        } else {
+            layer.y_axis.as_ref()
+        };
+        if !transform_uses_target_axis(
+            layer.transform.as_ref(),
+            layer_axis,
+            horizontal,
+            target_axis,
+        ) {
+            continue;
+        }
+        if let Some(column) = layer.training_coordinate(horizontal) {
+            crate::operation::checkpoint()?;
+            validate_authored_axis_column(captured, side, side_name, host_kinds[side], column)?;
+            validated_layer_columns[side] = true;
+        }
+        let edge_columns = if horizontal {
+            [layer.x0.as_ref(), layer.x1.as_ref()]
+        } else {
+            [layer.y0.as_ref(), layer.y1.as_ref()]
+        };
+        for column in edge_columns.into_iter().flatten() {
+            crate::operation::checkpoint()?;
+            validate_authored_axis_column(captured, side, side_name, host_kinds[side], column)?;
+        }
+        if !horizontal
+            && numeric_rows_allowed
+            && !matches!(host_kinds[side], AxisDomainKind::Numeric)
+        {
+            for column in [layer.lower.as_ref(), layer.upper.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                crate::operation::checkpoint()?;
+                if numeric_values_have_finite(column, row_mask)? {
+                    return Err(incompatible_authored_axis(
+                        captured,
+                        side_name,
+                        AxisDomainKind::Numeric,
+                        host_kinds[side],
+                    ));
+                }
+            }
+        }
+    }
+    Ok(validated_layer_columns)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "single iterative pass validates both authored axes, at transforms, and inline numeric geometry without recursive group traversal"
+)]
+fn validate_authored_element_axes(
+    layer: &AuthoredLayer,
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    host_kinds: [crate::elements::overlay::AxisDomainKind; 2],
+    row_mask: Option<&[bool]>,
+    numeric_rows_allowed: bool,
+    validated_layer_columns: &mut [bool; 2],
+) -> Result<()> {
+    use crate::elements::overlay::AxisDomainKind;
+
+    let axes = [AxisRef::X, AxisRef::Y];
+    let layer_axes = [layer.x_axis.as_ref(), layer.y_axis.as_ref()];
+    let layer_transform = layer.transform.as_ref();
+    let mut stack: Vec<(&Element, Option<&Transform2D>, bool)> = Vec::new();
+    fit::reserve_growth(
+        &mut stack,
+        layer.elements.len(),
+        "authored projection axis validation",
+    )?;
+    for element in layer.elements.iter().rev() {
+        crate::operation::checkpoint()?;
+        stack.push((element, layer_transform, true));
+    }
+    while let Some((element, inherited_tf, numeric_bounds_active)) = stack.pop() {
+        crate::operation::checkpoint()?;
+        if element.visible == Some(false) {
+            continue;
+        }
+        if let Some((_, at_tf)) = &element.at {
+            for side in 0..2 {
+                let host_kind = host_kinds[side];
+                if matches!(host_kind, AxisDomainKind::Numeric) {
+                    continue;
+                }
+                let horizontal = side == 0;
+                let uses_data = if horizontal {
+                    at_tf.uses_data_x()
+                } else {
+                    at_tf.uses_data_y()
+                };
+                if !uses_data {
+                    continue;
+                }
+                let default_axis = if horizontal { AxisRef::X } else { AxisRef::Y };
+                let axis = if horizontal {
+                    at_tf.get_x_axis()
+                } else {
+                    at_tf.get_y_axis()
+                };
+                if axis.unwrap_or(&default_axis) == &axes[side] {
+                    let side_name = if horizontal { "x" } else { "y" };
+                    return Err(incompatible_authored_axis(
+                        captured,
+                        side_name,
+                        AxisDomainKind::Numeric,
+                        host_kind,
+                    ));
+                }
+            }
+        }
+        let eff_tf = element.transform.as_ref().or(inherited_tf);
+        if let ElementKind::Group { children } = &element.kind {
+            if !children.is_empty() {
+                fit::reserve_growth(
+                    &mut stack,
+                    children.len(),
+                    "authored projection axis validation",
+                )?;
+                crate::operation::checkpoint()?;
+                let child_numeric_active = numeric_bounds_active
+                    && element.range_effect != Some(crate::elements::GuideRangeEffect::Exclude);
+                for child in children.iter().rev() {
+                    crate::operation::checkpoint()?;
+                    stack.push((child, eff_tf, child_numeric_active));
+                }
+            }
+            continue;
+        }
+        match &element.kind {
+            ElementKind::Markers { x, y, .. } => {
+                let columns = [x, y];
+                for side in 0..2 {
+                    let horizontal = side == 0;
+                    if transform_uses_target_axis(eff_tf, layer_axes[side], horizontal, &axes[side])
+                    {
+                        crate::operation::checkpoint()?;
+                        let side_name = if horizontal { "x" } else { "y" };
+                        validate_authored_axis_column(
+                            captured,
+                            side,
+                            side_name,
+                            host_kinds[side],
+                            columns[side],
+                        )?;
+                    }
+                }
+            }
+            kind if kind.layer_xy_guide() => {
+                let columns = [layer.x.as_ref(), layer.y.as_ref()];
+                for side in 0..2 {
+                    if validated_layer_columns[side] {
+                        continue;
+                    }
+                    let horizontal = side == 0;
+                    if !transform_uses_target_axis(
+                        eff_tf,
+                        layer_axes[side],
+                        horizontal,
+                        &axes[side],
+                    ) {
+                        continue;
+                    }
+                    let Some(column) = columns[side] else {
+                        continue;
+                    };
+                    crate::operation::checkpoint()?;
+                    let side_name = if horizontal { "x" } else { "y" };
+                    validate_authored_axis_column(
+                        captured,
+                        side,
+                        side_name,
+                        host_kinds[side],
+                        column,
+                    )?;
+                    validated_layer_columns[side] = true;
+                }
+            }
+            _ => {}
+        }
+        if numeric_bounds_active
+            && numeric_rows_allowed
+            && element.range_effect != Some(crate::elements::GuideRangeEffect::Exclude)
+            && !matches!(element.kind, ElementKind::Frozen { .. })
+        {
+            for side in 0..2 {
+                let host_kind = host_kinds[side];
+                if matches!(host_kind, AxisDomainKind::Numeric) {
+                    continue;
+                }
+                let horizontal = side == 0;
+                if !transform_uses_target_axis(eff_tf, layer_axes[side], horizontal, &axes[side]) {
+                    continue;
+                }
+                crate::operation::checkpoint()?;
+                if element_has_numeric_axis_value(element, horizontal, row_mask)? {
+                    let side_name = if horizontal { "x" } else { "y" };
+                    return Err(incompatible_authored_axis(
+                        captured,
+                        side_name,
+                        AxisDomainKind::Numeric,
+                        host_kind,
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_authored_projection_compatibility(
+    layer: &AuthoredLayer,
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+) -> Result<()> {
+    if !layer.visible {
+        return Ok(());
+    }
+    let host_kinds = [
+        captured_axis_domain_kind(captured, 0),
+        captured_axis_domain_kind(captured, 1),
+    ];
+    let row_mask = layer.overlay_row_mask.as_deref();
+    let mut numeric_rows_allowed = row_mask.is_none();
+    if let Some(mask) = row_mask {
+        for &keep in mask {
+            crate::operation::checkpoint()?;
+            if keep {
+                numeric_rows_allowed = true;
+                break;
+            }
+        }
+    }
+    let mut validated_layer_columns =
+        validate_authored_layer_axes(layer, captured, host_kinds, row_mask, numeric_rows_allowed)?;
+    validate_authored_element_axes(
+        layer,
+        captured,
+        host_kinds,
+        row_mask,
+        numeric_rows_allowed,
+        &mut validated_layer_columns,
+    )
 }
 
 fn resolve_xy_pairs(

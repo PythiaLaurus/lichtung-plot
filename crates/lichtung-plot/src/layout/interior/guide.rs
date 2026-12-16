@@ -909,7 +909,10 @@ fn finalize_discrete_guides(
                 true,
             );
         }
-        return PreparedGuide::finalize_shared_alpha(merged, resources);
+        let occurrence = registered
+            .first()
+            .and_then(|panel| panel.scope.numeric_owner.canvas_occurrence);
+        return PreparedGuide::finalize_shared_alpha(merged, resources, occurrence);
     }
     if let Some(first) = registered
         .first()

@@ -264,7 +264,7 @@ pub(crate) fn capture_selected(
                 .canvas
                 .slot_placements()
                 .iter()
-                .any(crate::composition::Placement::needs_drawn_entries)
+                .any(|placement| placement.live_element_ref().is_some())
         });
     let retained_fonts = if needs_drawn_entries {
         Some(verifier.retain_fonts().map_err(Error::from)?)

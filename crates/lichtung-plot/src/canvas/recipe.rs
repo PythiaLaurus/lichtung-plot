@@ -411,6 +411,7 @@ impl Blueprint {
                         panel.path
                     )))
                 }
+                DeclaredContent::Axis(_) => return Err(unsupported_axis(&panel.path)),
             };
             let placements = Arc::make_mut(&mut canvas.placements);
             placements.insert(panel.footprint, payload)?;
