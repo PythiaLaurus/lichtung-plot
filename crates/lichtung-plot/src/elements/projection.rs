@@ -10,7 +10,7 @@ use crate::coordinates::{
 use crate::data::source::{reserve_source, source_arc};
 use crate::data::RawKey;
 use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
-use crate::layout::panel::BorrowedAxisMapping;
+use crate::layout::panel::{BorrowedAxisMapping, FrozenSecondaryAxis};
 use crate::layout::{FrozenProjectionAxis, Layout, Projection};
 use crate::orchestrator::registration::{FamilyRef, PlotRegistration};
 use crate::plots::bar_data::BarMode;
@@ -22,6 +22,7 @@ use crate::{Error, Result};
 pub(crate) struct CapturedSecondaryAxis {
     pub(crate) axis: AxisRef,
     pub(crate) projection: CapturedSecondaryProjection,
+    pub(crate) frozen: FrozenSecondaryAxis,
 }
 
 /// Frozen secondary-axis transform and mapping metadata, without source tables.
@@ -308,7 +309,7 @@ impl CapturedPanelProjection {
 pub(crate) struct PanelProjectionMetadata {
     pub(crate) temporal: [Option<PreparedTemporalAxis>; 2],
     pub(crate) categories: [Option<CategoryProjectionMetadata>; 2],
-    pub(crate) primary: [Option<crate::layout::panel::FrozenPrimaryAxis>; 2],
+    pub(crate) primary: [Option<crate::layout::panel::FrozenAxis>; 2],
     pub(crate) secondary: Arc<Vec<CapturedSecondaryAxis>>,
 }
 
@@ -352,7 +353,7 @@ fn capture_frozen_primary_axis(
     axes_owner: &crate::orchestrator::registration::PreparedAxesOwner,
     side: usize,
     scaled: Option<&crate::layout::panel::CapturedAxisScaled>,
-) -> Result<crate::layout::panel::FrozenPrimaryAxis> {
+) -> Result<crate::layout::panel::FrozenAxis> {
     crate::operation::checkpoint()?;
     let axis_side = if side == 0 {
         crate::layout::AxisSide::Bottom
@@ -373,7 +374,7 @@ fn capture_frozen_primary_axis(
     };
     let source = &axes_owner.sources()[side];
     let (spec, _) = registered.effective_ticks(side);
-    Ok(crate::layout::panel::FrozenPrimaryAxis {
+    Ok(crate::layout::panel::FrozenAxis {
         mapping: layout.projection.borrowed_mapping(axis_side),
         category_count: layout.projection.category_counts()[side],
         nonlinear,
@@ -488,11 +489,16 @@ impl PanelProjectionMetadata {
     }
 
     /// Borrow one frozen primary axis captured for finalized `Axis::from_panel`.
-    pub(crate) fn primary_axis(
-        &self,
-        side: usize,
-    ) -> Option<&crate::layout::panel::FrozenPrimaryAxis> {
+    pub(crate) fn primary_axis(&self, side: usize) -> Option<&crate::layout::panel::FrozenAxis> {
         self.primary.get(side).and_then(Option::as_ref)
+    }
+
+    /// Borrow one frozen secondary axis captured for finalized `Axis::from_panel`.
+    pub(crate) fn secondary_axis(&self, axis: &AxisRef) -> Option<&FrozenSecondaryAxis> {
+        self.secondary
+            .iter()
+            .find(|entry| &entry.axis == axis)
+            .map(|entry| &entry.frozen)
     }
 
     /// Lazily yield custom transform identities referenced by selected secondary axes.

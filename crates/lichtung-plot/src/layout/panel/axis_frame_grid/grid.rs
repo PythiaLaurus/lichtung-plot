@@ -170,26 +170,20 @@ fn append_borrowed_secondary_grid_lines(
         .get_axis()
         .borrowed_ref()
         .expect("secondary gridline source reference");
-    let AxisRef::Secondary {
-        side: sec_side,
-        index,
-    } = &reference.axis
-    else {
+    if !matches!(reference.axis, AxisRef::Secondary { .. }) {
         return Err(Error::Render(
             "secondary gridline requires a secondary source reference".into(),
         )
         .into());
-    };
-    let source = measured
-        .borrowed_secondary
+    }
+    let captured = measured
+        .secondary_axes
         .as_deref()
-        .and_then(|axes| {
-            axes.iter()
-                .find(|axis| axis.side == *sec_side && axis.index == *index)
-        })
+        .and_then(|axes| axes.iter().find(|entry| entry.axis == reference.axis))
         .ok_or_else(|| {
             Error::Render("borrowed secondary gridlines source was not captured".into())
         })?;
+    let source = &captured.frozen;
     if !source.visible {
         return Ok(());
     }
@@ -197,18 +191,18 @@ fn append_borrowed_secondary_grid_lines(
     let (x0, x1, y0, y1) = bounds;
     let horizontal = grid.get_axis().side().is_horizontal();
     let dest_axis_side = grid.get_axis().orientation();
-    let projection = Projection::from_borrowed_mapping(horizontal, target_panel, &source.mapping)?;
+    let projection =
+        Projection::from_borrowed_mapping(horizontal, target_panel, &source.axis.mapping)?;
     if grid.is_minor() {
-        let minor_scaled =
-            crate::data::source::collect_source(source.minor.iter().map(|tick| Ok(tick.scaled)))?;
-        for (index, tick) in source.minor.iter().enumerate() {
+        let minor_scaled = source.axis.minor_scaled.as_deref();
+        for (index, tick) in source.axis.axis.minor_ticks.iter().enumerate() {
             crate::operation::check()?;
             let (px, py) = Axis::project_minor_tick(
                 &projection,
                 dest_axis_side,
                 tick.position,
                 index,
-                Some(&minor_scaled),
+                minor_scaled,
                 None,
             )?;
             if !px.is_finite() || !py.is_finite() {
@@ -227,13 +221,13 @@ fn append_borrowed_secondary_grid_lines(
     } else {
         let (start, end) = if horizontal { (x0, x1) } else { (y0, y1) };
         let (origin, span) = axis_quanta(start, end)?;
-        for (index, tick) in source.major.iter().enumerate() {
+        for (index, tick) in source.axis.axis.ticks.iter().enumerate() {
             crate::operation::check()?;
             let coord = cells::project_major_center(
                 tick.position,
-                Some(tick.scaled),
+                tick.scaled,
                 index,
-                source.source,
+                source.axis.axis.source,
                 &projection,
                 dest_axis_side,
                 origin,
@@ -249,7 +243,6 @@ fn append_borrowed_secondary_grid_lines(
     }
     Ok(())
 }
-
 fn append_borrowed_grid_lines(
     grid: &GridLines,
     side: usize,

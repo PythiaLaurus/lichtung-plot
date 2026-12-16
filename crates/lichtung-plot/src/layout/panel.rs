@@ -360,10 +360,10 @@ pub(crate) struct BorrowedAxisSource {
     pub(crate) minor_source_indices: Option<Vec<usize>>,
 }
 
-/// Frozen supplier-side primary axis state retained by a winning panel for
+/// Frozen supplier-side axis state retained by a winning panel for
 /// finalized `Axis::from_panel` and `Ticks::major`/`Ticks::minor` copies.
 #[derive(Debug, Clone)]
-pub(crate) struct FrozenPrimaryAxis {
+pub(crate) struct FrozenAxis {
     pub(crate) mapping: BorrowedAxisMapping,
     pub(crate) category_count: Option<usize>,
     pub(crate) nonlinear: bool,
@@ -372,6 +372,106 @@ pub(crate) struct FrozenPrimaryAxis {
     pub(crate) axis: Axis,
     pub(crate) major_scaled: Option<SharedScaled>,
     pub(crate) minor_scaled: Option<SharedScaled>,
+}
+
+impl FrozenAxis {
+    pub(crate) fn hidden(
+        mapping: BorrowedAxisMapping,
+        minor_supported: bool,
+        minor_has_format: bool,
+    ) -> Self {
+        Self {
+            mapping,
+            category_count: None,
+            nonlinear: false,
+            minor_supported,
+            minor_has_format,
+            axis: Axis {
+                label: None,
+                ticks: Vec::new(),
+                minor_ticks: Vec::new(),
+                minor_numeric: None,
+                tick_labels_visible: false,
+                category_labels: crate::coordinates::CategoryLabelSelection::all(),
+                explicit_ticks: false,
+                assigned_tick_width: None,
+                assigned_cells: None,
+                source: crate::layout::TickSource::EXACT,
+                numeric: None,
+                temporal_context: None,
+            },
+            major_scaled: None,
+            minor_scaled: None,
+        }
+    }
+
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        clippy::too_many_arguments,
+        reason = "assembles one frozen secondary axis from its single measurement capture"
+    )]
+    pub(crate) fn from_secondary(
+        visible: bool,
+        mapping: BorrowedAxisMapping,
+        minor_supported: bool,
+        minor_has_format: bool,
+        title: Option<crate::Text>,
+        major: Vec<BorrowedSecondaryTick>,
+        minor: Vec<BorrowedSecondaryMinorTick>,
+        major_numeric: Option<&std::sync::Arc<crate::numeric::set::FormattedSet>>,
+        minor_numeric: Option<&std::sync::Arc<crate::numeric::set::FormattedSet>>,
+        temporal_context: Option<&crate::Text>,
+        source: crate::layout::TickSource,
+        explicit_ticks: bool,
+    ) -> crate::Result<Self> {
+        let detached = |set: Option<&std::sync::Arc<crate::numeric::set::FormattedSet>>| {
+            set.map(|set| set.try_copy_detached().map(std::sync::Arc::new))
+                .transpose()
+        };
+        let ticks = crate::data::source::collect_source(major.into_iter().map(|tick| {
+            Ok(crate::layout::DisplayTick {
+                position: tick.position,
+                scaled: Some(tick.scaled),
+                label: tick.label,
+            })
+        }))?;
+        let mut minor_ticks = Vec::new();
+        let mut scaled = Vec::new();
+        crate::data::source::reserve_source(&mut minor_ticks, minor.len())?;
+        crate::data::source::reserve_source(&mut scaled, minor.len())?;
+        for tick in minor {
+            minor_ticks.push(crate::layout::AxisTick::new(tick.position, tick.label));
+            scaled.push(tick.scaled);
+        }
+        let minor_scaled = if scaled.is_empty() {
+            None
+        } else {
+            Some(SharedScaled::from_vec(scaled)?)
+        };
+        Ok(Self {
+            mapping,
+            category_count: None,
+            nonlinear: false,
+            minor_supported,
+            minor_has_format,
+            axis: Axis {
+                label: title,
+                ticks,
+                minor_ticks,
+                minor_numeric: detached(minor_numeric)?,
+                tick_labels_visible: visible,
+                category_labels: crate::coordinates::CategoryLabelSelection::all(),
+                explicit_ticks,
+                assigned_tick_width: None,
+                assigned_cells: None,
+                source,
+                numeric: detached(major_numeric)?,
+                temporal_context: temporal_context.map(crate::Text::try_copy).transpose()?,
+            },
+            major_scaled: None,
+            minor_scaled,
+        })
+    }
 }
 
 /// Frozen normalized mapping retained from a supplier secondary axis when borrowed.
@@ -407,22 +507,12 @@ pub(crate) struct BorrowedSecondaryPicking {
     pub(crate) minor_operands: Option<UnlabelledOperands>,
 }
 
-/// Supplier-side frozen state retained only for secondary Plot axes actively borrowed by
-/// `Axis::from_panel` or `GridLines`.
-#[derive(Debug)]
-pub(crate) struct BorrowedSecondaryAxis {
-    pub(crate) side: crate::coordinates::AxisSide,
-    pub(crate) index: usize,
+/// Frozen secondary-axis state retained for finalized compose copies and
+/// live Canvas secondary borrows.
+#[derive(Debug, Clone)]
+pub(crate) struct FrozenSecondaryAxis {
     pub(crate) visible: bool,
-    pub(crate) title: Option<crate::Text>,
-    pub(crate) mapping: BorrowedAxisMapping,
-    pub(crate) major: Vec<BorrowedSecondaryTick>,
-    pub(crate) minor: Vec<BorrowedSecondaryMinorTick>,
-    pub(crate) major_numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
-    pub(crate) minor_numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
-    pub(crate) temporal_context: Option<crate::Text>,
-    pub(crate) source: crate::layout::TickSource,
-    pub(crate) explicit_ticks: bool,
+    pub(crate) axis: FrozenAxis,
     pub(crate) picking: Option<BorrowedSecondaryPicking>,
 }
 

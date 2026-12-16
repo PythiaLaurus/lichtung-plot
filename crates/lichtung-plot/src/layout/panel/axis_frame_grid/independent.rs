@@ -592,7 +592,7 @@ impl AxisSource {
     pub(crate) fn measure_borrowed_frozen(
         &self,
         panel: PixelRect,
-        source: &crate::layout::panel::FrozenPrimaryAxis,
+        source: &crate::layout::panel::FrozenAxis,
         theme: &TextRequestContext<'_, '_>,
         operation: &crate::font::canonical::OperationContext,
         owner: &crate::layout::PanelPath,
@@ -666,188 +666,100 @@ impl AxisSource {
         if !self.visible {
             return Ok(None);
         }
-        let AxisRef::Secondary {
-            side: sec_side,
-            index,
-        } = reference
-        else {
+        let AxisRef::Secondary { .. } = reference else {
             return Err(Error::Render(
                 "secondary measurement requires a secondary axis reference".into(),
             )
             .into());
         };
-        let source = supplier
-            .borrowed_secondary
+        let captured = supplier
+            .secondary_axes
             .as_deref()
-            .and_then(|axes| {
-                axes.iter()
-                    .find(|axis| axis.side == *sec_side && axis.index == *index)
-            })
+            .and_then(|axes| axes.iter().find(|entry| &entry.axis == reference))
             .ok_or_else(|| {
                 Error::Render("borrowed secondary axis source was not captured".into())
             })?;
+        let source = &captured.frozen;
         if !source.visible {
             return Ok(None);
         }
         let horizontal = self.side.is_horizontal();
         let side = self.orientation();
-        let labels = self.parts.labels && !theme.tick_text_appearance(side).hidden();
-        let major_labels = self.major_labels(theme);
         let capture_picking = operation.pick_collector.is_some();
-        let major_source: &[crate::layout::panel::BorrowedSecondaryTick] =
-            if self.minor_only { &[] } else { &source.major };
-        let ticks = crate::data::source::collect_source(major_source.iter().map(|tick| {
-            let label = if major_labels {
-                tick.label.try_copy()?
-            } else if tick.label.empty_tick() {
-                crate::Text::new("")
-            } else {
-                tick.label.appearance_only()
-            };
-            Ok(crate::layout::DisplayTick {
-                position: tick.position,
-                scaled: Some(tick.scaled),
-                label,
-            })
-        }))?;
-        let minor_source: &[crate::layout::panel::BorrowedSecondaryMinorTick] =
-            if self.borrowed_major_only() {
-                &[]
-            } else {
-                &source.minor
-            };
-        let minor_ticks = crate::data::source::collect_source(minor_source.iter().map(|tick| {
-            let label = if labels {
-                crate::data::source::copy_source_string(&tick.label)?
-            } else {
-                String::new()
-            };
-            Ok(crate::layout::AxisTick::new(tick.position, label))
-        }))?;
-        let minor_scaled =
-            crate::data::source::collect_source(minor_source.iter().map(|tick| Ok(tick.scaled)))?;
-        let major_numeric = if major_labels && !ticks.is_empty() {
-            source.major_numeric.clone()
-        } else {
-            None
-        };
-        let minor_numeric = if labels && !minor_ticks.is_empty() {
-            source.minor_numeric.clone()
-        } else {
-            None
-        };
-        let temporal_context = if major_labels {
-            source
-                .temporal_context
-                .as_ref()
-                .map(crate::Text::try_copy)
-                .transpose()?
-        } else {
-            None
-        };
-        admit_borrowed_text(
+        let built = self.build_borrowed_axis(
+            BorrowedBuild {
+                axis: &source.axis.axis,
+                capture: None,
+                major_scaled: None,
+                minor_scaled: source.axis.minor_scaled.as_deref(),
+                nonlinear: false,
+                side,
+                capture_picking: false,
+            },
             theme,
-            side,
-            source.explicit_ticks,
-            major_labels,
-            labels,
-            &ticks,
-            major_numeric.as_deref(),
-            &minor_ticks,
-            minor_numeric.as_deref(),
-            temporal_context.as_ref(),
-            None,
         )?;
-        let title = if self.parts.title {
-            self.borrowed_title_override()
-                .or(source.title.as_ref())
-                .map(crate::Text::try_copy)
-                .transpose()?
+        let tick_picking = if capture_picking {
+            let picking = source.picking.as_ref();
+            let temporal_major = if source.axis.axis.ticks.is_empty() {
+                None
+            } else {
+                picking
+                    .and_then(|picking| picking.temporal_major.as_deref())
+                    .map(|values| {
+                        crate::data::source::collect_source(values.iter().cloned().map(Ok))
+                    })
+                    .transpose()?
+            };
+            let temporal_source_indices = if temporal_major.is_some() {
+                picking
+                    .and_then(|picking| picking.temporal_source_indices.as_deref())
+                    .map(|indices| {
+                        crate::data::source::collect_source(indices.iter().copied().map(Ok))
+                    })
+                    .transpose()?
+            } else {
+                None
+            };
+            let unlabelled_major = if !source.axis.axis.ticks.is_empty() && temporal_major.is_none()
+            {
+                picking
+                    .and_then(|picking| picking.major_operands.as_ref())
+                    .map(picking::try_copy_unlabelled)
+                    .transpose()?
+            } else {
+                None
+            };
+            let unlabelled_minor = if source.axis.axis.minor_ticks.is_empty() {
+                None
+            } else {
+                picking
+                    .and_then(|picking| picking.minor_operands.as_ref())
+                    .map(picking::try_copy_unlabelled)
+                    .transpose()?
+            };
+            picking::AxisTickPickData::capture(
+                true,
+                temporal_major,
+                temporal_source_indices,
+                None,
+                unlabelled_major,
+                unlabelled_minor,
+                &built.axis.minor_ticks,
+                built.axis.minor_numeric.as_deref(),
+                None,
+            )?
         } else {
             None
         };
-        let (temporal_major, temporal_source_indices, unlabelled_major, unlabelled_minor) =
-            if capture_picking {
-                let picking = source.picking.as_ref();
-                let temporal_major = if major_source.is_empty() {
-                    None
-                } else {
-                    picking
-                        .and_then(|p| p.temporal_major.as_deref())
-                        .map(|values| {
-                            crate::data::source::collect_source(values.iter().cloned().map(Ok))
-                        })
-                        .transpose()?
-                };
-                let temporal_source_indices = if temporal_major.is_some() {
-                    picking
-                        .and_then(|p| p.temporal_source_indices.as_deref())
-                        .map(|indices| {
-                            crate::data::source::collect_source(indices.iter().copied().map(Ok))
-                        })
-                        .transpose()?
-                } else {
-                    None
-                };
-                let unlabelled_major = if !major_source.is_empty() && temporal_major.is_none() {
-                    picking
-                        .and_then(|p| p.major_operands.as_ref())
-                        .map(picking::try_copy_unlabelled)
-                        .transpose()?
-                } else {
-                    None
-                };
-                let unlabelled_minor = if minor_source.is_empty() {
-                    None
-                } else {
-                    picking
-                        .and_then(|p| p.minor_operands.as_ref())
-                        .map(picking::try_copy_unlabelled)
-                        .transpose()?
-                };
-                (
-                    temporal_major,
-                    temporal_source_indices,
-                    unlabelled_major,
-                    unlabelled_minor,
-                )
-            } else {
-                (None, None, None, None)
-            };
-        let tick_picking = picking::AxisTickPickData::capture(
-            capture_picking,
-            temporal_major,
-            temporal_source_indices,
-            None,
-            unlabelled_major,
-            unlabelled_minor,
-            &minor_ticks,
-            minor_numeric.as_deref(),
-            None,
-        )?;
-        let axis = Axis {
-            label: title,
-            ticks,
-            minor_ticks,
-            minor_numeric,
-            tick_labels_visible: labels,
-            category_labels: crate::coordinates::CategoryLabelSelection::all(),
-            explicit_ticks: source.explicit_ticks,
-            assigned_tick_width: None,
-            assigned_cells: None,
-            source: source.source,
-            numeric: major_numeric,
-            temporal_context,
-        };
-        let projection = Projection::from_borrowed_mapping(horizontal, panel, &source.mapping)?;
-        let minor_scaled = (!minor_scaled.is_empty()).then_some(minor_scaled.as_slice());
+        let projection =
+            Projection::from_borrowed_mapping(horizontal, panel, &source.axis.mapping)?;
         self.freeze_panel_plan(
             panel,
             &projection,
             side,
             reference.clone(),
-            &axis,
-            minor_scaled,
+            &built.axis,
+            built.minor_scaled,
             tick_picking,
             theme,
             operation,
@@ -1038,7 +950,7 @@ impl AxisSource {
     pub(crate) fn fixed_borrowed_parallel_span(
         &self,
         theme: &TextRequestContext<'_, '_>,
-        source: &crate::layout::panel::FrozenPrimaryAxis,
+        source: &crate::layout::panel::FrozenAxis,
         scope: &FitScope,
     ) -> Result<Option<f64>> {
         if !self.visible {
@@ -1065,11 +977,12 @@ impl AxisSource {
         let mut labels: Vec<(f64, i64, i64, i64)> = Vec::new();
         if major_visible && !source.axis.ticks.is_empty() {
             let ticks = &source.axis.ticks;
-            let scaled = if source.nonlinear {
-                validated_scaled(source.major_scaled.as_deref(), ticks.len(), true, "major")?
-            } else {
-                None
-            };
+            let scaled = validated_scaled(
+                source.major_scaled.as_deref(),
+                ticks.len(),
+                source.nonlinear,
+                "major",
+            )?;
             let categorical = source.axis.source == crate::layout::TickSource::SUPPLIED;
             let eligible = if categorical {
                 crate::data::source::collect_source(
@@ -1098,11 +1011,12 @@ impl AxisSource {
         }
         if minor_visible && !source.axis.minor_ticks.is_empty() {
             let ticks = &source.axis.minor_ticks;
-            let scaled = if source.nonlinear {
-                validated_scaled(source.minor_scaled.as_deref(), ticks.len(), true, "minor")?
-            } else {
-                None
-            };
+            let scaled = validated_scaled(
+                source.minor_scaled.as_deref(),
+                ticks.len(),
+                source.nonlinear,
+                "minor",
+            )?;
             let standard = self.layout_inputs(theme)?;
             crate::data::source::reserve_source(&mut labels, ticks.len())?;
             for (index, tick) in ticks.iter().enumerate() {
@@ -1274,12 +1188,16 @@ pub(super) fn validated_scaled<'a>(
     if expected_len == 0 {
         return Ok(None);
     }
-    if nonlinear && values.is_none_or(|scaled| scaled.len() != expected_len) {
-        return Err(Error::Render(
+    match values {
+        Some(values) if values.len() == expected_len => Ok(Some(values)),
+        Some(_) => Err(Error::Render(
             format!("borrowed nonlinear axis missing supplier scaled {kind} coordinates").into(),
-        ));
+        )),
+        None if nonlinear => Err(Error::Render(
+            format!("borrowed nonlinear axis missing supplier scaled {kind} coordinates").into(),
+        )),
+        None => Ok(None),
     }
-    Ok(values)
 }
 
 fn borrowed_major_payload(
