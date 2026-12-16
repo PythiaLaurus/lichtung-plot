@@ -110,20 +110,26 @@ impl EffectiveScaleOverrides {
         let mut out = Self::default();
         let root = crate::layout::PanelPath::root();
         let mut apply_panel = |target: &crate::layout::PanelPath| {
-            for ((idx, (panel, slot, ch, comp)), &dom) in &reconciled.numeric_domains {
-                if *idx == panel_idx && panel == target {
-                    out.numeric_domains.insert((*slot, *ch, *comp), dom);
+            if let Some(entries) = reconciled.numeric_domains.get(&panel_idx) {
+                for ((panel, slot, ch, comp), &dom) in entries {
+                    if panel == target {
+                        out.numeric_domains.insert((*slot, *ch, *comp), dom);
+                    }
                 }
             }
-            for ((idx, (panel, slot, ch, comp)), order) in &reconciled.categorical_orders {
-                if *idx == panel_idx && panel == target {
-                    out.categorical_orders
-                        .insert((*slot, *ch, *comp), order.clone());
+            if let Some(entries) = reconciled.categorical_orders.get(&panel_idx) {
+                for ((panel, slot, ch, comp), order) in entries {
+                    if panel == target {
+                        out.categorical_orders
+                            .insert((*slot, *ch, *comp), order.clone());
+                    }
                 }
             }
-            for ((idx, (panel, slot, ch, comp)), &gid) in &reconciled.full_groups {
-                if *idx == panel_idx && panel == target {
-                    out.full_groups.insert((*slot, *ch, *comp), gid);
+            if let Some(entries) = reconciled.full_groups.get(&panel_idx) {
+                for ((panel, slot, ch, comp), &gid) in entries {
+                    if panel == target {
+                        out.full_groups.insert((*slot, *ch, *comp), gid);
+                    }
                 }
             }
             host_source.collect_normalized_color_formats_for_panel(target, &mut out.color_formats);

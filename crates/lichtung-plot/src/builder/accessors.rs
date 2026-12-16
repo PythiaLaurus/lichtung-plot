@@ -1473,22 +1473,6 @@ impl PlotDescription {
             .copied()
     }
 
-    pub(crate) fn set_shared_channel_domain_for(
-        &mut self,
-        key: crate::scales::resolve::SharedScaleKey,
-        domain: (f64, f64),
-    ) {
-        self.payload_mut()
-            .shared_channel_domains
-            .insert(key, domain);
-    }
-
-    pub(crate) fn clear_shared_channel_domains(&mut self) {
-        if !self.payload.shared_channel_domains.is_empty() {
-            self.payload_mut().shared_channel_domains.clear();
-        }
-    }
-
     pub(crate) fn shared_secondary_range(
         &self,
         axis: &crate::coordinates::AxisRef,
@@ -1507,18 +1491,15 @@ impl PlotDescription {
                     crate::scales::resolve::resolve_plot_scale(self, sref, true).map(|r| (0, r))
                 })
             {
-                if let Some(&dom) = reconciled
-                    .numeric_domains
-                    .get(&(0, resolved.scoped_key.clone()))
-                    .or_else(|| {
-                        let root_key = (
-                            crate::layout::PanelPath::root(),
-                            resolved.key.0,
-                            resolved.key.1,
-                            resolved.key.2,
-                        );
-                        reconciled.numeric_domains.get(&(0, root_key))
-                    })
+                let root_key = (
+                    crate::layout::PanelPath::root(),
+                    resolved.key.0,
+                    resolved.key.1,
+                    resolved.key.2,
+                );
+                if let Some(dom) = reconciled
+                    .numeric_domain(0, &resolved.scoped_key)
+                    .or_else(|| reconciled.numeric_domain(0, &root_key))
                 {
                     return Some(dom);
                 }

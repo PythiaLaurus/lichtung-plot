@@ -222,9 +222,7 @@ impl Canvas {
             )?;
         }
         if touches_scale_channel && !staged.scale_groups.is_empty() {
-            let reconciled = staged.reconcile_all_scale_groups(&staged.scale_groups)?;
-            let placements = std::sync::Arc::make_mut(&mut staged.placements);
-            Self::install_reconciled_scales(placements, &reconciled);
+            super::scale::validate_after_edit(&staged)?;
         }
         self = staged;
         Ok(self)

@@ -1629,9 +1629,11 @@ impl<K: crate::kind::Marker> Plot<K> {
         let payload = self.description.payload_mut();
         payload.scale_groups = staged;
         payload.shared_channel_domains.clear();
-        for ((_, (panel, slot, ch, comp)), dom) in reconciled.numeric_domains {
-            if panel.steps().is_empty() {
-                payload.shared_channel_domains.insert((slot, ch, comp), dom);
+        for entries in reconciled.numeric_domains.into_values() {
+            for ((panel, slot, ch, comp), dom) in entries {
+                if panel.steps().is_empty() {
+                    payload.shared_channel_domains.insert((slot, ch, comp), dom);
+                }
             }
         }
         Ok(self)

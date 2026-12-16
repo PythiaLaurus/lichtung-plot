@@ -2924,14 +2924,22 @@ component address; a child's local `(0, 0)` is never treated as the root.
 Frozen projection lookup and inverse projection reuse the accepted global
 projection without re-running shared or projection callbacks.
 
-Each nested Canvas level resolves and prepares its own `scale_group`
-declarations against that level's direct panels in the same operation,
-preserving the existing `Full`/`Domain`, intra-Plot transitivity, continuous
-and component domains, categorical order and mapping, alias/conflict
-validation, named/span/free-panel, replace and clear contracts. Sibling
-subtrees and the parent retain independent local panel indices, group ordinals
-and effective scale overrides, so repeated local names or `#0` groups never
-cross-contaminate another level.
+`scale_group`, `scale_group_channel_with`, `scale_group_with(ScaleRef)` and
+`get_scale` resolve `PanelPath`s relative to the declaring Canvas level:
+single-step paths address a direct plot at that level, while multi-step paths
+drill through nested Canvas owners (normalizing `Cell`/`Named`/`Free` panel
+aliases) and pass the remaining plot-local subpath to the actual descendant
+Plot. When a declared group crosses Canvas levels, one tree-level
+reconciliation combines all ancestor, descendant and Plot-owned groups over
+registered plot occurrences (multiple mounts of the same child Canvas remain
+distinct occurrences); otherwise the existing per-level fast path remains.
+Transitive `Full`/`Domain` sharing preserves each group's identity, numeric
+domains, categorical order and mapping, guides, and `Full` deduplication, while
+`get_scale`, replace, `clear_scale_groups` and `clear_scale_group` recompute
+from the current declaration tree without mutating captured child Canvas
+values or unrelated sibling mounts. Wrong-level paths, non-anchor cells,
+duplicate resolved aliases, and explicit-domain or mapping conflicts reject
+atomically.
 
 Nested Canvases intentionally reject unsupported structures at addition or
 preparation time instead of dropping them: authored legend panels, shared

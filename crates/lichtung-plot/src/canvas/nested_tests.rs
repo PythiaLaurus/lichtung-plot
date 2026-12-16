@@ -385,3 +385,48 @@ fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<
     assert_eq!([left_mid, right_mid], [root_mid; 2]);
     Ok(())
 }
+
+#[test]
+fn nested_canvas_scale_groups_merge_across_levels_without_mount_leak() -> crate::Result<()> {
+    use crate::elements::LayerSlot;
+    use crate::scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare};
+    let plot = |vals| scatter().point_color(ColorChannel::numeric(NumericValues::new("v", vals)));
+    let child = |vals: [[f64; 3]; 2], share: ScaleShare| -> crate::Result<Canvas> {
+        Canvas::grid(1, 2)?
+            .panel(0, 0, plot(vals[0]))?
+            .panel(0, 1, plot(vals[1]))?
+            .name_panel(0, 0, "west")?
+            .name_panel(0, 1, "east")?
+            .scale_group_channel_with(share, ScaleChannel::PointColor, ["west", "east"])
+    };
+    let a = child([[0.0, 50.0, 0.0], [50.0, 100.0, 50.0]], ScaleShare::Domain)?;
+    let b = child([[40.0, 50.0, 40.0], [50.0, 140.0, 50.0]], ScaleShare::Full)?;
+    let root = Canvas::grid(1, 3)?
+        .subgrid(0, 0, &a)?
+        .name_panel(0, 0, "A")?
+        .subgrid(0, 1, &b)?
+        .name_panel(0, 1, "B")?
+        .subgrid(0, 2, &b)?
+        .name_panel(0, 2, "C")?;
+    let sref = |panel: PanelPath| ScaleRef::at(panel, LayerSlot::Primary, ScaleChannel::PointColor);
+    let path = |outer: &str, inner: &str| PanelPath::from(outer).panel_named(inner);
+    let domain =
+        |canvas: &Canvas, outer: &str, inner: &str| canvas.get_scale(&sref(path(outer, inner)));
+    let grouped = root.scale_group_with(
+        ScaleShare::Domain,
+        [sref(path("A", "west")), sref(path("B", "east"))],
+    )?;
+    for (outer, inner) in [("A", "west"), ("A", "east"), ("B", "west"), ("B", "east")] {
+        assert_eq!(domain(&grouped, outer, inner), Some((0.0, 140.0)));
+    }
+    assert_eq!(domain(&grouped, "C", "west"), Some((40.0, 140.0)));
+    let captured = a.get_scale(&sref(PanelPath::from("west")));
+    assert_eq!(captured, Some((0.0, 100.0)));
+    let cleared = grouped.clone().clear_scale_group(0)?;
+    assert_eq!(domain(&cleared, "A", "east"), Some((0.0, 100.0)));
+    assert_eq!(domain(&cleared, "B", "west"), Some((40.0, 140.0)));
+    assert_eq!(domain(&cleared, "C", "east"), Some((40.0, 140.0)));
+    let all = grouped.clear_scale_groups();
+    assert_eq!(domain(&all, "A", "west"), Some((0.0, 100.0)));
+    Ok(())
+}
