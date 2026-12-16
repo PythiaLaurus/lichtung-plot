@@ -1,6 +1,7 @@
 use super::assets::sample;
 use lichtung_plot::{
     composition::{compose, Composite, ImageAsset, ObjectFit, Placement},
+    errors::{DiagnosticKind, FitKind},
     layout::InkExtent,
     output::Format,
     text::TextTarget,
@@ -27,12 +28,17 @@ fn direct_text_keeps_prose_viewport_ink_and_constraints() -> lichtung_plot::Resu
     };
     let reflow = base.compose([Placement::boxed(&text, (10., 10., 120., 90.))?])?;
     let fit =
-        base.compose([Placement::boxed(&text, (10., 10., 40., 20.))?.fit(ObjectFit::Contain)])?;
+        base.compose([Placement::boxed(&text, (10., 10., 120., 90.))?.fit(ObjectFit::Contain)])?;
     assert!(count(&reflow) > 1 && count(&fit) == 1);
     let miss = base.compose([Placement::boxed(
         Text::new("unbreakable"),
         (10., 10., 30., 40.),
     )?]);
-    assert!(miss.unwrap_err().to_string().contains("hard unbroken text"));
+    let error = miss.unwrap_err();
+    let diagnostic = error.diagnostic().expect("layout conflict");
+    let DiagnosticKind::LayoutConflict { reason } = diagnostic.kind() else {
+        panic!("expected layout conflict");
+    };
+    assert_eq!(reason.kind, FitKind::Text);
     Ok(())
 }

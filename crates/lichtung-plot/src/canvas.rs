@@ -4327,37 +4327,13 @@ impl Canvas {
                 )?;
             }
             let Some(panel) = panel else { continue };
-            let address = root.child(
-                crate::layout::AddressRole::TextPanelContent,
-                u32::try_from(index)
-                    .map_err(|_| Error::Render("text-panel census index overflowed".into()))?,
+            panel.append_census_requirements(
+                request,
+                &root,
+                index,
+                requirements,
+                prepared_stage,
             )?;
-            let typography = request.typography.get_composition();
-            for (slot, role, source, appearance) in [
-                (
-                    crate::layout::AddressRole::TextPanelTitle,
-                    crate::layout::PreparedTextRole::Header,
-                    panel.title.as_ref(),
-                    typography.get_text_panel_title(),
-                ),
-                (
-                    crate::layout::AddressRole::TextPanelBody,
-                    crate::layout::PreparedTextRole::Body,
-                    Some(&panel.body),
-                    typography.get_body(),
-                ),
-            ] {
-                let Some(source) = source else { continue };
-                crate::layout::PreparedTextRequirement::push_authored(
-                    requirements,
-                    address.child(slot, 0)?,
-                    role,
-                    Some(source),
-                    appearance,
-                    true,
-                    Some(prepared_stage),
-                )?;
-            }
         }
 
         for (index, plot) in self.placements.plots().enumerate() {

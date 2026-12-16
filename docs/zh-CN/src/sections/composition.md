@@ -138,8 +138,9 @@ comp.svg("plate")
 
 `Text` 和 `TextPanel` 也可直接放置，无需内部包装 Canvas。
 `Text` 只使用正文角色，`TextPanel` 保留标题和正文两部分。
-`box` 未显式给 `fit` 时按目标约束重排正文；显式 `fit` 先按自然视口布局，
-再整体缩放。
+独立的单段文字只保留 TextPanel 自身正文内边距（body padding），不借用 Canvas
+外层 `root_padding`。`box` 未显式给 `fit` 时按目标约束重排正文；显式 `fit`
+先按自然视口布局，再整体缩放。
 
 ```python
 from lichtung_plot import Text

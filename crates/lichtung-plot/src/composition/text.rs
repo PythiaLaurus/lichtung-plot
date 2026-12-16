@@ -44,6 +44,7 @@ fn plan_prose(
             source.append_census_requirements(
                 &context,
                 &ComponentAddress::root(),
+                0,
                 &mut requirements,
                 stage,
             )?;

@@ -3,6 +3,7 @@
 import gc
 import struct
 import weakref
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -259,26 +260,58 @@ def test_direct_text_and_text_panel_compose_bind_and_recipe(tmp_path):
     import lichtung_plot as lp
     from lichtung_plot.layout import PanelPath, TextPanel
     from lichtung_plot.recipe import Recipe
+
     base = lp.Theme.publication()
     body = base.typography.composition.body
-    text = lp.Text.math("x_1", alt="ratio", style=body.copy_with(color=lp.Color.hex("#112233")))
-    asset = ImageAsset.from_svg_bytes(b"<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='200' height='100' fill='white'/></svg>")
+    text = lp.Text.math(
+        "x_1", alt="ratio", style=body.copy_with(color=lp.Color.hex("#112233")))
+    asset = ImageAsset.from_svg_bytes(
+        b"<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'>"
+        b"<rect width='200' height='100' fill='white'/></svg>")
     placed = Placement(text, at=(12, 8), width=120)
     encoded = asset.compose([placed]).encode("svg", preserve_text=True)
     assert b'aria-label="ratio"' in encoded and b"#112233" in encoded
-    assert asset.compose(TextPanel("Head", "Body"), at=(4, 4)).encode("svg", preserve_text=True).decode().count("<text ") == 2
+    panel = asset.compose(TextPanel("Head", "Body"), at=(4, 4))
+    assert panel.encode("svg", preserve_text=True).decode().count("<text ") == 2
     path = tmp_path / "placed.toml"
     placed.recipe(path)
-    assert asset.compose(Recipe.read(path).placements()).encode("svg", preserve_text=True) == encoded
-    custom = base.copy_with(typography=base.typography.copy_with(composition=base.typography.composition.copy_with(body=body.copy_with(color=lp.Color.hex("#DD2222")))))
-    page = Canvas.grid(1, 1).size(220, 140).theme(custom).reserve(0, 0, min_width=180, min_height=100)
+    assert asset.compose(Recipe.read(path).placements()).encode(
+        "svg", preserve_text=True) == encoded
+    slot_color = "#DD2222"
+    custom_body = body.copy_with(color=lp.Color.hex(slot_color))
+    composition = base.typography.composition.copy_with(body=custom_body)
+    custom = base.copy_with(
+        typography=base.typography.copy_with(composition=composition))
+    page = Canvas.grid(1, 1).size(220, 140).theme(custom).reserve(
+        0, 0, min_width=180, min_height=100)
     page.panel(Placement(lp.Text("slot"), slot=(0, 0)))
     out = page.render()
     bind = tmp_path / "bind.toml"
-    bind.write_text("recipe_version='0.5.0'\n[bindings.page]\n[bindings.note]\n[bindings.panel]\n[base]\nfrozen={binding='page'}\n[[placements]]\nnative={binding='note'}\nat=[4,4]\n[[placements]]\nnative={binding='panel'}\nat=[4,40]\n")
-    bound = Recipe.read(bind).composition({"page": out, "note": lp.Text("bound"), "panel": TextPanel("Heading", "Body")}).compose().encode("svg", preserve_text=True).decode()
+    bind.write_text(
+        "recipe_version='0.5.0'\n"
+        "[bindings.page]\n[bindings.note]\n[bindings.panel]\n"
+        "[base]\nfrozen={binding='page'}\n"
+        "[[placements]]\nnative={binding='note'}\nat=[4,4]\n"
+        "[[placements]]\nnative={binding='panel'}\nat=[4,40]\n"
+    )
+    plan = Recipe.read(bind).composition({
+        "page": out,
+        "note": lp.Text("bound"),
+        "panel": TextPanel("Heading", "Body"),
+    })
+    bound = plan.compose().encode("svg", preserve_text=True).decode()
     assert all(term in bound for term in ("bound", "Heading", "Body"))
-    composed = out.compose(lp.Text("independent"), at=(10, 10)).encode("svg", preserve_text=True).decode()
-    assert "#DD2222" in composed and 'fill="#000000"' in composed
+    composed = out.compose(lp.Text("independent"), at=(10, 10)).encode(
+        "svg", preserve_text=True).decode()
+    fills = {
+        node.text: node.attrib.get("fill")
+        for node in ET.fromstring(composed).iter(
+            "{http://www.w3.org/2000/svg}text")
+    }
+    assert fills["slot"] == slot_color
+    publication = body.color
+    assert fills["independent"] == (
+        f"#{publication.red:02X}{publication.green:02X}{publication.blue:02X}")
     with pytest.raises(lp.DataError, match="projection_from"):
-        asset.compose(Placement(lp.Text("x"), at=(0, 0), projection_from=PanelPath.root()))
+        asset.compose(Placement(
+            lp.Text("x"), at=(0, 0), projection_from=PanelPath.root()))

@@ -163,8 +163,10 @@ comp.svg("plate")
 
 `Text` and `TextPanel` can also be placed directly without a wrapper Canvas.
 A `Text` supplies only the body role, while `TextPanel` keeps both title and
-body. Box placement without `fit` relayouts prose under the target constraints;
-explicit `fit` lays out the natural viewport first and then scales it.
+body. Standalone prose keeps the TextPanel body's own padding and does not add
+Canvas outer `root_padding`. Box placement without `fit` relayouts prose under
+the target constraints; explicit `fit` lays out the natural viewport first and
+then scales it.
 
 ```python
 from lichtung_plot import Text

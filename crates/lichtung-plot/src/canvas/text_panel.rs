@@ -27,10 +27,15 @@ impl PanelProse {
         &self,
         request: &crate::text::TextRequestContext<'_, '_>,
         owner: &ComponentAddress,
+        index: usize,
         requirements: &mut Vec<PreparedTextRequirement>,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
     ) -> Result<(), Error> {
-        let address = owner.child(AddressRole::TextPanelContent, 0)?;
+        let address = owner.child(
+            AddressRole::TextPanelContent,
+            u32::try_from(index)
+                .map_err(|_| Error::Render("text-panel census index overflowed".into()))?,
+        )?;
         let typography = request.typography.get_composition();
         for (slot, role, source, appearance) in [
             (
