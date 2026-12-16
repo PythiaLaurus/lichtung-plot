@@ -23,6 +23,16 @@ fn image(width: u32, height: u32, pixel: [u8; 4]) -> ImageAsset {
     .unwrap()
 }
 
+fn color_near(
+    pixels: &lichtung_plot::output::PixelBuffer,
+    point: (f64, f64),
+    color: [u8; 4],
+) -> bool {
+    (-3..=3).any(|dx| {
+        (-3..=3).any(|dy| sample(pixels, point.0 + f64::from(dx), point.1 + f64::from(dy)) == color)
+    })
+}
+
 #[test]
 fn expansion_uses_actual_png_alpha_and_clipped_support() {
     let base = image(40, 30, [255; 4]);
@@ -458,23 +468,16 @@ fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Re
     let composed = frame
         .output()
         .compose([Placement::boxed(&layer, area)?.projection_from(PanelPath::root())])?;
+    let svg = composed.encode(Format::svg().preserve_text(true))?;
     let used = calls.lock().unwrap().clone();
     assert_eq!(used.len(), 1, "unexpected forward calls: {used:?}");
     assert_eq!(used[0].to_bits(), 2.0_f64.to_bits());
-    let svg = composed.encode(Format::svg().preserve_text(true))?;
-    assert_eq!(calls.lock().unwrap().len(), 1);
     assert!(!String::from_utf8_lossy(&svg).contains("PRIVATE DONOR"));
-    let pixels = composed.pixels()?;
-    let hit = (-3..=3).any(|dx| {
-        (-3..=3).any(|dy| {
-            sample(
-                &pixels,
-                expected.0 + f64::from(dx),
-                expected.1 + f64::from(dy),
-            ) == [253, 7, 111, 255]
-        })
-    });
-    assert!(hit, "missing projected red mark near {expected:?}");
+    assert!(color_near(
+        &composed.pixels()?,
+        expected,
+        [253, 7, 111, 255]
+    ));
     Ok(())
 }
 
@@ -512,16 +515,7 @@ fn projected_scientific_layer_reuses_frozen_temporal_axis() -> lichtung_plot::Re
         .pixels()?;
     for (ts, y) in [(at(2)?, 20.), (at(9)?, 80.)] {
         let expected = frame.project((ts, y))?.expect("projected instant point");
-        let hit = (-3..=3).any(|dx| {
-            (-3..=3).any(|dy| {
-                sample(
-                    &pixels,
-                    expected.0 + f64::from(dx),
-                    expected.1 + f64::from(dy),
-                ) == [253, 7, 111, 255]
-            })
-        });
-        assert!(hit, "missing projected instant mark near {expected:?}");
+        assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
     }
     let numeric = Plot::scatter(
         NumericValues::new("t", [2., 9.]),
@@ -562,16 +556,7 @@ fn projected_scientific_layer_maps_categories_by_original_key() -> lichtung_plot
         .pixels()?;
     for (x, key) in [(7., "third"), (8., "first")] {
         let expected = frame.project((x, key))?.expect("projected category point");
-        let hit = (-3..=3).any(|dx| {
-            (-3..=3).any(|dy| {
-                sample(
-                    &pixels,
-                    expected.0 + f64::from(dx),
-                    expected.1 + f64::from(dy),
-                ) == [253, 7, 111, 255]
-            })
-        });
-        assert!(hit, "missing projected category mark for {key:?}");
+        assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
     }
     let unknown = Plot::beeswarm_colored(
         CategoryValues::new("category", ["first", "absent"])?,
