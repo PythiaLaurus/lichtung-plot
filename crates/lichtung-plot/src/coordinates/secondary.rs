@@ -644,22 +644,7 @@ impl AxisOptions {
 
     /// Set explicit numeric or typed temporal ticks (`AxisTick<AxisValue>`), rejecting mixed kinds.
     pub fn axis_ticks(self, ticks: Vec<AxisTick<crate::coordinates::AxisValue>>) -> Result<Self> {
-        if ticks.is_empty() {
-            return Err(Error::Data("explicit ticks must not be empty".into()));
-        }
-        let first_disc = std::mem::discriminant(&ticks[0].position);
-        for (idx, t) in ticks.iter().enumerate() {
-            if std::mem::discriminant(&t.position) != first_disc {
-                return Err(Error::Data(
-                    format!(
-                        "explicit tick {idx} kind {} differs from tick 0 kind {}",
-                        t.position.type_name(),
-                        ticks[0].position.type_name()
-                    )
-                    .into(),
-                ));
-            }
-        }
+        validate_homogeneous_axis_values(ticks.iter().map(|t| &t.position))?;
         if ticks[0].position.as_numeric().is_some() {
             let num = ticks
                 .into_iter()
@@ -709,10 +694,11 @@ impl AxisOptions {
         self
     }
 
-    /// Set explicit numeric or temporal major ticks with verbatim [`Text`] labels.
-    #[must_use]
-    pub fn major(self, ticks: super::MajorTicks) -> Self {
-        ticks.apply_to_options(self)
+    /// Set explicit numeric or temporal major ticks with verbatim [`Text`] labels,
+    /// rejecting empty or mixed-kind declarations.
+    pub fn major(self, ticks: super::MajorTicks) -> Result<Self> {
+        ticks.validate_declaration()?;
+        Ok(ticks.apply_to_options(self))
     }
 
     /// Set explicit typed temporal ticks for temporal `axis_in`.
@@ -1029,6 +1015,30 @@ impl AxisOptions {
         }
         Value::from(arr)
     }
+}
+
+/// Validate that explicit tick positions are non-empty and share one [`crate::coordinates::AxisValue`] kind.
+pub(super) fn validate_homogeneous_axis_values<'a>(
+    mut positions: impl Iterator<Item = &'a crate::coordinates::AxisValue>,
+) -> Result<()> {
+    let Some(first) = positions.next() else {
+        return Err(Error::Data("explicit ticks must not be empty".into()));
+    };
+    let first_disc = std::mem::discriminant(first);
+    for (offset, position) in positions.enumerate() {
+        if std::mem::discriminant(position) != first_disc {
+            return Err(Error::Data(
+                format!(
+                    "explicit tick {} kind {} differs from tick 0 kind {}",
+                    offset + 1,
+                    position.type_name(),
+                    first.type_name()
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Validate explicit numeric ticks against a closed finite range `[lo, hi]` and open breaks.

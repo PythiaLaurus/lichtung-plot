@@ -48,6 +48,18 @@ impl MajorTicks {
         }
     }
 
+    pub(super) fn validate_declaration(&self) -> Result<()> {
+        match &self.0 {
+            ExactTicks::Numeric(ticks) if ticks.is_empty() => {
+                Err(Error::Data("explicit ticks must not be empty".into()))
+            }
+            ExactTicks::Numeric(_) => Ok(()),
+            ExactTicks::Temporal(ticks) => super::secondary::validate_homogeneous_axis_values(
+                ticks.iter().map(|t| &t.position),
+            ),
+        }
+    }
+
     pub(super) fn apply_to_options(self, options: AxisOptions) -> AxisOptions {
         match self.0 {
             ExactTicks::Temporal(ticks) => options.temporal_ticks(ticks),
@@ -279,7 +291,7 @@ impl Axis {
     /// Set the major labels. Direction changes only the projection, not their indices.
     #[must_use]
     pub fn major(mut self, ticks: MajorTicks) -> Self {
-        let options = Arc::unwrap_or_clone(self.options).major(ticks);
+        let options = ticks.apply_to_options(Arc::unwrap_or_clone(self.options));
         self.options = Arc::new(options);
         self.identity = crate::data::InstanceId::new();
         self

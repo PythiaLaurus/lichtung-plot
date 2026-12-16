@@ -213,39 +213,6 @@ impl PyUnitTransform {
     }
 }
 
-fn axis_value_kind_name(value: &core::coordinates::AxisValue) -> &'static str {
-    use core::coordinates::AxisValue;
-    match value {
-        AxisValue::Numeric(_) => "numeric",
-        AxisValue::Date(_) => "date",
-        AxisValue::Instant(_) => "instant",
-        AxisValue::Duration(_) => "duration",
-        _ => "axis value",
-    }
-}
-
-fn validate_display_ticks_declaration(
-    ticks: &[(core::coordinates::AxisValue, core::Text)],
-) -> core::Result<()> {
-    if ticks.is_empty() {
-        return Err(core::Error::Data("explicit ticks must not be empty".into()));
-    }
-    let first_disc = std::mem::discriminant(&ticks[0].0);
-    for (idx, (position, _)) in ticks.iter().enumerate() {
-        if std::mem::discriminant(position) != first_disc {
-            return Err(core::Error::Data(
-                format!(
-                    "explicit tick {idx} kind {} differs from tick 0 kind {}",
-                    axis_value_kind_name(position),
-                    axis_value_kind_name(&ticks[0].0),
-                )
-                .into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// Secondary axis declaration (`converted` or `independent`).
 #[pyclass(name = "SecondaryAxis", module = "lichtung_plot.coordinates", weakref)]
 pub(crate) struct PySecondaryAxis {
@@ -377,12 +344,13 @@ impl PySecondaryAxis {
     fn ticks(slf: &Bound<'_, Self>, ticks: &Bound<'_, PyAny>) -> PyResult<Self> {
         let py = slf.py();
         let (native, roots) = slf.try_borrow()?.snapshot(py)?;
-        let display = crate::input::display_ticks(ticks)?;
-        validate_display_ticks_declaration(&display).map_err(native_error)?;
         let options = native
             .get_options()
             .clone()
-            .major(core::coordinates::MajorTicks::exact(display));
+            .major(core::coordinates::MajorTicks::exact(
+                crate::input::display_ticks(ticks)?,
+            ))
+            .map_err(native_error)?;
         Ok(Self::from_parts(
             native.options(options).map_err(native_error)?,
             roots,
