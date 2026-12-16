@@ -2391,11 +2391,6 @@ impl Canvas {
                             "nested Canvas does not support authored legend panels".into(),
                         ));
                     }
-                    Some(placement::Payload::Fixed(_)) => {
-                        return Err(Error::Data(
-                            "nested Canvas does not support fixed or frozen panel content".into(),
-                        ));
-                    }
                     Some(placement::Payload::Plot(plot)) => {
                         if matches!(plot.kind(), PlotKind::Matrix | PlotKind::Marginal) {
                             return Err(Error::Data(
@@ -2420,6 +2415,7 @@ impl Canvas {
                     Some(
                         placement::Payload::Text(_)
                         | placement::Payload::Element(_)
+                        | placement::Payload::Fixed(_)
                         | placement::Payload::Reserved(_)
                         | placement::Payload::Vacant,
                     )
@@ -4907,7 +4903,7 @@ impl Canvas {
                     shared_allocation: shared
                         .then(|| GuideAllocation::width(grid_rect.width()))
                         .transpose()?,
-                    natural_width: false,
+                    width: tracks::WidthSizing::Assigned,
                     natural_height: true,
                 }),
             )?;
@@ -5102,7 +5098,7 @@ impl Canvas {
                         round,
                         measurements: measurements.as_deref(),
                         shared_allocation: shared_width,
-                        natural_width: false,
+                        width: tracks::WidthSizing::Assigned,
                         natural_height: false,
                     })
                     .as_ref(),
@@ -5269,7 +5265,7 @@ impl Canvas {
                     round,
                     measurements: measurements.as_deref(),
                     shared_allocation: shared_width,
-                    natural_width: false,
+                    width: tracks::WidthSizing::Assigned,
                     natural_height: false,
                 })
                 .as_ref(),

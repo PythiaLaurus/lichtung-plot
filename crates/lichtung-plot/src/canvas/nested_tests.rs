@@ -154,3 +154,44 @@ fn nested_canvas_prepares_each_registered_plot_once() -> crate::Result<()> {
     assert_eq!(after - before, 1);
     Ok(())
 }
+
+#[test]
+fn nested_canvas_fixed_and_frozen_keep_prefix_sizing_and_isolation() -> crate::Result<()> {
+    use crate::composition::{ImageAsset, PanelImage};
+    let ratio = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20"/></svg>"#,
+    )?;
+    let frozen = scatter().size(180, 120).render()?;
+    let preps = || crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
+    let before = preps();
+    let img = PanelImage::new(&ratio).size(30.0, 15.0);
+    let child = Canvas::split([crate::layout::PositionComponent::px(100.0)?], [])?
+        .panel(0, 0, &ratio)?
+        .panel(0, 1, &frozen)?
+        .name_panel(0, 1, "frozen")?
+        .panel_at(img, LayoutRect::fraction(0.5, 0.0, 0.5, 1.0)?)?;
+    let pick = Canvas::grid(1, 2)?
+        .panel(0, 0, scatter())?
+        .subgrid(0, 1, child)?
+        .name_panel(0, 1, "sub")?
+        .width(560)
+        .render_for_picking()?;
+    assert_eq!(preps() - before, 1);
+    let report = pick.output().layout_report()?;
+    let over = PanelPath::root().panel(0, 1).free_panel(0);
+    let frame = find_node(&report.nodes()[0], &over).unwrap().children()[0].allocated();
+    assert!(frame.left() > 120.0 && (frame.width(), frame.height()) == (30.0, 15.0));
+    let fpath = PanelPath::from("sub").panel_named("frozen");
+    let fr = report.rect(&RectRef::panel(&fpath))?;
+    assert!(report.rect(&RectRef::plot_area(&fpath)).is_err());
+    assert!(pick.project_in(&fpath, (1.0, 0.5)).is_err());
+    let pt = (fr.left() + fr.width() / 2.0, fr.top() + fr.height() / 2.0);
+    assert!(pick.hit_test_with_radius(pt, 12.0)?.is_empty());
+    let order = report.paint_order();
+    let pos = |p: &PanelPath| order.iter().position(|b| b.owner() == p).unwrap();
+    assert!(pos(&PanelPath::root().panel(0, 1).panel(0, 1)) < pos(&over));
+    let leaf = Canvas::grid(1, 1)?.panel(0, 0, &ratio)?;
+    let px = LayoutRect::pixels(10.0, 10.0, 160.0, 90.0)?;
+    Canvas::free().panel_at(leaf, px)?.preflight()?;
+    Ok(())
+}
