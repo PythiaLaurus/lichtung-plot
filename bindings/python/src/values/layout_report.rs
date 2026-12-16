@@ -106,19 +106,19 @@ impl PyLayoutRect {
     }
 }
 
-pub(crate) fn parse_layout_rect(value: &Bound<'_, PyAny>) -> PyResult<LayoutRect> {
+fn parse_layout_rect_field(value: &Bound<'_, PyAny>, field: &str) -> PyResult<LayoutRect> {
     if let Ok(rect) = value.extract::<PyRef<'_, PyLayoutRect>>() {
         return Ok(rect.native);
     }
     let tuple = value.cast::<PyTuple>().map_err(|_| {
-        PyTypeError::new_err(
-            "free panel rect requires a LayoutRect or a (left, top, width, height) tuple",
-        )
+        PyTypeError::new_err(format!(
+            "{field} requires a LayoutRect or a (left, top, width, height) tuple"
+        ))
     })?;
     if tuple.len() != 4 {
-        return Err(PyTypeError::new_err(
-            "free panel rect requires (left, top, width, height)",
-        ));
+        return Err(PyTypeError::new_err(format!(
+            "{field} requires (left, top, width, height)"
+        )));
     }
     LayoutRect::fraction(
         crate::input::numeric_argument(&tuple.get_item(0)?)?,
@@ -127,6 +127,14 @@ pub(crate) fn parse_layout_rect(value: &Bound<'_, PyAny>) -> PyResult<LayoutRect
         crate::input::numeric_argument(&tuple.get_item(3)?)?,
     )
     .map_err(crate::native_error)
+}
+
+pub(crate) fn parse_layout_rect(value: &Bound<'_, PyAny>) -> PyResult<LayoutRect> {
+    parse_layout_rect_field(value, "free panel rect")
+}
+
+pub(crate) fn parse_inset_rect(value: &Bound<'_, PyAny>) -> PyResult<LayoutRect> {
+    parse_layout_rect_field(value, "inset rect")
 }
 
 #[pymethods]

@@ -187,6 +187,23 @@ without exposing the old image's internal axes or projections. See
 `specs/05_LAYOUT_SYSTEM.md` for the shared nested-Canvas contract and remaining
 explicit restrictions.
 
+`plot.inset(child, *, rect)` snapshots another exact-family `Plot` into
+this plot's final scientific plotting area and returns the same parent `Plot`.
+A bare `(left, top, width, height)` tuple is a fraction of the parent's final
+plotting area; `layout.LayoutRect.pixels(...)` is explicit CSS pixels (and
+`LayoutRect.fraction(...)` is explicit fractions). The child lives at
+`PanelPath.root().inset(index)` with recursively nested `.inset(...)` steps in
+declaration order, and `PanelPath.inset(index)` accepts `SupportsIndex` under
+the existing nonnegative logical-index protocol. Child text metrics/outlines,
+elements and edits, projections, picking, nested insets and repeated Canvas
+mounts resolve through that actual `PanelPath`. Attachment snapshots child
+configuration and callback/projection roots without keeping the external child
+Plot alive; later child edits, copies, GC and re-entrant input conversion stay
+isolated and atomic, original Python exceptions propagate, and frozen outputs
+retain only effective custom projection roots. Faceted, Matrix and Marginal
+parents or children and recipe export reject insets; source windows, connectors
+and facet/target inset options are not exposed.
+
 `Element.group(children).layout(layout)` attaches a responsive layout to a
 standalone local `Canvas` group (grid, split or free panel) or a root `Element`
 group attached as a Plot component rail using built-in
