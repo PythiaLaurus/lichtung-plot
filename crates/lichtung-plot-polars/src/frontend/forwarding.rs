@@ -219,6 +219,17 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Forward native `inset` attachment while retaining this adapter's lookup
+    /// context, binding metadata, and exact family.
+    pub fn inset(
+        mut self,
+        child: impl Into<crate::Plot>,
+        rect: impl Into<crate::layout::LayoutRect>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.inset(child, rect)?;
+        Ok(self)
+    }
+
     /// Forward native `get_components` inspection.
     #[must_use]
     pub fn get_components(&self) -> lichtung_plot::layout::PlotComponents<'_> {
