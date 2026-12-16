@@ -761,6 +761,7 @@ pub(crate) fn foundational_plot_requirements(
     filter_point_label_x_to_limits: bool,
     filter_point_label_y_to_limits: bool,
     prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+    rails: Option<&crate::canvas::plot_rail::PlotRailSet>,
 ) -> Result<Vec<PreparedTextRequirement>, Error> {
     let mut requirements = Vec::new();
     PreparedTextRequirement::append_plot(
@@ -775,6 +776,7 @@ pub(crate) fn foundational_plot_requirements(
         filter_point_label_x_to_limits,
         filter_point_label_y_to_limits,
         prepared_stage,
+        rails,
     )?;
     Ok(requirements)
 }
@@ -798,6 +800,7 @@ impl PreparedTextRequirement {
         filter_point_label_x_to_limits: bool,
         filter_point_label_y_to_limits: bool,
         mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+        rails: Option<&crate::canvas::plot_rail::PlotRailSet>,
     ) -> Result<(), Error> {
         use crate::layout::kernel::AddressRole;
 
@@ -1037,22 +1040,13 @@ impl PreparedTextRequirement {
             filter_point_label_y_to_limits,
             prepared_stage.as_deref_mut(),
         )?;
-        let rail_base = plots
-            .and_then(|plots| plots.first())
-            .map_or(base, |registered| &registered.scope.address);
-        for (index, component) in plot.element_components_spec().iter().enumerate() {
-            crate::operation::check()?;
-            let address = prepared_address_child(
+        if let Some(rails) = rails {
+            let rail_base = plots
+                .and_then(|plots| plots.first())
+                .map_or(base, |registered| &registered.scope.address);
+            rails.append_requirements(
+                theme,
                 rail_base,
-                AddressRole::ComponentRail,
-                u32::try_from(index)
-                    .map_err(|_| Error::Render("component rail census index overflowed".into()))?,
-                prepared_stage.as_deref_mut(),
-            )?;
-            crate::orchestrator::elements_draw::collect_local_authored_layer_text_requirements(
-                &component.source.layer,
-                theme.theme,
-                &address,
                 requirements,
                 prepared_stage.as_deref_mut().expect("prepared stage"),
             )?;

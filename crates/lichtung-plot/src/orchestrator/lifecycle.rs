@@ -288,9 +288,15 @@ pub(crate) fn capture_selected(
         |backend| {
             let (width, height) = plan.size.layout_dimensions()?;
             match root.source {
-                RootSource::Plot(source) => {
-                    render_plot_scene(source, source.kind(), width, height, &plan, backend)
-                }
+                RootSource::Plot(source) => render_plot_scene(
+                    source,
+                    source.kind(),
+                    width,
+                    height,
+                    &plan,
+                    backend,
+                    root.operation.pick_collector.as_deref(),
+                ),
                 RootSource::Canvas(source) => source.render_planned_canvas(
                     root,
                     &plan,
@@ -675,6 +681,21 @@ pub(super) fn complete_plot_root<'src>(
             super::root::PlotIntrinsics::for_kind(plot.source.kind()),
         ))
     }))?;
+    {
+        let operation = prepared_stage.operation();
+        for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
+            crate::operation::check()?;
+            let rails = crate::canvas::plot_rail::PlotRailSet::prepare(
+                registered.source,
+                registered,
+                &operation,
+            )?;
+            intrinsic.set_rails(rails)?;
+        }
+    }
+    let rails = plot_intrinsics
+        .first()
+        .and_then(|(_, intrinsic)| intrinsic.rail_set());
     let mut requirements = crate::layout::foundational_plot_requirements(
         Some(&plots),
         root_guide.as_ref(),
@@ -686,6 +707,7 @@ pub(super) fn complete_plot_root<'src>(
         true,
         true,
         Some(prepared_stage),
+        rails,
     )?;
     crate::layout::PreparedTextRequirement::append_preference_metrics(
         &mut requirements,
@@ -1027,6 +1049,7 @@ fn render_plot_scene(
     height: f64,
     layout: &MeasuredOwnedPlan,
     backend: &mut dyn Backend,
+    picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
     crate::decorations::apply::root_surface(
         backend,
@@ -1034,9 +1057,15 @@ fn render_plot_scene(
         layout.root_paint,
     )?;
     match &layout.content {
-        MeasuredRootContent::Single { plot, legend } => {
-            render_single_plot(source, kind, plot, legend.as_ref(), &layout.frame, backend)
-        }
+        MeasuredRootContent::Single { plot, legend } => render_single_plot(
+            source,
+            kind,
+            plot,
+            legend.as_ref(),
+            &layout.frame,
+            backend,
+            picking,
+        ),
         MeasuredRootContent::Facets(plan) => plan.render(source, kind, &layout.frame, backend),
         MeasuredRootContent::Canvas(_) => unreachable!("standalone measured content"),
     }
@@ -1228,6 +1257,7 @@ fn render_single_plot(
     legend: Option<&(String, crate::decorations::legend::LegendDrawPlan)>,
     frame: &crate::layout::RootFramePlan,
     backend: &mut dyn Backend,
+    picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
     crate::decorations::apply::panel_surface(plot, backend)?;
     if plot.result.decoration_mode == DecorationMode::Standard {
@@ -1265,7 +1295,7 @@ fn render_single_plot(
         DecorationMode::SelfManaged => {}
     }
     for rail in &plot.rails {
-        rail.panel.paint(backend, &plot.panel_path)?;
+        rail.panel.paint(backend, &rail.owner, picking)?;
     }
     with_paint(
         backend,

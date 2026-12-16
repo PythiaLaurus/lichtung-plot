@@ -799,6 +799,8 @@ impl AxisSource {
             free_panel: origin.free_panel(),
             shared: false,
             canvas_occurrence: Some(level),
+            component_rail: None,
+            plot_occurrence: None,
             layer_slot: crate::elements::LayerSlot::Primary,
             facet: None,
             original_facet: None,

@@ -22,6 +22,7 @@ pub(crate) enum PanelStep {
     Facet(FacetCell),
     Matrix(RawKey, RawKey),
     Marginal(MarginalRegion),
+    ComponentRail(usize),
 }
 
 /// A typed path through the actual plotting and composition regions.
@@ -76,6 +77,11 @@ impl PanelPath {
 
     pub(crate) fn free_panel(mut self, id: usize) -> Self {
         self.0.push(PanelStep::Free(id));
+        self
+    }
+
+    pub(crate) fn component_rail(mut self, index: usize) -> Self {
+        self.0.push(PanelStep::ComponentRail(index));
         self
     }
 
