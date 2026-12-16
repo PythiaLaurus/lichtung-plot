@@ -2809,10 +2809,36 @@ same preparation, font census, and scientific coordination (`range_group`,
 share one uniqueness namespace across grid slots and free panels on the same
 `Canvas`; `panel_named` / `set_panel_named` address grid slots only. Each free
 panel receives a stable canonical `PanelPath` (`PanelStep::Free(id)`) independent
-of grid coordinates, readable in declaration order via `free_panels()`.
+of grid coordinates, readable in current paint order via `free_panels()`
+(initially declaration order).
 `get_rect(path)` reads the declared `LayoutRect` by canonical path or unique
 name; `set_rect(path, rect)?` and `set_panel_rect(path, rect)?` replace the
-declared rectangle atomically without changing identity or stacking order.
+declared rectangle atomically without changing identity or paint order.
+Rust `Canvas::move_free_panels(paths, PanelOrder) -> Result<Self>` reorders
+current-level free panels addressed by canonical path or unique name, with
+`PanelOrder::{Above, Below, before(anchor), after(anchor)}` selecting the top,
+bottom, or adjacent paint position. Batch targets retain their current relative
+order; duplicate targets, self or in-batch anchors, cross-level selectors,
+non-free panels, and stale paths reject before commit while leaving the original
+configuration reusable. Reordering preserves each panel's `Free(id)`, name,
+rectangle, mount identity and all references; range-group members remap to the
+same actual panels, and painting, `LayoutReport`, `PickFrame`, element ownership,
+projection, range groups and scale groups resolve those same objects.
+`Canvas::remove_free_panels(paths) -> Result<Self>` atomically removes direct
+current-level free panels; canonical `Free(id)` values remain monotonic and are
+never reused, and old references do not redirect to a neighbor or a newly
+inserted panel. `Canvas::replace_free_panel(path, item) -> Result<Self>` replaces
+one direct free panel's content while preserving its canonical path, name,
+rectangle, current order and untouched siblings, but assigns a new mount
+identity so references to the old content fail while frozen outputs remain
+unchanged. Removing or replacing a free panel that still backs an explicit
+borrowed axis or `GridLines` source, routed or shared legend reference, range
+group, scale group, floating reserved-slot placement (including its live
+`ElementRef` source or `projection_from` panel path), or another panel's live
+reference rejects before commit without redrawing or invoking user callbacks;
+frozen `DrawnElement` sources and references rooted in another declaration do
+not count as dependencies on this Canvas panel.
+Recipes and Python do not expose these free-panel edit operations yet.
 
 Both edges of each free panel quantize with origin parity against the actual
 parent content box (after root padding, root prose, and any outside shared
@@ -2823,14 +2849,15 @@ bounds coupled with any sibling grid/cut tracks; under constrained widths,
 width-dependent prose and plots measure height against each free panel's exact
 assigned width. Embedded free Plots allocate their axes, ticks, local prose, and
 local legends inside their declared box rather than creating external grid
-gutters. Free panels paint in declaration order on top of any grid content, with
+gutters. Free panels paint in their current paint order (initially declaration
+order, and changed only by `move_free_panels`) on top of any grid content, with
 panel surfaces and plot grids emitted inline and every paint batch clipped to
 the panel's assigned box so rendering, `paint_order`, and native `PickFrame`
-occlusion follow declaration order and report true panel owners. Free-panel
-Plots and standalone authored legend panels retain their real free-panel owner
-paths and numeric origins for `LegendContent`, text queries and picking, never
+occlusion follow that same order and report true panel owners. Free-panel Plots
+and standalone authored legend panels retain their real free-panel owner paths
+and numeric origins for `LegendContent`, text queries and picking, never
 synthesizing a grid cell from declaration order; under Canvas `Shared` they
-participate after row-major grid slots in free-panel declaration order.
+participate after row-major grid slots in current free-panel order.
 Free-panel Plots and standalone local `Element` panels retain canonical free
 `PanelPath` ownership for GridLines, borrowed axes, ink, paint batches, picking
 and fit misses; named GridLines sources and `Axis::from_panel` resolve free
@@ -2847,7 +2874,7 @@ Canvas), `Canvas.free_panels()`, `Canvas.get_rect(path)` and
 four-tuple `(left, top, width, height)` is fractional; `LayoutRect` values retain
 their explicit fraction or fixed-CSS-pixel kind and expose `left`, `top`,
 `width`, `height`, `is_fraction`, `is_pixels` and equality. `free_panels()`
-returns `layout.FreePanel` values in declaration order with the canonical
+returns `layout.FreePanel` values in current paint order with the canonical
 `PanelPath`, optional unique name and declared `LayoutRect`; named free paths
 resolve alongside canonical free paths in rect and frozen-report selectors.
 `Canvas.get_rect` reads the declared `LayoutRect` (or `None` when absent), distinct
@@ -2895,7 +2922,7 @@ enclosing width or pixel box already fixes them.
 Padding, gaps and cuts apply once per Canvas level in their real parent chain;
 root outer padding is never repeated on each leaf. Child paint is clipped by
 its assigned box and all ancestor clips, and nested free panels retain their
-own declaration order, surfaces, clips and true stacking above their level's
+own current free-panel order, surfaces, clips and true stacking above their level's
 grid content. Fixed images and frozen content inside nested Canvases reuse the
 native fixed-content sizing, `ObjectFit`/`ObjectPosition`/`ImageRendering`,
 frame clipping, report (`ImagePanel`/`FrozenPanel` and `ObjectFrame`), paint
@@ -3615,7 +3642,7 @@ Unknown requirements stay absent. `grid_cells` retains every declared Canvas
 track cell, its own rectangle and occupancy (`Empty`, `Filled`, `Reserved`,
 `Vacant`, or `Covered` with its actual anchor); it is empty for standalone Plots
 and gridless `Canvas::free()` roots, which emit no `LayoutRole::Grid` node.
-Free panels appear as `Viewport` children in declaration order with canonical
+Free panels appear as `Viewport` children in current paint order with canonical
 `PanelPath` owners and frozen name bindings, and `RectRef::panel`/`plot_area`
 resolve both grid and free panels by canonical path or unique name. A spanning owner has a single complete
 allocation. `RectRef::viewport`, `slot`, `panel` and `plot_area` resolve

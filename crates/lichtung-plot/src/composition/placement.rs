@@ -601,10 +601,6 @@ impl CompositionSource {
         matches!(self.0, Source::Fixed(FixedSource::Image(_)))
     }
 
-    pub(crate) fn needs_drawn_entries(&self) -> bool {
-        matches!(self.0, Source::DrawnRef(_))
-    }
-
     fn is_responsive_element(&self) -> bool {
         matches!(
             &self.0,
@@ -754,8 +750,15 @@ impl Placement {
         self.boundary.as_ref()
     }
 
-    pub(crate) fn needs_drawn_entries(&self) -> bool {
-        self.source.needs_drawn_entries()
+    pub(crate) fn projection_from_path(&self) -> Option<&crate::layout::PanelPath> {
+        self.projection_from.as_ref()
+    }
+
+    pub(crate) fn live_element_ref(&self) -> Option<&crate::elements::ElementRef> {
+        match &self.source.0 {
+            Source::DrawnRef(reference) => Some(reference),
+            _ => None,
+        }
     }
 
     /// Validate this placement's authored options without resolving a base.
