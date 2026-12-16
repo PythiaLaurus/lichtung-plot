@@ -894,14 +894,19 @@ fn stack_sections(
     let mut sections = Vec::new();
     fit::reserve(&mut sections, measured.len(), "measured guide sections")?;
     let mut top = length(0)?;
+    // Round each section's occupied height separately, with the total section
+    // gaps rounded once by `frame_size`. This matches `section_capacities` so
+    // a natural frame can be reassigned without losing its section minima to
+    // independent ceil boundaries of the summed exact height.
+    let mut required_height = length(0)?;
     let mut width = length(0)?;
     let mut compact_changes = false;
     for (ordinal, mut section) in measured.into_iter().enumerate() {
         crate::operation::check()?;
         if ordinal > 0 {
-            top = top
-                .add_length(&section.title_gap)
-                .add_length(&metrics.exact.row_gap);
+            let gap = section.title_gap.add_length(&metrics.exact.row_gap);
+            top = top.add_length(&gap);
+            required_height = required_height.add_length(&gap);
         }
         let horizontal = section.horizontal;
         let section_scope = scope.child(AddressRole::LegendSection, ordinal)?;
@@ -926,6 +931,7 @@ fn stack_sections(
             .title_occupancy
             .add_length(&flow.height)
             .add_length(&section.explanation_height);
+        let section_height = hard(&occupied)?;
         let section_width = if explanation.is_some() {
             length(assignment.inner_width)?
         } else if section.title_width.compare(&flow.width) == Ordering::Greater {
@@ -951,7 +957,7 @@ fn stack_sections(
                 .quanta(),
             top: top.round(SpatialRounding::NearestEven)?.quanta(),
             width: hard(&section_width)?,
-            height: hard(&occupied)?,
+            height: section_height,
             capacity,
             columns: flow.columns,
             entries: flow.slots,
@@ -975,8 +981,10 @@ fn stack_sections(
             symbol_explanation: explanation,
         });
         top = top.add_length(&occupied);
+        required_height = required_height.add_length(&length(section_height)?);
     }
-    let (width, height) = assignment.frame_size([&width, &top], metrics, frame_minimum, scope)?;
+    let (width, height) =
+        assignment.frame_size([&width, &required_height], metrics, frame_minimum, scope)?;
     Ok(LegendLayout {
         width,
         height,
