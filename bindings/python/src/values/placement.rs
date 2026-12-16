@@ -66,6 +66,15 @@ fn axis_position(value: &Bound<'_, PyAny>) -> PyResult<RectAxisPosition> {
         .map_err(crate::native_error)
 }
 
+fn is_temporal_like(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(value.is_instance_of::<super::data::PyTimestamp>()
+        || value.is_instance_of::<super::data::PyDuration>()
+        || crate::input::instance(value, "datetime", "date")?
+        || crate::input::instance(value, "datetime", "timedelta")?
+        || crate::input::instance(value, "pandas", "Timestamp")?
+        || crate::input::instance(value, "pandas", "Timedelta")?)
+}
+
 fn capture_projected_coordinate(value: &Bound<'_, PyAny>) -> PyResult<DataCoordinate> {
     if let Ok(coord) = value.extract::<PyRef<'_, super::text::PyDataCoordinate>>() {
         return Ok(coord.native.clone());
@@ -88,15 +97,27 @@ fn capture_projected_coordinate(value: &Bound<'_, PyAny>) -> PyResult<DataCoordi
             "LocalTimestamp is not an instant coordinate; use Timestamp or wrap with DataCoordinate.key(...) for a local-timestamp raw key",
         ));
     }
-    match super::data::capture_axis_value(value)? {
-        AxisValue::Numeric(number) => DataCoordinate::numeric(number).map_err(crate::native_error),
-        AxisValue::Date(date) => Ok(DataCoordinate::date(date)),
-        AxisValue::Instant(instant) => Ok(DataCoordinate::instant(instant)),
-        AxisValue::Duration(duration) => Ok(DataCoordinate::duration(duration)),
-        _ => Err(PyTypeError::new_err(
-            "projected coordinate requires DataCoordinate, a finite number, str, date, Timestamp/aware datetime, or Duration/timedelta",
-        )),
+    if crate::input::instance(value, "numpy", "timedelta64")? {
+        return Err(PyTypeError::new_err(
+            "use timedelta or Duration for an elapsed axis coordinate",
+        ));
     }
+    if crate::input::instance(value, "numpy", "datetime64")? {
+        return Err(PyTypeError::new_err(
+            "numpy.datetime64 is not a bare projected coordinate; use date, Timestamp/aware datetime, or DataCoordinate",
+        ));
+    }
+    if is_temporal_like(value)? {
+        return match super::data::capture_axis_value(value)? {
+            AxisValue::Date(date) => Ok(DataCoordinate::date(date)),
+            AxisValue::Instant(instant) => Ok(DataCoordinate::instant(instant)),
+            AxisValue::Duration(duration) => Ok(DataCoordinate::duration(duration)),
+            _ => Err(PyTypeError::new_err(
+                "expected datetime.date, timezone-aware datetime/Timestamp, or timedelta/Duration",
+            )),
+        };
+    }
+    DataCoordinate::numeric(crate::input::numeric_argument(value)?).map_err(crate::native_error)
 }
 
 #[pyclass(
