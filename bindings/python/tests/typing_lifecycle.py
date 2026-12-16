@@ -7,7 +7,7 @@ from io import BytesIO
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.coordinates import (
-    Axis, AxisOptions, AxisRef, CategoryLabelSelection, DataCoordinate, DataPosition,
+    Axis, AxisOptions, AxisRef, AxisSide, CategoryLabelSelection, DataCoordinate, DataPosition,
     GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
 )
 from lichtung_plot.data import Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
@@ -27,7 +27,7 @@ from lichtung_plot.text import (
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
-from lichtung_plot.layout import FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PositionComponent, Rect, RectRef
+from lichtung_plot.layout import FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef
 
 
 def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
@@ -229,6 +229,20 @@ def axis_panel_contract(
     chart = scatter(x=[0., 1.], y=[0., 1.])
     assert_type(chart.component(grid), Scatter)
     assert_type(chart.get_grid_lines(), tuple[GridLines, ...])
+    side: AxisSide = "right"
+    rail = Element.rect(0.0, 0.0, 12.0, 8.0)
+    assert_type(chart.component(rail, side=side, gap=4.0), Scatter)
+    components = chart.get_components()
+    assert_type(components, tuple[PlotComponent, ...])
+    item = components[0]
+    assert_type(item.side, AxisSide | None)
+    assert_type(item.gap, float)
+    assert_type(item.get_element(), Element | None)
+    assert_type(item.get_grid_lines(), GridLines | None)
+    assert_type(chart.component(item), Scatter)
+    chart.component(item, side="left", gap=2.0)
+    chart.component(rail, side="up")  # type: ignore[arg-type]
+    chart.component(rail, gap="4")  # type: ignore[arg-type]
     chart.component(axis)  # type: ignore[arg-type]
     Axis.from_panel(PanelPath.root().panel("hero"), AxisRef.x())
     Axis.from_panel("hero", "z")  # type: ignore[arg-type]
