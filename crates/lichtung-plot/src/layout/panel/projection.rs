@@ -35,6 +35,27 @@ impl Projection {
         }
     }
 
+    /// Re-origin an already frozen panel projection to its own logical
+    /// viewport without re-evaluating scales, breaks, callbacks or aspect.
+    pub(crate) fn with_local_viewport(&self) -> Result<Self, crate::Error> {
+        let (x0, x1, y0, y1) = self.pixel_box;
+        let width = x1 - x0;
+        let height = y1 - y0;
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return Err(crate::Error::Data(
+                "projected panel has no finite positive logical viewport".into(),
+            ));
+        }
+        let mut local = self.clone();
+        local.pixel_box = (0.0, width, 0.0, height);
+        if let Some(transforms) = &local.transforms {
+            let mut adjusted = (**transforms).clone();
+            adjusted.base_pixel_box = local.pixel_box;
+            local.transforms = Some(std::sync::Arc::new(adjusted));
+        }
+        Ok(local)
+    }
+
     pub(crate) fn with_axis_span(&self, horizontal: bool, span: f64) -> Self {
         let mut cloned = self.clone();
         let (x0, x1, y0, y1) = cloned.pixel_box;

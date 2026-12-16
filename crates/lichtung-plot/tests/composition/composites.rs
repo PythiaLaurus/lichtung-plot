@@ -408,6 +408,92 @@ fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Resul
 }
 
 #[test]
+fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::TickGeneration,
+        elements::{ElementQuery, LayerSlot},
+        scales::ColorChannel,
+    };
+
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let frame = Plot::scatter(
+        NumericValues::new("x", [1., 10.]),
+        NumericValues::new("y", [0., 100.]),
+    )
+    .x_limits(1., 10.)
+    .y_limits(0., 100.)
+    .x_reversed(true)
+    .x_scale(AxisScale::function(
+        move |value| {
+            seen.lock().unwrap().push(value);
+            Ok(value * value)
+        },
+        |value| Ok(value.sqrt()),
+    ))
+    .size(820, 540)
+    .render_for_picking()?;
+    let base = frame.output();
+    let area = base
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let expected = [
+        frame.project((2., 20.))?.expect("first projected point"),
+        frame.project((7., 60.))?.expect("second projected point"),
+    ];
+    let red = lichtung_plot::Color::rgb(253, 7, 111);
+    let mark = Plot::scatter(
+        NumericValues::new("x", [2., 7.]),
+        NumericValues::new("y", [20., 60.]),
+    )
+    .point_color(ColorChannel::fixed(red))
+    .x_limits(0., 17.)
+    .x_scale(AxisScale::function(
+        |_| panic!("private donor scale must not run"),
+        Ok,
+    ))
+    .x_tick_generation(TickGeneration::function(|_| {
+        panic!("private donor locator must not run")
+    }))
+    .title("PRIVATE DONOR");
+    let layer =
+        mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    for projection_from in [Some(PanelPath::root()), None] {
+        calls.lock().unwrap().clear();
+        let placement = Placement::boxed(&layer, area)?;
+        let placement = match projection_from {
+            Some(path) => placement.projection_from(path),
+            None => placement,
+        };
+        let composed = base.compose([placement])?;
+        let used = calls.lock().unwrap().clone();
+        assert!(
+            !used.is_empty()
+                && used.iter().all(|value| {
+                    [2.0_f64, 7.0_f64]
+                        .into_iter()
+                        .any(|expected| value.to_bits() == expected.to_bits())
+                }),
+            "expected only new-point forward projections, got {used:?}"
+        );
+        let encoded_calls = used.len();
+        let svg = composed.encode(Format::svg().preserve_text(true))?;
+        assert_eq!(calls.lock().unwrap().len(), encoded_calls);
+        assert!(!String::from_utf8_lossy(&svg).contains("PRIVATE DONOR"));
+        let pixels = composed.pixels()?;
+        for (x, y) in expected {
+            let found = (-3..=3).any(|dx| {
+                (-3..=3).any(|dy| {
+                    sample(&pixels, x + f64::from(dx), y + f64::from(dy)) == [253, 7, 111, 255]
+                })
+            });
+            assert!(found, "missing projected red mark near ({x}, {y})");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn typed_temporal_projection_preserves_raw_value_and_recipe() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         data::{TimeValues, TimeZone, Timestamp},

@@ -1458,6 +1458,40 @@ pub(crate) fn push_annotation<'a>(
     Ok(())
 }
 
+/// Collect standalone scientific-layer labels under the same canonical font
+/// requirements used for attached overlays.
+pub(crate) fn append_standalone_scientific_requirements(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    requirements: &mut Vec<PreparedTextRequirement>,
+    mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+) -> Result<(), Error> {
+    let body_address = prepared_address_child(
+        &crate::layout::ComponentAddress::root(),
+        crate::layout::AddressRole::SpecializedInterior,
+        0,
+        prepared_stage.as_deref_mut(),
+    )?;
+    let mut body_index = 0_u32;
+    let mut push = |record, text: &crate::Text, role: &crate::theme::TextTheme| {
+        let start = requirements.len();
+        push_annotation(
+            requirements,
+            &body_address,
+            &mut body_index,
+            text,
+            role,
+            prepared_stage.as_deref_mut(),
+        )?;
+        for item in &mut requirements[start..] {
+            item.label_record = Some(record);
+        }
+        Ok(())
+    };
+    crate::plots::scatter::label_census(registered, registered, [false, false], &mut push)?;
+    crate::plots::line::label_census(registered, registered, [false, false], push)?;
+    Ok(())
+}
+
 pub(crate) fn push_deferred_body<'a, 'b>(
     requirements: &mut Vec<PreparedTextRequirement>,
     body_address: &ComponentAddress,
