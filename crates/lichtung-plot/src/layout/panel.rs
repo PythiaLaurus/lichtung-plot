@@ -27,7 +27,7 @@
 mod axis_frame_grid;
 mod cells;
 mod geometry;
-pub(crate) use geometry::layout_axis_ticks;
+pub(crate) use geometry::{layout_axis_ticks, MinorRecords};
 mod projection;
 mod range_ticks;
 mod semantics;

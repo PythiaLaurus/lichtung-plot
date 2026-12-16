@@ -125,7 +125,10 @@ impl AuthoredElementsSnapshot {
         facet_cell: Option<&crate::layout::FacetCell>,
         operation: Option<&crate::font::canonical::OperationContext>,
         pick_ref: Option<PickRefContext<'_>>,
-        shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
+        shared_secondary: &std::collections::HashMap<
+            AxisRef,
+            crate::orchestrator::assignment::SharedSecondaryRange,
+        >,
         host_categories: [Option<&crate::coordinates::space::HostCategoryMap>; 2],
         host_temporal: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2],
         geometry: &mut GeometrySnapshot,
@@ -204,7 +207,7 @@ impl AuthoredElementsSnapshot {
                     let range = host_context
                         .and_then(|ctx| ctx.registered.secondary_temporal.get(axis))
                         .and_then(|t| t.display_extent().ok())
-                        .or_else(|| shared_secondary.get(axis).map(|(sr, _)| *sr))
+                        .or_else(|| shared_secondary.get(axis).map(|entry| entry.range))
                         .or_else(|| source.shared_secondary_range(axis).map(|(sr, _)| sr))
                         .or(opts.window)
                         .or_else(|| {

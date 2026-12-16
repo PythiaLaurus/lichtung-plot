@@ -1373,7 +1373,10 @@ fn build_overlay_projection(
     host_source: &PlotDescription,
     host_proj: &Projection,
     host_categories: [Option<&HostCategoryMap>; 2],
-    shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
+    shared_secondary: &std::collections::HashMap<
+        AxisRef,
+        crate::orchestrator::assignment::SharedSecondaryRange,
+    >,
     facet_cell: Option<&FacetCell>,
     active_panel: &PanelPath,
     sci: &ScientificLayer,
@@ -1432,7 +1435,7 @@ fn build_overlay_projection(
             .secondary_temporal
             .get(axis)
             .and_then(|t| t.display_extent().ok())
-            .or_else(|| shared_secondary.get(axis).map(|(sr, _)| *sr))
+            .or_else(|| shared_secondary.get(axis).map(|entry| entry.range))
             .or_else(|| host_source.shared_secondary_range(axis).map(|(sr, _)| sr))
             .or(opts.window)
             .or_else(|| host_registered.secondary_auto_ranges.get(axis).copied())
@@ -1755,7 +1758,10 @@ pub(crate) fn measure_scientific_layer(
     root_size: (f64, f64),
     facet_cell: Option<&FacetCell>,
     pick_ref: Option<PickRefContext<'_>>,
-    shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
+    shared_secondary: &std::collections::HashMap<
+        AxisRef,
+        crate::orchestrator::assignment::SharedSecondaryRange,
+    >,
     host_categories: [Option<&HostCategoryMap>; 2],
 ) -> Result<Option<MeasuredScientificDraw>> {
     if !sci.visible {
@@ -1821,6 +1827,7 @@ pub(crate) fn measure_scientific_layer(
             },
             provenance: RangeProvenance::Configured,
             shared_tick_span: None,
+            shared_tick_group: None,
         },
         AxisDomainAssignment {
             extent: DisplayExtent {
@@ -1829,6 +1836,7 @@ pub(crate) fn measure_scientific_layer(
             },
             provenance: RangeProvenance::Configured,
             shared_tick_span: None,
+            shared_tick_group: None,
         },
     ]);
     let ov_ctx = PlotMeasureContext {
@@ -1965,6 +1973,7 @@ pub(crate) fn measure_standalone_scientific_layer(
     };
     let local_assign = crate::orchestrator::assignment::PlotMeasureAssignment {
         plot_id: registered.scope.id.clone(),
+        round: 0,
         candidate: root_assignment.candidate.clone(),
         dimensions: crate::orchestrator::assignment::PlotMeasureDimensions {
             canvas: size,
@@ -1990,6 +1999,7 @@ pub(crate) fn measure_standalone_scientific_layer(
                 },
                 provenance: RangeProvenance::Configured,
                 shared_tick_span: None,
+                shared_tick_group: None,
             },
             AxisDomainAssignment {
                 extent: DisplayExtent {
@@ -1998,6 +2008,7 @@ pub(crate) fn measure_standalone_scientific_layer(
                 },
                 provenance: RangeProvenance::Configured,
                 shared_tick_span: None,
+                shared_tick_group: None,
             },
         ]),
         guide: crate::orchestrator::assignment::GuideTrialAssignment {

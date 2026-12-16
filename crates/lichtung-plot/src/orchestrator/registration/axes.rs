@@ -550,85 +550,170 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
         let eff_projection = shared_proj.as_ref().unwrap_or(projection);
         let authored = authored_override
             .unwrap_or_else(|| self.base.authored().expect("coordinate authored intent"));
-        if let Some(temporal) = self.base.source.temporal.as_ref() {
-            if capture_temporal {
-                return temporal
-                    .layout_ticks_with_values(
-                        authored,
-                        eff_projection,
-                        side,
-                        theme,
-                        binding,
-                        tick_labels_visible,
-                        true,
-                    )
-                    .map_err(Into::into);
+        if authored_override.is_none() {
+            if let Some(group) = self.domain.shared_tick_group.as_ref() {
+                let span = match side {
+                    AxisSide::Bottom => eff_projection.panel_box().width(),
+                    AxisSide::Left => eff_projection.panel_box().height(),
+                };
+                let labels_visible = self.base.source.temporal.is_some() && tick_labels_visible;
+                let view = crate::orchestrator::shared_ticks::SharedTickView::new(
+                    self.domain.extent,
+                    self.domain.provenance,
+                    span,
+                    labels_visible,
+                    self.base.source.temporal.as_ref(),
+                );
+                let operation = binding.operation;
+                let (plan, values) = group.major.resolve(
+                    &group.owner,
+                    view,
+                    |owner| -> std::result::Result<
+                        (
+                            crate::layout::NumericTickPlan,
+                            Vec<crate::coordinates::AxisValue>,
+                        ),
+                        crate::layout::fit::PlanError,
+                    > {
+                        let shared = crate::numeric::source::NumericBinding::shared(
+                            &operation.root_identity(),
+                            operation,
+                            owner,
+                        )
+                        .map_err(crate::layout::fit::PlanError::Fatal)?;
+                        layout_ticks_direct(
+                            self,
+                            authored,
+                            eff_projection,
+                            supplied,
+                            side,
+                            theme,
+                            scope,
+                            shared,
+                            tick_labels_visible,
+                            true,
+                            true,
+                        )
+                    },
+                )?;
+                return Ok((plan, if capture_temporal { values } else { Vec::new() }));
             }
-            return Ok((
-                temporal.layout_ticks(
+        }
+        layout_ticks_direct(
+            self,
+            authored,
+            eff_projection,
+            supplied,
+            side,
+            theme,
+            scope,
+            binding,
+            tick_labels_visible,
+            capture_temporal,
+            authored_override.is_none(),
+        )
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shared and local axis layout consume the same assigned view, authored policy and numeric binding"
+)]
+fn layout_ticks_direct<'v>(
+    assigned: crate::orchestrator::assignment::AssignedAxisRef<'v>,
+    authored: &'v crate::layout::panel::AuthoredAxisSpec,
+    eff_projection: &crate::layout::Projection,
+    supplied: Vec<DisplayTick>,
+    side: AxisSide,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    scope: &crate::layout::fit::FitScope,
+    binding: crate::numeric::source::NumericBinding<'v>,
+    tick_labels_visible: bool,
+    capture_temporal: bool,
+    use_actual: bool,
+) -> Result<
+    (
+        crate::layout::NumericTickPlan,
+        Vec<crate::coordinates::AxisValue>,
+    ),
+    crate::layout::fit::PlanError,
+> {
+    if let Some(temporal) = assigned.base.source.temporal.as_ref() {
+        if capture_temporal {
+            return temporal
+                .layout_ticks_with_values(
                     authored,
                     eff_projection,
                     side,
                     theme,
                     binding,
                     tick_labels_visible,
-                )?,
-                Vec::new(),
-            ));
+                    true,
+                )
+                .map_err(Into::into);
         }
-        Ok((
-            crate::layout::layout_axis_ticks(
-                self.base.exact_from(authored),
-                &authored.generation,
-                supplied,
+        return Ok((
+            temporal.layout_ticks(
+                authored,
                 eff_projection,
                 side,
                 theme,
-                scope,
-                self.automatic_tick_frame(theme.axes.get_frame()),
-                || {
-                    let mapping = eff_projection.axis_mapping(side);
-                    if authored_override.is_none() && mapping.scale.is_linear() {
-                        return crate::numeric::source::AxisRequest::actual(
-                            binding,
-                            self,
-                            eff_projection,
-                            side,
-                        );
-                    }
-                    // Locator positions are raw. Formatter metadata also exposes
-                    // the resolved scale domain, never a second projection of it.
-                    let (axis_ref, span) = match side {
-                        AxisSide::Bottom => (
-                            crate::coordinates::AxisRef::X,
-                            eff_projection.panel_box().width(),
-                        ),
-                        AxisSide::Left => (
-                            crate::coordinates::AxisRef::Y,
-                            eff_projection.panel_box().height(),
-                        ),
-                    };
-                    Ok(Some(crate::numeric::source::AxisRequest::for_axis(
-                        crate::numeric::source::NumericBinding {
-                            plot_id: Some(&self.base.witness().plot_id),
-                            ..binding
-                        },
-                        axis_ref,
-                        authored.format.as_deref(),
-                        &authored.generation,
-                        crate::numeric::context::DomainInfo::axis(
-                            mapping.scaled_range,
-                            mapping.scale.clone(),
-                            self.domain.provenance,
-                            Some(self.domain.extent.pair()),
-                        ),
-                        crate::numeric::source::AxisNumericPhase::Actual {
-                            parallel_span: span.max(1.),
-                        },
-                    )))
-                },
+                binding,
+                tick_labels_visible,
             )?,
             Vec::new(),
-        ))
+        ));
     }
+    Ok((
+        crate::layout::layout_axis_ticks(
+            assigned.base.exact_from(authored),
+            &authored.generation,
+            supplied,
+            eff_projection,
+            side,
+            theme,
+            scope,
+            assigned.automatic_tick_frame(theme.axes.get_frame()),
+            || {
+                let mapping = eff_projection.axis_mapping(side);
+                if use_actual && mapping.scale.is_linear() {
+                    return crate::numeric::source::AxisRequest::actual(
+                        binding,
+                        assigned,
+                        eff_projection,
+                        side,
+                    );
+                }
+                let (axis_ref, span) = match side {
+                    AxisSide::Bottom => (
+                        crate::coordinates::AxisRef::X,
+                        eff_projection.panel_box().width(),
+                    ),
+                    AxisSide::Left => (
+                        crate::coordinates::AxisRef::Y,
+                        eff_projection.panel_box().height(),
+                    ),
+                };
+                Ok(Some(crate::numeric::source::AxisRequest::for_axis(
+                    crate::numeric::source::NumericBinding {
+                        plot_id: Some(&assigned.base.witness().plot_id),
+                        ..binding
+                    },
+                    axis_ref,
+                    authored.format.as_deref(),
+                    &authored.generation,
+                    crate::numeric::context::DomainInfo::axis(
+                        mapping.scaled_range,
+                        mapping.scale.clone(),
+                        assigned.domain.provenance,
+                        Some(assigned.domain.extent.pair()),
+                    ),
+                    crate::numeric::source::AxisNumericPhase::Actual {
+                        parallel_span: span.max(1.),
+                    },
+                )))
+            },
+        )?,
+        Vec::new(),
+    ))
 }

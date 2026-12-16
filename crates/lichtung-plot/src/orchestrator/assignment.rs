@@ -21,6 +21,16 @@ pub(crate) struct AxisDomainAssignment {
     pub(crate) extent: DisplayExtent,
     pub(crate) provenance: crate::layout::RangeProvenance,
     pub(crate) shared_tick_span: Option<f64>,
+    pub(crate) shared_tick_group:
+        Option<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SharedSecondaryRange {
+    pub(crate) range: (f64, f64),
+    pub(crate) tick_span: Option<f64>,
+    pub(crate) tick_group:
+        Option<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
 }
 
 #[derive(Clone, Copy)]
@@ -73,6 +83,7 @@ pub(crate) struct RootPlotAssignmentRef<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct PlotMeasureAssignment {
     pub(crate) plot_id: PlotOccurrenceId,
+    pub(crate) round: usize,
     #[expect(
         dead_code,
         reason = "retains a pure candidate label on the selected allocation, not a rendering input"
@@ -90,7 +101,7 @@ pub(crate) struct PlotMeasureAssignment {
     pub(crate) domains: AxisDomainAssignments,
     pub(crate) guide: GuideTrialAssignment,
     pub(crate) shared_secondary_ranges:
-        std::collections::HashMap<crate::coordinates::AxisRef, ((f64, f64), Option<f64>)>,
+        std::collections::HashMap<crate::coordinates::AxisRef, SharedSecondaryRange>,
 }
 
 impl PlotMeasureAssignment {
@@ -289,10 +300,12 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         consumed: &FeedbackRound,
         measurement_phase: Option<MeasurementPhase>,
     ) -> Result<PlotMeasureAssignment, Error> {
-        let domains = self.entry_domains(consumed, measurement_phase)?;
+        let mut domains = self.entry_domains(consumed, measurement_phase)?;
+        self.attach_shared_tick_groups(&mut domains);
         let shared_secondary_ranges = self.collect_shared_secondary_ranges();
         Ok(PlotMeasureAssignment {
             plot_id: self.registered.scope.id.clone(),
+            round: consumed.ordinal(),
             candidate: self.root.candidate.clone(),
             dimensions: inputs.dimensions,
             cell: inputs.cell,
@@ -326,6 +339,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         self.attempt_domains(&mut domains, consumed)?;
         let local = PlotMeasureAssignment {
             plot_id: entry.plot_id.clone(),
+            round: consumed.ordinal(),
             candidate: root.candidate.clone(),
             dimensions: entry.dimensions,
             cell: entry.cell,
@@ -414,7 +428,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         Ok(from)
     }
 
-    fn entry_domains(
+    pub(crate) fn entry_domains(
         &self,
         consumed: &FeedbackRound,
         phase: Option<MeasurementPhase>,
@@ -562,10 +576,6 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         Ok(DisplayExtent { lower, upper })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "coordinates single, facet, and canvas domains before applying local axis_in window overrides"
-    )]
     fn coordinate_pair(
         &self,
         domains: &mut [AxisDomainAssignment; 2],
@@ -613,104 +623,51 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 }
             }
             PreparedComposition::Canvas(topology) => {
-                let mut grouped = false;
-                for group in &topology.range_groups {
-                    if !group.contains(&self.registered.scope.id) {
-                        continue;
-                    }
-                    if self.registered.axes.sources()[0].temporal.is_some() {
-                        domains[0].extent = self.registered.axes.sources()[0]
-                            .base_seed
-                            .expect("prepared temporal shared x member");
-                        grouped = true;
-                        continue;
-                    }
-                    let mut shared = None;
-                    for id in group {
-                        let registered = self.registration(id);
-                        let base = registered.axes.sources()[0]
-                            .base_seed
-                            .expect("prepared shared x member")
-                            .pair();
-                        let range = consumed
-                            .feedback_domain(
-                                &registered.scope.address,
-                                FeedbackKind::AutomaticDomainX,
+                let slot = self.registered.scope.id.slot;
+                if let Some(&group_index) = topology.x_group_index_by_slot.get(&slot) {
+                    let range = {
+                        let cached = topology.x_group_domains.lock().map_err(|_| {
+                            Error::Render(
+                                "Canvas shared x domain cache synchronization failed".into(),
                             )
-                            .map_or(base, |range| union(Some(base), range));
-                        shared = Some(union(shared, range));
-                    }
-                    let range = shared.expect("validated nonempty x-range group");
-                    if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
-                        return Err(Error::Render(
-                            "Canvas shared x domain must be finite and ascending".into(),
-                        ));
-                    }
+                        })?;
+                        *cached.get(group_index).ok_or_else(|| {
+                            Error::Render("Canvas shared x domain cache is missing".into())
+                        })?
+                    };
                     domains[0].extent = DisplayExtent {
                         lower: range.0,
                         upper: range.1,
                     };
-                    grouped = true;
+                } else if let Some(range) = consumed.feedback_domain(
+                    &self.registered.scope.address,
+                    FeedbackKind::AutomaticDomainX,
+                ) {
+                    domains[0].extent = self.window_extent(0, range)?;
                 }
-                if !grouped {
-                    if let Some(range) = consumed.feedback_domain(
-                        &self.registered.scope.address,
-                        FeedbackKind::AutomaticDomainX,
-                    ) {
-                        domains[0].extent = self.window_extent(0, range)?;
-                    }
-                }
-                let mut grouped_y = false;
-                for group in &topology.y_range_groups {
-                    if !group.contains(&self.registered.scope.id) {
-                        continue;
-                    }
-                    if self.registered.axes.sources()[1].temporal.is_some() {
-                        domains[1].extent = self.registered.axes.sources()[1]
-                            .base_seed
-                            .expect("prepared temporal shared y member");
-                        domains[1].provenance = crate::layout::RangeProvenance::Shared;
-                        grouped_y = true;
-                        continue;
-                    }
-                    let mut shared = None;
-                    for id in group {
-                        let registered = self.registration(id);
-                        let base = registered.axes.sources()[1]
-                            .base_seed
-                            .expect("prepared shared y member")
-                            .pair();
-                        let range = consumed
-                            .feedback_domain(
-                                &registered.scope.address,
-                                FeedbackKind::AutomaticDomainY,
+                if let Some(&group_index) = topology.y_group_index_by_slot.get(&slot) {
+                    let range = {
+                        let cached = topology.y_group_domains.lock().map_err(|_| {
+                            Error::Render(
+                                "Canvas shared y domain cache synchronization failed".into(),
                             )
-                            .map_or(base, |range| union(Some(base), range));
-                        shared = Some(union(shared, range));
-                    }
-                    let range = shared.expect("validated nonempty y-range group");
-                    if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
-                        return Err(Error::Render(
-                            "Canvas shared y domain must be finite and ascending".into(),
-                        ));
-                    }
+                        })?;
+                        *cached.get(group_index).ok_or_else(|| {
+                            Error::Render("Canvas shared y domain cache is missing".into())
+                        })?
+                    };
                     domains[1].extent = DisplayExtent {
                         lower: range.0,
                         upper: range.1,
                     };
                     domains[1].provenance = crate::layout::RangeProvenance::Shared;
-                    grouped_y = true;
-                }
-                if !grouped_y {
-                    if let Some(range) = consumed.feedback_domain(
-                        &self.registered.scope.address,
-                        FeedbackKind::AutomaticDomainY,
-                    ) {
-                        domains[1].extent = self.window_extent(1, range)?;
-                    }
+                } else if let Some(range) = consumed.feedback_domain(
+                    &self.registered.scope.address,
+                    FeedbackKind::AutomaticDomainY,
+                ) {
+                    domains[1].extent = self.window_extent(1, range)?;
                 }
                 if let Ok(spans) = topology.tick_spans.lock() {
-                    let slot = self.registered.scope.id.slot;
                     domains[0].shared_tick_span = spans.get(&(slot, 0)).copied();
                     domains[1].shared_tick_span = spans.get(&(slot, 1)).copied();
                 }
@@ -723,9 +680,27 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         Ok(())
     }
 
+    fn attach_shared_tick_groups(&self, domains: &mut AxisDomainAssignments) {
+        let PreparedComposition::Canvas(topology) = self.composition else {
+            return;
+        };
+        let AxisDomainAssignments::Pair(pair) = domains else {
+            return;
+        };
+        let slot = self.registered.scope.id.slot;
+        pair[0].shared_tick_group = topology
+            .shared_tick_groups_by_slot
+            .get(&(slot, crate::coordinates::AxisRef::X))
+            .cloned();
+        pair[1].shared_tick_group = topology
+            .shared_tick_groups_by_slot
+            .get(&(slot, crate::coordinates::AxisRef::Y))
+            .cloned();
+    }
+
     fn collect_shared_secondary_ranges(
         &self,
-    ) -> std::collections::HashMap<crate::coordinates::AxisRef, ((f64, f64), Option<f64>)> {
+    ) -> std::collections::HashMap<crate::coordinates::AxisRef, SharedSecondaryRange> {
         let mut out = std::collections::HashMap::new();
         if let PreparedComposition::Canvas(topology) = self.composition {
             let slot = self.registered.scope.id.slot;
@@ -735,7 +710,18 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                     let span = spans
                         .as_ref()
                         .and_then(|map| map.get(&(slot, axis.clone())).copied());
-                    out.insert(axis.clone(), (range, span));
+                    let tick_group = topology
+                        .shared_tick_groups_by_slot
+                        .get(&(slot, axis.clone()))
+                        .cloned();
+                    out.insert(
+                        axis.clone(),
+                        SharedSecondaryRange {
+                            range,
+                            tick_span: span,
+                            tick_group,
+                        },
+                    );
                 }
             }
         }
@@ -864,6 +850,7 @@ pub(crate) fn seed_domain(
         extent: source.base_seed.expect("prepared axis display seed"),
         provenance: source.base_provenance,
         shared_tick_span: None,
+        shared_tick_group: None,
     }
 }
 

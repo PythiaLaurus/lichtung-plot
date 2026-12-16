@@ -103,6 +103,10 @@ fn same_order(order: Option<CategoryOrderRef<'_>>, values: Option<&[String]>) ->
     clippy::type_complexity,
     reason = "three original narrow snapshot operands, without another owner"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "recovers authored, shared Canvas and feedback working windows in one resolution path"
+)]
 fn working_axes(
     context: &PlotMeasureContext<'_, '_>,
     round: &FeedbackRound,
@@ -164,15 +168,16 @@ fn working_axes(
         }
     } else if let Some(canvas) = context.canvas {
         let initial = measurement_phase == Some(MeasurementPhase::Legend);
-        let grouped = canvas.range_group_contains(
-            usize::try_from(registered.scope.address.leaf_slot_index())
-                .expect("Canvas slot fits usize"),
-        );
+        let Some(slot) = registered.scope.canvas_slot else {
+            return (windows, provenance, resolved_x);
+        };
+        let grouped = canvas.range_group_contains(slot);
         let pair = match &context.assignment.local.domains {
             AxisDomainAssignments::Pair(pair) => pair,
             AxisDomainAssignments::Marginal { central, .. } => central,
             AxisDomainAssignments::Matrix { .. } => return (windows, provenance, resolved_x),
         };
+        let grouped_y = pair[1].provenance == RangeProvenance::Shared;
         if grouped {
             let shared = if initial {
                 registered.axes.sources()[0]
@@ -191,6 +196,20 @@ fn working_axes(
                 windows[0] = Some(shared);
             }
         }
+        if grouped_y {
+            let shared = if initial {
+                registered.axes.sources()[1]
+                    .base_seed
+                    .expect("prepared shared Canvas seed")
+                    .pair()
+            } else {
+                pair[1].extent.pair()
+            };
+            if authored[1].window.is_none() {
+                provenance[1] = RangeProvenance::Shared;
+            }
+            windows[1] = Some(shared);
+        }
         if initial {
             return (windows, provenance, resolved_x);
         }
@@ -201,10 +220,12 @@ fn working_axes(
                 windows[0] = Some(range);
             }
         }
-        if let Some(range) =
-            round.feedback_domain(&registered.scope.address, FeedbackKind::AutomaticDomainY)
-        {
-            windows[1] = Some(range);
+        if !grouped_y {
+            if let Some(range) =
+                round.feedback_domain(&registered.scope.address, FeedbackKind::AutomaticDomainY)
+            {
+                windows[1] = Some(range);
+            }
         }
     }
     (windows, provenance, resolved_x)

@@ -2991,6 +2991,23 @@ global projection without replaying preparation, shared training or source
 data; projecting a new requested point evaluates only the necessary frozen
 transforms once.
 
+Each nested Canvas level owns its local `range_group` and
+`range_group_with` declarations on direct anchors of that level (Grid,
+Split, Free, names and spanning anchors). Supported X, Y and actual independent
+secondary axes with `Domain`/`Ticks` and temporal sources use that level's
+real scientific declarations, same-round tracks/feedback, applicable gutter
+alignment, and full prefixed addresses and report paths. `Domain` shares the
+scientific window, including the union of automatic mark-ink feedback
+expansions across all mounted members while preserving each panel's projection
+and layout. `Ticks` additionally shares generated major and minor positions
+and formatting: each actual mounted group, axis and assigned view generates one
+shared automatic tick plan with a shared numeric owner at the tightest actual
+plot-area span (including data aspect), and each panel consumes that plan in
+its own layout. Same local
+names/indices across subgrids and repeated mounts remain independent, and
+parent-level groups are unchanged. Cross-level `PanelPath` members are not
+admitted.
+
 `scale_group`, `scale_group_channel_with`, `scale_group_with(ScaleRef)` and
 `get_scale` resolve `PanelPath`s relative to the declaring Canvas level:
 single-step paths address a direct plot at that level, while multi-step paths
@@ -3044,7 +3061,7 @@ unsupported and are explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
 preparation time instead of dropping them: shared Canvas legends,
-cross-panel range groups, and Matrix/Marginal/faceted plots. Canvas recipe
+cross-level range-group references, and Matrix/Marginal/faceted plots. Canvas recipe
 capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly. Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and

@@ -42,7 +42,6 @@ use crate::{
 
 mod axis;
 mod data_access;
-mod dependencies;
 pub(crate) mod element_panel;
 pub(crate) mod guide_panel;
 mod placement;
@@ -3043,11 +3042,6 @@ impl Canvas {
                     "nested Canvas does not support a shared Canvas legend".into(),
                 ));
             }
-            if !canvas.x_range_groups.is_empty() || !canvas.extra_range_groups.is_empty() {
-                return Err(Error::Data(
-                    "nested Canvas does not support cross-panel range groups".into(),
-                ));
-            }
             for index in 0..canvas.placements.len() {
                 match canvas.placements.payload(index) {
                     Some(placement::Payload::Canvas(child)) => stack.push(child.as_ref()),
@@ -3908,6 +3902,11 @@ impl Canvas {
             y_tick_groups: Vec::new(),
             secondary_tick_groups: Vec::new(),
             secondary_ranges: std::collections::HashMap::new(),
+            shared_tick_groups_by_slot: std::collections::HashMap::new(),
+            x_group_index_by_slot: std::collections::HashMap::new(),
+            y_group_index_by_slot: std::collections::HashMap::new(),
+            x_group_domains: std::sync::Mutex::default(),
+            y_group_domains: std::sync::Mutex::default(),
             tick_spans: std::sync::Mutex::new(std::collections::HashMap::new()),
             secondary_tick_spans: std::sync::Mutex::new(std::collections::HashMap::new()),
             headers: Vec::new(),
@@ -4017,15 +4016,18 @@ impl Canvas {
         // Reconcile shared Y / Secondary range groups on prepared panel axes.
         let mut y_range_groups_out: Vec<Vec<crate::orchestrator::registration::PlotOccurrenceId>> =
             Vec::new();
-        let mut y_tick_groups_out: Vec<Vec<crate::orchestrator::registration::PlotOccurrenceId>> =
-            Vec::new();
+        let mut y_tick_groups_out: Vec<(
+            usize,
+            Vec<crate::orchestrator::registration::PlotOccurrenceId>,
+        )> = Vec::new();
         let mut secondary_tick_groups_out: Vec<(
+            usize,
             AxisRef,
             Vec<crate::orchestrator::registration::PlotOccurrenceId>,
         )> = Vec::new();
         let mut secondary_ranges_out: std::collections::HashMap<(usize, AxisRef), (f64, f64)> =
             std::collections::HashMap::new();
-        for (axis, share, group) in &self.extra_range_groups {
+        for (extra_index, (axis, share, group)) in self.extra_range_groups.iter().enumerate() {
             if *axis == AxisRef::Y {
                 let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> =
                     Vec::new();
@@ -4183,7 +4185,7 @@ impl Canvas {
                 }
                 if !member_ids.is_empty() {
                     if *share == crate::scales::RangeShare::Ticks {
-                        y_tick_groups_out.push(member_ids.clone());
+                        y_tick_groups_out.push((extra_index, member_ids.clone()));
                     }
                     y_range_groups_out.push(member_ids);
                 }
@@ -4304,16 +4306,23 @@ impl Canvas {
                     }
                 }
                 if *share == crate::scales::RangeShare::Ticks && !member_ids.is_empty() {
-                    secondary_tick_groups_out.push((axis.clone(), member_ids));
+                    secondary_tick_groups_out.push((extra_index, axis.clone(), member_ids));
                 }
             }
         }
         // Validate X range groups with RangeShare::Ticks require full tick compatibility
         // (scale, breaks, reversed, exact_ticks, temporal_exact_ticks, generation, time_generation,
         // format, minor_ticks, and temporal effective_zone).
-        let mut x_tick_groups_out: Vec<Vec<crate::orchestrator::registration::PlotOccurrenceId>> =
-            Vec::new();
-        for (group, &share) in self.x_range_groups.iter().zip(&self.x_range_shares) {
+        let mut x_tick_groups_out: Vec<(
+            usize,
+            Vec<crate::orchestrator::registration::PlotOccurrenceId>,
+        )> = Vec::new();
+        for (group_index, (group, &share)) in self
+            .x_range_groups
+            .iter()
+            .zip(&self.x_range_shares)
+            .enumerate()
+        {
             if share != crate::scales::RangeShare::Ticks {
                 continue;
             }
@@ -4355,14 +4364,80 @@ impl Canvas {
                 }
             }
             if !member_ids.is_empty() {
-                x_tick_groups_out.push(member_ids);
+                x_tick_groups_out.push((group_index, member_ids));
             }
         }
+        let groups = |list: Vec<(
+            Vec<crate::orchestrator::registration::PlotOccurrenceId>,
+            AxisRef,
+            usize,
+        )>|
+         -> Result<
+            Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+            Error,
+        > {
+            let mut out = Vec::new();
+            crate::data::source::reserve_source(&mut out, list.len())?;
+            for (members, axis, ordinal) in list {
+                out.push(
+                    crate::orchestrator::shared_ticks::CanvasSharedTickGroup::new(
+                        axis,
+                        members,
+                        prefix_address,
+                        ordinal,
+                        &registry.panels,
+                    )?,
+                );
+            }
+            Ok(out)
+        };
         topology.y_range_groups = y_range_groups_out;
-        topology.x_tick_groups = x_tick_groups_out;
-        topology.y_tick_groups = y_tick_groups_out;
-        topology.secondary_tick_groups = secondary_tick_groups_out;
+        topology.x_tick_groups = groups(
+            x_tick_groups_out
+                .into_iter()
+                .map(|(ordinal, members)| (members, AxisRef::X, ordinal))
+                .collect(),
+        )?;
+        topology.y_tick_groups = groups(
+            y_tick_groups_out
+                .into_iter()
+                .map(|(ordinal, members)| (members, AxisRef::Y, ordinal))
+                .collect(),
+        )?;
+        topology.secondary_tick_groups = groups(
+            secondary_tick_groups_out
+                .into_iter()
+                .map(|(ordinal, axis, members)| (members, axis, ordinal))
+                .collect(),
+        )?;
         topology.secondary_ranges = secondary_ranges_out;
+        for (group_index, group) in topology.range_groups.iter().enumerate() {
+            for member in group {
+                topology
+                    .x_group_index_by_slot
+                    .insert(member.slot, group_index);
+            }
+        }
+        for (group_index, group) in topology.y_range_groups.iter().enumerate() {
+            for member in group {
+                topology
+                    .y_group_index_by_slot
+                    .insert(member.slot, group_index);
+            }
+        }
+        for group in topology
+            .x_tick_groups
+            .iter()
+            .chain(&topology.y_tick_groups)
+            .chain(&topology.secondary_tick_groups)
+        {
+            for member in &group.members {
+                topology.shared_tick_groups_by_slot.insert(
+                    (member.slot, group.axis.clone()),
+                    std::sync::Arc::clone(group),
+                );
+            }
+        }
         Ok((topology, borrowed_axes, grid_plots))
     }
 
@@ -5380,31 +5455,37 @@ impl Canvas {
         root: CanvasScope<'_, '_>,
         round: &crate::layout::kernel::FeedbackRound,
     ) -> Result<(), Error> {
-        for group in &root.canvas_topology().range_groups {
-            if group
-                .first()
-                .is_some_and(|id| root.plots[id.slot].axes.sources()[0].temporal.is_some())
-            {
-                continue;
-            }
-            let mut shared: Option<(f64, f64)> = None;
-            for id in group {
-                let registered = &root.plots[id.slot];
-                let base = registered.axes.ranges()[0];
-                let range = round
-                    .feedback_domain(&registered.scope.address, FeedbackKind::AutomaticDomainX)
-                    .map_or(base, |range| (base.0.min(range.0), base.1.max(range.1)));
-                shared = Some(shared.map_or(range, |current| {
-                    (current.0.min(range.0), current.1.max(range.1))
-                }));
-            }
-            let shared = shared.expect("validated nonempty x-range group");
-            if !shared.0.is_finite() || !shared.1.is_finite() || shared.0 >= shared.1 {
-                return Err(Error::Render(
-                    "Canvas shared x domain must be finite and ascending".into(),
-                ));
-            }
+        let topology = root.canvas_topology();
+        let mut x_domains = Vec::new();
+        crate::data::source::reserve_source(&mut x_domains, topology.range_groups.len())?;
+        for group in &topology.range_groups {
+            x_domains.push(resolve_canvas_group_domain(
+                root,
+                group,
+                0,
+                crate::layout::kernel::FeedbackKind::AutomaticDomainX,
+                round,
+                "x",
+            )?);
         }
+        *topology.x_group_domains.lock().map_err(|_| {
+            Error::Render("Canvas shared x domain cache synchronization failed".into())
+        })? = x_domains;
+        let mut y_domains = Vec::new();
+        crate::data::source::reserve_source(&mut y_domains, topology.y_range_groups.len())?;
+        for group in &topology.y_range_groups {
+            y_domains.push(resolve_canvas_group_domain(
+                root,
+                group,
+                1,
+                crate::layout::kernel::FeedbackKind::AutomaticDomainY,
+                round,
+                "y",
+            )?);
+        }
+        *topology.y_group_domains.lock().map_err(|_| {
+            Error::Render("Canvas shared y domain cache synchronization failed".into())
+        })? = y_domains;
         for (index, source) in self.placements.plots().enumerate() {
             if source.is_none() {
                 continue;
@@ -5416,71 +5497,93 @@ impl Canvas {
 
     fn update_shared_tick_spans(
         root: CanvasScope<'_, '_>,
+        measurement: &crate::orchestrator::assignment::RootAssignment,
         cells: &[Option<PixelRect>],
         round: &crate::layout::kernel::FeedbackRound,
-    ) {
+    ) -> Result<(), Error> {
         let topology = root.canvas_topology();
         if topology.x_tick_groups.is_empty()
             && topology.y_tick_groups.is_empty()
             && topology.secondary_tick_groups.is_empty()
         {
-            return;
+            return Ok(());
         }
-        let avail_span = |slot: usize, horizontal: bool| -> Option<f64> {
-            let reg = &root.plots[slot];
-            let cell_idx = reg.scope.canvas_slot?;
-            let rect = cells.get(cell_idx).copied().flatten()?;
-            let [left, right, bottom, top] = round.assigned_axis_gutters(&reg.scope.address);
-            let raw = if horizontal {
-                rect.width() - left - right
-            } else {
-                rect.height() - bottom - top
-            };
-            (raw.is_finite() && raw > 0.0).then_some(raw.max(1.0))
-        };
-        if let Ok(mut spans) = topology.tick_spans.lock() {
-            spans.clear();
-            for group in &topology.x_tick_groups {
-                if let Some(min_w) = group
-                    .iter()
-                    .filter_map(|id| avail_span(id.slot, true))
-                    .reduce(f64::min)
-                {
-                    for id in group {
-                        spans.insert((id.slot, 0), min_w);
-                    }
+        let mut actual = std::collections::HashMap::new();
+        let mut primary = std::collections::HashMap::new();
+        for group in &topology.x_tick_groups {
+            let mut min: Option<f64> = None;
+            for id in &group.members {
+                if let Some(span) = actual_tick_span(
+                    root,
+                    measurement,
+                    cells,
+                    round,
+                    id,
+                    &AxisRef::X,
+                    &mut actual,
+                )? {
+                    min = Some(min.map_or(span, |current| current.min(span)));
                 }
             }
-            for group in &topology.y_tick_groups {
-                if let Some(min_h) = group
-                    .iter()
-                    .filter_map(|id| avail_span(id.slot, false))
-                    .reduce(f64::min)
-                {
-                    for id in group {
-                        spans.insert((id.slot, 1), min_h);
-                    }
+            if let Some(min) = min {
+                for id in &group.members {
+                    reserve_tick_span_entry(&mut primary, "shared x tick spans")?;
+                    primary.insert((id.slot, 0), min);
                 }
             }
         }
-        if let Ok(mut sec_spans) = topology.secondary_tick_spans.lock() {
-            sec_spans.clear();
-            for (axis, group) in &topology.secondary_tick_groups {
-                let horiz = matches!(
-                    axis,
-                    AxisRef::Secondary { side, .. } if side.is_horizontal()
-                );
-                if let Some(min_s) = group
-                    .iter()
-                    .filter_map(|id| avail_span(id.slot, horiz))
-                    .reduce(f64::min)
-                {
-                    for id in group {
-                        sec_spans.insert((id.slot, axis.clone()), min_s);
-                    }
+        for group in &topology.y_tick_groups {
+            let mut min: Option<f64> = None;
+            for id in &group.members {
+                if let Some(span) = actual_tick_span(
+                    root,
+                    measurement,
+                    cells,
+                    round,
+                    id,
+                    &AxisRef::Y,
+                    &mut actual,
+                )? {
+                    min = Some(min.map_or(span, |current| current.min(span)));
+                }
+            }
+            if let Some(min) = min {
+                for id in &group.members {
+                    reserve_tick_span_entry(&mut primary, "shared y tick spans")?;
+                    primary.insert((id.slot, 1), min);
                 }
             }
         }
+        *topology.tick_spans.lock().map_err(|_| {
+            Error::Render("Canvas shared tick span cache synchronization failed".into())
+        })? = primary;
+        let mut secondary = std::collections::HashMap::new();
+        for group in &topology.secondary_tick_groups {
+            let mut min: Option<f64> = None;
+            for id in &group.members {
+                if let Some(span) = actual_tick_span(
+                    root,
+                    measurement,
+                    cells,
+                    round,
+                    id,
+                    &group.axis,
+                    &mut actual,
+                )? {
+                    min = Some(min.map_or(span, |current| current.min(span)));
+                }
+            }
+            if let Some(min) = min {
+                for id in &group.members {
+                    reserve_tick_span_entry(&mut secondary, "shared secondary tick spans")?;
+                    secondary.insert((id.slot, group.axis.clone()), min);
+                }
+            }
+        }
+        *topology.secondary_tick_spans.lock().map_err(|_| {
+            Error::Render("Canvas shared tick span cache synchronization failed".into())
+        })? = secondary;
+        Ok(())
     }
 
     #[expect(
@@ -5499,7 +5602,7 @@ impl Canvas {
         requirements: &mut [(usize, usize, EdgeSpaceRequirements)],
         shared_allocation: Option<GuideAllocation>,
     ) -> Result<FitOutcome<()>, Error> {
-        Self::update_shared_tick_spans(root, cells, round);
+        Self::update_shared_tick_spans(root, measurement, cells, round)?;
         let grid_len = self.placements.grid_len();
         for GridSlot(index) in &root.canvas_topology().producers {
             let index = *index;
@@ -6221,7 +6324,7 @@ impl Canvas {
             "Canvas measured requirements",
         )?;
         let mut child_miss = None;
-        Self::update_shared_tick_spans(root, cells, round);
+        Self::update_shared_tick_spans(root, &measurement, cells, round)?;
         for GridSlot(index) in &root.canvas_topology().producers {
             let index = *index;
             let Some(registered) = root.canvas_plot(index) else {
@@ -6253,7 +6356,7 @@ impl Canvas {
                 [self.panel_title_alignment, self.panel_subtitle_alignment],
                 root.canvas_prose(&registered.scope.id),
                 &child_scope,
-                sizing::axis_inputs(root, registered, round, false).0,
+                sizing::axis_inputs(root, registered, round, false)?.0,
             )? {
                 FitOutcome::Measured(local) => local,
                 FitOutcome::Miss(reason) => {
@@ -6350,11 +6453,11 @@ impl Canvas {
                     round,
                     owner,
                     theme,
-                    sizing::axis_inputs(root, registered, round, false).0,
+                    sizing::axis_inputs(root, registered, round, false)?.0,
                 )?;
                 if let Some(measurements) = measurements.as_deref_mut() {
                     let (ranges, provenance, resolved_x) =
-                        sizing::axis_inputs(root, registered, round, false);
+                        sizing::axis_inputs(root, registered, round, false)?;
                     measurements.record(
                         registered,
                         Some(self),
@@ -7743,4 +7846,140 @@ impl Backend for FreePanelBackend<'_> {
     fn end(&mut self) -> Result<(), Error> {
         self.inner.end()
     }
+}
+
+fn resolve_canvas_group_domain(
+    root: CanvasScope<'_, '_>,
+    group: &[crate::orchestrator::registration::PlotOccurrenceId],
+    side: usize,
+    kind: crate::layout::kernel::FeedbackKind,
+    round: &crate::layout::kernel::FeedbackRound,
+    axis: &str,
+) -> Result<(f64, f64), Error> {
+    let mut shared: Option<(f64, f64)> = None;
+    for id in group {
+        let registered = root.plot(id)?;
+        let base = registered.axes.sources()[side]
+            .base_seed
+            .expect("prepared shared Canvas member")
+            .pair();
+        let range = round
+            .feedback_domain(&registered.scope.address, kind)
+            .map_or(base, |range| (base.0.min(range.0), base.1.max(range.1)));
+        shared = Some(shared.map_or(range, |current| {
+            (current.0.min(range.0), current.1.max(range.1))
+        }));
+    }
+    let shared = shared.expect("validated nonempty shared range group");
+    if !shared.0.is_finite() || !shared.1.is_finite() || shared.0 >= shared.1 {
+        return Err(Error::Render(
+            format!("Canvas shared {axis} domain must be finite and ascending").into(),
+        ));
+    }
+    Ok(shared)
+}
+
+fn reserve_tick_span_entry<K, V>(
+    entries: &mut std::collections::HashMap<K, V>,
+    label: &str,
+) -> Result<(), Error>
+where
+    K: Eq + std::hash::Hash,
+{
+    crate::operation::check()?;
+    entries.try_reserve(1).map_err(|error| {
+        Error::Render(format!("Canvas {label} cache reservation failed: {error}").into())
+    })
+}
+
+fn actual_tick_span(
+    root: CanvasScope<'_, '_>,
+    measurement: &crate::orchestrator::assignment::RootAssignment,
+    cells: &[Option<PixelRect>],
+    round: &crate::layout::kernel::FeedbackRound,
+    id: &crate::orchestrator::registration::PlotOccurrenceId,
+    axis: &crate::coordinates::AxisRef,
+    cache: &mut std::collections::HashMap<usize, (f64, f64)>,
+) -> Result<Option<f64>, Error> {
+    let horizontal = match axis {
+        crate::coordinates::AxisRef::X => true,
+        crate::coordinates::AxisRef::Secondary { side, .. } => side.is_horizontal(),
+        _ => false,
+    };
+    if let Some(&(width, height)) = cache.get(&id.slot) {
+        let span = if horizontal { width } else { height };
+        return Ok((span.is_finite() && span > 0.0).then_some(span.max(1.0)));
+    }
+    let registered = root.plot(id)?;
+    let Some(canvas_slot) = registered.scope.canvas_slot else {
+        return Ok(None);
+    };
+    let Some(rect) = cells.get(canvas_slot).copied().flatten() else {
+        return Ok(None);
+    };
+    let factory = root.plot_assignment_factory(measurement, id)?;
+    let domains = factory.entry_domains(round, None)?;
+    let (x_range, y_range) = match domains {
+        crate::orchestrator::assignment::AxisDomainAssignments::Pair([x, y])
+        | crate::orchestrator::assignment::AxisDomainAssignments::Marginal {
+            central: [x, y],
+            ..
+        } => (x.extent.pair(), y.extent.pair()),
+        crate::orchestrator::assignment::AxisDomainAssignments::Matrix { .. } => {
+            return Ok(None);
+        }
+    };
+    let categories = [registered.axes.categories(0), registered.axes.categories(1)]
+        .map(|categories| categories.map(|categories| categories.raw.len()));
+    let frame = if factory
+        .intrinsic
+        .rail_set()
+        .is_some_and(|rails| !rails.rails.is_empty())
+    {
+        match crate::decorations::plan::prepare_plot_rail_layout(
+            &factory,
+            rect,
+            Some([x_range, y_range]),
+            round,
+        )? {
+            crate::layout::fit::FitOutcome::Measured(layout) => layout.split.content,
+            crate::layout::fit::FitOutcome::Miss(_) => return Ok(None),
+        }
+    } else {
+        rect
+    };
+    let [left, right, bottom, top] =
+        crate::orchestrator::assignment::ParentInsets::consumed(round, &registered.scope.address)
+            .assigned_gutters();
+    let body = PixelRect::new(
+        frame.x0 + left,
+        frame.x1 - right,
+        frame.y0 + bottom,
+        frame.y1 - top,
+    );
+    if !body.width().is_finite()
+        || !body.height().is_finite()
+        || body.width() <= 0.0
+        || body.height() <= 0.0
+    {
+        return Ok(None);
+    }
+    let projection = crate::layout::interior::coordinate::projection_for_panel_cached(
+        registered,
+        factory.intrinsic.projection_cache(),
+        round.ordinal(),
+        body,
+        [x_range, y_range],
+        categories,
+    )?;
+    let plot = projection.panel_box();
+    let dimensions = (plot.width(), plot.height());
+    reserve_tick_span_entry(cache, "shared tick span")?;
+    cache.insert(id.slot, dimensions);
+    let span = if horizontal {
+        dimensions.0
+    } else {
+        dimensions.1
+    };
+    Ok((span.is_finite() && span > 0.0).then_some(span.max(1.0)))
 }
