@@ -138,3 +138,68 @@ def test_free_panel_dispatch_keeps_bare_path_as_content_and_rejects_mixed_grid_f
         Canvas.free().panel(0, 0, Text("forged grid"))
     with pytest.raises(TypeError):
         canvas.panel(Text("mixed"), rect=(0.0, 0.0, 1.0, 1.0), overwrite=True)
+
+
+def test_free_panel_remove_finalizer_runs_after_owner_borrow_release():
+    canvas = Canvas.free().size(600, 400)
+    canvas.panel(Text("keep"), rect=(0.0, 0.0, 0.5, 0.5), name="keep")
+    events = []
+    canvas_ref = weakref.ref(canvas)
+
+    class Finalizer:
+        def __call__(self, _):
+            return [0.0, 1.0]
+
+        def __del__(self):
+            target = canvas_ref()
+            if target is not None:
+                target.set_rect("keep", LayoutRect.pixels(10.0, 20.0, 120.0, 80.0))
+                events.append("resized")
+
+    callback = Finalizer()
+    axis = Axis.bottom(window=(0, 10), major=TickGeneration.function(callback))
+    plot = (
+        scatter(x=[0.0, 10.0], y=[0.0, 1.0])
+        .x_limits(0.0, 10.0).y_limits(0.0, 1.0)
+        .component(GridLines.major(axis))
+    )
+    canvas.panel(plot, rect=(0.5, 0.0, 0.5, 0.5), name="callback")
+    del callback, axis, plot
+    gc.collect()
+    assert events == []
+    assert canvas.remove_free_panels("callback") is canvas
+    gc.collect()
+    assert events == ["resized"]
+    assert canvas.get_rect("keep") == LayoutRect.pixels(10.0, 20.0, 120.0, 80.0)
+
+
+def test_free_panel_target_iteration_preserves_errors_and_inner_edits():
+    canvas = Canvas.free().size(600, 400)
+    canvas.panel(Text("a"), rect=(0.0, 0.0, 0.5, 0.5), name="a")
+    canvas.panel(Text("b"), rect=(0.5, 0.0, 0.5, 0.5), name="b")
+    first = LayoutRect.pixels(10.0, 20.0, 120.0, 80.0)
+
+    class FailingLength:
+        def __len__(self):
+            canvas.set_rect("a", first)
+            raise LookupError("length failed")
+
+        def __iter__(self):
+            return iter(["b"])
+
+    with pytest.raises(LookupError, match="length failed"):
+        canvas.move_free_panels(FailingLength(), to="above")
+    assert canvas.get_rect("a") == first
+    assert [panel.name for panel in canvas.free_panels()] == ["a", "b"]
+
+    second = LayoutRect.pixels(20.0, 30.0, 100.0, 70.0)
+
+    class Reentrant:
+        def __iter__(self):
+            canvas.set_rect("a", second)
+            yield "b"
+
+    with pytest.raises(RuntimeError, match="stale"):
+        canvas.remove_free_panels(Reentrant())
+    assert canvas.get_rect("a") == second
+    assert [panel.name for panel in canvas.free_panels()] == ["a", "b"]
