@@ -2447,10 +2447,12 @@ fn emit_secondary_axis(
         SecondaryAxisKind::Converted(transform) => {
             crate::elements::projection::CapturedSecondaryProjection::Converted {
                 transform: transform.clone(),
+                domain: sec_range,
             }
         }
         SecondaryAxisKind::Independent => {
             crate::elements::projection::CapturedSecondaryProjection::Independent {
+                range: sec_range,
                 scale: scale_used.clone(),
                 mapping: BorrowedAxisMapping {
                     scaled_range: independent_scaled_range.unwrap_or(sec_range),

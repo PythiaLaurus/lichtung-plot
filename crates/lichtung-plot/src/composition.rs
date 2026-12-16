@@ -27,4 +27,5 @@ pub(crate) use asset::{
 pub use asset::{ImageAsset, ImageFontSubstitution};
 pub(crate) use fixed::{fitted_object_size, FixedPanel, FixedSource, PlacedContent};
 pub use fixed::{ImageRendering, ObjectFit, ObjectPosition, PanelImage};
+pub(crate) use placement::ContentAxes;
 pub(crate) use placement::Source as DeclaredContent;

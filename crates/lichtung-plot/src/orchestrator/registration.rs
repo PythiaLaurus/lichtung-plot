@@ -368,6 +368,9 @@ pub(crate) struct PlotRegistration<'src> {
         crate::coordinates::AxisRef,
         crate::coordinates::time::PreparedTemporalAxis,
     >,
+    /// Frozen content-provider axes have fixed domains; measurement must not
+    /// treat their unset source windows as automatic expansion opportunities.
+    pub(crate) fixed_raw_windows: Option<[crate::layout::RawWindow; 2]>,
 }
 
 #[derive(Debug)]
@@ -570,6 +573,9 @@ impl<'src> PlotRegistration<'src> {
     }
 
     pub(crate) fn raw_windows(&self) -> [Option<&crate::layout::RawWindow>; 2] {
+        if let Some([x_window, y_window]) = &self.fixed_raw_windows {
+            return [Some(x_window), Some(y_window)];
+        }
         [self.source.x_axis_spec(), self.source.y_axis_spec()].map(|axis| axis.window.as_ref())
     }
 
@@ -781,6 +787,7 @@ impl<'src> PlotRegistryBuilder<'src> {
                 scientific_overlays: panel.scientific_overlays,
                 secondary_auto_ranges: panel.secondary_auto_ranges,
                 secondary_temporal: panel.secondary_temporal,
+                fixed_raw_windows: None,
             })
         }))
     }
