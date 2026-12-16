@@ -1186,6 +1186,10 @@ class Anchor:
 class RectAxisPosition:
     def __new__(cls, _unavailable: NoReturn, /) -> RectAxisPosition: ...
 
+_ProjectedCoordinate: TypeAlias = (
+    DataCoordinate | float | str | date | datetime | Timestamp | Duration | timedelta
+)
+
 @final
 class PlacePoint:
     def __new__(cls, _unavailable: NoReturn, /) -> PlacePoint: ...
@@ -1196,7 +1200,14 @@ class PlacePoint:
     @staticmethod
     def axes(x: RectAxisPosition | float, y: RectAxisPosition | float) -> PlacePoint: ...
     @staticmethod
-    def project(point: tuple[float, float], *, panel: PanelPath | None = None) -> PlacePoint: ...
+    def project(
+        point: DataPosition | tuple[_ProjectedCoordinate, _ProjectedCoordinate],
+        *,
+        panel: PanelPath | None = None,
+    ) -> PlacePoint: ...
+    @property
+    def projected_target(self) -> tuple[DataPosition, PanelPath | None] | None: ...
+    def get_offset(self) -> tuple[float, float]: ...
     def offset(self, dx: float, dy: float) -> PlacePoint: ...
 
 @final

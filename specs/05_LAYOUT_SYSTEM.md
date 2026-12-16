@@ -3409,6 +3409,22 @@ corners (including mixed projected and layout/fixed corners) and absolute
 CSS-pixel insets; invalid inner boxes are rejected through the same resolution
 path.
 
+Python `PlacePoint.project(point, *, panel=None)` accepts a `DataPosition` or a
+2-tuple `(x, y)` of typed coordinates on both dimensions (`DataCoordinate`,
+finite numeric scalar preserving the legacy numeric pair form, `str` category,
+`datetime.date`, `Timestamp`/timezone-aware `datetime`, or
+`Duration`/`datetime.timedelta`) and routes directly through native typed
+resolution, `BoxTarget.corners`, `.offset(dx, dy)`, and recipe round-trips.
+Ambiguous bare values are never guessed: bare Booleans (`bool`/`numpy.bool_`),
+bare tuples, naive `datetime`/`LocalTimestamp`, `numpy.timedelta64`, and other
+unrecognized objects raise `TypeError`; callers wrap non-string raw keys
+(Boolean, integer, float, tuple, or other `RawKey` values) in
+`DataCoordinate.key(...)` and positioned series in
+`DataCoordinate.key_series(...)` or `DataCoordinate.category_series(...)`.
+Read-only `PlacePoint.projected_target` returns `(DataPosition, PanelPath | None)`
+for projected targets (`None` otherwise), and `PlacePoint.get_offset()` returns
+the accumulated `(dx, dy)` CSS-pixel offset.
+
 Recipe capture preserves the existing rectangle-component field table, encodes a
 fixed component as a finite CSS-pixel scalar, and stores `PlacePoint::project`
 with its declared typed coordinates through the shared `DataCoordinate` codec

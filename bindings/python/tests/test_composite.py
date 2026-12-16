@@ -188,3 +188,47 @@ def test_projected_point_propagates_exception_and_reentrant_compose():
         else:
             assert mode == "reenter_ok"
     assert len(caught) == 2 and all(error is inner_error for error in caught)
+
+
+def test_projected_point_python_protocols_ambiguity_and_readback():
+    import datetime as dt
+    from decimal import Decimal
+    from fractions import Fraction
+    from zoneinfo import ZoneInfo
+    import numpy as np
+    from lichtung_plot import DataError
+    from lichtung_plot.coordinates import DataCoordinate, DataPosition
+    from lichtung_plot.data import Duration, LocalTimestamp
+    from lichtung_plot.layout import PanelPath, PlacePoint
+
+    calls, boom = [], RuntimeError("custom")
+    Num = type("Num", (), {"__float__": lambda self: calls.append("f") or 1.25})
+    Idx = type("Idx", (), {"__index__": lambda self: calls.append("i") or 2})
+    class Bad:
+        def __float__(self): raise boom
+    SubDate = type("SubDate", (dt.date,), {"__float__": lambda self: 9.0})
+
+    ref = PlacePoint.project(DataPosition(x=DataCoordinate.numeric(1.25), y=DataCoordinate.numeric(2.0)))
+    assert PlacePoint.project((Decimal("1.25"), Fraction(8, 4))) == ref
+    assert PlacePoint.project((Num(), Idx())) == ref and calls == ["f", "i"]
+    with pytest.raises(RuntimeError) as caught:
+        PlacePoint.project((Bad(), 2.0))
+    assert caught.value is boom
+
+    ny, panel = ZoneInfo("America/New_York"), PanelPath.root().panel("P")
+    f0, f1 = (dt.datetime(2024, 11, 3, 1, 30, tzinfo=ny, fold=f) for f in (0, 1))
+    pt = PlacePoint.project((f1, Duration(13)), panel=panel).offset(5.0, -3.0)
+    assert pt != PlacePoint.project((f0, Duration(13)), panel=panel).offset(5.0, -3.0)
+    pos, read_panel = pt.projected_target
+    assert read_panel == panel and pt.get_offset() == (5.0, -3.0)
+    assert (pos.x.value.fold, pos.x.value.offset_seconds, pos.y.value.nanoseconds) == (1, -18000, 13)
+    kp, _ = PlacePoint.project((DataCoordinate.key((1 << 80) + 1), DataCoordinate.key_series((True, 1), False))).projected_target
+    assert kp.x.value == (1 << 80) + 1 and type(kp.x.value) is int and kp.y.value[1] is False
+    assert [type(v) for v in kp.y.value[0]] == [bool, int] and PlacePoint.project((DataCoordinate.key(1), "1")) != PlacePoint.project((1, "1"))
+
+    for bad in (True, np.bool_(True), (True, 1), dt.datetime(2024, 1, 1, 12, 0),
+                LocalTimestamp(dt.date(2024, 1, 1), 12, 0, 0), np.timedelta64(1, "s"), SubDate(2024, 1, 1)):
+        with pytest.raises(TypeError):
+            PlacePoint.project((bad, 1.0))
+    with pytest.raises(DataError):
+        PlacePoint.project((float("nan"), 1.0))

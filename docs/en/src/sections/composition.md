@@ -160,9 +160,18 @@ comp.svg("plate")
 rectangle coordinate from `rect.x(f)`/`rect.y(f)`, or a finite CSS-pixel
 number. Mixed axes resolve against the same frozen base report before one
 optional signed CSS-pixel offset; two fixed numbers are equivalent to
-`PlacePoint.xy`. `BoxTarget.corners` uses the same resolution for both
-corners, and recipe capture keeps fixed components as CSS-pixel scalars while
-pure fixed points use `xy`.
+`PlacePoint.xy`. `PlacePoint.project(point, *, panel=None)` (Rust
+`PlacePoint::project`) projects a `DataPosition` or typed `(x, y)` pair on both
+axes—finite numbers, `str` categories, `date`, `Timestamp`/timezone-aware
+`datetime` (preserving nanoseconds and `fold`), `Duration`/`timedelta`, or
+explicit `DataCoordinate` (`key` for Boolean/integer/float/tuple raw keys and
+`key_series`/`category_series` for positioned series)—through the frozen base's
+winning scientific panel projection before `.offset(dx, dy)`. Ambiguous bare
+values (Booleans, tuples, naive `datetime`/`LocalTimestamp`, `timedelta64`)
+raise `TypeError` instead of being guessed; `projected_target` and
+`get_offset()` read back the declaration. `BoxTarget.corners` uses the same
+resolution for both corners, and recipe capture preserves fixed CSS-pixel
+scalars, pure fixed `xy` points, and typed projected declarations.
 
 Rust uses `out.compose([Placement::in_slot(&photo,0,1)?])?` or
 `composition::compose(&out, items)?`. A single Python placement may also
