@@ -8187,7 +8187,7 @@ class _CanvasOwner:
     def category_labels(self, policy: Literal["every_plot", "first_column_per_row"]) -> None: ...
     def align(
         self, axis: Literal["x", "y"] | AxisRef,
-        panels: Iterable[tuple[int, int] | str | PanelPath],
+        panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
         *, box: Literal["plot_area"] = "plot_area",
         edges: Literal["both"] = "both",
     ) -> None: ...

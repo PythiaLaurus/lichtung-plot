@@ -65,25 +65,12 @@ impl Canvas {
         Ok(())
     }
 
-    /// Align both edges of the actual scientific plot areas of direct sibling Plots.
-    ///
-    /// Only primary `AxisRef::X` and `AxisRef::Y` are supported. The
-    /// declaration only constrains geometry: it never shares scientific domains,
-    /// ticks, orientations, transforms, or labels. Overlapping declarations on
-    /// one axis are merged into equivalence classes during preparation.
-    pub fn align<P: Into<PanelPath>>(
-        mut self,
+    fn prepare_alignment_group<P: Into<PanelPath>>(
+        &self,
         axis: AxisRef,
         panels: impl IntoIterator<Item = P>,
-    ) -> Result<Self, Error> {
-        match axis {
-            AxisRef::X | AxisRef::Y => {}
-            _ => {
-                return Err(Error::Data(
-                    "Canvas alignment supports only primary x and y axes".into(),
-                ));
-            }
-        }
+    ) -> Result<AlignmentGroup, Error> {
+        alignment_axis_index(&axis)?;
         let indices = crate::data::source::collect_source(panels.into_iter().map(|panel| {
             let panel = panel.into();
             let index = self.resolve_alignment_panel(&panel)?;
@@ -124,15 +111,41 @@ impl Canvas {
             crate::operation::check()?;
             canonical.push(self.placements.owner_path(index));
         }
-        let group = AlignmentGroup {
+        Ok(AlignmentGroup {
             axis,
             panels: Arc::new(canonical),
-        };
-        if let Some(mut store) = self.alignments.take() {
-            if let Some(groups) = Arc::get_mut(&mut store) {
+        })
+    }
+
+    /// Align both edges of the actual scientific plot areas of direct sibling Plots.
+    ///
+    /// Only primary `AxisRef::X` and `AxisRef::Y` are supported. The
+    /// declaration only constrains geometry: it never shares scientific domains,
+    /// ticks, orientations, transforms, or labels. Overlapping declarations on
+    /// one axis are merged into equivalence classes during preparation.
+    pub fn align<P: Into<PanelPath>>(
+        mut self,
+        axis: AxisRef,
+        panels: impl IntoIterator<Item = P>,
+    ) -> Result<Self, Error> {
+        self.place_alignment(axis, panels)?;
+        Ok(self)
+    }
+
+    /// Append an alignment declaration in place without consuming this Canvas on error.
+    ///
+    /// Validation and fallible preparation precede mutation. Existing clones are
+    /// unchanged, and an unshared declaration store grows in place.
+    pub fn place_alignment<P: Into<PanelPath>>(
+        &mut self,
+        axis: AxisRef,
+        panels: impl IntoIterator<Item = P>,
+    ) -> Result<(), Error> {
+        let group = self.prepare_alignment_group(axis, panels)?;
+        if let Some(store) = self.alignments.as_mut() {
+            if let Some(groups) = Arc::get_mut(store) {
                 crate::layout::fit::reserve_growth(groups, 1, "Canvas alignment declarations")?;
                 groups.push(group);
-                self.alignments = Some(store);
             } else {
                 let capacity = store.len().checked_add(store.len().max(1)).ok_or_else(|| {
                     Error::Render("Canvas alignment declaration capacity overflowed".into())
@@ -145,7 +158,7 @@ impl Canvas {
                 )?;
                 groups.extend(store.iter().cloned());
                 groups.push(group);
-                self.alignments = Some(Arc::new(groups));
+                *store = Arc::new(groups);
             }
         } else {
             let mut groups = Vec::new();
@@ -153,7 +166,7 @@ impl Canvas {
             groups.push(group);
             self.alignments = Some(Arc::new(groups));
         }
-        Ok(self)
+        Ok(())
     }
 
     /// Borrow the declared Canvas axis-alignment groups in declaration order.
@@ -168,29 +181,44 @@ impl Canvas {
             .is_some_and(|groups| !groups.is_empty())
     }
 
+    /// Remove all declared Canvas axis-alignment groups without consuming this Canvas.
+    pub fn clear_alignments_in_place(&mut self) {
+        self.alignments = None;
+    }
+
     /// Remove all declared Canvas axis-alignment groups.
     #[must_use]
     pub fn clear_alignments(mut self) -> Self {
-        self.alignments = None;
+        self.clear_alignments_in_place();
         self
+    }
+
+    /// Remove declared Canvas axis-alignment groups for a primary `axis` without
+    /// consuming this Canvas on error.
+    pub fn clear_alignment_in_place(&mut self, axis: &AxisRef) -> Result<(), Error> {
+        alignment_axis_index(axis)?;
+        let Some(store) = self.alignments.as_ref() else {
+            return Ok(());
+        };
+        if !store.iter().any(|group| &group.axis == axis) {
+            return Ok(());
+        }
+        if store.iter().all(|group| &group.axis == axis) {
+            self.alignments = None;
+            return Ok(());
+        }
+        let store = self.alignments.as_mut().expect("alignment store");
+        let groups = Arc::make_mut(store);
+        groups.retain(|group| &group.axis != axis);
+        Ok(())
     }
 
     /// Remove all declared Canvas axis-alignment groups for `axis`.
     #[must_use]
     pub fn clear_alignment(mut self, axis: &AxisRef) -> Self {
-        let Some(store) = self.alignments.as_ref() else {
-            return self;
-        };
-        if !store.iter().any(|group| &group.axis == axis) {
+        if self.clear_alignment_in_place(axis).is_err() {
             return self;
         }
-        if store.iter().all(|group| &group.axis == axis) {
-            self.alignments = None;
-            return self;
-        }
-        let store = self.alignments.as_mut().expect("alignment store");
-        let groups = Arc::make_mut(store);
-        groups.retain(|group| &group.axis != axis);
         self
     }
 

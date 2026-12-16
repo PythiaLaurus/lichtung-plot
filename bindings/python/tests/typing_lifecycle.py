@@ -491,7 +491,12 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.name_panel(0, 0, "overview"), Canvas)
     assert_type(canvas.slots(), tuple[PanelSlot, ...])
     assert_type(PanelPath.root().panel("overview"), PanelPath)
+    class PanelIndex:
+        def __index__(self) -> int:
+            return 0
+
     assert_type(canvas.align("x", ["overview", (0, 1)]), Canvas)
+    assert_type(canvas.align("x", ["overview", (PanelIndex(), PanelIndex())]), Canvas)
     assert_type(
         canvas.align(AxisRef.x(), ["overview", (0, 1)], box="plot_area", edges="both"),
         Canvas,
