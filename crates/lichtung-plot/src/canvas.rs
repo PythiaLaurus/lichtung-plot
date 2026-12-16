@@ -1104,6 +1104,95 @@ pub struct Canvas {
     scale_groups: Vec<crate::scales::ScaleGroup>,
 }
 
+/// Target-shorthand dispatch used by [`Canvas::panel_at`].
+#[doc(hidden)]
+pub trait CanvasPanelAt {
+    /// Apply this item and target pair to `canvas`.
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error>;
+}
+
+fn panel_at_free<I, T>(mut canvas: Canvas, item: I, target: T) -> Result<Canvas, Error>
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+    T: TryInto<crate::layout::FreePanelTarget, Error: Into<Error>>,
+{
+    let _ = canvas.place_panel_at(item, target)?;
+    Ok(canvas)
+}
+
+impl<I> CanvasPanelAt for (I, crate::layout::LayoutRect)
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        panel_at_free(canvas, item, target)
+    }
+}
+
+impl<I> CanvasPanelAt for (I, &crate::layout::LayoutRect)
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        panel_at_free(canvas, item, target)
+    }
+}
+
+impl<I> CanvasPanelAt for (I, crate::layout::FreePanelTarget)
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        panel_at_free(canvas, item, target)
+    }
+}
+
+impl<I> CanvasPanelAt for (I, (f64, f64, f64, f64))
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        panel_at_free(canvas, item, target)
+    }
+}
+
+impl<I, S, R> CanvasPanelAt for (I, (S, R))
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+    S: AsRef<str>,
+    R: TryInto<crate::layout::LayoutRect>,
+    R::Error: Into<Error>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        panel_at_free(canvas, item, target)
+    }
+}
+
+impl<I> CanvasPanelAt for (I, crate::layout::PlacePoint)
+where
+    I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        canvas.panel_placement(crate::composition::Placement::at(item, target)?)
+    }
+}
+
+impl<I> CanvasPanelAt for (I, crate::layout::BoxTarget)
+where
+    I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        canvas.panel_placement(crate::composition::Placement::boxed(item, target)?)
+    }
+}
+
 impl Canvas {
     /// Replace a guide role's layout default for Shared and independent Canvas guides.
     #[must_use]
@@ -1579,19 +1668,21 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Place native content at an explicit [`crate::layout::LayoutRect`].
+    /// Place native content at an explicit free-panel rectangle or as a
+    /// placement-target shorthand.
     ///
-    /// `target` accepts a [`crate::layout::LayoutRect`] directly or a
-    /// `(name, rect)` pair. Works on [`Self::free`], [`Self::grid`], and
-    /// [`Self::split`]; free panels paint in declaration order on top of any
-    /// grid content and clip to their assigned box.
-    pub fn panel_at(
-        mut self,
-        item: impl TryInto<PanelContent, Error: Into<Error>>,
-        target: impl TryInto<crate::layout::FreePanelTarget, Error: Into<Error>>,
-    ) -> Result<Self, Error> {
-        let _ = self.place_panel_at(item, target)?;
-        Ok(self)
+    /// A [`crate::layout::LayoutRect`], `(name, rect)` pair, or
+    /// [`crate::layout::FreePanelTarget`] retains its existing free-panel
+    /// meaning. A [`crate::layout::PlacePoint`] is shorthand for
+    /// [`Self::panel_placement`] with [`crate::composition::Placement::at`],
+    /// and a [`crate::layout::BoxTarget`] is shorthand for the same operation
+    /// with [`crate::composition::Placement::boxed`]. The shorthand shares
+    /// the complete placement validation, preparation, and paint-order model.
+    pub fn panel_at<I, T>(self, item: I, target: T) -> Result<Self, Error>
+    where
+        (I, T): CanvasPanelAt,
+    {
+        (item, target).place(self)
     }
 
     /// Place native content at an explicit [`crate::layout::LayoutRect`] without
