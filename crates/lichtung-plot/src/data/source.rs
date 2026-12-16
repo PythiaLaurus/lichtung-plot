@@ -184,6 +184,33 @@ pub(crate) fn reserve_source<T>(values: &mut Vec<T>, additional: usize) -> Resul
         .map_err(|error| Error::Render(format!("source reservation: {error}").into()))
 }
 
+/// Fallibly grow storage by at least the requested amount with geometric capacity growth.
+pub(crate) fn reserve_source_growth<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), Error> {
+    crate::operation::check()?;
+    let needed = values
+        .len()
+        .checked_add(additional)
+        .ok_or_else(|| Error::Render("source storage length overflow".into()))?;
+    if needed <= values.capacity() {
+        return Ok(());
+    }
+    needed
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(|| Error::Render("source storage byte overflow".into()))?;
+    let grown = values
+        .capacity()
+        .checked_mul(2)
+        .unwrap_or(needed)
+        .max(needed)
+        .max(4);
+    values
+        .try_reserve_exact(grown - values.len())
+        .map_err(|error| Error::Render(format!("source growth reservation: {error}").into()))
+}
+
 pub(crate) fn collect_source<T>(
     values: impl Iterator<Item = Result<T, Error>>,
 ) -> Result<Vec<T>, Error> {
@@ -194,8 +221,7 @@ pub(crate) fn collect_source<T>(
         let value = value?;
         crate::operation::check()?;
         if retained.len() == retained.capacity() {
-            let additional = retained.len().max(1);
-            reserve_source(&mut retained, additional)?;
+            reserve_source_growth(&mut retained, 1)?;
         }
         retained.push(value);
     }

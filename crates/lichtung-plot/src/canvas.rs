@@ -2155,7 +2155,7 @@ impl Canvas {
             self.resolve_reserved_slot(owner, row, column)?;
         }
         let items = Arc::make_mut(&mut self.slot_placements);
-        crate::data::source::reserve_source(items, 1)?;
+        crate::data::source::reserve_source_growth(items, 1)?;
         items.push(placement);
         Ok(())
     }
