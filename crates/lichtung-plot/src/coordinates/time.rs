@@ -2016,28 +2016,6 @@ impl PreparedTemporalAxis {
         })
     }
 
-    /// Generate ticks for the actual domain and assigned parallel span.
-    pub(crate) fn generate_ticks(
-        &self,
-        axis_ref: AxisRef,
-        binding: crate::numeric::source::NumericBinding<'_>,
-        span_pixels: f64,
-        assigned_extent: (f64, f64),
-        policy: Option<&TimeTicks>,
-        fits: Option<impl FnMut(&GeneratedTemporalTicks) -> Result<bool>>,
-    ) -> Result<GeneratedTemporalTicks> {
-        self.generate_ticks_with_values(
-            axis_ref,
-            binding,
-            span_pixels,
-            assigned_extent,
-            policy,
-            false,
-            fits,
-        )
-        .map(|(set, _)| set)
-    }
-
     fn locate_function_ticks(
         &self,
         locator: &TimeLocator,

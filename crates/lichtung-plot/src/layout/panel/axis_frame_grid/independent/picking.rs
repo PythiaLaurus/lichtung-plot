@@ -20,6 +20,8 @@ use super::super::FrozenAxisPlan;
 pub(super) struct AxisTickPickData {
     /// Exact temporal major tick values in source order, matching `FrozenAxisPlan::ticks`.
     temporal_major: Option<Vec<AxisValue>>,
+    /// Original pre-filter source indices for temporal ticks when filtering removed slots.
+    temporal_source_indices: Option<Vec<usize>>,
     /// Original category keys in final explicit order, matching `FrozenAxisPlan::ticks`.
     category_keys: Option<Vec<RawKey>>,
     /// Exact major numeric operands and optional callback slots when major labels are hidden.
@@ -40,6 +42,7 @@ impl AxisTickPickData {
     pub(super) fn capture(
         capture: bool,
         temporal_major: Option<Vec<AxisValue>>,
+        temporal_source_indices: Option<Vec<usize>>,
         category_keys: Option<&[RawKey]>,
         unlabelled_major: Option<UnlabelledOperands>,
         unlabelled_minor: Option<UnlabelledOperands>,
@@ -66,6 +69,7 @@ impl AxisTickPickData {
         };
         Ok(Some(Self {
             temporal_major,
+            temporal_source_indices,
             category_keys,
             unlabelled_major,
             unlabelled_minor,
@@ -144,7 +148,13 @@ impl<'a> TickOwnerEmitter<'a> {
             let value = temporal.get(index).cloned().ok_or_else(|| {
                 Error::Render("independent temporal tick pick metadata mismatch".into())
             })?;
-            AxisTickHit::from_axis_value(self.axis.clone(), false, index, value)?
+            let source_index = match self.data.temporal_source_indices.as_deref() {
+                Some(indices) => *indices.get(index).ok_or_else(|| {
+                    Error::Render("independent temporal tick source index metadata mismatch".into())
+                })?,
+                None => index,
+            };
+            AxisTickHit::from_axis_value(self.axis.clone(), false, source_index, value)?
         } else if let Some(unlabelled) = &self.data.unlabelled_major {
             let operand = unlabelled.operands.get(index).cloned().ok_or_else(|| {
                 Error::Render("independent unlabelled tick operand metadata mismatch".into())

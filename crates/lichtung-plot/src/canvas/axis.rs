@@ -141,17 +141,17 @@ impl AxisSource {
     fn borrowed_secondary_labels(
         options: &crate::coordinates::AxisOptions,
     ) -> Result<Option<Vec<crate::Text>>> {
+        if options.has_display_ticks() {
+            return crate::data::source::collect_source(
+                options.display_labels().map(crate::Text::try_copy),
+            )
+            .map(Some);
+        }
         if let Some(ticks) = &options.exact_ticks {
             return crate::data::source::collect_source(
                 ticks
                     .iter()
                     .map(|tick| Ok(crate::Text::new(tick.label.as_str()))),
-            )
-            .map(Some);
-        }
-        if options.has_display_ticks() {
-            return crate::data::source::collect_source(
-                options.display_labels().map(crate::Text::try_copy),
             )
             .map(Some);
         }
@@ -997,51 +997,15 @@ impl Canvas {
             .coordinate()
             .ok_or_else(|| fail("target Plot has no primary coordinate axes"))?;
         if let Some((secondary_side, index)) = secondary {
-            let reference = AxisRef::secondary(secondary_side, index);
-            let decl = plot
-                .secondary_axes_spec()
-                .iter()
-                .filter(|axis| axis.side() == secondary_side)
-                .nth(index)
-                .ok_or_else(|| {
-                    fail(&format!(
-                        "secondary axis {}[{}] does not exist on the source Plot",
-                        secondary_side.as_str(),
-                        index
-                    ))
-                })?;
-            let panel_path = registered.scope.panel_path();
-            let effective = plot.effective_secondary_axis_cow(decl, index, None, &panel_path)?;
-            let options = effective.get_options();
-            if axes.sources()[side].temporal.is_some()
-                || registered.secondary_temporal.contains_key(&reference)
-                || options.time_generation.is_some()
-                || options.temporal_window.is_some()
-                || options.temporal_exact_ticks.is_some()
-            {
-                return Err(fail("temporal secondary axes are not yet supported"));
-            }
-            if matches!(
-                effective.kind(),
-                crate::coordinates::SecondaryAxisKind::Converted(_)
-            ) && axes.categories(side).is_some()
-            {
-                return Err(fail(
-                    "converted secondary axes require a continuous primary axis",
-                ));
-            }
-            if options.inherited_ticks.is_some() {
-                return Err(fail(
-                    "secondary axes with inherited exact ticks are not yet supported",
-                ));
-            }
-            if let Some(minor_label) = minor_label {
-                if !options.minor_ticks.is_enabled() {
-                    return Err(fail(&format!(
-                        "{minor_label} requires enabled minor ticks on a numeric source axis"
-                    )));
-                }
-            }
+            crate::layout::panel::validate_borrowed_secondary_axis(
+                plot,
+                registered,
+                axes.categories(side).is_some(),
+                secondary_side,
+                index,
+                minor_label,
+                &fail,
+            )?;
         } else if let Some(minor_label) = minor_label {
             let (spec, _) = registered.effective_ticks(side);
             if axes.sources()[side].temporal.is_some()

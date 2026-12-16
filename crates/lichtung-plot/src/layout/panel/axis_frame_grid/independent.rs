@@ -259,6 +259,7 @@ impl AxisSource {
         let tick_picking = picking::AxisTickPickData::capture(
             capture_picking,
             temporal_major,
+            None,
             (!self.minor_only).then_some(category_keys).flatten(),
             ticks.unlabelled,
             None,
@@ -415,13 +416,20 @@ impl AxisSource {
         let major_source: &[crate::layout::panel::BorrowedSecondaryTick] =
             if self.minor_only { &[] } else { &source.major };
         let ticks = crate::data::source::collect_source(major_source.iter().map(|tick| {
+            let label = if major_labels {
+                tick.label.try_copy()?
+            } else if tick.label.empty_tick() {
+                crate::Text::new("")
+            } else {
+                tick.label.appearance_only()
+            };
             Ok(crate::layout::DisplayTick {
                 position: tick.position,
                 scaled: Some(tick.scaled),
-                label: crate::Text::new(tick.label.as_str()),
+                label,
             })
         }))?;
-        let minor_source: &[crate::layout::panel::BorrowedSecondaryTick] =
+        let minor_source: &[crate::layout::panel::BorrowedSecondaryMinorTick] =
             if self.borrowed_major_only() {
                 &[]
             } else {
@@ -447,6 +455,15 @@ impl AxisSource {
         } else {
             None
         };
+        let temporal_context = if major_labels {
+            source
+                .temporal_context
+                .as_ref()
+                .map(crate::Text::try_copy)
+                .transpose()?
+        } else {
+            None
+        };
         admit_borrowed_text(
             theme,
             side,
@@ -457,7 +474,7 @@ impl AxisSource {
             major_numeric.as_deref(),
             &minor_ticks,
             minor_numeric.as_deref(),
-            None,
+            temporal_context.as_ref(),
             None,
         )?;
         let title = if self.parts.title {
@@ -468,33 +485,58 @@ impl AxisSource {
         } else {
             None
         };
-        let unlabelled_major = if capture_picking && !major_source.is_empty() {
-            Some(crate::layout::panel::UnlabelledOperands {
-                operands: crate::data::source::collect_source(
-                    major_source.iter().map(|tick| Ok(tick.operand.clone())),
-                )?,
-                source_indices: Some(crate::data::source::collect_source(
-                    major_source.iter().map(|tick| Ok(tick.source_index)),
-                )?),
-            })
-        } else {
-            None
-        };
-        let unlabelled_minor = if capture_picking && !minor_source.is_empty() {
-            Some(crate::layout::panel::UnlabelledOperands {
-                operands: crate::data::source::collect_source(
-                    minor_source.iter().map(|tick| Ok(tick.operand.clone())),
-                )?,
-                source_indices: Some(crate::data::source::collect_source(
-                    minor_source.iter().map(|tick| Ok(tick.source_index)),
-                )?),
-            })
-        } else {
-            None
-        };
+        let (temporal_major, temporal_source_indices, unlabelled_major, unlabelled_minor) =
+            if capture_picking {
+                let picking = source.picking.as_ref();
+                let temporal_major = if major_source.is_empty() {
+                    None
+                } else {
+                    picking
+                        .and_then(|p| p.temporal_major.as_deref())
+                        .map(|values| {
+                            crate::data::source::collect_source(values.iter().cloned().map(Ok))
+                        })
+                        .transpose()?
+                };
+                let temporal_source_indices = if temporal_major.is_some() {
+                    picking
+                        .and_then(|p| p.temporal_source_indices.as_deref())
+                        .map(|indices| {
+                            crate::data::source::collect_source(indices.iter().copied().map(Ok))
+                        })
+                        .transpose()?
+                } else {
+                    None
+                };
+                let unlabelled_major = if !major_source.is_empty() && temporal_major.is_none() {
+                    picking
+                        .and_then(|p| p.major_operands.as_ref())
+                        .map(picking::try_copy_unlabelled)
+                        .transpose()?
+                } else {
+                    None
+                };
+                let unlabelled_minor = if minor_source.is_empty() {
+                    None
+                } else {
+                    picking
+                        .and_then(|p| p.minor_operands.as_ref())
+                        .map(picking::try_copy_unlabelled)
+                        .transpose()?
+                };
+                (
+                    temporal_major,
+                    temporal_source_indices,
+                    unlabelled_major,
+                    unlabelled_minor,
+                )
+            } else {
+                (None, None, None, None)
+            };
         let tick_picking = picking::AxisTickPickData::capture(
             capture_picking,
-            None,
+            temporal_major,
+            temporal_source_indices,
             None,
             unlabelled_major,
             unlabelled_minor,
@@ -514,7 +556,7 @@ impl AxisSource {
             assigned_cells: None,
             source: source.source,
             numeric: major_numeric,
-            temporal_context: None,
+            temporal_context,
         };
         let projection = Projection::from_borrowed_mapping(horizontal, panel, &source.mapping)?;
         let minor_scaled = (!minor_scaled.is_empty()).then_some(minor_scaled.as_slice());
@@ -717,6 +759,7 @@ fn borrowed_pick_data(
     picking::AxisTickPickData::capture(
         capture_picking,
         temporal_major,
+        None,
         category_keys,
         unlabelled_major,
         unlabelled_minor,

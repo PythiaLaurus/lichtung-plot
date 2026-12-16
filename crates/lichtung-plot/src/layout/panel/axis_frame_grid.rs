@@ -447,7 +447,9 @@ impl AxisSystemPlan {
 
 mod grid;
 mod independent;
-pub(crate) use grid::{build_plot_grid_lines, validate_standalone_plot_grid_lines};
+pub(crate) use grid::{
+    build_plot_grid_lines, validate_borrowed_secondary_axis, validate_standalone_plot_grid_lines,
+};
 pub(crate) use independent::AxisPanelPlan;
 
 impl FrozenAxisPlan {
