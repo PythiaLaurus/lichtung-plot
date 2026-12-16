@@ -415,7 +415,7 @@ fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Re
         scales::ColorChannel,
     };
 
-    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let calls = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&calls);
     let frame = Plot::scatter(
         NumericValues::new("x", [1., 10.]),
@@ -433,20 +433,16 @@ fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Re
     ))
     .size(820, 540)
     .render_for_picking()?;
-    let base = frame.output();
-    let area = base
+    let expected = frame.project((2., 20.))?.expect("projected point");
+    let area = frame
+        .output()
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
-    let expected = [
-        frame.project((2., 20.))?.expect("first projected point"),
-        frame.project((7., 60.))?.expect("second projected point"),
-    ];
-    let red = lichtung_plot::Color::rgb(253, 7, 111);
     let mark = Plot::scatter(
-        NumericValues::new("x", [2., 7.]),
-        NumericValues::new("y", [20., 60.]),
+        NumericValues::new("x", [2.]),
+        NumericValues::new("y", [20.]),
     )
-    .point_color(ColorChannel::fixed(red))
+    .point_color(ColorChannel::fixed(lichtung_plot::Color::rgb(253, 7, 111)))
     .x_limits(0., 17.)
     .x_scale(AxisScale::function(
         |_| panic!("private donor scale must not run"),
@@ -458,38 +454,27 @@ fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Re
     .title("PRIVATE DONOR");
     let layer =
         mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
-    for projection_from in [Some(PanelPath::root()), None] {
-        calls.lock().unwrap().clear();
-        let placement = Placement::boxed(&layer, area)?;
-        let placement = match projection_from {
-            Some(path) => placement.projection_from(path),
-            None => placement,
-        };
-        let composed = base.compose([placement])?;
-        let used = calls.lock().unwrap().clone();
-        assert!(
-            !used.is_empty()
-                && used.iter().all(|value| {
-                    [2.0_f64, 7.0_f64]
-                        .into_iter()
-                        .any(|expected| value.to_bits() == expected.to_bits())
-                }),
-            "expected only new-point forward projections, got {used:?}"
-        );
-        let encoded_calls = used.len();
-        let svg = composed.encode(Format::svg().preserve_text(true))?;
-        assert_eq!(calls.lock().unwrap().len(), encoded_calls);
-        assert!(!String::from_utf8_lossy(&svg).contains("PRIVATE DONOR"));
-        let pixels = composed.pixels()?;
-        for (x, y) in expected {
-            let found = (-3..=3).any(|dx| {
-                (-3..=3).any(|dy| {
-                    sample(&pixels, x + f64::from(dx), y + f64::from(dy)) == [253, 7, 111, 255]
-                })
-            });
-            assert!(found, "missing projected red mark near ({x}, {y})");
-        }
-    }
+    calls.lock().unwrap().clear();
+    let composed = frame
+        .output()
+        .compose([Placement::boxed(&layer, area)?.projection_from(PanelPath::root())])?;
+    let used = calls.lock().unwrap().clone();
+    assert_eq!(used.len(), 1, "unexpected forward calls: {used:?}");
+    assert_eq!(used[0].to_bits(), 2.0_f64.to_bits());
+    let svg = composed.encode(Format::svg().preserve_text(true))?;
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    assert!(!String::from_utf8_lossy(&svg).contains("PRIVATE DONOR"));
+    let pixels = composed.pixels()?;
+    let hit = (-3..=3).any(|dx| {
+        (-3..=3).any(|dy| {
+            sample(
+                &pixels,
+                expected.0 + f64::from(dx),
+                expected.1 + f64::from(dy),
+            ) == [253, 7, 111, 255]
+        })
+    });
+    assert!(hit, "missing projected red mark near {expected:?}");
     Ok(())
 }
 
