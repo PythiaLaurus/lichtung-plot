@@ -804,6 +804,11 @@ impl Canvas {
         path: &str,
         layout: bool,
     ) -> Result<InlineTable> {
+        if !self.alignments.is_empty() {
+            return Err(invalid(format!(
+                "{path}.alignments: Canvas alignment declarations are not supported in recipes"
+            )));
+        }
         let mut fields = InlineTable::new();
         fields.insert("rows", self.rows.encode());
         fields.insert("columns", self.columns.encode());

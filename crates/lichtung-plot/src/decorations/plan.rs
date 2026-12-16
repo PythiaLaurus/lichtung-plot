@@ -209,6 +209,7 @@ pub(crate) struct MeasuredPlotPlan {
     pub(crate) preference:
         Option<std::sync::Arc<crate::orchestrator::assignment::PlotFrameHeightPreference>>,
     pub(crate) panel_box: PixelRect,
+    pub(crate) minimum_body: (f64, f64),
     pub(crate) result: PlotRenderResult,
     pub(crate) legend: Option<ResolvedLegend>,
     pub(crate) layers: Option<PlotLayerNames>,
@@ -361,9 +362,10 @@ pub(crate) fn plan_plot(
     {
         let gutters = round.assigned_axis_gutters(address);
         let ink = round.insets(address, FeedbackKind::OwnedInk);
+        let shared = round.insets(address, FeedbackKind::SharedAlignment);
         let minimum_for_rails = (
-            minimum.0 + gutters[0] + gutters[1] + ink[0] + ink[1],
-            minimum.1 + gutters[2] + gutters[3] + ink[2] + ink[3],
+            minimum.0 + gutters[0] + gutters[1] + ink[0] + ink[1] + shared[0] + shared[1],
+            minimum.1 + gutters[2] + gutters[3] + ink[2] + ink[3] + shared[2] + shared[3],
         );
         match crate::layout::rail::allocate_tracks(
             entry.frame,
@@ -505,22 +507,15 @@ pub(crate) fn plan_plot(
                 &discrete_guide.expect("contributing panel guide").owner,
                 scope.ordinal,
             );
-            let gutters = round.assigned_axis_gutters(address);
-            let ink = round.insets(address, FeedbackKind::OwnedInk);
+            let assigned_gutters =
+                crate::orchestrator::assignment::ParentInsets::consumed(round, address)
+                    .assigned_gutters();
             let gap = Legend::outside_gap(
                 &discrete_guide.expect("contributing panel guide").descriptor,
                 &request,
             )?;
             let frame = AssignedGuideFrame::new(edge, minimum, gap);
-            let available = frame.available(
-                entry.frame,
-                [
-                    gutters[0] + ink[0],
-                    gutters[1] + ink[1],
-                    gutters[2] + ink[2],
-                    gutters[3] + ink[3],
-                ],
-            );
+            let available = frame.available(entry.frame, assigned_gutters);
             #[cfg(test)]
             OUTER_GUIDE_MEASUREMENTS.with(|calls| calls.set(calls.get() + 1));
             let guide = match Legend::measure_assigned(
@@ -556,10 +551,6 @@ pub(crate) fn plan_plot(
             } else {
                 (entry.frame, entry.content_preference)
             };
-            let mut assigned_gutters = gutters;
-            for (gutter, reserve) in assigned_gutters.iter_mut().zip(ink) {
-                *gutter += reserve;
-            }
             let panel =
                 match frame.assign_fit(trial_frame.0, Some(size), assigned_gutters, &scope)? {
                     FitOutcome::Measured(panel) => panel,
@@ -637,13 +628,8 @@ fn content_frame(
 ) -> Result<(PixelRect, f64), Error> {
     let plot = factory.registered.source;
     let ranges = factory.content_ranges(entry, round);
-    let mut insets = round.assigned_axis_gutters(address);
-    for (inset, ink) in insets
-        .iter_mut()
-        .zip(round.insets(address, FeedbackKind::OwnedInk))
-    {
-        *inset += ink;
-    }
+    let insets =
+        crate::orchestrator::assignment::ParentInsets::consumed(round, address).assigned_gutters();
     let hard = crate::layout::interior::intrinsic_body_minimum_for_ranges(
         factory.registered,
         factory.intrinsic,
@@ -886,13 +872,8 @@ fn plan_plot_attempt(
                 .map_or(range, |base| (base.0.min(range.0), base.1.max(range.1)))
         });
     let discovery_panel = if let Some(guide) = &assigned_guide {
-        let mut gutters = round.assigned_axis_gutters(address);
-        for (gutter, ink) in gutters
-            .iter_mut()
-            .zip(round.insets(address, FeedbackKind::OwnedInk))
-        {
-            *gutter += ink;
-        }
+        let gutters = crate::orchestrator::assignment::ParentInsets::consumed(round, address)
+            .assigned_gutters();
         let frame = AssignedGuideFrame::new(position, minimum, guide.metrics.outside_gap);
         match frame.assign_fit(
             cell,
@@ -924,10 +905,9 @@ fn plan_plot_attempt(
         (result, geometry)
     } else {
         let width = if assigned_guide.is_some() {
-            let gutters = round.assigned_axis_gutters(address);
-            let ink = round.insets(address, FeedbackKind::OwnedInk);
-            (discovery_panel.width() + gutters[0] + gutters[1] + ink[0] + ink[1] - minimum.0)
-                .max(0.0)
+            let gutters = crate::orchestrator::assignment::ParentInsets::consumed(round, address)
+                .assigned_gutters();
+            (discovery_panel.width() + gutters[0] + gutters[1] - minimum.0).max(0.0)
         } else {
             selected.axis_label_width
         };
@@ -1381,9 +1361,13 @@ fn plan_plot_attempt(
         // the residual overflow belongs to the containing-frame ink reserve.
         let next_axis_gutters = round.next_axis_gutters(address);
         let current_axis_gutters = round.assigned_axis_gutters(address);
+        let next_shared_alignment = round.next_insets(address, FeedbackKind::SharedAlignment);
+        let current_shared_alignment = round.insets(address, FeedbackKind::SharedAlignment);
         for (index, extra) in overflow.iter_mut().enumerate() {
-            *extra = (*extra - (next_axis_gutters[index] - current_axis_gutters[index]).max(0.0))
-                .max(0.0);
+            let pending_axis = (next_axis_gutters[index] - current_axis_gutters[index]).max(0.0);
+            let pending_shared =
+                (next_shared_alignment[index] - current_shared_alignment[index]).max(0.0);
+            *extra = (*extra - pending_axis - pending_shared).max(0.0);
         }
         if matches!(
             factory.registered.policy.gutter_owner,
@@ -1407,13 +1391,7 @@ fn plan_plot_attempt(
         }
         chrome.observe_feedback(round)?;
     }
-    let mut next_gutters = round.next_axis_gutters(address);
-    for (gutter, ink) in next_gutters
-        .iter_mut()
-        .zip(round.next_insets(address, FeedbackKind::OwnedInk))
-    {
-        *gutter += ink;
-    }
+    let next_gutters = crate::orchestrator::assignment::next_assigned_gutters(round, address);
     let next_frame = match frame.assign_fit(
         cell,
         resolved.as_ref().map(|guide| {
@@ -1849,6 +1827,7 @@ fn plan_plot_attempt(
             selected,
             preference,
             panel_box,
+            minimum_body: minimum,
             result,
             legend: resolved,
             layers: Some(layers),
