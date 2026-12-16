@@ -33,11 +33,54 @@ pub(crate) struct PreparedInsetLevel {
     pub(crate) children: Vec<usize>,
 }
 
+/// Occurrence-indexed inset roots shared by prepared and measured roots.
+#[derive(Default)]
+pub(crate) struct InsetRootIndex {
+    by_slot: Vec<Option<Vec<usize>>>,
+}
+
+impl InsetRootIndex {
+    pub(crate) fn roots_for(&self, id: &PlotOccurrenceId) -> &[usize] {
+        self.by_slot
+            .get(id.slot)
+            .and_then(Option::as_deref)
+            .unwrap_or(&[])
+    }
+
+    fn insert(&mut self, id: &PlotOccurrenceId, roots: Vec<usize>) -> Result<(), Error> {
+        if roots.is_empty() {
+            return Ok(());
+        }
+        crate::operation::check()?;
+        let required = id
+            .slot
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("inset occurrence index overflowed".into()))?;
+        if required > self.by_slot.len() {
+            let additional = required - self.by_slot.len();
+            crate::data::source::reserve_source(&mut self.by_slot, additional)?;
+            self.by_slot.resize_with(required, || None);
+        }
+        self.by_slot[id.slot] = Some(roots);
+        Ok(())
+    }
+}
+
 /// Operation-local prepared inset forest shared by Plot and Canvas roots.
 #[derive(Default)]
 pub(crate) struct PreparedInsets {
     pub(crate) levels: Vec<PreparedInsetLevel>,
-    pub(crate) roots: Vec<(PlotOccurrenceId, Vec<usize>)>,
+    roots: InsetRootIndex,
+}
+
+impl PreparedInsets {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.levels.is_empty()
+    }
+
+    pub(crate) fn roots_for(&self, id: &PlotOccurrenceId) -> &[usize] {
+        self.roots.roots_for(id)
+    }
 }
 
 /// One measured inset child root retained in the frozen root plan arena.
@@ -261,10 +304,7 @@ pub(crate) fn prepare_children<'src>(
             });
         }
     }
-    if !roots.is_empty() {
-        crate::data::source::reserve_source(&mut insets.roots, 1)?;
-        insets.roots.push((parent_id.clone(), roots));
-    }
+    insets.roots.insert(parent_id, roots)?;
     Ok(())
 }
 
@@ -342,8 +382,9 @@ pub(crate) fn prepare_plot_intrinsics_for_insets(
             .filter(|plot| plot.scope.id == level.plot_id)
             .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?;
         let intrinsic = plot_intrinsics
-            .iter()
-            .find_map(|(id, value)| (id == &level.plot_id).then_some(value))
+            .get(slot)
+            .filter(|(id, _)| id == &level.plot_id)
+            .map(|(_, value)| value)
             .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
         if registered.axes.coordinate().is_none() {
             continue;
@@ -480,6 +521,7 @@ pub(crate) fn render_parent_insets(
                         "measured nested inset clip lies outside its parent plotting area".into(),
                     )
                 })?;
+            crate::data::source::reserve_source(&mut stack, 1)?;
             stack.push((child, clip));
         }
     }
@@ -667,6 +709,9 @@ pub(crate) fn measure_plan_insets(
     plan: &mut crate::orchestrator::plan::MeasuredOwnedPlan,
     round: &mut FeedbackRound,
 ) -> Result<(), Error> {
+    if root.insets.is_empty() {
+        return Ok(());
+    }
     let mut parents: Vec<(PlotOccurrenceId, PixelRect)> = Vec::new();
     match &plan.content {
         crate::orchestrator::plan::MeasuredRootContent::Single { plot, .. } => {
@@ -698,7 +743,7 @@ pub(crate) fn measure_plan_insets(
     }
     let full_root_size = plan.size;
     let mut levels: Vec<MeasuredInsetPlan> = Vec::new();
-    let mut roots: Vec<(PlotOccurrenceId, Vec<usize>)> = Vec::new();
+    let mut roots = InsetRootIndex::default();
     for (parent_id, parent_area) in parents {
         let prepared_roots = root.inset_roots(&parent_id);
         if prepared_roots.is_empty() {
@@ -738,8 +783,7 @@ pub(crate) fn measure_plan_insets(
                 stack.push((child_index, child_area, Some(index)));
             }
         }
-        crate::data::source::reserve_source(&mut roots, 1)?;
-        roots.push((parent_id, measured_roots));
+        roots.insert(&parent_id, measured_roots)?;
     }
     plan.inset_levels = levels;
     plan.inset_roots = roots;

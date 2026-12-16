@@ -327,11 +327,17 @@ fn capture_winning_panel_projections(
         if roots.is_empty() {
             return Ok(());
         }
-        let mut stack: Vec<usize> = roots.iter().rev().copied().collect();
+        let mut stack: Vec<usize> = Vec::new();
+        crate::data::source::reserve_source(&mut stack, roots.len())?;
+        for &index in roots.iter().rev() {
+            stack.push(index);
+        }
         while let Some(index) = stack.pop() {
+            crate::operation::check()?;
             let node = plan.inset_plan(index);
             push_plot(&node.plot)?;
             for &child in node.children.iter().rev() {
+                crate::data::source::reserve_source(&mut stack, 1)?;
                 stack.push(child);
             }
         }
@@ -1154,7 +1160,7 @@ pub(crate) fn complete_single(
             legend,
         },
         inset_levels: Vec::new(),
-        inset_roots: Vec::new(),
+        inset_roots: crate::orchestrator::insets::InsetRootIndex::default(),
     })
 }
 

@@ -200,11 +200,7 @@ impl<'src> Root<'src> {
     }
 
     pub(crate) fn inset_roots(&self, id: &PlotOccurrenceId) -> &[usize] {
-        self.insets
-            .roots
-            .iter()
-            .find_map(|(parent, roots)| (parent == id).then_some(roots.as_slice()))
-            .unwrap_or(&[])
+        self.insets.roots_for(id)
     }
 
     pub(crate) fn inset_level(
@@ -225,8 +221,8 @@ impl<'src> Root<'src> {
 
     pub(crate) fn plot_intrinsic(&self, id: &PlotOccurrenceId) -> Result<&PlotIntrinsics, Error> {
         self.plot_intrinsics
-            .iter()
-            .find(|(found, _)| found == id)
+            .get(id.slot)
+            .filter(|(found, _)| found == id)
             .map(|(_, intrinsic)| intrinsic)
             .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))
     }

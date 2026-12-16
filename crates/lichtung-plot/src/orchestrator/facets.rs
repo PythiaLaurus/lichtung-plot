@@ -874,7 +874,7 @@ impl OwnedFacetPlan {
                     root_paint: theme.surfaces.canvas_root,
                     content: MeasuredRootContent::Facets(plan),
                     inset_levels: Vec::new(),
-                    inset_roots: Vec::new(),
+                    inset_roots: crate::orchestrator::insets::InsetRootIndex::default(),
                 });
             }
         }

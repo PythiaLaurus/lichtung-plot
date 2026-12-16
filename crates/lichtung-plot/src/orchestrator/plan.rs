@@ -11,10 +11,7 @@ pub(crate) struct MeasuredOwnedPlan {
     pub(crate) root_paint: crate::Color,
     pub(crate) content: MeasuredRootContent,
     pub(crate) inset_levels: Vec<crate::orchestrator::insets::MeasuredInsetPlan>,
-    pub(crate) inset_roots: Vec<(
-        crate::orchestrator::registration::PlotOccurrenceId,
-        Vec<usize>,
-    )>,
+    pub(crate) inset_roots: crate::orchestrator::insets::InsetRootIndex,
 }
 
 impl MeasuredOwnedPlan {
@@ -22,10 +19,7 @@ impl MeasuredOwnedPlan {
         &self,
         id: &crate::orchestrator::registration::PlotOccurrenceId,
     ) -> &[usize] {
-        self.inset_roots
-            .iter()
-            .find_map(|(parent, roots)| (parent == id).then_some(roots.as_slice()))
-            .unwrap_or(&[])
+        self.inset_roots.roots_for(id)
     }
 
     pub(crate) fn inset_plan(

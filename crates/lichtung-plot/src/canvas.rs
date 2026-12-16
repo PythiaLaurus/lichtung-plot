@@ -156,6 +156,13 @@ pub(crate) enum PanelIntrinsics {
     Element(element_panel::ElementPanelIntrinsics),
 }
 
+struct PreparedCanvasInteriors {
+    topology: PreparedCanvasTopology,
+    borrowed_axes: Vec<usize>,
+    grid_plots: Vec<usize>,
+    inset_parents: Vec<crate::orchestrator::registration::PlotOccurrenceId>,
+}
+
 pub(crate) struct PreparedCanvasLevel<'src> {
     pub(crate) id: usize,
     pub(crate) canvas: &'src Canvas,
@@ -3001,7 +3008,7 @@ impl Canvas {
         prefix_path: &crate::layout::PanelPath,
         prefix_address: &crate::layout::ComponentAddress,
         level: usize,
-    ) -> Result<(PreparedCanvasTopology, Vec<usize>, Vec<usize>), Error> {
+    ) -> Result<PreparedCanvasInteriors, Error> {
         let resources = stage.operation();
         let panel_start = registry.panels.len();
         stage.reserve_prepared(
@@ -3013,6 +3020,7 @@ impl Canvas {
         stage.reserve_prepared(&mut slots, self.placements.len(), "Canvas plot occurrences")?;
         let mut borrowed_axes = Vec::new();
         let mut grid_plots = Vec::new();
+        let mut inset_parents = Vec::new();
         for (index, (plot, appearance)) in self.placements.plots().zip(appearances).enumerate() {
             let Some(source) = plot else {
                 slots.push(match self.placements.payload(index) {
@@ -3151,6 +3159,10 @@ impl Canvas {
                     stage.reserve_prepared(&mut grid_plots, additional, "Canvas Plot GridLines")?;
                 }
                 grid_plots.push(index);
+            }
+            if !source.insets_spec().is_empty() {
+                crate::data::source::reserve_source(&mut inset_parents, 1)?;
+                inset_parents.push(id.clone());
             }
             slots.push(Some(crate::orchestrator::root::CanvasAnchor::Plot(id)));
         }
@@ -3715,7 +3727,12 @@ impl Canvas {
         topology.y_tick_groups = y_tick_groups_out;
         topology.secondary_tick_groups = secondary_tick_groups_out;
         topology.secondary_ranges = secondary_ranges_out;
-        Ok((topology, borrowed_axes, grid_plots))
+        Ok(PreparedCanvasInteriors {
+            topology,
+            borrowed_axes,
+            grid_plots,
+            inset_parents,
+        })
     }
 
     fn preflight_plan(
@@ -3768,8 +3785,13 @@ impl Canvas {
         prefix_path: &crate::layout::PanelPath,
         prefix_address: &crate::layout::ComponentAddress,
         level: usize,
-    ) -> Result<(PreparedCanvasTopology, Vec<usize>, Vec<usize>), Error> {
-        let (mut topology, borrowed_axes, grid_plots) = self.prepare_interiors(
+    ) -> Result<PreparedCanvasInteriors, Error> {
+        let PreparedCanvasInteriors {
+            mut topology,
+            borrowed_axes,
+            grid_plots,
+            inset_parents,
+        } = self.prepare_interiors(
             stage,
             registry,
             root,
@@ -3794,7 +3816,12 @@ impl Canvas {
                 owner: prefix_address.child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
             });
         }
-        Ok((topology, borrowed_axes, grid_plots))
+        Ok(PreparedCanvasInteriors {
+            topology,
+            borrowed_axes,
+            grid_plots,
+            inset_parents,
+        })
     }
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
@@ -3810,7 +3837,12 @@ impl Canvas {
                 let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
                     stage.operation().root_identity(),
                 );
-                let (mut topology, borrowed_axes, grid_plots) = self.prepare_registrations(
+                let PreparedCanvasInteriors {
+                    mut topology,
+                    borrowed_axes,
+                    grid_plots,
+                    ..
+                } = self.prepare_registrations(
                     stage,
                     &mut registry,
                     &root,
@@ -3880,11 +3912,17 @@ impl Canvas {
         );
         let mut topologies = Vec::new();
         let mut pending_refs = Vec::new();
+        let mut inset_parents = Vec::new();
         crate::layout::fit::reserve(&mut topologies, nodes.len(), "Canvas level topologies")?;
         crate::layout::fit::reserve(&mut pending_refs, nodes.len(), "Canvas borrowed references")?;
         for (index, node) in nodes.iter().enumerate() {
             let child_appearances = std::mem::take(&mut appearances[index]);
-            let (topology, borrowed_axes, grid_plots) = node.canvas.prepare_registrations(
+            let PreparedCanvasInteriors {
+                topology,
+                borrowed_axes,
+                grid_plots,
+                inset_parents: mut node_inset_parents,
+            } = node.canvas.prepare_registrations(
                 stage,
                 &mut registry,
                 &themes[index],
@@ -3895,19 +3933,18 @@ impl Canvas {
             )?;
             topologies.push(topology);
             pending_refs.push((borrowed_axes, grid_plots));
+            if !node_inset_parents.is_empty() {
+                crate::data::source::reserve_source(&mut inset_parents, node_inset_parents.len())?;
+                inset_parents.append(&mut node_inset_parents);
+            }
         }
         let operation = stage.operation();
-        let parent_count = registry.panels.len();
         let mut insets = crate::orchestrator::insets::PreparedInsets::default();
-        for slot in 0..parent_count {
+        for id in inset_parents {
             crate::operation::checkpoint()?;
-            let id = registry.panels[slot].scope.id.clone();
-            let source = registry.panels[slot].source;
-            if source.insets_spec().is_empty() {
-                continue;
-            }
+            let source = registry.panels[id.slot].source;
             let (parent_path, parent_address, parent_appearance, render_name) = {
-                let registered = &registry.panels[slot];
+                let registered = &registry.panels[id.slot];
                 (
                     registered.scope.panel_path(),
                     registered.scope.address.clone(),
@@ -4494,7 +4531,7 @@ impl Canvas {
             root_paint: attempt.root_paint,
             content: MeasuredRootContent::Canvas(Box::new(attempt.content)),
             inset_levels: Vec::new(),
-            inset_roots: Vec::new(),
+            inset_roots: crate::orchestrator::insets::InsetRootIndex::default(),
         })
     }
 

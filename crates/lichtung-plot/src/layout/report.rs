@@ -659,16 +659,20 @@ pub(crate) fn append_inset_report_children(
         )?;
         let owner = inset.plot.panel_path.clone();
         if let Some((_, legend)) = &inset.legend {
+            crate::data::source::reserve_source(&mut node.children, 1)?;
             node.children
                 .push(legend.report_node(&owner, height, false)?);
         }
-        node.children
-            .extend(inset.frame.root_text.report_nodes(&owner, height)?);
+        let root_text_nodes = inset.frame.root_text.report_nodes(&owner, height)?;
+        crate::data::source::reserve_source(&mut node.children, root_text_nodes.len())?;
+        node.children.extend(root_text_nodes);
         for &child in &inset.children {
             if let Some(child_node) = built.remove(&child) {
+                crate::data::source::reserve_source(&mut node.children, 1)?;
                 node.children.push(child_node);
             }
         }
+        crate::operation::check()?;
         built.try_reserve(1).map_err(|error| {
             Error::Render(format!("inset report node reservation: {error}").into())
         })?;
