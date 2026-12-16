@@ -3,7 +3,7 @@ use lichtung_plot::{
     errors::{AddressRole, DiagnosticKind},
     guides::CanvasLegendPolicy,
     kind,
-    layout::{GridGap, Insets, ReservedSlot, SizeUnit, TextPanel, TrackSize},
+    layout::{GridGap, Insets, RectRef, ReservedSlot, SizeUnit, TextPanel, TrackSize},
     output::Format,
     Canvas, CategoryValues, NumericFormat, NumericValues, Output, Plot, Text, Theme,
 };
@@ -334,6 +334,46 @@ fn aspect_track_uses_settled_opposite_and_rejects_content_hard_conflict() {
     let natural = span.clone().render().unwrap();
     assert_eq!((natural.width(), natural.height()), (100.0, 100.0));
     assert!(span.size(110, 120).render().is_ok());
+
+    let overlap = Canvas::grid(3, 3)
+        .unwrap()
+        .theme(theme)
+        .size(130, 190)
+        .row_track(0, TrackSize::aspect(0, 1.0).unwrap())
+        .unwrap()
+        .row_track(1, TrackSize::aspect(1, 1.0).unwrap())
+        .unwrap()
+        .row_track(2, TrackSize::aspect(2, 1.0).unwrap())
+        .unwrap()
+        .reserve(
+            0,
+            0,
+            ReservedSlot::at_least(1.0, 100.0)
+                .unwrap()
+                .span(2, 1)
+                .unwrap(),
+        )
+        .unwrap()
+        .reserve(
+            1,
+            1,
+            ReservedSlot::at_least(1.0, 100.0)
+                .unwrap()
+                .span(2, 1)
+                .unwrap(),
+        )
+        .unwrap()
+        .column_track(0, TrackSize::weight(1.0).unwrap())
+        .unwrap()
+        .column_track(1, TrackSize::weight(1.0).unwrap())
+        .unwrap()
+        .column_track(2, TrackSize::weight(1.0).unwrap())
+        .unwrap()
+        .render()
+        .unwrap();
+    let report = overlap.layout_report().unwrap();
+    assert!(report.rect(&RectRef::slot(0, 0)).unwrap().height() >= 100.0);
+    assert!(report.rect(&RectRef::slot(1, 1)).unwrap().height() >= 100.0);
 }
 
 #[test]
