@@ -2832,21 +2832,33 @@ struct CapturedGroupFrame<'a> {
     active_child: Option<ActiveCapturedChild>,
 }
 
+type CapturedScopeState = (std::rc::Rc<[DrawOp]>, std::rc::Rc<[crate::layout::Rect]>);
+
 fn extend_captured_scopes(
     base_scopes: &std::rc::Rc<[DrawOp]>,
     base_rects: &std::rc::Rc<[crate::layout::Rect]>,
     added: &[DrawOp],
     root_h: f64,
-) -> (std::rc::Rc<[DrawOp]>, std::rc::Rc<[crate::layout::Rect]>) {
+) -> Result<CapturedScopeState> {
     if added.is_empty() {
-        return (
+        return Ok((
             std::rc::Rc::clone(base_scopes),
             std::rc::Rc::clone(base_rects),
-        );
+        ));
     }
-    let mut scopes = Vec::with_capacity(base_scopes.len() + added.len());
+    let scope_count = base_scopes
+        .len()
+        .checked_add(added.len())
+        .ok_or_else(|| Error::Render("captured group scope count overflow".into()))?;
+    let rect_count = base_rects
+        .len()
+        .checked_add(added.len())
+        .ok_or_else(|| Error::Render("captured group clip count overflow".into()))?;
+    let mut scopes = Vec::new();
+    fit::reserve(&mut scopes, scope_count, "captured group scopes")?;
     scopes.extend(base_scopes.iter().cloned());
-    let mut rects = Vec::with_capacity(base_rects.len() + added.len());
+    let mut rects = Vec::new();
+    fit::reserve(&mut rects, rect_count, "captured group clip rects")?;
     rects.extend(base_rects.iter().copied());
     for op in added {
         scopes.push(op.clone());
@@ -2854,22 +2866,31 @@ fn extend_captured_scopes(
             rects.push(r);
         }
     }
-    (std::rc::Rc::from(scopes), std::rc::Rc::from(rects))
+    Ok((std::rc::Rc::from(scopes), std::rc::Rc::from(rects)))
 }
 
 fn captured_group_ops(
     ancestor_scopes: &[DrawOp],
     inner: &[DrawOp],
     capturing_picks: bool,
-) -> Vec<DrawOp> {
+) -> Result<Vec<DrawOp>> {
+    let capacity = if !capturing_picks && ancestor_scopes.is_empty() {
+        inner.len()
+    } else {
+        ancestor_scopes
+            .len()
+            .checked_mul(2)
+            .and_then(|value| value.checked_add(inner.len()))
+            .ok_or_else(|| {
+                Error::Render("captured group draw operation capacity overflow".into())
+            })?
+    };
+    let mut out = Vec::new();
+    fit::reserve(&mut out, capacity, "captured group draw operations")?;
     if !capturing_picks && ancestor_scopes.is_empty() {
-        return inner.to_vec();
+        out.extend(inner.iter().cloned());
+        return Ok(out);
     }
-    let capacity = ancestor_scopes
-        .len()
-        .saturating_mul(2)
-        .saturating_add(inner.len());
-    let mut out = Vec::with_capacity(capacity);
     out.extend(ancestor_scopes.iter().cloned());
     if capturing_picks {
         out.extend(
@@ -2887,7 +2908,7 @@ fn captured_group_ops(
             _ => DrawOp::EndClip,
         });
     }
-    out
+    Ok(out)
 }
 
 #[expect(
@@ -2946,7 +2967,7 @@ fn enter_captured_group<'a>(
         ancestor_clip_rects,
         &ops[group_start..],
         root_h,
-    );
+    )?;
     let mut child_spans = Vec::new();
     fit::reserve(
         &mut child_spans,
@@ -3013,7 +3034,7 @@ fn finish_captured_group(
     frame: &CapturedGroupFrame<'_>,
     drawn_entries: &mut [crate::elements::drawn::DrawnEntry],
     ops: &mut Vec<DrawOp>,
-) {
+) -> Result<()> {
     for _ in 0..frame.local_clipped {
         ops.push(DrawOp::EndClip);
     }
@@ -3021,7 +3042,7 @@ fn finish_captured_group(
         ops.push(DrawOp::EndGroup);
     }
     let Some(entry_slot) = frame.entry_slot else {
-        return;
+        return Ok(());
     };
     let is_isolated_group = frame.opacity < 1.0 || frame.isolation == Isolation::Isolate;
     if is_isolated_group
@@ -3036,8 +3057,12 @@ fn finish_captured_group(
             (entry.reference.clone(), entry.name.clone())
         };
         for i in 0..frame.child_spans.len() {
+            crate::operation::check()?;
             let mut jointly_coupled = false;
             for j in 0..frame.child_spans.len() {
+                if j.is_multiple_of(64) {
+                    crate::operation::check()?;
+                }
                 if i == j {
                     continue;
                 }
@@ -3053,7 +3078,13 @@ fn finish_captured_group(
                 }
             }
             if jointly_coupled {
-                for entry in &mut drawn_entries[frame.child_spans[i].0.clone()] {
+                for (offset, entry) in drawn_entries[frame.child_spans[i].0.clone()]
+                    .iter_mut()
+                    .enumerate()
+                {
+                    if offset.is_multiple_of(64) {
+                        crate::operation::check()?;
+                    }
                     if entry.blocked_by_group.is_none() {
                         entry.blocked_by_group = Some((group_ref.clone(), group_name.clone()));
                     }
@@ -3065,8 +3096,9 @@ fn finish_captured_group(
         &frame.ancestor_scopes,
         &ops[frame.group_start..],
         frame.capturing_picks,
-    );
+    )?;
     drawn_entries[entry_slot].payload = crate::elements::drawn::DrawnPayload::Owned(group_ops);
+    Ok(())
 }
 
 #[expect(
@@ -3215,7 +3247,7 @@ fn emit_element_captured(
                 &top.next_clip_rects,
                 &ops[op_start..],
                 root_h,
-            );
+            )?;
             fit::reserve_growth(&mut path, 1, "authored group path")?;
             path.push(child_idx);
             let child_blend = child.blend.unwrap_or(BlendMode::Normal);
@@ -3311,7 +3343,7 @@ fn emit_element_captured(
             continue;
         }
         let finished = stack.pop().expect("non-empty capture stack");
-        finish_captured_group(&finished, drawn_entries, ops);
+        finish_captured_group(&finished, drawn_entries, ops)?;
     }
     Ok(())
 }
