@@ -1544,36 +1544,6 @@ impl<'a> DrawnView<'a> {
         }))
     }
 
-    fn matching_entries(
-        &self,
-        reference: &ElementRef,
-        target_panel: Option<&PanelPath>,
-    ) -> Vec<&'a DrawnEntry> {
-        let target_sel = reference.selection();
-        self.entries
-            .iter()
-            .filter(|entry| {
-                !entry.metadata_only
-                    && entry.reference.same_declaration(reference)
-                    && reference.matches_group_domain(&entry.reference)
-                    && target_panel.is_none_or(|tp| &entry.panel == tp)
-                    && match target_sel {
-                        None => entry.reference.selection().is_none(),
-                        Some(sel) => entry.matches_member(sel),
-                    }
-            })
-            .collect()
-    }
-
-    pub(crate) fn has_matching_entry(
-        &self,
-        reference: &ElementRef,
-        panel: Option<&PanelPath>,
-    ) -> Result<bool> {
-        let target_panel = Self::member_panel(reference, panel)?;
-        Ok(!self.matching_entries(reference, target_panel).is_empty())
-    }
-
     /// Resolve a frozen [`DrawnElement`] strictly by birth identity (`ElementRef`),
     /// supporting both declaration references, compact sub-member selections
     /// (`row_id`/`row_slot`/`group`/`member`), and single-domain layer-root member selections,
@@ -1585,9 +1555,28 @@ impl<'a> DrawnView<'a> {
     ) -> Result<DrawnElement> {
         let target_panel = Self::member_panel(reference, panel)?;
         let target_sel = reference.selection();
-        let matches = self.matching_entries(reference, target_panel);
+        let mut declaration_present = false;
+        let matches: Vec<&'a DrawnEntry> = self
+            .iter_entries()
+            .filter(|entry| {
+                let same_declaration = entry.reference.same_declaration(reference);
+                declaration_present |= same_declaration
+                    || (reference.role() == ElementRole::Layer && entry.child_of_layer(reference));
+                !entry.metadata_only
+                    && same_declaration
+                    && reference.matches_group_domain(&entry.reference)
+                    && target_panel.is_none_or(|tp| &entry.panel == tp)
+                    && match target_sel {
+                        None => entry.reference.selection().is_none(),
+                        Some(sel) => entry.matches_member(sel),
+                    }
+            })
+            .collect();
         match matches.as_slice() {
             [] => {
+                if self.scope.is_some() && !declaration_present {
+                    return Err(crate::elements::ops::stale_ref_error(reference));
+                }
                 // Layer-root K-selection (`DF16_ELEMENT_ACCESS` §7): address a layer's per-member
                 // drawable parts when all matching child declarations share one compatible domain.
                 if let Some(sel) = target_sel {

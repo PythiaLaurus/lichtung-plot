@@ -234,19 +234,8 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
             self.scope.ancestors(),
             self.prefix,
         );
-        let view = crate::elements::drawn::DrawnView::new(
-            self.panels,
-            entries,
-            self.fonts,
-            Some(self.prefix),
-        );
-        match view.get(&mounted, panel) {
-            Ok(piece) => Ok(piece),
-            Err(error) => match view.has_matching_entry(&mounted, panel) {
-                Ok(false) => Err(crate::elements::ops::stale_ref_error(reference)),
-                Ok(true) | Err(_) => Err(error),
-            },
-        }
+        crate::elements::drawn::DrawnView::new(self.panels, entries, self.fonts, Some(self.prefix))
+            .get(&mounted, panel)
     }
 }
 
