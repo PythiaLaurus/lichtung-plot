@@ -1737,9 +1737,11 @@ impl Canvas {
             if member < grid_len {
                 return Ok(member);
             }
-            free_mapping(member - grid_len).ok_or_else(|| {
-                Error::Data("Canvas range group references a removed free panel".into())
-            })
+            free_mapping(member - grid_len)
+                .and_then(|order| grid_len.checked_add(order))
+                .ok_or_else(|| {
+                    Error::Data("Canvas range group references a removed free panel".into())
+                })
         };
         for group in &mut self.x_range_groups {
             for member in group {

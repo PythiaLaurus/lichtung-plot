@@ -1162,14 +1162,10 @@ impl Placements {
         &self,
         paths: impl IntoIterator<Item = PanelPath>,
     ) -> crate::Result<Vec<usize>> {
-        let mut paths = paths.into_iter();
-        let (minimum, maximum) = paths.size_hint();
-        let mut orders = Vec::new();
-        crate::data::source::reserve_source(&mut orders, maximum.unwrap_or(minimum))?;
-        for path in paths.by_ref() {
+        let mut orders = crate::data::source::collect_source(paths.into_iter().map(|path| {
             crate::operation::check()?;
-            orders.push(self.resolve_free_order(&path)?);
-        }
+            self.resolve_free_order(&path)
+        }))?;
         orders.sort_unstable();
         for pair in orders.windows(2) {
             if pair[0] == pair[1] {

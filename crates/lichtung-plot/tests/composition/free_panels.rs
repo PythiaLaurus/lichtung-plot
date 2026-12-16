@@ -286,18 +286,48 @@ fn free_dormant_legend_routes_keep_their_placeholder_without_callbacks_or_paint(
 
 #[test]
 fn free_panel_move_updates_occlusion_identity_and_shared_groups() -> lichtung_plot::Result<()> {
-    let rect = LayoutRect::fraction(0.0, 0.0, 1.0, 1.0)?;
-    let mut canvas = Canvas::free().size(480, 300);
-    let a = canvas.place_panel_at(colored_scatter([1.0, 2.0, 3.0]), ("a", rect))?;
-    let b = canvas.place_panel_at(colored_scatter([10.0, 20.0, 30.0]), ("b", rect))?;
-    let c = canvas.place_panel_at(colored_scatter([100.0, 200.0, 300.0]), ("c", rect))?;
+    let a_plot = |color: [f64; 2]| {
+        Plot::scatter(
+            NumericValues::new("x", [100.0, 102.0]),
+            NumericValues::new("y", [100.0, 102.0]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new("v", color)))
+    };
+    let b_plot = Plot::scatter(
+        NumericValues::new("x", [200.0, 202.0]),
+        NumericValues::new("y", [200.0, 202.0]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new("v", [10.0, 30.0])));
+    let unused_plot = Plot::scatter(
+        NumericValues::new("x", [200.0, 200.0]),
+        NumericValues::new("y", [200.0, 200.0]),
+    )
+    .x_limits(100.0, 202.0)
+    .y_limits(100.0, 202.0);
+    let mut canvas = Canvas::grid(1, 1)?
+        .size(1460, 830)
+        .panel(0, 0, scatter())?
+        .name_panel(0, 0, "base")?;
+    let unused = canvas.place_panel_at(
+        unused_plot,
+        ("unused", LayoutRect::pixels(910.0, 120.0, 440.0, 490.0)?),
+    )?;
+    let a = canvas.place_panel_at(
+        a_plot([1.0, 2.0]),
+        ("a", LayoutRect::pixels(455.0, 120.0, 440.0, 490.0)?),
+    )?;
+    let b = canvas.place_panel_at(
+        b_plot,
+        ("b", LayoutRect::pixels(910.0, 120.0, 440.0, 490.0)?),
+    )?;
     let canvas = canvas
         .range_group(AxisRef::X, ["a", "b"])?
+        .range_group(AxisRef::Y, ["a", "b"])?
         .scale_group(ScaleChannel::PointColor, ["a", "b"])?;
     let refs = [
+        element_ref(&canvas, &unused)?,
         element_ref(&canvas, &a)?,
         element_ref(&canvas, &b)?,
-        element_ref(&canvas, &c)?,
     ];
     let scale = |canvas: &Canvas| {
         canvas.get_scale(&ScaleRef::at(
@@ -307,28 +337,51 @@ fn free_panel_move_updates_occlusion_identity_and_shared_groups() -> lichtung_pl
         ))
     };
     let shared = scale(&canvas);
-    let before = canvas.render_for_picking()?;
-    let point = before.project_in(&a, (0.5, 0.5))?.expect("projected");
-    assert_eq!(before.hit_test_with_radius(point, 2.0)?[0].panel(), &c);
+    let check = |canvas: &Canvas| -> lichtung_plot::Result<lichtung_plot::elements::PickFrame> {
+        let frame = canvas.render_for_picking()?;
+        let report = frame.output().layout_report()?;
+        for name in ["a", "b"] {
+            let path = PanelPath::from(name);
+            let area = report.rect(&RectRef::plot_area(&path))?;
+            let (x, y) = frame.project_in(&path, (151.0, 151.0))?.expect("projected");
+            assert!(((x - area.left()) / area.width() - 0.5).abs() < 0.01);
+            assert!(((y - area.top()) / area.height() - 0.5).abs() < 0.01);
+        }
+        Ok(frame)
+    };
+    let before = check(&canvas)?;
+    let point = before.project_in(&b, (200.0, 200.0))?.expect("projected");
+    assert_eq!(before.hit_test_with_radius(point, 6.0)?[0].panel(), &b);
 
-    let moved = canvas.move_free_panels([c.clone(), "a".into()], PanelOrder::Below)?;
-    let panels = moved.free_panels();
+    let moved = canvas
+        .clone()
+        .move_free_panels(["unused"], PanelOrder::Above)?;
     assert_eq!(
-        panels.iter().map(|p| p.name().unwrap()).collect::<Vec<_>>(),
-        vec!["a", "c", "b"]
+        moved
+            .free_panels()
+            .iter()
+            .map(|p| p.name().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["a", "b", "unused"]
     );
-    assert_eq!(panels[0].path(), &a);
-    assert_eq!(panels[1].path(), &c);
-    assert_eq!(panels[2].path(), &b);
+    assert_eq!(moved.free_panels()[2].path(), &unused);
     assert_eq!(scale(&moved), shared);
-    for (path, old) in [&a, &b, &c].into_iter().zip(&refs) {
+    for (path, old) in [&unused, &a, &b].into_iter().zip(&refs) {
         assert_eq!(&element_ref(&moved, path)?, old);
     }
+    let after = check(&moved)?;
+    let point = after.project_in(&b, (200.0, 200.0))?.expect("projected");
+    assert!(after
+        .hit_test_with_radius(point, 6.0)?
+        .iter()
+        .all(|hit| hit.panel() != &b));
+    let removed = canvas.remove_free_panels(["unused"])?;
+    assert_eq!(removed.free_panels().len(), 2);
+    assert_eq!(removed.free_panels()[0].path(), &a);
+    assert_eq!(removed.free_panels()[1].path(), &b);
+    check(&removed)?;
     assert!(moved.clone().remove_free_panels(["a"]).is_err());
-    assert!(moved.clone().replace_free_panel("a", scatter()).is_err());
-    let after = moved.render_for_picking()?;
-    let point = after.project_in(&a, (0.5, 0.5))?.expect("projected");
-    assert_eq!(after.hit_test_with_radius(point, 2.0)?[0].panel(), &b);
+    assert!(moved.replace_free_panel("a", scatter()).is_err());
     Ok(())
 }
 

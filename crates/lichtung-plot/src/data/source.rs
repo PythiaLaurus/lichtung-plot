@@ -188,8 +188,8 @@ pub(crate) fn collect_source<T>(
     values: impl Iterator<Item = Result<T, Error>>,
 ) -> Result<Vec<T>, Error> {
     let mut retained = Vec::new();
-    let (minimum, maximum) = values.size_hint();
-    reserve_source(&mut retained, maximum.unwrap_or(minimum))?;
+    let (minimum, _) = values.size_hint();
+    reserve_source(&mut retained, minimum)?;
     for value in values {
         let value = value?;
         crate::operation::check()?;
