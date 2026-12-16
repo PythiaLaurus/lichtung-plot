@@ -123,23 +123,29 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 按声明顺序读回存活组件。它们走原生网格线通路：不支持的目标与类型报告原生错误，
 回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 
-`plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`
-边轨（静态几何、本地文字或根响应组），并返回同一 Plot。它还直接接受
-`elements.Path2D`、`Polygon`、`MultiPolygon` 与 `Geometry2D`，经几何快照转换
-成为同一个真实 `Element` 边轨声明；转换错误原样传播，`get_element()` 仍返回
-`Element`，不引入独立的几何组件类型。裸元素必须明给
+`plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`、
+`Text`、`TextPanel` 边轨（静态几何、本地文字或根响应组），并返回同一 Plot。它
+直接接受 `elements.Path2D`、`Polygon`、`MultiPolygon` 与 `Geometry2D`，经几何快照
+转换成为同一个真实 `Element` 边轨声明；转换错误原样传播，`get_element()` 仍返回
+`Element`，不引入独立的几何组件类型。独立手写 `guides.Legend`（`Legend.groups`）、
+`LegendGroup`、`LegendEntry` 与 `LegendSymbol` 声明（包括色条、alpha 和
+`LegendSymbol.build`）沿用同一原生边轨校验与 side／gap 选项。裸边轨必须明给
 `side`（`"bottom"`、`"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负
 CSS 像素净空（默认 0）；显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝
-`side`／`gap`，不支持的元素或目标报告原生错误。附加时经原生 `Plot::component`／
-`component_with` 快照声明与真实回调根（包括根组上自定义 `layout.ComponentLayout`
-回调），不另建 Python 影子布局；失败附加保持已有组件与根不变。
-`plot.get_components()` 按声明顺序读回 `layout.PlotComponent` 快照视图，只读属性
-`side`、`gap` 与 `get_element()`／`get_grid_lines()` 分别读取对应声明；把视图
-再传给 `plot.component(view)` 会保留 Element 的 side／gap 与 GridLines 断轴；
-在 Element 读回视图上只给 `side` 或只给 `gap` 时保留另一项携带的选项，同时给
-两项才同时覆盖。`plot.get_grid_lines()` 仍只按序返回网格线声明。
-回调根由真实 Plot／Canvas、副本、读回视图与快照访问器保活，随 GC 释放，并保持
-原生重入与原始 Python 异常语义。浮放组件及其他组件类型尚不属于此 Python API。
+`side`／`gap`，不支持的元素、目标或路由图例报告原生错误。附加时经原生
+`Plot::component`／`component_with` 快照声明与真实回调根（包括根组上自定义
+`layout.ComponentLayout` 与手写指南回调），不另建 Python 影子布局；失败附加保持
+已有组件与根不变。`plot.get_components()` 按声明顺序读回
+`layout.PlotComponent` 快照视图，只读属性 `side`、`gap` 与
+`get_element()`、`get_text()`、`get_text_panel()`、`get_legend()`、
+`get_legend_group()`、`get_legend_entry()`、`get_legend_symbol()`、
+`get_grid_lines()` 分别读取对应声明；把视图再传给 `plot.component(view)` 会保留
+边轨的 side／gap 与 GridLines 断轴；只给 `side` 或只给 `gap` 时保留另一项携带的
+选项，同时给两项才同时覆盖。`plot.get_grid_lines()` 仍只按序返回网格线声明。
+已绘文字／指南边轨报告 `LayoutRole.COMPONENT_RAIL` 及各自 `PanelPath`，在同次操作
+中按精确路径读取 `TextTarget`。回调根由真实 Plot／Canvas、副本、读回视图与快照
+访问器保活，选中视图只保活自身根，随 GC 释放，并保持原生重入与原始 Python 异常
+语义。浮放组件、固定媒体与轴边轨尚不属于此 Python API。
 
 ```python
 from lichtung_plot import Element, scatter

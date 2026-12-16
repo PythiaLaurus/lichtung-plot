@@ -44,8 +44,16 @@ from .elements import (
     SignificanceTarget,
 )
 from .formatting import NumericTarget, _FixedNumericTarget
-from .guides import LegendContent, LegendEdit, LegendGroup, LegendRef
-from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TrackSize
+from .guides import (
+    Legend,
+    LegendContent,
+    LegendEdit,
+    LegendEntry,
+    LegendGroup,
+    LegendRef,
+    LegendSymbol,
+)
+from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -778,17 +786,20 @@ class Plot(_Handle):
 
     def component(
         self: _P,
-        item: GridLines | Element | Path2D | Polygon | MultiPolygon | Geometry2D | PlotComponent,
+        item: (
+            GridLines | Element | Text | TextPanel | Legend | LegendGroup | LegendEntry
+            | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D | PlotComponent
+        ),
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
     ) -> _P:
-        """Attach a GridLines, Element, direct geometry rail, or component view and return the same plot."""
+        """Attach GridLines, Element, geometry, Text, TextPanel or authored Legend rail components and return the same plot."""
         self._owner.component(item, side=side, gap=gap)
         return self
 
     def get_components(self) -> tuple[PlotComponent, ...]:
-        """Read attached GridLines and Element rail components in declaration order."""
+        """Read attached Plot components in declaration order."""
         return self._owner.get_components()
 
     def get_grid_lines(self) -> tuple[GridLines, ...]:

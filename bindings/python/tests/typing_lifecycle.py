@@ -240,8 +240,27 @@ def axis_panel_contract(
     assert_type(item.gap, float)
     assert_type(item.get_element(), Element | None)
     assert_type(item.get_grid_lines(), GridLines | None)
+    assert_type(item.get_text(), Text | None)
+    assert_type(item.get_text_panel(), TextPanel | None)
+    assert_type(item.get_legend(), Legend | None)
+    assert_type(item.get_legend_group(), LegendGroup | None)
+    assert_type(item.get_legend_entry(), LegendEntry | None)
+    assert_type(item.get_legend_symbol(), LegendSymbol | None)
     assert_type(chart.component(item), Scatter)
     chart.component(item, side="left", gap=2.0)
+    text_rail = Text("side marker")
+    panel_rail = TextPanel("Panel title", "Panel body")
+    guide_group = LegendGroup.entries([
+        LegendEntry("key", LegendSymbol.fill(Color(16, 32, 48))),
+    ])
+    assert_type(chart.component(text_rail, side=side), Scatter)
+    assert_type(chart.component(panel_rail, side="bottom", gap=4.0), Scatter)
+    assert_type(chart.component(guide_group, side=side), Scatter)
+    assert_type(
+        chart.component(LegendEntry("key", LegendSymbol.fill()), side=side), Scatter
+    )
+    assert_type(chart.component(LegendSymbol.fill(), side=side), Scatter)
+    assert_type(chart.component(Legend.groups([guide_group]), side=side), Scatter)
     path = Path2D.rect(-2.0, 3.0, 8.0, 5.0)
     polygon = Polygon([(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)])
     multi = MultiPolygon([polygon])
