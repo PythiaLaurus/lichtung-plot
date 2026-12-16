@@ -2,9 +2,12 @@ use super::assets::sample;
 use super::*;
 use lichtung_plot::{
     composition::{ComposeOptions, Composite, ImageAsset, ImageRendering, ObjectFit, Placement},
-    layout::{PaintRole, RectRef},
+    coordinates::{AxisScale, Coordinates, DataCoordinate},
+    layout::{Anchor, PaintRole, PanelPath, PlacePoint, RectRef},
     output::Format,
+    recipe::Bindings,
     scales::AccentPalette,
+    text::{TextCoordinate, TextPosition},
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -450,5 +453,77 @@ fn bare_segment_composes_in_local_space_without_data_binding_misclassification(
     assert_eq!(sample(&pixels, 4.5, 5.5), [255, 255, 255, 255]);
     assert_eq!(sample(&pixels, 25.5, 5.5), [255, 255, 255, 255]);
     assert_eq!(sample(&pixels, 15.0, 7.5), [255, 255, 255, 255]);
+    Ok(())
+}
+
+#[test]
+fn mixed_text_projection_lands_recipe_output_without_perpendicular_callback(
+) -> lichtung_plot::Result<()> {
+    let callback_calls = Arc::new(AtomicUsize::new(0));
+    let y_callback_calls = Arc::clone(&callback_calls);
+    let output = Plot::scatter(
+        NumericValues::new("x", [1., 100.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_limits(1., 100.)
+    .y_limits(0., 10.)
+    .x_scale(AxisScale::Log10)
+    .y_scale(AxisScale::function(
+        move |value| {
+            y_callback_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(value)
+        },
+        Ok,
+    ))
+    .size(360, 220)
+    .render()?;
+    callback_calls.store(0, Ordering::SeqCst);
+
+    let green = image(6, 6, [0, 255, 0, 255]);
+    let position = TextPosition::new(
+        TextCoordinate::data(DataCoordinate::numeric(10.)?),
+        TextCoordinate::data_area_fraction(0.75)?,
+    );
+    let placement = Placement::at(&green, PlacePoint::project(position)?)?.anchor(Anchor::Center);
+    let items = placement
+        .get_recipe()?
+        .placements_with(&Bindings::new().bind("placement_0_asset", &green)?)?;
+    let pixels = output.compose(items)?.pixels()?;
+    let area = output
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    assert_eq!(
+        sample(
+            &pixels,
+            area.left() + area.width() * 0.5,
+            area.top() + area.height() * 0.25,
+        ),
+        [0, 255, 0, 255]
+    );
+    assert_eq!(callback_calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn joint_coordinates_reject_single_scientific_axis_mixed_with_fraction() -> lichtung_plot::Result<()>
+{
+    let green = image(6, 6, [0, 255, 0, 255]);
+    let output = Plot::scatter(
+        NumericValues::new("x", [0., 10.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_limits(0., 10.)
+    .y_limits(0., 10.)
+    .coordinates(Coordinates::affine([[1., 0.5], [0., 1.]], [0., 0.], None)?)
+    .size(300, 240)
+    .render()?;
+    let position = TextPosition::new(
+        TextCoordinate::data(DataCoordinate::numeric(5.)?),
+        TextCoordinate::data_area_fraction(0.5)?,
+    );
+    assert!(matches!(
+        output.compose([Placement::at(&green, PlacePoint::project(position)?)?]),
+        Err(lichtung_plot::Error::Data(_))
+    ));
     Ok(())
 }

@@ -108,6 +108,7 @@ pub(super) fn prepare_discrete_guide(
         &mut inputs.panels,
         resources,
         true,
+        None,
     )?;
     Ok(super::PreparedFacetGuide { descriptor })
 }

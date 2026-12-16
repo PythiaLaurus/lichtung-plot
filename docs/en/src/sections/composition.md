@@ -171,12 +171,31 @@ axes—finite numbers, `str` categories, `date`, `Timestamp`/timezone-aware
 `datetime` (preserving nanoseconds and `fold`), `Duration`/`timedelta`, or
 explicit `DataCoordinate` (`key` for Boolean/integer/float/tuple raw keys and
 `key_series`/`category_series` for positioned series)—through the frozen base's
-winning scientific panel projection before `.offset(dx, dy)`. Ambiguous bare
-values (Booleans, tuples, naive `datetime`/`LocalTimestamp`, `timedelta64`)
-raise `TypeError` instead of being guessed; `projected_target` and
-`get_offset()` read back the declaration. `BoxTarget.corners` uses the same
-resolution for both corners, and recipe capture preserves fixed CSS-pixel
-scalars, pure fixed `xy` points, and typed projected declarations.
+winning scientific panel projection before `.offset(dx, dy)`. It also accepts a
+`TextPosition` mixing `TextCoordinate.data`, `data_area_fraction`, and
+`figure_fraction`, forwarded to native projection; `TextPosition.corner` is
+rejected. Ambiguous bare values (Booleans, tuples, naive
+`datetime`/`LocalTimestamp`, `timedelta64`) raise `TypeError` instead of being
+guessed. `projected_target` returns `(TextPosition | DataPosition, PanelPath |
+None)` or `None`, and `get_offset()` reads `(dx, dy)`. `BoxTarget.corners` uses
+the same resolution for both corners, and recipe capture preserves fixed CSS-pixel
+scalars, pure fixed `xy` points, and typed projected declarations
+(`project = [x, y]` or `project = { x = ..., y = ... }`).
+
+```python
+from lichtung_plot.coordinates import DataCoordinate
+from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.text import TextCoordinate, TextPosition
+
+mixed = PlacePoint.project(
+    TextPosition.coordinates(
+        x=TextCoordinate.data(DataCoordinate.numeric(10.0)),
+        y=TextCoordinate.figure_fraction(0.25),  # fractions: positive y is up
+    ),
+    panel=PanelPath.root().panel("overview"),
+).offset(6.0, -4.0)
+target, panel = mixed.projected_target  # TextPosition and same PanelPath
+```
 
 Rust uses `out.compose([Placement::in_slot(&photo,0,1)?])?` or
 `composition::compose(&out, items)?`. A single Python placement may also

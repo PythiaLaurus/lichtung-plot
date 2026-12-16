@@ -13510,12 +13510,32 @@
               "$ref": "#/$defs/PanelPath"
             },
             "project": {
-              "items": {
-                "$ref": "#/$defs/DataCoordinate"
-              },
-              "maxItems": 2,
-              "minItems": 2,
-              "type": "array"
+              "oneOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/DataCoordinate"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "$ref": "#/$defs/TextCoordinate"
+                    },
+                    "y": {
+                      "$ref": "#/$defs/TextCoordinate"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "type": "object"
+                }
+              ]
             }
           },
           "required": [

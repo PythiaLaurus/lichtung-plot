@@ -144,10 +144,29 @@ comp.svg("plate")
 `Timestamp`／带时区 `datetime`（保留纳秒与 `fold`）、`Duration`／`timedelta`
 或显式 `DataCoordinate`（布尔／整数／浮点／元组原键用 `key`，定位系列用
 `key_series`／`category_series`）——沿冻结基图实际科学面板投影解析后再加
-`.offset(dx, dy)`。歧义裸值（布尔、元组、无时区 `datetime`／`LocalTimestamp`、
-`timedelta64`）抛出 `TypeError` 而不猜测；`projected_target` 与 `get_offset()`
-读回原声明。`BoxTarget.corners` 的两个角点走同一解析路径；配方捕获保留固定
-CSS px 标量、双固定 `xy` 点及类型化投影声明。
+`.offset(dx, dy)`。它也接受混合 `TextCoordinate.data`、
+`data_area_fraction` 与 `figure_fraction` 的 `TextPosition`，直接转交原生投影；
+`TextPosition.corner` 会被拒绝。歧义裸值（布尔、元组、无时区
+`datetime`／`LocalTimestamp`、`timedelta64`）抛出 `TypeError` 而不猜测。
+`projected_target` 返回 `(TextPosition | DataPosition, PanelPath | None)` 或
+`None`，`get_offset()` 读回 `(dx, dy)`。`BoxTarget.corners` 的两个角点走同一解析
+路径；配方捕获保留固定 CSS px 标量、双固定 `xy` 点及类型化投影声明
+（`project = [x, y]` 或 `project = { x = ..., y = ... }`）。
+
+```python
+from lichtung_plot.coordinates import DataCoordinate
+from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.text import TextCoordinate, TextPosition
+
+mixed = PlacePoint.project(
+    TextPosition.coordinates(
+        x=TextCoordinate.data(DataCoordinate.numeric(10.0)),
+        y=TextCoordinate.figure_fraction(0.25),  # fraction 的 y 正方向向上
+    ),
+    panel=PanelPath.root().panel("overview"),
+).offset(6.0, -4.0)
+target, panel = mixed.projected_target  # TextPosition 与同一 PanelPath
+```
 
 Rust 可用 `out.compose([Placement::in_slot(&photo,0,1)?])?` 或
 `composition::compose(&out, items)?`。Python 单项也可写

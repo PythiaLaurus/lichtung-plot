@@ -23,7 +23,7 @@ from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
-    FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
+    FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
@@ -502,10 +502,18 @@ def owner_contract(destination: str) -> None:
     assert_type(PlacePoint.project(DataPosition(x=DataCoordinate.key((True, 1)), y=DataCoordinate.duration(Duration(5)))), PlacePoint)
     assert_type(PlacePoint.project((date(2024, 1, 15), Timestamp.from_unix(100))), PlacePoint)
     assert_type(PlacePoint.project(("A", timedelta(seconds=1))), PlacePoint)
-    assert_type(projected.projected_target, tuple[DataPosition, PanelPath | None] | None)
+    text_position = TextPosition.coordinates(
+        x=TextCoordinate.data(DataCoordinate.numeric(10.)),
+        y=TextCoordinate.figure_fraction(0.25),
+    )
+    mixed = PlacePoint.project(text_position, panel=PanelPath.root().panel("overview"))
+    assert_type(mixed, PlacePoint)
+    assert_type(projected.projected_target, tuple[TextPosition | DataPosition, PanelPath | None] | None)
+    assert_type(mixed.projected_target, tuple[TextPosition | DataPosition, PanelPath | None] | None)
     assert_type(projected.get_offset(), tuple[float, float])
     PlacePoint.project((("A", "S"), 1.))  # type: ignore[arg-type]
     PlacePoint.project((LocalTimestamp(date(2024, 1, 1), 0, 0, 0), 1.))  # type: ignore[arg-type]
+    PlacePoint.project(TextCoordinate.figure_fraction(0.5))  # type: ignore[arg-type]
     assert_type(Placement(asset, at=axis_point), Placement)
     composite = compose(output, asset=plot, at=point)
     assert_type(composite, Composite)
