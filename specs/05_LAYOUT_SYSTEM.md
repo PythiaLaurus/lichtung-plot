@@ -3623,7 +3623,8 @@ corners (including mixed projected and layout/fixed corners) and absolute
 CSS-pixel insets; invalid inner boxes are rejected through the same resolution
 path.
 
-Python `PlacePoint.project(point, *, panel=None)` accepts a `DataPosition`, a
+Python `PlacePoint.project(point, *, panel=None, x_axis=None, y_axis=None)`
+accepts a `DataPosition`, a
 2-tuple `(x, y)` of typed coordinates on both dimensions (`DataCoordinate`,
 finite numeric scalar preserving the legacy numeric pair form, `str` category,
 `datetime.date`, `Timestamp`/timezone-aware `datetime`, or
@@ -3631,8 +3632,12 @@ finite numeric scalar preserving the legacy numeric pair form, `str` category,
 `TextCoordinate.data`, `data_area_fraction`, and `figure_fraction` (forwarded
 to the native mixed projection; `TextPosition.corner` is rejected), and routes
 directly through native typed resolution, `BoxTarget.corners`, `.offset(dx, dy)`,
-and recipe round-trips. Ambiguous bare values are never guessed: bare Booleans
-(`bool`/`numpy.bool_`), bare tuples, naive
+and recipe round-trips. Optional `x_axis`/`y_axis` use the shared `AxisRef`
+input convention (`"x"`/`"y"` or an `AxisRef` such as
+`AxisRef.secondary("top", 0)`), reject wrong orientations, floating axes and
+fraction components, and are read back explicitly through read-only
+`.x_axis`/`.y_axis` (`AxisRef | None`). Ambiguous bare values are never guessed:
+bare Booleans (`bool`/`numpy.bool_`), bare tuples, naive
 `datetime`/`LocalTimestamp`, `numpy.timedelta64`, and other
 unrecognized objects raise `TypeError`; callers wrap non-string raw keys
 (Boolean, integer, float, tuple, or other `RawKey` values) in
@@ -3708,10 +3713,13 @@ Unknown support requires a proof only if it could change the resulting
 extent. The original native layout report and frozen scientific panel projections remain
 in that first base coordinate frame across frozen outputs, `PickFrame` outputs,
 and native-base `Composite` chains; Python bindings retain only callback roots
-referenced by the base's captured winning frozen panel projections (unselected and
-superseded axis overrides are released) and propagate original callback exceptions
-without swallowing or cross-frame overwriting. A Composite used as content elsewhere has
-its complete final viewport.
+referenced by the base's captured winning frozen panel projections—including
+selected primary, coordinate and projected secondary transform identities,
+including hidden but projectable secondary axes—while unselected formatter,
+locator, old-table and superseded axis-override roots are released, and they
+propagate original callback exceptions without swallowing or cross-frame
+overwriting. A Composite used as content elsewhere has its complete final
+viewport.
 
 An editable Canvas may borrow an actual reserved anchor using
 `panel_placement` (Python `panel(Placement(..., slot=...))`). This

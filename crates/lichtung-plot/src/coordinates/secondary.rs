@@ -1338,10 +1338,12 @@ impl SecondaryAxis {
                             .into(),
                         ));
                     }
-                    let _ = self
-                        .options
-                        .scale
-                        .validate_range((lo, hi), "secondary axis")?;
+                    if !self.options.scale.is_function() {
+                        let _ = self
+                            .options
+                            .scale
+                            .validate_range((lo, hi), "secondary axis")?;
+                    }
                 }
                 if let Some(tw) = &self.options.temporal_window {
                     tw.validate("independent secondary axis")?;
