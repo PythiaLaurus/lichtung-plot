@@ -3091,6 +3091,15 @@ impl Canvas {
                     &local_panel,
                     plot,
                 );
+            let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
+            let shared_order = panel
+                .scope
+                .scales
+                .primary_categorical_order()
+                .map(<[crate::data::RawKey]>::to_vec);
+            if let Some(binding) = panel.categorical.as_mut() {
+                binding.install_shared(shared_cat, shared_order.as_deref());
+            }
             crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
                 panel, &resources,
             )?;
@@ -3724,7 +3733,18 @@ impl Canvas {
         if self.placements.slots().next().is_some() || self.placements.has_free_panels() {
             let nodes = collect_canvas_nodes(self)?;
             self.validate_structure_local()?;
-            let scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
+            let mut scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
+            let mut appearance_levels = Vec::new();
+            crate::layout::fit::reserve(
+                &mut appearance_levels,
+                nodes.len(),
+                "Canvas scale appearances",
+            )?;
+            appearance_levels.push(appearances.clone());
+            for _ in 1..nodes.len() {
+                appearance_levels.push(Vec::new());
+            }
+            scale_plan.resolve_categorical_defaults(&appearance_levels)?;
             crate::layout::kernel::prepare_only(|stage| {
                 let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
                     stage.operation().root_identity(),
@@ -3789,7 +3809,8 @@ impl Canvas {
         for node in nodes.iter().skip(1) {
             node.canvas.validate_structure_local()?;
         }
-        let scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
+        let mut scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
+        scale_plan.resolve_categorical_defaults(&appearances)?;
         let mut level_routes = Vec::new();
         crate::layout::fit::reserve(&mut level_routes, nodes.len(), "Canvas legend routes")?;
         for node in &nodes {

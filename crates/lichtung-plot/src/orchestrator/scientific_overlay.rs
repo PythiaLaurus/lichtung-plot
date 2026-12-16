@@ -1071,6 +1071,15 @@ fn prepare_overlay_registration<'src>(
         secondary_auto_ranges: std::collections::HashMap::new(),
         secondary_temporal: std::collections::HashMap::new(),
     };
+    let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
+    let shared_order = panel
+        .scope
+        .scales
+        .primary_categorical_order()
+        .map(<[crate::data::RawKey]>::to_vec);
+    if let Some(binding) = panel.categorical.as_mut() {
+        binding.install_shared(shared_cat, shared_order.as_deref());
+    }
     match source.kind() {
         PlotKind::Scatter => {
             let data = panel.data(operation)?;

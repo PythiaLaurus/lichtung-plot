@@ -5,7 +5,7 @@ use crate::layout::{fit, PanelPath};
 use crate::scales::resolve::{
     resolve_plot_scale, resolve_plot_scale_in_panel, ReconciledScales, ResolvedPlotScale,
 };
-use crate::scales::{ScaleGroup, ScaleRef};
+use crate::scales::{CategoricalColorScale, ScaleGroup, ScaleRef};
 use crate::Error;
 
 trait ScaleTopology {
@@ -150,6 +150,40 @@ impl CanvasScalePlan {
             plans.push(reconcile_local_scale_groups(canvas, &canvas.scale_groups)?);
         }
         Ok(Self::Local(plans))
+    }
+
+    pub(super) fn resolve_categorical_defaults(
+        &mut self,
+        appearances: &[Vec<Option<crate::theme::ResolvedTheme>>],
+    ) -> Result<(), Error> {
+        let default_scale = |theme: &crate::theme::ResolvedTheme| {
+            CategoricalColorScale::from_palette(theme.color_scales().get_qualitative().clone())
+        };
+        match self {
+            Self::Local(plans) => {
+                for (node, reconciled) in plans.iter_mut().enumerate() {
+                    let level = appearances.get(node);
+                    reconciled.resolve_categorical_defaults(|representative| {
+                        let theme = level?.get(representative)?.as_ref()?;
+                        Some(default_scale(theme))
+                    })?;
+                }
+            }
+            Self::Tree(tree) => {
+                let bases = &tree.node_bases;
+                tree.reconciled
+                    .resolve_categorical_defaults(|representative| {
+                        let node = bases
+                            .partition_point(|&base| base <= representative)
+                            .checked_sub(1)?;
+                        let base = *bases.get(node)?;
+                        let local = representative.checked_sub(base)?;
+                        let theme = appearances.get(node)?.get(local)?.as_ref()?;
+                        Some(default_scale(theme))
+                    })?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn node_scales(

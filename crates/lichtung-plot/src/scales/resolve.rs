@@ -1065,6 +1065,12 @@ impl DisjointSet {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct CategoricalFullGroup {
+    representative: usize,
+    selected: Option<std::sync::Arc<CategoricalColorScale>>,
+}
+
 /// Trained outputs across one or more plots (indexed by plot occurrence id, `0` for standalone `Plot`).
 #[derive(Debug, Default)]
 pub(crate) struct ReconciledScales {
@@ -1072,6 +1078,7 @@ pub(crate) struct ReconciledScales {
     pub(crate) categorical_orders:
         HashMap<usize, HashMap<ScopedScaleKey, Vec<crate::data::RawKey>>>,
     pub(crate) full_groups: HashMap<usize, HashMap<ScopedScaleKey, usize>>,
+    pub(crate) categorical_full_groups: HashMap<usize, CategoricalFullGroup>,
 }
 
 fn insert_panel_value<K, V>(
@@ -1104,6 +1111,28 @@ impl ReconciledScales {
         key: &ScopedScaleKey,
     ) -> Option<(f64, f64)> {
         self.numeric_domains.get(&panel_idx)?.get(key).copied()
+    }
+
+    pub(crate) fn categorical_full_scale(
+        &self,
+        group: usize,
+    ) -> Option<&std::sync::Arc<CategoricalColorScale>> {
+        self.categorical_full_groups.get(&group)?.selected.as_ref()
+    }
+
+    pub(crate) fn resolve_categorical_defaults<F>(&mut self, mut default_for: F) -> Result<()>
+    where
+        F: FnMut(usize) -> Option<CategoricalColorScale>,
+    {
+        for group in self.categorical_full_groups.values_mut() {
+            crate::operation::check()?;
+            if group.selected.is_none() {
+                if let Some(scale) = default_for(group.representative) {
+                    group.selected = Some(std::sync::Arc::new(scale));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1321,43 +1350,44 @@ pub(crate) fn reconcile_resolved_groups(
             crate::operation::check()?;
             dsu.union(a, b);
         }
-        let mut categorical_representatives: HashMap<usize, usize> = HashMap::new();
+        let mut categorical_groups: HashMap<usize, CategoricalFullGroup> = HashMap::new();
         for (i, gkey) in full_keys.iter().enumerate() {
             crate::operation::check()?;
             let Some(&node_idx) = node_index.get(gkey) else {
                 continue;
             };
-            let ScaleDescriptor::CategoricalColor {
-                scale: Some(scale), ..
-            } = &node_descs[node_idx]
-            else {
+            let ScaleDescriptor::CategoricalColor { scale, .. } = &node_descs[node_idx] else {
                 continue;
             };
             let root = dsu.find(i);
-            if let Some(&previous_idx) = categorical_representatives.get(&root) {
-                let ScaleDescriptor::CategoricalColor {
-                    scale: Some(previous),
-                    ..
-                } = &node_descs[previous_idx]
-                else {
-                    unreachable!("categorical representative")
-                };
-                if previous != scale {
-                    return Err(Error::Data(
-                        "full scale_group requires compatible categorical color scales".into(),
-                    ));
+            if !categorical_groups.contains_key(&root) {
+                categorical_groups.try_reserve(1).map_err(|error| {
+                    Error::Render(
+                        format!("shared scale categorical map reservation: {error}").into(),
+                    )
+                })?;
+                categorical_groups.insert(
+                    root,
+                    CategoricalFullGroup {
+                        representative: gkey.0,
+                        selected: None,
+                    },
+                );
+            }
+            let group = categorical_groups.get_mut(&root).expect("inserted group");
+            if let Some(scale) = scale {
+                if let Some(previous) = &group.selected {
+                    if previous.as_ref() != scale {
+                        return Err(Error::Data(
+                            "full scale_group requires compatible categorical color scales".into(),
+                        ));
+                    }
+                } else {
+                    group.selected = Some(std::sync::Arc::new(scale.clone()));
                 }
-            } else {
-                categorical_representatives
-                    .try_reserve(1)
-                    .map_err(|error| {
-                        Error::Render(
-                            format!("shared scale categorical map reservation: {error}").into(),
-                        )
-                    })?;
-                categorical_representatives.insert(root, node_idx);
             }
         }
+        out.categorical_full_groups = categorical_groups;
         for (i, gkey) in full_keys.into_iter().enumerate() {
             crate::operation::check()?;
             insert_panel_value(&mut out.full_groups, gkey.0, gkey.1, dsu.find(i))?;

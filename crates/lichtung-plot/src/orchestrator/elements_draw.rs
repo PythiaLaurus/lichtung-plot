@@ -6987,6 +6987,13 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 s.categorical_order(layer_slot, crate::scales::ScaleChannel::PointColor, None)
             })
             .map(<[RawKey]>::to_vec);
+        let categorical_color_scale = scope_scales
+            .and_then(|s| {
+                s.categorical_scale(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+            })
+            .cloned()
+            .or_else(|| layer.categorical_color_scale.clone())
+            .or_else(|| source.categorical_color_scale_spec().cloned());
         Self {
             shared_size_domain,
             shared_color_domain,
@@ -6997,10 +7004,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 .continuous_color_scale
                 .clone()
                 .or_else(|| source.continuous_color_scale_spec().cloned()),
-            categorical_color_scale: layer
-                .categorical_color_scale
-                .clone()
-                .or_else(|| source.categorical_color_scale_spec().cloned()),
+            categorical_color_scale,
             source,
             owner,
             lines,

@@ -48,6 +48,10 @@ pub(crate) struct EffectiveScaleOverrides {
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, Vec<crate::data::RawKey>>,
     pub(crate) full_groups:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, usize>,
+    pub(crate) categorical_scales: std::collections::HashMap<
+        crate::scales::resolve::SharedScaleKey,
+        std::sync::Arc<crate::scales::CategoricalColorScale>,
+    >,
     pub(crate) color_formats: std::collections::HashMap<
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::numeric::format::NumericFormat>,
@@ -90,6 +94,40 @@ impl EffectiveScaleOverrides {
     }
 
     #[must_use]
+    pub(crate) fn categorical_scale(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&crate::scales::CategoricalColorScale> {
+        self.categorical_scales
+            .get(&(slot, channel, component))
+            .map(std::sync::Arc::as_ref)
+    }
+
+    #[must_use]
+    pub(crate) fn primary_categorical_scale_arc(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::scales::CategoricalColorScale>> {
+        self.categorical_scales
+            .iter()
+            .find_map(|((slot, _, component), scale)| {
+                (*slot == crate::elements::LayerSlot::Primary && component.is_none())
+                    .then_some(scale)
+            })
+    }
+
+    #[must_use]
+    pub(crate) fn primary_categorical_order(&self) -> Option<&[crate::data::RawKey]> {
+        self.categorical_orders
+            .iter()
+            .find_map(|((slot, _, component), order)| {
+                (*slot == crate::elements::LayerSlot::Primary && component.is_none())
+                    .then_some(order.as_slice())
+            })
+    }
+
+    #[must_use]
     pub(crate) fn color_format(
         &self,
         slot: crate::elements::LayerSlot,
@@ -129,6 +167,10 @@ impl EffectiveScaleOverrides {
                 for ((panel, slot, ch, comp), &gid) in entries {
                     if panel == target {
                         out.full_groups.insert((*slot, *ch, *comp), gid);
+                        if let Some(scale) = reconciled.categorical_full_scale(gid) {
+                            out.categorical_scales
+                                .insert((*slot, *ch, *comp), std::sync::Arc::clone(scale));
+                        }
                     }
                 }
             }
@@ -160,6 +202,12 @@ impl EffectiveScaleOverrides {
         for (&(slot, ch, comp), &gid) in &self.full_groups {
             if slot == target {
                 out.full_groups.insert((primary, ch, comp), gid);
+            }
+        }
+        for ((slot, ch, comp), scale) in &self.categorical_scales {
+            if *slot == target {
+                out.categorical_scales
+                    .insert((primary, *ch, *comp), std::sync::Arc::clone(scale));
             }
         }
         child_source.collect_normalized_color_formats_for_panel(

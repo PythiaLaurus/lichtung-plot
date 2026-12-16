@@ -3670,7 +3670,9 @@ fn emit_plot_source_channel_guides(
     if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
         let title_text = cats.original_name();
         let shared_order = scales.categorical_order(primary, ScaleChannel::PointColor, None);
-        let explicit_cat = source.categorical_color_scale_spec();
+        let explicit_cat = scales
+            .categorical_scale(primary, ScaleChannel::PointColor, None)
+            .or_else(|| source.categorical_color_scale_spec());
         if !should_dedup_full(
             seen_full,
             scales.full_group(primary, ScaleChannel::PointColor, None),
@@ -3907,9 +3909,9 @@ fn emit_authored_layer_channel_guides(
             }
             ColorChannel::Categorical(cats) => {
                 let title = cats.original_name();
-                let explicit_cat = layer
-                    .categorical_color_scale
-                    .as_ref()
+                let explicit_cat = host_scales
+                    .categorical_scale(slot, ScaleChannel::PointColor, None)
+                    .or(layer.categorical_color_scale.as_ref())
                     .or_else(|| host.categorical_color_scale_spec());
                 let shared_order =
                     host_scales.categorical_order(slot, ScaleChannel::PointColor, None);
