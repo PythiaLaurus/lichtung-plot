@@ -84,14 +84,34 @@ impl PartialEq for SelectorTable {
 
 impl Eq for SelectorTable {}
 
-/// The actual producer supplies its semantic class and complete required schema.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AlphaUnitKind {
+/// Scientific unit granularity explained by an automatic alpha mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AlphaUnitKind {
+    /// Individual observations or heatmap cells.
     Observation,
+    /// Keyed series or groups.
     Series,
+    /// Keyed category or summary aggregates.
     Aggregate,
+    /// Histogram bins.
     Bin,
+    /// A single aggregate layer or curve.
     Single,
+}
+
+impl AlphaUnitKind {
+    /// Canonical lowercase spelling used by titles and diagnostics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Observation => "observation",
+            Self::Series => "series",
+            Self::Aggregate => "aggregate",
+            Self::Bin => "bin",
+            Self::Single => "single",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
