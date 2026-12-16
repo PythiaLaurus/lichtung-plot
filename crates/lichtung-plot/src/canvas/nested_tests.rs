@@ -632,3 +632,124 @@ fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<
     assert_eq!([left_mid, right_mid], [root_mid; 2]);
     Ok(())
 }
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test samples lie inside the assigned viewport"
+)]
+fn pixel(buffer: &crate::output::PixelBuffer, x: f64, y: f64) -> [u8; 4] {
+    let offset = y as usize * buffer.stride() + x as usize * 4;
+    buffer.as_bytes()[offset..offset + 4].try_into().unwrap()
+}
+
+fn color_box(color: &str) -> crate::Result<crate::composition::ImageAsset> {
+    crate::composition::ImageAsset::from_svg_bytes(
+        format!("<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'><rect width='100' height='100' fill='{color}'/></svg>").as_bytes(),
+    )
+}
+
+#[test]
+fn nested_slot_placement_stays_between_subtree_and_later_free_sibling() -> crate::Result<()> {
+    use crate::composition::Placement;
+    let blue = color_box("#0000ff")?;
+    let child = Canvas::grid(1, 1)?
+        .reserve(0, 0, ReservedSlot::at_least(40., 40.)?)?
+        .panel_at(scatter(), LayoutRect::fraction(0., 0., 1., 1.)?)?
+        .panel_placement(Placement::in_slot(&blue, 0, 0)?)?;
+    let parent = Canvas::grid(1, 1)?
+        .subgrid(0, 0, child)?
+        .panel_at(scatter(), ("sib", LayoutRect::fraction(0., 0., 0.5, 0.5)?))?
+        .size(640, 480);
+    let pick = parent.render_for_picking()?;
+    let base_path = PanelPath::root().panel(0, 0).free_panel(0);
+    let sib_path = PanelPath::root().free_panel(0);
+    let bp = pick.project_in(&base_path, (1.0, 0.5))?.expect("base");
+    let sp = pick.project_in(&sib_path, (1.0, 0.5))?.expect("sib");
+    assert!(pick.hit_test(bp)?.is_empty());
+    assert!(pick
+        .hit_test(sp)?
+        .iter()
+        .any(|hit| hit.panel() == &sib_path));
+    let pixels = pick.output().pixels()?;
+    assert_eq!(pixel(&pixels, bp.0, bp.1), [0, 0, 255, 255]);
+    assert_ne!(pixel(&pixels, sp.0, sp.1), [0, 0, 255, 255]);
+    Ok(())
+}
+
+#[test]
+fn child_slot_placements_resolve_multistep_names_per_mount_below_root_float() -> crate::Result<()> {
+    use crate::composition::Placement;
+    let (green, blue) = (color_box("#00ff00")?, color_box("#0000ff")?);
+    let leaf = Canvas::grid(1, 2)?.reserve(0, 1, ReservedSlot::at_least(40., 40.)?)?;
+    let layer = Canvas::grid(1, 1)?
+        .subgrid(0, 0, leaf)?
+        .name_panel(0, 0, "d")?;
+    let local = PanelPath::from("i").panel_named("d");
+    let root_owner = PanelPath::from("l").panel_named("i").panel_named("d");
+    let child = Canvas::grid(1, 1)?
+        .subgrid(0, 0, layer)?
+        .name_panel(0, 0, "i")?
+        .panel_placement(Placement::in_slot(&blue, 0, 1)?.slot_owner(&local)?)?;
+    let parent = Canvas::grid(1, 2)?
+        .subgrid(0, 0, &child)?
+        .name_panel(0, 0, "l")?
+        .subgrid(0, 1, &child)?
+        .name_panel(0, 1, "r")?
+        .panel_placement(Placement::in_slot(&green, 0, 1)?.slot_owner(&root_owner)?)?
+        .size(800, 400);
+    let out = parent.render()?;
+    let report = out.layout_report()?;
+    let px = out.pixels()?;
+    for (name, color) in [("l", [0, 255, 0, 255]), ("r", [0, 0, 255, 255])] {
+        let owner = PanelPath::from(name).panel_named("i").panel_named("d");
+        let rect = report.rect(&RectRef::slot(0, 1).slot_owner(&owner)?)?;
+        let (cx, cy) = (
+            rect.left() + rect.width() / 2.0,
+            rect.top() + rect.height() / 2.0,
+        );
+        assert_eq!(pixel(&px, cx, cy), color);
+    }
+    Ok(())
+}
+
+#[test]
+fn child_slot_projection_reads_only_its_own_mounted_panel() -> crate::Result<()> {
+    use crate::composition::Placement;
+    use crate::coordinates::Transform2D;
+    use crate::elements::ElementQuery;
+    use crate::output::Format;
+    let plot = || {
+        Plot::scatter(
+            NumericValues::new("x", [0., 20.]),
+            NumericValues::new("y", [0., 20.]),
+        )
+    };
+    let label = Element::text("HERE").at((5., 10.), Transform2D::data())?;
+    let src = Plot::drawing().add(label.name("here")?)?;
+    let reference = src.element_ref(ElementQuery::default().name("here"))?;
+    let snapshot = src.read_element(&reference)?;
+    let child = Canvas::grid(1, 3)?
+        .size(750, 400)
+        .panel(0, 0, plot())?
+        .name_panel(0, 0, "plot")?
+        .reserve(0, 1, ReservedSlot::at_least(100., 80.)?)?
+        .reserve(0, 2, ReservedSlot::at_least(100., 80.)?)?
+        .panel_placement(
+            Placement::in_slot(snapshot.clone(), 0, 1)?.projection_from(PanelPath::from("plot")),
+        )?
+        .panel_placement(Placement::in_slot(snapshot, 0, 2)?)?;
+    let outer = Canvas::grid(1, 2)?
+        .size(1700, 500)
+        .panel(0, 0, &child)?
+        .panel(0, 1, plot().y_limits(100., 200.))?
+        .name_panel(0, 1, "plot")?;
+    let svg = outer.render()?.encode(Format::svg().preserve_text(true))?;
+    assert_eq!(
+        String::from_utf8_lossy(&svg)
+            .matches(">HERE</text>")
+            .count(),
+        2
+    );
+    Ok(())
+}

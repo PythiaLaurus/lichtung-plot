@@ -363,6 +363,13 @@ impl ElementRef {
         self.panel != self.declaring_panel
     }
 
+    /// Re-base level-local panel paths onto an actual enclosing Canvas mount.
+    pub(crate) fn with_panel_prefix(mut self, prefix: &PanelPath) -> Self {
+        self.panel = prefix.prefixed(&self.panel);
+        self.declaring_panel = prefix.prefixed(&self.declaring_panel);
+        self
+    }
+
     /// Narrow this reference to one stable original `SourceRows` identity (`02`).
     #[must_use]
     pub fn row_id(&self, id: usize) -> Self {
