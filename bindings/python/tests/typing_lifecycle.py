@@ -435,6 +435,20 @@ def owner_contract(destination: str) -> None:
     assert_type(free.get_rect("free"), LayoutRect | None)
     assert_type(free.set_rect(panels[0].path, LayoutRect.pixels(0.0, 0.0, 120.0, 80.0)), Canvas)
     assert_type(free.set_rect("free", (0.1, 0.1, 0.4, 0.8)), Canvas)
+    assert_type(free.move_free_panels("free", to="above"), Canvas)
+    assert_type(
+        free.move_free_panels([panels[0].path, "free"], before=panels[0].path),
+        Canvas,
+    )
+    assert_type(free.remove_free_panels("free"), Canvas)
+    assert_type(free.remove_free_panels((panels[0].path, "free")), Canvas)
+    assert_type(free.replace_free_panel("free", plot), Canvas)
+    assert_type(free.replace_free_panel("free", ImageAsset.from_svg_bytes(b"<svg/>")), Canvas)
+    free.move_free_panels("free", to="top")  # type: ignore[arg-type]
+    free.move_free_panels("free", before=["free"])  # type: ignore[arg-type]
+    free.remove_free_panels("free", 1)  # type: ignore[call-arg]
+    free.replace_free_panel(path="free", item=plot)  # type: ignore[call-arg]
+    free.replace_free_panel("free", 1)  # type: ignore[arg-type]
     free.panel(plot, rect=fraction, overwrite=True)  # type: ignore[call-overload]
     free.panel("free", plot, rect=fraction)  # type: ignore[call-overload]
     split = Canvas.split(
@@ -457,6 +471,7 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.range_group("x", ["overview", (0, 1)]), Canvas)
     assert_type(canvas.panel("overview", plot, overwrite=True), Canvas)
     child = Canvas.grid(1, 2)
+    assert_type(free.replace_free_panel(panels[0].path, child), Canvas)
     assert_type(canvas.subgrid(0, 0, child), Canvas)
     assert_type(canvas.subgrid(0, 0, child, row_span=1, column_span=2), Canvas)
     assert_type(canvas.panel(0, 0, child, row_span=1, column_span=2, overwrite=True), Canvas)

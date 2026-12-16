@@ -2843,7 +2843,10 @@ source is an implicit unique-panel primary or read-element layer without
 own-level Canvas subtree (including a unique Plot inside a nested Canvas);
 local Element/component panels are not plot projections, and independent local
 placement content remains unrelated.
-Recipes and Python do not expose these free-panel edit operations yet.
+Recipes do not expose these free-panel edit operations. Python mirrors them as
+`Canvas.move_free_panels`, `Canvas.remove_free_panels` and
+`Canvas.replace_free_panel` with the same native validation, atomicity and
+canonical identity behavior.
 
 Both edges of each free panel quantize with origin parity against the actual
 parent content box (after root padding, root prose, and any outside shared
@@ -2874,8 +2877,19 @@ rather than silently dropping free-panel declarations.
 
 Python mirrors free panels through `Canvas.free()`, `layout.LayoutRect.fraction`
 and `.pixels`, `Canvas.panel(item, *, rect, name=None)` (returning the same
-Canvas), `Canvas.free_panels()`, `Canvas.get_rect(path)` and
-`Canvas.set_rect(path, new_rect)` (returning the same Canvas). A bare Python
+Canvas), `Canvas.free_panels()`, `Canvas.get_rect(path)`,
+`Canvas.set_rect(path, new_rect)`, `Canvas.move_free_panels(targets, /, *,
+before=None, after=None, to=None)`, `Canvas.remove_free_panels(targets, /)` and
+`Canvas.replace_free_panel(path, item, /)` (all returning the same Canvas).
+Move/remove targets accept one `str`/`PanelPath` or an ordered iterable; free
+edit selectors accept only `str`/`PanelPath`, and `before`/`after` name a free
+panel while `to` is `"above"` or `"below"`. Replacement accepts the same content
+forms as free placement and preserves canonical path, name and declared rect
+while invalidating old element references. Callback roots synchronize by
+canonical owner path, so successful remove/replace retires only affected roots
+while untouched siblings, copies and previously frozen outputs keep independent
+roots; reentrant iterable or conversion failures preserve their exceptions and
+any valid inner edits. A bare Python
 four-tuple `(left, top, width, height)` is fractional; `LayoutRect` values retain
 their explicit fraction or fixed-CSS-pixel kind and expose `left`, `top`,
 `width`, `height`, `is_fraction`, `is_pixels` and equality. `free_panels()`
