@@ -341,3 +341,76 @@ fn nested_canvas_fixed_and_frozen_keep_prefix_sizing_and_isolation() -> crate::R
     Canvas::free().panel_at(leaf, px)?.preflight()?;
     Ok(())
 }
+
+fn point_pixel(frame: &crate::elements::PickFrame, row: usize) -> [u8; 4] {
+    let pixels = frame.output().pixels().expect("pixels");
+    let point = frame
+        .elements()
+        .iter()
+        .find(|e| {
+            e.role() == crate::elements::ElementRole::Point
+                && e.source_rows().is_some_and(|rows| rows.as_slice() == [row])
+        })
+        .expect("point");
+    let b = point.ink_bounds().expect("bounds");
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let (x, y) = (
+        (b.left() + b.width() * 0.5).round() as usize,
+        (b.top() + b.height() * 0.5).round() as usize,
+    );
+    let bytes = pixels.as_bytes();
+    let off = (y * pixels.width() as usize + x) * 4;
+    bytes[off..off + 4].try_into().expect("rgba")
+}
+
+#[test]
+fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<()> {
+    use crate::data::SourceRows;
+    use crate::elements::LayerSlot;
+    use crate::scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare};
+    let plot = |rows: [usize; 2], vals: [f64; 2]| {
+        Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [0.0, 1.0]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new("v", vals)))
+        .source_rows(SourceRows::new(rows).expect("rows"))
+        .legend(crate::guides::LegendPolicy::Hidden)
+    };
+    let sref = |panel| ScaleRef::at(panel, LayerSlot::Primary, ScaleChannel::PointColor);
+    let child = |start: usize, vals: [[f64; 2]; 2]| -> crate::Result<Canvas> {
+        Canvas::grid(1, 2)?
+            .panel(0, 0, plot([start, start + 1], vals[0]))?
+            .panel(0, 1, plot([start + 2, start + 3], vals[1]))?
+            .name_panel(0, 0, "left")?
+            .name_panel(0, 1, "right")
+    };
+    let left = child(5, [[0.0, 50.0], [50.0, 100.0]])?
+        .scale_group(ScaleChannel::PointColor, ["left", "right"])?;
+    let right = child(9, [[1000.0, 2000.0], [2000.0, 3000.0]])?.scale_group_channel_with(
+        ScaleShare::Domain,
+        ScaleChannel::PointColor,
+        ["left", "right"],
+    )?;
+    let root = Canvas::grid(2, 2)?
+        .panel(0, 0, plot([1, 2], [10000.0, 10100.0]))?
+        .panel(0, 1, plot([3, 4], [10100.0, 10200.0]))?
+        .subgrid(1, 0, left)?
+        .subgrid(1, 1, right)?
+        .scale_group_with(
+            ScaleShare::Domain,
+            [
+                sref(PanelPath::root().panel(0, 0)),
+                sref(PanelPath::root().panel(0, 1)),
+            ],
+        )?
+        .size(900, 560);
+    let frame = root.render_for_picking()?;
+    let px = |row| point_pixel(&frame, row);
+    let (min, mid, max) = (px(1), px(2), px(4));
+    assert!(min != mid && mid != max);
+    assert_eq!([px(3), px(6), px(7), px(10), px(11)], [mid; 5]);
+    assert_eq!([px(5), px(9)], [min; 2]);
+    assert_eq!([px(8), px(12)], [max; 2]);
+    Ok(())
+}

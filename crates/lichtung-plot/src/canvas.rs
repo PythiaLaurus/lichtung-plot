@@ -2446,12 +2446,9 @@ impl Canvas {
                     "nested Canvas does not support headers or row titles".into(),
                 ));
             }
-            if !canvas.x_range_groups.is_empty()
-                || !canvas.extra_range_groups.is_empty()
-                || !canvas.scale_groups.is_empty()
-            {
+            if !canvas.x_range_groups.is_empty() || !canvas.extra_range_groups.is_empty() {
                 return Err(Error::Data(
-                    "nested Canvas does not support cross-panel range or scale groups".into(),
+                    "nested Canvas does not support cross-panel range groups".into(),
                 ));
             }
             for index in 0..canvas.placements.len() {
