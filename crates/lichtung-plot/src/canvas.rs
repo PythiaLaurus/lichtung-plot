@@ -161,6 +161,7 @@ pub(crate) struct PreparedCanvasLevel<'src> {
     pub(crate) canvas: &'src Canvas,
     pub(crate) prefix_path: crate::layout::PanelPath,
     pub(crate) prefix_address: crate::layout::ComponentAddress,
+    pub(crate) ancestors: crate::elements::AncestorChain,
     pub(crate) theme: crate::theme::ResolvedTheme,
     pub(crate) composition: PreparedComposition,
     pub(crate) children: Vec<Option<usize>>,
@@ -211,6 +212,20 @@ impl<'a, 'src> CanvasScope<'a, 'src> {
                 RootSource::Canvas(canvas) => canvas,
                 RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
             },
+        }
+    }
+
+    pub(crate) fn canvas_root_id(self) -> &'a crate::data::InstanceId {
+        match self.root.source {
+            RootSource::Canvas(canvas) => &canvas.placements.root_id,
+            RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
+        }
+    }
+
+    pub(crate) fn ancestors(self) -> &'a crate::elements::AncestorChain {
+        match self.level {
+            Some(level) => &level.ancestors,
+            None => &crate::elements::AncestorChain::EMPTY,
         }
     }
 
@@ -521,7 +536,7 @@ struct CanvasNodeMeta<'src> {
     effective_theme: Option<&'src Theme>,
     prefix_path: crate::layout::PanelPath,
     prefix_address: crate::layout::ComponentAddress,
-    ancestor_ids: Vec<crate::data::InstanceId>,
+    ancestors: crate::elements::AncestorChain,
     children: Vec<Option<usize>>,
 }
 
@@ -533,19 +548,19 @@ fn collect_canvas_nodes<'src>(root: &'src Canvas) -> Result<Vec<CanvasNodeMeta<'
         effective_theme: root.get_theme().or(root.get_default_theme()),
         prefix_path: crate::layout::PanelPath::root(),
         prefix_address: crate::layout::ComponentAddress::root(),
-        ancestor_ids: Vec::new(),
+        ancestors: crate::elements::AncestorChain::EMPTY,
         children: Vec::new(),
     });
     let mut cursor = 0usize;
     while cursor < nodes.len() {
-        let (canvas, parent_theme, prefix_path, prefix_address, ancestor_ids) = {
+        let (canvas, parent_theme, prefix_path, prefix_address, ancestors) = {
             let node = &nodes[cursor];
             (
                 node.canvas,
                 node.effective_theme,
                 node.prefix_path.clone(),
                 node.prefix_address.clone(),
-                node.ancestor_ids.clone(),
+                node.ancestors.clone(),
             )
         };
         let len = canvas.placements.len();
@@ -583,19 +598,19 @@ fn collect_canvas_nodes<'src>(root: &'src Canvas) -> Result<Vec<CanvasNodeMeta<'
                 if let Some((child, path, address, owner_id)) = entry {
                     let id = nodes.len();
                     crate::layout::fit::reserve(&mut nodes, 1, "Canvas nested levels")?;
-                    let mut child_ancestors = Vec::new();
+                    let mut child_ancestor_ids = Vec::new();
                     crate::data::source::reserve_source(
-                        &mut child_ancestors,
-                        ancestor_ids.len() + 1,
+                        &mut child_ancestor_ids,
+                        ancestors.as_slice().len() + 1,
                     )?;
-                    child_ancestors.extend_from_slice(&ancestor_ids);
-                    child_ancestors.push(owner_id);
+                    child_ancestor_ids.extend_from_slice(ancestors.as_slice());
+                    child_ancestor_ids.push(owner_id);
                     nodes.push(CanvasNodeMeta {
                         canvas: child,
                         effective_theme: child.get_theme().or(parent_theme),
                         prefix_path: path,
                         prefix_address: address,
-                        ancestor_ids: child_ancestors,
+                        ancestors: crate::elements::AncestorChain::from_slice(&child_ancestor_ids),
                         children: Vec::new(),
                     });
                     children.push(Some(id));
@@ -3917,7 +3932,6 @@ impl Canvas {
         crate::layout::fit::reserve(&mut pending_refs, nodes.len(), "Canvas borrowed references")?;
         for (index, node) in nodes.iter().enumerate() {
             let child_appearances = std::mem::take(&mut appearances[index]);
-            let node_ancestors = crate::elements::AncestorChain::from_slice(&node.ancestor_ids);
             let (topology, borrowed_axes, grid_plots) = node.canvas.prepare_registrations(
                 stage,
                 &mut registry,
@@ -3926,7 +3940,7 @@ impl Canvas {
                 &node.prefix_path,
                 &node.prefix_address,
                 &self.placements.root_id,
-                &node_ancestors,
+                &node.ancestors,
                 index,
             )?;
             topologies.push(topology);
@@ -4037,6 +4051,7 @@ impl Canvas {
                 canvas: node.canvas,
                 prefix_path: node.prefix_path,
                 prefix_address: node.prefix_address,
+                ancestors: node.ancestors,
                 theme,
                 composition: PreparedComposition::Canvas(topology),
                 children: nested_child_ids(&node.children),
@@ -5898,7 +5913,8 @@ impl Canvas {
                 intrinsic,
                 cell,
                 (width, height),
-                &self.placements.root_id,
+                root.canvas_root_id(),
+                root.ancestors(),
                 placement_id,
                 &panel_path,
                 request,

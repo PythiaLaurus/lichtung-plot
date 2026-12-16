@@ -1090,7 +1090,7 @@ impl Canvas {
             effective_theme: self.get_theme().or(self.get_default_theme()),
             prefix_path: crate::layout::PanelPath::root(),
             prefix_address: ComponentAddress::root(),
-            ancestor_ids: Vec::new(),
+            ancestors: crate::elements::AncestorChain::EMPTY,
             children: Vec::new(),
         }];
         let mut named_indices = [None];

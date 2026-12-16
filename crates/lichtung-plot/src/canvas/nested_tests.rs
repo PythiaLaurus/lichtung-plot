@@ -256,6 +256,38 @@ fn nested_canvas_plot_access_edits_and_ancestor_identity() -> crate::Result<()> 
 }
 
 #[test]
+fn nested_local_element_refs_do_not_cross_replaced_or_fresh_parents() -> crate::Result<()> {
+    let child = Canvas::grid(1, 2)?
+        .panel(0, 0, Element::text("station"))?
+        .panel(
+            0,
+            1,
+            Element::group([Element::text("signal")]).layout(crate::layout::BadgeLayout)?,
+        )?;
+    let mount = || Canvas::grid(1, 1)?.size(640, 240).panel(0, 0, &child);
+    let page = mount()?;
+    let original = page.render_for_picking()?;
+    let replaced = page.clone().set_panel(0, 0, &child)?.render_for_picking()?;
+    let fresh = mount()?.render_for_picking()?;
+    for column in 0..2 {
+        let panel = PanelPath::from((0, 0)).panel(0, column);
+        let old = original
+            .elements()
+            .iter()
+            .filter_map(|hit| hit.reference())
+            .find(|r| r.panel() == &panel && original.output().text_metrics(*r).is_ok())
+            .cloned()
+            .expect("local element reference");
+        assert!(!original.output().drawn_element(&old)?.is_empty());
+        assert!(replaced.output().text_metrics(&old).is_err());
+        assert!(replaced.output().drawn_element(&old).is_err());
+        assert!(fresh.output().text_metrics(&old).is_err());
+        assert!(fresh.output().drawn_element(&old).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn nested_canvas_borrows_isolate_same_name_mounts_and_drill_down() -> crate::Result<()> {
     use crate::coordinates::{Axis, AxisOptions, AxisRef, AxisValue, GridLines};
     use crate::guides::GuideHit::AxisTick as TickHit;
