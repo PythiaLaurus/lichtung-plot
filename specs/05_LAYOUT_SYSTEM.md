@@ -2833,7 +2833,19 @@ grid content.
 A `PanelPath` retains the complete ancestor prefix: each Canvas level resolves
 `PanelStep::Cell`, `PanelStep::Free` and per-level `Named` steps in its own
 namespace (names may repeat in different subgrids), and covered nonanchor cells
-are not selectable. Nested slot/report nodes, content panels and `plot_area`
+are not selectable. Nested Canvas levels support standalone independent axes,
+`Ticks::major`/`Ticks::minor` bands, `Axis::from_panel` borrowed axes (primary
+and secondary), and Plot-attached `GridLines` across `Canvas::grid`,
+`Canvas::split` and free-panel placements in the same single preparation,
+census, layout, freeze and picking pipeline, using each level's actual assigned
+box and physical span without flattening, pre-rendering, or re-running supplier
+callbacks. Single-step borrowed paths resolve strictly within the declaring
+level (repeated mounts of the same child Canvas each resolve their own local
+sources and distinct numeric-owner scopes, never falling back to an outer
+level); multi-step `PanelPath`s drill downward through nested Canvas levels
+(such as `PanelPath::from("results").panel_named("source")`), rejecting covered
+cells at any step, non-Canvas intermediate steps, non-Plot leaves and subpaths
+into non-Canvas panels. Nested slot/report nodes, content panels and `plot_area`
 selectors remain distinct in the frozen `LayoutReport`, including reserved or
 vacant child slots. Reports, text owners, pick records, paint batches, local
 transforms, global projections and fit failures use the full prefixed path or
@@ -2842,14 +2854,14 @@ Frozen projection lookup and inverse projection reuse the accepted global
 projection without re-running shared or projection callbacks.
 
 Nested Canvases intentionally reject unsupported structures at addition or
-preparation time instead of dropping them: standalone or borrowed axes,
+preparation time instead of dropping them: floating reserved-slot placements,
 authored legend panels, shared Canvas legends, column/row headers and row
-titles, cross-panel range or scale groups, fixed/frozen panel content,
-Matrix/Marginal/faceted plots, and chart `GridLines`. Canvas recipe capture
-(`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas
-content explicitly; element access/editing through a nested Canvas path is not
-yet exposed and rejects explicitly. Existing root-only paths, plots, picking,
-fonts and free-panel behavior are unchanged.
+titles, cross-panel range or scale groups, fixed/frozen panel content, and
+Matrix/Marginal/faceted plots. Canvas recipe capture (`Full`, `Layout` and
+`Style`) and recipe parsing reject nested Canvas content explicitly; element
+access/editing through a nested Canvas path is not yet exposed and rejects
+explicitly. Existing root-only paths, plots, picking, fonts and free-panel
+behavior are unchanged.
 
 Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
 row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`
@@ -2994,17 +3006,22 @@ uses the bottom orientation and `AxisRef::Y` uses the left orientation.
 
 The source path is resolved at Canvas preparation on each layout, supporting
 forward placement before the supplier Plot is inserted, panel names, spanning
-anchors, and re-resolution after panel replacement without affecting previously
-frozen `Output`s. Resolution rejects root or multi-step subpaths, dangling
-anchors, covered cells of spanning panels, non-Plot targets, and unsupported
-sources with explicit errors rather than silent degradation or placeholders.
+anchors, nested Canvas levels (single-step paths resolve strictly within the
+declaring level's namespace with no outer fallback; multi-step paths drill
+downward through nested Canvases, such as
+`PanelPath::from("results").panel_named("source")`), and re-resolution after
+panel replacement without affecting previously frozen `Output`s. Resolution
+rejects root, non-Canvas intermediate steps, subpaths into non-Canvas panels
+(facets, matrix cells or marginal regions), dangling anchors, covered cells of
+spanning panels at any level, non-Plot targets, and unsupported sources with
+explicit prefixed errors rather than silent degradation or placeholders.
 
 Borrowed panel axes support primary continuous numeric, temporal and
 categorical axes (`AxisRef::X` or `AxisRef::Y`) plus ordinary numeric and
 temporal secondary axes (`AxisRef::secondary(side, index)`) on single-panel
-ordinary Cartesian coordinate `Plot`s inside `Canvas::grid`, `Canvas::split`,
-or free-panel placements, including categorical `Bar` suppliers without a
-direct numeric X column.
+ordinary Cartesian coordinate `Plot`s inside root or nested `Canvas::grid`,
+`Canvas::split`, or free-panel placements, including categorical `Bar`
+suppliers without a direct numeric X column.
 Numeric axes retain automatic ticks, explicit/rich `exact` ticks, function and
 multiplicative locators, major and minor tick bands, logarithmic and custom
 scales, reversed direction, axis breaks, numeric units and explanations, and
@@ -3104,27 +3121,28 @@ Supported sources are standalone continuous numeric `Axis` declarations and
 borrowed primary continuous numeric, temporal or categorical panel axes
 (`Axis::from_panel(path, AxisRef::X | AxisRef::Y)`) plus ordinary numeric and
 temporal secondary panel axes (`AxisRef::secondary(side, index)`, converted or
-independent, including inherited rich exact ticks), on both standalone `Plot`s
-and `Plot`s inside `Canvas::grid`, `Canvas::split`, or free-panel placements.
-Secondary gridlines reuse the supplier's frozen scaled range, direction, breaks
-and original major/minor or temporal tick coordinates with no transform, scale,
-locator or formatter re-execution.
+independent, including inherited rich exact ticks), on standalone `Plot`s and
+`Plot`s inside root or nested `Canvas::grid`, `Canvas::split`, or free-panel
+placements. Secondary gridlines reuse the supplier's frozen scaled range,
+direction, breaks and original major/minor or temporal tick coordinates with no
+transform, scale, locator or formatter re-execution.
 Categorical gridlines reuse the supplier's complete ordered native band centers
 and projected directed page-origin positions, including ticks whose labels are
 omitted by category label selection. Same-panel self-reference accepts
-`PanelPath::root()` (standalone or inside `Canvas`) as well as the panel's own
-`(row, col)`, panel name, or free-panel path inside `Canvas`, reusing that
-panel's accepted major or minor ticks directly.
+`PanelPath::root()` (standalone or inside any `Canvas` level) as well as the
+panel's own `(row, col)`, panel name, or free-panel path within its declaring
+`Canvas`, reusing that panel's accepted major or minor ticks directly.
 Cross-panel references inside `Canvas` support named grid and free panels,
-`(row, col)`, free-panel paths, spanning anchors, and forward placement order,
-consuming the supplier Plot's already-measured domain, scale evaluations,
-direction, breaks, and major/minor, temporal or categorical ticks from the same
-layout round and re-projecting onto the target `plot_area`'s physical span
-(coinciding with source tick marks under matching span, direction, and
-transform, and re-projecting proportionally under different spans rather than
-copying pixels).
-Free-panel targets and sources retain canonical free-panel owners and fit-miss
-addresses rather than synthetic grid cells.
+`(row, col)`, free-panel paths, spanning anchors, forward placement order,
+same-level shorthand within nested Canvases (never falling back to an outer
+level), and downward multi-step drill-down into nested Canvases, consuming the
+supplier Plot's already-measured domain, scale evaluations, direction, breaks,
+and major/minor, temporal or categorical ticks from the same layout round and
+re-projecting onto the target `plot_area`'s physical span (coinciding with
+source tick marks under matching span, direction, and transform, and
+re-projecting proportionally under different spans rather than copying pixels).
+Nested and free-panel targets and sources retain full canonical prefixed owners
+and fit-miss addresses rather than synthetic grid cells.
 
 Gridline resolution never invokes major or minor tick formatters and never
 re-runs transform, scale or locator callbacks for the same source axis in the
@@ -3133,14 +3151,15 @@ same context (including combining `GridLines::major(&axis)` and
 panel axes). Hidden source axes (`AxisOptions::visible(false)`) still validate
 scientific and path contracts and suppress default major gridlines when
 declared as major, while drawing nothing and invoking no callbacks. Explicit
-diagnostics reject temporal or categorical `GridLines::minor` (primary or
-secondary), `GridLines::minor` without enabled numeric `MinorTicks` (even when
-hidden), temporal options on non-temporal secondary axes, numeric exact ticks
-or nonlinear numeric scales on temporal secondary axes, floating axes, faceted
-or non-Cartesian target Plots, specialized grid families (`Heatmap`, `Matrix`,
-`Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath` on a
-standalone `Plot`, multi-step subpaths, covered cells, dangling anchors, and
-non-Plot targets.
+prefixed diagnostics reject temporal or categorical `GridLines::minor` (primary
+or secondary), `GridLines::minor` without enabled numeric `MinorTicks` (even
+when hidden), temporal options on non-temporal secondary axes, numeric exact
+ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
+faceted or non-Cartesian target Plots, specialized grid families (`Heatmap`,
+`Matrix`, `Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath`
+on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
+panels (facets, matrix cells or marginal regions), covered cells at any level,
+dangling anchors, and non-Plot targets.
 
 ##### Python axis windows
 
