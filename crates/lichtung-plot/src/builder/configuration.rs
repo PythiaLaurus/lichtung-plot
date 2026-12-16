@@ -1544,20 +1544,17 @@ impl<K: crate::kind::Marker> Plot<K> {
                     }
                     grid_lines.breaks.push((index, normalized_breaks));
                 }
-                if payload.components.len() == payload.components.capacity() {
-                    let additional = payload.components.capacity().max(4);
-                    crate::data::source::reserve_source(&mut payload.components, additional)?;
+                if payload.component_order.len() == payload.component_order.capacity() {
+                    let additional = payload.component_order.capacity().max(4);
+                    crate::data::source::reserve_source(
+                        &mut payload.component_order,
+                        additional,
+                    )?;
                 }
-                let stored = declaration.clone();
                 grid_lines.declarations.push(declaration);
-                payload.components.push(crate::layout::PlotComponent {
-                    kind: super::description::PlotComponentKind::GridLines {
-                        declaration: stored,
-                        normalized_breaks: Vec::new(),
-                    },
-                    side: None,
-                    gap: 0.0,
-                });
+                payload
+                    .component_order
+                    .push(super::description::ComponentOrder::GridLines(index));
                 Ok(self)
             }
             super::description::PlotComponentKind::Element(_) => Err(crate::Error::Data(
@@ -1577,14 +1574,13 @@ impl<K: crate::kind::Marker> Plot<K> {
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
         options: crate::layout::ComponentOptions,
     ) -> crate::Result<Self> {
-        let mut component = item.try_into().map_err(Into::into)?;
-        match &component.kind {
+        let component = item.try_into().map_err(Into::into)?;
+        match component.kind {
             super::description::PlotComponentKind::GridLines { .. } => Err(crate::Error::Data(
                 "GridLines components do not accept side or gap options; use Plot::component(item)"
                     .into(),
             )),
             super::description::PlotComponentKind::Element(declaration) => {
-                let declaration = declaration.as_ref().clone();
                 let side = options.get_side();
                 let gap = options.get_gap();
                 let payload = self.description.payload_mut();
@@ -1595,20 +1591,21 @@ impl<K: crate::kind::Marker> Plot<K> {
                         additional,
                     )?;
                 }
-                if payload.components.len() == payload.components.capacity() {
-                    let additional = payload.components.capacity().max(4);
-                    crate::data::source::reserve_source(&mut payload.components, additional)?;
+                if payload.component_order.len() == payload.component_order.capacity() {
+                    let additional = payload.component_order.capacity().max(4);
+                    crate::data::source::reserve_source(&mut payload.component_order, additional)?;
                 }
+                let index = payload.element_components.len();
                 payload
                     .element_components
                     .push(super::description::PlotElementComponent {
-                        declaration,
+                        declaration: *declaration,
                         side,
                         gap,
                     });
-                component.side = Some(side);
-                component.gap = gap;
-                payload.components.push(component);
+                payload
+                    .component_order
+                    .push(super::description::ComponentOrder::Element(index));
                 Ok(self)
             }
         }
@@ -1620,10 +1617,14 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.grid_lines_spec()
     }
 
-    /// Borrow all normalized Plot component declarations in attachment order.
+    /// Borrow all Plot component declarations in attachment order.
+    ///
+    /// Returns a compact borrowed [`crate::layout::PlotComponents`] view whose
+    /// [`crate::layout::PlotComponentRef`] entries borrow the unique stored
+    /// declarations and carry side/gap readback without cloning heavy data.
     #[must_use]
-    pub fn get_components(&self) -> &[crate::layout::PlotComponent] {
-        self.description.components_spec()
+    pub fn get_components(&self) -> crate::layout::PlotComponents<'_> {
+        self.description.component_views()
     }
 
     /// Attach a floating curved axis along a constant `u` or `v` isoline.

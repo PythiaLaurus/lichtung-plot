@@ -216,7 +216,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
 
     /// Forward native `get_components` inspection.
     #[must_use]
-    pub fn get_components(&self) -> &[lichtung_plot::layout::PlotComponent] {
+    pub fn get_components(&self) -> lichtung_plot::layout::PlotComponents<'_> {
         self.plot.get_components()
     }
 

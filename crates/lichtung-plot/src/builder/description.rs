@@ -310,16 +310,14 @@ impl AddedLayerEntry {
     }
 }
 
-/// One normalized component declaration attached to a [`crate::Plot`].
+/// Normalized component DTO accepted by Plot component attachment methods.
 ///
-/// Gridlines from [`crate::coordinates::GridLines`] and supported local
-/// [`crate::Element`] declarations can be passed directly. Element rails need
-/// an explicit side through [`crate::Plot::component_with`].
+/// This is an attachment conversion type, not stored readback state. Use
+/// [`Plot::get_components`](crate::Plot::get_components) for borrowed views of
+/// attached declarations in declaration order.
 #[derive(Clone)]
 pub struct PlotComponent {
     pub(crate) kind: PlotComponentKind,
-    pub(crate) side: Option<crate::coordinates::AxisSide>,
-    pub(crate) gap: f64,
 }
 
 #[derive(Clone)]
@@ -331,47 +329,109 @@ pub(crate) enum PlotComponentKind {
     Element(Box<crate::Element>),
 }
 
-impl PlotComponent {
-    /// Borrow the attached gridline declaration, when this is a gridline component.
+/// Borrowed view of one attached Plot component in declaration order.
+///
+/// The view borrows the unique GridLines or Element rail declaration and never
+/// clones element geometry or gridline configuration. Cloning the view yields
+/// another lightweight reference accepted by `Plot::component` and
+/// `Plot::component_with`.
+#[derive(Debug, Clone, Copy)]
+pub struct PlotComponentRef<'a> {
+    pub(crate) kind: PlotComponentRefKind<'a>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PlotComponentRefKind<'a> {
+    GridLines(&'a crate::coordinates::GridLines),
+    Element {
+        declaration: &'a crate::Element,
+        side: crate::coordinates::AxisSide,
+        gap: f64,
+    },
+}
+
+impl PlotComponentRef<'_> {
+    /// Borrow the attached gridline declaration when this is a gridline component.
     #[must_use]
     pub fn get_grid_lines(&self) -> Option<&crate::coordinates::GridLines> {
-        match &self.kind {
-            PlotComponentKind::GridLines { declaration, .. } => Some(declaration),
-            PlotComponentKind::Element(_) => None,
+        match self.kind {
+            PlotComponentRefKind::GridLines(declaration) => Some(declaration),
+            PlotComponentRefKind::Element { .. } => None,
         }
     }
 
-    /// Borrow the attached local element declaration, when this is a rail component.
+    /// Borrow the attached local element declaration when this is a rail component.
     #[must_use]
     pub fn get_element(&self) -> Option<&crate::Element> {
-        match &self.kind {
-            PlotComponentKind::GridLines { .. } => None,
-            PlotComponentKind::Element(element) => Some(element.as_ref()),
+        match self.kind {
+            PlotComponentRefKind::GridLines(_) => None,
+            PlotComponentRefKind::Element { declaration, .. } => Some(declaration),
         }
     }
 
     /// Selected physical rail side, or `None` for default data-area gridlines.
     #[must_use]
     pub fn get_side(&self) -> Option<crate::coordinates::AxisSide> {
-        self.side
-    }
-
-    /// Alias for [`Self::get_side`].
-    #[must_use]
-    pub fn side(&self) -> Option<crate::coordinates::AxisSide> {
-        self.side
+        match self.kind {
+            PlotComponentRefKind::GridLines(_) => None,
+            PlotComponentRefKind::Element { side, .. } => Some(side),
+        }
     }
 
     /// Exact CSS-pixel rail clearance, zero for gridline components.
     #[must_use]
-    pub const fn get_gap(&self) -> f64 {
-        self.gap
+    pub fn get_gap(&self) -> f64 {
+        match self.kind {
+            PlotComponentRefKind::GridLines(_) => 0.0,
+            PlotComponentRefKind::Element { gap, .. } => gap,
+        }
+    }
+}
+
+/// Borrowed ordered view of all Plot components in attachment order.
+///
+/// This compact view holds only references and lightweight indices. It
+/// dereferences to a slice of [`PlotComponentRef`] values and never copies
+/// Element payloads or GridLines declarations.
+#[derive(Debug, Clone)]
+pub struct PlotComponents<'a> {
+    entries: Vec<PlotComponentRef<'a>>,
+}
+
+impl<'a> PlotComponents<'a> {
+    /// Number of attached components.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
     }
 
-    /// Alias for [`Self::get_gap`].
+    /// Whether no components are attached.
     #[must_use]
-    pub const fn gap(&self) -> f64 {
-        self.gap
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Borrow the ordered component view as a slice.
+    #[must_use]
+    pub fn as_slice(&self) -> &[PlotComponentRef<'a>] {
+        &self.entries
+    }
+}
+
+impl<'a> std::ops::Deref for PlotComponents<'a> {
+    type Target = [PlotComponentRef<'a>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+
+impl<'a> IntoIterator for &'a PlotComponents<'a> {
+    type Item = &'a PlotComponentRef<'a>;
+    type IntoIter = std::slice::Iter<'a, PlotComponentRef<'a>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter()
     }
 }
 
@@ -385,8 +445,6 @@ impl TryFrom<crate::coordinates::GridLines> for PlotComponent {
                 declaration: value,
                 normalized_breaks,
             },
-            side: None,
-            gap: 0.0,
         })
     }
 }
@@ -401,8 +459,6 @@ impl TryFrom<&crate::coordinates::GridLines> for PlotComponent {
                 declaration: value.clone(),
                 normalized_breaks,
             },
-            side: None,
-            gap: 0.0,
         })
     }
 }
@@ -414,8 +470,6 @@ impl TryFrom<crate::Element> for PlotComponent {
         crate::canvas::element_panel::validate_plot_rail_element(&value)?;
         Ok(Self {
             kind: PlotComponentKind::Element(Box::new(value)),
-            side: None,
-            gap: 0.0,
         })
     }
 }
@@ -428,11 +482,36 @@ impl TryFrom<&crate::Element> for PlotComponent {
     }
 }
 
+impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: PlotComponentRef<'_>) -> crate::Result<Self> {
+        match value.kind {
+            PlotComponentRefKind::GridLines(declaration) => Self::try_from(declaration),
+            PlotComponentRefKind::Element { declaration, .. } => Self::try_from(declaration),
+        }
+    }
+}
+
+impl TryFrom<&PlotComponentRef<'_>> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &PlotComponentRef<'_>) -> crate::Result<Self> {
+        Self::try_from(*value)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct PlotElementComponent {
     pub(crate) declaration: crate::Element,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ComponentOrder {
+    GridLines(usize),
+    Element(usize),
 }
 
 #[derive(Clone, Default)]
@@ -521,8 +600,8 @@ pub(crate) struct SharedPayload {
     pub(super) coordinate_grids: Vec<crate::coordinates::CoordinateGrid>,
     pub(super) floating_axes: Vec<crate::coordinates::FloatingAxis>,
     pub(crate) grid_lines: Option<Box<PlotGridLines>>,
-    pub(crate) components: Vec<PlotComponent>,
     pub(crate) element_components: Vec<PlotElementComponent>,
+    pub(crate) component_order: Vec<ComponentOrder>,
     pub(crate) point_size: Option<PointSizeDeclaration>,
     pub(super) point_size_legend: bool,
     pub(super) point_size_label: crate::Text,
@@ -649,8 +728,8 @@ impl PlotDescription {
                 coordinate_grids: Vec::new(),
                 floating_axes: Vec::new(),
                 grid_lines: None,
-                components: Vec::new(),
                 element_components: Vec::new(),
+                component_order: Vec::new(),
                 point_size: None,
                 point_size_legend: true,
                 point_size_label: crate::Text::UNSET,
@@ -1426,8 +1505,36 @@ impl PlotDescription {
         &self.payload.primary_path_effects
     }
 
-    pub(crate) fn components_spec(&self) -> &[PlotComponent] {
-        &self.payload.components
+    pub(crate) fn component_views(&self) -> PlotComponents<'_> {
+        let mut entries = Vec::new();
+        for order in &self.payload.component_order {
+            match *order {
+                ComponentOrder::GridLines(index) => {
+                    if let Some(declaration) = self
+                        .payload
+                        .grid_lines
+                        .as_deref()
+                        .and_then(|grid| grid.declarations.get(index))
+                    {
+                        entries.push(PlotComponentRef {
+                            kind: PlotComponentRefKind::GridLines(declaration),
+                        });
+                    }
+                }
+                ComponentOrder::Element(index) => {
+                    if let Some(component) = self.payload.element_components.get(index) {
+                        entries.push(PlotComponentRef {
+                            kind: PlotComponentRefKind::Element {
+                                declaration: &component.declaration,
+                                side: component.side,
+                                gap: component.gap,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        PlotComponents { entries }
     }
 
     pub(crate) fn element_components_spec(&self) -> &[PlotElementComponent] {

@@ -3195,10 +3195,14 @@ Attach a supported local `Element` outside the plot body through
 `Plot::component_with(item, layout::ComponentOptions::side(AxisSide))?`, with
 optional `.gap(css_pixels)?` specifying an exact finite nonnegative CSS-pixel
 clearance. All four physical `coordinates::AxisSide` edges are supported.
-`layout::ComponentOptions::get_side()` and `get_gap()` read back the options;
-`Plot::get_components()` returns component declarations in attachment order,
-with `PlotComponent` accessors for the element or gridline declaration,
-side and gap. Owned and borrowed elements are accepted, and the ndarray and
+`layout::ComponentOptions::get_side()` and `get_gap()` read back the options.
+`Plot::get_components()` returns the borrowed ordered `layout::PlotComponents<'_>`
+view whose `layout::PlotComponentRef<'_>` entries borrow the unique stored
+declarations in attachment order (no element or gridline payload copies) with
+`get_side()`, `get_gap()`, `get_element()` and `get_grid_lines()` readback;
+cloning a view entry is lightweight and accepted by `component` or
+`component_with`, revalidating the original declaration and preserving
+GridLines breaks. Owned and borrowed elements are accepted, and the ndarray and
 Polars adapters forward `component_with` and `get_components`.
 
 `Plot::component(item)` keeps its existing data-area behavior for
