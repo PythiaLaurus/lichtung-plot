@@ -7,8 +7,8 @@ use super::{
 };
 use crate::data::GroupKey;
 use crate::elements::{
-    path_text::conflicting_layout, ElementEditField, ElementSelection, ElementSnapshot,
-    LayerDeclaration, LayerSlot, PathTextCarrier, PathTextGuide,
+    path_text::conflicting_layout, AncestorChain, ElementEditField, ElementSelection,
+    ElementSnapshot, LayerDeclaration, LayerSlot, PathTextCarrier, PathTextGuide,
 };
 use std::collections::HashSet;
 
@@ -53,13 +53,27 @@ fn repeat_error() -> Error {
     Error::Data("pathtext repeat_groups requires an unselected native polyline or scientific Line or LinePath with original connection groups".into())
 }
 
-pub(crate) fn resolve_guide<'a>(
+pub(crate) fn resolve_installed_guide<'a>(
     desc: &'a PlotDescription,
     scope: Scope<'_>,
     reference: &'a ElementRef,
     repeat: bool,
 ) -> Result<Carrier<'a>> {
-    let carrier = resolve(desc, scope, reference)?;
+    resolve_guide_with(desc, scope, reference, repeat, true)
+}
+
+fn resolve_guide_with<'a>(
+    desc: &'a PlotDescription,
+    scope: Scope<'_>,
+    reference: &'a ElementRef,
+    repeat: bool,
+    installed: bool,
+) -> Result<Carrier<'a>> {
+    let carrier = if installed {
+        resolve_installed(desc, scope, reference)?
+    } else {
+        resolve(desc, scope, reference)?
+    };
     if repeat {
         let grouped = match &carrier {
             Carrier::Native(path) => path.group.is_none() && path.domain().is_some(),
@@ -244,6 +258,7 @@ pub(crate) fn reject_relocation(desc: &PlotDescription) -> Result<()> {
 #[derive(Clone, Copy)]
 pub(crate) struct Scope<'a> {
     pub root: &'a InstanceId,
+    pub ancestors: &'a AncestorChain,
     pub placement: &'a InstanceId,
     pub declaring_panel: &'a PanelPath,
 }
@@ -252,9 +267,42 @@ impl<'a> Scope<'a> {
     fn plot(desc: &'a PlotDescription, panel: &'a PanelPath) -> Self {
         Self {
             root: &desc.identity,
+            ancestors: &AncestorChain::EMPTY,
             placement: &desc.identity,
             declaring_panel: panel,
         }
+    }
+
+    fn installed_for(&self, reference: &'a ElementRef) -> Option<Self> {
+        if reference.placement_id() != self.placement {
+            return None;
+        }
+        let scope_anc = self.ancestors.as_slice();
+        let ref_anc = reference.ancestors().as_slice();
+        if ref_anc.len() > scope_anc.len() || !scope_anc.ends_with(ref_anc) {
+            return None;
+        }
+        if ref_anc.len() == scope_anc.len() && reference.root_id() != self.root {
+            return None;
+        }
+        let scope_steps = self.declaring_panel.steps();
+        let ref_steps = reference.declaring_panel().steps();
+        if !scope_steps.ends_with(ref_steps) {
+            return None;
+        }
+        if scope_steps.is_empty() {
+            if !ref_steps.is_empty() || reference.root_id() != self.root {
+                return None;
+            }
+        } else if ref_steps.len() != ref_anc.len() + 1 {
+            return None;
+        }
+        Some(Self {
+            root: reference.root_id(),
+            ancestors: reference.ancestors(),
+            placement: self.placement,
+            declaring_panel: reference.declaring_panel(),
+        })
     }
 }
 
@@ -372,6 +420,20 @@ fn unique_candidate(elements: &[Element]) -> Result<&Element> {
     Ok(leaf)
 }
 
+/// Resolve an already-installed carrier dependency inside `desc`, accepting
+/// a valid inner-canvas binding suffix along the active nesting chain without
+/// requiring deep-cloning nested canvases on attachment.
+pub(crate) fn resolve_installed<'a>(
+    desc: &'a PlotDescription,
+    scope: Scope<'_>,
+    reference: &'a ElementRef,
+) -> Result<Carrier<'a>> {
+    let effective = scope
+        .installed_for(reference)
+        .ok_or_else(|| super::stale_ref_error(reference).with_prefix("pathtext carrier"))?;
+    resolve(desc, effective, reference)
+}
+
 /// Resolve through the same owner/placement/parent checks as read_element.
 /// Never interpret a slot alone as the identity of a path.
 pub(crate) fn resolve<'a>(
@@ -382,6 +444,7 @@ pub(crate) fn resolve<'a>(
     let (target, _) = resolve_ref(
         desc,
         scope.root,
+        scope.ancestors,
         scope.placement,
         scope.declaring_panel,
         reference,
@@ -469,13 +532,14 @@ fn bind(
     target: Scope<'_>,
     guide: &mut PathTextGuide,
     text: &crate::Text,
+    installed: bool,
 ) -> Result<()> {
     guide.validate_parts()?;
     if guide.repeat_groups && !matches!(guide.carrier, PathTextCarrier::Element(_)) {
         return Err(repeat_error());
     }
     if let PathTextCarrier::Element(reference) = &mut guide.carrier {
-        let carrier = resolve_guide(desc, source, reference, guide.repeat_groups)
+        let carrier = resolve_guide_with(desc, source, reference, guide.repeat_groups, installed)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
         let (parent, id, role, revision, domain) = match carrier {
             Carrier::Native(path) => {
@@ -529,6 +593,7 @@ fn bind(
         };
         let bound = ElementRef::child(
             target.root,
+            target.ancestors,
             target.placement,
             parent,
             id,
@@ -560,7 +625,7 @@ pub(crate) fn install(desc: &mut PlotDescription, target: Scope<'_>) -> Result<(
         .filter_map(|entry| entry.as_authored_mut())
     {
         visit_labels_mut(&mut layer.elements, &mut |guide, text| {
-            bind(&original, source, target, guide, text)
+            bind(&original, source, target, guide, text, false)
         })?;
     }
     Ok(())
@@ -573,7 +638,7 @@ pub(crate) fn bind_plot_guide(
 ) -> Result<()> {
     let panel = PanelPath::root();
     let scope = Scope::plot(desc, &panel);
-    bind(desc, scope, scope, guide, text)
+    bind(desc, scope, scope, guide, text, false)
 }
 
 pub(crate) fn bind_layer(desc: &PlotDescription, layer: &mut AuthoredLayer) -> Result<()> {
@@ -588,6 +653,23 @@ pub(super) fn bind_snapshot(
     scope: Scope<'_>,
     snapshot: &mut ElementSnapshot,
 ) -> Result<()> {
+    bind_snapshot_with(desc, scope, snapshot, false)
+}
+
+pub(super) fn bind_installed_snapshot(
+    desc: &PlotDescription,
+    scope: Scope<'_>,
+    snapshot: &mut ElementSnapshot,
+) -> Result<()> {
+    bind_snapshot_with(desc, scope, snapshot, true)
+}
+
+fn bind_snapshot_with(
+    desc: &PlotDescription,
+    scope: Scope<'_>,
+    snapshot: &mut ElementSnapshot,
+    installed: bool,
+) -> Result<()> {
     // A snapshot can only bind inside its current owner.
     let elements = match snapshot {
         ElementSnapshot::Element(el) => std::slice::from_mut(el),
@@ -599,7 +681,7 @@ pub(super) fn bind_snapshot(
         }
     };
     visit_labels_mut(elements, &mut |guide, text| {
-        bind(desc, scope, scope, guide, text)
+        bind(desc, scope, scope, guide, text, installed)
     })
 }
 
@@ -746,7 +828,7 @@ pub(super) fn validate_change(
                 continue;
             };
             if dead.contains(reference.instance()) {
-                let name = match resolve(before, scope, reference)? {
+                let name = match resolve_installed(before, scope, reference)? {
                     Carrier::Native(path) => path.layer.name.as_deref(),
                     Carrier::Line { .. } => match reference.layer_slot() {
                         LayerSlot::Primary => Some("primary Line"),

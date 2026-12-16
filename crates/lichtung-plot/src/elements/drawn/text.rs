@@ -189,6 +189,7 @@ impl DrawnRegistry {
             let r = &e.reference;
             text_role(r.role())
                 && r.root_id() == owner.root_id()
+                && r.ancestors() == owner.ancestors()
                 && r.placement_id() == owner.placement_id()
                 && r.layer_slot() == owner.layer_slot()
                 && r.declaring_panel() == owner.declaring_panel()
