@@ -283,17 +283,19 @@ impl Canvas {
         if !self.has_alignments() {
             return Ok(Default::default());
         }
-        let mut raw: [Vec<Vec<usize>>; 2] = Default::default();
+        let mut group_counts = [0usize; 2];
         for group in self.alignments() {
-            let axis = match group.axis {
-                AxisRef::X => 0,
-                AxisRef::Y => 1,
-                _ => {
-                    return Err(Error::Data(
-                        "Canvas alignment supports only primary x and y axes".into(),
-                    ));
-                }
-            };
+            crate::operation::check()?;
+            let axis = alignment_axis_index(&group.axis)?;
+            group_counts[axis] = group_counts[axis]
+                .checked_add(1)
+                .ok_or_else(|| Error::Render("Canvas alignment group count overflowed".into()))?;
+        }
+        let mut raw: [Vec<Vec<usize>>; 2] = Default::default();
+        crate::layout::fit::reserve(&mut raw[0], group_counts[0], "Canvas x alignment groups")?;
+        crate::layout::fit::reserve(&mut raw[1], group_counts[1], "Canvas y alignment groups")?;
+        for group in self.alignments() {
+            let axis = alignment_axis_index(&group.axis)?;
             let mut indices = Vec::new();
             crate::layout::fit::reserve(
                 &mut indices,
@@ -316,7 +318,6 @@ impl Canvas {
                 }
                 indices.push(index);
             }
-            crate::layout::fit::reserve(&mut raw[axis], 1, "Canvas alignment groups")?;
             raw[axis].push(indices);
         }
         let mut prepared: [Vec<Vec<usize>>; 2] = Default::default();
@@ -359,34 +360,51 @@ impl Canvas {
                     let a = find_root(&mut parent, first_pos);
                     let b = find_root(&mut parent, member_pos);
                     if a != b {
-                        parent[b] = a;
+                        let (low, high) = if a < b { (a, b) } else { (b, a) };
+                        parent[high] = low;
                     }
                 }
             }
+            let mut root_counts: Vec<usize> = Vec::new();
+            crate::layout::fit::reserve(
+                &mut root_counts,
+                unique.len(),
+                "Canvas alignment class counts",
+            )?;
+            root_counts.resize(unique.len(), 0);
+            for position in 0..unique.len() {
+                crate::operation::check()?;
+                let root = find_root(&mut parent, position);
+                root_counts[root] = root_counts[root].checked_add(1).ok_or_else(|| {
+                    Error::Render("Canvas alignment class size overflowed".into())
+                })?;
+            }
+            let class_count = root_counts.iter().filter(|&&count| count != 0).count();
             let mut by_root: Vec<Vec<usize>> = Vec::new();
             crate::layout::fit::reserve(&mut by_root, unique.len(), "Canvas alignment classes")?;
             by_root.resize_with(unique.len(), Vec::new);
+            for (root, &count) in root_counts.iter().enumerate() {
+                if count != 0 {
+                    crate::layout::fit::reserve(
+                        &mut by_root[root],
+                        count,
+                        "Canvas alignment class members",
+                    )?;
+                }
+            }
             for (position, &index) in unique.iter().enumerate() {
                 crate::operation::check()?;
                 let root = find_root(&mut parent, position);
-                crate::layout::fit::reserve(
-                    &mut by_root[root],
-                    1,
-                    "Canvas alignment class members",
-                )?;
                 by_root[root].push(index);
             }
             let mut groups: Vec<Vec<usize>> = Vec::new();
-            for mut group in by_root {
+            crate::layout::fit::reserve(&mut groups, class_count, "Canvas alignment classes")?;
+            for group in by_root {
                 crate::operation::check()?;
-                if group.is_empty() {
-                    continue;
+                if !group.is_empty() {
+                    groups.push(group);
                 }
-                group.sort_unstable();
-                crate::layout::fit::reserve(&mut groups, 1, "Canvas alignment classes")?;
-                groups.push(group);
             }
-            groups.sort_by_key(|group| group[0]);
             prepared[axis] = groups;
         }
         Ok(prepared)
@@ -464,16 +482,16 @@ impl Canvas {
                 if low >= high || common_span < required_span {
                     let axis_name = if horizontal { "x" } else { "y" };
                     let mut labels = Vec::new();
+                    crate::layout::fit::reserve(
+                        &mut labels,
+                        group.len(),
+                        "Canvas alignment failure labels",
+                    )?;
                     for &index in group {
                         crate::operation::check()?;
                         let label = self
                             .placements
                             .owner_label_prefixed(&scope.prefix_path(), index);
-                        crate::layout::fit::reserve(
-                            &mut labels,
-                            1,
-                            "Canvas alignment failure labels",
-                        )?;
                         labels.push(label);
                     }
                     let detail = if low >= high {
@@ -624,6 +642,16 @@ fn pending_alignment_bounds(
         .ok_or_else(|| Error::Render("Canvas alignment pending body span overflowed".into()))?;
     let slack = (body_after - (high - low)).max(0);
     Ok((low, high, slack))
+}
+
+fn alignment_axis_index(axis: &AxisRef) -> Result<usize, Error> {
+    match axis {
+        AxisRef::X => Ok(0),
+        AxisRef::Y => Ok(1),
+        _ => Err(Error::Data(
+            "Canvas alignment supports only primary x and y axes".into(),
+        )),
+    }
 }
 
 fn find_root(parent: &mut [usize], mut node: usize) -> usize {
