@@ -66,15 +66,6 @@ fn axis_position(value: &Bound<'_, PyAny>) -> PyResult<RectAxisPosition> {
         .map_err(crate::native_error)
 }
 
-fn is_temporal_like(value: &Bound<'_, PyAny>) -> PyResult<bool> {
-    Ok(value.is_instance_of::<super::data::PyTimestamp>()
-        || value.is_instance_of::<super::data::PyDuration>()
-        || crate::input::instance(value, "datetime", "date")?
-        || crate::input::instance(value, "datetime", "timedelta")?
-        || crate::input::instance(value, "pandas", "Timestamp")?
-        || crate::input::instance(value, "pandas", "Timedelta")?)
-}
-
 fn capture_projected_coordinate(value: &Bound<'_, PyAny>) -> PyResult<DataCoordinate> {
     if let Ok(coord) = value.extract::<PyRef<'_, super::text::PyDataCoordinate>>() {
         return Ok(coord.native.clone());
@@ -107,7 +98,7 @@ fn capture_projected_coordinate(value: &Bound<'_, PyAny>) -> PyResult<DataCoordi
             "numpy.datetime64 is not a bare projected coordinate; use date, Timestamp/aware datetime, or DataCoordinate",
         ));
     }
-    if is_temporal_like(value)? {
+    if super::data::is_temporal_like(value)? {
         return match super::data::capture_axis_value(value)? {
             AxisValue::Date(date) => Ok(DataCoordinate::date(date)),
             AxisValue::Instant(instant) => Ok(DataCoordinate::instant(instant)),

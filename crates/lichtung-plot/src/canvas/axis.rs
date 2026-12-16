@@ -1087,6 +1087,7 @@ impl Canvas {
         }
         let node = [super::CanvasNodeMeta {
             canvas: self,
+            effective_theme: self.get_theme().or(self.get_default_theme()),
             prefix_path: crate::layout::PanelPath::root(),
             prefix_address: ComponentAddress::root(),
             children: Vec::new(),

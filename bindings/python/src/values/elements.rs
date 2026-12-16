@@ -2347,10 +2347,19 @@ impl PyCustomElementContext {
     }
 }
 
+fn element_has_component_layout(el: &Element) -> bool {
+    el.get_layout().is_some()
+        || el
+            .get_elements()
+            .is_some_and(|children| children.iter().any(element_has_component_layout))
+        || el.get_symbol().is_some_and(element_has_component_layout)
+}
+
 #[pyclass(name = "Element", module = "lichtung_plot", weakref)]
 pub(crate) struct PyElement {
     native: Option<Element>,
     roots: CallbackRoots,
+    layout_root: Option<Py<callbacks::CallbackHolder>>,
 }
 
 impl PyElement {
@@ -2358,6 +2367,7 @@ impl PyElement {
         Self {
             native: Some(native),
             roots: Vec::new(),
+            layout_root: None,
         }
     }
 
@@ -2365,6 +2375,7 @@ impl PyElement {
         Self {
             native: Some(native),
             roots,
+            layout_root: None,
         }
     }
 
@@ -2372,13 +2383,54 @@ impl PyElement {
         Self {
             native: Some(native),
             roots,
+            layout_root: None,
         }
     }
 
-    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(Element, CallbackRoots)> {
+    fn from_parts_with_layout(
+        native: Element,
+        roots: CallbackRoots,
+        layout_root: Option<Py<callbacks::CallbackHolder>>,
+    ) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+            layout_root,
+        }
+    }
+
+    fn ensure_live_native(&self, py: Python<'_>) -> PyResult<&Element> {
         let native = self.native.as_ref().ok_or_else(cleared_element)?;
         callbacks::ensure_live(py, &self.roots)?;
-        Ok((native.clone(), callbacks::clone_roots(py, &self.roots)?))
+        if let Some(root) = &self.layout_root {
+            callbacks::ensure_live(py, std::slice::from_ref(root))?;
+        }
+        Ok(native)
+    }
+
+    fn snapshot_owned(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(
+        Element,
+        CallbackRoots,
+        Option<Py<callbacks::CallbackHolder>>,
+    )> {
+        let native = self.ensure_live_native(py)?.clone();
+        let roots = callbacks::clone_roots(py, &self.roots)?;
+        let layout_root = self.layout_root.as_ref().map(|root| root.clone_ref(py));
+        Ok((native, roots, layout_root))
+    }
+
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(Element, CallbackRoots)> {
+        let (native, mut roots, layout_root) = self.snapshot_owned(py)?;
+        if let Some(layout_root) = layout_root {
+            roots
+                .try_reserve(1)
+                .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
+            roots.push(layout_root);
+        }
+        Ok((native, roots))
     }
 }
 
@@ -2722,8 +2774,7 @@ impl PyElement {
     }
 
     fn get_path_text(&self, py: Python<'_>) -> PyResult<Option<path_text::PyPathText>> {
-        let native = self.native.as_ref().ok_or_else(cleared_element)?;
-        callbacks::ensure_live(py, &self.roots)?;
+        let native = self.ensure_live_native(py)?;
         Ok(path_text::PyPathText::from_element(native))
     }
 
@@ -2825,24 +2876,36 @@ impl PyElement {
 
     // ---- Immutable modifiers ----
 
+    fn layout(&self, py: Python<'_>, layout: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots, _old_layout_root) = self.snapshot_owned(py)?;
+        let (updated, layout_root) = callbacks::attach_component_layout(py, native, layout)?;
+        Ok(Self::from_parts_with_layout(updated, roots, layout_root))
+    }
+
     fn name(&self, py: Python<'_>, name: String) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.name(name).map_err(native_error)?,
             roots,
+            layout_root,
         ))
     }
 
     fn visible(&self, py: Python<'_>, visible: bool) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(native.visible(visible), roots))
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
+            native.visible(visible),
+            roots,
+            layout_root,
+        ))
     }
 
     fn transform(&self, py: Python<'_>, transform: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.transform(extract_transform(transform)?),
             roots,
+            layout_root,
         ))
     }
 
@@ -2853,7 +2916,7 @@ impl PyElement {
         point: &Bound<'_, PyAny>,
         transform: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
         let pt = extract_pair(point, "point")?;
         let tf = match transform {
             Some(t) => extract_transform(t)?,
@@ -2862,17 +2925,19 @@ impl PyElement {
                 .cloned()
                 .unwrap_or_else(Transform2D::data),
         };
-        Ok(Self::from_parts(
+        Ok(Self::from_parts_with_layout(
             native.at(pt, tf).map_err(native_error)?,
             roots,
+            layout_root,
         ))
     }
 
     fn anchor(&self, py: Python<'_>, anchor: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.anchor(parse_anchor(anchor)?),
             roots,
+            layout_root,
         ))
     }
 
@@ -2882,16 +2947,21 @@ impl PyElement {
         #[pyo3(from_py_with = numeric_argument)] dx: f64,
         #[pyo3(from_py_with = numeric_argument)] dy: f64,
     ) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.offset(dx, dy).map_err(native_error)?,
             roots,
+            layout_root,
         ))
     }
 
     fn clip(&self, py: Python<'_>, clip: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(native.clip(extract_clip(clip)?), roots))
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
+            native.clip(extract_clip(clip)?),
+            roots,
+            layout_root,
+        ))
     }
 
     #[pyo3(signature = (*, opacity=1.0, blend="normal"))]
@@ -2901,11 +2971,12 @@ impl PyElement {
         #[pyo3(from_py_with = numeric_argument)] opacity: f64,
         blend: &str,
     ) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
         let mode = BlendMode::parse_str(blend).map_err(native_error)?;
-        Ok(Self::from_parts(
+        Ok(Self::from_parts_with_layout(
             native.composite(opacity, mode).map_err(native_error)?,
             roots,
+            layout_root,
         ))
     }
 
@@ -2914,68 +2985,79 @@ impl PyElement {
         py: Python<'_>,
         #[pyo3(from_py_with = numeric_argument)] opacity: f64,
     ) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.opacity(opacity).map_err(native_error)?,
             roots,
+            layout_root,
         ))
     }
 
     fn blend(&self, py: Python<'_>, blend: &str) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.blend(BlendMode::parse_str(blend).map_err(native_error)?),
             roots,
+            layout_root,
         ))
     }
 
     fn isolation(&self, py: Python<'_>, isolation: &str) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.isolation(Isolation::parse_str(isolation).map_err(native_error)?),
             roots,
+            layout_root,
         ))
     }
 
     fn path_effects(&self, py: Python<'_>, effects: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
         let mut list = Vec::new();
         for item in effects.try_iter()? {
             let eff = item?.extract::<PyRef<'_, PyPathEffect>>()?;
             list.push(eff.native.clone());
         }
-        Ok(Self::from_parts(native.path_effects(list), roots))
+        Ok(Self::from_parts_with_layout(
+            native.path_effects(list),
+            roots,
+            layout_root,
+        ))
     }
 
     fn fill(&self, py: Python<'_>, fill: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.fill(extract_fill_override(fill)?),
             roots,
+            layout_root,
         ))
     }
 
     fn fill_rule(&self, py: Python<'_>, rule: &str) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.fill_rule(FillRule::parse_str(rule).map_err(native_error)?),
             roots,
+            layout_root,
         ))
     }
 
     fn stroke(&self, py: Python<'_>, stroke: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.stroke(extract_stroke_override(stroke)?),
             roots,
+            layout_root,
         ))
     }
 
     fn point_shape(&self, py: Python<'_>, shape: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.point_shape(extract_point_shape(shape)?),
             roots,
+            layout_root,
         ))
     }
 
@@ -2984,39 +3066,49 @@ impl PyElement {
         py: Python<'_>,
         #[pyo3(from_py_with = numeric_argument)] radius: f64,
     ) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.point_radius(radius).map_err(native_error)?,
             roots,
+            layout_root,
         ))
     }
 
     fn point_outline(&self, py: Python<'_>, stroke: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.point_outline(extract_stroke_override(stroke)?),
             roots,
+            layout_root,
         ))
     }
 
     fn arrow(&self, py: Python<'_>, arrow: &PyArrowStyle) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(native.arrow(arrow.native), roots))
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
+            native.arrow(arrow.native),
+            roots,
+            layout_root,
+        ))
     }
 
     fn viewport(&self, py: Python<'_>, rect: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
         let r = if let Ok(pr) = rect.extract::<PyRef<'_, PyRect>>() {
             pr.native
         } else {
             let (l, t, w, h): (f64, f64, f64, f64) = rect.extract()?;
             Rect::new(l, t, w, h).map_err(native_error)?
         };
-        Ok(Self::from_parts(native.viewport(r), roots))
+        Ok(Self::from_parts_with_layout(
+            native.viewport(r),
+            roots,
+            layout_root,
+        ))
     }
 
     fn range_effect(&self, py: Python<'_>, effect: &str) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
         let eff = match effect {
             "exclude" => GuideRangeEffect::Exclude,
             "include" => GuideRangeEffect::Include,
@@ -3026,7 +3118,11 @@ impl PyElement {
                 )));
             }
         };
-        Ok(Self::from_parts(native.range_effect(eff), roots))
+        Ok(Self::from_parts_with_layout(
+            native.range_effect(eff),
+            roots,
+            layout_root,
+        ))
     }
 
     fn width(
@@ -3034,10 +3130,11 @@ impl PyElement {
         py: Python<'_>,
         #[pyo3(from_py_with = numeric_argument)] width: f64,
     ) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.width(width).map_err(native_error)?,
             roots,
+            layout_root,
         ))
     }
 
@@ -3046,10 +3143,11 @@ impl PyElement {
         py: Python<'_>,
         #[pyo3(from_py_with = numeric_argument)] height: f64,
     ) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        Ok(Self::from_parts(
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
             native.height(height).map_err(native_error)?,
             roots,
+            layout_root,
         ))
     }
 
@@ -3080,16 +3178,17 @@ impl PyElement {
     }
 
     fn get_elements<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        let (native, roots) = self.snapshot(py)?;
+        let (native, roots, _) = self.snapshot_owned(py)?;
         match native.get_elements() {
             Some(children) => {
                 let mut wrapped = Vec::with_capacity(children.len());
                 for child in children {
-                    let child_roots = if child.has_custom_callback() {
-                        callbacks::clone_roots(py, &roots)?
-                    } else {
-                        Vec::new()
-                    };
+                    let child_roots =
+                        if child.has_custom_callback() || element_has_component_layout(child) {
+                            callbacks::clone_roots(py, &roots)?
+                        } else {
+                            Vec::new()
+                        };
                     wrapped.push(Self::from_parts(child.clone(), child_roots));
                 }
                 Ok(Some(PyTuple::new(py, wrapped)?))
@@ -3099,10 +3198,10 @@ impl PyElement {
     }
 
     fn get_symbol(&self, py: Python<'_>) -> PyResult<Option<Self>> {
-        let (native, roots) = self.snapshot(py)?;
+        let (native, roots, _) = self.snapshot_owned(py)?;
         match native.get_symbol() {
             Some(sym) => {
-                let sym_roots = if sym.has_custom_callback() {
+                let sym_roots = if sym.has_custom_callback() || element_has_component_layout(sym) {
                     callbacks::clone_roots(py, &roots)?
                 } else {
                     Vec::new()
@@ -3119,15 +3218,15 @@ impl PyElement {
     }
 
     fn with_path(&self, py: Python<'_>, path: &PyPath2D) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
         let updated = native
             .with_path(path.native.clone())
             .map_err(native_error)?;
-        Ok(Self::from_parts(updated, roots))
+        Ok(Self::from_parts_with_layout(updated, roots, layout_root))
     }
 
     fn properties(&self, py: Python<'_>) -> PyResult<super::object_model::PyElementProperties> {
-        let (native, roots) = self.snapshot(py)?;
+        let (native, roots, _) = self.snapshot_owned(py)?;
         let props = native.properties();
         let kept = if matches!(
             props.point_color(),
@@ -3220,12 +3319,19 @@ impl PyElement {
         for root in &self.roots {
             visit.call(root)?;
         }
+        if let Some(layout_root) = &self.layout_root {
+            visit.call(layout_root)?;
+        }
         Ok(())
     }
 
     fn __clear__(slf: &Bound<'_, Self>) {
         let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
-            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+            Some((
+                inner.native.take(),
+                std::mem::take(&mut inner.roots),
+                inner.layout_root.take(),
+            ))
         } else {
             None
         };

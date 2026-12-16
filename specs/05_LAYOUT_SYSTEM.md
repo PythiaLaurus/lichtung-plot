@@ -2579,6 +2579,31 @@ paths, portable recipes, `PathText` children, text inside nested groups, and
 nested responsive groups reject this declaration explicitly rather than
 treating it as an ordinary group.
 
+Python exposes the same native responsive component protocol through
+`Element.group(children).layout(layout)` and `lichtung_plot.layout`: the typing
+`Protocol` `ComponentLayout` (`intrinsic(ctx) -> Requirements` and
+`measure(ctx, constraints) -> ComponentPlan | ComponentFitMiss`), validated
+immutable `Requirements(hard, preferred, width_dependent=False)` and
+`Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`,
+opaque native `ComponentPlan` (`size`, `baseline`, `ink`, `clips`),
+`ComponentPlacement`, `ComponentFitMiss` (`kind`, `address`, `message`),
+scoped `ComponentIntrinsicContext` (`len(ctx)`, `child(i)`) and
+`ComponentMeasureContext` (`len(ctx)`, `child(i)`, `measure_child(i, constraints)`,
+`place(i, position)`, `miss(kind, message)`, `miss_child(i, kind, message)`,
+`check_size(size)` — pre-checking size and constraints to return `None`, a
+`ComponentFitMiss`, or a data error without building a plan — and
+`finish(size, placements)`), and built-in `BadgeLayout()`. Built-in
+`BadgeLayout()` attaches directly without Python callback roots and also
+implements `intrinsic`/`measure` natively when composed inside custom layouts.
+User-defined `ComponentLayout` objects are held in GC-traversed callback roots
+on `Element` and `Canvas` panels (released on `.layout(...)` replacement,
+`Canvas.panel(..., overwrite=True)` or branch deletion, and never retained or
+re-invoked by frozen `Output` or `PickFrame`). Scoped contexts are valid only
+during their synchronous callback on the originating thread and interpreter,
+reject expired, cross-thread and reentrant borrows, reject foreign or stale
+plans, misses and placements natively, preserve original Python exceptions
+without side effects, and remain limited to standalone local `Canvas` groups.
+
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.
 Validate the whole footprint before insertion, rejecting overlap with any
@@ -2808,8 +2833,10 @@ row_span, column_span, child)?`, `Canvas::subgrid(row, column, child)?`,
 `&Canvas`. The child's current declarations are captured at addition, with no
 live alias to the source value. A nested Canvas is a native composition owner:
 it keeps its own grid/split/free topology, names, reservations, free panels,
-theme, padding, grid gaps, local cuts, text, local elements and plots, and
-paints through the same backend without pre-rendering, embedding `Output`,
+theme, padding, grid gaps, local cuts, text, local elements, fixed/frozen
+panels (`PanelImage`, local image paths/`ImageAsset`, frozen `Output`,
+`Composite`, and placeable `DrawnElement`), and plots, and paints through the
+same backend without pre-rendering the nested Canvas into an `Output`,
 encoding SVG/PNG, re-entering public render/preflight, or opening a second
 engine. A Canvas without nested children retains the existing direct path and
 does not allocate nested plans or layers.
@@ -2823,12 +2850,19 @@ out inside the parent-assigned content box in global output coordinates. Its
 standalone publication size is not a hard floor for the parent; under natural
 or constrained parent sizes the child reflows in the assigned box. Fractional
 free-panel children contribute their preferred width through the declared
-fraction, while fixed free boxes still enforce the child's hard minimum.
+fraction, while fixed free boxes still enforce the child's hard minimum and do
+not demand intrinsic natural dimensions from nested fixed content when the
+enclosing width or pixel box already fixes them.
 Padding, gaps and cuts apply once per Canvas level in their real parent chain;
 root outer padding is never repeated on each leaf. Child paint is clipped by
 its assigned box and all ancestor clips, and nested free panels retain their
 own declaration order, surfaces, clips and true stacking above their level's
-grid content.
+grid content. Fixed images and frozen content inside nested Canvases reuse the
+native fixed-content sizing, `ObjectFit`/`ObjectPosition`/`ImageRendering`,
+frame clipping, report (`ImagePanel`/`FrozenPanel` and `ObjectFrame`), paint
+batching, and picking-occlusion pipeline in global output coordinates without
+re-rendering or re-shaping sealed assets, impersonating scientific sub-panels
+of the new root, or introducing old internal hits.
 
 A `PanelPath` retains the complete ancestor prefix: each Canvas level resolves
 `PanelStep::Cell`, `PanelStep::Free` and per-level `Named` steps in its own
@@ -2847,7 +2881,29 @@ level); multi-step `PanelPath`s drill downward through nested Canvas levels
 cells at any step, non-Canvas intermediate steps, non-Plot leaves and subpaths
 into non-Canvas panels. Nested slot/report nodes, content panels and `plot_area`
 selectors remain distinct in the frozen `LayoutReport`, including reserved or
-vacant child slots. Reports, text owners, pick records, paint batches, local
+vacant child slots. `RectRef::slot(row, column)` and
+`Placement::in_slot(item, row, column)?` continue to address the root grid by
+default; `.slot_owner(grid_path)?` binds a slot target to its owning Grid's
+`PanelPath` (canonical grid/free-panel steps or per-level names, including
+same-name subtrees and `Canvas::free()` ancestors) and explicitly rejects
+non-slot targets. Frozen `ReservedSlot` and `VacantSlot` layout nodes retain
+their full canonical `rect_ref` with owner prefix, and `LayoutReport::rect`
+resolves owned slots against frozen level declarations without falling back to
+the root grid. Owned slot references work across `BoxTarget`, `PlacePoint`,
+cross-rectangle axes/corners, `Output::compose` (with closed multi-level paint
+boundaries and clipping without re-rendering or flattening the base), and
+editable `Canvas::panel_placement` / atomic `place_panel_placement` (laying out
+in the reserved anchor's full spanning box under the owning Canvas's effective
+theme while leaving slot occupancy, spans, and `is_filled` unchanged, and
+atomically rejecting covered cells, ordinary holes, vacant template slots,
+invalid owners, and frozen paint boundaries). In `36a` recipes,
+`SlotReference` adds an optional `owner` encoded through the `PanelPath` codec
+(`slot = [row, column]` stays root; omitting `owner` defaults to root,
+`PanelPath` segments decode and validate `{ free_panel = id }` for canonical
+`PanelStep::Free` paths alongside grid/named segments, and round-trips preserve
+non-root owners); Canvas recipes still reject nested Canvas bodies, free
+panels, and non-root floating slot owners without falling back to the root
+grid. Reports, text owners, pick records, paint batches, local
 transforms, global projections and fit failures use the full prefixed path or
 component address; a child's local `(0, 0)` is never treated as the root.
 Frozen projection lookup and inverse projection reuse the accepted global
@@ -2856,12 +2912,12 @@ projection without re-running shared or projection callbacks.
 Nested Canvases intentionally reject unsupported structures at addition or
 preparation time instead of dropping them: floating reserved-slot placements,
 authored legend panels, shared Canvas legends, column/row headers and row
-titles, cross-panel range or scale groups, fixed/frozen panel content, and
-Matrix/Marginal/faceted plots. Canvas recipe capture (`Full`, `Layout` and
-`Style`) and recipe parsing reject nested Canvas content explicitly; element
-access/editing through a nested Canvas path is not yet exposed and rejects
-explicitly. Existing root-only paths, plots, picking, fonts and free-panel
-behavior are unchanged.
+titles, cross-panel range or scale groups,
+embedded child `slot_placements`, and Matrix/Marginal/faceted plots. Canvas
+recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject nested
+Canvas content explicitly; element access/editing through a nested Canvas path
+is not yet exposed and rejects explicitly. Existing root-only paths, plots,
+picking, fonts and free-panel behavior are unchanged.
 
 Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
 row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`
@@ -2875,9 +2931,16 @@ GC-collectable, re-entrant parent edits and unsupported native structures fail
 atomically, and frozen outputs (including direct publication terminals) retain
 only effective custom projection roots. Full prefixed `PanelPath` selectors
 distinguish repeated local names across `LayoutReport.rect`,
-`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Native
-unsupported nested-Canvas boundaries (including recipes and nested element
-access) remain unchanged.
+`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Nested
+reserved and vacant slot anchors bind through
+`RectRef.slot(row, column, *, owner=None)` (accepting
+`PanelPath | tuple[int, int] | str`, defaulting to root, reusing
+`panel_selector` and native `RectRef::slot(...).slot_owner(...)` with no
+duplicate Python lookup/validation) and retain their owner across
+`LayoutReport.rect`, `Placement(..., slot=/box=)`, `Canvas.panel(Placement)`,
+`compose`/`Output.compose`, `PlacePoint`/`BoxTarget` and `ExportRegion`.
+Native unsupported nested-Canvas boundaries (including embedded child
+`slot_placements`, recipes and nested element access) remain unchanged.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 
@@ -3223,19 +3286,38 @@ by the real Plot and Canvas owners, plot/canvas copies and readback wrappers
 
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
-selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`, and the
+selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`
+(covering primary numeric, categorical and temporal axes plus numeric and
+temporal secondary axes through `AxisRef.secondary(side, index)`), and the
 returned declaration is typed `Axis[None, float, TickGeneration]`.
 `get_source()` returns the exact `(PanelPath, AxisRef)` pair, or `None` for a
 standalone axis. The declaration binds no supplier arrays or callbacks and does
 not guess a Plot type; `get_values()` remains `None`, while `get_options()`,
 the part switches, `Ticks.major` / `Ticks.minor`, `GridLines.major` /
 `GridLines.minor` and `get_axis()` preserve the source declaration and generic
-type. Canvas preparation and failure follow the
+type (temporal primary or secondary sources reject minor bands and minor
+gridlines). Canvas preparation and failure follow the
 shared borrowed-panel contract above with no separate Python path: supplier
 callbacks are kept alive only by the original Plot anchor, rejected panel
 placement leaves the previous owner and its callbacks intact, replacing the
 supplier panel re-resolves the borrowed axis on the next render, and previously
 frozen `Output` values remain unchanged.
+
+Python `SecondaryAxis.independent(side, *, limits=...)` accepts matching
+`datetime.date`, `Timestamp`/timezone-aware `datetime` (preserving exact
+nanoseconds, timezone, offset and `fold`), or `Duration`/`datetime.timedelta`
+limits in addition to finite numeric pairs (honoring Python's numeric protocol
+while rejecting bare Booleans, `numpy.timedelta64`, naive `datetime`/
+`LocalTimestamp` and `datetime`/`timedelta` subclasses); `SecondaryAxis.window`
+reads back `(float, float)`, `(date, date)`, `(Timestamp, Timestamp)`,
+`(Duration, Duration)` or `None`. `SecondaryAxis.ticks(...)` accepts ordered
+`(position, str | Text)` pairs (including math, `alt`, empty gaps and local
+style/layout) with numeric or exact temporal positions through shared
+`AxisOptions::major(MajorTicks)`, retaining non-empty and homogeneous-kind
+declaration validation and keeping plain literal numeric ticks on the literal
+path. Floating axes remain unchanged; Full recipe capture continues to
+explicitly reject non-literal rich secondary ticks rather than degrading them
+to literal strings.
 
 ##### Axis panel layout
 

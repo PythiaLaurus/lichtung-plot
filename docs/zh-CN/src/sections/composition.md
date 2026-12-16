@@ -76,7 +76,7 @@ notes_box = report.rect(RectRef.panel("notes"))
 ```
 
 报告使用输出左上原点的 CSS 像素。`grid_cells` 区分普通空格、预留、待填模板槽、
-内容锚和覆盖格。`RectRef.slot(row,column)` 选择实际预留或待填槽的完整分配框。`paint_order` 与
+内容锚和覆盖格。`RectRef.slot(row, column, *, owner=None)` 选择实际预留或待填槽的完整分配框（默认根网格，可通过 `PanelPath`、`(row, column)` 或面板名绑定所属嵌套网格；Rust 用 `RectRef::slot(row, column).slot_owner(owner)?`）。`paint_order` 与
 `boundaries` 保留真实的闭合绘制批次及可稳定复用的相邻间隙。Rust 用
 `out.layout_report()?.rect(&RectRef::plot_area("overview"))?` 读同一几何。
 读取已有定稿报告不再进行科学准备或布局。
@@ -368,9 +368,11 @@ assert top.label == marked("s") and top.window == (0, 10)
 ```
 
 每条主轴的非空精确刻度标签在源图上须有相同的外观，目标图的每个非空标签都须能匹配
-指定片段。目标图保留刻度位置、顺序、反向设置和主刻度策略。次轴、浮动轴和局部轴
-各自的刻度列表只接受字面字符串；轴标题可用字符串或 `Text`。
-`SecondaryAxis.label` 返回 `Text` 或 `None`。
+指定片段。目标图保留刻度位置、顺序、反向设置和主刻度策略。浮动轴和局部轴各自的刻度
+列表只接受字面字符串；`SecondaryAxis.ticks` 接受字符串或 `Text`（完整配方对富文本
+次轴刻度仍明确拒绝），`SecondaryAxis.independent` 也支持同型数值或时间 `limits` 及
+原类型 `.window` 回读。轴标题可用字符串或 `Text`；`SecondaryAxis.label` 返回
+`Text` 或 `None`。
 
 次轴按所在侧、该侧内的序号和模式（独立或换算）匹配，浮动轴按 `name` 匹配，
 `axis_in` 按原选择器匹配。数值说明保留目标文字和单位。要给说明中的片段设样式，

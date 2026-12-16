@@ -68,7 +68,13 @@ fn nested_canvas_keeps_full_prefixes_and_parent_coordinates() -> crate::Result<(
     let reserved_path = canonical_outer.clone().panel(1, 2);
     let reserved = find_node(&report.nodes()[0], &reserved_path).expect("nested reserved slot");
     assert_eq!(reserved.role(), LayoutRole::ReservedSlot);
-    assert!(reserved.rect_ref().is_none());
+    let expected_ref = RectRef::slot(1, 2).slot_owner(&canonical_outer)?;
+    assert_eq!(reserved.rect_ref(), Some(&expected_ref));
+    assert_eq!(report.rect(&expected_ref)?, reserved.allocated());
+    assert_eq!(
+        report.rect(&RectRef::slot(1, 2).slot_owner(&outer)?)?,
+        reserved.allocated()
+    );
     assert!(report
         .rect(&RectRef::panel(outer.clone().panel(1, 2)))
         .is_err());
@@ -218,6 +224,67 @@ fn nested_canvas_borrows_isolate_same_name_mounts_and_drill_down() -> crate::Res
 }
 
 #[test]
+fn nested_reserved_slot_ownership_theme_and_non_coverage() -> crate::Result<()> {
+    use crate::composition::Placement;
+    use crate::layout::GridCellState;
+    let preps = || crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
+    let plot = scatter();
+    let bad_at = Placement::at(&plot, (0., 0.))?;
+    assert!(RectRef::panel("results").slot_owner("results").is_err());
+    assert!(bad_at.slot_owner("results").is_err());
+
+    let child = Canvas::grid(2, 2)?
+        .default_theme(Theme::nature())
+        .panel(0, 0, &plot)?
+        .reserve(0, 1, ReservedSlot::at_least(120., 160.)?.span(2, 1)?)?;
+    let root = Canvas::grid(1, 2)?
+        .subgrid(0, 0, &child)?
+        .name_panel(0, 0, "results")?
+        .reserve(0, 1, ReservedSlot::at_least(120., 80.)?)?
+        .size(640, 400);
+    let owned = Placement::in_slot(&plot, 0, 1)?.slot_owner("results")?;
+
+    // specs/03: child default_theme never beats parent effective theme (incl. implicit Publication).
+    assert_eq!(collect_canvas_nodes(&root)?[1].effective_theme, None);
+    assert_eq!(root.resolve_slot_placement_theme(&owned)?, None);
+    let (pub_t, sci_t, chi_t) = (Theme::publication(), Theme::science(), Theme::chi());
+    let pub_r = root.clone().theme(pub_t.clone());
+    assert_eq!(pub_r.resolve_slot_placement_theme(&owned)?, Some(&pub_t));
+    let sci_r = root.clone().default_theme(sci_t.clone());
+    assert_eq!(sci_r.resolve_slot_placement_theme(&owned)?, Some(&sci_t));
+    let exp = Canvas::grid(1, 1)?
+        .subgrid(0, 0, child.theme(chi_t.clone()))?
+        .name_panel(0, 0, "results")?;
+    assert_eq!(exp.resolve_slot_placement_theme(&owned)?, Some(&chi_t));
+
+    let mut editable = root.clone();
+    for (r, c, o) in [(1, 1, "results"), (1, 0, "results"), (0, 1, "missing")] {
+        let bad = Placement::in_slot(&plot, r, c)?.slot_owner(o)?;
+        assert!(editable.place_panel_placement(bad).is_err());
+    }
+    assert!(editable.slot_placements().is_empty());
+
+    let before = preps();
+    editable.place_panel_placement(owned.clone())?;
+    let out = editable.render()?;
+    assert_eq!(preps() - before, 2);
+    let report = out.layout_report()?;
+    let child_rect = report.rect(&RectRef::slot(0, 1).slot_owner("results")?)?;
+    let canon = RectRef::slot(0, 1).slot_owner((0, 0))?;
+    assert_eq!(report.rect(&canon)?, child_rect);
+    assert_ne!(child_rect, report.rect(&RectRef::slot(0, 1))?);
+    assert_eq!(report.grid_cells()[1].state(), GridCellState::Reserved);
+    assert!(!report.grid_cells()[1].slot().unwrap().is_filled());
+    for (r, c) in [(1, 1), (1, 0)] {
+        let bad_ref = RectRef::slot(r, c).slot_owner("results")?;
+        assert!(report.rect(&bad_ref).is_err());
+    }
+    let bnd = owned.at_boundary(report.boundaries()[0].clone());
+    assert!(editable.place_panel_placement(bnd).is_err());
+    Ok(())
+}
+
+#[test]
 fn nested_canvas_shorthand_rejects_outer_name_fallback() -> crate::Result<()> {
     use crate::coordinates::{Axis, AxisRef};
     use crate::errors::DiagnosticKind;
@@ -231,5 +298,46 @@ fn nested_canvas_shorthand_rejects_outer_name_fallback() -> crate::Result<()> {
     assert!(error
         .diagnostic()
         .is_some_and(|diagnostic| matches!(diagnostic.kind(), DiagnosticKind::UnknownKey { .. })));
+    Ok(())
+}
+
+#[test]
+fn nested_canvas_fixed_and_frozen_keep_prefix_sizing_and_isolation() -> crate::Result<()> {
+    use crate::composition::{ImageAsset, PanelImage};
+    let ratio = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20"/></svg>"#,
+    )?;
+    let frozen = scatter().size(180, 120).render()?;
+    let preps = || crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
+    let before = preps();
+    let img = PanelImage::new(&ratio).size(30.0, 15.0);
+    let child = Canvas::split([crate::layout::PositionComponent::px(100.0)?], [])?
+        .panel(0, 0, &ratio)?
+        .panel(0, 1, &frozen)?
+        .name_panel(0, 1, "frozen")?
+        .panel_at(img, LayoutRect::fraction(0.5, 0.0, 0.5, 1.0)?)?;
+    let pick = Canvas::grid(1, 2)?
+        .panel(0, 0, scatter())?
+        .subgrid(0, 1, child)?
+        .name_panel(0, 1, "sub")?
+        .width(560)
+        .render_for_picking()?;
+    assert_eq!(preps() - before, 1);
+    let report = pick.output().layout_report()?;
+    let over = PanelPath::root().panel(0, 1).free_panel(0);
+    let frame = find_node(&report.nodes()[0], &over).unwrap().children()[0].allocated();
+    assert!(frame.left() > 120.0 && (frame.width(), frame.height()) == (30.0, 15.0));
+    let fpath = PanelPath::from("sub").panel_named("frozen");
+    let fr = report.rect(&RectRef::panel(&fpath))?;
+    assert!(report.rect(&RectRef::plot_area(&fpath)).is_err());
+    assert!(pick.project_in(&fpath, (1.0, 0.5)).is_err());
+    let pt = (fr.left() + fr.width() / 2.0, fr.top() + fr.height() / 2.0);
+    assert!(pick.hit_test_with_radius(pt, 12.0)?.is_empty());
+    let order = report.paint_order();
+    let pos = |p: &PanelPath| order.iter().position(|b| b.owner() == p).unwrap();
+    assert!(pos(&PanelPath::root().panel(0, 1).panel(0, 1)) < pos(&over));
+    let leaf = Canvas::grid(1, 1)?.panel(0, 0, &ratio)?;
+    let px = LayoutRect::pixels(10.0, 10.0, 160.0, 90.0)?;
+    Canvas::free().panel_at(leaf, px)?.preflight()?;
     Ok(())
 }

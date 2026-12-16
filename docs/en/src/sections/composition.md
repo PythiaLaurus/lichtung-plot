@@ -91,8 +91,10 @@ notes_box = report.rect(RectRef.panel("notes"))
 
 The report uses CSS pixels from the top-left of the output. `grid_cells`
 distinguishes ordinary empty cells, reservations, vacant template slots,
-content anchors and covered cells. `RectRef.slot(row, column)` selects the
-complete footprint of an unfilled reservation or vacant slot.
+content anchors and covered cells. `RectRef.slot(row, column, *, owner=None)` selects the
+complete footprint of an unfilled reservation or vacant slot (defaulting to the
+root grid, or bound to a nested grid owner via `PanelPath`, `(row, column)` or
+panel name; Rust uses `RectRef::slot(row, column).slot_owner(owner)?`).
 `paint_order` and `boundaries` describe the real closed
 native drawing batches and their stable adjacent gaps. Rust exposes the same
 values through `out.layout_report()?.rect(&RectRef::plot_area("overview"))?`.
@@ -429,9 +431,12 @@ assert top.label == marked("s") and top.window == (0, 10)
 On each primary axis, all nonempty exact labels must share one appearance
 on the source, and each receiving label must have the requested fragment.
 The style keeps the target’s positions, order, reversal and major tick policy.
-The separate tick lists on secondary, floating and local axes take literal
-strings only. Their titles accept strings or `Text`; `SecondaryAxis.label`
-returns `Text` or `None`.
+The separate tick lists on floating and local axes take literal
+strings only; `SecondaryAxis.ticks` accepts strings or `Text` (with Full
+recipes still rejecting non-literal rich secondary ticks), and
+`SecondaryAxis.independent` accepts matching numeric or temporal `limits` with
+typed `.window` readback. Axis titles accept strings or `Text`;
+`SecondaryAxis.label` returns `Text` or `None`.
 
 Match a secondary axis by side, index on that side and mode (independent
 or converted), a floating axis by `name`, and an `axis_in` edit by its original

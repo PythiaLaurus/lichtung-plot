@@ -88,3 +88,31 @@ def test_position_conversion_cannot_overwrite_a_reentrant_edit():
     with pytest.raises(RuntimeError, match="stale edit"):
         plot.y_ticks([(Position(2), Text.math("x_2"))])
     assert b">inner<" in plot.encode("svg", preserve_text=True)
+
+
+def test_secondary_axis_temporal_limits_and_structured_ticks():
+    import datetime as dt
+    from decimal import Decimal
+    from fractions import Fraction
+    from zoneinfo import ZoneInfo
+
+    from lichtung_plot import DataError
+    from lichtung_plot.coordinates import SecondaryAxis
+
+    assert SecondaryAxis.independent("top", limits=(Decimal("1.25"), Fraction(8, 4))).window == (1.25, 2.0)
+    ny = ZoneInfo("America/New_York")
+    fold0 = dt.datetime(2024, 11, 3, 1, 30, tzinfo=ny, fold=0)
+    fold1 = dt.datetime(2024, 11, 3, 1, 30, tzinfo=ny, fold=1)
+    sec = SecondaryAxis.independent("top", limits=(fold0, fold1)).ticks([
+        (fold0, Text.math("t_0", alt="first")),
+        (fold1, ""),
+    ])
+    assert (sec.window[0].fold, sec.window[1].fold) == (0, 1)
+    for bad in (True, np.bool_(True), np.timedelta64(1, "s"), dt.datetime(2024, 1, 1)):
+        with pytest.raises(TypeError):
+            SecondaryAxis.independent("top", limits=(bad, 2.0))
+    for bad_ticks in ([], [(fold0, "a"), (1.0, "b")]):
+        with pytest.raises(DataError):
+            sec.ticks(bad_ticks)
+    with pytest.raises(DataError):
+        scatter(x=[0.0, 1.0], y=[0.0, 1.0]).secondary_axis(sec).get_recipe()

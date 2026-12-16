@@ -30,8 +30,8 @@ pub struct PanelPath(Vec<PanelStep>);
 
 impl PanelPath {
     /// The root of this configuration.
-    pub fn root() -> Self {
-        Self::default()
+    pub const fn root() -> Self {
+        Self(Vec::new())
     }
 
     /// Whether this path names the root itself.

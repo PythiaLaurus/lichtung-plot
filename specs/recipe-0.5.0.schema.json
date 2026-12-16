@@ -12679,6 +12679,11 @@
                   },
                   {
                     "required": [
+                      "free_panel"
+                    ]
+                  },
+                  {
+                    "required": [
                       "facet"
                     ]
                   },
@@ -12718,6 +12723,9 @@
                     "type": "object"
                   }
                 ]
+              },
+              "free_panel": {
+                "$ref": "#/$defs/usize"
               },
               "marginal": {
                 "$ref": "#/$defs/MarginalRegion"
@@ -46494,6 +46502,9 @@
       "properties": {
         "column": {
           "$ref": "#/$defs/usize"
+        },
+        "owner": {
+          "$ref": "#/$defs/PanelPath"
         },
         "role": {
           "const": "slot"

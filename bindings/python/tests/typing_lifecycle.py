@@ -277,19 +277,32 @@ def guide_panel_contract(guide: GuideHit) -> None:
         "entries", field=True, channel=ScaleChannel.POINT_COLOR,
     ).entry((True, 1))
     assert_type(reference, LegendRef)
-    assert_type(LegendRef.group("alpha", fields=("site", True)).alpha_sample(1), LegendRef)
+    assert_type(
+        LegendRef.group(
+            "alpha", fields=("site", True), target="fill", unit="bin", domain=(0.0, 10.0),
+        ).alpha_sample(1),
+        LegendRef,
+    )
+    assert_type(LegendRef.group("colorbar", domain=(0, 1)), LegendRef)
     assert_type(LegendRef.group("alpha").alpha_interval(None, 2.5), LegendRef)
     assert_type(LegendRef.group("entries").entry_pair([(True, 1), ("site", "A")]), LegendRef)
     assert_type(reference.kind, Literal["entries", "swatches", "colorbar", "alpha"])
     assert_type(reference.field_key, RawKey | None)
     assert_type(reference.fields_keys, tuple[RawKey, ...] | None)
     assert_type(reference.channel_value, ScaleChannel | None)
+    assert_type(reference.target_value, Literal["point", "line", "fill"] | None)
+    assert_type(reference.unit_value, Literal["observation", "series", "aggregate", "bin", "single"] | None)
+    assert_type(reference.domain_bounds, tuple[float, float] | None)
     assert_type(reference.entry_value, RawKey | None)
     assert_type(reference.entry_pairs, tuple[tuple[RawKey, RawKey], ...] | None)
     assert_type(reference.alpha_sample_value, RawKey | None)
     assert_type(reference.alpha_interval_bounds, tuple[float | None, float | None] | None)
     LegendRef.group("bad")  # type: ignore[arg-type]
     LegendRef.group("entries", channel="point_color")  # type: ignore[arg-type]
+    LegendRef.group("alpha", target="bad")  # type: ignore[arg-type]
+    LegendRef.group("alpha", unit="bad")  # type: ignore[arg-type]
+    LegendRef.group("colorbar", domain=[0.0, 1.0])  # type: ignore[arg-type]
+    LegendRef.group("colorbar", domain=(0.0,))  # type: ignore[arg-type]
     assert_type(LegendGroup.entries([entry, reference]), LegendGroup)
     page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2)
     assert_type(page.name_panel(0, 0, "key").panel("key", keys, overwrite=True), Canvas)
@@ -461,6 +474,12 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.layout_report(), LayoutReport)
     assert_type(plot.layout_report(), LayoutReport)
     assert_type(canvas.layout_report().rect(RectRef.panel("overview")), Rect)
+    assert_type(RectRef.slot(0, 1, owner=None), RectRef)
+    assert_type(RectRef.slot(0, 1, owner=PanelPath.root().panel("overview")), RectRef)
+    assert_type(RectRef.slot(0, 1, owner=(0, 0)), RectRef)
+    assert_type(RectRef.slot(0, 1, owner="overview"), RectRef)
+    RectRef.slot(0, 1, "overview")  # type: ignore[misc]
+    RectRef.slot(0, 1, owner=1)  # type: ignore[arg-type]
     output = plot.render()
     assert_type(output, Output)
     assert_type(output.width, float)
@@ -540,3 +559,30 @@ def series_key_contract(sc: Scatter, line: Line) -> None:
     sc.series_key(True)  # type: ignore[arg-type]
     line.overlay(sc, key=0)  # type: ignore[arg-type]
     LinePath.series_key  # type: ignore[attr-defined]
+
+
+def component_layout_contract() -> None:
+    from lichtung_plot import Element
+    from lichtung_plot.errors import AddressRole, FitKind
+    from lichtung_plot.layout import (
+        BadgeLayout, ComponentFitMiss, ComponentIntrinsicContext, ComponentLayout,
+        ComponentMeasureContext, ComponentPlan, Constraints, Requirements,
+    )
+    class CustomBadge:
+        def intrinsic(self, c: ComponentIntrinsicContext) -> Requirements:
+            return Requirements(c.child(0).hard, c.child(0).preferred, True)
+        def measure(self, c: ComponentMeasureContext, b: Constraints) -> ComponentPlan | ComponentFitMiss:
+            assert_type(c.miss(FitKind.CONSTRAINT, "miss"), ComponentFitMiss)
+            assert_type(c.check_size((12.0, 8.0)), ComponentFitMiss | None)
+            c.miss("constraint", "bad")  # type: ignore[arg-type]
+            return c.finish((12.0, 8.0), (c.place(0, (0.0, 0.0)),))
+    class BadReturn:
+        def intrinsic(self, c: ComponentIntrinsicContext) -> Requirements: return c.child(0)
+        def measure(self, c: ComponentMeasureContext, b: Constraints) -> None: return None
+    layouts: tuple[ComponentLayout, ComponentLayout] = (BadgeLayout(), CustomBadge())
+    group = Element.group([Element.rect(0.0, 0.0, 12.0, 8.0)])
+    assert_type(group.layout(layouts[0]).layout(layouts[1]), Element)
+    group.layout(BadReturn())  # type: ignore[arg-type]
+    ComponentPlan()  # type: ignore[call-arg]
+    ComponentFitMiss()  # type: ignore[call-arg]
+    _roles: tuple[AddressRole, AddressRole] = (AddressRole.COMPONENT_CHILD, AddressRole.CANVAS_FREE_PANEL)

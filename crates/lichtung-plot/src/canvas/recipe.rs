@@ -361,16 +361,10 @@ impl Blueprint {
             }
         }
         for placement in &floating {
-            let (row, column) = placement.slot_borrow()?;
-            if row >= canvas.rows
-                || column >= canvas.columns
-                || canvas
-                    .placements
-                    .reservation(row * canvas.columns + column)
-                    .is_none()
-            {
-                return Err(invalid(format!("{path}: floating placement requires an actual reserved anchor ({row}, {column})")));
-            }
+            let (owner, row, column) = placement.slot_borrow()?;
+            canvas
+                .resolve_reserved_slot(owner, row, column)
+                .map_err(|error| invalid(format!("{path}: {error}")))?;
         }
         // Header cuts and occupancy are checked without opening bound data.
         canvas.validate_recipe_topology()?;

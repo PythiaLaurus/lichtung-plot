@@ -115,7 +115,11 @@ pub struct RectRef(pub(super) RefKind);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum RefKind {
     Viewport,
-    Slot(usize, usize),
+    Slot {
+        owner: PanelPath,
+        row: usize,
+        column: usize,
+    },
     Panel(PanelPath),
     PlotArea(PanelPath),
     Decoration(PanelPath, LayoutRole, usize),
@@ -132,13 +136,21 @@ impl RectRef {
         super::RectAxisPosition::new(self.clone(), crate::coordinates::AxisRef::Y, fraction)
     }
 
-    /// The reserved root-grid anchor selected by this reference, if any.
+    /// The reserved grid anchor selected by this reference within its owning grid, if any.
     pub fn reservation_anchor(&self) -> Option<(usize, usize)> {
         match self.0 {
-            RefKind::Slot(row, column) => Some((row, column)),
+            RefKind::Slot { row, column, .. } => Some((row, column)),
             _ => None,
         }
     }
+
+    pub(crate) fn reservation_slot(&self) -> Option<(&PanelPath, usize, usize)> {
+        match &self.0 {
+            RefKind::Slot { owner, row, column } => Some((owner, *row, *column)),
+            _ => None,
+        }
+    }
+
     /// The complete output viewport.
     pub const fn viewport() -> Self {
         Self(RefKind::Viewport)
@@ -146,7 +158,35 @@ impl RectRef {
 
     /// The complete footprint of an empty declared slot in the root grid.
     pub const fn slot(row: usize, column: usize) -> Self {
-        Self(RefKind::Slot(row, column))
+        Self(RefKind::Slot {
+            owner: PanelPath::root(),
+            row,
+            column,
+        })
+    }
+
+    pub(crate) fn slot_in(owner: PanelPath, row: usize, column: usize) -> Self {
+        Self(RefKind::Slot { owner, row, column })
+    }
+
+    /// Bind a slot reference to the [`PanelPath`] of its owning Grid.
+    ///
+    /// Rejects non-slot rectangle references rather than ignoring the owner.
+    pub fn slot_owner(mut self, owner: impl Into<PanelPath>) -> Result<Self> {
+        self.set_slot_owner(owner.into())?;
+        Ok(self)
+    }
+
+    pub(crate) fn set_slot_owner(&mut self, owner: PanelPath) -> Result<()> {
+        match &mut self.0 {
+            RefKind::Slot { owner: target, .. } => {
+                *target = owner;
+                Ok(())
+            }
+            _ => Err(Error::Data(
+                "RectRef::slot_owner is only valid on a slot RectRef".into(),
+            )),
+        }
     }
 
     /// The allocation of an actual content panel.
@@ -893,12 +933,18 @@ impl LayoutReport {
         Ok(PanelPath::from_steps(&out))
     }
 
-    fn check_coverage(&self, row: usize, column: usize) -> Result<()> {
-        if let Some(cell) = self
-            .grid_cells
+    fn check_slot_coverage(&self, owner: &PanelPath, row: usize, column: usize) -> Result<()> {
+        let cells = self
+            .canvas_levels
             .iter()
-            .find(|cell| cell.row == row && cell.column == column)
-        {
+            .find(|level| level.prefix == *owner)
+            .map(|level| level.cells.as_slice())
+            .or_else(|| owner.is_root().then_some(self.grid_cells.as_ref()));
+        if let Some(cell) = cells.and_then(|cells| {
+            cells
+                .iter()
+                .find(|cell| cell.row == row && cell.column == column)
+        }) {
             if cell.state == GridCellState::Covered {
                 let (r, c) = cell.anchor.expect("covered cell has an anchor");
                 return Err(Error::Data(
@@ -913,9 +959,10 @@ impl LayoutReport {
     /// within the frozen grid; an edited later configuration cannot affect it.
     pub fn rect(&self, reference: &RectRef) -> Result<Rect> {
         let reference = match &reference.0 {
-            RefKind::Slot(row, column) => {
-                self.check_coverage(*row, *column)?;
-                reference.clone()
+            RefKind::Slot { owner, row, column } => {
+                let canonical = self.canonical_panel(owner)?;
+                self.check_slot_coverage(&canonical, *row, *column)?;
+                RectRef::slot_in(canonical, *row, *column)
             }
             RefKind::Panel(panel) => RectRef::panel(self.canonical_panel(panel)?),
             RefKind::PlotArea(panel) => RectRef::plot_area(self.canonical_panel(panel)?),

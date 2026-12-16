@@ -303,3 +303,46 @@ def test_scoped_nested_views_bound_methods_threads_and_nonreused_keys() -> None:
             method()
     plot.preflight()
     assert old_checked_in_new_scope
+
+
+def test_component_layout_context_thread_and_expiry() -> None:
+    from lichtung_plot import Canvas, Element
+    from lichtung_plot.layout import BadgeLayout
+
+    saved, thread_errors = [], []
+    sentinel = TypeError("original iter exception")
+
+    class Trouble:
+        def __iter__(self):
+            raise sentinel
+
+    class DelegatingBadge:
+        def intrinsic(self, ctx): return BadgeLayout().intrinsic(ctx)
+
+        def measure(self, ctx, constraints):
+            if not saved:
+                saved.append(ctx)
+                def other_thread():
+                    try: ctx.child(0)
+                    except BaseException as exc: thread_errors.append(exc)
+                worker = threading.Thread(target=other_thread)
+                worker.start()
+                worker.join(10)
+                assert not worker.is_alive()
+                with pytest.raises(TypeError) as iter_err:
+                    ctx.finish((28.0, 8.0), Trouble())
+                assert iter_err.value is sentinel
+                ctx.measure_child(0, constraints)
+                def dup():
+                    yield ctx.place(0, (0.0, 0.0))
+                    yield ctx.place(0, (0.0, 0.0))
+                    raise AssertionError("advanced past duplicate")
+                with pytest.raises(RenderError, match="repeats"):
+                    ctx.finish((28.0, 8.0), dup())
+            return BadgeLayout().measure(ctx, constraints)
+
+    box = Element.rect(0.0, 0.0, 12.0, 8.0)
+    Canvas.grid(1, 1).panel(0, 0, Element.group([box, box]).layout(DelegatingBadge())).preflight()
+    assert len(thread_errors) == 1 and isinstance(thread_errors[0], RuntimeError) and "another thread" in str(thread_errors[0])
+    with pytest.raises(RuntimeError, match="no longer active"):
+        saved[0].child(0)

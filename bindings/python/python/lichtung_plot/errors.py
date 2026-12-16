@@ -74,6 +74,7 @@ class AddressRole(_Enum):
     CANVAS_ROW_TITLE = "canvas_row_title"
     CANVAS_RANGE_GROUP = "canvas_range_group"
     CANVAS_CELL = "canvas_cell"
+    CANVAS_FREE_PANEL = "canvas_free_panel"
     FACET_HEADER = "facet_header"
     FACET_ROW_TITLE = "facet_row_title"
     FACET_RANGE_GROUP = "facet_range_group"
@@ -133,6 +134,7 @@ class AddressRole(_Enum):
     PREFERENCE_METRIC = "preference_metric"
     TEXT = "text"
     GLYPH = "glyph"
+    COMPONENT_CHILD = "component_child"
 
 
 class FitKind(_Enum):
