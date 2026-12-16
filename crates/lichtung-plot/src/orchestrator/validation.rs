@@ -16,31 +16,6 @@ impl PlotDescription {
         !self.has_facets() && !matches!(self.kind(), PlotKind::Matrix | PlotKind::Marginal)
     }
 
-    fn validate_inset_slot(plot: &Self, is_child: bool) -> Result<(), Error> {
-        if (is_child || !plot.insets_spec().is_empty()) && !plot.is_single_scientific_area() {
-            let role = if is_child { "child" } else { "parent" };
-            return Err(Error::Data(
-                format!(
-                    "inset {role} must be a single scientific plotting area; faceted, Matrix and Marginal {role}s are unsupported"
-                )
-                .into(),
-            ));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn validate_inset_structure(&self) -> Result<(), Error> {
-        let mut stack = vec![(self, false)];
-        while let Some((plot, is_child)) = stack.pop() {
-            Self::validate_inset_slot(plot, is_child)?;
-            for inset in plot.insets_spec().iter().rev() {
-                crate::operation::check()?;
-                stack.push((&inset.child, true));
-            }
-        }
-        Ok(())
-    }
-
     pub(crate) fn validate_inset_attachment(&self, child: &PlotDescription) -> Result<(), Error> {
         if !self.is_single_scientific_area() {
             return Err(Error::Data(
@@ -54,12 +29,16 @@ impl PlotDescription {
                     .into(),
             ));
         }
-        child.validate_inset_structure()?;
         Ok(())
     }
 
     pub(crate) fn validate_configuration(&self, kind: PlotKind) -> Result<(), Error> {
-        let mut stack = vec![(self, kind, false)];
+        if self.insets_spec().is_empty() {
+            return self.validate_own_configuration(kind);
+        }
+        let mut stack = Vec::new();
+        crate::data::source::reserve_source(&mut stack, 1)?;
+        stack.push((self, kind, false));
         while let Some((plot, plot_kind, is_child)) = stack.pop() {
             if is_child && !plot.is_single_scientific_area() {
                 return Err(Error::Data(
@@ -75,7 +54,7 @@ impl PlotDescription {
             }
             plot.validate_own_configuration(plot_kind)?;
             for inset in plot.insets_spec().iter().rev() {
-                crate::operation::check()?;
+                crate::data::source::reserve_source(&mut stack, 1)?;
                 stack.push((&inset.child, inset.child.kind(), true));
             }
         }
