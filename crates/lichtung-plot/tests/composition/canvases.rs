@@ -927,3 +927,80 @@ fn responsive_nested_group_stack_failure_is_safe() -> lichtung_plot::Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
+) -> lichtung_plot::Result<()> {
+    use super::assets::rgba_png;
+    use lichtung_plot::{
+        composition::{ComposeOptions, Composite, ImageAsset, Placement},
+        coordinates::AxisSide,
+        layout::{ComponentOptions, PaintRole},
+        NumericFormat, Plot,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let theme = flat_theme()?;
+    let chart = || {
+        Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [0.0, 1.0]),
+        )
+        .theme(theme.clone())
+        .size(360, 240)
+    };
+    let base = ImageAsset::from_png_bytes(&rgba_png(20, 10, &[0, 255, 0, 255].repeat(200)))?;
+    let chip = ImageAsset::from_png_bytes(&rgba_png(4, 4, &[0, 0, 255, 255].repeat(16)))?;
+    let composite = Composite::with_options(
+        &base,
+        [Placement::at(&chip, (-3., -2.))?],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    let plot = chart().component_with(
+        &composite,
+        ComponentOptions::side(AxisSide::Right).gap(4.0)?,
+    )?;
+    let view = plot.get_components().get(0).unwrap();
+    assert!((view.get_gap() - 4.0).abs() < 1e-12);
+    assert_eq!(view.get_composite().map(Composite::width), Some(23.0));
+    assert!(chart()
+        .component(&composite)
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("explicit side"));
+    let carried = chart().component(view)?;
+    assert_eq!(
+        carried
+            .get_components()
+            .get(0)
+            .unwrap()
+            .get_composite()
+            .map(Composite::width),
+        Some(23.0)
+    );
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let supplier = chart().x_tick_format(NumericFormat::default().value_function(move |context| {
+        counter.fetch_add(1, Ordering::Relaxed);
+        context.format_builtin()
+    }));
+    let frozen = supplier.render()?;
+    let prepared = calls.load(Ordering::Relaxed);
+    assert!(prepared > 0);
+    let host =
+        chart().component_with(&frozen, ComponentOptions::side(AxisSide::Bottom).gap(2.0)?)?;
+    let output = host.render()?;
+    assert_eq!(calls.load(Ordering::Relaxed), prepared);
+    assert!(output
+        .layout_report()?
+        .paint_order()
+        .iter()
+        .any(|batch| batch.role() == PaintRole::FrozenPanel));
+    Ok(())
+}
