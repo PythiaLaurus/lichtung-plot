@@ -813,15 +813,10 @@ impl PyLegend {
         &self,
         py: Python<'_>,
     ) -> PyResult<(Legend, Vec<CallbackRoots>)> {
-        let mut roots = Vec::new();
-        roots
-            .try_reserve(self.roots.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for group in &self.roots {
-            callbacks::ensure_live(py, group)?;
-            roots.push(callbacks::clone_roots(py, group)?);
-        }
-        Ok((self.native.clone(), roots))
+        Ok((
+            self.native.clone(),
+            callbacks::snapshot_root_groups(py, &self.roots)?,
+        ))
     }
 
     pub(crate) fn from_parts(native: Legend, roots: Vec<CallbackRoots>) -> Self {
@@ -871,8 +866,7 @@ impl PyLegend {
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for group in groups {
             let group = group.bind(py).get();
-            callbacks::ensure_live(py, &group.roots)?;
-            roots.push(callbacks::clone_roots(py, &group.roots)?);
+            roots.push(callbacks::clone_live_roots(py, &group.roots)?);
         }
         Ok(Self { native, roots })
     }
@@ -896,10 +890,9 @@ impl PyLegend {
                     .try_reserve(groups.len())
                     .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
                 for (group, roots) in groups.iter().zip(&self.roots) {
-                    callbacks::ensure_live(py, roots)?;
                     let group = PyLegendGroup {
                         native: group.clone(),
-                        roots: callbacks::clone_roots(py, roots)?,
+                        roots: callbacks::clone_live_roots(py, roots)?,
                     };
                     items.push(Py::new(py, group)?);
                 }
@@ -1003,8 +996,7 @@ impl LegendContentRoots {
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for group in groups {
             let group = group.bind(py).get();
-            callbacks::ensure_live(py, &group.roots)?;
-            roots.push(callbacks::clone_roots(py, &group.roots)?);
+            roots.push(callbacks::clone_live_roots(py, &group.roots)?);
         }
         Ok(roots)
     }
@@ -1588,10 +1580,9 @@ impl PyLegendSymbol {
     }
 
     pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendSymbol, CallbackRoots)> {
-        callbacks::ensure_live(py, &self.roots)?;
         Ok((
             self.native.clone(),
-            callbacks::clone_roots(py, &self.roots)?,
+            callbacks::clone_live_roots(py, &self.roots)?,
         ))
     }
 
@@ -1797,10 +1788,9 @@ impl Eq for PyLegendEntry {}
 
 impl PyLegendEntry {
     pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendEntry, CallbackRoots)> {
-        callbacks::ensure_live(py, &self.roots)?;
         Ok((
             self.native.clone(),
-            callbacks::clone_roots(py, &self.roots)?,
+            callbacks::clone_live_roots(py, &self.roots)?,
         ))
     }
 
@@ -1870,10 +1860,9 @@ impl PyLegendGroup {
     }
 
     pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendGroup, CallbackRoots)> {
-        callbacks::ensure_live(py, &self.roots)?;
         Ok((
             self.native.clone(),
-            callbacks::clone_roots(py, &self.roots)?,
+            callbacks::clone_live_roots(py, &self.roots)?,
         ))
     }
 
@@ -1883,8 +1872,7 @@ impl PyLegendGroup {
 
     pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
         let content = PanelContent::try_from(&self.native).map_err(crate::native_error)?;
-        callbacks::ensure_live(py, &self.roots)?;
-        Ok((content, callbacks::clone_roots(py, &self.roots)?))
+        Ok((content, callbacks::clone_live_roots(py, &self.roots)?))
     }
 }
 

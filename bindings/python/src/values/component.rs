@@ -1,10 +1,11 @@
 //! Borrowed readback views for Plot GridLines, rails and text/guide components.
 
-use lichtung_plot::coordinates::GridLines;
+use lichtung_plot as core;
+use lichtung_plot::coordinates::{AxisSide, GridLines};
 use lichtung_plot::guides::{Legend, LegendEntry, LegendGroup, LegendSymbol};
-use lichtung_plot::layout::{ComponentOptions, TextPanel};
+use lichtung_plot::layout::{ComponentOptions, PlotComponent, PlotComponentRef, TextPanel};
 use lichtung_plot::{Element, Text};
-use pyo3::exceptions::{PyMemoryError, PyRuntimeError};
+use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::{PyTraverseError, PyVisit};
 
@@ -13,6 +14,7 @@ use super::numeric::{AxisRoots, PyGridLines};
 use super::text_owners::PyTextPanel;
 use super::{PyLegend, PyLegendEntry, PyLegendGroup, PyLegendSymbol, PyText};
 use crate::callbacks::{self, CallbackRoots};
+use crate::owner::ComponentRoots;
 
 /// Isolated snapshot of one declared Plot component and its callback roots.
 ///
@@ -68,13 +70,227 @@ pub(crate) struct PyPlotComponent {
     kind: Option<ComponentSnapshot>,
 }
 
+/// Validated native attachment and retained roots returned by a snapshot.
+pub(crate) struct ComponentAttachment {
+    pub(crate) component: PlotComponent,
+    pub(crate) roots: ComponentRoots,
+    pub(crate) options: Option<ComponentOptions>,
+}
+
+#[derive(Clone, Copy)]
+struct RailOptions {
+    side: Option<AxisSide>,
+    gap: Option<f64>,
+}
+
+impl RailOptions {
+    fn parse(side: Option<&str>, gap: Option<f64>) -> PyResult<Self> {
+        Ok(Self {
+            side: side
+                .map(|value| AxisSide::parse(value).map_err(crate::native_error))
+                .transpose()?,
+            gap,
+        })
+    }
+
+    fn is_explicit(self) -> bool {
+        self.side.is_some() || self.gap.is_some()
+    }
+
+    fn resolve(self, stored: Option<ComponentOptions>) -> PyResult<Option<ComponentOptions>> {
+        if !self.is_explicit() {
+            return Ok(stored);
+        }
+        let Some(side) = self
+            .side
+            .or_else(|| stored.map(|options| options.get_side()))
+        else {
+            return Ok(None);
+        };
+        let gap = self
+            .gap
+            .or_else(|| stored.map(|options| options.get_gap()))
+            .unwrap_or(0.0);
+        ComponentOptions::side(side)
+            .gap(gap)
+            .map(Some)
+            .map_err(crate::native_error)
+    }
+}
+
+fn rail_attachment<T>(
+    native: T,
+    roots: ComponentRoots,
+    stored: Option<ComponentOptions>,
+    rail: RailOptions,
+) -> PyResult<ComponentAttachment>
+where
+    PlotComponent: TryFrom<T, Error = core::Error>,
+{
+    let options = rail.resolve(stored)?;
+    let component = PlotComponent::try_from(native).map_err(crate::native_error)?;
+    Ok(ComponentAttachment {
+        component,
+        roots,
+        options,
+    })
+}
+
+fn component_mismatch() -> PyErr {
+    PyRuntimeError::new_err("plot component kinds do not match retained callback roots")
+}
+
+fn view_options(view: PlotComponentRef<'_>) -> PyResult<ComponentOptions> {
+    let side = view
+        .get_side()
+        .ok_or_else(|| PyRuntimeError::new_err("plot component is missing its rail side"))?;
+    ComponentOptions::side(side)
+        .gap(view.get_gap())
+        .map_err(crate::native_error)
+}
+
 fn cleared() -> PyErr {
     PyRuntimeError::new_err("this Plot component has been cleared by garbage collection")
 }
 
-fn clone_callback_roots(py: Python<'_>, roots: &CallbackRoots) -> PyResult<CallbackRoots> {
-    callbacks::ensure_live(py, roots)?;
-    callbacks::clone_roots(py, roots)
+impl ComponentSnapshot {
+    pub(crate) fn from_view(
+        py: Python<'_>,
+        view: PlotComponentRef<'_>,
+        roots: &ComponentRoots,
+    ) -> PyResult<Self> {
+        match roots {
+            ComponentRoots::GridLines(roots) => {
+                let Some(native) = view.get_grid_lines() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::GridLines {
+                    native: native.clone(),
+                    roots: roots.snapshot(py)?,
+                })
+            }
+            ComponentRoots::Element(roots) => {
+                let Some(native) = view.get_element() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::Element {
+                    native: Box::new(native.clone()),
+                    roots: callbacks::clone_live_roots(py, roots)?,
+                    options: Some(view_options(view)?),
+                })
+            }
+            ComponentRoots::Text => {
+                let Some(native) = view.get_text() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::Text {
+                    native: native.clone(),
+                    options: Some(view_options(view)?),
+                })
+            }
+            ComponentRoots::TextPanel => {
+                let Some(native) = view.get_text_panel() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::TextPanel {
+                    native: native.clone(),
+                    options: Some(view_options(view)?),
+                })
+            }
+            ComponentRoots::Legend(roots) => {
+                let Some(native) = view.get_legend() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::Legend {
+                    native: native.clone(),
+                    roots: callbacks::snapshot_root_groups(py, roots)?,
+                    options: Some(view_options(view)?),
+                })
+            }
+            ComponentRoots::LegendGroup(roots) => {
+                let Some(native) = view.get_legend_group() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::LegendGroup {
+                    native: native.clone(),
+                    roots: callbacks::clone_live_roots(py, roots)?,
+                    options: Some(view_options(view)?),
+                })
+            }
+            ComponentRoots::LegendEntry(roots) => {
+                let Some(native) = view.get_legend_entry() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::LegendEntry {
+                    native: native.clone(),
+                    roots: callbacks::clone_live_roots(py, roots)?,
+                    options: Some(view_options(view)?),
+                })
+            }
+            ComponentRoots::LegendSymbol(roots) => {
+                let Some(native) = view.get_legend_symbol() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::LegendSymbol {
+                    native: native.clone(),
+                    roots: callbacks::clone_live_roots(py, roots)?,
+                    options: Some(view_options(view)?),
+                })
+            }
+        }
+    }
+
+    pub(crate) fn into_attachment(
+        self,
+        side: Option<&str>,
+        gap: Option<f64>,
+    ) -> PyResult<ComponentAttachment> {
+        let rail = RailOptions::parse(side, gap)?;
+        match self {
+            Self::GridLines { native, roots } => {
+                let component = PlotComponent::try_from(native).map_err(crate::native_error)?;
+                let options = rail
+                    .is_explicit()
+                    .then(|| ComponentOptions::side(rail.side.unwrap_or(AxisSide::Right)));
+                Ok(ComponentAttachment {
+                    component,
+                    roots: ComponentRoots::GridLines(roots),
+                    options,
+                })
+            }
+            Self::Element {
+                native,
+                roots,
+                options,
+            } => rail_attachment(*native, ComponentRoots::Element(roots), options, rail),
+            Self::Text { native, options } => {
+                rail_attachment(native, ComponentRoots::Text, options, rail)
+            }
+            Self::TextPanel { native, options } => {
+                rail_attachment(native, ComponentRoots::TextPanel, options, rail)
+            }
+            Self::Legend {
+                native,
+                roots,
+                options,
+            } => rail_attachment(native, ComponentRoots::Legend(roots), options, rail),
+            Self::LegendGroup {
+                native,
+                roots,
+                options,
+            } => rail_attachment(native, ComponentRoots::LegendGroup(roots), options, rail),
+            Self::LegendEntry {
+                native,
+                roots,
+                options,
+            } => rail_attachment(native, ComponentRoots::LegendEntry(roots), options, rail),
+            Self::LegendSymbol {
+                native,
+                roots,
+                options,
+            } => rail_attachment(native, ComponentRoots::LegendSymbol(roots), options, rail),
+        }
+    }
 }
 
 impl PyPlotComponent {
@@ -96,14 +312,11 @@ impl PyPlotComponent {
                 native,
                 roots,
                 options,
-            } => {
-                callbacks::ensure_live(py, roots)?;
-                Ok(ComponentSnapshot::Element {
-                    native: native.clone(),
-                    roots: callbacks::clone_roots(py, roots)?,
-                    options: *options,
-                })
-            }
+            } => Ok(ComponentSnapshot::Element {
+                native: native.clone(),
+                roots: callbacks::clone_live_roots(py, roots)?,
+                options: *options,
+            }),
             ComponentSnapshot::Text { native, options } => Ok(ComponentSnapshot::Text {
                 native: native.clone(),
                 options: *options,
@@ -116,27 +329,18 @@ impl PyPlotComponent {
                 native,
                 roots,
                 options,
-            } => {
-                let mut copied = Vec::new();
-                copied
-                    .try_reserve(roots.len())
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                for group in roots {
-                    copied.push(clone_callback_roots(py, group)?);
-                }
-                Ok(ComponentSnapshot::Legend {
-                    native: native.clone(),
-                    roots: copied,
-                    options: *options,
-                })
-            }
+            } => Ok(ComponentSnapshot::Legend {
+                native: native.clone(),
+                roots: callbacks::snapshot_root_groups(py, roots)?,
+                options: *options,
+            }),
             ComponentSnapshot::LegendGroup {
                 native,
                 roots,
                 options,
             } => Ok(ComponentSnapshot::LegendGroup {
                 native: native.clone(),
-                roots: clone_callback_roots(py, roots)?,
+                roots: callbacks::clone_live_roots(py, roots)?,
                 options: *options,
             }),
             ComponentSnapshot::LegendEntry {
@@ -145,7 +349,7 @@ impl PyPlotComponent {
                 options,
             } => Ok(ComponentSnapshot::LegendEntry {
                 native: native.clone(),
-                roots: clone_callback_roots(py, roots)?,
+                roots: callbacks::clone_live_roots(py, roots)?,
                 options: *options,
             }),
             ComponentSnapshot::LegendSymbol {
@@ -154,7 +358,7 @@ impl PyPlotComponent {
                 options,
             } => Ok(ComponentSnapshot::LegendSymbol {
                 native: native.clone(),
-                roots: clone_callback_roots(py, roots)?,
+                roots: callbacks::clone_live_roots(py, roots)?,
                 options: *options,
             }),
         }
@@ -200,13 +404,10 @@ impl PyPlotComponent {
     /// Borrowed element declaration snapshot, or None for other components.
     fn get_element(&self, py: Python<'_>) -> PyResult<Option<PyElement>> {
         match self.kind()? {
-            ComponentSnapshot::Element { native, roots, .. } => {
-                callbacks::ensure_live(py, roots)?;
-                Ok(Some(PyElement::from_parts(
-                    native.as_ref().clone(),
-                    callbacks::clone_roots(py, roots)?,
-                )))
-            }
+            ComponentSnapshot::Element { native, roots, .. } => Ok(Some(PyElement::from_parts(
+                native.as_ref().clone(),
+                callbacks::clone_live_roots(py, roots)?,
+            ))),
             _ => Ok(None),
         }
     }
@@ -243,16 +444,10 @@ impl PyPlotComponent {
     /// Borrowed independent legend declaration snapshot, or None for other components.
     fn get_legend(&self, py: Python<'_>) -> PyResult<Option<PyLegend>> {
         match self.kind()? {
-            ComponentSnapshot::Legend { native, roots, .. } => {
-                let mut copied = Vec::new();
-                copied
-                    .try_reserve(roots.len())
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                for group in roots {
-                    copied.push(clone_callback_roots(py, group)?);
-                }
-                Ok(Some(PyLegend::from_parts(native.clone(), copied)))
-            }
+            ComponentSnapshot::Legend { native, roots, .. } => Ok(Some(PyLegend::from_parts(
+                native.clone(),
+                callbacks::snapshot_root_groups(py, roots)?,
+            ))),
             _ => Ok(None),
         }
     }
@@ -261,7 +456,7 @@ impl PyPlotComponent {
     fn get_legend_group(&self, py: Python<'_>) -> PyResult<Option<PyLegendGroup>> {
         match self.kind()? {
             ComponentSnapshot::LegendGroup { native, roots, .. } => Ok(Some(
-                PyLegendGroup::from_parts(native.clone(), clone_callback_roots(py, roots)?),
+                PyLegendGroup::from_parts(native.clone(), callbacks::clone_live_roots(py, roots)?),
             )),
             _ => Ok(None),
         }
@@ -271,7 +466,7 @@ impl PyPlotComponent {
     fn get_legend_entry(&self, py: Python<'_>) -> PyResult<Option<PyLegendEntry>> {
         match self.kind()? {
             ComponentSnapshot::LegendEntry { native, roots, .. } => Ok(Some(
-                PyLegendEntry::from_parts(native.clone(), clone_callback_roots(py, roots)?),
+                PyLegendEntry::from_parts(native.clone(), callbacks::clone_live_roots(py, roots)?),
             )),
             _ => Ok(None),
         }
@@ -281,7 +476,7 @@ impl PyPlotComponent {
     fn get_legend_symbol(&self, py: Python<'_>) -> PyResult<Option<PyLegendSymbol>> {
         match self.kind()? {
             ComponentSnapshot::LegendSymbol { native, roots, .. } => Ok(Some(
-                PyLegendSymbol::from_parts(native.clone(), clone_callback_roots(py, roots)?),
+                PyLegendSymbol::from_parts(native.clone(), callbacks::clone_live_roots(py, roots)?),
             )),
             _ => Ok(None),
         }

@@ -44,6 +44,41 @@ pub(crate) fn ensure_live(py: Python<'_>, roots: &[Py<CallbackHolder>]) -> PyRes
     Ok(())
 }
 
+/// Clone one root set after confirming every holder in it is still live.
+pub(crate) fn clone_live_roots(
+    py: Python<'_>,
+    roots: &[Py<CallbackHolder>],
+) -> PyResult<CallbackRoots> {
+    ensure_live(py, roots)?;
+    clone_roots(py, roots)
+}
+
+/// Clone a per-group root table without changing liveness semantics.
+pub(crate) fn clone_root_groups(
+    py: Python<'_>,
+    groups: &[CallbackRoots],
+) -> PyResult<Vec<CallbackRoots>> {
+    let mut copied = Vec::new();
+    copied
+        .try_reserve(groups.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for group in groups {
+        copied.push(clone_roots(py, group)?);
+    }
+    Ok(copied)
+}
+
+/// Clone a per-group root table after confirming every group is still live.
+pub(crate) fn snapshot_root_groups(
+    py: Python<'_>,
+    groups: &[CallbackRoots],
+) -> PyResult<Vec<CallbackRoots>> {
+    for group in groups {
+        ensure_live(py, group)?;
+    }
+    clone_root_groups(py, groups)
+}
+
 /// Snapshot every source once, handing off owned natives and cloned roots separately.
 pub(crate) fn snapshot_many<Source, T>(
     py: Python<'_>,

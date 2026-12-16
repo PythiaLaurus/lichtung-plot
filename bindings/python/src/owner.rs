@@ -15,7 +15,7 @@ use pyo3::prelude::*;
 use pyo3::PyTraverseError;
 use pyo3::PyVisit;
 
-use crate::callbacks::{clone_roots, CallbackRoots};
+use crate::callbacks::{clone_root_groups, clone_roots, CallbackRoots};
 use crate::values::numeric::AxisRoots;
 
 // The single exact-family inventory drives compile-time dispatch. Scientific
@@ -189,13 +189,6 @@ impl ComponentRoots {
         }
     }
 
-    pub(crate) fn element_roots(&self) -> Option<&CallbackRoots> {
-        match self {
-            Self::Element(roots) => Some(roots),
-            _ => None,
-        }
-    }
-
     fn root_groups(&self) -> ComponentRootsIter<'_> {
         match self {
             Self::GridLines(roots) => ComponentRootsIter::GridLines(roots.groups().into_iter()),
@@ -214,16 +207,7 @@ impl ComponentRoots {
             Self::Element(roots) => Ok(Self::Element(clone_roots(py, roots)?)),
             Self::Text => Ok(Self::Text),
             Self::TextPanel => Ok(Self::TextPanel),
-            Self::Legend(roots) => {
-                let mut copied = Vec::new();
-                copied
-                    .try_reserve(roots.len())
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                for roots in roots {
-                    copied.push(clone_roots(py, roots)?);
-                }
-                Ok(Self::Legend(copied))
-            }
+            Self::Legend(roots) => Ok(Self::Legend(clone_root_groups(py, roots)?)),
             Self::LegendGroup(roots) => Ok(Self::LegendGroup(clone_roots(py, roots)?)),
             Self::LegendEntry(roots) => Ok(Self::LegendEntry(clone_roots(py, roots)?)),
             Self::LegendSymbol(roots) => Ok(Self::LegendSymbol(clone_roots(py, roots)?)),
