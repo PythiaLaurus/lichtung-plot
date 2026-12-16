@@ -1,6 +1,9 @@
 //! Exact native configurations with Python references owned at their real roots.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 use lichtung_plot::{
     coordinates::{AxisRef, AxisTickPolicy},
@@ -254,13 +257,31 @@ impl Drop for InsetRouteNode {
 #[derive(Clone)]
 enum InsetRootKey {
     Route(Arc<InsetRouteNode>),
-    Path(PanelPath),
+    Path {
+        prefix: Option<Arc<InsetRouteNode>>,
+        base: Arc<PanelPath>,
+    },
 }
 
 impl InsetRootKey {
     fn materialize(&self) -> PanelPath {
         match self {
-            Self::Path(path) => path.clone(),
+            Self::Path { prefix: None, base } => base.as_ref().clone(),
+            Self::Path {
+                prefix: Some(prefix),
+                base,
+            } => {
+                let mut path = PanelPath::root();
+                let mut node = prefix.as_ref();
+                loop {
+                    path = path.inset(node.slot);
+                    match node.rest.as_deref() {
+                        Some(rest) => node = rest,
+                        None => break,
+                    }
+                }
+                path.prefixed(base.as_ref())
+            }
             Self::Route(route) => {
                 let mut path = PanelPath::root();
                 let mut node = route.as_ref();
@@ -276,20 +297,19 @@ impl InsetRootKey {
         }
     }
 
-    fn matches(&self, panel: &PanelPath) -> bool {
-        match self {
-            Self::Path(path) => path == panel,
-            Self::Route(_) => &self.materialize() == panel,
-        }
-    }
-
     fn prefixed_with_slot(&self, slot: usize) -> Self {
         match self {
             Self::Route(route) => Self::Route(Arc::new(InsetRouteNode {
                 slot,
                 rest: Some(Arc::clone(route)),
             })),
-            Self::Path(path) => Self::Path(PanelPath::root().inset(slot).prefixed(path)),
+            Self::Path { prefix, base } => Self::Path {
+                prefix: Some(Arc::new(InsetRouteNode {
+                    slot,
+                    rest: prefix.clone(),
+                })),
+                base: Arc::clone(base),
+            },
         }
     }
 }
@@ -304,6 +324,7 @@ struct PlotRoots {
     root: PlotScopeRoots,
     insets: Vec<PlotInsetRoots>,
     root_insets: usize,
+    lookup: OnceLock<HashMap<PanelPath, usize>>,
 }
 
 #[derive(Default)]
@@ -346,6 +367,7 @@ impl PlotRoots {
             });
         }
         target.root_insets = self.root_insets;
+        target.lookup = OnceLock::new();
         Ok(())
     }
 
@@ -397,6 +419,17 @@ impl PlotRoots {
         self.root_insets
             .checked_add(1)
             .ok_or_else(|| PyMemoryError::new_err("inset declaration count overflows storage"))?;
+        if let Some(lookup) = self.lookup.get_mut() {
+            lookup
+                .try_reserve(incoming.insets.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            let start = self.insets.len();
+            for (offset, entry) in incoming.insets.iter().enumerate() {
+                lookup
+                    .entry(entry.key.materialize())
+                    .or_insert(start + offset);
+            }
+        }
         Ok(())
     }
 
@@ -406,7 +439,11 @@ impl PlotRoots {
     }
 
     fn prune_empty_insets(&mut self) {
+        let before = self.insets.len();
         self.insets.retain(|entry| !entry.roots.is_empty());
+        if self.insets.len() != before {
+            self.lookup = OnceLock::new();
+        }
     }
 
     fn capture_for_canvas(&self, py: Python<'_>) -> PyResult<RootCapture> {
@@ -521,44 +558,97 @@ impl PlotRoots {
         self.root_insets
     }
 
-    fn roots_at(&self, panel: &PanelPath) -> Option<&PlotScopeRoots> {
-        if panel.is_root() {
-            Some(&self.root)
-        } else {
-            self.insets
-                .iter()
-                .find(|entry| entry.key.matches(panel))
-                .map(|entry| &entry.roots)
+    fn build_lookup(&self) -> PyResult<HashMap<PanelPath, usize>> {
+        let mut lookup = HashMap::new();
+        lookup
+            .try_reserve(self.insets.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (index, entry) in self.insets.iter().enumerate() {
+            lookup.entry(entry.key.materialize()).or_insert(index);
         }
+        Ok(lookup)
     }
 
-    fn roots_at_mut(&mut self, panel: &PanelPath) -> Option<&mut PlotScopeRoots> {
-        if panel.is_root() {
-            Some(&mut self.root)
-        } else {
-            self.insets
-                .iter_mut()
-                .find(|entry| entry.key.matches(panel))
-                .map(|entry| &mut entry.roots)
+    fn lookup(&self) -> PyResult<&HashMap<PanelPath, usize>> {
+        if let Some(lookup) = self.lookup.get() {
+            return Ok(lookup);
         }
+        let lookup = self.build_lookup()?;
+        Ok(self.lookup.get_or_init(|| lookup))
+    }
+
+    fn prepare_lookup(&self) -> PyResult<()> {
+        if self.lookup.get().is_some() || self.insets.is_empty() {
+            return Ok(());
+        }
+        let lookup = self.build_lookup()?;
+        let _ = self.lookup.get_or_init(|| lookup);
+        Ok(())
+    }
+
+    fn lookup_index(&self, panel: &PanelPath) -> PyResult<Option<usize>> {
+        if self.insets.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.lookup()?.get(panel).copied())
+    }
+
+    fn roots_at(&self, panel: &PanelPath) -> PyResult<Option<&PlotScopeRoots>> {
+        if panel.is_root() {
+            return Ok(Some(&self.root));
+        }
+        let Some(index) = self.lookup_index(panel)? else {
+            return Ok(None);
+        };
+        Ok(self.insets.get(index).map(|entry| &entry.roots))
+    }
+
+    fn roots_at_mut(&mut self, panel: &PanelPath) -> PyResult<Option<&mut PlotScopeRoots>> {
+        if panel.is_root() {
+            return Ok(Some(&mut self.root));
+        }
+        let Some(index) = self.lookup_index(panel)? else {
+            return Ok(None);
+        };
+        Ok(self.insets.get_mut(index).map(|entry| &mut entry.roots))
     }
 
     fn roots_at_mut_or_insert(&mut self, panel: &PanelPath) -> PyResult<&mut PlotScopeRoots> {
         if panel.is_root() {
             return Ok(&mut self.root);
         }
-        if let Some(index) = self
-            .insets
-            .iter()
-            .position(|entry| entry.key.matches(panel))
-        {
+        if let Some(index) = self.lookup_index(panel)? {
             return Ok(&mut self.insets[index].roots);
         }
         self.insets
             .try_reserve(1)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let index = self.insets.len();
+        if self.lookup.get().is_none() {
+            let mut lookup = HashMap::new();
+            lookup
+                .try_reserve(self.insets.len() + 1)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            for (i, entry) in self.insets.iter().enumerate() {
+                lookup.entry(entry.key.materialize()).or_insert(i);
+            }
+            lookup.insert(panel.clone(), index);
+            let _ = self.lookup.set(lookup);
+        } else {
+            let lookup = self
+                .lookup
+                .get_mut()
+                .expect("lookup was checked initialized");
+            lookup
+                .try_reserve(1)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            lookup.insert(panel.clone(), index);
+        }
         self.insets.push(PlotInsetRoots {
-            key: InsetRootKey::Path(panel.clone()),
+            key: InsetRootKey::Path {
+                prefix: None,
+                base: Arc::new(panel.clone()),
+            },
             roots: PlotScopeRoots::default(),
         });
         Ok(&mut self
@@ -938,9 +1028,14 @@ impl PlotScopeRoots {
                         .try_reserve(incoming.len())
                         .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
                 } else {
+                    let mut roots = Vec::new();
+                    roots
+                        .try_reserve(incoming.len())
+                        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
                     self.layer_extra
                         .try_reserve(1)
                         .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                    self.layer_extra.insert(*slot_id, roots);
                 }
             }
             CallbackSlot::AppendExtra if !incoming.is_empty() => {

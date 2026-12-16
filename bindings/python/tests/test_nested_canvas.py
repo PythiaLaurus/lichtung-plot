@@ -213,8 +213,11 @@ def test_inset_snapshots_child_roots_and_rejects_reentrant_rect_atomically():
     with pytest.raises(RuntimeError, match="stale"):
         parent.inset(other, rect=(Reentrant(), 0.1, 0.4, 0.4))
     assert parent.get_theme() == lp.Theme.publication()
-    assert out.layout_report().rect(RectRef.panel(child_path)).width > 0
-    del parent, out, other
+    rerendered = parent.render()
+    assert rerendered.layout_report().rect(RectRef.panel(child_path)).width > 0
+    with pytest.raises(DataError):
+        rerendered.layout_report().rect(RectRef.panel(PanelPath.root().inset(1)))
+    del parent, out, rerendered, other
     gc.collect()
     assert forward_ref() is None
 

@@ -2239,7 +2239,7 @@ owner_api! {
         ) {
             let declaration = reference.native.declaration();
             let panel = declaration.panel();
-            if let Some(roots) = self.roots.roots_at(panel) {
+            if let Some(roots) = self.roots.roots_at(panel)? {
                 match reference.native.layer_slot() {
                     core::elements::LayerSlot::Primary => {
                         crate::callbacks::clone_roots(
@@ -2276,7 +2276,7 @@ owner_api! {
         let snap = all_families!(call_configs, native.as_ref(), config => config.native.read_element(&reference.native)).map_err(crate::native_error)?;
         let declaration = reference.native.declaration();
         let panel = declaration.panel();
-        let roots = match self.roots.roots_at(panel) {
+        let roots = match self.roots.roots_at(panel)? {
             Some(scope) => scope.own_pins(py)?,
             None => Vec::new(),
         };
@@ -2353,6 +2353,9 @@ owner_api! {
                     "plot changed during configuration preparation; the stale edit was not committed",
                 ));
             }
+            if pc_targets.iter().any(|(panel, _)| !panel.is_root()) {
+                owner.roots.prepare_lookup()?;
+            }
             if let Some(payloads) = incoming_roots.as_ref() {
                 for ((panel, slot), payload) in pc_targets.iter().zip(payloads.iter()) {
                     if payload.is_empty() {
@@ -2369,7 +2372,7 @@ owner_api! {
                 .take()
                 .expect("prepared element roots are committed once");
             for ((panel, slot), payload) in pc_targets.into_iter().zip(payloads) {
-                let old = if let Some(scope) = owner.roots.roots_at_mut(&panel) {
+                let old = if let Some(scope) = owner.roots.roots_at_mut(&panel)? {
                     scope.replace(slot, payload)
                 } else {
                     debug_assert!(payload.is_empty());
@@ -2436,6 +2439,9 @@ owner_api! {
                     "plot changed during configuration preparation; the stale edit was not committed",
                 ));
             }
+            if !target_panel.is_root() {
+                owner.roots.prepare_lookup()?;
+            }
             if incoming_roots
                 .as_ref()
                 .is_some_and(|roots| !roots.is_empty())
@@ -2447,7 +2453,7 @@ owner_api! {
                         &target_slot,
                         incoming_roots.as_ref().expect("prepared callback roots"),
                     )?;
-            } else if let Some(scope) = owner.roots.roots_at_mut(&target_panel) {
+            } else if let Some(scope) = owner.roots.roots_at_mut(&target_panel)? {
                 scope.prepare_slot(
                     &target_slot,
                     incoming_roots.as_ref().expect("prepared callback roots"),
@@ -2458,7 +2464,7 @@ owner_api! {
                 .take()
                 .expect("prepared callback roots are committed once");
             let (old_roots, old_pc) = if let Some(scope) =
-                owner.roots.roots_at_mut(&target_panel)
+                owner.roots.roots_at_mut(&target_panel)?
             {
                 let old_roots = scope.replace(target_slot, payload);
                 let old_pc = clear_layer_pc
@@ -2531,6 +2537,10 @@ owner_api! {
                 inset_layers.insert(panel, ids);
             }
         }
+        if !inset_layers.is_empty() {
+            let owner = slf.try_borrow()?;
+            owner.roots.prepare_lookup()?;
+        }
         Self::update(slf, |native| {
             macro_rules! remove_all {
                 ([$($kind:ident),+] $val:expr) => {
@@ -2551,7 +2561,7 @@ owner_api! {
                 let remaining = Self::active_layer_slots(native.as_ref());
                 retired.extend(owner.roots.retain_layers(&remaining));
                 for (panel, ids) in inset_layers {
-                    if let Some(scope) = owner.roots.roots_at_mut(&panel) {
+                    if let Some(scope) = owner.roots.roots_at_mut(&panel)? {
                         retired.extend(scope.remove_layers(&ids));
                     }
                 }
