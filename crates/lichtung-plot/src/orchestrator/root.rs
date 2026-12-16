@@ -82,6 +82,11 @@ pub(crate) struct CanvasHeaderSource {
     pub(crate) declaration: usize,
 }
 
+pub(crate) type CanvasSecondaryRangeEntry = (crate::coordinates::AxisRef, (f64, f64));
+pub(crate) type CanvasSecondaryRangeList = Vec<CanvasSecondaryRangeEntry>;
+pub(crate) type CanvasSecondaryRangeTable =
+    std::collections::HashMap<usize, CanvasSecondaryRangeList>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PreparedGridLineSource {
     Standalone,
@@ -102,11 +107,24 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) y_range_groups: Vec<Vec<PlotOccurrenceId>>,
     /// Merged direct-panel alignment equivalence classes, indexed by primary axis (X, Y).
     pub(crate) alignment_groups: [Vec<Vec<usize>>; 2],
-    pub(crate) x_tick_groups: Vec<Vec<PlotOccurrenceId>>,
-    pub(crate) y_tick_groups: Vec<Vec<PlotOccurrenceId>>,
-    pub(crate) secondary_tick_groups: Vec<(crate::coordinates::AxisRef, Vec<PlotOccurrenceId>)>,
-    pub(crate) secondary_ranges:
-        std::collections::HashMap<(usize, crate::coordinates::AxisRef), (f64, f64)>,
+    pub(crate) x_tick_groups:
+        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+    pub(crate) y_tick_groups:
+        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+    pub(crate) secondary_tick_groups:
+        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+    pub(crate) secondary_ranges: CanvasSecondaryRangeTable,
+    /// Direct actual slot/axis lookup for mounted shared tick groups.
+    pub(crate) shared_tick_groups_by_slot: std::collections::HashMap<
+        (usize, crate::coordinates::AxisRef),
+        std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>,
+    >,
+    /// Per-level shared range-group indices keyed by actual plot slot.
+    pub(crate) x_group_index_by_slot: std::collections::HashMap<usize, usize>,
+    pub(crate) y_group_index_by_slot: std::collections::HashMap<usize, usize>,
+    /// Once-per-round resolved shared destinations read by every member assignment.
+    pub(crate) x_group_domains: std::sync::Mutex<Vec<(f64, f64)>>,
+    pub(crate) y_group_domains: std::sync::Mutex<Vec<(f64, f64)>>,
     /// Shortest available CSS pixel span per `(panel_slot, side)` (`0=X, 1=Y`) for `RangeShare::Ticks`.
     pub(crate) tick_spans: std::sync::Mutex<std::collections::HashMap<(usize, usize), f64>>,
     /// Shortest available CSS pixel span per `(panel_slot, AxisRef)` for secondary `RangeShare::Ticks`.
@@ -312,6 +330,9 @@ pub(crate) enum CanvasAnchor {
 pub(crate) struct PlotIntrinsics {
     kind: PlotIntrinsicKind,
     rails: std::sync::OnceLock<crate::canvas::element_panel::PlotRailSet>,
+    projections: crate::layout::interior::coordinate::ProjectionCache,
+    rail_layouts: crate::layout::rail::PlotRailLayoutCache,
+    outside_guides: crate::decorations::plan::OutsideGuideCache,
 }
 
 #[derive(Debug)]
@@ -339,6 +360,9 @@ impl PlotIntrinsics {
         Self {
             kind,
             rails: std::sync::OnceLock::new(),
+            projections: crate::layout::interior::coordinate::ProjectionCache::new(),
+            rail_layouts: crate::layout::rail::PlotRailLayoutCache::new(),
+            outside_guides: crate::decorations::plan::OutsideGuideCache::new(),
         }
     }
 
@@ -348,6 +372,18 @@ impl PlotIntrinsics {
 
     pub(crate) fn rail_set(&self) -> Option<&crate::canvas::element_panel::PlotRailSet> {
         self.rails.get()
+    }
+
+    pub(crate) fn projection_cache(&self) -> &crate::layout::interior::coordinate::ProjectionCache {
+        &self.projections
+    }
+
+    pub(crate) fn rail_layout_cache(&self) -> &crate::layout::rail::PlotRailLayoutCache {
+        &self.rail_layouts
+    }
+
+    pub(crate) fn outside_guide_cache(&self) -> &crate::decorations::plan::OutsideGuideCache {
+        &self.outside_guides
     }
 }
 

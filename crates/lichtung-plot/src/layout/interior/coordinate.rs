@@ -321,6 +321,126 @@ pub(crate) fn terminal_parallel_minimum(
     crate::layout::kernel::required_length(parallel + 2.0 * crate::layout::panel::LABEL_CLEARANCE)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProjectionViewKey {
+    panel: [u64; 4],
+    ranges: [(u64, u64); 2],
+    categories: [Option<usize>; 2],
+}
+
+impl ProjectionViewKey {
+    fn new(
+        panel: crate::layout::PixelRect,
+        ranges: [(f64, f64); 2],
+        categories: [Option<usize>; 2],
+    ) -> Self {
+        Self {
+            panel: [
+                panel.x0.to_bits(),
+                panel.x1.to_bits(),
+                panel.y0.to_bits(),
+                panel.y1.to_bits(),
+            ],
+            ranges: ranges.map(|(lower, upper)| (lower.to_bits(), upper.to_bits())),
+            categories,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct ProjectionCacheState {
+    round: Option<usize>,
+    entries: Vec<(ProjectionViewKey, Projection)>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ProjectionCache {
+    state: std::sync::Mutex<ProjectionCacheState>,
+}
+
+impl ProjectionCache {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+}
+
+pub(crate) fn projection_for_panel_cached(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    cache: &ProjectionCache,
+    round: usize,
+    panel: crate::layout::PixelRect,
+    ranges: [(f64, f64); 2],
+    categories: [Option<usize>; 2],
+) -> Result<Projection, crate::Error> {
+    crate::operation::check()?;
+    let key = ProjectionViewKey::new(panel, ranges, categories);
+    {
+        let state = cache.state.lock().map_err(|_| {
+            crate::Error::Render("Plot projection cache synchronization failed".into())
+        })?;
+        if state.round == Some(round) {
+            if let Some((_, projection)) = state.entries.iter().find(|(cached, _)| *cached == key) {
+                return Ok(projection.clone());
+            }
+        }
+    }
+    let projection = projection_for_panel(registered, panel, ranges, categories)?;
+    crate::operation::check()?;
+    let mut state = cache
+        .state
+        .lock()
+        .map_err(|_| crate::Error::Render("Plot projection cache synchronization failed".into()))?;
+    if state.round != Some(round) {
+        state.round = Some(round);
+        state.entries.clear();
+    }
+    if let Some((_, cached)) = state.entries.iter().find(|(cached, _)| *cached == key) {
+        return Ok(cached.clone());
+    }
+    state.entries.try_reserve(1).map_err(|error| {
+        crate::Error::Render(format!("Plot projection cache reservation failed: {error}").into())
+    })?;
+    state.entries.push((key, projection.clone()));
+    Ok(projection)
+}
+
+pub(crate) fn projection_for_panel(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    panel: crate::layout::PixelRect,
+    ranges: [(f64, f64); 2],
+    categories: [Option<usize>; 2],
+) -> Result<Projection, crate::Error> {
+    let source = registered.source;
+    let panel_path = registered.scope.panel_path();
+    let orig_facet = registered.scope.numeric_owner.original_facet.as_ref();
+    let (horiz, _, _, _) = source.effective_primary_axis_spec(0, orig_facet, &panel_path);
+    let (vert, _, _, _) = source.effective_primary_axis_spec(1, orig_facet, &panel_path);
+    let forest_log10 = source.kind() == crate::plots::PlotKind::Forest
+        && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10;
+    let x_scale = if forest_log10 {
+        crate::coordinates::AxisScale::Linear
+    } else {
+        horiz.scale
+    };
+    let y_scale = vert.scale;
+    let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
+        panel.as_tuple(),
+        registered,
+    );
+    Projection::new(ranges[0], ranges[1], inset_box)
+        .with_categories(categories)
+        .with_axis_transforms(
+            x_scale,
+            y_scale,
+            horiz.reversed,
+            vert.reversed,
+            horiz.breaks,
+            vert.breaks,
+            source.aspect_spec(),
+        )?
+        .with_coordinates(source.coordinates_spec())
+}
+
 impl InteriorRoute {
     #[expect(
         clippy::too_many_lines,
@@ -415,33 +535,15 @@ impl InteriorRoute {
         let eff_specs = [horiz_spec, vert_spec];
         let eff_visible = [horiz_visible, vert_visible];
         let eff_touched = [horiz_touched, vert_touched];
-        let forest_log10 = source.kind() == crate::plots::PlotKind::Forest
-            && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10;
-        let x_scale = if forest_log10 {
-            crate::coordinates::AxisScale::Linear
-        } else {
-            eff_specs[0].scale.clone()
-        };
-        let y_scale = eff_specs[1].scale.clone();
-        let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
-            panel.as_tuple(),
+        let projection = projection_for_panel_cached(
             context.registered,
-        );
-        let projection = Projection::new(x_range?, y_range?, inset_box)
-            .with_categories(
-                [inputs.categories(0), inputs.categories(1)]
-                    .map(|categories| categories.map(|categories| categories.raw.len())),
-            )
-            .with_axis_transforms(
-                x_scale,
-                y_scale,
-                eff_specs[0].reversed,
-                eff_specs[1].reversed,
-                eff_specs[0].breaks.clone(),
-                eff_specs[1].breaks.clone(),
-                source.aspect_spec(),
-            )?
-            .with_coordinates(source.coordinates_spec())?;
+            context.intrinsic().projection_cache(),
+            context.assignment.local.round,
+            panel,
+            [x_range?, y_range?],
+            [inputs.categories(0), inputs.categories(1)]
+                .map(|categories| categories.map(|categories| categories.raw.len())),
+        )?;
 
         let mut keys = [None, None];
         let domains = [inputs.categories(0), inputs.categories(1)].map(|categories| {
@@ -503,17 +605,73 @@ impl InteriorRoute {
                     && !has_exact_ticks
                     && authored_override.is_none()
                 {
-                    (
+                    let binding = context.registered.axis_numeric_binding(context.operation)?;
+                    let plan = if let Some(group) = assigned.domain.shared_tick_group.as_ref() {
+                        let shared_proj = assigned
+                            .domain
+                            .shared_tick_span
+                            .filter(|s| s.is_finite() && *s > 0.0)
+                            .map(|span| projection.with_axis_span(true, span));
+                        let eff_projection = shared_proj.as_ref().unwrap_or(&projection);
+                        let view = crate::orchestrator::shared_ticks::SharedTickView::new(
+                            assigned.domain.extent,
+                            assigned.domain.provenance,
+                            eff_projection.panel_box().width(),
+                            true,
+                            base.source.temporal.as_ref(),
+                        );
+                        let operation = context.operation;
+                        group
+                            .major
+                            .resolve(
+                                &group.owner,
+                                view,
+                                |owner| -> std::result::Result<
+                                    (
+                                        crate::layout::NumericTickPlan,
+                                        Vec<crate::coordinates::AxisValue>,
+                                    ),
+                                    PlanError,
+                                > {
+                                    let shared = crate::numeric::source::NumericBinding::shared(
+                                        &operation.root_identity(),
+                                        operation,
+                                        owner,
+                                    )
+                                    .map_err(PlanError::Fatal)?;
+                                    let log_panel = if shared_proj.is_some() {
+                                        crate::layout::PixelRect::new(
+                                            panel.x0,
+                                            panel.x0 + eff_projection.panel_box().width(),
+                                            panel.y0,
+                                            panel.y1,
+                                        )
+                                    } else {
+                                        panel
+                                    };
+                                    let plan = crate::plots::interval_estimate::log_tick_plan(
+                                        projection.x_range(),
+                                        assigned,
+                                        log_panel,
+                                        request,
+                                        context.fit_scope(),
+                                        shared,
+                                    )?;
+                                    Ok((plan, Vec::new()))
+                                },
+                            )?
+                            .0
+                    } else {
                         crate::plots::interval_estimate::log_tick_plan(
                             projection.x_range(),
                             assigned,
                             panel,
                             request,
                             context.fit_scope(),
-                            context.registered.axis_numeric_binding(context.operation)?,
-                        )?,
-                        Vec::new(),
-                    )
+                            binding,
+                        )?
+                    };
+                    (plan, Vec::new())
                 } else {
                     assigned.layout_ticks_with_override_values(
                         supplied,
@@ -533,19 +691,111 @@ impl InteriorRoute {
                 };
                 let authored = authored_override
                     .unwrap_or_else(|| base.authored().expect("coordinate authored intent"));
-                let minor = Axis::minor_records(
-                    authored,
-                    &ticks.ticks,
-                    &projection,
-                    side,
-                    assigned.domain.provenance,
-                    eff_visible[side]
-                        && inputs.categories(side).is_none()
-                        && base.source.temporal.is_none(),
-                    tick_labels_visible,
-                    request,
-                    || context.registered.axis_numeric_binding(context.operation),
-                )?;
+                let minor_enabled = eff_visible[side]
+                    && inputs.categories(side).is_none()
+                    && base.source.temporal.is_none();
+                let minor = if authored_override.is_none() {
+                    if let Some(group) = assigned.domain.shared_tick_group.as_ref() {
+                        let shared_proj = assigned
+                            .domain
+                            .shared_tick_span
+                            .filter(|s| s.is_finite() && *s > 0.0)
+                            .map(|span| {
+                                projection.with_axis_span(
+                                    if side == 0 {
+                                        AxisSide::Bottom
+                                    } else {
+                                        AxisSide::Left
+                                    } == AxisSide::Bottom,
+                                    span,
+                                )
+                            });
+                        let eff_projection = shared_proj.as_ref().unwrap_or(&projection);
+                        let span = if side == 0 {
+                            eff_projection.panel_box().width()
+                        } else {
+                            eff_projection.panel_box().height()
+                        };
+                        let major_view = crate::orchestrator::shared_ticks::SharedTickView::new(
+                            assigned.domain.extent,
+                            assigned.domain.provenance,
+                            span,
+                            base.source.temporal.is_some() && tick_labels_visible,
+                            base.source.temporal.as_ref(),
+                        );
+                        let show_minor_labels =
+                            tick_labels_visible && authored.minor_ticks.labels_visible();
+                        let minor_view = crate::orchestrator::shared_ticks::SharedMinorView::new(
+                            major_view,
+                            minor_enabled,
+                            show_minor_labels,
+                        );
+                        let operation = context.operation;
+                        let plan = group.minor.resolve(
+                            &group.owner,
+                            minor_view,
+                            |owner| -> std::result::Result<
+                                crate::orchestrator::shared_ticks::SharedMinorPlan,
+                                PlanError,
+                            > {
+                                let binding = crate::numeric::source::NumericBinding::shared(
+                                    &operation.root_identity(),
+                                    operation,
+                                    owner,
+                                )
+                                .map_err(PlanError::Fatal)?;
+                                let records = Axis::minor_records(
+                                    authored,
+                                    &ticks.ticks,
+                                    &projection,
+                                    side,
+                                    assigned.domain.provenance,
+                                    minor_enabled,
+                                    tick_labels_visible,
+                                    request,
+                                    || Ok(binding),
+                                )?;
+                                crate::orchestrator::shared_ticks::SharedMinorPlan::from_records(
+                                    records,
+                                )
+                                .map_err(PlanError::Fatal)
+                            },
+                        )?;
+                        if show_minor_labels {
+                            if let Some(set) = &plan.numeric {
+                                set.admit_explanation(
+                                    request,
+                                    &request.typography.axes.tick_label,
+                                )?;
+                            }
+                        }
+                        plan.into_records()?
+                    } else {
+                        Axis::minor_records(
+                            authored,
+                            &ticks.ticks,
+                            &projection,
+                            side,
+                            assigned.domain.provenance,
+                            minor_enabled,
+                            tick_labels_visible,
+                            request,
+                            || context.registered.axis_numeric_binding(context.operation),
+                        )?
+                    }
+                } else {
+                    Axis::minor_records(
+                        authored,
+                        &ticks.ticks,
+                        &projection,
+                        side,
+                        assigned.domain.provenance,
+                        minor_enabled,
+                        tick_labels_visible,
+                        request,
+                        || context.registered.axis_numeric_binding(context.operation),
+                    )?
+                };
                 let axis_ticks = if eff_visible[side] {
                     ticks.ticks
                 } else {

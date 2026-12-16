@@ -2718,9 +2718,15 @@ Missing/TextPanel peers or unequal vertical footprints refuse before fonts; equa
 visible names cannot replace full raw/order/policy identity. Coordinate range groups
 name anchors only. `range_group(AxisRef::X, panels)` shares the automatic
 continuous horizontal domain and aligned gutters of its actual scientific
-members. Each member keeps its own formatting and tick policy. Explicit
-windows, categorical or incompatible scales and non-scientific content are
-inadmissible. Declared vacant slots are excluded until filled.
+members. `RangeShare::Domain` combines each member's automatic expansion in
+its own transformed scale into one raw scientific domain; members may retain
+different continuous scales, directions and tick policies, and the shared
+domain must be valid and strictly ascending for every member scale without
+clamping or approximation. Each member keeps its own transform, formatting and
+ticks. `RangeShare::Ticks` additionally requires compatible scales, breaks,
+direction and tick settings. Explicit windows, categorical, non-scientific or
+incompatible converted-secondary mappings remain inadmissible. Declared vacant
+slots are excluded until filled.
 
 ##### Canvas align
 
@@ -3058,6 +3064,26 @@ global projection without replaying preparation, shared training or source
 data; projecting a new requested point evaluates only the necessary frozen
 transforms once.
 
+Each nested Canvas level owns its local `range_group` and
+`range_group_with` declarations on direct anchors of that level (Grid,
+Split, Free, names and spanning anchors). Supported X, Y and actual independent
+secondary axes with `Domain`/`Ticks` and temporal sources use that level's
+real scientific declarations, same-round tracks/feedback, applicable gutter
+alignment, and full prefixed addresses and report paths. `Domain` shares the
+raw scientific window, including each member's scale-aware automatic expansion
+and the union of automatic mark-ink feedback expansions across all mounted
+members, while preserving each panel's scale, direction, projection and layout;
+shared domains invalid for any member scale are rejected. `Ticks` additionally
+requires compatible scales, direction, breaks and tick settings and shares
+generated major and minor positions
+and formatting: each actual mounted group, axis and assigned view generates one
+shared automatic tick plan with a shared numeric owner at the tightest actual
+plot-area span (including data aspect), and each panel consumes that plan in
+its own layout. Same local
+names/indices across subgrids and repeated mounts remain independent, and
+parent-level groups are unchanged. Cross-level `PanelPath` members are not
+admitted.
+
 `scale_group`, `scale_group_channel_with`, `scale_group_with(ScaleRef)` and
 `get_scale` resolve `PanelPath`s relative to the declaring Canvas level:
 single-step paths address a direct plot at that level, while multi-step paths
@@ -3128,8 +3154,8 @@ both addresses. Cross-level Shared combination remains unsupported and is
 explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
-preparation time instead of dropping them: cross-panel range groups and
-Matrix/Marginal/faceted plots. Canvas recipe
+preparation time instead of dropping them: cross-level range-group references
+and Matrix/Marginal/faceted plots. Canvas recipe
 capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly. Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and

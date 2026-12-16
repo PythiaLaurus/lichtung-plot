@@ -24,6 +24,7 @@ pub(crate) mod registration;
 pub(crate) mod root;
 pub(crate) mod science;
 pub(crate) mod scientific_overlay;
+pub(crate) mod shared_ticks;
 mod validation;
 
 pub(crate) use artifacts::write_atomic;
