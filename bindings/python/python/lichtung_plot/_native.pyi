@@ -6916,6 +6916,8 @@ class Placement:
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
+        x_axis: Literal["x", "y"] | AxisRef | None = None,
+        y_axis: Literal["x", "y"] | AxisRef | None = None,
         image_rendering: ImageRendering | None = None,
         cancel: CancelToken | None = None,
     ) -> Placement: ...
@@ -7053,6 +7055,8 @@ class Composite:
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
+        x_axis: Literal["x", "y"] | AxisRef | None = None,
+        y_axis: Literal["x", "y"] | AxisRef | None = None,
         image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
@@ -7070,6 +7074,8 @@ class ImageAsset:
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None,
         projection_from: _ComposeProjectionFrom | None = None,
+        x_axis: Literal["x", "y"] | AxisRef | None = None,
+        y_axis: Literal["x", "y"] | AxisRef | None = None,
         image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
@@ -7173,6 +7179,8 @@ class Output:
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
+        x_axis: Literal["x", "y"] | AxisRef | None = None,
+        y_axis: Literal["x", "y"] | AxisRef | None = None,
         image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...

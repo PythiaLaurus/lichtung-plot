@@ -322,6 +322,9 @@ impl PyPlacement {
 
 fn parse_projection_from(
     value: &Bound<'_, PyAny>,
+    explicit_axes: &[lichtung_plot::coordinates::AxisRef],
+    x_axis: Option<&lichtung_plot::coordinates::AxisRef>,
+    y_axis: Option<&lichtung_plot::coordinates::AxisRef>,
 ) -> PyResult<(lichtung_plot::composition::ProjectionFrom, CallbackRoots)> {
     if let Ok(panel) = value.extract::<PyRef<'_, crate::values::data::access::PyPanelPath>>() {
         return Ok((panel.native.clone().into(), Vec::new()));
@@ -346,10 +349,11 @@ fn parse_projection_from(
         .extract::<PyRef<'_, crate::values::data::access::PyPanelPath>>()
         .map_err(|_| PyTypeError::new_err("external projection_from requires a PanelPath"))?;
     // The frozen Output owns a lazy sparse identity index; validate the panel
-    // first, then clone only roots for the transform identities it references.
+    // and selected content axes together, then clone only roots for the
+    // transform identities actually needed by that selected projection.
     let identities = output
         .native
-        .projection_transform_ids_in(&panel.native)
+        .projection_transform_ids_for_content_axes_in(&panel.native, x_axis, y_axis, explicit_axes)
         .map_err(crate::native_error)?;
     let roots = output.projection_roots(py, identities)?;
     Ok(((&output.native, panel.native.clone()).into(), roots))
@@ -375,7 +379,7 @@ fn reserved_reference(value: &Bound<'_, PyAny>) -> PyResult<RectRef> {
 #[pymethods]
 impl PyPlacement {
     #[new]
-    #[pyo3(signature=(asset, *, slot=None, r#box=None, at=None, fit=None, position=None, anchor=None, width=None, height=None, boundary=None, projection_from=None, image_rendering=None, cancel=None))]
+    #[pyo3(signature=(asset, *, slot=None, r#box=None, at=None, fit=None, position=None, anchor=None, width=None, height=None, boundary=None, projection_from=None, x_axis=None, y_axis=None, image_rendering=None, cancel=None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "independent placement options are public"
@@ -392,9 +396,17 @@ impl PyPlacement {
         #[pyo3(from_py_with=crate::input::numeric_argument)] height: Option<f64>,
         boundary: Option<PyRef<'_, PyBoundaryRef>>,
         projection_from: Option<&Bound<'_, PyAny>>,
+        x_axis: Option<&Bound<'_, PyAny>>,
+        y_axis: Option<&Bound<'_, PyAny>>,
         image_rendering: Option<&str>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Self> {
+        let x_axis = x_axis
+            .map(crate::values::numeric::coords::extract_axis_ref)
+            .transpose()?;
+        let y_axis = y_axis
+            .map(crate::values::numeric::coords::extract_axis_ref)
+            .transpose()?;
         if [slot.is_some(), r#box.is_some(), at.is_some()]
             .into_iter()
             .filter(|value| *value)
@@ -417,6 +429,7 @@ impl PyPlacement {
             )?
             .into(),
         };
+        let explicit_axes = source.explicit_projection_axes();
         let mut native = if let Some(slot) = slot {
             Placement::boxed(source, reserved_reference(slot)?)
         } else if let Some(frame) = r#box {
@@ -443,9 +456,16 @@ impl PyPlacement {
         if let Some(boundary) = boundary {
             native = native.at_boundary(boundary.native.clone());
         }
+        if let Some(axis) = x_axis.clone() {
+            native = native.x_axis(axis).map_err(crate::native_error)?;
+        }
+        if let Some(axis) = y_axis.clone() {
+            native = native.y_axis(axis).map_err(crate::native_error)?;
+        }
         let mut projection_roots = captured.projection_roots;
         if let Some(value) = projection_from {
-            let (projection, supplier_roots) = parse_projection_from(value)?;
+            let (projection, supplier_roots) =
+                parse_projection_from(value, &explicit_axes, x_axis.as_ref(), y_axis.as_ref())?;
             native = native.projection_from(projection);
             append_roots(&mut projection_roots, supplier_roots)?;
         }
