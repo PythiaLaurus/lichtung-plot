@@ -206,59 +206,101 @@ pub(crate) fn capture_selected(
     verifier: &crate::font::canonical::SealedTextVerifier<'_>,
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
-    let winning_panels = capture_winning_panel_projections(root, &plan)?;
+    let (winning_panels, projection_index) = capture_winning_panel_projections(root, &plan)?;
     {
         let mut guard = root
             .operation
             .drawn_collector
             .lock()
             .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
-        guard.set_panels(winning_panels);
+        guard.set_panels(std::sync::Arc::clone(&winning_panels));
     }
     let report = crate::layout::LayoutReport::capture(root, &plan)?;
+    let render_report = report.clone();
+    let needs_drawn_entries = root.nested_canvases.iter().any(|level| {
+        level
+            .canvas
+            .slot_placements()
+            .iter()
+            .any(crate::composition::Placement::needs_drawn_entries)
+    });
+    let retained_fonts = if needs_drawn_entries {
+        Some(verifier.retain_fonts().map_err(Error::from)?)
+    } else {
+        None
+    };
+    let placement_context = crate::canvas::CapturedSlotPlacementContext::new(
+        &render_report,
+        &winning_panels,
+        &projection_index,
+        retained_fonts.as_ref(),
+    );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
     let capture = Some((report, texts));
-    capture_calls(plan.size, verifier, stage, capture, |backend| {
-        let (width, height) = plan.size.layout_dimensions()?;
-        match root.source {
-            RootSource::Plot(source) => {
-                render_plot_scene(source, source.kind(), width, height, &plan, backend)
+    capture_calls(
+        plan.size,
+        verifier,
+        stage,
+        retained_fonts.clone(),
+        capture,
+        |backend| {
+            let (width, height) = plan.size.layout_dimensions()?;
+            match root.source {
+                RootSource::Plot(source) => {
+                    render_plot_scene(source, source.kind(), width, height, &plan, backend)
+                }
+                RootSource::Canvas(source) => source.render_planned_canvas(
+                    root,
+                    &plan,
+                    width,
+                    height,
+                    &placement_context,
+                    backend,
+                    root.operation.pick_collector.as_deref(),
+                ),
             }
-            RootSource::Canvas(source) => source.render_planned_canvas(
-                root,
-                &plan,
-                width,
-                height,
-                backend,
-                root.operation.pick_collector.as_deref(),
-            ),
-        }
-    })
+        },
+    )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "collects all plot projections and their Canvas level ids in one traversal"
+)]
 fn capture_winning_panel_projections(
     root: &Root<'_>,
     plan: &MeasuredOwnedPlan,
-) -> Result<Vec<crate::elements::drawn::CapturedPanelProjection>, Error> {
-    use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
+) -> Result<
+    (
+        std::sync::Arc<[crate::elements::drawn::CapturedPanelProjection]>,
+        crate::elements::drawn::ProjectionIndex,
+    ),
+    Error,
+> {
+    use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind, ProjectionIndex};
     use crate::elements::projection::PanelProjectionMetadata;
     use crate::layout::interior::MarkPayload;
 
     fn push_panel(
         panels: &mut Vec<CapturedPanelProjection>,
+        panel_levels: &mut Vec<usize>,
+        level_id: usize,
         panel: CapturedPanelProjection,
     ) -> Result<(), Error> {
         if panels.len() == panels.capacity() {
             let additional = panels.len().max(8);
             crate::data::source::reserve_source(panels, additional)?;
+            crate::data::source::reserve_source(panel_levels, additional)?;
         }
         panels.push(panel);
+        panel_levels.push(level_id);
         Ok(())
     }
 
     let root_size = plan.size.layout_dimensions()?;
     let mut panels = Vec::new();
-    let mut push_plot = |plot: &MeasuredPlotPlan| -> Result<(), Error> {
+    let mut panel_levels = Vec::new();
+    let mut push_plot = |level_id: usize, plot: &MeasuredPlotPlan| -> Result<(), Error> {
         let registered = root.plot(&plot.plot_id)?;
         let root_id = plot.result.primary_context.as_ref().map_or_else(
             || registered.source.identity.clone(),
@@ -269,6 +311,8 @@ fn capture_winning_panel_projections(
                 for (xk, yk, proj) in mp.region_projections() {
                     push_panel(
                         &mut panels,
+                        &mut panel_levels,
+                        level_id,
                         CapturedPanelProjection {
                             panel: plot.panel_path.clone().matrix(xk.clone(), yk.clone()),
                             projection: std::panic::AssertUnwindSafe(proj.clone()),
@@ -284,6 +328,8 @@ fn capture_winning_panel_projections(
                 for (region, proj) in mp.region_projections() {
                     push_panel(
                         &mut panels,
+                        &mut panel_levels,
+                        level_id,
                         CapturedPanelProjection {
                             panel: plot.panel_path.clone().marginal(region),
                             projection: std::panic::AssertUnwindSafe(proj.clone()),
@@ -302,6 +348,8 @@ fn capture_winning_panel_projections(
                 )?;
                 push_panel(
                     &mut panels,
+                    &mut panel_levels,
+                    level_id,
                     CapturedPanelProjection {
                         panel: plot.panel_path.clone(),
                         projection: std::panic::AssertUnwindSafe(
@@ -318,17 +366,34 @@ fn capture_winning_panel_projections(
         Ok(())
     };
     match &plan.content {
-        MeasuredRootContent::Single { plot, .. } => push_plot(plot)?,
+        MeasuredRootContent::Single { plot, .. } => push_plot(0, plot)?,
         MeasuredRootContent::Facets(facets) => {
             for plot in facets.plots() {
-                push_plot(plot)?;
+                push_plot(0, plot)?;
             }
         }
         MeasuredRootContent::Canvas(canvas) => {
             canvas.visit_plots(&mut push_plot)?;
         }
     }
-    Ok(panels)
+    let parents = canvas_level_parents(root);
+    let panels: std::sync::Arc<[CapturedPanelProjection]> = panels.into();
+    let index = ProjectionIndex::new(&panels, &panel_levels, parents.len(), &parents)?;
+    Ok((panels, index))
+}
+
+fn canvas_level_parents(root: &Root<'_>) -> Vec<Option<usize>> {
+    let mut parents = vec![None; root.nested_canvases.len() + 1];
+    let mut stack = vec![(&root.canvas_children[..], 0_usize)];
+    while let Some((children, parent)) = stack.pop() {
+        for &child in children.iter().flatten() {
+            if let Some(slot) = parents.get_mut(child + 1) {
+                *slot = Some(parent);
+            }
+            stack.push((&root.nested_canvases[child].children, child + 1));
+        }
+    }
+    parents
 }
 
 fn panel_axis_kinds(

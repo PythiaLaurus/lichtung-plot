@@ -366,6 +366,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         self,
         size: crate::layout::RootSize,
         mut report: Option<crate::layout::LayoutReport>,
+        retained_fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
     ) -> Result<TextReplayPlan, Error> {
         if self.active_paint.is_some() {
             return Err(Error::Render("native paint capture is not closed".into()));
@@ -404,9 +405,13 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         if depth != 0 {
             return Err(Error::Render("prepared scene has unclosed scopes".into()));
         }
+        let fonts = match retained_fonts {
+            Some(fonts) => fonts,
+            None => self.verifier.retain_fonts().map_err(Error::from)?,
+        };
         let svg = crate::render::svg_backend::SvgStorage::prepare(
             size,
-            self.verifier.retain_fonts().map_err(Error::from)?,
+            fonts,
             crate::render::svg_backend::SvgStorageRequirements {
                 scopes: scopes.max(text_scopes),
             },
@@ -474,6 +479,7 @@ pub(crate) fn capture_calls(
     size: crate::layout::RootSize,
     verifier: &SealedTextVerifier<'_>,
     final_stage: &mut crate::layout::kernel::FinalStage<'_>,
+    retained_fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
     capture: Option<(crate::layout::LayoutReport, LayoutTexts)>,
     draw: impl FnOnce(&mut dyn Backend) -> Result<(), Error>,
 ) -> Result<TextReplayPlan, Error> {
@@ -486,7 +492,7 @@ pub(crate) fn capture_calls(
         report
     });
     draw(&mut backend)?;
-    backend.into_plan(size, report)
+    backend.into_plan(size, report, retained_fonts)
 }
 
 impl Backend for TextPlanningBackend<'_, '_, '_, '_> {

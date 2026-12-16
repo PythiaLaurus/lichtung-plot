@@ -779,14 +779,248 @@ impl CapturedPanelProjection {
     }
 }
 
+/// Sparse per-level index over the accepted winning panel projections.
+#[derive(Debug, Default)]
+pub(crate) struct ProjectionIndex {
+    by_path: std::collections::HashMap<PanelPath, usize>,
+    subtree_count: Vec<usize>,
+    subtree_first: Vec<Option<usize>>,
+    subtree_scientific_count: Vec<usize>,
+    subtree_scientific_first: Vec<Option<usize>>,
+}
+
+impl ProjectionIndex {
+    pub(crate) fn new(
+        panels: &[CapturedPanelProjection],
+        panel_levels: &[usize],
+        level_count: usize,
+        parents: &[Option<usize>],
+    ) -> Result<Self> {
+        let mut by_path = std::collections::HashMap::new();
+        by_path.try_reserve(panels.len()).map_err(|error| {
+            Error::Render(format!("projection path index reservation: {error}").into())
+        })?;
+        let mut subtree_count = vec![0_usize; level_count];
+        let mut subtree_first = vec![None; level_count];
+        let mut subtree_scientific_count = vec![0_usize; level_count];
+        let mut subtree_scientific_first = vec![None; level_count];
+        for (index, panel) in panels.iter().enumerate() {
+            let level = panel_levels.get(index).copied().unwrap_or(0);
+            if level >= level_count {
+                return Err(Error::Render(
+                    "panel projection level is outside the Canvas tree".into(),
+                ));
+            }
+            by_path.insert(panel.panel.clone(), index);
+            subtree_count[level] = subtree_count[level]
+                .checked_add(1)
+                .ok_or_else(|| Error::Render("panel projection subtree count overflowed".into()))?;
+            if subtree_first[level].is_none() {
+                subtree_first[level] = Some(index);
+            }
+            if panel.is_scientific() {
+                subtree_scientific_count[level] = subtree_scientific_count[level]
+                    .checked_add(1)
+                    .ok_or_else(|| {
+                        Error::Render("scientific projection subtree count overflowed".into())
+                    })?;
+                if subtree_scientific_first[level].is_none() {
+                    subtree_scientific_first[level] = Some(index);
+                }
+            }
+        }
+        for level in (1..level_count).rev() {
+            let Some(parent) = parents.get(level).copied().flatten() else {
+                continue;
+            };
+            let count = subtree_count[level];
+            if count > 0 {
+                if subtree_count[parent] == 0 {
+                    subtree_first[parent] = subtree_first[level];
+                }
+                subtree_count[parent] =
+                    subtree_count[parent].checked_add(count).ok_or_else(|| {
+                        Error::Render("panel projection subtree count overflowed".into())
+                    })?;
+                if subtree_count[parent] != 1 {
+                    subtree_first[parent] = None;
+                }
+            }
+            let scientific = subtree_scientific_count[level];
+            if scientific > 0 {
+                if subtree_scientific_count[parent] == 0 {
+                    subtree_scientific_first[parent] = subtree_scientific_first[level];
+                }
+                subtree_scientific_count[parent] = subtree_scientific_count[parent]
+                    .checked_add(scientific)
+                    .ok_or_else(|| {
+                        Error::Render("scientific projection subtree count overflowed".into())
+                    })?;
+                if subtree_scientific_count[parent] != 1 {
+                    subtree_scientific_first[parent] = None;
+                }
+            }
+        }
+        Ok(Self {
+            by_path,
+            subtree_count,
+            subtree_first,
+            subtree_scientific_count,
+            subtree_scientific_first,
+        })
+    }
+
+    pub(crate) fn subtree_count(&self, level_id: usize) -> usize {
+        self.subtree_count.get(level_id).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn unique_panel<'a>(
+        &self,
+        panels: &'a [CapturedPanelProjection],
+        level_id: usize,
+    ) -> Option<&'a CapturedPanelProjection> {
+        let index = self.subtree_first.get(level_id).copied().flatten()?;
+        (self.subtree_count(level_id) == 1)
+            .then(|| panels.get(index))
+            .flatten()
+    }
+
+    fn panel_in_scope(scope: &PanelPath, panel: &PanelPath) -> bool {
+        panel.steps().starts_with(scope.steps())
+    }
+
+    pub(crate) fn panel_projection<'a>(
+        &self,
+        panels: &'a [CapturedPanelProjection],
+        scope: &PanelPath,
+        path: &PanelPath,
+    ) -> Result<&'a CapturedPanelProjection> {
+        if !Self::panel_in_scope(scope, path) {
+            return Err(Error::Data(
+                format!("source output has no native panel at path {path:?}").into(),
+            ));
+        }
+        let Some(&index) = self.by_path.get(path) else {
+            return Err(Error::Data(
+                format!("source output has no native panel at path {path:?}").into(),
+            ));
+        };
+        panels
+            .get(index)
+            .ok_or_else(|| Error::Render("panel projection index is out of bounds".into()))
+    }
+
+    pub(crate) fn scientific_panel_projection<'a>(
+        &self,
+        panels: &'a [CapturedPanelProjection],
+        scope: &PanelPath,
+        level_id: usize,
+        path: Option<&PanelPath>,
+    ) -> Result<&'a CapturedPanelProjection> {
+        if let Some(target) = path {
+            let captured = self.panel_projection(panels, scope, target)?;
+            if !captured.is_scientific() {
+                return Err(Error::Data(
+                    format!("panel {target:?} has no scientific projection").into(),
+                ));
+            }
+            return Ok(captured);
+        }
+        let count = self
+            .subtree_scientific_count
+            .get(level_id)
+            .copied()
+            .unwrap_or(0);
+        if count == 0 {
+            return Err(Error::Data(
+                "target output has no scientific panel with a projection".into(),
+            ));
+        }
+        if count > 1 {
+            return Err(Error::Data(
+                format!(
+                    "target output has {count} scientific panels; specify PlacePoint::panel explicitly"
+                )
+                .into(),
+            ));
+        }
+        let index = self
+            .subtree_scientific_first
+            .get(level_id)
+            .copied()
+            .flatten()
+            .ok_or_else(|| Error::Render("scientific projection index is missing".into()))?;
+        panels
+            .get(index)
+            .ok_or_else(|| Error::Render("panel projection index is out of bounds".into()))
+    }
+}
+
+/// Shared base-scene access needed by independent placements: layout paths,
+/// frozen scientific projections, and captured drawn declarations.
+pub(crate) trait PlacementBase {
+    fn canonical_panel(&self, panel: &PanelPath) -> Result<PanelPath>;
+    fn project_point(
+        &self,
+        point: &crate::layout::ProjectedPosition,
+        panel: Option<&PanelPath>,
+    ) -> Result<(f64, f64)>;
+    fn panel_projection(&self, path: &PanelPath) -> Result<&CapturedPanelProjection>;
+    fn unique_panel(&self) -> Option<&CapturedPanelProjection>;
+    fn panel_count(&self) -> usize;
+    fn drawn_element(
+        &self,
+        reference: &ElementRef,
+        panel: Option<&PanelPath>,
+    ) -> Result<DrawnElement>;
+}
+
+/// Borrowed scoped view over captured panel projections and drawn entries.
+pub(crate) struct DrawnView<'a> {
+    panels: &'a [CapturedPanelProjection],
+    entries: &'a [DrawnEntry],
+    fonts: Option<&'a Arc<FrozenFontRegistry>>,
+    scope: Option<&'a PanelPath>,
+}
+
+impl<'a> DrawnView<'a> {
+    pub(crate) fn new(
+        panels: &'a [CapturedPanelProjection],
+        entries: &'a [DrawnEntry],
+        fonts: Option<&'a Arc<FrozenFontRegistry>>,
+        scope: Option<&'a PanelPath>,
+    ) -> Self {
+        Self {
+            panels,
+            entries,
+            fonts,
+            scope,
+        }
+    }
+
+    fn in_scope(&self, panel: &PanelPath) -> bool {
+        self.scope
+            .is_none_or(|scope| panel.steps().starts_with(scope.steps()))
+    }
+}
+
 impl std::panic::RefUnwindSafe for DrawnRegistry {}
 impl std::panic::UnwindSafe for DrawnRegistry {}
 
 /// Mutable per-operation collector reset per panel on each layout feedback round.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct DrawnCollector {
-    panels: Vec<CapturedPanelProjection>,
+    panels: Arc<[CapturedPanelProjection]>,
     entries: Vec<DrawnEntry>,
+}
+
+impl Default for DrawnCollector {
+    fn default() -> Self {
+        Self {
+            panels: Arc::from([]),
+            entries: Vec::new(),
+        }
+    }
 }
 
 impl DrawnCollector {
@@ -795,8 +1029,12 @@ impl DrawnCollector {
     }
 
     /// Install the accepted winning-pass panel projections once during final capture.
-    pub(crate) fn set_panels(&mut self, panels: Vec<CapturedPanelProjection>) {
+    pub(crate) fn set_panels(&mut self, panels: Arc<[CapturedPanelProjection]>) {
         self.panels = panels;
+    }
+
+    pub(crate) fn entries(&self) -> &[DrawnEntry] {
+        &self.entries
     }
 
     /// Discard prior fit-trial primary entries for `panel` before recording final primary marks.
@@ -830,7 +1068,7 @@ impl DrawnCollector {
 /// Immutable per-scene registry of frozen panel projections and extractable native elements.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DrawnRegistry {
-    panels: Vec<CapturedPanelProjection>,
+    panels: Arc<[CapturedPanelProjection]>,
     entries: Vec<DrawnEntry>,
     fonts: Option<Arc<FrozenFontRegistry>>,
 }
@@ -901,10 +1139,36 @@ impl DrawnRegistry {
         }
     }
 
-    fn member_panel<'a>(
-        reference: &'a ElementRef,
-        panel: Option<&'a PanelPath>,
-    ) -> Result<Option<&'a PanelPath>> {
+    /// Resolve a frozen [`DrawnElement`] strictly by birth identity (`ElementRef`).
+    pub(crate) fn get(
+        &self,
+        reference: &ElementRef,
+        panel: Option<&PanelPath>,
+    ) -> Result<DrawnElement> {
+        self.view().get(reference, panel)
+    }
+
+    /// Resolve a frozen [`DrawnElement`] by a stable `36a` recipe selector.
+    pub(crate) fn select(&self, selector: &DrawnSelector) -> Result<DrawnElement> {
+        self.view().select(selector)
+    }
+
+    fn view(&self) -> DrawnView<'_> {
+        DrawnView::new(&self.panels, &self.entries, self.fonts.as_ref(), None)
+    }
+}
+
+impl<'a> DrawnView<'a> {
+    fn iter_entries(&self) -> impl Iterator<Item = &'a DrawnEntry> + '_ {
+        self.entries
+            .iter()
+            .filter(move |entry| self.in_scope(&entry.panel))
+    }
+
+    fn member_panel<'r>(
+        reference: &'r ElementRef,
+        panel: Option<&'r PanelPath>,
+    ) -> Result<Option<&'r PanelPath>> {
         reference.check_record_domain()?;
         if (reference.is_repeated_label() || reference.is_line_group() || reference.is_row())
             && reference.is_occurrence_restricted()
@@ -971,11 +1235,20 @@ impl DrawnRegistry {
                         ));
                     }
                 }
-                let foreign_root = !self.panels.is_empty()
-                    && self
-                        .panels
-                        .iter()
-                        .all(|p| p.root_id != *reference.root_id());
+                let mut any_panel = false;
+                let mut all_foreign = true;
+                for panel in self
+                    .panels
+                    .iter()
+                    .filter(|panel| self.in_scope(&panel.panel))
+                {
+                    any_panel = true;
+                    if panel.root_id == *reference.root_id() {
+                        all_foreign = false;
+                        break;
+                    }
+                }
+                let foreign_root = any_panel && all_foreign;
                 if foreign_root {
                     Err(Error::Data(
                         format!(
@@ -1028,7 +1301,7 @@ impl DrawnRegistry {
         sel: &ElementSelection,
         target_panel: Option<&PanelPath>,
     ) -> bool {
-        self.entries.iter().any(|entry| {
+        self.iter_entries().any(|entry| {
             target_panel.is_none_or(|tp| &entry.panel == tp)
                 && (entry.reference.same_declaration(reference)
                     || (reference.role() == ElementRole::Layer && entry.child_of_layer(reference)))
@@ -1046,7 +1319,7 @@ impl DrawnRegistry {
         // Another text sibling can invalidate layer shorthand while the
         // formerly delegated leaf and its own group keys remain live.
         if layer_ref.is_row()
-            && self.entries.iter().any(|entry| {
+            && self.iter_entries().any(|entry| {
                 entry.reference.same_declaration(layer_ref)
                     && !layer_ref.matches_row_delegate(&entry.reference)
                     && target_panel.is_none_or(|panel| panel == &entry.panel)
@@ -1055,7 +1328,7 @@ impl DrawnRegistry {
             return None;
         }
         if matches!(sel, ElementSelection::Group(_))
-            && !self.entries.iter().any(|entry| {
+            && !self.iter_entries().any(|entry| {
                 entry.reference.same_declaration(layer_ref)
                     && layer_ref.matches_group_domain(&entry.reference)
                     && target_panel.is_none_or(|panel| panel == &entry.panel)
@@ -1064,7 +1337,7 @@ impl DrawnRegistry {
             return None;
         }
         let mut by_panel: Vec<(&PanelPath, Vec<&DrawnEntry>)> = Vec::new();
-        for entry in &self.entries {
+        for entry in self.iter_entries() {
             if !entry.child_of_layer(layer_ref) || !layer_ref.matches_group_domain(&entry.reference)
             {
                 continue;
@@ -1155,7 +1428,7 @@ impl DrawnRegistry {
                 combined.extend(ops);
             }
         }
-        let ink = compute_clipped_ink_bounds(&combined, &[], root_h, self.fonts.as_deref())?;
+        let ink = compute_clipped_ink_bounds(&combined, &[], root_h, self.fonts.map(Arc::as_ref))?;
         Ok(DrawnElement::from_captured(
             panel,
             slot,
@@ -1164,7 +1437,7 @@ impl DrawnRegistry {
             ink,
             combined,
             root_h,
-            self.fonts.as_ref(),
+            self.fonts,
         ))
     }
 
@@ -1239,7 +1512,7 @@ impl DrawnRegistry {
                     }
                 }
                 if let Some(sel) = target_sel {
-                    let hidden = self.entries.iter().any(|entry| {
+                    let hidden = self.iter_entries().any(|entry| {
                         selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
                             && selector
                                 .slot
@@ -1297,8 +1570,12 @@ impl DrawnRegistry {
                 DrawnPayload::Indexed(idx) => idx.materialize_all(),
             },
         };
-        let ink_bounds =
-            compute_clipped_ink_bounds(&ops, &[], entry.source_root_height, self.fonts.as_deref())?;
+        let ink_bounds = compute_clipped_ink_bounds(
+            &ops,
+            &[],
+            entry.source_root_height,
+            self.fonts.map(Arc::as_ref),
+        )?;
         Ok(DrawnElement::from_captured(
             entry.panel.clone(),
             entry.reference.layer_slot(),
@@ -1307,7 +1584,7 @@ impl DrawnRegistry {
             ink_bounds,
             ops,
             entry.source_root_height,
-            self.fonts.as_ref(),
+            self.fonts,
         ))
     }
 }
