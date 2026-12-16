@@ -35,6 +35,7 @@ from ._native import (
     Length,
     Insets,
     GridGap,
+    TrackSize,
     PositionComponent,
     Anchor,
     BoxTarget,
@@ -154,5 +155,6 @@ __all__ = [
     "Length",
     "Insets",
     "GridGap",
+    "TrackSize",
     "PositionComponent",
 ]

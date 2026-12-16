@@ -22,6 +22,7 @@ pub(crate) mod significance;
 mod text;
 pub(crate) mod text_owners;
 mod theme;
+mod track;
 
 pub(crate) use alpha::{PyAlphaEncoding, PyAlphaMapping};
 pub(crate) use guides::{
@@ -44,6 +45,7 @@ pub(crate) use text::{
     text_intent, text_syntax, text_value, PyFormulaBox, PyText, PyTextLayout, TextIntent,
 };
 pub(crate) use theme::{PyColor, PyInsets, PyOpaqueColor, PyTextTheme, PyTheme};
+pub(crate) use track::PyTrackSize;
 
 use pyo3::exceptions::PyMemoryError;
 use pyo3::prelude::*;
@@ -134,5 +136,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     significance::register(m)?;
     histogram::register(m)?;
     results::register(m)?;
-    position::register(m)
+    position::register(m)?;
+    track::register(m)
 }

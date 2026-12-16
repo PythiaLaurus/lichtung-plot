@@ -207,8 +207,9 @@ Natural dimension uses preferred/content vector, not surplus up to a bound.
 Canvas `row_track` and `column_track` replace an undeclared track's ordinary
 content-stretching behavior with one `TrackSize`; constructors are the only way to
 form valid declarations. Declarations are sparse per axis and copy-on-write shared
-across Canvas clones, so an undeclared axis allocates no track table. `natural` keeps content hard and preferred sizes without
-absorbing surplus; `fixed(px)` holds one exact minimum/preferred/maximum;
+across Canvas clones, so an undeclared axis allocates no track table. `natural` keeps
+content hard and preferred sizes without absorbing surplus; `fixed(px)` holds one
+exact minimum/preferred/maximum;
 `minmax(min,max)` bounds a content-preferred track and caps soft demand;
 `weight(w)` is content-sized too—it keeps measured preferences and shrinks toward
 its hard minimum when constrained—and shares only surplus with other weighted or
@@ -220,7 +221,11 @@ axis allows trailing slack instead of requiring full coverage. Root requests, ga
 headers, nested Canvas allocation and responsive reflow use the same allocated
 tracks. Track declarations conflicting with fixed `Canvas::split` cut positions
 reject with axis and index; complete and style recipe capture reject declarations
-they cannot represent.
+they cannot represent. Python exposes the same native `layout.TrackSize` factories:
+`Canvas.row_track/column_track` and `clear_row_track/clear_column_track` return the same
+Canvas, while `get_row_track/get_column_track` return an immutable native TrackSize or
+None. Python declarations retain native values across snapshots and copies and
+follow the same numeric, index and error contracts.
 
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
 Declared Canvas/facet tracks have hard 1 quantum and preferred one
@@ -3859,6 +3864,27 @@ the actual assigned width and height unless the author explicitly selects
 fixed-source fitting. Existing frozen outputs and images use object-fit and
 object-position. Exact fractional assignments retain their CSS dimensions
 while inward layout allowances use the ordinary quantum.
+
+A frozen native scientific primary layer placed through `projection_from` or
+implicit unique-panel borrowing reuses its donor panel's captured winning
+projection and original plot-area logical viewport, re-origined to that panel
+box without retraining the base, re-running source-declaration axis callbacks,
+or rebuilding a second scientific plot; the layer registers and measures once.
+Numeric axes take the frozen display window; temporal axes reuse the donor's
+prepared kind, exact integer origin and divisor; categorical axes map exact
+original `RawKey` identities to captured donor slot centers and explicitly
+reject absent keys rather than aligning display text. Domain, temporal-kind
+and category-kind mismatches on either primary axis reject before callbacks.
+Native family measurement reuses the attached-overlay preparation and
+category/time mapping paths; source-declaration axis titles, ticks, locators,
+formatters and private callbacks are not imported, and the frozen projection
+evaluates only the new points' necessary transforms. Explicit and implicit
+provider resolution runs through the active placement base's current mounted
+subtree: nested Canvas child slot placements resolve relative to their own
+mount, multi-panel ambiguity rejects, and shared authored guide builds are
+preserved. This contract covers primary `x`/`y` scientific layer bindings;
+secondary-axis and other non-default axis projections remain outside this
+scope.
 
 A standalone local responsive `Element` group placed by `Placement::at`,
 `boxed` or `in_slot` reuses the Canvas local component intrinsic,

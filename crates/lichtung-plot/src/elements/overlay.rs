@@ -710,7 +710,7 @@ impl AxisDomainKind {
         matches!(self, Self::Categorical { reversed: true })
     }
 
-    fn describe(self) -> &'static str {
+    pub(crate) fn describe(self) -> &'static str {
         match self {
             Self::Numeric => "numeric",
             Self::Temporal(TemporalKind::Date) => "temporal(date)",
@@ -722,7 +722,7 @@ impl AxisDomainKind {
         }
     }
 
-    fn compatible_with_host(self, host: Self) -> bool {
+    pub(crate) fn compatible_with_host(self, host: Self) -> bool {
         if matches!(self, Self::None) || matches!(host, Self::None) {
             return false;
         }
