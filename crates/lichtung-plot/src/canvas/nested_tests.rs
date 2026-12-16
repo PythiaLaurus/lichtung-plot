@@ -545,6 +545,13 @@ fn nested_canvas_scale_groups_merge_across_levels_without_mount_leak() -> crate:
         assert_eq!(domain(&grouped, outer, inner), Some((0.0, 140.0)));
     }
     assert_eq!(domain(&grouped, "C", "west"), Some((40.0, 140.0)));
+    let wrong = Canvas::grid(1, 1)?
+        .panel(0, 0, plot([0.0, 1.0, 0.0]))?
+        .name_panel(0, 0, "wrong")?;
+    let mut edited = grouped.clone();
+    assert!(edited.place_panel_named("A", wrong, true).is_err());
+    assert_eq!(domain(&edited, "A", "west"), Some((0.0, 140.0)));
+    assert_eq!(domain(&edited, "B", "east"), Some((0.0, 140.0)));
     let captured = a.get_scale(&sref(PanelPath::from("west")));
     assert_eq!(captured, Some((0.0, 100.0)));
     let cleared = grouped.clone().clear_scale_group(0)?;

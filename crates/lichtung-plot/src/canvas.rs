@@ -1136,6 +1136,30 @@ impl Canvas {
             // Validate against the receiving policy before retiring any owner.
             axis.category_ticks(self.labels.as_ref())?;
         }
+        if overwrite
+            && scale::replacement_affects_scale_groups(
+                self,
+                footprint.row,
+                footprint.column,
+                footprint.row_span,
+                footprint.column_span,
+            )?
+        {
+            let previous = Arc::clone(&self.placements);
+            let replaced = {
+                let placements = Arc::make_mut(&mut self.placements);
+                placements.replace(footprint, payload)
+            };
+            if let Err(error) = replaced {
+                self.placements = previous;
+                return Err(error);
+            }
+            if let Err(error) = scale::validate_staged_scale_groups(self, &self.scale_groups) {
+                self.placements = previous;
+                return Err(error);
+            }
+            return Ok(());
+        }
         let placements = Arc::make_mut(&mut self.placements);
         if overwrite {
             placements.replace(footprint, payload)

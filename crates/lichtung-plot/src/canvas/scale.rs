@@ -497,6 +497,53 @@ fn reconcile_tree_scale_groups<T: ScaleTopology>(
     }
 }
 
+pub(super) fn replacement_affects_scale_groups(
+    canvas: &Canvas,
+    row: usize,
+    column: usize,
+    row_span: usize,
+    column_span: usize,
+) -> Result<bool, Error> {
+    if canvas.scale_groups.is_empty() {
+        return Ok(false);
+    }
+    let (rows, columns) = canvas.placements.shape();
+    let (Some(row_end), Some(column_end)) =
+        (row.checked_add(row_span), column.checked_add(column_span))
+    else {
+        return Ok(false);
+    };
+    if row_span == 0 || column_span == 0 || row_end > rows || column_end > columns {
+        return Ok(false);
+    }
+    let grid_len = canvas.placements.grid_len();
+    for group in &canvas.scale_groups {
+        for member in &group.members {
+            crate::operation::check()?;
+            let Some(first) = member.panel().steps().first() else {
+                return Ok(true);
+            };
+            let Ok(index) = canvas.placements.resolve_step(first) else {
+                return Ok(true);
+            };
+            if index >= grid_len {
+                continue;
+            }
+            let Some(owner) = canvas.placements.footprint(index) else {
+                continue;
+            };
+            if owner.row < row_end
+                && row < owner.row.saturating_add(owner.row_span)
+                && owner.column < column_end
+                && column < owner.column.saturating_add(owner.column_span)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn validate_staged_scale_groups(
     canvas: &Canvas,
     groups: &[ScaleGroup],
