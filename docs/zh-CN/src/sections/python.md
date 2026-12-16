@@ -76,10 +76,15 @@ Canvas。有名与无名自由板可与 grid／split 同画面使用；`Output.l
 
 `coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
 面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）。
-`coordinates.Axis.from_panel(path, axis)` 借用已放置 Plot 的主数值轴，路径可为锚点名、
-`(row, column)` 或 `PanelPath`，轴可为 `AxisRef` 或 `"x"`／`"y"`；`get_source()`
-读回精确来源（独立轴为 `None`），Canvas 每次布局重新解析，供方回调仍只由原锚保活，
-已冻结输出保持不变。
+`coordinates.Axis.from_panel(path, axis)` 借用已放置 Plot 的主数值／类别／时间轴，
+或数值／时间次轴（`AxisRef.secondary(side, index)`），路径可为锚点名、
+`(row, column)` 或 `PanelPath`，轴可为 `AxisRef` 或 `"x"`／`"y"`（时间轴无
+minor 刻度带或次网格线）；`get_source()` 读回精确来源（独立轴为 `None`），
+Canvas 每次布局重新解析，供方回调仍只由原锚保活，已冻结输出保持不变。
+`coordinates.SecondaryAxis.independent(side, limits=...)` 支持同型数值或
+`date`／`Timestamp`／带时区 `datetime`／`Duration`／`timedelta` 显式范围并按原类型
+回读 `.window`，`SecondaryAxis.ticks(...)` 接受数值或精确时间位置的
+`(position, str | Text)` 序列（完整配方对富文本次轴刻度仍明确拒绝；浮动轴不变）。
 `coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
 Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
 `plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`

@@ -3204,19 +3204,38 @@ by the real Plot and Canvas owners, plot/canvas copies and readback wrappers
 
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
-selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`, and the
+selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`
+(covering primary numeric, categorical and temporal axes plus numeric and
+temporal secondary axes through `AxisRef.secondary(side, index)`), and the
 returned declaration is typed `Axis[None, float, TickGeneration]`.
 `get_source()` returns the exact `(PanelPath, AxisRef)` pair, or `None` for a
 standalone axis. The declaration binds no supplier arrays or callbacks and does
 not guess a Plot type; `get_values()` remains `None`, while `get_options()`,
 the part switches, `Ticks.major` / `Ticks.minor`, `GridLines.major` /
 `GridLines.minor` and `get_axis()` preserve the source declaration and generic
-type. Canvas preparation and failure follow the
+type (temporal primary or secondary sources reject minor bands and minor
+gridlines). Canvas preparation and failure follow the
 shared borrowed-panel contract above with no separate Python path: supplier
 callbacks are kept alive only by the original Plot anchor, rejected panel
 placement leaves the previous owner and its callbacks intact, replacing the
 supplier panel re-resolves the borrowed axis on the next render, and previously
 frozen `Output` values remain unchanged.
+
+Python `SecondaryAxis.independent(side, *, limits=...)` accepts matching
+`datetime.date`, `Timestamp`/timezone-aware `datetime` (preserving exact
+nanoseconds, timezone, offset and `fold`), or `Duration`/`datetime.timedelta`
+limits in addition to finite numeric pairs (honoring Python's numeric protocol
+while rejecting bare Booleans, `numpy.timedelta64`, naive `datetime`/
+`LocalTimestamp` and `datetime`/`timedelta` subclasses); `SecondaryAxis.window`
+reads back `(float, float)`, `(date, date)`, `(Timestamp, Timestamp)`,
+`(Duration, Duration)` or `None`. `SecondaryAxis.ticks(...)` accepts ordered
+`(position, str | Text)` pairs (including math, `alt`, empty gaps and local
+style/layout) with numeric or exact temporal positions through shared
+`AxisOptions::major(MajorTicks)`, retaining non-empty and homogeneous-kind
+declaration validation and keeping plain literal numeric ticks on the literal
+path. Floating axes remain unchanged; Full recipe capture continues to
+explicitly reject non-literal rich secondary ticks rather than degrading them
+to literal strings.
 
 ##### Axis panel layout
 

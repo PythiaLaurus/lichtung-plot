@@ -368,9 +368,11 @@ assert top.label == marked("s") and top.window == (0, 10)
 ```
 
 每条主轴的非空精确刻度标签在源图上须有相同的外观，目标图的每个非空标签都须能匹配
-指定片段。目标图保留刻度位置、顺序、反向设置和主刻度策略。次轴、浮动轴和局部轴
-各自的刻度列表只接受字面字符串；轴标题可用字符串或 `Text`。
-`SecondaryAxis.label` 返回 `Text` 或 `None`。
+指定片段。目标图保留刻度位置、顺序、反向设置和主刻度策略。浮动轴和局部轴各自的刻度
+列表只接受字面字符串；`SecondaryAxis.ticks` 接受字符串或 `Text`（完整配方对富文本
+次轴刻度仍明确拒绝），`SecondaryAxis.independent` 也支持同型数值或时间 `limits` 及
+原类型 `.window` 回读。轴标题可用字符串或 `Text`；`SecondaryAxis.label` 返回
+`Text` 或 `None`。
 
 次轴按所在侧、该侧内的序号和模式（独立或换算）匹配，浮动轴按 `name` 匹配，
 `axis_in` 按原选择器匹配。数值说明保留目标文字和单位。要给说明中的片段设样式，

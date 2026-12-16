@@ -429,9 +429,12 @@ assert top.label == marked("s") and top.window == (0, 10)
 On each primary axis, all nonempty exact labels must share one appearance
 on the source, and each receiving label must have the requested fragment.
 The style keeps the target’s positions, order, reversal and major tick policy.
-The separate tick lists on secondary, floating and local axes take literal
-strings only. Their titles accept strings or `Text`; `SecondaryAxis.label`
-returns `Text` or `None`.
+The separate tick lists on floating and local axes take literal
+strings only; `SecondaryAxis.ticks` accepts strings or `Text` (with Full
+recipes still rejecting non-literal rich secondary ticks), and
+`SecondaryAxis.independent` accepts matching numeric or temporal `limits` with
+typed `.window` readback. Axis titles accept strings or `Text`;
+`SecondaryAxis.label` returns `Text` or `None`.
 
 Match a secondary axis by side, index on that side and mode (independent
 or converted), a floating axis by `name`, and an `axis_in` edit by its original
