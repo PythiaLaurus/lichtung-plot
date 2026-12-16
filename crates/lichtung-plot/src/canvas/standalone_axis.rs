@@ -440,6 +440,7 @@ fn prepare_borrowed_standalone_axis(
     let cell = ComponentAddress::root();
     let address = axis.address(&cell)?;
     let owner = standalone_owner();
+    let scope = FitScope::new(&address, 0);
 
     let (frozen, _, _): (FrozenRoot<TextReplayPlan>, _, _) = plan_root_with_options(
         request,
@@ -462,12 +463,17 @@ fn prepare_borrowed_standalone_axis(
             } = base;
             let text_theme = TextRequestContext::new(&resolved, &text);
             let intrinsic = axis.frozen_borrowed_intrinsics(&text_theme, source, request)?;
+            let fixed_span = if matches!(request, RootRequest::Natural) {
+                axis.fixed_borrowed_parallel_span(&text_theme, source, &scope)?
+            } else {
+                None
+            };
             Ok(PreparedAxis {
                 theme: resolved,
                 text,
                 operation,
                 intrinsic,
-                fixed_span: None,
+                fixed_span,
                 categories,
                 address: address.clone(),
                 owner: owner.clone(),

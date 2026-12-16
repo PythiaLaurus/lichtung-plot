@@ -311,8 +311,12 @@ impl AxisSource {
         crate::layout::text::push_tick_labels(requirements, &owner, labels, role, Some(stage))
     }
 
-    /// Intrinsic sizing for a finalized borrowed axis, using frozen exact
-    /// labels and title without rerunning supplier callbacks.
+    /// Intrinsic sizing for a finalized borrowed axis, using frozen labels and
+    /// title without rerunning supplier callbacks.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "frozen labels determine hard minimum, natural span and vertical gutter in one pass"
+    )]
     pub(super) fn frozen_borrowed_intrinsics(
         &self,
         theme: &TextRequestContext<'_, '_>,
@@ -341,14 +345,39 @@ impl AxisSource {
             hard = Axis::title_minimum(theme, title, vertical)?.max(hard);
         }
         let major_labels = self.major_labels(theme);
-        let has_exact = source.axis.explicit_ticks;
-        if major_labels && has_exact {
-            hard = hard.max(Axis::exact_minimum(
-                theme,
-                source.axis.ticks.iter().map(|tick| &tick.label),
-                role,
-                usize::from(vertical),
-            )?);
+        let categorical = source.axis.source == crate::layout::TickSource::SUPPLIED;
+        let labels = if major_labels {
+            if categorical {
+                DisplayTick::category_labels(
+                    &source.axis.ticks,
+                    &source.axis.category_labels,
+                    role,
+                )?
+            } else {
+                DisplayTick::visible_labels(source.axis.ticks.iter().map(|tick| &tick.label), role)?
+            }
+        } else {
+            Vec::new()
+        };
+        if major_labels {
+            if categorical {
+                if !labels.is_empty() {
+                    hard = hard.max(Axis::category_minimum(
+                        theme,
+                        source.axis.ticks.len(),
+                        &labels,
+                        &source.axis.category_labels,
+                        self.orientation(),
+                    )?);
+                }
+            } else if !labels.is_empty() {
+                hard = hard.max(Axis::exact_minimum(
+                    theme,
+                    labels.iter().map(|(_, text)| *text),
+                    role,
+                    usize::from(vertical),
+                )?);
+            }
         }
         intrinsic.hard = hard;
         let natural_width = root_request.exact_width().is_none();
@@ -361,12 +390,7 @@ impl AxisSource {
             return Ok(intrinsic);
         }
 
-        let labels = if major_labels && has_exact {
-            DisplayTick::visible_labels(source.axis.ticks.iter().map(|tick| &tick.label), role)?
-        } else {
-            Vec::new()
-        };
-        let deferred = major_labels && !has_exact;
+        let deferred = major_labels && labels.is_empty();
         if natural_span {
             let ch = self.character_width(theme, &labels, title)?;
             intrinsic.preferred_span = hard.max(
@@ -393,7 +417,7 @@ impl AxisSource {
                     label_extent: extent,
                     explanation: None,
                     title,
-                    fixed_labels: has_exact,
+                    fixed_labels: true,
                     has_minor_format: source.minor_has_format,
                 },
             )?;
