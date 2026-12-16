@@ -1,6 +1,7 @@
 //! Borrowed readback views for Plot GridLines and local Element rail components.
 
-use lichtung_plot::coordinates::{AxisSide, GridLines};
+use lichtung_plot::coordinates::GridLines;
+use lichtung_plot::layout::ComponentOptions;
 use lichtung_plot::Element;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -10,6 +11,10 @@ use super::elements::PyElement;
 use super::numeric::{AxisRoots, PyGridLines};
 use crate::callbacks::{self, CallbackRoots};
 
+/// Isolated snapshot of one declared Plot component and its callback roots.
+///
+/// This is both the readback storage and the single attachment input, so bare
+/// declarations and readback views share one declaration and options path.
 pub(crate) enum ComponentSnapshot {
     GridLines {
         native: GridLines,
@@ -18,8 +23,7 @@ pub(crate) enum ComponentSnapshot {
     Element {
         native: Box<Element>,
         roots: CallbackRoots,
-        side: AxisSide,
-        gap: f64,
+        options: Option<ComponentOptions>,
     },
 }
 
@@ -33,6 +37,10 @@ pub(crate) struct PyPlotComponent {
     kind: Option<ComponentSnapshot>,
 }
 
+fn cleared() -> PyErr {
+    PyRuntimeError::new_err("this Plot component has been cleared by garbage collection")
+}
+
 impl PyPlotComponent {
     pub(crate) fn grid_lines(native: GridLines, roots: AxisRoots) -> Self {
         Self {
@@ -40,22 +48,26 @@ impl PyPlotComponent {
         }
     }
 
-    pub(crate) fn element(native: Element, roots: CallbackRoots, side: AxisSide, gap: f64) -> Self {
+    pub(crate) fn element(
+        native: Element,
+        roots: CallbackRoots,
+        options: ComponentOptions,
+    ) -> Self {
         Self {
             kind: Some(ComponentSnapshot::Element {
                 native: Box::new(native),
                 roots,
-                side,
-                gap,
+                options: Some(options),
             }),
         }
     }
 
+    fn kind(&self) -> PyResult<&ComponentSnapshot> {
+        self.kind.as_ref().ok_or_else(cleared)
+    }
+
     pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<ComponentSnapshot> {
-        let kind = self.kind.as_ref().ok_or_else(|| {
-            PyRuntimeError::new_err("this Plot component has been cleared by garbage collection")
-        })?;
-        match kind {
+        match self.kind()? {
             ComponentSnapshot::GridLines { native, roots } => Ok(ComponentSnapshot::GridLines {
                 native: native.clone(),
                 roots: roots.snapshot(py)?,
@@ -63,15 +75,13 @@ impl PyPlotComponent {
             ComponentSnapshot::Element {
                 native,
                 roots,
-                side,
-                gap,
+                options,
             } => {
                 callbacks::ensure_live(py, roots)?;
                 Ok(ComponentSnapshot::Element {
                     native: native.clone(),
                     roots: callbacks::clone_roots(py, roots)?,
-                    side: *side,
-                    gap: *gap,
+                    options: *options,
                 })
             }
         }
@@ -83,54 +93,47 @@ impl PyPlotComponent {
     /// Selected physical rail side, or None for a data-area GridLines item.
     #[getter]
     fn side(&self) -> PyResult<Option<&'static str>> {
-        match self.kind.as_ref() {
-            Some(ComponentSnapshot::GridLines { .. }) => Ok(None),
-            Some(ComponentSnapshot::Element { side, .. }) => Ok(Some(side.as_str())),
-            None => Err(PyRuntimeError::new_err(
-                "this Plot component has been cleared by garbage collection",
-            )),
+        match self.kind()? {
+            ComponentSnapshot::GridLines { .. } => Ok(None),
+            ComponentSnapshot::Element { options, .. } => {
+                Ok(options.map(|options| options.get_side().as_str()))
+            }
         }
     }
 
     /// Exact CSS-pixel rail clearance; zero for a GridLines item.
     #[getter]
     fn gap(&self) -> PyResult<f64> {
-        match self.kind.as_ref() {
-            Some(ComponentSnapshot::GridLines { .. }) => Ok(0.0),
-            Some(ComponentSnapshot::Element { gap, .. }) => Ok(*gap),
-            None => Err(PyRuntimeError::new_err(
-                "this Plot component has been cleared by garbage collection",
-            )),
+        match self.kind()? {
+            ComponentSnapshot::GridLines { .. } => Ok(0.0),
+            ComponentSnapshot::Element { options, .. } => {
+                Ok(options.map_or(0.0, |options| options.get_gap()))
+            }
         }
     }
 
     /// Borrowed element declaration snapshot, or None for GridLines.
     fn get_element(&self, py: Python<'_>) -> PyResult<Option<PyElement>> {
-        match self.kind.as_ref() {
-            Some(ComponentSnapshot::Element { native, roots, .. }) => {
+        match self.kind()? {
+            ComponentSnapshot::Element { native, roots, .. } => {
                 callbacks::ensure_live(py, roots)?;
                 Ok(Some(PyElement::from_parts(
                     native.as_ref().clone(),
                     callbacks::clone_roots(py, roots)?,
                 )))
             }
-            Some(ComponentSnapshot::GridLines { .. }) => Ok(None),
-            None => Err(PyRuntimeError::new_err(
-                "this Plot component has been cleared by garbage collection",
-            )),
+            ComponentSnapshot::GridLines { .. } => Ok(None),
         }
     }
 
     /// Borrowed gridline declaration snapshot, or None for an Element rail.
     fn get_grid_lines(&self, py: Python<'_>) -> PyResult<Option<PyGridLines>> {
-        match self.kind.as_ref() {
-            Some(ComponentSnapshot::GridLines { native, roots }) => Ok(Some(
-                PyGridLines::from_parts(native.clone(), roots.snapshot(py)?),
-            )),
-            Some(ComponentSnapshot::Element { .. }) => Ok(None),
-            None => Err(PyRuntimeError::new_err(
-                "this Plot component has been cleared by garbage collection",
-            )),
+        match self.kind()? {
+            ComponentSnapshot::GridLines { native, roots } => Ok(Some(PyGridLines::from_parts(
+                native.clone(),
+                roots.snapshot(py)?,
+            ))),
+            ComponentSnapshot::Element { .. } => Ok(None),
         }
     }
 

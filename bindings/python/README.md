@@ -664,8 +664,9 @@ failed or stale edits leave existing components and roots unchanged and active
 operations keep native snapshot isolation.
 `plot.get_components()` returns ordered `layout.PlotComponent` snapshot views
 with read-only `side`/`gap` and `get_element()`/`get_grid_lines()`; reattaching
-a view preserves Element side/gap and GridLines breaks, while explicit options
-override carried options. `plot.get_grid_lines()` continues to return only
+a view preserves Element side/gap and GridLines breaks; overriding only `side` or
+`gap` on a readback Element view keeps the other carried option, while giving
+both overrides both. `plot.get_grid_lines()` continues to return only
 gridline declarations in order. Callback roots follow Plot/Canvas owners,
 copies, views and snapshots and release with GC.
 

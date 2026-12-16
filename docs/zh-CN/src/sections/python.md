@@ -109,8 +109,9 @@ CSS 像素净空（默认 0）；显式选项沿用原生 `ComponentOptions` 语
 回调），不另建 Python 影子布局；失败附加保持已有组件与根不变。
 `plot.get_components()` 按声明顺序读回 `layout.PlotComponent` 快照视图，只读属性
 `side`、`gap` 与 `get_element()`／`get_grid_lines()` 分别读取对应声明；把视图
-再传给 `plot.component(view)` 会保留 Element 的 side／gap 与 GridLines 断轴，
-显式选项覆盖视图携带的选项。`plot.get_grid_lines()` 仍只按序返回网格线声明。
+再传给 `plot.component(view)` 会保留 Element 的 side／gap 与 GridLines 断轴；
+在 Element 读回视图上只给 `side` 或只给 `gap` 时保留另一项携带的选项，同时给
+两项才同时覆盖。`plot.get_grid_lines()` 仍只按序返回网格线声明。
 回调根由真实 Plot／Canvas、副本、读回视图与快照访问器保活，随 GC 释放，并保持
 原生重入与原始 Python 异常语义。浮放组件及其他组件类型尚不属于此 Python API。
 

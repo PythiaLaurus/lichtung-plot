@@ -24,8 +24,7 @@ use crate::values::component::{ComponentSnapshot, PyPlotComponent};
 use crate::values::elements::PyElement;
 use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
 use crate::values::numeric::{
-    AxisRoots, PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration,
-    PyTimeTicks,
+    PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks,
 };
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
@@ -308,50 +307,20 @@ macro_rules! apply_label {
     }};
 }
 
-enum ComponentInput {
-    GridLines {
-        native: core::coordinates::GridLines,
-        roots: AxisRoots,
-    },
-    Element {
-        native: Box<core::Element>,
-        roots: CallbackRoots,
-        options: Option<(core::coordinates::AxisSide, f64)>,
-    },
-}
-
-enum ComponentAttach {
-    GridLines(core::coordinates::GridLines),
-    Element(Box<core::Element>),
-    ElementWithOptions(Box<core::Element>, core::layout::ComponentOptions),
-}
-
-fn attach_component_native(native: NativePlot, attach: ComponentAttach) -> PyResult<NativePlot> {
-    match attach {
-        ComponentAttach::GridLines(grid) => Ok(all_families!(map_configs, native, config => {
-            let mut config = config;
-            config.native = config.native.component(grid).map_err(crate::native_error)?;
-            config
-        })),
-        ComponentAttach::Element(element) => Ok(all_families!(map_configs, native, config => {
-            let mut config = config;
-            config.native = config
-                .native
-                .component(*element)
-                .map_err(crate::native_error)?;
-            config
-        })),
-        ComponentAttach::ElementWithOptions(element, options) => {
-            Ok(all_families!(map_configs, native, config => {
-                let mut config = config;
-                config.native = config
-                    .native
-                    .component_with(*element, options)
-                    .map_err(crate::native_error)?;
-                config
-            }))
+fn attach_component_native(
+    native: NativePlot,
+    component: core::layout::PlotComponent,
+    options: Option<core::layout::ComponentOptions>,
+) -> PyResult<NativePlot> {
+    Ok(all_families!(map_configs, native, config => {
+        let mut config = config;
+        config.native = match options {
+            Some(options) => config.native.component_with(component, options),
+            None => config.native.component(component),
         }
-    }
+        .map_err(crate::native_error)?;
+        config
+    }))
 }
 
 #[pyclass(name = "_PlotOwner", module = "lichtung_plot._native")]
@@ -3281,29 +3250,15 @@ owner_api! {
         let input = if let Ok(grid) = item.extract::<PyRef<'_, PyGridLines>>() {
             let (native, roots) = grid.snapshot(py)?;
             drop(grid);
-            ComponentInput::GridLines { native, roots }
+            ComponentSnapshot::GridLines { native, roots }
         } else if let Ok(component) = item.extract::<PyRef<'_, PyPlotComponent>>() {
             let snapshot = component.snapshot(py)?;
             drop(component);
-            match snapshot {
-                ComponentSnapshot::GridLines { native, roots } => {
-                    ComponentInput::GridLines { native, roots }
-                }
-                ComponentSnapshot::Element {
-                    native,
-                    roots,
-                    side,
-                    gap,
-                } => ComponentInput::Element {
-                    native,
-                    roots,
-                    options: Some((side, gap)),
-                },
-            }
+            snapshot
         } else if let Ok(element) = item.extract::<PyRef<'_, PyElement>>() {
             let (native, roots) = element.snapshot(py)?;
             drop(element);
-            ComponentInput::Element {
+            ComponentSnapshot::Element {
                 native: Box::new(native),
                 roots,
                 options: None,
@@ -3317,57 +3272,46 @@ owner_api! {
             .map(|value| core::coordinates::AxisSide::parse(value).map_err(crate::native_error))
             .transpose()?;
         let explicit = explicit_side.is_some() || gap.is_some();
-        let (attach, roots) = match input {
-            ComponentInput::GridLines { native, roots } => {
-                if explicit {
-                    return Err(crate::native_error(core::Error::Data(
-                        "GridLines components do not accept side or gap options; use Plot::component(item)"
-                            .into(),
-                    )));
-                }
-                (
-                    ComponentAttach::GridLines(native),
-                    ComponentRoots::grid_lines(roots),
-                )
+        let (component, roots, options) = match input {
+            ComponentSnapshot::GridLines { native, roots } => {
+                let component = core::layout::PlotComponent::try_from(native)
+                    .map_err(crate::native_error)?;
+                let options = explicit.then(|| {
+                    core::layout::ComponentOptions::side(
+                        explicit_side.unwrap_or(core::coordinates::AxisSide::Right),
+                    )
+                });
+                (component, ComponentRoots::grid_lines(roots), options)
             }
-            ComponentInput::Element {
+            ComponentSnapshot::Element {
                 native,
                 roots,
                 options: stored,
             } => {
                 let options = if explicit {
-                    let selected = explicit_side.or_else(|| stored.map(|(side, _)| side));
-                    match selected {
-                        Some(selected) => Some(
-                            core::layout::ComponentOptions::side(selected)
-                                .gap(gap.unwrap_or(0.0))
-                                .map_err(crate::native_error)?,
-                        ),
-                        None => None,
-                    }
+                    explicit_side
+                        .or_else(|| stored.map(|options| options.get_side()))
+                        .map(|side| {
+                            let gap = gap
+                                .or_else(|| stored.map(|options| options.get_gap()))
+                                .unwrap_or(0.0);
+                            core::layout::ComponentOptions::side(side).gap(gap)
+                        })
+                        .transpose()
+                        .map_err(crate::native_error)?
                 } else {
                     stored
-                        .map(|(selected, clearance)| {
-                            core::layout::ComponentOptions::side(selected)
-                                .gap(clearance)
-                                .map_err(crate::native_error)
-                        })
-                        .transpose()?
                 };
-                let roots = ComponentRoots::element(roots);
-                let attach = if let Some(options) = options {
-                    ComponentAttach::ElementWithOptions(native, options)
-                } else {
-                    ComponentAttach::Element(native)
-                };
-                (attach, roots)
+                let component = core::layout::PlotComponent::try_from(*native)
+                    .map_err(crate::native_error)?;
+                (component, ComponentRoots::element(roots), options)
             }
         };
         let expected = {
             let owner = slf.try_borrow()?;
             native_snapshot(owner.native.as_ref())?
         };
-        let incoming = attach_component_native(expected.as_ref().clone(), attach)?;
+        let incoming = attach_component_native(expected.as_ref().clone(), component, options)?;
         Self::commit_component(slf, &expected, Arc::new(incoming), roots)
     }
 
@@ -3409,14 +3353,16 @@ owner_api! {
                     PyRuntimeError::new_err("plot element component is missing its rail side")
                 })?;
                 callbacks::ensure_live(py, roots)?;
+                let options = core::layout::ComponentOptions::side(side)
+                    .gap(view.get_gap())
+                    .map_err(crate::native_error)?;
                 items.push(
                     Py::new(
                         py,
                         PyPlotComponent::element(
                             declaration.clone(),
                             callbacks::clone_roots(py, roots)?,
-                            side,
-                            view.get_gap(),
+                            options,
                         ),
                     )?
                     .into_any(),

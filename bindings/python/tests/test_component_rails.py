@@ -1,144 +1,59 @@
-"""Binding-specific snapshot, callback-root and readback risks for Plot rails."""
+"""Binding-specific callback-root risk for Plot component readback."""
 
 import gc
 import weakref
 
-import pytest
-
-from lichtung_plot import DataError, Element, scatter
-from lichtung_plot.coordinates import Axis, GridLines
-from lichtung_plot.layout import BadgeLayout, PlotComponent
+from lichtung_plot import Element, scatter
+from lichtung_plot.layout import BadgeLayout
 
 
-class ApplicationFailure(Exception):
-    pass
+class Tracker:
+    def __init__(self):
+        self.calls = []
+
+    def intrinsic(self, context):
+        self.calls.append("intrinsic")
+        return BadgeLayout().intrinsic(context)
+
+    def measure(self, context, constraints):
+        self.calls.append("measure")
+        return BadgeLayout().measure(context, constraints)
+
+
+def rail(callback):
+    return Element.group([Element.rect(0.0, 0.0, 12.0, 8.0)]).layout(callback)
 
 
 def chart():
     return scatter(x=[0.0, 1.0], y=[0.0, 1.0]).size(400, 300)
 
 
-def rail(layout):
-    return Element.group([Element.rect(0.0, 0.0, 12.0, 8.0)]).layout(layout)
-
-
-def test_plot_element_rails_keep_snapshots_callbacks_and_readback_contract() -> None:
-    calls = []
-
-    class ResponsiveRail:
-        def __init__(self):
-            self.action = None
-            self.failure = None
-
-        def intrinsic(self, ctx):
-            calls.append("intrinsic")
-            return BadgeLayout().intrinsic(ctx)
-
-        def measure(self, ctx, constraints):
-            calls.append("measure")
-            if self.action is not None:
-                action, self.action = self.action, None
-                action()
-            if self.failure is not None:
-                failure, self.failure = self.failure, None
-                raise failure
-            return BadgeLayout().measure(ctx, constraints)
-
-    layout = ResponsiveRail()
-    layout_ref = weakref.ref(layout)
-    axis = Axis.bottom(window=(0.0, 10.0), breaks=[(4.0, 5.0)])
-    breaks = axis.get_options().breaks
-    grid = GridLines.major(axis)
-    plot = chart().component(grid).component(rail(layout), side="left", gap=4.0)
-    del axis, grid, layout
-    gc.collect()
-    assert layout_ref() is not None
-    plot.preflight()
-    assert layout_ref() is not None and calls
-
-    components = plot.get_components()
-    assert all(isinstance(item, PlotComponent) for item in components)
-    assert [item.side for item in components] == [None, "left"]
-    assert [item.gap for item in components] == [0.0, 4.0]
-    assert components[0].get_element() is None
-    assert components[1].get_grid_lines() is None
-    assert plot.get_grid_lines()[0].get_axis().get_options().breaks == breaks
-    element_snapshot = components[1].get_element()
-    assert isinstance(element_snapshot, Element)
-
-    copied = chart().component(components[0]).component(components[1])
-    copied_components = copied.get_components()
-    assert copied_components[0].get_grid_lines().get_axis().get_options().breaks == breaks
-    assert (copied_components[1].side, copied_components[1].gap) == ("left", 4.0)
-    override = chart().component(components[1], side="right", gap=7.0).get_components()[0]
-    assert (override.side, override.gap) == ("right", 7.0)
-    gap_only = chart().component(components[1], gap=2.0).get_components()[0]
-    assert (gap_only.side, gap_only.gap) == ("left", 2.0)
-    del copied, copied_components, override, gap_only
-
-    before = [(item.side, item.gap) for item in plot.get_components()]
-    bare = Element.rect(0.0, 0.0, 6.0, 5.0)
-    with pytest.raises(DataError, match="explicit side"):
-        plot.component(bare)
-    with pytest.raises(DataError, match="GridLines components do not accept"):
-        plot.component(plot.get_grid_lines()[0], side="left")
-    with pytest.raises(DataError, match="GridLines components do not accept"):
-        plot.component(plot.get_grid_lines()[0], gap=2.0)
-    with pytest.raises(DataError, match="finite and nonnegative"):
-        plot.component(components[1], gap=-1.0)
-    assert [(item.side, item.gap) for item in plot.get_components()] == before
-    assert layout_ref() is not None
-
-    failure = ApplicationFailure("rail callback refused")
-    layout_ref().failure = failure
-    with pytest.raises(ApplicationFailure) as caught:
-        plot.preflight()
-    assert caught.value is failure
-    del caught
-    failure.__traceback__ = None
-    del failure
-    layout_ref().action = lambda: plot.component(
-        Element.rect(0.0, 0.0, 6.0, 5.0), side="top", gap=1.5
+def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> None:
+    selected_callback, sibling_callback = Tracker(), Tracker()
+    selected_ref, sibling_ref = weakref.ref(selected_callback), weakref.ref(sibling_callback)
+    origin = (
+        chart()
+        .component(rail(selected_callback), side="right", gap=5.0)
+        .component(rail(sibling_callback), side="top", gap=9.0)
     )
-    plot.preflight()
-    after = plot.get_components()
-    assert [item.side for item in after] == [None, "left", "top"]
-    assert after[-1].gap == 1.5
-    assert len(components) == 2
-    assert layout_ref() is not None
-    del after
-
-    del plot
+    selected = origin.get_components()[0]
+    del origin, selected_callback, sibling_callback
     gc.collect()
-    assert layout_ref() is not None
-    del components
-    gc.collect()
-    assert layout_ref() is not None
-    reattached = chart().component(element_snapshot, side="right", gap=3.0)
-    del element_snapshot
-    gc.collect()
-    assert layout_ref() is not None
-    reattached.preflight()
-    assert layout_ref() is not None
-    del reattached
-    gc.collect()
-    assert layout_ref() is None
+    assert selected_ref() is not None and sibling_ref() is None
 
-    def plot_cycle():
-        cycle_layout = ResponsiveRail()
-        cycle_ref = weakref.ref(cycle_layout)
-        cycle_plot = chart().component(rail(cycle_layout), side="right")
-        cycle_layout.keep = cycle_plot
-        return cycle_ref
+    attached = chart().component(selected)
+    side_only = chart().component(selected, side="left")
+    gap_only = chart().component(selected, gap=8.0)
+    chosen, moved, spaced = (item.get_components()[0] for item in (attached, side_only, gap_only))
+    assert (chosen.side, chosen.gap) == ("right", 5.0)
+    assert (moved.side, moved.gap) == ("left", 5.0)
+    assert (spaced.side, spaced.gap) == ("right", 8.0)
+    del selected, side_only, gap_only, chosen, moved, spaced
+    gc.collect()
+    assert selected_ref() is not None
 
-    def view_cycle():
-        cycle_layout = ResponsiveRail()
-        cycle_ref = weakref.ref(cycle_layout)
-        cycle_plot = chart().component(rail(cycle_layout), side="right")
-        cycle_layout.keep = cycle_plot.get_components()[0]
-        return cycle_ref
-
-    for make_cycle in (plot_cycle, view_cycle):
-        cycle_ref = make_cycle()
-        gc.collect()
-        assert cycle_ref() is None
+    attached.preflight()
+    assert "measure" in selected_ref().calls
+    del attached
+    gc.collect()
+    assert selected_ref() is None

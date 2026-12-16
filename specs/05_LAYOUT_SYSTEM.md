@@ -3467,8 +3467,10 @@ receiver. A bare `Element` requires an explicit `side` among the four physical
 `"bottom"`, `"left"`, `"top"` and `"right"` edges; `gap` is an exact finite
 nonnegative CSS-pixel clearance defaulting to zero, and invalid sides or gaps
 report the shared native diagnostics. Explicit rail options follow native
-`ComponentOptions` semantics: a supplied `side` starts from zero gap, while a
-gap-only override on a readback Element view retains its stored side. The
+`ComponentOptions` semantics: overriding one field on a readback Element view
+retains the other carried field (a side-only override keeps its stored gap, and
+a gap-only override keeps its stored side), while a bare Element starts from
+zero gap once given a side. The
 existing `GridLines` and gridline readback path stays the data-area component
 entry, and explicit `side` or `gap` on either rejects with the native GridLines
 diagnostic. Bare `Element` without a side rejects with the native message
@@ -3490,9 +3492,9 @@ snapshot and its cloned callback roots, exposes read-only `side` (`AxisSide`
 or `None` for GridLines) and `gap` (zero for GridLines), and `get_element()` /
 `get_grid_lines()` return the matching snapshot or `None`. Passing a view back
 to `plot.component(view)` reattaches its declaration without options, preserving
-Element rail side and gap and GridLines breaks; explicit rail options override
-the carried options. `plot.get_grid_lines()` keeps returning only gridline
-snapshots in declaration order, including when Element rails are interleaved.
+Element rail side and gap and GridLines breaks; a single explicit `side` or
+`gap` combines with the other carried rail option. `plot.get_grid_lines()`
+keeps returning only gridline snapshots in declaration order, including when Element rails are interleaved.
 Callback roots are strongly owned by the real Plot and Canvas owners, copies,
 readback views and snapshot accessors (`get_element()`, `get_grid_lines()`,
 `get_axis()`), traverse and clear for GC cycles, and retire when those owners are

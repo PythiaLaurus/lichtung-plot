@@ -160,8 +160,9 @@ Python shadow layout; a failed attachment leaves existing components and roots
 unchanged. `plot.get_components()` reads ordered `layout.PlotComponent` snapshot
 views with read-only `side` and `gap` plus `get_element()` /
 `get_grid_lines()`. Passing a view back to `plot.component(view)` reattaches it
-with its Element side/gap and GridLines breaks preserved; explicit options
-override carried options. `plot.get_grid_lines()` still returns only gridline
+with its Element side/gap and GridLines breaks preserved; overriding only
+`side` or `gap` on a readback Element view keeps the other carried option, and
+giving both overrides both. `plot.get_grid_lines()` still returns only gridline
 declarations in order. Callback roots stay alive through Plot/Canvas owners,
 copies, readback views and snapshots, release with GC, and preserve native
 re-entrancy and original Python exception behavior. Floating components and
