@@ -10,7 +10,7 @@ from lichtung_plot import Canvas, DataError, Text, scatter
 from lichtung_plot.composition import ImageAsset
 from lichtung_plot.coordinates import AxisScale
 from lichtung_plot.elements import ElementRole, LayerSlot
-from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.layout import PanelPath, PlacePoint, RectRef
 from lichtung_plot.scales import ColorChannel, ComponentColorScale, Normalization
 
 
@@ -107,3 +107,21 @@ def test_nested_mapped_edit_callback_root_and_overwrite_identity():
     parent.panel(0, 0, child, overwrite=True)
     with pytest.raises(DataError):
         parent.element_info(pts)
+
+
+def test_rect_ref_slot_owner_forwarding_and_rejection():
+    inner = Canvas.grid(1, 2).panel(0, 0, Text("L")).reserve(0, 1, min_width=60, min_height=60)
+    outer = Canvas.grid(1, 1).subgrid(0, 0, inner).name_panel(0, 0, "inner")
+    page = (Canvas.grid(1, 2).size(320, 160)
+            .subgrid(0, 0, outer).name_panel(0, 0, "outer")
+            .reserve(0, 1, min_width=60, min_height=60))
+    named = RectRef.slot(0, 1, owner=PanelPath.root().panel("outer").panel("inner"))
+    canon = RectRef.slot(0, 1, owner=PanelPath.root().panel(0, 0).panel(0, 0))
+    root = RectRef.slot(0, 1)
+    assert named != root
+    report = page.layout_report()
+    assert report.rect(named) == report.rect(canon) != report.rect(root)
+    with pytest.raises(TypeError):
+        RectRef.slot(0, 1, owner=(True, 0))
+    with pytest.raises(TypeError):
+        RectRef.slot(0, 1, "outer")

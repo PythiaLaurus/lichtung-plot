@@ -70,6 +70,17 @@ fn zero(
         .width())
 }
 
+pub(super) fn axis_numeric_scope(level: usize, index: usize) -> Result<Option<String>> {
+    use std::fmt::Write as _;
+    if level == 0 {
+        return Ok(None);
+    }
+    let mut scope = String::new();
+    crate::data::source::reserve_source_string(&mut scope, 40)?;
+    write!(scope, "canvas-{level}-panel-{index}").expect("admitted Canvas axis scope");
+    Ok(Some(scope))
+}
+
 impl AxisSource {
     pub(super) fn address(&self, cell: &ComponentAddress) -> Result<ComponentAddress> {
         cell.child(
@@ -272,6 +283,7 @@ impl AxisSource {
         size: crate::layout::RootRequest,
         operation: &crate::font::canonical::OperationContext,
         origin: crate::numeric::context::CanvasPanelOrigin,
+        scope: Option<String>,
     ) -> Result<AxisIntrinsics> {
         let mut hard = MINIMUM_PANEL_SPAN;
         let mut intrinsic = AxisIntrinsics {
@@ -325,7 +337,7 @@ impl AxisSource {
             return Ok(intrinsic);
         }
 
-        let owner = Self::owner(origin);
+        let owner = Self::owner(origin, scope);
         let probe = self.probe(
             theme,
             intrinsic.range,
@@ -778,7 +790,10 @@ impl AxisSource {
             })
     }
 
-    fn owner(origin: crate::numeric::context::CanvasPanelOrigin) -> OwnerInfo {
+    fn owner(
+        origin: crate::numeric::context::CanvasPanelOrigin,
+        scope: Option<String>,
+    ) -> OwnerInfo {
         OwnerInfo {
             kind: None,
             canvas: origin.grid_cell(),
@@ -787,7 +802,7 @@ impl AxisSource {
             layer_slot: crate::elements::LayerSlot::Primary,
             facet: None,
             original_facet: None,
-            scope: None,
+            scope,
             alpha_guide: None,
             matrix_variable: None,
         }
@@ -800,14 +815,18 @@ impl AxisSource {
     fn plan(
         &self,
         root: CanvasScope<'_, '_>,
-        (origin, label): (crate::numeric::context::CanvasPanelOrigin, &str),
+        (origin, numeric_scope, label): (
+            crate::numeric::context::CanvasPanelOrigin,
+            Option<String>,
+            &str,
+        ),
         owner_path: &crate::layout::PanelPath,
         panel: PixelRect,
         range: (f64, f64),
         categories: &[DisplayTick],
         scope: &FitScope,
     ) -> Result<FitOutcome<Option<AxisPanelPlan>>> {
-        let owner = Self::owner(origin);
+        let owner = Self::owner(origin, numeric_scope);
         let binding = NumericBinding {
             operation: &root.operation,
             owner: &owner,
@@ -931,6 +950,42 @@ fn resolve_borrowed_step<'a>(
     }
 }
 
+fn resolve_borrowed_path<'src>(
+    nodes: &[super::CanvasNodeMeta<'src>],
+    start_level: usize,
+    steps: &[crate::layout::PanelStep],
+    named_indices: &mut [Option<std::collections::HashMap<&'src str, usize>>],
+) -> Result<(usize, usize)> {
+    use crate::layout::PanelStep;
+    let mut current = start_level;
+    for (step_idx, step) in steps.iter().enumerate() {
+        crate::operation::check()?;
+        let index = resolve_borrowed_step(
+            &nodes[current].canvas.placements,
+            step,
+            &mut named_indices[current],
+        )?;
+        if step_idx + 1 == steps.len() {
+            return Ok((current, index));
+        }
+        let Some(child_level) = nodes[current].children.get(index).copied().flatten() else {
+            return Err(Error::Data(
+                if matches!(
+                    steps[step_idx + 1],
+                    PanelStep::Facet(_) | PanelStep::Matrix(_, _) | PanelStep::Marginal(_)
+                ) {
+                    "subpaths (facets, matrix cells, or marginal regions) are not yet supported"
+                } else {
+                    "path step does not name a nested Canvas"
+                }
+                .into(),
+            ));
+        };
+        current = child_level;
+    }
+    Err(Error::Data("requires a non-empty Canvas panel path".into()))
+}
+
 fn request_borrowed_secondary(
     plots: &mut [PlotRegistration<'_>],
     source_slot: usize,
@@ -1030,184 +1085,34 @@ impl Canvas {
         if borrowed_axes.is_empty() && grid_plots.is_empty() {
             return Ok(());
         }
-        let mut named_index = None;
+        let node = [super::CanvasNodeMeta {
+            canvas: self,
+            effective_theme: self.get_theme().or(self.get_default_theme()),
+            prefix_path: crate::layout::PanelPath::root(),
+            prefix_address: ComponentAddress::root(),
+            ancestor_ids: Vec::new(),
+            children: Vec::new(),
+        }];
+        let mut named_indices = [None];
         if !borrowed_axes.is_empty() {
-            self.resolve_borrowed_axes(
+            resolve_level_borrowed_axes(
+                &node,
+                0,
                 plots,
-                &mut topology.slots,
+                std::slice::from_mut(topology),
                 borrowed_axes,
-                &mut named_index,
+                &mut named_indices,
             )?;
         }
         if !grid_plots.is_empty() {
-            self.resolve_plot_grid_lines(
+            resolve_level_plot_grid_lines(
+                &node,
+                0,
                 plots,
-                &topology.slots,
+                std::slice::from_mut(topology),
                 grid_plots,
-                &mut named_index,
-                &mut topology.plot_grid_lines,
+                &mut named_indices,
             )?;
-        }
-        Ok(())
-    }
-
-    /// Resolve and validate every [`Axis::from_panel`](crate::coordinates::Axis::from_panel)
-    /// declaration against the current Canvas topology and prepared Plots.
-    pub(super) fn resolve_borrowed_axes<'a>(
-        &'a self,
-        plots: &mut [PlotRegistration<'_>],
-        slots: &mut [Option<CanvasAnchor>],
-        destinations: &[usize],
-        named_index: &mut Option<std::collections::HashMap<&'a str, usize>>,
-    ) -> Result<()> {
-        for &destination in destinations {
-            crate::operation::check()?;
-            let axis_source = self
-                .placements
-                .axis(destination)
-                .expect("collected borrowed axis destination");
-            let reference = axis_source
-                .borrowed_ref()
-                .expect("collected borrowed axis source");
-            let prefix = || {
-                format!(
-                    "Axis::from_panel({:?}, {:?}) at {}",
-                    reference.path,
-                    reference.axis,
-                    self.placements.owner_label(destination),
-                )
-            };
-            let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
-            let steps = reference.path.steps();
-            if steps.is_empty() {
-                return Err(fail("requires a Canvas panel anchor, not root"));
-            }
-            if steps.len() > 1 {
-                return Err(fail(
-                    "subpaths (facets, matrix cells, or marginal regions) are not yet supported",
-                ));
-            }
-            let source_index = resolve_borrowed_step(&self.placements, &steps[0], named_index)
-                .map_err(|error| match error {
-                    Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
-                    other => other,
-                })?;
-            let (source_slot, side) = self.validate_borrowed_panel_axis(
-                plots,
-                slots,
-                source_index,
-                &reference.axis,
-                axis_source.minor_only.then_some("Ticks::minor"),
-                fail,
-            )?;
-            if axis_source.visible {
-                if matches!(reference.axis, AxisRef::Secondary { .. }) {
-                    request_borrowed_secondary(plots, source_slot, &reference.axis)?;
-                } else {
-                    plots[source_slot].policy.borrowed_axes[side] = true;
-                }
-            }
-            slots[destination] = Some(CanvasAnchor::Axis(PreparedAxisAnchor::Borrowed(
-                BorrowedAxisTarget { source_index, side },
-            )));
-        }
-        Ok(())
-    }
-
-    /// Resolve and validate every Plot-attached [`crate::coordinates::GridLines`]
-    /// component against the current Canvas topology and prepared Plots.
-    pub(super) fn resolve_plot_grid_lines<'a>(
-        &'a self,
-        plots: &mut [PlotRegistration<'_>],
-        slots: &[Option<CanvasAnchor>],
-        destinations: &[usize],
-        named_index: &mut Option<std::collections::HashMap<&'a str, usize>>,
-        resolved_out: &mut Vec<PreparedPlotGridLines>,
-    ) -> Result<()> {
-        crate::data::source::reserve_source(resolved_out, destinations.len())?;
-        for &destination in destinations {
-            crate::operation::check()?;
-            let plot = self
-                .placements
-                .plot(destination)
-                .expect("collected Canvas gridlines Plot");
-            let dest_slot = match &slots[destination] {
-                Some(CanvasAnchor::Plot(id)) => id.slot,
-                _ => {
-                    return Err(Error::Render(
-                        "Canvas GridLines target Plot has no prepared registration".into(),
-                    ))
-                }
-            };
-            let declarations = plot.grid_lines_spec();
-            let mut resolved = Vec::new();
-            crate::data::source::reserve_source(&mut resolved, declarations.len())?;
-            let mut replace_default = [false; 2];
-            for (grid_idx, grid) in declarations.iter().enumerate() {
-                crate::operation::check()?;
-                let axis = grid.get_axis();
-                let dir = usize::from(!axis.side().is_horizontal());
-                if !grid.is_minor() {
-                    replace_default[dir] = true;
-                }
-                let Some(reference) = axis.borrowed_ref() else {
-                    resolved.push(PreparedGridLineSource::Standalone);
-                    continue;
-                };
-                let prefix = || {
-                    format!(
-                        "GridLines[{grid_idx}] Axis::from_panel({:?}, {:?}) on Plot at {}",
-                        reference.path,
-                        reference.axis,
-                        self.placements.owner_label(destination)
-                    )
-                };
-                let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
-                let steps = reference.path.steps();
-                let source_index = if steps.is_empty() {
-                    destination
-                } else if steps.len() > 1 {
-                    return Err(fail(
-                        "subpaths (facets, matrix cells, or marginal regions) are not yet supported",
-                    ));
-                } else {
-                    resolve_borrowed_step(&self.placements, &steps[0], named_index).map_err(
-                        |error| match error {
-                            Error::Data(diagnostic) => {
-                                Error::Data(diagnostic.with_prefix(&prefix()))
-                            }
-                            other => other,
-                        },
-                    )?
-                };
-                let (source_slot, side) = self.validate_borrowed_panel_axis(
-                    plots,
-                    slots,
-                    source_index,
-                    &reference.axis,
-                    grid.is_minor().then_some("GridLines::minor"),
-                    fail,
-                )?;
-                let secondary = matches!(reference.axis, AxisRef::Secondary { .. });
-                if axis.get_options().visible {
-                    if secondary {
-                        request_borrowed_secondary(plots, source_slot, &reference.axis)?;
-                    } else if source_index != destination {
-                        plots[source_slot].policy.borrowed_axes[side] = true;
-                    }
-                }
-                if source_index == destination && !secondary {
-                    resolved.push(PreparedGridLineSource::SelfAxis { side });
-                } else {
-                    resolved.push(PreparedGridLineSource::CanvasPlot { source_index, side });
-                }
-            }
-            plots[dest_slot].policy.replace_default_grid = replace_default;
-            plots[dest_slot].policy.defer_grid_lines = true;
-            resolved_out.push(PreparedPlotGridLines {
-                dest_index: destination,
-                sources: resolved,
-            });
         }
         Ok(())
     }
@@ -1226,7 +1131,7 @@ impl Canvas {
             let registered = root.canvas_plot(dest_index).ok_or_else(|| {
                 Error::Render("Canvas GridLines target Plot registration missing".into())
             })?;
-            let target_result = supplier(dest_index).ok_or_else(|| {
+            let target_result = supplier(registered.scope.id.slot).ok_or_else(|| {
                 Error::Render("Canvas GridLines target Plot was not measured".into())
             })?;
             let target_axes = target_result.axes.as_ref().ok_or_else(|| {
@@ -1235,6 +1140,9 @@ impl Canvas {
             let address = self
                 .placements
                 .owner_container_address_prefixed(&root.prefix_address(), dest_index)?;
+            let label = self
+                .placements
+                .owner_label_prefixed(&root.prefix_path(), dest_index);
             let scope = FitScope::new(&address, 0);
             let theme = TextRequestContext::new(&registered.appearance, &root.text);
             let outcome = fit::outcome(crate::layout::panel::build_plot_grid_lines(
@@ -1246,7 +1154,8 @@ impl Canvas {
                 &theme,
                 || registered.axis_numeric_binding(root.operation()),
                 &scope,
-            ))?;
+            ))
+            .map_err(|error| error.with_prefix(&format!("Canvas {label} GridLines")))?;
             match outcome {
                 FitOutcome::Measured(plan) => out.push((dest_index, plan)),
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -1299,11 +1208,13 @@ impl Canvas {
             let owner_path = self
                 .placements
                 .owner_path_prefixed(&root.prefix_path(), index);
-            let label = self.placements.owner_label(index);
+            let label = self
+                .placements
+                .owner_label_prefixed(&root.prefix_path(), index);
             let outcome = match anchor {
                 PreparedAxisAnchor::Standalone(categories) => source.plan(
                     root,
-                    (origin, &label),
+                    (origin, axis_numeric_scope(root.level_id(), index)?, &label),
                     &owner_path,
                     inset,
                     intrinsic.range,
@@ -1311,7 +1222,7 @@ impl Canvas {
                     &scope,
                 )?,
                 PreparedAxisAnchor::Borrowed(target) => {
-                    let measured = supplier(target.source_index).ok_or_else(|| {
+                    let measured = supplier(target.source_slot).ok_or_else(|| {
                         Error::Render("borrowed axis source Plot was not measured".into())
                     })?;
                     source.plan_borrowed(
@@ -1350,4 +1261,219 @@ impl Canvas {
         }
         Ok(FitOutcome::Measured(axes))
     }
+}
+
+pub(super) fn resolve_all_borrowed_references<'src>(
+    nodes: &[super::CanvasNodeMeta<'src>],
+    plots: &mut [PlotRegistration<'_>],
+    topologies: &mut [crate::orchestrator::root::PreparedCanvasTopology],
+    pending_refs: &[(Vec<usize>, Vec<usize>)],
+) -> Result<()> {
+    if pending_refs
+        .iter()
+        .all(|(borrowed, grids)| borrowed.is_empty() && grids.is_empty())
+    {
+        return Ok(());
+    }
+    let mut named_indices: Vec<Option<std::collections::HashMap<&'src str, usize>>> = Vec::new();
+    crate::data::source::reserve_source(&mut named_indices, nodes.len())?;
+    named_indices.resize_with(nodes.len(), || None);
+    for (level, (borrowed_axes, grid_plots)) in pending_refs.iter().enumerate() {
+        if !borrowed_axes.is_empty() {
+            resolve_level_borrowed_axes(
+                nodes,
+                level,
+                plots,
+                topologies,
+                borrowed_axes,
+                &mut named_indices,
+            )?;
+        }
+        if !grid_plots.is_empty() {
+            resolve_level_plot_grid_lines(
+                nodes,
+                level,
+                plots,
+                topologies,
+                grid_plots,
+                &mut named_indices,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Resolve and validate every [`Axis::from_panel`](crate::coordinates::Axis::from_panel)
+/// declaration at one Canvas level against the full prepared nested topology.
+fn resolve_level_borrowed_axes<'src>(
+    nodes: &[super::CanvasNodeMeta<'src>],
+    level: usize,
+    plots: &mut [PlotRegistration<'_>],
+    topologies: &mut [crate::orchestrator::root::PreparedCanvasTopology],
+    destinations: &[usize],
+    named_indices: &mut [Option<std::collections::HashMap<&'src str, usize>>],
+) -> Result<()> {
+    let node = &nodes[level];
+    let canvas = node.canvas;
+    for &destination in destinations {
+        crate::operation::check()?;
+        let axis_source = canvas
+            .placements
+            .axis(destination)
+            .expect("collected borrowed axis destination");
+        let reference = axis_source
+            .borrowed_ref()
+            .expect("collected borrowed axis source");
+        let prefix = || {
+            format!(
+                "Axis::from_panel({:?}, {:?}) at {}",
+                reference.path,
+                reference.axis,
+                canvas
+                    .placements
+                    .owner_label_prefixed(&node.prefix_path, destination),
+            )
+        };
+        let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
+        let steps = reference.path.steps();
+        if steps.is_empty() {
+            return Err(fail("requires a Canvas panel anchor, not root"));
+        }
+        let (source_level, source_index) =
+            resolve_borrowed_path(nodes, level, steps, named_indices).map_err(
+                |error| match error {
+                    Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
+                    other => other,
+                },
+            )?;
+        let (source_slot, side) = nodes[source_level].canvas.validate_borrowed_panel_axis(
+            plots,
+            &topologies[source_level].slots,
+            source_index,
+            &reference.axis,
+            axis_source.minor_only.then_some("Ticks::minor"),
+            fail,
+        )?;
+        if axis_source.visible {
+            if matches!(reference.axis, AxisRef::Secondary { .. }) {
+                request_borrowed_secondary(plots, source_slot, &reference.axis)?;
+            } else {
+                plots[source_slot].policy.borrowed_axes[side] = true;
+            }
+        }
+        let topology = &mut topologies[level];
+        if source_level != level {
+            topology.cross_level_borrows = true;
+        }
+        topology.slots[destination] = Some(CanvasAnchor::Axis(PreparedAxisAnchor::Borrowed(
+            BorrowedAxisTarget { source_slot, side },
+        )));
+    }
+    Ok(())
+}
+
+/// Resolve and validate every Plot-attached [`crate::coordinates::GridLines`]
+/// component at one Canvas level against the full prepared nested topology.
+fn resolve_level_plot_grid_lines<'src>(
+    nodes: &[super::CanvasNodeMeta<'src>],
+    level: usize,
+    plots: &mut [PlotRegistration<'_>],
+    topologies: &mut [crate::orchestrator::root::PreparedCanvasTopology],
+    destinations: &[usize],
+    named_indices: &mut [Option<std::collections::HashMap<&'src str, usize>>],
+) -> Result<()> {
+    let node = &nodes[level];
+    let canvas = node.canvas;
+    let mut resolved_out = Vec::new();
+    crate::data::source::reserve_source(&mut resolved_out, destinations.len())?;
+    let mut cross_level = false;
+    for &destination in destinations {
+        crate::operation::check()?;
+        let plot = canvas
+            .placements
+            .plot(destination)
+            .expect("collected Canvas gridlines Plot");
+        let dest_slot = match &topologies[level].slots[destination] {
+            Some(CanvasAnchor::Plot(id)) => id.slot,
+            _ => {
+                return Err(Error::Render(
+                    "Canvas GridLines target Plot has no prepared registration".into(),
+                ))
+            }
+        };
+        let declarations = plot.grid_lines_spec();
+        let mut resolved = Vec::new();
+        crate::data::source::reserve_source(&mut resolved, declarations.len())?;
+        let mut replace_default = [false; 2];
+        for (grid_idx, grid) in declarations.iter().enumerate() {
+            crate::operation::check()?;
+            let axis = grid.get_axis();
+            let dir = usize::from(!axis.side().is_horizontal());
+            if !grid.is_minor() {
+                replace_default[dir] = true;
+            }
+            let Some(reference) = axis.borrowed_ref() else {
+                resolved.push(PreparedGridLineSource::Standalone);
+                continue;
+            };
+            let prefix = || {
+                format!(
+                    "GridLines[{grid_idx}] Axis::from_panel({:?}, {:?}) on Plot at {}",
+                    reference.path,
+                    reference.axis,
+                    canvas
+                        .placements
+                        .owner_label_prefixed(&node.prefix_path, destination)
+                )
+            };
+            let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
+            let steps = reference.path.steps();
+            let (source_level, source_index) = if steps.is_empty() {
+                (level, destination)
+            } else {
+                resolve_borrowed_path(nodes, level, steps, named_indices).map_err(|error| {
+                    match error {
+                        Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
+                        other => other,
+                    }
+                })?
+            };
+            let (source_slot, side) = nodes[source_level].canvas.validate_borrowed_panel_axis(
+                plots,
+                &topologies[source_level].slots,
+                source_index,
+                &reference.axis,
+                grid.is_minor().then_some("GridLines::minor"),
+                fail,
+            )?;
+            let secondary = matches!(reference.axis, AxisRef::Secondary { .. });
+            if axis.get_options().visible {
+                if secondary {
+                    request_borrowed_secondary(plots, source_slot, &reference.axis)?;
+                } else if source_slot != dest_slot {
+                    plots[source_slot].policy.borrowed_axes[side] = true;
+                }
+            }
+            if source_level != level {
+                cross_level = true;
+            }
+            if source_slot == dest_slot && !secondary {
+                resolved.push(PreparedGridLineSource::SelfAxis { side });
+            } else {
+                resolved.push(PreparedGridLineSource::CanvasPlot { source_slot, side });
+            }
+        }
+        plots[dest_slot].policy.replace_default_grid = replace_default;
+        plots[dest_slot].policy.defer_grid_lines = true;
+        resolved_out.push(PreparedPlotGridLines {
+            dest_index: destination,
+            sources: resolved,
+        });
+    }
+    let topology = &mut topologies[level];
+    topology.plot_grid_lines = resolved_out;
+    if cross_level {
+        topology.cross_level_borrows = true;
+    }
+    Ok(())
 }

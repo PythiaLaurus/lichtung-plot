@@ -373,6 +373,21 @@ impl Placement {
         Self::boxed(item, RectRef::slot(row, column))
     }
 
+    /// Bind a reserved-slot placement to the [`crate::layout::PanelPath`] of its owning Grid.
+    ///
+    /// Rejects non-slot placements rather than ignoring the owner.
+    pub fn slot_owner(mut self, owner: impl Into<crate::layout::PanelPath>) -> Result<Self> {
+        match &mut self.target {
+            Target::Box(target) => target.set_slot_owner(owner.into())?,
+            Target::At(_) => {
+                return Err(Error::Data(
+                    "Placement::slot_owner is only valid on a reserved-slot placement".into(),
+                ))
+            }
+        }
+        Ok(self)
+    }
+
     /// Set an explicit fixed-source fitting policy for this box.
     pub fn fit(mut self, fit: ObjectFit) -> Self {
         self.fit = Some(fit);
@@ -460,7 +475,7 @@ impl Placement {
         Ok(())
     }
 
-    pub(crate) fn slot_borrow(&self) -> Result<(usize, usize)> {
+    pub(crate) fn slot_borrow(&self) -> Result<(&crate::layout::PanelPath, usize, usize)> {
         self.validate()?;
         if self.boundary.is_some() {
             return Err(Error::Data(
@@ -468,7 +483,7 @@ impl Placement {
             ));
         }
         match &self.target {
-            Target::Box(target) => target.reservation_anchor(),
+            Target::Box(target) => target.reservation_slot(),
             Target::At(_) => None,
         }
         .ok_or_else(|| {
@@ -480,7 +495,7 @@ impl Placement {
         self,
         resolve: impl Fn(&RectRef) -> Result<Rect>,
         project: impl Fn(
-            &crate::coordinates::DataPosition,
+            &crate::layout::ProjectedPosition,
             Option<&crate::layout::PanelPath>,
         ) -> Result<(f64, f64)>,
         parent_theme: Option<&crate::Theme>,

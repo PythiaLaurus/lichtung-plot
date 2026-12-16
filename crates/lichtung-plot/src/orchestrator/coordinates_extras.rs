@@ -2409,6 +2409,10 @@ fn emit_secondary_axis(
 
     if let Some(ticks) = &opts.inherited_ticks {
         crate::layout::Axis::validate_ticks(ticks, sec_range, &ctx_name)?;
+        if let SecondaryAxisKind::Converted(transform) = sec.kind() {
+            let vals: Vec<f64> = ticks.iter().map(|t| t.position).collect();
+            transform.validate_inverse_points(&vals)?;
+        }
     }
     let temporal_axis: Option<&crate::coordinates::time::PreparedTemporalAxis> =
         if matches!(sec.kind(), SecondaryAxisKind::Independent) {

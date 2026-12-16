@@ -120,7 +120,7 @@ impl FrozenComposition {
 
     pub(crate) fn project_point(
         &self,
-        point: &crate::coordinates::DataPosition,
+        point: &crate::layout::ProjectedPosition,
         panel: Option<&crate::layout::PanelPath>,
     ) -> Result<(f64, f64)> {
         operation::checkpoint()?;
@@ -129,14 +129,45 @@ impl FrozenComposition {
                 "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images".into(),
             )
         })?;
-        let canonical = panel
-            .map(|path| {
-                self.report()
-                    .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
-            })
-            .transpose()?;
-        let captured = registry.scientific_panel_projection(canonical.as_ref())?;
-        let css = captured.project_position_css(point)?;
+        let resolve_panel = |panel: Option<&crate::layout::PanelPath>| -> Result<&crate::elements::drawn::CapturedPanelProjection> {
+            let canonical = panel
+                .map(|path| {
+                    self.report()
+                        .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
+                })
+                .transpose()?;
+            registry.scientific_panel_projection(canonical.as_ref())
+        };
+        let css = match point {
+            crate::layout::ProjectedPosition::Data(position) => {
+                resolve_panel(panel)?.project_position_css(position)?
+            }
+            crate::layout::ProjectedPosition::Text(position) => {
+                let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                    return Err(Error::Data(
+                        "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
+                            .into(),
+                    ));
+                };
+                if let (
+                    None,
+                    crate::text::position::Coordinate::Figure(fx),
+                    crate::text::position::Coordinate::Figure(fy),
+                ) = (panel, &x.0, &y.0)
+                {
+                    let css_x = self.original.left() + fx.get() * self.original.width();
+                    let css_y = self.original.top() + (1.0 - fy.get()) * self.original.height();
+                    if !css_x.is_finite() || !css_y.is_finite() {
+                        return Err(Error::Data(
+                            "projected placement coordinates are not finite".into(),
+                        ));
+                    }
+                    (css_x, css_y)
+                } else {
+                    resolve_panel(panel)?.project_text_coordinates_css(x, y, self.original)?
+                }
+            }
+        };
         operation::checkpoint()?;
         Ok(css)
     }
@@ -173,16 +204,15 @@ impl FrozenComposition {
         })
     }
 
-    fn add(
+    fn add<'a>(
         &mut self,
-        items: impl IntoIterator<Item = Placement>,
+        items: impl IntoIterator<Item = (Placement, Option<&'a crate::Theme>)>,
         expand: bool,
-        parent_theme: Option<&crate::Theme>,
     ) -> Result<()> {
         let first = self.placements.len();
         let mut extent = self.extent;
         let mut unresolved = Vec::new();
-        for (index, item) in items.into_iter().enumerate() {
+        for (index, (item, parent_theme)) in items.into_iter().enumerate() {
             operation::checkpoint()?;
             let prepared = (|| {
                 let cut = item
@@ -377,7 +407,11 @@ impl Composite {
     ) -> Result<Self> {
         let base = base.prepare(None, None, None, None, None)?;
         Ok(Self {
-            output: Output::new(prepare_scene(base, items, options, parent_theme)?),
+            output: Output::new(prepare_scene(
+                base,
+                items.into_iter().map(|item| (item, parent_theme)),
+                options,
+            )?),
         })
     }
 
@@ -518,15 +552,14 @@ impl Composite {
     }
 }
 
-fn prepare_scene(
+fn prepare_scene<'a>(
     base: FixedSource,
-    items: impl IntoIterator<Item = Placement>,
+    items: impl IntoIterator<Item = (Placement, Option<&'a crate::Theme>)>,
     options: ComposeOptions,
-    parent: Option<&crate::Theme>,
 ) -> Result<crate::scene::RenderedScene> {
     operation::phase(crate::errors::OperationPhase::Prepare)?;
     let mut plan = FrozenComposition::new(base)?;
-    plan.add(items, options.expand_canvas, parent)?;
+    plan.add(items, options.expand_canvas)?;
     let size = plan.size();
     let report = plan.report().cloned();
     operation::phase(crate::errors::OperationPhase::Freeze)?;
@@ -539,16 +572,14 @@ fn prepare_scene(
     Ok(scene)
 }
 
-pub(crate) fn append_slot_placements(
+pub(crate) fn append_slot_placements<'a>(
     base: Output,
-    items: &[Placement],
-    parent: &crate::Theme,
+    items: impl IntoIterator<Item = (Placement, &'a crate::Theme)>,
 ) -> Result<crate::scene::RenderedScene> {
     prepare_scene(
         FixedSource::Frozen(base),
-        items.iter().cloned(),
+        items.into_iter().map(|(item, parent)| (item, Some(parent))),
         ComposeOptions::default(),
-        Some(parent),
     )
 }
 

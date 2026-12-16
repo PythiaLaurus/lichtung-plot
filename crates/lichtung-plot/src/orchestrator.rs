@@ -284,7 +284,7 @@ fn finish_selected_interior(
                         }
                         crate::coordinates::AxisRef::Secondary { side, .. } => {
                             crate::orchestrator::root::PreparedGridLineSource::CanvasPlot {
-                                source_index: 0,
+                                source_slot: 0,
                                 side: usize::from(!side.is_horizontal()),
                             }
                         }

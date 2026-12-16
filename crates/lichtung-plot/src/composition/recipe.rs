@@ -767,14 +767,14 @@ pub(crate) struct SupplyPlacement {
 }
 
 impl SupplyPlacement {
-    pub(crate) fn slot_borrow(&self) -> Result<(usize, usize)> {
+    pub(crate) fn slot_borrow(&self) -> Result<(&crate::layout::PanelPath, usize, usize)> {
         if self.boundary.is_some() {
             return Err(invalid(
                 "editable Canvas placements cannot use a frozen paint boundary",
             ));
         }
         match &self.target {
-            Target::Box(target) => target.reservation_anchor(),
+            Target::Box(target) => target.reservation_slot(),
             Target::At(_) => None,
         }
         .ok_or_else(|| invalid("editable Canvas placements must borrow an actual reservation"))
@@ -824,7 +824,7 @@ pub(crate) fn read_placement(
             } else {
                 crate::layout::RectRef::decode(slot, None)?
             };
-            if reference.reservation_anchor().is_none() {
+            if reference.reservation_slot().is_none() {
                 return Err(invalid("slot placement requires a reserved-grid RectRef"));
             }
             Target::Box(reference.into())

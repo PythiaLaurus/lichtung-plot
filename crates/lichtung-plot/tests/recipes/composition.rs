@@ -287,3 +287,53 @@ title="G"
     }
     Ok(())
 }
+
+#[test]
+fn nested_slot_owner_and_free_panel_recipe_round_trip() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::LayoutRect;
+    let sub = Canvas::grid(2, 2)?.reserve(0, 1, ReservedSlot::at_least(80., 120.)?.span(2, 1)?)?;
+    let base = Canvas::grid(1, 2)?
+        .subgrid(0, 0, &sub)?
+        .name_panel(0, 0, "results")?
+        .reserve(0, 1, ReservedSlot::at_least(80., 60.)?)?
+        .panel_at(&sub, LayoutRect::fraction(0.55, 0.05, 0.4, 0.9)?)?
+        .size(640, 320);
+    let free = base.free_panels()[0].path().clone();
+    let out = base.render()?;
+    let badge = rectangle(12, 12, "#228833");
+    let dir = tempfile::tempdir()?;
+
+    // Canonical PanelStep::Free round-trips via Placement::get_recipe without losing owner.
+    let free_item = Placement::in_slot(&badge, 0, 1)?.slot_owner(&free)?;
+    let one = Bindings::new().bind("placement_0_asset", &badge)?;
+    let restored_free = free_item.get_recipe()?.placements_with(&one)?.remove(0);
+
+    // slot=[0,1], named owner, and free_panel owner all round-trip; Canvas rejects non-root owner.
+    let plan = dir.path().join("slots.toml");
+    std::fs::write(
+        &plan,
+        "recipe_version=\"0.5.0\"\n[bindings.b]\n[bindings.a]\n[base]\nfrozen={binding=\"b\"}\n\
+         [[placements]]\nslot=[0,1]\nasset={binding=\"a\"}\n\
+         [[placements]]\nslot={role=\"slot\",row=0,column=1,owner=\"results\"}\nasset={binding=\"a\"}\n\
+         [[placements]]\nslot={role=\"slot\",row=0,column=1,owner=[{free_panel=0}]}\nasset={binding=\"a\"}\n",
+    )?;
+    let bind = Bindings::new().bind("b", &out)?.bind("a", &badge)?;
+    let rt = Recipe::read(&plan)?.composition_with(&bind)?.get_recipe()?;
+    let got = rt.composition_with(&bind)?.compose()?;
+    let direct = out.compose([
+        Placement::in_slot(&badge, 0, 1)?,
+        Placement::in_slot(&badge, 0, 1)?.slot_owner("results")?,
+        restored_free,
+    ])?;
+    assert_eq!(got.encode(Format::svg())?, direct.encode(Format::svg())?);
+
+    let bad = dir.path().join("bad.toml");
+    std::fs::write(
+        &bad,
+        "recipe_version=\"0.5.0\"\n[canvas]\nrows=1\ncolumns=2\n\
+         panels=[{row=0,column=1,reserve={min_width=80,min_height=60}},\
+         {slot={role=\"slot\",row=0,column=1,owner=\"results\"},text={body=\"No\"}}]\n",
+    )?;
+    assert!(Recipe::read(&bad).is_err());
+    Ok(())
+}

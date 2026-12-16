@@ -660,37 +660,38 @@ impl CapturedPanelProjection {
             && !matches!(self.axis_kinds[1], PanelAxisKind::Unprojected)
     }
 
-    pub(crate) fn project_position_css(
+    fn resolve_data_side(
         &self,
-        point: &crate::coordinates::DataPosition,
-    ) -> Result<(f64, f64)> {
-        for (axis_name, kind) in ["x-axis", "y-axis"].into_iter().zip(self.axis_kinds) {
-            if matches!(kind, PanelAxisKind::Unprojected) {
-                return Err(Error::Data(
-                    format!(
-                        "panel {:?} has no scientific {axis_name} projection",
-                        self.panel
-                    )
-                    .into(),
-                ));
-            }
+        side: usize,
+        coordinate: &crate::coordinates::DataCoordinate,
+        axis_name: &str,
+    ) -> Result<f64> {
+        if matches!(self.axis_kinds[side], PanelAxisKind::Unprojected) {
+            return Err(Error::Data(
+                format!(
+                    "panel {:?} has no scientific {axis_name} projection",
+                    self.panel
+                )
+                .into(),
+            ));
         }
-        let x = self
-            .metadata
-            .resolve_side(0, point.get_x(), "x-axis")?
+        self.metadata
+            .resolve_side(side, coordinate, axis_name)?
             .ok_or_else(|| {
                 Error::Data(
-                    "project x-axis: coordinate is absent from the frozen panel axis".into(),
+                    format!("project {axis_name}: coordinate is absent from the frozen panel axis")
+                        .into(),
                 )
-            })?;
-        let y = self
-            .metadata
-            .resolve_side(1, point.get_y(), "y-axis")?
-            .ok_or_else(|| {
-                Error::Data(
-                    "project y-axis: coordinate is absent from the frozen panel axis".into(),
-                )
-            })?;
+            })
+    }
+
+    pub(crate) fn project_data_pair_css(
+        &self,
+        x_coord: &crate::coordinates::DataCoordinate,
+        y_coord: &crate::coordinates::DataCoordinate,
+    ) -> Result<(f64, f64)> {
+        let x = self.resolve_data_side(0, x_coord, "x-axis")?;
+        let y = self.resolve_data_side(1, y_coord, "y-axis")?;
         let (px, py_up) = self.projection.0.try_project(x, y)?;
         let css_y = self.root_size.1 - py_up;
         if !px.is_finite() || !css_y.is_finite() {
@@ -699,6 +700,83 @@ impl CapturedPanelProjection {
             ));
         }
         Ok((px, css_y))
+    }
+
+    pub(crate) fn project_position_css(
+        &self,
+        point: &crate::coordinates::DataPosition,
+    ) -> Result<(f64, f64)> {
+        self.project_data_pair_css(point.get_x(), point.get_y())
+    }
+
+    pub(crate) fn project_text_coordinates_css(
+        &self,
+        x: &crate::text::TextCoordinate,
+        y: &crate::text::TextCoordinate,
+        original_viewport: crate::layout::Rect,
+    ) -> Result<(f64, f64)> {
+        use crate::layout::AxisSide;
+        use crate::text::position::Coordinate;
+
+        match (&x.0, &y.0) {
+            (Coordinate::Data(dx), Coordinate::Data(dy)) => self.project_data_pair_css(dx, dy),
+            (Coordinate::Data(_), _) | (_, Coordinate::Data(_))
+                if self.projection.0.has_custom_coordinates() =>
+            {
+                Err(Error::Data(
+                    "cannot mix a single scientific data coordinate with panel or figure fractions on a joint non-separable 2D coordinate projection; supply both data coordinates or pure fractions"
+                        .into(),
+                ))
+            }
+            (x_coord, y_coord) => {
+                let panel_box = if matches!(x_coord, Coordinate::Panel(_))
+                    || matches!(y_coord, Coordinate::Panel(_))
+                {
+                    let (x0, x1, y0, y1) = self.projection.0.pixel_box();
+                    if ![x0, x1, y0, y1].into_iter().all(f64::is_finite) || x1 <= x0 || y1 <= y0 {
+                        return Err(Error::Data("panel has an invalid projection box".into()));
+                    }
+                    Some((x0, x1, y0, y1))
+                } else {
+                    None
+                };
+
+                let css_x = match x_coord {
+                    Coordinate::Data(coord) => {
+                        let value = self.resolve_data_side(0, coord, "x-axis")?;
+                        self.projection.0.try_project_axis(AxisSide::Bottom, value)?
+                    }
+                    Coordinate::Panel(frac) => {
+                        let (x0, x1, _, _) = panel_box.expect("validated panel box");
+                        x0 + frac.get() * (x1 - x0)
+                    }
+                    Coordinate::Figure(frac) => {
+                        original_viewport.left() + frac.get() * original_viewport.width()
+                    }
+                };
+                let css_y = match y_coord {
+                    Coordinate::Data(coord) => {
+                        let value = self.resolve_data_side(1, coord, "y-axis")?;
+                        let py_up = self.projection.0.try_project_axis(AxisSide::Left, value)?;
+                        self.root_size.1 - py_up
+                    }
+                    Coordinate::Panel(frac) => {
+                        let (_, _, y0, y1) = panel_box.expect("validated panel box");
+                        let py_up = y0 + frac.get() * (y1 - y0);
+                        self.root_size.1 - py_up
+                    }
+                    Coordinate::Figure(frac) => {
+                        original_viewport.top() + (1.0 - frac.get()) * original_viewport.height()
+                    }
+                };
+                if !css_x.is_finite() || !css_y.is_finite() {
+                    return Err(Error::Data(
+                        "projected placement coordinates are not finite".into(),
+                    ));
+                }
+                Ok((css_x, css_y))
+            }
+        }
     }
 }
 
