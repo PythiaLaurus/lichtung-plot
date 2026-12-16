@@ -4724,6 +4724,7 @@ impl Canvas {
                 round,
             )?;
             let guides = GuideConsumption {
+                use_kind: root.canvas_guide_use(index, registered),
                 dependencies: &dependencies,
                 ..SUPPRESSED_GUIDES
             };
@@ -5255,6 +5256,7 @@ impl Canvas {
                         round,
                     )?;
                     let guides = GuideConsumption {
+                        use_kind: root.canvas_guide_use(first_index, first),
                         dependencies: &dependencies,
                         ..SUPPRESSED_GUIDES
                     };
@@ -5287,6 +5289,7 @@ impl Canvas {
                             round,
                         )?;
                         let guides = GuideConsumption {
+                            use_kind: root.canvas_guide_use(index, registered),
                             dependencies: &dependencies,
                             ..SUPPRESSED_GUIDES
                         };
@@ -6356,7 +6359,11 @@ impl Canvas {
                 Some(MeasurementPhase::Legend),
             )?;
             let scope = FitScope::root();
-            let context = factory.context(&entry, SUPPRESSED_GUIDES, &scope)?;
+            let guides = GuideConsumption {
+                use_kind: root.canvas_guide_use(index, registered),
+                ..SUPPRESSED_GUIDES
+            };
+            let context = factory.context(&entry, guides, &scope)?;
             let result = crate::layout::fit::measured(canvas_probe(
                 &factory,
                 &context,
