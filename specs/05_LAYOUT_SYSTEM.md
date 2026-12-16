@@ -3470,6 +3470,44 @@ element hits/text, text targets, report allocation and operation cancellation;
 the selected plan is measured once in the existing feedback lifecycle and
 replayed without callbacks during freeze or publication.
 
+##### Plot fixed-content component rails (Rust)
+
+`Plot::component_with(item, layout::ComponentOptions::side(AxisSide))` also
+accepts owned or borrowed `composition::ImageAsset`, `Output`,
+`composition::Composite` and `elements::DrawnElement` declarations as fixed
+rails, using the same four physical sides, exact CSS-pixel gap, quantized track
+allocation, hard limits, nested Canvas sizing and typed `ComponentRail` miss
+addresses as Element rails. `Plot::component` rejects a bare fixed declaration
+without an explicit side; existing ndarray and Polars adapters inherit direct
+owned/borrowed support through their generic `component_with` forwarding.
+Fixed declarations participate in the same declaration-order `component_order`
+and O(1) borrowed `PlotComponents<'_>` view without cloning payloads. A
+borrowed `PlotComponentRef` exposes the exact stored source through
+`get_image_asset()`, `get_output()`, `get_composite()` or
+`get_drawn_element()` (only the matching getter is `Some`) plus `get_side()`
+and `get_gap()`; passing the view to `component` or `component_with`
+reattaches that exact source type, preserving carried side and gap while
+explicit options override both.
+
+Preparation reuses the existing `PanelImage` / `FixedPanel` / `PlacedContent`
+fixed-source admission and placement path. ImageAsset rails use the asset's
+intrinsic viewport; Output and Composite rails use the complete final viewport
+**including canvas expansion**, never tight ink bounds; DrawnElement rails use
+the clipped fragment's own original origin and clip scopes through the existing
+fragment materialization (transparent viewport translated from its clipped
+source origin), so visible content, clipping and placement are preserved.
+Fixed preparation never retrains domains, re-shapes or re-lays-out native
+content, replays user callbacks, or inserts supplier panels, element
+registries, hits or internal projections into the host; its content remains an
+opaque fixed source. Rails paint in declaration order after the plot body and
+legend with the existing `ImagePanel` / `FrozenPanel` paint roles and native
+clips/occlusion, never adopting the host plot theme. Fixed rails contribute
+their natural viewport through the shared rail envelope (preferred sizes grow
+the plot geometry and nested allocation; the fixed hard minimum and all track
+failure paths match existing fixed panels), while storage growth is fallible.
+Portable recipe capture explicitly rejects Plot fixed rails in Full, Style and
+Canvas Layout scopes rather than dropping them.
+
 ##### Python axis windows
 
 Python exposes `Axis` and the read-only `AxisOptions` view in
