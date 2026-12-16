@@ -197,8 +197,9 @@ Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和�
 原生轴测量、刻度与文字规划、独立布局反馈以及冻结后的文字／度量读回；精确刻度
 标签保留结构化 `Text`（含数学与 `alt`）。`at`、`box` 与预留 `slot` 放置支持
 显式尺寸和 `fit`。捕获时快照声明及回调根：工作中保活回调，原异常原样传播；
-冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。合成中明确拒绝借用
-`Axis.from_panel(...)`、`GridLines`，以及独立轴放置的配方。
+冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。冻结基图中的借用主
+`Axis.from_panel(...)` 与 `Ticks.major`／`Ticks.minor` 副本也可进入 `compose`，
+在目标跨度上重新测量且不重跑供方回调；`GridLines` 与独立轴放置配方仍明确拒绝。
 
 ```python
 from lichtung_plot.coordinates import Axis, Ticks

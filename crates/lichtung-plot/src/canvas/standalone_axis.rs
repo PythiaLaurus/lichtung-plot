@@ -5,11 +5,13 @@
 //! the native root kernel feedback, capture and font-sealing lifecycle.
 
 use crate::composition::standalone::{self, StandaloneBase};
-use crate::coordinates::AxisSource;
+use crate::coordinates::{AxisRef, AxisSource};
+use crate::elements::drawn::PlacementBase;
 use crate::layout::canvas::MINIMUM_PANEL_SPAN;
 use crate::layout::fit::{FitKind, FitScope, PlanError};
 use crate::layout::kernel::{plan_root_with_options, root_dimension, FeedbackRound};
 use crate::layout::panel::AxisPanelPlan;
+use crate::layout::panel::FrozenPrimaryAxis;
 use crate::layout::{
     ComponentAddress, FrozenRoot, InkExtent, LayoutNode, LayoutRole, MeasuredLayout, PaintRole,
     PanelPath, PixelRect, Rect, RectRef, RootRequest, RootSize,
@@ -256,6 +258,31 @@ fn cell_size(
     }
 }
 
+fn finish_measured_axis(
+    prepared: &PreparedAxis,
+    assigned: RootRequest,
+    bounds: Bounds,
+    vertical: bool,
+    round: &mut FeedbackRound,
+    scope: &FitScope,
+    measured: std::result::Result<Option<AxisPanelPlan>, PlanError>,
+) -> Result<MeasuredLayout<AxisPanelPlan>> {
+    let measured = measured.map_err(PlanError::into_error)?;
+    let plan = measured.ok_or_else(|| {
+        Error::Render("visible standalone axis produced no measured panel".into())
+    })?;
+    let bands = plan.requirements(round)?;
+    let automatic_height = assigned.automatic_height();
+    let _ = round.request_axis_gutters(
+        &prepared.address,
+        &prepared.address,
+        bands,
+        automatic_height,
+    )?;
+    let size = cell_size(vertical, assigned, bounds, prepared, bands, scope)?;
+    Ok(MeasuredLayout::new(size, plan))
+}
+
 fn measure_axis(
     axis: &AxisSource,
     prepared: &PreparedAxis,
@@ -281,30 +308,52 @@ fn measure_axis(
         plot_id: None,
     };
     let owner_path = PanelPath::root();
-    let measured = axis
-        .measure_standalone(
-            panel,
-            prepared.intrinsic.range,
-            &prepared.categories,
-            &theme,
-            binding,
-            &owner_path,
-            &scope,
-        )
-        .map_err(PlanError::into_error)?;
-    let plan = measured.ok_or_else(|| {
-        Error::Render("visible standalone axis produced no measured panel".into())
-    })?;
-    let bands = plan.requirements(round)?;
-    let automatic_height = assigned.automatic_height();
-    let _ = round.request_axis_gutters(
-        &prepared.address,
-        &prepared.address,
-        bands,
-        automatic_height,
-    )?;
-    let size = cell_size(vertical, assigned, bounds, prepared, bands, &scope)?;
-    Ok(MeasuredLayout::new(size, plan))
+    let measured = axis.measure_standalone(
+        panel,
+        prepared.intrinsic.range,
+        &prepared.categories,
+        &theme,
+        binding,
+        &owner_path,
+        &scope,
+    );
+    finish_measured_axis(
+        prepared, assigned, bounds, vertical, round, &scope, measured,
+    )
+}
+
+fn measure_borrowed_axis(
+    axis: &AxisSource,
+    source: &FrozenPrimaryAxis,
+    prepared: &PreparedAxis,
+    assigned: RootRequest,
+    bounds: Bounds,
+    vertical: bool,
+    round: &mut FeedbackRound,
+) -> Result<MeasuredLayout<AxisPanelPlan>> {
+    let scope = FitScope::new(&prepared.address, 0);
+    let previous = round.assigned_axis_gutters(&prepared.address);
+    let (panel_width, panel_height) =
+        span_panel(vertical, assigned, bounds, prepared, previous, &scope)?;
+    let panel = PixelRect::new(
+        previous[0],
+        previous[0] + panel_width,
+        previous[2],
+        previous[2] + panel_height,
+    );
+    let theme = TextRequestContext::new(&prepared.theme, &prepared.text);
+    let owner_path = PanelPath::root();
+    let measured = axis.measure_borrowed_frozen(
+        panel,
+        source,
+        &theme,
+        &prepared.operation,
+        &owner_path,
+        &scope,
+    );
+    finish_measured_axis(
+        prepared, assigned, bounds, vertical, round, &scope, measured,
+    )
 }
 
 fn axis_node(
@@ -336,16 +385,141 @@ fn axis_node(
     Ok(axis_node)
 }
 
+fn resolve_frozen_primary_axis<'a>(
+    axis: &AxisSource,
+    path: &PanelPath,
+    axis_ref: &AxisRef,
+    base: Option<&'a dyn PlacementBase>,
+) -> Result<&'a FrozenPrimaryAxis> {
+    let prefix = || format!("Axis::from_panel({path:?}, {axis_ref:?})");
+    let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
+    let side = match axis_ref {
+        AxisRef::X => 0,
+        AxisRef::Y => 1,
+        AxisRef::Secondary { .. } => {
+            return Err(fail(
+                "finalized borrowed secondary axes are not yet supported for compose",
+            ));
+        }
+        AxisRef::Floating(_) => return Err(fail("floating axes are not yet supported")),
+    };
+    let base = base.ok_or_else(|| {
+        fail("borrowed placement requires a native Output base with captured panel axes")
+    })?;
+    let canonical = base
+        .canonical_panel(path)
+        .map_err(|error| error.with_prefix(&prefix()))?;
+    let panel = base
+        .panel_projection(&canonical)
+        .map_err(|error| error.with_prefix(&prefix()))?;
+    if !panel.is_scientific() {
+        return Err(fail("source panel has no scientific primary projection"));
+    }
+    let source = panel.metadata.primary_axis(side).ok_or_else(|| {
+        fail("source panel must be a single-panel ordinary Cartesian coordinate Plot")
+    })?;
+    if axis.minor_only && !source.minor_supported {
+        return Err(fail(
+            "Ticks::minor requires enabled minor ticks on a numeric source axis",
+        ));
+    }
+    Ok(source)
+}
+
+fn prepare_borrowed_standalone_axis(
+    axis: &AxisSource,
+    source: &FrozenPrimaryAxis,
+    constraint: Option<RootRequest>,
+    parent_theme: Option<&Theme>,
+) -> Result<crate::composition::FixedSource> {
+    if !axis.visible {
+        return Ok(crate::composition::FixedSource::Empty);
+    }
+    let bounds = bounds(constraint)?;
+    let vertical = !axis.side.is_horizontal();
+    let request = kernel_request(bounds, vertical);
+    let categories: Vec<crate::layout::DisplayTick> = Vec::new();
+    let cell = ComponentAddress::root();
+    let address = axis.address(&cell)?;
+    let owner = standalone_owner();
+    let scope = FitScope::new(&address, 0);
+
+    let (frozen, _, _): (FrozenRoot<TextReplayPlan>, _, _) = plan_root_with_options(
+        request,
+        false,
+        false,
+        |stage| {
+            let base = StandaloneBase::resolve(parent_theme)?;
+            let operation = stage.operation();
+            let mut requirements = Vec::new();
+            let census_theme = TextRequestContext::new(&base.theme, &base.text);
+            axis.census_frozen_borrowed(&cell, &census_theme, source, &mut requirements, stage)?;
+            base.prepare_fonts(
+                requirements,
+                stage,
+                "prepared borrowed standalone axis text census",
+            )?;
+            let StandaloneBase {
+                theme: resolved,
+                text,
+            } = base;
+            let text_theme = TextRequestContext::new(&resolved, &text);
+            let intrinsic = axis.frozen_borrowed_intrinsics(&text_theme, source, request)?;
+            let fixed_span = if matches!(request, RootRequest::Natural) {
+                axis.fixed_borrowed_parallel_span(&text_theme, source, &scope)?
+            } else {
+                None
+            };
+            Ok(PreparedAxis {
+                theme: resolved,
+                text,
+                operation,
+                intrinsic,
+                fixed_span,
+                categories,
+                address: address.clone(),
+                owner: owner.clone(),
+            })
+        },
+        |prepared, assigned, round| {
+            round.begin_owner(&prepared.address)?;
+            measure_borrowed_axis(axis, source, prepared, assigned, bounds, vertical, round)
+        },
+        |prepared, assigned, plan, stage| {
+            standalone::capture_standalone(
+                assigned,
+                &prepared.text,
+                stage,
+                |root, (_, height)| axis_node(assigned, root, height, &plan),
+                |backend| {
+                    with_paint(
+                        backend,
+                        &PanelPath::root(),
+                        PaintRole::Axes,
+                        None,
+                        |backend| plan.draw(backend),
+                    )
+                },
+            )
+        },
+    )?;
+    standalone::validate_replay(
+        &frozen,
+        "prepared borrowed standalone axis scene Null replay",
+    )?;
+    standalone::finish_output(&frozen, "prepared borrowed standalone axis scene replay")
+        .map(crate::composition::FixedSource::frozen)
+}
+
 pub(crate) fn prepare_standalone_axis(
     axis: &AxisSource,
     constraint: Option<RootRequest>,
     parent_theme: Option<&Theme>,
+    base: Option<&dyn PlacementBase>,
 ) -> Result<crate::composition::FixedSource> {
-    if axis.is_borrowed() {
-        return Err(Error::Data(
-            "borrowed Axis/Ticks placement requires a Canvas supplier and is not yet supported"
-                .into(),
-        ));
+    if let Some(reference) = axis.borrowed_ref() {
+        let source = resolve_frozen_primary_axis(axis, &reference.path, &reference.axis, base)?;
+        return prepare_borrowed_standalone_axis(axis, source, constraint, parent_theme);
     }
     if !axis.visible {
         return Ok(crate::composition::FixedSource::Empty);

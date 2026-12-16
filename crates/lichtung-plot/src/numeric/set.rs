@@ -138,6 +138,14 @@ impl FormattedSet {
             context: self.context.clone(),
         })
     }
+
+    /// Copy the frozen labels and explanation without retaining the supplier's
+    /// contextual generation/scale callbacks.
+    pub(crate) fn try_copy_detached(&self) -> Result<Self> {
+        let mut copy = self.try_copy()?;
+        copy.context = None;
+        Ok(copy)
+    }
 }
 
 /// One whole-set pre-font label policy for color and alpha explanations.
