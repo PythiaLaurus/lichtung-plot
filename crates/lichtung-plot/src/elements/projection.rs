@@ -351,7 +351,7 @@ fn capture_frozen_primary_axis(
     layout: &Layout,
     axes_owner: &crate::orchestrator::registration::PreparedAxesOwner,
     side: usize,
-    scaled: Option<&crate::layout::panel::AxisScaledCapture>,
+    scaled: Option<&crate::layout::panel::CapturedAxisScaled>,
 ) -> Result<crate::layout::panel::FrozenPrimaryAxis> {
     crate::operation::checkpoint()?;
     let axis_side = if side == 0 {
@@ -361,13 +361,11 @@ fn capture_frozen_primary_axis(
     };
     let nonlinear = !layout.projection.axis_mapping(axis_side).scale.is_linear();
     let major_scaled = scaled
-        .filter(|capture| nonlinear && !capture.major.is_empty())
-        .map(|capture| crate::data::source::collect_source(capture.major.iter().copied().map(Ok)))
-        .transpose()?;
+        .filter(|_| nonlinear)
+        .and_then(|capture| capture.major.clone());
     let minor_scaled = scaled
-        .filter(|capture| nonlinear && !capture.minor.is_empty())
-        .map(|capture| crate::data::source::collect_source(capture.minor.iter().copied().map(Ok)))
-        .transpose()?;
+        .filter(|_| nonlinear)
+        .and_then(|capture| capture.minor.clone());
     let source_axis = if side == 0 {
         &layout.x_axis
     } else {
@@ -402,7 +400,7 @@ impl PanelProjectionMetadata {
         registered: &PlotRegistration<'_>,
         layout: &Layout,
         secondary: Option<Arc<Vec<CapturedSecondaryAxis>>>,
-        primary_scaled: &[Option<crate::layout::panel::AxisScaledCapture>; 2],
+        primary_scaled: &[Option<crate::layout::panel::CapturedAxisScaled>; 2],
     ) -> Result<Arc<Self>> {
         crate::operation::checkpoint()?;
         let mut metadata = Self {

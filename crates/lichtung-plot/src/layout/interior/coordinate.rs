@@ -647,25 +647,33 @@ impl InteriorRoute {
             context.registered.policy.replace_default_grid,
             || CoordinateLayoutInputs::new(request),
         )?;
-        let mut frozen_primary_scaled: [Option<crate::layout::panel::AxisScaledCapture>; 2] =
+        let mut frozen_primary_scaled: [Option<crate::layout::panel::CapturedAxisScaled>; 2] =
             [None, None];
         for (side, (slot, capture)) in borrowed_sources.iter_mut().zip(scaled_captures).enumerate()
         {
             let Some(capture) = capture else {
                 continue;
             };
+            let major = if capture.major.is_empty() {
+                None
+            } else {
+                Some(crate::layout::panel::SharedScaled::from_vec(capture.major)?)
+            };
+            let minor = if capture.minor.is_empty() {
+                None
+            } else {
+                Some(crate::layout::panel::SharedScaled::from_vec(capture.minor)?)
+            };
+            if major.is_none() && minor.is_none() {
+                continue;
+            }
             if borrowed_channels[side] {
-                let major = (!capture.major.is_empty()).then(|| capture.major.clone());
-                let minor = (!capture.minor.is_empty()).then(|| capture.minor.clone());
-                if major.is_some() || minor.is_some() {
-                    let entry = slot.get_or_insert_with(Default::default);
-                    entry.major_scaled = major;
-                    entry.minor_scaled = minor;
-                }
+                let entry = slot.get_or_insert_with(Default::default);
+                entry.major_scaled.clone_from(&major);
+                entry.minor_scaled.clone_from(&minor);
             }
-            if !capture.major.is_empty() || !capture.minor.is_empty() {
-                frozen_primary_scaled[side] = Some(capture);
-            }
+            frozen_primary_scaled[side] =
+                Some(crate::layout::panel::CapturedAxisScaled { major, minor });
         }
         let marks = super::measure_selected_interior(context, &layout, request)?;
         let mut result = PlotRenderResult::new(

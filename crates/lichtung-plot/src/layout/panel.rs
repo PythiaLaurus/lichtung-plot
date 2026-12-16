@@ -331,11 +331,29 @@ pub struct Projection {
     transforms: Option<std::sync::Arc<ProjectionTransforms>>,
 }
 
+/// Fallible shared scalar coordinates retained for live and finalized borrowing.
+#[derive(Debug, Clone)]
+pub(crate) struct SharedScaled(std::sync::Arc<Vec<f64>>);
+
+impl SharedScaled {
+    pub(crate) fn from_vec(values: Vec<f64>) -> crate::Result<Self> {
+        Ok(Self(crate::data::source::source_arc(values)?))
+    }
+}
+
+impl std::ops::Deref for SharedScaled {
+    type Target = [f64];
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_slice()
+    }
+}
+
 /// Supplier-side state retained only for primary Plot axes actively borrowed by `Axis::from_panel`.
 #[derive(Debug, Default)]
 pub(crate) struct BorrowedAxisSource {
-    pub(crate) major_scaled: Option<Vec<f64>>,
-    pub(crate) minor_scaled: Option<Vec<f64>>,
+    pub(crate) major_scaled: Option<SharedScaled>,
+    pub(crate) minor_scaled: Option<SharedScaled>,
     pub(crate) temporal_major: Option<Vec<crate::coordinates::AxisValue>>,
     pub(crate) category_keys: Option<Vec<crate::data::RawKey>>,
     pub(crate) unlabelled_major: Option<UnlabelledOperands>,
@@ -352,8 +370,8 @@ pub(crate) struct FrozenPrimaryAxis {
     pub(crate) minor_supported: bool,
     pub(crate) minor_has_format: bool,
     pub(crate) axis: Axis,
-    pub(crate) major_scaled: Option<Vec<f64>>,
-    pub(crate) minor_scaled: Option<Vec<f64>>,
+    pub(crate) major_scaled: Option<SharedScaled>,
+    pub(crate) minor_scaled: Option<SharedScaled>,
 }
 
 /// Frozen normalized mapping retained from a supplier secondary axis when borrowed.
@@ -413,6 +431,13 @@ pub(crate) struct BorrowedSecondaryAxis {
 pub(crate) struct AxisScaledCapture {
     pub(crate) major: Vec<f64>,
     pub(crate) minor: Vec<f64>,
+}
+
+/// Shared frozen scaled coordinates carried from measurement to panel metadata.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CapturedAxisScaled {
+    pub(crate) major: Option<SharedScaled>,
+    pub(crate) minor: Option<SharedScaled>,
 }
 
 /// A complete plot layout: scales, projection, frame, grid, axes.

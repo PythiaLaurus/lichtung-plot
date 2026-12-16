@@ -5,7 +5,7 @@ pub(super) use picking::TickOwnerEmitter;
 use super::super::cells::LabelCell;
 use super::{Axis, AxisRef, AxisSide, FrozenAxisPlan, LineStyle, Point2D};
 use crate::coordinates::{Aspect, AxisScale, AxisSide as Edge, AxisSource};
-use crate::layout::fit::{FitScope, PlanError};
+use crate::layout::fit::{FitKind, FitScope, PlanError};
 use crate::layout::{CoordinateLayoutInputs, Layout, PanelPath, PixelRect, Projection};
 use crate::numeric::source::{AxisNumericPhase, AxisRequest, NumericBinding};
 use crate::render::backend::{Backend, PlacedText};
@@ -18,10 +18,10 @@ const UNBOUNDED_LABEL_HALF: f64 = 1_125_899_906_842_624.0; // 2^50 CSS px
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "shared fixed tick extents, neighbor clearance and fit widths determine one natural spine span"
+    reason = "shared label projection carries ticks, scale coordinates, side and theme"
 )]
-fn parallel_tick_span(
+fn measure_major_label_extents(
+    labels: &mut Vec<(f64, i64, i64, i64)>,
     ticks: &[crate::layout::DisplayTick],
     eligible: &[usize],
     scaled: Option<&[f64]>,
@@ -31,10 +31,10 @@ fn parallel_tick_span(
     side: AxisSide,
     theme: &TextRequestContext<'_, '_>,
     scope: &FitScope,
-) -> Result<Option<f64>> {
+) -> Result<()> {
     let role = theme.tick_text_appearance(side);
     if role.hidden() {
-        return Ok(None);
+        return Ok(());
     }
     let wide_panel = PixelRect::new(
         -UNBOUNDED_LABEL_HALF,
@@ -42,8 +42,6 @@ fn parallel_tick_span(
         -UNBOUNDED_LABEL_HALF,
         UNBOUNDED_LABEL_HALF,
     );
-    let mut labels: Vec<(f64, i64, i64, i64)> = Vec::new();
-    crate::data::source::reserve_source(&mut labels, ticks.len())?;
     for (index, tick) in ticks.iter().enumerate() {
         if !tick.label.tick_visible(role, index, eligible) {
             continue;
@@ -92,6 +90,13 @@ fn parallel_tick_span(
         };
         labels.push((position, start_need, end_need, fit_need));
     }
+    Ok(())
+}
+
+fn parallel_label_span(
+    mut labels: Vec<(f64, i64, i64, i64)>,
+    horizontal: bool,
+) -> Result<Option<f64>> {
     if labels.len() < 2 {
         return Ok(None);
     }
@@ -147,6 +152,42 @@ fn parallel_tick_span(
         return Ok(None);
     }
     Ok(Some(crate::layout::kernel::required_length(required)?))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "standalone natural span carries ticks, coordinates, projection, orientation and theme"
+)]
+fn parallel_tick_span(
+    ticks: &[crate::layout::DisplayTick],
+    eligible: &[usize],
+    scaled: Option<&[f64]>,
+    projection: &Projection,
+    panel: PixelRect,
+    horizontal: bool,
+    side: AxisSide,
+    theme: &TextRequestContext<'_, '_>,
+    scope: &FitScope,
+) -> Result<Option<f64>> {
+    let role = theme.tick_text_appearance(side);
+    if role.hidden() {
+        return Ok(None);
+    }
+    let mut labels: Vec<(f64, i64, i64, i64)> = Vec::new();
+    crate::data::source::reserve_source(&mut labels, ticks.len())?;
+    measure_major_label_extents(
+        &mut labels,
+        ticks,
+        eligible,
+        scaled,
+        projection,
+        panel,
+        horizontal,
+        side,
+        theme,
+        scope,
+    )?;
+    parallel_label_span(labels, horizontal)
 }
 
 pub(crate) struct AxisPanelPlan {
@@ -586,7 +627,7 @@ impl AxisSource {
             },
             theme,
         )?;
-        self.freeze_panel_plan(
+        let plan = self.freeze_panel_plan(
             panel,
             &projection,
             side,
@@ -599,7 +640,11 @@ impl AxisSource {
             owner,
             scope,
             true,
-        )
+        )?;
+        if let Some(plan) = &plan {
+            plan.validate_borrowed_label_spacing(scope)?;
+        }
+        Ok(plan)
     }
 
     #[expect(
@@ -986,28 +1031,29 @@ impl AxisSource {
 
     /// Natural parallel spacing for a finalized borrowed primary axis from its
     /// frozen tick positions, scaled coordinates and labels.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "frozen major and minor labels share natural span and endpoint spacing"
+    )]
     pub(crate) fn fixed_borrowed_parallel_span(
         &self,
         theme: &TextRequestContext<'_, '_>,
         source: &crate::layout::panel::FrozenPrimaryAxis,
         scope: &FitScope,
     ) -> Result<Option<f64>> {
-        if !self.visible || self.minor_only || !self.major_labels(theme) {
+        if !self.visible {
             return Ok(None);
         }
-        let role = theme.tick_text_appearance(self.orientation());
+        let side = self.orientation();
+        let role = theme.tick_text_appearance(side);
         if role.hidden() {
             return Ok(None);
         }
-        let ticks = &source.axis.ticks;
-        if ticks.len() < 2 {
+        let major_visible = !self.minor_only && self.major_labels(theme);
+        let minor_visible = !self.borrowed_major_only() && self.parts.labels;
+        if !major_visible && !minor_visible {
             return Ok(None);
         }
-        let scaled = if source.nonlinear {
-            validated_scaled(source.major_scaled.as_deref(), ticks.len(), true, "major")?
-        } else {
-            None
-        };
         let panel = PixelRect::new(0., 1024., 0., 1024.);
         let horizontal = self.side.is_horizontal();
         let projection = Projection::from_borrowed_mapping_with_categories(
@@ -1016,29 +1062,92 @@ impl AxisSource {
             &source.mapping,
             source.category_count,
         )?;
-        let categorical = source.axis.source == crate::layout::TickSource::SUPPLIED;
-        let eligible = if categorical {
-            crate::data::source::collect_source(
-                source.axis.category_labels.indices(ticks.len()).map(Ok),
-            )?
-        } else {
-            crate::data::source::collect_source(
-                (0..ticks.len())
-                    .filter(|&index| !ticks[index].suppressed())
-                    .map(Ok),
-            )?
-        };
-        parallel_tick_span(
-            ticks,
-            &eligible,
-            scaled,
-            &projection,
-            panel,
-            horizontal,
-            self.orientation(),
-            theme,
-            scope,
-        )
+        let mut labels: Vec<(f64, i64, i64, i64)> = Vec::new();
+        if major_visible && !source.axis.ticks.is_empty() {
+            let ticks = &source.axis.ticks;
+            let scaled = if source.nonlinear {
+                validated_scaled(source.major_scaled.as_deref(), ticks.len(), true, "major")?
+            } else {
+                None
+            };
+            let categorical = source.axis.source == crate::layout::TickSource::SUPPLIED;
+            let eligible = if categorical {
+                crate::data::source::collect_source(
+                    source.axis.category_labels.indices(ticks.len()).map(Ok),
+                )?
+            } else {
+                crate::data::source::collect_source(
+                    (0..ticks.len())
+                        .filter(|&index| !ticks[index].suppressed())
+                        .map(Ok),
+                )?
+            };
+            crate::data::source::reserve_source(&mut labels, ticks.len())?;
+            measure_major_label_extents(
+                &mut labels,
+                ticks,
+                &eligible,
+                scaled,
+                &projection,
+                panel,
+                horizontal,
+                side,
+                theme,
+                scope,
+            )?;
+        }
+        if minor_visible && !source.axis.minor_ticks.is_empty() {
+            let ticks = &source.axis.minor_ticks;
+            let scaled = if source.nonlinear {
+                validated_scaled(source.minor_scaled.as_deref(), ticks.len(), true, "minor")?
+            } else {
+                None
+            };
+            let standard = self.layout_inputs(theme)?;
+            crate::data::source::reserve_source(&mut labels, ticks.len())?;
+            for (index, tick) in ticks.iter().enumerate() {
+                if tick.label.is_empty() {
+                    continue;
+                }
+                let plan = super::minor_label_plan(
+                    theme,
+                    &standard,
+                    side,
+                    &tick.label,
+                    UNBOUNDED_LABEL_HALF,
+                    scope,
+                )
+                .map_err(PlanError::into_error)?;
+                let placement = super::minor_label_placement(&plan, side, 0.0, 0.0, 0.0);
+                let bounds = crate::layout::text::placement::footprint(placement, &plan)?;
+                let (low, high) = if side == AxisSide::Bottom {
+                    (bounds.x0, bounds.x1)
+                } else {
+                    (bounds.y0, bounds.y1)
+                };
+                let start_need = crate::layout::kernel::ceil_spatial_quanta(-low)?;
+                let end_need = crate::layout::kernel::ceil_spatial_quanta(high)?;
+                let fit_need = crate::layout::kernel::ceil_spatial_quanta(plan.fit_width())?;
+                let value = match scaled {
+                    Some(values) => values.get(index).copied().ok_or_else(|| {
+                        Error::Render(
+                            "borrowed nonlinear axis missing supplier scaled minor coordinates"
+                                .into(),
+                        )
+                    })?,
+                    None => tick.position,
+                };
+                let position = if horizontal {
+                    let (x, _) = projection.project(value, projection.y_range().0);
+                    x / panel.width()
+                } else {
+                    let (_, y) = projection.project(projection.x_range().0, value);
+                    y / panel.height()
+                };
+                labels.push((position, start_need, end_need, fit_need));
+            }
+        }
+        parallel_label_span(labels, horizontal)
     }
 
     #[expect(
@@ -1533,5 +1642,55 @@ impl AxisPanelPlan {
             }
         }
         Ok(bands)
+    }
+
+    /// Reject a frozen borrowed axis whose visible major/minor labels overlap
+    /// along the axis direction in the assigned span.
+    pub(super) fn validate_borrowed_label_spacing(
+        &self,
+        scope: &FitScope,
+    ) -> std::result::Result<(), PlanError> {
+        let horizontal = self.edge.is_horizontal();
+        let count = self
+            .axis
+            .ticks
+            .len()
+            .checked_add(self.axis.minor_ticks.len())
+            .ok_or_else(|| Error::Render("axis label spacing count overflow".into()))?;
+        let mut intervals: Vec<(f64, f64)> = Vec::new();
+        crate::data::source::reserve_source(&mut intervals, count)?;
+        for tick in &self.axis.ticks {
+            if let Some((plan, placement)) = &tick.label {
+                let bounds = crate::layout::text::placement::footprint(*placement, plan)?;
+                let (low, high) = if horizontal {
+                    (bounds.x0, bounds.x1)
+                } else {
+                    (bounds.y0, bounds.y1)
+                };
+                intervals.push((low, high));
+            }
+        }
+        for (_, _, label) in &self.axis.minor_ticks {
+            if let Some((plan, placement)) = label {
+                let bounds = crate::layout::text::placement::footprint(*placement, plan)?;
+                let (low, high) = if horizontal {
+                    (bounds.x0, bounds.x1)
+                } else {
+                    (bounds.y0, bounds.y1)
+                };
+                intervals.push((low, high));
+            }
+        }
+        intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if intervals.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+            let axis = if horizontal { "x" } else { "y" };
+            return Err(scope
+                .failure(
+                    FitKind::Tick,
+                    format!("{axis}-axis tick labels overlap within the assigned span"),
+                )
+                .into());
+        }
+        Ok(())
     }
 }

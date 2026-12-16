@@ -295,6 +295,10 @@ fn standalone_axis_places_on_real_span_and_freezes_readback() -> lichtung_plot::
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers frozen primary axis capture, major/minor bands, natural span and overlap rejection"
+)]
 fn frozen_output_borrowed_axis_and_tick_bands_reuse_primary_state_without_callbacks(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
@@ -370,6 +374,48 @@ fn frozen_output_borrowed_axis_and_tick_bands_reuse_primary_state_without_callba
             (10., 10., 120., 60.),
         )?])
         .is_err());
+
+    // Visible frozen minor labels participate in natural span and reject overlap.
+    let minor_donor = Plot::scatter(
+        NumericValues::new("x", [0., 100.]),
+        NumericValues::new("y", [1., 2.]),
+    )
+    .size(2500, 520)
+    .x_limits(0., 100.)
+    .y_limits(0., 3.)
+    .x_ticks(vec![(0., Text::new("left")), (100., Text::new("right"))])
+    .x_minor_ticks(
+        MinorTicks::positions([20., 22.])?
+            .show_labels(true)
+            .format(Some(
+                lichtung_plot::NumericFormat::default()
+                    .value_function(|ctx| Ok(["mAA", "mBB"][ctx.index()].to_owned())),
+            )),
+    );
+    let minor_base = minor_donor.render()?;
+    let minor_axis = Axis::from_panel(PanelPath::root(), AxisRef::X);
+    let minor_band = Ticks::minor(&minor_axis).show_labels(true);
+    for (label, output) in [
+        (
+            "axis",
+            minor_base.compose([Placement::at(&minor_axis, (0., 75.))?])?,
+        ),
+        (
+            "band",
+            minor_base.compose([Placement::at(&minor_band, (25., 230.))?])?,
+        ),
+    ] {
+        let svg = output.output().encode(Format::svg().preserve_text(true))?;
+        let text = std::str::from_utf8(&svg).unwrap();
+        assert_eq!(text.matches(">mAA</text>").count(), 2, "{label} mAA");
+        assert_eq!(text.matches(">mBB</text>").count(), 2, "{label} mBB");
+    }
+    assert!(minor_base
+        .compose([Placement::boxed(&minor_axis, (5., 80., 800., 95.))?])
+        .is_err());
+    let fitted = minor_base
+        .compose([Placement::boxed(&minor_axis, (5., 80., 320., 95.))?.fit(ObjectFit::Contain)])?;
+    assert!(!fitted.pixels()?.as_bytes().is_empty());
     Ok(())
 }
 
