@@ -878,8 +878,8 @@ impl Canvas {
     ///
     /// A free canvas owns no grid cells (`slots()` is empty and grid-only
     /// operations reject explicitly). Panels are added with [`Self::panel_at`]
-    /// or [`Self::place_panel_at`] and paint in declaration order inside their
-    /// declared rectangles.
+    /// or [`Self::place_panel_at`] and paint in their current free-panel order
+    /// inside their declared rectangles (initially declaration order).
     #[must_use]
     pub fn free() -> Self {
         Self {
@@ -1185,8 +1185,8 @@ impl Canvas {
     ///
     /// `target` accepts a [`crate::layout::LayoutRect`] directly or a
     /// `(name, rect)` pair. Works on [`Self::free`], [`Self::grid`], and
-    /// [`Self::split`]; free panels paint in declaration order on top of any
-    /// grid content and clip to their assigned box.
+    /// [`Self::split`]; free panels paint in current free-panel order on top of
+    /// any grid content and clip to their assigned box.
     pub fn panel_at(
         mut self,
         item: impl TryInto<PanelContent, Error: Into<Error>>,
@@ -1237,7 +1237,7 @@ impl Canvas {
     }
 
     /// Replace the declared [`crate::layout::LayoutRect`] of an existing free panel
-    /// without changing its content, identity, or declaration stacking order.
+    /// without changing its content, identity, or current paint order.
     pub fn set_rect(
         mut self,
         path: impl Into<PanelPath>,
@@ -1260,7 +1260,62 @@ impl Canvas {
         Arc::make_mut(&mut self.placements).set_free_rect(&path, rect)
     }
 
-    /// Read declared free panels in declaration stacking order.
+    /// Move one or more same-level free panels in stable paint order.
+    ///
+    /// Batch targets retain their current relative order. [`crate::layout::PanelOrder::Above`]
+    /// places them at the top, [`crate::layout::PanelOrder::Below`] at the bottom, and
+    /// `before`/`after` place them around a current-level free-panel anchor. Duplicate
+    /// targets, anchors in the batch, self-anchors, missing, non-free, or cross-level
+    /// selectors are rejected before commit.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "ergonomic public builder signature accepts PanelOrder by value"
+    )]
+    pub fn move_free_panels<P: Into<PanelPath>>(
+        mut self,
+        paths: impl IntoIterator<Item = P>,
+        order: crate::layout::PanelOrder,
+    ) -> Result<Self, Error> {
+        let paths = crate::data::source::collect_source(
+            paths
+                .into_iter()
+                .map(|path| Ok::<PanelPath, Error>(path.into())),
+        )?;
+        let orders = self.placements.resolve_free_batch(&paths)?;
+        let placements = Arc::make_mut(&mut self.placements);
+        let mapping = placements.move_free(orders, &order)?;
+        self.remap_range_groups(&mapping)?;
+        Ok(self)
+    }
+
+    fn remap_range_groups(&mut self, free_mapping: &[Option<usize>]) -> Result<(), Error> {
+        let grid_len = self.placements.grid_len();
+        let remap = |member: usize| -> Result<usize, Error> {
+            if member < grid_len {
+                return Ok(member);
+            }
+            free_mapping
+                .get(member - grid_len)
+                .copied()
+                .flatten()
+                .ok_or_else(|| {
+                    Error::Data("Canvas range group references a removed free panel".into())
+                })
+        };
+        for group in &mut self.x_range_groups {
+            for member in group {
+                *member = remap(*member)?;
+            }
+        }
+        for (_, _, group) in &mut self.extra_range_groups {
+            for member in group {
+                *member = remap(*member)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Read declared free panels in current paint and stacking order.
     #[must_use]
     pub fn free_panels(&self) -> Vec<crate::layout::FreePanel> {
         self.placements.free_panels().collect()
@@ -6110,7 +6165,7 @@ impl Canvas {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "preserves exact grid z-order and paints free panels in declaration order with clipping"
+        reason = "preserves exact grid z-order and paints free panels in current order with clipping"
     )]
     fn render_canvas_body(
         &self,
@@ -6584,7 +6639,7 @@ pub(crate) fn draw_text_panel(
 }
 
 /// Clips every semantic paint batch of one free panel to its assigned box and
-/// keeps panel surfaces and grid layers inline in declaration stacking order.
+/// keeps panel surfaces and grid layers inline in current free-panel paint order.
 struct FreePanelBackend<'a> {
     inner: &'a mut dyn Backend,
     clip: PixelRect,

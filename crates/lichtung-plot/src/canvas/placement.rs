@@ -572,12 +572,9 @@ impl Placements {
     }
 
     pub fn free_order_by_id(&self, decl_id: usize) -> Option<usize> {
-        // Free panels are append-only and ids are allocated consecutively, so
-        // canonical declaration order is the identity itself.
         self.free_owners
-            .get(decl_id)
-            .filter(|owner| owner.decl_id == decl_id)
-            .map(|_| decl_id)
+            .iter()
+            .position(|owner| owner.decl_id == decl_id)
     }
 
     pub fn free_index_by_id(&self, decl_id: usize) -> Option<usize> {
@@ -588,8 +585,8 @@ impl Placements {
 
     pub fn free_rect_bits_by_id(&self, decl_id: usize) -> Option<[u64; 5]> {
         self.free_owners
-            .get(decl_id)
-            .filter(|owner| owner.decl_id == decl_id)
+            .iter()
+            .find(|owner| owner.decl_id == decl_id)
             .map(|owner| owner.rect.bits())
     }
 
@@ -1142,6 +1139,121 @@ impl Placements {
         Ok(())
     }
 
+    fn refresh_free_name_indices(&mut self) {
+        let base = self.owners.len();
+        let free_owners = &self.free_owners;
+        if let Some(index) = self.name_index.as_mut() {
+            for (order, owner) in free_owners.iter().enumerate() {
+                if let Some(name) = &owner.name {
+                    if let Some(slot) = index.get_mut(name.as_ref()) {
+                        *slot = base + order;
+                    } else {
+                        index.insert(Arc::clone(name), base + order);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn resolve_free_batch(&self, paths: &[PanelPath]) -> crate::Result<Vec<usize>> {
+        let mut orders = Vec::new();
+        crate::data::source::reserve_source(&mut orders, paths.len())?;
+        for path in paths {
+            let order = self.resolve_free_order(path)?;
+            if orders.contains(&order) {
+                return Err(Error::Data(
+                    format!(
+                        "free panel batch repeats target {}",
+                        self.owner_label(self.owners.len() + order)
+                    )
+                    .into(),
+                ));
+            }
+            orders.push(order);
+        }
+        Ok(orders)
+    }
+
+    pub(super) fn move_free(
+        &mut self,
+        mut orders: Vec<usize>,
+        order: &crate::layout::PanelOrder,
+    ) -> crate::Result<Vec<Option<usize>>> {
+        let anchor = match order {
+            crate::layout::PanelOrder::Before(path) | crate::layout::PanelOrder::After(path) => {
+                let anchor = self.resolve_free_order(path)?;
+                if orders.contains(&anchor) {
+                    return Err(Error::Data(
+                        if orders.len() == 1 && orders[0] == anchor {
+                            "move_free_panels() cannot anchor a free panel relative to itself"
+                        } else {
+                            "move_free_panels() anchor cannot be one of the moved free panels"
+                        }
+                        .into(),
+                    ));
+                }
+                Some((
+                    anchor,
+                    matches!(order, crate::layout::PanelOrder::Before(_)),
+                ))
+            }
+            crate::layout::PanelOrder::Above | crate::layout::PanelOrder::Below => None,
+        };
+        orders.sort_unstable();
+        let free_len = self.free_owners.len();
+        let remaining_len = free_len - orders.len();
+        let insert_index = match order {
+            crate::layout::PanelOrder::Above => remaining_len,
+            crate::layout::PanelOrder::Below => 0,
+            crate::layout::PanelOrder::Before(_) | crate::layout::PanelOrder::After(_) => {
+                let (anchor, before) = anchor.expect("anchored free-panel order");
+                let preceding_selected = orders.partition_point(|&selected| selected < anchor);
+                let anchor_remaining = anchor - preceding_selected;
+                if before {
+                    anchor_remaining
+                } else {
+                    anchor_remaining + 1
+                }
+            }
+        };
+        let mut old_order_indices = Vec::new();
+        crate::data::source::reserve_source(&mut old_order_indices, free_len)?;
+        let mut remaining_pos = 0usize;
+        for old in 0..free_len {
+            if orders.binary_search(&old).is_ok() {
+                continue;
+            }
+            if remaining_pos == insert_index {
+                old_order_indices.extend_from_slice(&orders);
+            }
+            old_order_indices.push(old);
+            remaining_pos += 1;
+        }
+        if remaining_pos == insert_index {
+            old_order_indices.extend_from_slice(&orders);
+        }
+        debug_assert_eq!(old_order_indices.len(), free_len);
+        let mut mapping = Vec::new();
+        crate::data::source::reserve_source(&mut mapping, free_len)?;
+        mapping.resize(free_len, None);
+        let mut destination = Vec::new();
+        crate::data::source::reserve_source(&mut destination, free_len)?;
+        destination.resize(free_len, 0usize);
+        for (new_order, &old_order) in old_order_indices.iter().enumerate() {
+            destination[old_order] = new_order;
+            mapping[old_order] = Some(new_order);
+        }
+        for index in 0..free_len {
+            while destination[index] != index {
+                let swap = destination[index];
+                self.free_owners.swap(index, swap);
+                destination.swap(index, swap);
+            }
+        }
+        self.refresh_free_name_indices();
+        Ok(mapping)
+    }
+
     pub(super) fn insert_free(
         &mut self,
         name: Option<String>,
@@ -1175,7 +1287,7 @@ impl Placements {
         let owner_index = self
             .owners
             .len()
-            .checked_add(decl_id)
+            .checked_add(self.free_owners.len())
             .ok_or_else(|| Error::Render("Canvas panel index overflowed".into()))?;
         let rebuilt_index = match (self.name_index.is_none(), name.as_ref()) {
             (true, Some(owner_name)) => {

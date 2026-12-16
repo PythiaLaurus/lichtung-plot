@@ -1,7 +1,11 @@
 use lichtung_plot::{
-    coordinates::Inverse2D,
+    coordinates::{AxisRef, Inverse2D},
+    elements::{ElementQuery, LayerSlot},
     guides::LegendSymbol,
-    layout::{LayoutRect, LayoutRole, PanelPath, PositionComponent, RectRef, TextPanel},
+    layout::{
+        LayoutRect, LayoutRole, PanelOrder, PanelPath, PositionComponent, RectRef, TextPanel,
+    },
+    scales::{ColorChannel, ScaleChannel, ScaleRef},
     Canvas, Color, NumericValues, Plot, Text,
 };
 
@@ -10,6 +14,10 @@ fn scatter() -> Plot<lichtung_plot::kind::Scatter> {
         NumericValues::new("x", [0.0, 0.5, 1.0]),
         NumericValues::new("y", [0.5, 0.5, 0.5]),
     )
+}
+
+fn colored_scatter(values: [f64; 3]) -> Plot<lichtung_plot::kind::Scatter> {
+    scatter().point_color(ColorChannel::numeric(NumericValues::new("v", values)))
 }
 
 #[test]
@@ -261,5 +269,91 @@ fn free_dormant_legend_routes_keep_their_placeholder_without_callbacks_or_paint(
         .iter()
         .all(|batch| batch.owner() != &key));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn free_panel_move_updates_occlusion_and_remaps_shared_groups() -> lichtung_plot::Result<()> {
+    let rect = LayoutRect::fraction(0.0, 0.0, 1.0, 1.0)?;
+    let mut canvas = Canvas::free().size(480, 300);
+    let a = canvas.place_panel_at(colored_scatter([1.0, 2.0, 3.0]), ("a", rect))?;
+    let b = canvas.place_panel_at(colored_scatter([10.0, 20.0, 30.0]), ("b", rect))?;
+    let c = canvas.place_panel_at(colored_scatter([100.0, 200.0, 300.0]), ("c", rect))?;
+    let canvas = canvas
+        .range_group(AxisRef::X, ["a", "b"])?
+        .scale_group(ScaleChannel::PointColor, ["a", "b"])?;
+    let refs = [&a, &b, &c].map(|path| {
+        canvas
+            .element_ref(
+                ElementQuery::root()
+                    .slot(LayerSlot::Primary)
+                    .panel(path.clone()),
+            )
+            .unwrap()
+    });
+    let scale = |canvas: &Canvas| {
+        canvas.get_scale(&ScaleRef::at(
+            PanelPath::from("a"),
+            LayerSlot::Primary,
+            ScaleChannel::PointColor,
+        ))
+    };
+    let before_scale = scale(&canvas);
+    let original = canvas.render_for_picking()?;
+    let point = original.project_in(&a, (0.5, 0.5))?.expect("projected");
+    assert_eq!(original.hit_test_with_radius(point, 2.0)?[0].panel(), &c);
+
+    let below = canvas.clone().move_free_panels(["c"], PanelOrder::Below)?;
+    assert_eq!(
+        below
+            .free_panels()
+            .iter()
+            .map(|p| p.name().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["c", "a", "b"]
+    );
+    let below_frame = below.render_for_picking()?;
+    let point = below_frame.project_in(&a, (0.5, 0.5))?.expect("projected");
+    assert_eq!(below_frame.hit_test_with_radius(point, 2.0)?[0].panel(), &b);
+
+    let moved = below
+        .clone()
+        .move_free_panels([a.clone(), "c".into()], PanelOrder::Above)?;
+    let panels = moved.free_panels();
+    assert_eq!(
+        panels.iter().map(|p| p.name().unwrap()).collect::<Vec<_>>(),
+        vec!["b", "c", "a"]
+    );
+    assert_eq!(panels[0].path(), &b);
+    assert_eq!(panels[1].path(), &c);
+    assert_eq!(panels[2].path(), &a);
+    assert_eq!(scale(&moved), before_scale);
+    for (path, old) in [&a, &b, &c].into_iter().zip(&refs) {
+        let current = moved.element_ref(
+            ElementQuery::root()
+                .slot(LayerSlot::Primary)
+                .panel(path.clone()),
+        )?;
+        assert_eq!(&current, old);
+    }
+    let frame = moved.render_for_picking()?;
+    let point = frame.project_in(&a, (0.5, 0.5))?.expect("projected");
+    assert_eq!(frame.hit_test_with_radius(point, 2.0)?[0].panel(), &a);
+    let report = frame.output().layout_report()?;
+    let first = |owner: &PanelPath| {
+        report
+            .paint_order()
+            .iter()
+            .position(|p| p.owner() == owner)
+            .unwrap()
+    };
+    let last = |owner: &PanelPath| {
+        report
+            .paint_order()
+            .iter()
+            .rposition(|p| p.owner() == owner)
+            .unwrap()
+    };
+    assert!(last(&b) < first(&c) && last(&c) < first(&a));
     Ok(())
 }
