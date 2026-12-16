@@ -4155,6 +4155,10 @@ impl Canvas {
         Ok((topology, borrowed_axes, grid_plots))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "nested slot preparation combines the scoped base, shared callback cache and frozen paint context"
+    )]
     fn prepare_captured_slot_placements(
         &self,
         scope: CanvasScope<'_, '_>,
@@ -4172,6 +4176,7 @@ impl Canvas {
             RootSource::Canvas(canvas) => canvas,
             RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
         };
+        let builds = scope.root.operation.legend_builds.clone();
         for (index, placement) in self.slot_placements.iter().enumerate() {
             crate::operation::checkpoint()?;
             let (local_owner, row, column) = placement.slot_borrow()?;
@@ -4202,6 +4207,7 @@ impl Canvas {
                         },
                         Some(parent_theme),
                         Some(base as &dyn crate::elements::drawn::PlacementBase),
+                        &builds,
                     )
                     .map_err(|error| {
                         error.with_prefix(&format!(

@@ -25,7 +25,13 @@ use crate::theme::ResolvedTheme;
 pub(crate) fn plan_scene(
     source: RootSource<'_>,
 ) -> Result<crate::layout::FrozenRoot<TextReplayPlan>, Error> {
-    plan_scene_captured(source, false, false).map(|(frozen, _, _, _)| frozen)
+    plan_scene_captured(
+        source,
+        false,
+        false,
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
+    )
+    .map(|(frozen, _, _, _)| frozen)
 }
 
 pub(crate) fn layout_report(source: RootSource<'_>) -> crate::Result<crate::layout::LayoutReport> {
@@ -53,12 +59,14 @@ fn plan_scene_captured(
     source: RootSource<'_>,
     capture_results: bool,
     capture_picking: bool,
+    builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<PlannedSceneCapture, Error> {
     let mut results = std::sync::Arc::from([]);
-    let (frozen, collector, drawn) = crate::layout::kernel::plan_root_with_options(
+    let (frozen, collector, drawn) = crate::layout::kernel::plan_root_with_shared_builds(
         source.request(),
         capture_results,
         capture_picking,
+        builds.clone(),
         |stage| Root::prepare(source, stage),
         Root::measure,
         |root, size, plan, stage| {
@@ -84,13 +92,31 @@ fn plan_scene_captured(
 }
 
 pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::RenderedScene, Error> {
-    render_scene_captured(source, false, false).map(|(scene, _, _)| scene)
+    render_scene_captured(
+        source,
+        false,
+        false,
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
+    )
+    .map(|(scene, _, _)| scene)
+}
+
+pub(crate) fn render_scene_with_builds(
+    source: RootSource<'_>,
+    builds: &crate::decorations::legend::build::SharedLegendBuilds,
+) -> Result<crate::scene::RenderedScene, Error> {
+    render_scene_captured(source, false, false, builds).map(|(scene, _, _)| scene)
 }
 
 pub(crate) fn render_scene_with_results(
     source: RootSource<'_>,
 ) -> Result<crate::stats::RenderWithResults, Error> {
-    let (scene, results, _) = render_scene_captured(source, true, false)?;
+    let (scene, results, _) = render_scene_captured(
+        source,
+        true,
+        false,
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
+    )?;
     Ok(crate::stats::RenderWithResults::new(
         crate::Output::new(scene),
         results,
@@ -100,7 +126,12 @@ pub(crate) fn render_scene_with_results(
 pub(crate) fn render_scene_for_picking(
     source: RootSource<'_>,
 ) -> Result<crate::elements::PickFrame, Error> {
-    let (scene, _, collector) = render_scene_captured(source, false, true)?;
+    let (scene, _, collector) = render_scene_captured(
+        source,
+        false,
+        true,
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
+    )?;
     let output = crate::Output::new(scene);
     Ok(collector
         .unwrap_or_else(crate::elements::picking::PickCollector::new)
@@ -111,9 +142,10 @@ fn render_scene_captured(
     source: RootSource<'_>,
     capture_results: bool,
     capture_picking: bool,
+    builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<RenderedSceneCapture, Error> {
     let (frozen, results, mut collector, drawn) =
-        plan_scene_captured(source, capture_results, capture_picking)?;
+        plan_scene_captured(source, capture_results, capture_picking, builds)?;
     let (width, height) = frozen.size().layout_dimensions()?;
     let mut backend = frozen.plan().take_svg_backend()?;
     #[cfg(test)]
@@ -172,7 +204,11 @@ fn render_scene_captured(
                     .expect("resolved slot placement parent theme");
                 (placement, theme)
             });
-            scene = crate::composition::append_slot_placements(crate::Output::new(scene), themed)?;
+            scene = crate::composition::append_slot_placements(
+                crate::Output::new(scene),
+                themed,
+                builds,
+            )?;
             if let (Some(pb), Some(comp)) = (pick_builder.as_mut(), scene.composition()) {
                 use crate::render::backend::Backend as _;
                 for placement in &comp.placements {

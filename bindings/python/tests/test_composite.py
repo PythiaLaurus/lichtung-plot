@@ -140,6 +140,67 @@ def test_projected_point_retains_only_effective_callbacks():
         assert g_ref() is None and a_ref() is None and b_ref() is None
 
 
+def test_direct_authored_guide_python_roots_reentry_and_shared_sources():
+    import lichtung_plot as lp
+    from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
+
+    calls = []
+
+    def leaf():
+        return lp.Element.rect(-4.0, -3.0, 8.0, 6.0).fill(
+            lp.style.Paint.solid(lp.Color(20, 40, 60))
+        )
+
+    def build():
+        calls.append(1)
+        return leaf()
+
+    callback = weakref.ref(build)
+    symbol = LegendSymbol.build(build)
+    entry = LegendEntry("sample", symbol)
+    group = LegendGroup.entries([entry])
+    legend = Legend.groups([group])
+    comp = compose(legend, [Placement(symbol, at=(80.0, 8.0)),
+                            Placement(entry, at=(8.0, 80.0)),
+                            Placement(group, at=(8.0, 150.0))])
+    assert calls == [1]
+    assert comp.encode("svg", preserve_text=True).count(b">sample</text>") == 3
+    del build, symbol, entry, group, legend
+    gc.collect()
+    assert callback() is None
+
+    slot_calls = []
+
+    def slot_build():
+        slot_calls.append(1)
+        return leaf()
+
+    slot_symbol = LegendSymbol.build(slot_build)
+    slot_group = LegendGroup.entries([LegendEntry("slot", slot_symbol)])
+    page = Canvas.grid(1, 2).size(400, 160).panel(0, 0, slot_group)
+    page.reserve(0, 1, min_width=120, min_height=80)
+    page.panel(Placement(slot_group, slot=(0, 1)))
+    compose(page, [Placement(slot_group, at=(8.0, 8.0))])
+    assert slot_calls == [1]
+
+    state = {"inner": None, "active": False, "calls": 0}
+
+    def reentrant():
+        state["calls"] += 1
+        if not state["active"]:
+            state["active"] = True
+            try:
+                state["inner"].render()
+            finally:
+                state["active"] = False
+        return leaf()
+
+    re_symbol = LegendSymbol.build(reentrant)
+    re_group = LegendGroup.entries([LegendEntry("re", re_symbol)])
+    state["inner"] = Canvas.grid(1, 1).size(160, 100).panel(0, 0, re_group)
+    compose(Legend.groups([re_group]), [Placement(re_symbol, at=(8.0, 8.0))])
+    assert state["calls"] == 2
+
 def test_projected_point_propagates_exception_and_reentrant_compose():
     from lichtung_plot.coordinates import AxisScale
     from lichtung_plot.layout import PlacePoint
