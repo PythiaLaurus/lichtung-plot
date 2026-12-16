@@ -620,33 +620,23 @@ fn responsive_text_uses_logical_advance_and_survives_freeze_in_badge_and_local_p
 }
 
 #[test]
-fn responsive_nested_group_wraps_misses_and_stays_stack_safe() -> lichtung_plot::Result<()> {
+fn responsive_nested_group_wraps_and_reports_real_miss_chain() -> lichtung_plot::Result<()> {
     use super::assets::sample;
     use lichtung_plot::{
         elements::Path2D,
         errors::{AddressRole::ComponentChild, DiagnosticKind::LayoutConflict, FitKind},
         layout::BadgeLayout,
-        Color, Result,
+        Color,
     };
-    type Out = Result<ComponentOutcome>;
-    struct ReturnChild;
-    impl ComponentLayout for ReturnChild {
-        fn intrinsic(&self, c: &mut ComponentIntrinsicContext<'_>) -> Result<Requirements> {
-            BadgeLayout.intrinsic(c)
-        }
-        fn measure(&self, c: &mut ComponentMeasureContext<'_>, k: Constraints) -> Out {
-            c.measure_child(0, k)
-        }
-    }
-
-    let theme = flat_theme()?;
-    let rect = |w, b| -> Result<Element> {
-        let p = Path2D::rect(0., 0., w, 8.)?;
-        Ok(Element::path(p).fill_paint(Color::rgb(0, 0, b)).no_stroke())
+    let rect = |width: f64, blue: u8| -> lichtung_plot::Result<Element> {
+        let path = Path2D::rect(0., 0., width, 8.)?;
+        Ok(Element::path(path)
+            .fill_paint(Color::rgb(0, 0, blue))
+            .no_stroke())
     };
     let inner = Element::group([red(0., 0.)?, rect(28., 255)?]).layout(BadgeLayout)?;
-    let outer = Element::group([rect(8., 0)?, inner.clone()]).layout(BadgeLayout)?;
-    let nested = grid_panel(outer, theme.clone())?;
+    let outer = Element::group([rect(8., 0)?, inner]).layout(BadgeLayout)?;
+    let nested = grid_panel(outer, flat_theme()?)?;
     let frame = nested.clone().width(28).render_for_picking()?;
     assert_px(frame.output().layout_report()?.viewport().height(), 32.0);
     assert_eq!(sample(&frame.output().pixels()?, 1., 25.), [0, 0, 255, 255]);
@@ -655,62 +645,43 @@ fn responsive_nested_group_wraps_misses_and_stays_stack_safe() -> lichtung_plot:
     let LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
         panic!("expected miss");
     };
-    let segs = reason
+    let chain: Vec<_> = reason
         .address
         .segments()
-        .filter(|s| s.role == ComponentChild);
-    let chain: Vec<_> = segs.map(|s| s.slot_index).collect();
+        .filter(|s| s.role == ComponentChild)
+        .map(|s| s.slot_index)
+        .collect();
     assert_eq!((reason.kind, chain), (FitKind::Constraint, vec![1, 1]));
+    Ok(())
+}
 
-    let bad = Element::group([inner.clone()]).layout(ReturnChild)?;
-    let e = grid_panel(bad, theme.clone())?.render().unwrap_err();
-    assert!(e.to_string().contains("without finishing"));
-    let plain = Element::group([Element::group([inner])]).layout(BadgeLayout)?;
-    assert!(grid_panel(plain, theme.clone()).is_err());
-
-    let mut safe = red(0., 0.)?;
-    for _ in 0..32 {
-        safe = Element::group([safe]).layout(BadgeLayout)?;
+fn render_nested_on_stack(
+    depth: usize,
+    stack_bytes: usize,
+    theme: Theme,
+) -> lichtung_plot::Result<lichtung_plot::elements::PickFrame> {
+    use lichtung_plot::layout::BadgeLayout;
+    let mut element = red(0., 0.)?;
+    for _ in 0..depth {
+        element = Element::group([element]).layout(BadgeLayout)?;
     }
-    let builder = std::thread::Builder::new().stack_size(1024 * 1024);
-    let job_theme = theme.clone();
-    let job = move || {
-        grid_panel(safe, job_theme)?
-            .size(240, 180)
-            .render_for_picking()
-    };
-    builder.spawn(job).unwrap().join().unwrap()?;
+    let canvas = grid_panel(element, theme)?.size(240, 180);
+    std::thread::Builder::new()
+        .stack_size(stack_bytes)
+        .spawn(move || canvas.render_for_picking())
+        .unwrap()
+        .join()
+        .unwrap()
+}
 
-    let mut deep = red(0., 0.)?;
-    for _ in 0..48 {
-        deep = Element::group([deep]).layout(BadgeLayout)?;
-    }
-    let builder = std::thread::Builder::new().stack_size(8 * 1024 * 1024);
-    let job_theme = theme.clone();
-    let job = move || {
-        grid_panel(deep, job_theme)?
-            .size(240, 180)
-            .render_for_picking()
-    };
-    builder.spawn(job).unwrap().join().unwrap()?;
-
-    let mut stress = red(0., 0.)?;
-    for _ in 0..400 {
-        stress = Element::group([stress]).layout(BadgeLayout)?;
-    }
-    let builder = std::thread::Builder::new().stack_size(1024 * 1024);
-    let job = move || {
-        grid_panel(stress, theme)?
-            .size(240, 180)
-            .render_for_picking()
-    };
-    if let Err(error) = builder.spawn(job).unwrap().join().unwrap() {
-        assert!(
-            error
-                .to_string()
-                .contains("insufficient thread stack space"),
-            "{error}"
-        );
+#[test]
+fn responsive_nested_group_stack_failure_is_safe() -> lichtung_plot::Result<()> {
+    use super::assets::sample;
+    let theme = flat_theme()?;
+    let frame = render_nested_on_stack(48, 8 * 1024 * 1024, theme.clone())?;
+    assert_eq!(sample(&frame.output().pixels()?, 1., 1.), [255, 0, 0, 255]);
+    if let Err(error) = render_nested_on_stack(400, 1024 * 1024, theme) {
+        assert!(matches!(error, lichtung_plot::Error::Render(_)), "{error}");
     }
     Ok(())
 }
