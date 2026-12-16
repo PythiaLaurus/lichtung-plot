@@ -2337,6 +2337,10 @@ fn prepare_standalone_projected_layer(
 
 /// Build the frozen authored-layer frame from captured metadata and the
 /// resolved content-provider axes, reusing live secondary-axis bindings.
+#[expect(
+    clippy::too_many_lines,
+    reason = "builds frozen secondary/temporal resolvers, primary and explicit axis metadata, and issues one plan_root call"
+)]
 fn prepare_standalone_authored_projected_layer(
     layer: &AuthoredLayer,
     captured: &crate::elements::drawn::CapturedPanelProjection,
@@ -7596,6 +7600,10 @@ fn validate_authored_layer_column_set(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "caches one validated provider side against layer columns, row mask and selected axis metadata"
+)]
 fn ensure_authored_layer_side(
     layer: &AuthoredLayer,
     captured: &crate::elements::drawn::CapturedPanelProjection,
@@ -7622,6 +7630,10 @@ fn ensure_authored_layer_side(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one iterative pass validates layer columns, nested element transforms, coordinates, clips and paint axes against selected frozen metadata"
+)]
 fn validate_authored_projected_content(
     layer: &AuthoredLayer,
     captured: &crate::elements::drawn::CapturedPanelProjection,
@@ -7643,7 +7655,7 @@ fn validate_authored_projected_content(
     }
     let base_tf = layer_base_transform(layer, true);
     let mut validated_layer_axes: [Option<AxisRef>; 2] = [None, None];
-    for side in 0..2 {
+    for (side, validated) in validated_layer_axes.iter_mut().enumerate() {
         crate::operation::checkpoint()?;
         if let Some(axis) = effective_transform_axis(&base_tf, side, &selected.axes[side].axis) {
             validate_authored_layer_column_set(
@@ -7655,7 +7667,7 @@ fn validate_authored_projected_content(
                 row_mask,
                 numeric_rows_allowed,
             )?;
-            validated_layer_axes[side] = Some(axis.clone());
+            *validated = Some(axis.clone());
         }
     }
     if let DataClip::Path { transform, .. } = &layer.clip {

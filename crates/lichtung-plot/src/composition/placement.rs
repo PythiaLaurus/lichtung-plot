@@ -631,9 +631,12 @@ impl CompositionSource {
                 super::guide::prepare(guide, constraint, parent_theme, builds)
                     .map(FixedSource::frozen)
             }
-            Source::Axis(axis) => {
-                Self::prepare_axis(axis.as_ref(), projection_from, constraint, parent_theme)
-            }
+            Source::Axis(axis_source) => Self::prepare_axis(
+                axis_source.as_ref(),
+                projection_from,
+                constraint,
+                parent_theme,
+            ),
         }
     }
 

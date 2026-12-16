@@ -177,14 +177,8 @@ impl<'a> SelectedPanelAxes<'a> {
 }
 
 impl CapturedPanelProjection {
-    /// Resolve optional explicit x/y content axes against this frozen panel's
-    /// actual primary and secondary metadata without evaluating callbacks.
     /// Resolve one optional content axis against this frozen panel's actual
     /// primary and secondary metadata without evaluating callbacks.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "resolves one horizontal or vertical frozen axis with all metadata checks in one call point"
-    )]
     pub(crate) fn resolve_axis(
         &self,
         side: usize,
@@ -289,10 +283,6 @@ impl CapturedPanelProjection {
 
     /// Resolve optional explicit x/y content axes against this frozen panel's
     /// actual primary and secondary metadata without evaluating callbacks.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "resolves optional horizontal and vertical frozen axes with all metadata checks in one call point"
-    )]
     pub(crate) fn select_axes(
         &self,
         x_axis: Option<&AxisRef>,
