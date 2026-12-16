@@ -103,6 +103,13 @@ impl FrozenComposition {
         }
     }
 
+    pub(crate) fn captured_legends(&self) -> Option<&crate::decorations::legend::CapturedLegends> {
+        match &self.base {
+            FrozenBase::Native(output) => output.scene().captured_legends(),
+            FrozenBase::Image(_) => None,
+        }
+    }
+
     pub(crate) fn report(&self) -> Option<&LayoutReport> {
         match &self.base {
             FrozenBase::Native(output) => output.layout_report().ok(),

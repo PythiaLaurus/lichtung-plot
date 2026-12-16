@@ -98,7 +98,7 @@ type BuildFn = dyn Fn() -> Result<Element> + Send + Sync + 'static;
 /// Opaque callback backing one LegendSymbol::build declaration.
 #[derive(Clone)]
 pub(crate) struct BuildCallback {
-    func: Arc<BuildFn>,
+    func: Option<Arc<BuildFn>>,
     identity: InstanceId,
 }
 
@@ -106,17 +106,27 @@ impl BuildCallback {
     fn new(func: impl Fn() -> Result<Element> + Send + Sync + 'static) -> Self {
         let func: Arc<BuildFn> = Arc::new(func);
         Self {
-            func,
+            func: Some(func),
             identity: InstanceId::new(),
         }
     }
 
     pub(crate) fn call(&self) -> Result<Element> {
-        (self.func)()
+        let func = self.func.as_ref().ok_or_else(|| {
+            Error::Render("detached legend build callback cannot be invoked".into())
+        })?;
+        (func)()
     }
 
     pub(crate) fn identity(&self) -> &InstanceId {
         &self.identity
+    }
+
+    pub(crate) fn detached(&self) -> Self {
+        Self {
+            func: None,
+            identity: self.identity.clone(),
+        }
     }
 }
 
@@ -229,6 +239,20 @@ impl LegendSymbol {
             callback: BuildCallback::new(callback),
             key: KeySpec::new(),
         })])
+    }
+
+    /// Detach callback-bearing parts while preserving identity and key geometry.
+    pub(crate) fn detached(&self) -> Result<Self> {
+        let parts = crate::data::source::collect_source(self.0.iter().map(|part| {
+            Ok(match part {
+                SymbolPart::Build(build) => SymbolPart::Build(BuildPart {
+                    callback: build.callback.detached(),
+                    key: build.key.clone(),
+                }),
+                other => other.clone(),
+            })
+        }))?;
+        Ok(Self(parts))
     }
 
     fn single_key(&mut self, operation: &str) -> Result<&mut KeySpec> {

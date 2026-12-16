@@ -439,6 +439,30 @@ fn prepare_authored_threshold(
 }
 
 impl PreparedAuthoredAlphaSection {
+    pub(crate) fn detached(&self) -> Result<Arc<Self>> {
+        crate::operation::checkpoint()?;
+        let entries = crate::data::source::collect_source(
+            self.entries.iter().map(PreparedGuideEntry::detached),
+        )?;
+        let numeric = self
+            .numeric
+            .as_ref()
+            .map(|numeric| crate::data::source::source_arc(numeric.detached()?))
+            .transpose()?;
+        let declaration = crate::data::source::source_arc(crate::guides::AuthoredAlpha {
+            mapping: std::sync::Arc::clone(&self.declaration.mapping),
+            symbol: crate::data::source::source_arc(self.declaration.symbol.detached()?)?,
+            component: self.declaration.component,
+            examples: self.declaration.examples.clone(),
+        })?;
+        crate::data::source::source_arc(Self {
+            declaration,
+            entries: shared_slice(entries)?,
+            format: None,
+            numeric,
+        })
+    }
+
     pub(super) fn prepare(
         declaration: &Arc<crate::guides::AuthoredAlpha>,
         context: AuthoredAlphaContext<'_>,
@@ -526,7 +550,64 @@ impl PreparedAuthoredAlphaSection {
     }
 }
 
+impl AlphaGlyphSource {
+    fn detached(&self) -> Result<Self> {
+        Ok(Self {
+            role: self.role,
+            key: self.key.detached()?,
+            members: std::sync::Arc::clone(&self.members),
+        })
+    }
+}
+
+impl AlphaGuideSource {
+    fn detached(&self) -> Result<Self> {
+        let glyphs = crate::data::source::collect_source(
+            self.glyphs.iter().map(AlphaGlyphSource::detached),
+        )?;
+        Ok(Self {
+            target: self.target,
+            unit: self.unit,
+            producer: self.producer,
+            owner: self.owner.clone(),
+            scope: self.scope.clone(),
+            input: self.input.clone(),
+            neutral: self.neutral,
+            glyphs: shared_slice(glyphs)?,
+        })
+    }
+}
+
 impl PreparedAlphaSection {
+    pub(crate) fn detached(&self) -> Result<Arc<Self>> {
+        crate::operation::checkpoint()?;
+        if self.pending_numeric() {
+            return Err(Error::Render(
+                "cannot copy an alpha legend before its numeric presentation is materialized"
+                    .into(),
+            ));
+        }
+        let entries = crate::data::source::collect_source(
+            self.entries.iter().map(PreparedGuideEntry::detached),
+        )?;
+        let sources = crate::data::source::collect_source(
+            self.sources.iter().map(AlphaGuideSource::detached),
+        )?;
+        let numeric = self
+            .numeric
+            .as_ref()
+            .map(|numeric| crate::data::source::source_arc(numeric.detached()?))
+            .transpose()?;
+        crate::data::source::source_arc(Self {
+            declaration: self.declaration.clone(),
+            entries: shared_slice(entries)?,
+            sources: shared_slice(sources)?,
+            format: None,
+            numeric,
+            pending_owner: None,
+        })
+    }
+
     pub(super) fn pending_numeric(&self) -> bool {
         self.format.is_some() && self.numeric.is_none()
     }

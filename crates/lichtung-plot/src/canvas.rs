@@ -91,6 +91,7 @@ pub(crate) struct OwnedCanvasPlan {
     element_panels: Vec<element_panel::ElementPanelPlan>,
     fixed_panels: Vec<(usize, crate::composition::PlacedContent)>,
     shared_guide: Option<crate::decorations::legend::LegendDrawPlan>,
+    shared_guide_placement: Option<GuidePlacement>,
     nested: Vec<Option<NestedCanvasPlan>>,
 }
 
@@ -6422,6 +6423,9 @@ impl Canvas {
                 .as_ref()
                 .map(|legend| legend.legend.select(legend.bounds))
                 .transpose()?,
+            shared_guide_placement: shared_legend
+                .as_ref()
+                .map(|legend| legend.legend.placement()),
             nested: Vec::new(),
         };
         Ok(FitOutcome::Measured(LocalCanvasAttempt {
@@ -7447,4 +7451,172 @@ impl Backend for FreePanelBackend<'_> {
     fn end(&mut self) -> Result<(), Error> {
         self.inner.end()
     }
+}
+
+fn native_plot_legend(
+    plot: &crate::decorations::plan::MeasuredPlotPlan,
+) -> crate::Result<Option<(std::sync::Arc<PreparedGuide>, GuidePlacement)>> {
+    if let Some(resolved) = &plot.legend {
+        return Ok(Some((
+            std::sync::Arc::clone(resolved.legend.descriptor()),
+            resolved.legend.placement(),
+        )));
+    }
+    let native = match plot.result.marks.as_deref().map(|marks| &marks.payload) {
+        Some(crate::layout::interior::MarkPayload::Heatmap(payload))
+            if payload.legend_draw().is_some() =>
+        {
+            plot.result
+                .discrete_guide
+                .clone()
+                .map(|descriptor| (descriptor, GuidePlacement::Outside { horizontal: false }))
+        }
+        Some(crate::layout::interior::MarkPayload::Beeswarm(payload))
+            if payload.legend_draw().is_some() =>
+        {
+            plot.result
+                .discrete_guide
+                .clone()
+                .map(|descriptor| (descriptor, GuidePlacement::Outside { horizontal: false }))
+        }
+        Some(crate::layout::interior::MarkPayload::Matrix(_)) => {
+            plot.result.self_managed_legend.as_ref().map(|legend| {
+                (
+                    std::sync::Arc::clone(legend.descriptor()),
+                    legend.placement(),
+                )
+            })
+        }
+        _ => None,
+    };
+    Ok(native)
+}
+
+/// Collect the callback-free final legends actually owned by this native output.
+pub(crate) fn captured_legends(
+    root: &Root<'_>,
+    plan: &MeasuredOwnedPlan,
+) -> crate::Result<Option<crate::decorations::legend::CapturedLegends>> {
+    match (&plan.content, root.source) {
+        (MeasuredRootContent::Canvas(content), RootSource::Canvas(_)) => {
+            let PreparedComposition::Canvas(topology) = &root.composition else {
+                return Err(Error::Render(
+                    "Canvas legend capture requires a Canvas root".into(),
+                ));
+            };
+            let mut panels = Vec::new();
+            let mut shared = None;
+            collect_level_legends(root, topology, content, &mut panels, &mut shared)?;
+            if panels.is_empty() && shared.is_none() {
+                return Ok(None);
+            }
+            crate::decorations::legend::CapturedLegends::new(shared, panels).map(Some)
+        }
+        (MeasuredRootContent::Single { plot, .. }, RootSource::Plot(_)) => {
+            let Some((descriptor, placement)) = native_plot_legend(plot)? else {
+                return Ok(None);
+            };
+            let legend =
+                crate::decorations::legend::FrozenLegend::from_live(&descriptor, placement)?;
+            let mut panels = Vec::new();
+            crate::data::source::reserve_source(&mut panels, 1)?;
+            panels.push((plot.panel_path.clone(), legend));
+            crate::decorations::legend::CapturedLegends::new(None, panels).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered traversal records local, routed, shared and nested legends together"
+)]
+fn collect_level_legends(
+    root: &Root<'_>,
+    topology: &PreparedCanvasTopology,
+    content: &OwnedCanvasPlan,
+    panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
+    shared: &mut Option<crate::decorations::legend::FrozenLegend>,
+) -> crate::Result<()> {
+    crate::operation::checkpoint()?;
+    for panel in &content.plots {
+        crate::operation::checkpoint()?;
+        if let Some((descriptor, placement)) = native_plot_legend(&panel.plot)? {
+            let legend =
+                crate::decorations::legend::FrozenLegend::from_live(&descriptor, placement)?;
+            crate::data::source::reserve_source(panels, 1)?;
+            panels.push((panel.plot.panel_path.clone(), legend));
+        }
+    }
+    for (&source, &destination) in &topology.legend_routes.0 {
+        crate::operation::checkpoint()?;
+        match source {
+            guide_panel::Source::Plot(index) => {
+                let Some(path) = content
+                    .plots
+                    .iter()
+                    .find(|panel| panel.anchor.0 == index)
+                    .map(|panel| panel.plot.panel_path.clone())
+                else {
+                    return Err(Error::Render(
+                        "routed Canvas legend source Plot is missing".into(),
+                    ));
+                };
+                let Some(CanvasAnchor::Guide(panel)) =
+                    topology.slots.get(destination).and_then(Option::as_ref)
+                else {
+                    continue;
+                };
+                let legend = crate::decorations::legend::FrozenLegend::from_live(
+                    panel.descriptor(),
+                    panel.placement(),
+                )?;
+                crate::data::source::reserve_source(panels, 1)?;
+                panels.push((path, legend));
+            }
+            guide_panel::Source::Shared => {
+                let Some(CanvasAnchor::Guide(panel)) =
+                    topology.slots.get(destination).and_then(Option::as_ref)
+                else {
+                    continue;
+                };
+                let legend = crate::decorations::legend::FrozenLegend::from_live(
+                    panel.descriptor(),
+                    panel.placement(),
+                )?;
+                if shared.replace(legend).is_some() {
+                    return Err(Error::Render(
+                        "Canvas contains two actual shared legends".into(),
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(slot) = &topology.shared_guide {
+        let placement = content
+            .shared_guide_placement
+            .unwrap_or(GuidePlacement::Outside { horizontal: false });
+        let legend =
+            crate::decorations::legend::FrozenLegend::from_live(&slot.descriptor, placement)?;
+        if shared.replace(legend).is_some() {
+            return Err(Error::Render(
+                "Canvas contains two actual shared legends".into(),
+            ));
+        }
+    }
+    for nested in content.nested.iter().flatten() {
+        crate::operation::checkpoint()?;
+        let level = root
+            .nested_canvases
+            .iter()
+            .find(|level| level.id == nested.content.level_id)
+            .ok_or_else(|| Error::Render("nested Canvas plan has no prepared level".into()))?;
+        let PreparedComposition::Canvas(child_topology) = &level.composition else {
+            return Err(Error::Render(
+                "nested Canvas level has no Canvas topology".into(),
+            ));
+        };
+        collect_level_legends(root, child_topology, &nested.content, panels, shared)?;
+    }
+    Ok(())
 }
