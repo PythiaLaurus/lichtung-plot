@@ -1084,18 +1084,8 @@ fn title(
     target: AlphaTarget,
     unit: AlphaUnitKind,
 ) -> Result<String> {
-    let target = match target {
-        AlphaTarget::Point => "point",
-        AlphaTarget::Line => "line",
-        AlphaTarget::Fill => "fill",
-    };
-    let unit = match unit {
-        AlphaUnitKind::Observation => "observation",
-        AlphaUnitKind::Series => "series",
-        AlphaUnitKind::Aggregate => "aggregate",
-        AlphaUnitKind::Bin => "bin",
-        AlphaUnitKind::Single => "single",
-    };
+    let target = target.as_str();
+    let unit = unit.as_str();
     let mut title = labels.resolve(source)?;
     let extra = unit
         .len()

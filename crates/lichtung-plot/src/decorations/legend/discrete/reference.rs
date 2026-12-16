@@ -12,10 +12,10 @@ use super::{
     reserve_growth, AuthoredGuideOwner, GuideEntryIdentity, GuideSectionBody, GuideSectionIdentity,
     PreparedGuide, PreparedGuideEntry, PreparedGuideSection,
 };
-use crate::alpha::{AlphaExampleKey, AlphaTarget};
+use crate::alpha::{AlphaExampleKey, AlphaMapping, AlphaTarget, AlphaUnitKind};
 use crate::data::category::RawField;
 use crate::data::RawKey;
-use crate::guides::reference::LegendRefSelector;
+use crate::guides::reference::{canonical_domain_bits, LegendRefSelector};
 use crate::guides::{LegendGroupKind, LegendRef};
 use crate::scales::ScaleChannel;
 use crate::{Error, Result};
@@ -29,6 +29,9 @@ pub(super) enum ResolvedReference {
 struct SectionCandidate {
     kind: LegendGroupKind,
     fields: Option<Vec<RawField>>,
+    target: Option<AlphaTarget>,
+    unit: Option<AlphaUnitKind>,
+    domain: Option<[u64; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -105,6 +108,43 @@ fn alpha_channel(target: AlphaTarget) -> ScaleChannel {
     }
 }
 
+fn section_alpha_identity(section: &PreparedGuideSection) -> Option<(AlphaTarget, AlphaUnitKind)> {
+    match (&section.identity, &section.body) {
+        (GuideSectionIdentity::Alpha(identity), GuideSectionBody::Alpha(_)) => {
+            Some((identity.target, identity.unit))
+        }
+        _ => None,
+    }
+}
+
+fn section_domain(section: &PreparedGuideSection) -> Option<[u64; 2]> {
+    let pair = match &section.body {
+        GuideSectionBody::ContinuousColor(color) => color.mapping.is_some().then_some(color.domain),
+        GuideSectionBody::Alpha(alpha) => match alpha.declaration.get_mapping() {
+            AlphaMapping::Linear {
+                domain: [min, max], ..
+            }
+            | AlphaMapping::Log10 {
+                domain: [min, max], ..
+            }
+            | AlphaMapping::Continuous {
+                domain: [min, max], ..
+            } => Some((*min, *max)),
+            AlphaMapping::Undeclared
+            | AlphaMapping::Categorical(_)
+            | AlphaMapping::Threshold { .. } => None,
+        },
+        GuideSectionBody::AuthoredAlpha(_)
+        | GuideSectionBody::Symbols(_)
+        | GuideSectionBody::Symbol(_)
+        | GuideSectionBody::Swatches(_) => None,
+    };
+    pair.and_then(|(min, max)| {
+        (min.is_finite() && max.is_finite() && min <= max)
+            .then(|| [canonical_domain_bits(min), canonical_domain_bits(max)])
+    })
+}
+
 fn entry_index_key(entry: &PreparedGuideEntry) -> Option<EntryIndexKey> {
     match &entry.identity {
         GuideEntryIdentity::Category { value, .. } => {
@@ -177,9 +217,13 @@ impl<'a> ReferenceResolver<'a> {
         if let Some(baseline) = baseline {
             for section in baseline.sections.iter() {
                 crate::operation::check()?;
+                let alpha_identity = section_alpha_identity(section);
                 candidates.push(SectionCandidate {
                     kind: section_kind(section),
                     fields: section_fields(&section.identity),
+                    target: alpha_identity.map(|(target, _)| target),
+                    unit: alpha_identity.map(|(_, unit)| unit),
+                    domain: section_domain(section),
                 });
             }
         }
@@ -285,6 +329,21 @@ impl<'a> ReferenceResolver<'a> {
                             .all(|(actual, requested)| actual.key() == requested)
                 });
                 if !matches {
+                    continue;
+                }
+            }
+            if let Some(target) = reference.target_value() {
+                if candidate.target != Some(target) {
+                    continue;
+                }
+            }
+            if let Some(unit) = reference.unit_value() {
+                if candidate.unit != Some(unit) {
+                    continue;
+                }
+            }
+            if let Some(domain) = reference.domain_bits() {
+                if candidate.domain != Some(domain) {
                     continue;
                 }
             }
@@ -412,7 +471,14 @@ impl<'a> ReferenceResolver<'a> {
             return Err(self.missing_member_error(reference, &sections)?);
         }
         if matches.len() > 1 {
-            return Err(self.ambiguous_member_error(reference, &sections)?);
+            let mut matched_sections = Vec::new();
+            for &(section, _) in &matches {
+                if !matched_sections.contains(&section) {
+                    reserve_growth(&mut matched_sections, 1)?;
+                    matched_sections.push(section);
+                }
+            }
+            return Err(self.ambiguous_member_error(reference, &matched_sections)?);
         }
         let (section, entry) = matches[0];
         Ok(ResolvedReference::Member { section, entry })
@@ -491,6 +557,15 @@ impl<'a> ReferenceResolver<'a> {
         if let Some(channel) = reference.channel_value() {
             write!(description, ", channel {}", channel.as_str()).expect("string write");
         }
+        if let Some(target) = reference.target_value() {
+            write!(description, ", target {}", target.as_str()).expect("string write");
+        }
+        if let Some(unit) = reference.unit_value() {
+            write!(description, ", unit {}", unit.as_str()).expect("string write");
+        }
+        if let Some((min, max)) = reference.domain_bounds() {
+            write!(description, ", domain [{min}, {max}]").expect("string write");
+        }
         if let Some(selector) = reference.selector() {
             match selector {
                 LegendRefSelector::Entry(value) => {
@@ -535,11 +610,32 @@ impl<'a> ReferenceResolver<'a> {
         let kind = self.candidates[index].kind;
         let fields = Self::fields_summary(self.candidates[index].fields.as_deref());
         let channel = self.channel_for_section(index)?;
-        Ok(format!(
+        let target = self.candidates[index].target;
+        let unit = self.candidates[index].unit;
+        let domain = self.candidates[index].domain;
+        let mut summary = format!(
             "{} {fields} channel {}",
             kind.as_str(),
             channel.map_or("none", ScaleChannel::as_str)
-        ))
+        );
+        if let Some(target) = target {
+            write!(summary, " target {}", target.as_str()).expect("string write");
+        }
+        if let Some(unit) = unit {
+            write!(summary, " unit {}", unit.as_str()).expect("string write");
+        }
+        if let Some([min, max]) = domain {
+            write!(
+                summary,
+                " domain [{}, {}]",
+                f64::from_bits(min),
+                f64::from_bits(max)
+            )
+            .expect("string write");
+        } else if kind == LegendGroupKind::Alpha {
+            summary.push_str(" domain none");
+        }
+        Ok(summary)
     }
 
     fn summarize(&mut self, sections: &[usize]) -> Result<String> {
@@ -585,7 +681,7 @@ impl<'a> ReferenceResolver<'a> {
         let matches = self.summarize(sections)?;
         Ok(Error::Data(
             format!(
-                "ambiguous legend reference ({description}) for owner {}: matches {matches}; disambiguate with field, ordered fields or channel",
+                "ambiguous legend reference ({description}) for owner {}: matches {matches}; disambiguate with field, ordered fields, channel, target, unit or domain",
                 self.owner
             )
             .into(),
@@ -613,7 +709,7 @@ impl<'a> ReferenceResolver<'a> {
         let candidates = self.summarize(sections)?;
         Ok(Error::Data(
             format!(
-                "ambiguous legend member reference ({description}) for owner {}: matching groups {candidates}; disambiguate with field, ordered fields or channel",
+                "ambiguous legend member reference ({description}) for owner {}: matching groups {candidates}; disambiguate with field, ordered fields, channel, target, unit or domain",
                 self.owner
             )
             .into(),

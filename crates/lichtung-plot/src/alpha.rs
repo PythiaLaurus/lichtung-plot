@@ -11,8 +11,8 @@ mod guide;
 pub(crate) mod marks;
 mod materialize;
 
-pub use encoding::AlphaEncoding;
-pub(crate) use encoding::{AlphaUnitKind, PreparedAlpha, ResolvedAlpha};
+pub use encoding::{AlphaEncoding, AlphaUnitKind};
+pub(crate) use encoding::{PreparedAlpha, ResolvedAlpha};
 pub(crate) use guide::{threshold_labels, AlphaExampleKey};
 
 pub(crate) fn validated_alpha(value: f64) -> Result<f64> {
@@ -32,14 +32,29 @@ pub(crate) fn validated_alpha(value: f64) -> Result<f64> {
     Ok(if value == 0.0 { 0.0 } else { value })
 }
 
+/// Paint target explained by an automatic scientific alpha mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum AlphaTarget {
+#[non_exhaustive]
+pub enum AlphaTarget {
+    /// Point marker fill opacity.
     Point,
+    /// Line or path stroke opacity.
     Line,
+    /// Area, bar, box, violin or cell fill opacity.
     Fill,
 }
 
 impl AlphaTarget {
+    /// Canonical lowercase spelling used by titles and diagnostics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Point => "point",
+            Self::Line => "line",
+            Self::Fill => "fill",
+        }
+    }
+
     pub(crate) const fn index(self) -> usize {
         match self {
             Self::Point => 0,
