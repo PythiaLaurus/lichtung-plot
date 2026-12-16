@@ -367,17 +367,33 @@ geometry rejects them at runtime. Already faceted plots cannot be Canvas childre
 Matrix remains standalone native. Canvas retains explicit row-major topology,
 empty/trailing cells and spans, and does not compact scientific absence.
 
-Canvas `range_group(AxisRef::X, panels)` (Python `range_group("x", panels)`)
-shares automatic continuous horizontal domains. Select declared direct anchors
-by coordinate, name or `PanelPath`; they resolve to one grid identity, so
-mixed aliases cannot duplicate a member. Covered cells and unknown names reject.
-Coordinate declarations may precede placement; final members must be anchors.
-At preparation members must be configured Plots with continuous automatic x
-domains with a common scale. Categorical axes, different transformations,
-explicit x limits and unconfigured members reject.
-Install the finite strictly ascending domain union before child measurement and
-align the left and right drawing-area gutters. Each member keeps its own
-format and tick instructions.
+Canvas `range_group(axis, panels)` (Python `range_group(axis, panels)`)
+shares the scientific domain and drawing-area gutters of configured direct
+anchors on that Canvas level for primary X/Y and actual independent secondary
+axes. Select declared anchors by coordinate, name or `PanelPath`; they resolve
+to one level-local identity, so mixed aliases cannot duplicate a member.
+Covered cells and unknown names reject. Coordinate declarations may precede
+placement; final members must be anchors. Fully automatic continuous or
+temporal members union their scale-aware automatic domains in raw scientific
+units. Consistent explicit windows take priority over automatic members and
+conflicting explicit windows reject with a clear diagnostic before callbacks.
+Exact numeric or temporal ticks are validated against the resolved shared window
+after window coordination. `RangeShare::Domain` shares one raw scientific window
+while each member keeps
+its own transform, direction, projection and ticks, and the shared window must
+be valid and strictly ascending for every member scale. `RangeShare::Ticks`
+additionally requires compatible scales, breaks, direction and applicable
+units/display zones; explicitly authored exact or generated major/minor tick
+policies and formats take priority over automatic members, complementary
+declarations from different members combine, and conflicting explicit
+declarations reject before callbacks. Shared ticks generate one plan per
+effective view with a common NumericOwner at the tightest actual plot-area span.
+Categorical groups share matching original ordered raw keys (and matching
+categorical ticks for `Ticks`) rather than display text; temporal groups share
+exact integer instants rather than formatted labels. Install the resolved
+domain before child measurement and align member gutters. Each member keeps its
+own formatting and tick instructions where the selected share mode does not
+merge them.
 
 Geometric plot-area alignment (`Canvas::align`) constrains only sibling plot
 geometry and never shares scientific domains, ticks, directions, transforms or
