@@ -32,6 +32,60 @@ impl PlotDescription {
         Ok(())
     }
 
+    fn validate_inset_window_options(
+        &self,
+        source_window: Option<&crate::coordinates::AxisWindow2D>,
+    ) -> Result<(), Error> {
+        let Some(window) = source_window else {
+            return Ok(());
+        };
+        for side in 0..2 {
+            let (axis, spec, window) = if side == 0 {
+                ("x-axis", self.x_axis_spec(), window.get_x())
+            } else {
+                ("y-axis", self.y_axis_spec(), window.get_y())
+            };
+            if spec.scale.is_function() {
+                return Err(Error::Data(
+                    format!(
+                        "{axis}: inset source_window cannot be projected through a custom function scale without rerunning parent callbacks"
+                    )
+                    .into(),
+                ));
+            }
+            let bounds = [window.lower(), window.upper()];
+            if let Some(kind) = self.temporal_axis_kind(side == 0) {
+                if bounds
+                    .iter()
+                    .any(|bound| bound.temporal_kind() != Some(kind))
+                {
+                    return Err(Error::Data(
+                        format!(
+                            "{axis}: inset source_window bounds must match the parent {} axis",
+                            kind.label()
+                        )
+                        .into(),
+                    ));
+                }
+            } else if bounds.iter().any(|bound| bound.as_numeric().is_none()) {
+                return Err(Error::Data(
+                    format!(
+                        "{axis}: inset source_window requires numeric bounds for the parent numeric axis"
+                    )
+                    .into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_inset_options(
+        &self,
+        options: &crate::InsetOptions,
+    ) -> Result<(), Error> {
+        self.validate_inset_window_options(options.source_window.as_ref())
+    }
+
     pub(crate) fn validate_configuration(&self, kind: PlotKind) -> Result<(), Error> {
         if self.insets_spec().is_empty() {
             return self.validate_own_configuration(kind);
@@ -54,6 +108,7 @@ impl PlotDescription {
             }
             plot.validate_own_configuration(plot_kind)?;
             for inset in plot.insets_spec().iter().rev() {
+                plot.validate_inset_window_options(inset.source_window.as_ref())?;
                 crate::layout::fit::reserve_growth(&mut stack, 1, "inset validation stack")?;
                 stack.push((&inset.child, inset.child.kind(), true));
             }

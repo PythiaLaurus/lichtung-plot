@@ -1,5 +1,7 @@
 //! Native single scientific plot-area inset preparation and measurement.
 
+mod source;
+
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -30,6 +32,8 @@ pub(crate) struct PreparedInsetLevel {
     pub(crate) rect: LayoutRect,
     pub(crate) plot_id: PlotOccurrenceId,
     pub(crate) root_text: RootTitleBlockIntrinsics,
+    pub(crate) source_window: Option<crate::coordinates::AxisWindow2D>,
+    pub(crate) connectors: bool,
     pub(crate) children: Vec<usize>,
 }
 
@@ -94,6 +98,7 @@ pub(crate) struct MeasuredInsetPlan {
     pub(crate) plot: Arc<crate::decorations::plan::MeasuredPlotPlan>,
     pub(crate) frame: Arc<RootFramePlan>,
     pub(crate) legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
+    pub(crate) source_mark: Option<source::MeasuredSourceMark>,
     pub(crate) children: Vec<usize>,
 }
 
@@ -228,6 +233,8 @@ struct PendingInset<'a> {
     slot: usize,
     rect: LayoutRect,
     source: &'a PlotDescription,
+    source_window: Option<crate::coordinates::AxisWindow2D>,
+    connectors: bool,
     occurrence: crate::elements::OccurrenceIdentity,
     parent_address: ComponentAddress,
     parent_appearance: ResolvedTheme,
@@ -263,6 +270,8 @@ pub(crate) fn prepare_children<'src>(
             slot,
             rect: inset.rect,
             source: &inset.child,
+            source_window: inset.source_window.clone(),
+            connectors: inset.connectors,
             occurrence: parent_occurrence.inset_child(slot, &inset.identity)?,
             parent_address: parent_address.clone(),
             parent_appearance: parent_appearance.clone(),
@@ -300,6 +309,8 @@ pub(crate) fn prepare_children<'src>(
             rect: pending.rect,
             plot_id: id,
             root_text: RootTitleBlockIntrinsics::default(),
+            source_window: pending.source_window.clone(),
+            connectors: pending.connectors,
             children,
         });
         if let Some(parent_level) = pending.parent_level {
@@ -315,6 +326,8 @@ pub(crate) fn prepare_children<'src>(
                     slot,
                     rect: inset.rect,
                     source: &inset.child,
+                    source_window: inset.source_window.clone(),
+                    connectors: inset.connectors,
                     occurrence: pending.occurrence.inset_child(slot, &inset.identity)?,
                     parent_address: address.clone(),
                     parent_appearance: appearance.clone(),
@@ -494,6 +507,49 @@ fn intersect_pixel(left: PixelRect, right: PixelRect) -> Option<PixelRect> {
     (clip.x0 < clip.x1 && clip.y0 < clip.y1).then_some(clip)
 }
 
+struct InsetRenderWork {
+    index: usize,
+    clip: PixelRect,
+    parent_id: PlotOccurrenceId,
+    source_clip: Option<PixelRect>,
+}
+
+fn paint_source_mark(
+    root: &Root<'_>,
+    parent_id: &PlotOccurrenceId,
+    mark: &source::MeasuredSourceMark,
+    clip: PixelRect,
+    backend: &mut dyn crate::render::backend::Backend,
+) -> Result<(), Error> {
+    let parent = root.plot(parent_id)?;
+    let owner = parent.scope.panel_path();
+    let strokes = parent.appearance.marks().get_strokes();
+    let frame_style = strokes
+        .get_references()
+        .get_point_interval_reference()
+        .backend_style();
+    let connector_style = strokes
+        .get_connectors()
+        .get_dumbbell_connector()
+        .backend_style();
+    let mut clipped = crate::canvas::FreePanelBackend::new(backend, clip);
+    crate::render::backend::with_paint(
+        &mut clipped,
+        &owner,
+        crate::layout::PaintRole::Annotation,
+        None,
+        |backend| {
+            for segment in &mark.frame {
+                backend.draw_line(segment, &frame_style)?;
+            }
+            for segment in &mark.connectors {
+                backend.draw_line(segment, &connector_style)?;
+            }
+            Ok(())
+        },
+    )
+}
+
 pub(crate) fn render_parent_insets(
     root: &Root<'_>,
     plan: &crate::orchestrator::plan::MeasuredOwnedPlan,
@@ -505,7 +561,7 @@ pub(crate) fn render_parent_insets(
     if roots.is_empty() {
         return Ok(());
     }
-    let mut stack: Vec<(usize, PixelRect)> = Vec::new();
+    let mut stack: Vec<InsetRenderWork> = Vec::new();
     crate::data::source::reserve_source(&mut stack, roots.len())?;
     for &index in roots.iter().rev() {
         crate::operation::check()?;
@@ -513,14 +569,24 @@ pub(crate) fn render_parent_insets(
         let clip = clip_for_inset(node.outer, parent_plot_area).ok_or_else(|| {
             Error::Render("measured inset clip lies outside its parent plotting area".into())
         })?;
-        stack.push((index, clip));
+        stack.push(InsetRenderWork {
+            index,
+            clip,
+            parent_id: parent_id.clone(),
+            source_clip: Some(parent_plot_area),
+        });
     }
-    while let Some((index, clip)) = stack.pop() {
+    while let Some(work) = stack.pop() {
         crate::operation::checkpoint()?;
-        let node = plan.inset_plan(index);
+        let node = plan.inset_plan(work.index);
+        if let Some(mark) = node.source_mark.as_ref() {
+            if let Some(source_clip) = work.source_clip {
+                paint_source_mark(root, &work.parent_id, mark, source_clip, backend)?;
+            }
+        }
         let registered = root.plot(&node.plot.plot_id)?;
         {
-            let mut clipped = crate::canvas::FreePanelBackend::new(&mut *backend, clip);
+            let mut clipped = crate::canvas::FreePanelBackend::new(&mut *backend, work.clip);
             super::lifecycle::render_single_plot_owned(
                 registered.source,
                 registered.kind(),
@@ -539,17 +605,23 @@ pub(crate) fn render_parent_insets(
             )?;
         }
         let child_area = node.plot.result.layout.projection.panel_box();
+        let child_source_clip = intersect_pixel(child_area, work.clip);
         for &child in node.children.iter().rev() {
             crate::operation::check()?;
             let child_node = plan.inset_plan(child);
             let clip = clip_for_inset(child_node.outer, child_area)
-                .and_then(|local| intersect_pixel(local, clip))
+                .and_then(|local| intersect_pixel(local, work.clip))
                 .ok_or_else(|| {
                     Error::Render(
                         "measured nested inset clip lies outside its parent plotting area".into(),
                     )
                 })?;
-            stack.push((child, clip));
+            stack.push(InsetRenderWork {
+                index: child,
+                clip,
+                parent_id: node.plot.plot_id.clone(),
+                source_clip: child_source_clip,
+            });
         }
     }
     Ok(())
@@ -727,10 +799,24 @@ fn measure_inset_node(
         plot: panel_plan,
         frame: frame.into_shared(),
         legend,
+        source_mark: None,
         children: Vec::new(),
     })
 }
 
+struct MeasuredInsetWork {
+    index: usize,
+    area: PixelRect,
+    parent_measured: Option<usize>,
+    parent_id: PlotOccurrenceId,
+    parent_projection: crate::layout::Projection,
+    parent_domains: [crate::spec::AxisDomain; 2],
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one inset measurement pass preserves parent/child projections, options and traversal"
+)]
 pub(crate) fn measure_plan_insets(
     root: &Root<'_>,
     plan: &mut crate::orchestrator::plan::MeasuredOwnedPlan,
@@ -739,13 +825,20 @@ pub(crate) fn measure_plan_insets(
     if root.insets.is_empty() {
         return Ok(());
     }
-    let mut parents: Vec<(PlotOccurrenceId, PixelRect)> = Vec::new();
+    let mut parents: Vec<(
+        PlotOccurrenceId,
+        PixelRect,
+        crate::layout::Projection,
+        [crate::spec::AxisDomain; 2],
+    )> = Vec::new();
     match &plan.content {
         crate::orchestrator::plan::MeasuredRootContent::Single { plot, .. } => {
             crate::layout::fit::reserve_growth(&mut parents, 1, "measured inset parents")?;
             parents.push((
                 plot.plot_id.clone(),
                 plot.result.layout.projection.panel_box(),
+                plot.result.layout.projection.clone(),
+                [plot.result.x_domain, plot.result.y_domain],
             ));
         }
         crate::orchestrator::plan::MeasuredRootContent::Facets(facets) => {
@@ -754,6 +847,8 @@ pub(crate) fn measure_plan_insets(
                 parents.push((
                     plot.plot_id.clone(),
                     plot.result.layout.projection.panel_box(),
+                    plot.result.layout.projection.clone(),
+                    [plot.result.x_domain, plot.result.y_domain],
                 ));
             }
         }
@@ -763,6 +858,8 @@ pub(crate) fn measure_plan_insets(
                 parents.push((
                     plot.plot_id.clone(),
                     plot.result.layout.projection.panel_box(),
+                    plot.result.layout.projection.clone(),
+                    [plot.result.x_domain, plot.result.y_domain],
                 ));
                 Ok(())
             })?;
@@ -771,27 +868,61 @@ pub(crate) fn measure_plan_insets(
     let full_root_size = plan.size;
     let mut levels: Vec<MeasuredInsetPlan> = Vec::new();
     let mut roots = InsetRootIndex::default();
-    for (parent_id, parent_area) in parents {
+    for (parent_id, parent_area, parent_projection, parent_domains) in parents {
         let prepared_roots = root.inset_roots(&parent_id);
         if prepared_roots.is_empty() {
             continue;
         }
         let mut measured_roots = Vec::new();
         crate::data::source::reserve_source(&mut measured_roots, prepared_roots.len())?;
-        let mut stack: Vec<(usize, PixelRect, Option<usize>)> = Vec::new();
+        let mut stack: Vec<MeasuredInsetWork> = Vec::new();
         crate::data::source::reserve_source(&mut stack, prepared_roots.len())?;
         for &index in prepared_roots.iter().rev() {
-            stack.push((index, parent_area, None));
+            stack.push(MeasuredInsetWork {
+                index,
+                area: parent_area,
+                parent_measured: None,
+                parent_id: parent_id.clone(),
+                parent_projection: parent_projection.clone(),
+                parent_domains,
+            });
         }
-        while let Some((prepared_index, area, parent_measured)) = stack.pop() {
-            let prepared = root.inset_level(prepared_index);
+        while let Some(work) = stack.pop() {
+            let prepared = root.inset_level(work.index);
             let slot = prepared.slot;
             let rect = prepared.rect;
             let root_text = prepared.root_text;
             let plot_id = prepared.plot_id.clone();
-            let node_plan =
-                measure_inset_node(root, &plot_id, rect, root_text, area, full_root_size, round)?;
+            let mut node_plan = measure_inset_node(
+                root,
+                &plot_id,
+                rect,
+                root_text,
+                work.area,
+                full_root_size,
+                round,
+            )?;
+            node_plan.source_mark = source::measure_source_mark(
+                root,
+                &work.parent_id,
+                source::AxisFrame {
+                    projection: &work.parent_projection,
+                    domains: work.parent_domains,
+                },
+                source::SourceRequest {
+                    source_window: prepared.source_window.as_ref(),
+                    connectors: prepared.connectors,
+                },
+                &node_plan.plot,
+                node_plan.outer,
+            )?;
             let child_area = node_plan.plot.result.layout.projection.panel_box();
+            let child_projection = node_plan.plot.result.layout.projection.clone();
+            let child_domains = [
+                node_plan.plot.result.x_domain,
+                node_plan.plot.result.y_domain,
+            ];
+            let child_plot_id = node_plan.plot.plot_id.clone();
             let mut node = node_plan;
             node.slot = slot;
             if !prepared.children.is_empty() {
@@ -800,7 +931,7 @@ pub(crate) fn measure_plan_insets(
             let index = levels.len();
             crate::layout::fit::reserve_growth(&mut levels, 1, "measured inset levels")?;
             levels.push(node);
-            if let Some(parent_measured) = parent_measured {
+            if let Some(parent_measured) = work.parent_measured {
                 levels[parent_measured].children.push(index);
             } else {
                 measured_roots.push(index);
@@ -814,7 +945,14 @@ pub(crate) fn measure_plan_insets(
             }
             for &child_index in prepared.children.iter().rev() {
                 crate::operation::check()?;
-                stack.push((child_index, child_area, Some(index)));
+                stack.push(MeasuredInsetWork {
+                    index: child_index,
+                    area: child_area,
+                    parent_measured: Some(index),
+                    parent_id: child_plot_id.clone(),
+                    parent_projection: child_projection.clone(),
+                    parent_domains: child_domains,
+                });
             }
         }
         roots.insert(&parent_id, measured_roots)?;

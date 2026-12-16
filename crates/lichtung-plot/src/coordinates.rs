@@ -8,6 +8,7 @@ pub(crate) mod secondary;
 pub(crate) mod space;
 pub(crate) mod time;
 pub(crate) mod transform;
+mod window;
 
 pub use crate::layout::panel::AxisTick;
 pub use crate::spec::{
@@ -30,6 +31,7 @@ pub use transform::{
     CoordinateFrame, CoordinateGrid, Coordinates, CustomProjection, Domain2D, FloatingAxis,
     Inverse2D, TriangulatedMesh,
 };
+pub use window::AxisWindow2D;
 
 /// Opaque identity of one custom projection transform (scale pair or custom coordinates).
 ///
