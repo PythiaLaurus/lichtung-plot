@@ -179,6 +179,116 @@ impl<'a> SelectedPanelAxes<'a> {
 impl CapturedPanelProjection {
     /// Resolve optional explicit x/y content axes against this frozen panel's
     /// actual primary and secondary metadata without evaluating callbacks.
+    /// Resolve one optional content axis against this frozen panel's actual
+    /// primary and secondary metadata without evaluating callbacks.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "resolves one horizontal or vertical frozen axis with all metadata checks in one call point"
+    )]
+    pub(crate) fn resolve_axis(
+        &self,
+        side: usize,
+        selected: Option<&AxisRef>,
+    ) -> Result<SelectedPanelAxis<'_>> {
+        let (primary, name) = if side == 0 {
+            (AxisRef::X, "x-axis")
+        } else {
+            (AxisRef::Y, "y-axis")
+        };
+        let axis = selected.cloned().unwrap_or(primary.clone());
+        match &axis {
+            AxisRef::Floating(_) => Err(Error::Data(
+                format!("content {name} requires a scientific axis, not a floating axis").into(),
+            )),
+            AxisRef::X | AxisRef::Y => {
+                if axis != primary {
+                    return Err(Error::Data(
+                        format!("content {name} has the wrong orientation for {axis:?}").into(),
+                    ));
+                }
+                Ok(SelectedPanelAxis {
+                    axis,
+                    kind: self.axis_kinds[side],
+                    temporal: self.metadata.temporal[side].as_ref(),
+                    categories: self.metadata.categories[side].as_ref(),
+                    behavior: SelectedAxisBehavior::Primary,
+                })
+            }
+            AxisRef::Secondary { side: sec_side, .. } => {
+                if sec_side.is_horizontal() != (side == 0) {
+                    return Err(Error::Data(
+                        format!("content {name} has the wrong orientation for {axis:?}").into(),
+                    ));
+                }
+                let entry = self
+                    .metadata
+                    .secondary
+                    .iter()
+                    .find(|entry| entry.axis == axis)
+                    .ok_or_else(|| {
+                        Error::Data(
+                            format!(
+                                "panel {:?} has no frozen secondary {name} {axis:?}",
+                                self.panel
+                            )
+                            .into(),
+                        )
+                    })?;
+                match &entry.projection {
+                    CapturedSecondaryProjection::Converted { transform, domain } => {
+                        if matches!(
+                            self.axis_kinds[side],
+                            PanelAxisKind::Categorical | PanelAxisKind::Unprojected
+                        ) {
+                            return Err(Error::Data(
+                                format!(
+                                    "panel {:?} cannot select converted {name} {axis:?} on a non-continuous primary axis",
+                                    self.panel
+                                )
+                                .into(),
+                            ));
+                        }
+                        Ok(SelectedPanelAxis {
+                            axis,
+                            kind: PanelAxisKind::Numeric,
+                            temporal: None,
+                            categories: None,
+                            behavior: SelectedAxisBehavior::Converted {
+                                transform,
+                                domain: *domain,
+                            },
+                        })
+                    }
+                    CapturedSecondaryProjection::Independent {
+                        range,
+                        scale,
+                        mapping,
+                        breaks,
+                        temporal,
+                    } => {
+                        let kind = temporal
+                            .as_ref()
+                            .map_or(PanelAxisKind::Numeric, |t| PanelAxisKind::Temporal(t.kind));
+                        Ok(SelectedPanelAxis {
+                            axis,
+                            kind,
+                            temporal: temporal.as_ref(),
+                            categories: None,
+                            behavior: SelectedAxisBehavior::Independent {
+                                range: *range,
+                                scale,
+                                mapping,
+                                breaks,
+                            },
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    /// Resolve optional explicit x/y content axes against this frozen panel's
+    /// actual primary and secondary metadata without evaluating callbacks.
     #[expect(
         clippy::too_many_lines,
         reason = "resolves optional horizontal and vertical frozen axes with all metadata checks in one call point"
@@ -188,105 +298,7 @@ impl CapturedPanelProjection {
         x_axis: Option<&AxisRef>,
         y_axis: Option<&AxisRef>,
     ) -> Result<SelectedPanelAxes<'_>> {
-        let resolve = |side: usize, selected: Option<&AxisRef>| -> Result<SelectedPanelAxis<'_>> {
-            let (primary, name) = if side == 0 {
-                (AxisRef::X, "x-axis")
-            } else {
-                (AxisRef::Y, "y-axis")
-            };
-            let axis = selected.cloned().unwrap_or(primary.clone());
-            match &axis {
-                AxisRef::Floating(_) => Err(Error::Data(
-                    format!("content {name} requires a scientific axis, not a floating axis")
-                        .into(),
-                )),
-                AxisRef::X | AxisRef::Y => {
-                    if axis != primary {
-                        return Err(Error::Data(
-                            format!("content {name} has the wrong orientation for {axis:?}").into(),
-                        ));
-                    }
-                    Ok(SelectedPanelAxis {
-                        axis,
-                        kind: self.axis_kinds[side],
-                        temporal: self.metadata.temporal[side].as_ref(),
-                        categories: self.metadata.categories[side].as_ref(),
-                        behavior: SelectedAxisBehavior::Primary,
-                    })
-                }
-                AxisRef::Secondary { side: sec_side, .. } => {
-                    if sec_side.is_horizontal() != (side == 0) {
-                        return Err(Error::Data(
-                            format!("content {name} has the wrong orientation for {axis:?}").into(),
-                        ));
-                    }
-                    let entry = self
-                        .metadata
-                        .secondary
-                        .iter()
-                        .find(|entry| entry.axis == axis)
-                        .ok_or_else(|| {
-                            Error::Data(
-                                format!(
-                                    "panel {:?} has no frozen secondary {name} {axis:?}",
-                                    self.panel
-                                )
-                                .into(),
-                            )
-                        })?;
-                    match &entry.projection {
-                        CapturedSecondaryProjection::Converted { transform, domain } => {
-                            if matches!(
-                                self.axis_kinds[side],
-                                PanelAxisKind::Categorical | PanelAxisKind::Unprojected
-                            ) {
-                                return Err(Error::Data(
-                                    format!(
-                                        "panel {:?} cannot select converted {name} {axis:?} on a non-continuous primary axis",
-                                        self.panel
-                                    )
-                                    .into(),
-                                ));
-                            }
-                            Ok(SelectedPanelAxis {
-                                axis,
-                                kind: PanelAxisKind::Numeric,
-                                temporal: None,
-                                categories: None,
-                                behavior: SelectedAxisBehavior::Converted {
-                                    transform,
-                                    domain: *domain,
-                                },
-                            })
-                        }
-                        CapturedSecondaryProjection::Independent {
-                            range,
-                            scale,
-                            mapping,
-                            breaks,
-                            temporal,
-                        } => {
-                            let kind = temporal.as_ref().map_or(PanelAxisKind::Numeric, |t| {
-                                PanelAxisKind::Temporal(t.kind)
-                            });
-                            Ok(SelectedPanelAxis {
-                                axis,
-                                kind,
-                                temporal: temporal.as_ref(),
-                                categories: None,
-                                behavior: SelectedAxisBehavior::Independent {
-                                    range: *range,
-                                    scale,
-                                    mapping,
-                                    breaks,
-                                },
-                            })
-                        }
-                    }
-                }
-            }
-        };
-        let axes = [resolve(0, x_axis)?, resolve(1, y_axis)?];
+        let axes = [self.resolve_axis(0, x_axis)?, self.resolve_axis(1, y_axis)?];
         if axes
             .iter()
             .any(|selected| matches!(selected.axis, AxisRef::Secondary { .. }))
@@ -503,6 +515,10 @@ impl PanelProjectionMetadata {
 }
 
 impl CategoryProjectionMetadata {
+    pub(crate) fn contains_key(&self, key: &RawKey) -> bool {
+        self.index.contains_key(key)
+    }
+
     fn resolve_series(&self, category: &RawKey, series_key: &RawKey) -> Result<f64> {
         crate::operation::check()?;
         let Some(&category_index) = self.index.get(category) else {

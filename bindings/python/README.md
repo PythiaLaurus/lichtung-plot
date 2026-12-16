@@ -1015,7 +1015,15 @@ inputs replace the corresponding default file source.
 
 Named Canvas slots also accept local images, frozen Output values, and
 prose. `composition.Placement` can add these resources to an existing frozen
-picture using its actual `layout_report()`. `PlacePoint.axes(x, y)` accepts
+picture using its actual `layout_report()`. `Placement(..., projection_from=path)`
+borrows a panel on the composition's first base; `projection_from=(output, path)`
+uses another frozen `Output`'s captured panel projection independently, including
+its real plot area, scales, breaks, categories and temporal mapping, without
+re-rendering that output. Only the selected supplier's needed projection
+callbacks stay pinned while the placement or its holder lives, and frozen
+outputs/composites release unused external roots; fixed images, text, plots,
+canvases and frozen fragments reject `projection_from`, and recipe capture
+rejects external suppliers explicitly for now. `PlacePoint.axes(x, y)` accepts
 independent actual rectangle coordinates (`rect.x(f)`/`rect.y(f)`) or finite
 CSS-pixel numbers; mixed axes resolve on one base report before one offset and
 pure fixed points normalize to `xy`. `PlacePoint.project(point, *, panel=None,

@@ -102,6 +102,25 @@ impl Output {
             })
     }
 
+    /// Lazily yield custom projection transform identities referenced by one
+    /// captured panel at `panel`, without copying or re-rendering the output.
+    pub fn projection_transform_ids_in(
+        &self,
+        panel: &crate::layout::PanelPath,
+    ) -> Result<impl Iterator<Item = &crate::coordinates::ProjectionTransformId> + '_, Error> {
+        let canonical = self.layout_report()?.canonical_panel(panel)?;
+        let registry = self
+            .scene()
+            .drawn_registry()
+            .ok_or_else(|| Error::Data("output has no native panel projection registry".into()))?;
+        let captured = registry.panel_projection(&canonical)?;
+        Ok(captured
+            .projection
+            .0
+            .custom_transform_ids()
+            .chain(captured.metadata.custom_transform_ids()))
+    }
+
     /// Read the selected local metrics and page geometry of a native root
     /// slot (including Canvas headers), text element or layer with one
     /// unambiguous text placement. Narrow repeated labels by original row

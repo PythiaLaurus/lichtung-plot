@@ -667,6 +667,10 @@ pub(crate) struct FrameContext<'a> {
     pub(crate) secondary_temporal: Option<
         &'a std::collections::HashMap<AxisRef, crate::coordinates::time::PreparedTemporalAxis>,
     >,
+    /// When true, `secondary_temporal` authors every provider temporal axis;
+    /// an axis absent from that map has no temporal metadata instead of
+    /// retaining an unrelated host default.
+    pub(crate) authoritative_temporal_axes: bool,
     pub(crate) default_x_axis: Option<&'a AxisRef>,
     pub(crate) default_y_axis: Option<&'a AxisRef>,
     pub(crate) component_plan: Option<&'a crate::layout::ComponentPlan>,
@@ -698,6 +702,7 @@ impl<'a> FrameContext<'a> {
             host_categories: [None, None],
             host_temporal: [None, None],
             secondary_temporal: None,
+            authoritative_temporal_axes: false,
             default_x_axis: None,
             default_y_axis: None,
             component_plan: None,
@@ -723,6 +728,7 @@ impl<'a> FrameContext<'a> {
             host_categories: [None, None],
             host_temporal: [None, None],
             secondary_temporal: None,
+            authoritative_temporal_axes: false,
             default_x_axis: None,
             default_y_axis: None,
             component_plan: None,
@@ -814,6 +820,12 @@ impl<'a> FrameContext<'a> {
     ) -> Self {
         self.default_x_axis = x_axis;
         self.default_y_axis = y_axis;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_authoritative_temporal_axes(mut self, authoritative: bool) -> Self {
+        self.authoritative_temporal_axes = authoritative;
         self
     }
 
