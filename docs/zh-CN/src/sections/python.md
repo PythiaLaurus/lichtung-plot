@@ -63,6 +63,8 @@ Canvas。有名与无名自由板可与 grid／split 同画面使用；`Output.l
 `RectRef.panel(path)` 给出冻结实测的 `Rect`，区别于作者声明的矩形。原网格面板调用、
 具名模板和图片选项保持不变，混用或非法输入会明确报错。
 
+`Element.group(children).layout(layout)` 可为 Canvas 网格、分轴或自由板中的独立局部组合附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。非组元素、嵌套响应组、`PathText`、嵌套文字、Plot 图层／叠加、`LegendSymbol.build` 与配方均显式拒绝响应组。
+
 `coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
 面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）。
 `coordinates.Axis.from_panel(path, axis)` 借用已放置 Plot 的主数值轴，路径可为锚点名、
