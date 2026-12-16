@@ -306,9 +306,8 @@ fn parse_projection_from(
     let identities = output
         .native
         .projection_transform_ids_in(&panel.native)
-        .map(|ids| ids.cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
-    let roots = callbacks::retain_projection_roots(py, roots, identities)?;
+        .map_err(crate::native_error)?;
+    let roots = callbacks::retain_projection_roots(py, roots, identities.cloned())?;
     Ok(((&output.native, panel.native.clone()).into(), roots))
 }
 

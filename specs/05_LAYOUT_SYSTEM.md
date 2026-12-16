@@ -3566,9 +3566,14 @@ breaks, category positions, temporal mapping and projection, without copying
 old tables, retraining or re-rendering the supplier. External explicit
 suppliers apply to authored `Element`/`Layer` declarations (a read_element
 `Primary` snapshot rejects them explicitly); base-only path behavior remains
-unchanged. A flat image base may receive such a new declaration with an explicit
-box or point, while target `PlacePoint::project` and target rectangle/box
-references still resolve only against the first base. Only callbacks needed by
+unchanged. Authored data-axis bindings are checked before preparation against
+the frozen supplier panel's axis kinds and captured original category keys:
+incompatible numeric/temporal/categorical domains and unknown present keys are
+rejected, while already-missing observations are skipped and roles/transforms
+using only one data axis validate only that axis. A flat image base may receive
+such a new declaration with an explicit box or point, while target
+`PlacePoint::project` and target rectangle/box references still resolve only
+against the first base. Only callbacks needed by
 the selected supplier panel stay pinned by the placement or its holder; frozen
 outputs and composites release unused external roots. Fixed image/output, text,
 plot, canvas, frozen `DrawnElement` and `ElementRef` shorthand sources reject

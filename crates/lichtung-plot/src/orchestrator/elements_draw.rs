@@ -720,6 +720,7 @@ impl AuthoredElementsSnapshot {
         };
 
         if let Some(captured) = resolved_panel {
+            validate_authored_projection_compatibility(&layer, captured)?;
             let metadata = captured.metadata.as_ref();
             let host_categories = [
                 metadata.categories[0]
@@ -6815,6 +6816,170 @@ fn axis_coord(
             temp.to_display(raw).ok().filter(|v| v.is_finite())
         }
     }
+}
+
+fn incompatible_authored_axis(
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    side_name: &str,
+    source_kind: crate::elements::overlay::AxisDomainKind,
+    host_kind: crate::elements::overlay::AxisDomainKind,
+) -> Error {
+    Error::Data(
+        format!(
+            "incompatible {side_name}-axis domain for authored content on frozen supplier panel {:?}: source has {} {side_name}-axis, supplier has {} {side_name}-axis",
+            captured.panel,
+            source_kind.describe(),
+            host_kind.describe(),
+        )
+        .into(),
+    )
+}
+
+fn validate_authored_at_axes(
+    elements: &[Element],
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    side_name: &str,
+    horizontal: bool,
+    target_axis: &AxisRef,
+    host_kind: crate::elements::overlay::AxisDomainKind,
+) -> Result<()> {
+    use crate::elements::overlay::AxisDomainKind;
+
+    if matches!(host_kind, AxisDomainKind::Numeric) {
+        return Ok(());
+    }
+    for el in elements {
+        if el.visible == Some(false) {
+            continue;
+        }
+        if let Some((_, at_tf)) = &el.at {
+            let uses_data = if horizontal {
+                at_tf.uses_data_x()
+            } else {
+                at_tf.uses_data_y()
+            };
+            let axis = if horizontal {
+                at_tf.get_x_axis()
+            } else {
+                at_tf.get_y_axis()
+            };
+            let default = if horizontal { AxisRef::X } else { AxisRef::Y };
+            if uses_data && axis.unwrap_or(&default) == target_axis {
+                return Err(incompatible_authored_axis(
+                    captured,
+                    side_name,
+                    AxisDomainKind::Numeric,
+                    host_kind,
+                ));
+            }
+        }
+        if let ElementKind::Group { children } = &el.kind {
+            validate_authored_at_axes(
+                children,
+                captured,
+                side_name,
+                horizontal,
+                target_axis,
+                host_kind,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_authored_projection_compatibility(
+    layer: &AuthoredLayer,
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+) -> Result<()> {
+    use crate::elements::drawn::PanelAxisKind;
+    use crate::elements::overlay::AxisDomainKind;
+    use crate::errors::{Diagnostic, DiagnosticKind};
+
+    if !layer.visible {
+        return Ok(());
+    }
+    for (side, side_name, horizontal, target_axis) in
+        [(0, "x", true, AxisRef::X), (1, "y", false, AxisRef::Y)]
+    {
+        let host_kind = match captured.axis_kinds[side] {
+            PanelAxisKind::Numeric => AxisDomainKind::Numeric,
+            PanelAxisKind::Temporal(kind) => AxisDomainKind::Temporal(kind),
+            PanelAxisKind::Categorical => AxisDomainKind::Categorical { reversed: false },
+            PanelAxisKind::Unprojected => AxisDomainKind::None,
+        };
+        layer.visit_axis_values(horizontal, &target_axis, |column, _| {
+            let source_kind = AxisDomainKind::from_axis_values(column);
+            if !source_kind.compatible_with_host(host_kind) {
+                return Err(incompatible_authored_axis(
+                    captured,
+                    side_name,
+                    source_kind,
+                    host_kind,
+                ));
+            }
+            if !matches!(source_kind, AxisDomainKind::Categorical { .. }) {
+                return Ok(());
+            }
+            let categories = captured.metadata.categories[side].as_ref();
+            let check_key = |key: &RawKey| -> Result<()> {
+                if categories.is_some_and(|categories| categories.contains_key(key)) {
+                    return Ok(());
+                }
+                Err(Error::Data(Diagnostic::new(
+                    DiagnosticKind::UnknownKey {
+                        key: Some(key.clone()),
+                    },
+                    format!(
+                        "authored {side_name}-axis uses unknown original category key {key:?} absent from frozen supplier panel {:?}",
+                        captured.panel,
+                    ),
+                )))
+            };
+            match column {
+                AxisValues::Category(category) => {
+                    let keys = category.key_values();
+                    for index in 0..keys.len() {
+                        crate::operation::check()?;
+                        if let Some(key) = keys.key_at(index) {
+                            check_key(&key)?;
+                        }
+                    }
+                }
+                AxisValues::Keys(keys) => {
+                    for key in keys.iter().flatten() {
+                        crate::operation::check()?;
+                        check_key(key)?;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        })?;
+        let mut numeric_bounds = None;
+        layer.axis_numeric_bounds_for_axis(
+            horizontal,
+            Some(&target_axis),
+            None,
+            &mut numeric_bounds,
+        );
+        if numeric_bounds.is_some() && !matches!(host_kind, AxisDomainKind::Numeric) {
+            return Err(incompatible_authored_axis(
+                captured,
+                side_name,
+                AxisDomainKind::Numeric,
+                host_kind,
+            ));
+        }
+        validate_authored_at_axes(
+            &layer.elements,
+            captured,
+            side_name,
+            horizontal,
+            &target_axis,
+            host_kind,
+        )?;
+    }
+    Ok(())
 }
 
 fn resolve_xy_pairs(

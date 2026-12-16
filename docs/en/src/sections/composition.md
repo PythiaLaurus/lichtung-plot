@@ -191,7 +191,11 @@ scales, breaks, categories and temporal mapping prepare only the new authored
 `Element`/`Layer`, without copying old tables or re-rendering the supplier. A
 flat `ImageAsset` base can accept such a new declaration with an explicit box or
 point; target `PlacePoint.project` and rectangle references still resolve only
-against the first base. Callbacks needed by the selected supplier panel remain
+against the first base. Authored data-axis bindings are prevalidated against the
+supplier's frozen numeric, exact temporal or categorical kind and original
+category keys: mismatches and unknown present keys fail before preparation,
+missing observations stay skippable, and one-axis roles validate only their used
+axis. Callbacks needed by the selected supplier panel remain
 alive for the placement or its holder, and frozen outputs/composites release
 unused external roots. Fixed images, text, plots, canvases and frozen fragments
 reject `projection_from`; recipe capture currently rejects an external supplier

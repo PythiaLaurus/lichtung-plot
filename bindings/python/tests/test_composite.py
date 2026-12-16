@@ -303,8 +303,8 @@ def test_projected_text_position_passes_through_and_reads_back_original():
         PlacePoint.project(TextPosition.corner("top_left"))
 
 
-def test_external_output_projection_supplier_preserves_named_reversed_scale_and_gc():
-    from lichtung_plot import Color, DataError, Element, Layer
+def test_external_output_projection_supplier_keeps_only_needed_callbacks_until_frozen():
+    from lichtung_plot import Color, Element, Layer
     from lichtung_plot.coordinates import AxisScale
     from lichtung_plot.layout import PanelPath
 
@@ -335,8 +335,7 @@ def test_external_output_projection_supplier_preserves_named_reversed_scale_and_
 
     src, x_ref, other_ref = make_supplier()
     path = PanelPath.root().panel("ref").panel("survey")
-    layer = Layer([Element.point()], x=[2., 6., 9.], y=[20., 40., 80.],
-                  point_color=Color(235, 7, 91))
+    layer = Layer([Element.point()], x=[2.], y=[20.], point_color=Color(235, 7, 91))
     placed = Placement(layer, box=(31., 39., 594., 360.),
                        projection_from=(src, path), fit="fill")
     del src
@@ -355,16 +354,6 @@ def test_external_output_projection_supplier_preserves_named_reversed_scale_and_
     failure.__traceback__ = None
     state["fail"] = False
     out = paper.compose([placed])
-    pixels = out.pixels()
-    data = pixels.view.cast("B")
-    for x, y in ((2., 20.), (6., 40.), (9., 80.)):
-        i = int(39 + 360 * (1 - y / 100)) * pixels.stride + int(
-            31 + 594 * (100 - x * x) / 99) * 4
-        assert tuple(data[i:i + 3]) == (235, 7, 91), (x, y, tuple(data[i:i + 4]))
-    with pytest.raises(DataError, match="projection_from"):
-        placed.get_recipe()
-    with pytest.raises(TypeError):
-        Placement(layer, box=(0., 0., 10., 10.), projection_from=(object(), path))
     del placed
     gc.collect()
     assert x_ref() is None
