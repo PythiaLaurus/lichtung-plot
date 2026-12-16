@@ -150,10 +150,6 @@ impl Canvas {
         }
     }
 
-    pub(super) fn verify_local_element_ref(&self, reference: &ElementRef) -> Result<()> {
-        self.resolve_plot_for_ref(reference).map(|_| ())
-    }
-
     fn resolve_plot_for_ref(&self, reference: &ElementRef) -> Result<ResolvedPlot<'_>> {
         if reference.root_id() != &self.placements.root_id {
             return Err(crate::elements::ops::stale_ref_error(reference));

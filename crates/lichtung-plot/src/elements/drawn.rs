@@ -1544,19 +1544,13 @@ impl<'a> DrawnView<'a> {
         }))
     }
 
-    /// Resolve a frozen [`DrawnElement`] strictly by birth identity (`ElementRef`),
-    /// supporting both declaration references, compact sub-member selections
-    /// (`row_id`/`row_slot`/`group`/`member`), and single-domain layer-root member selections,
-    /// never matching by sibling name across foreign outputs.
-    pub(crate) fn get(
+    fn matching_entries(
         &self,
         reference: &ElementRef,
-        panel: Option<&PanelPath>,
-    ) -> Result<DrawnElement> {
-        let target_panel = Self::member_panel(reference, panel)?;
+        target_panel: Option<&PanelPath>,
+    ) -> Vec<&'a DrawnEntry> {
         let target_sel = reference.selection();
-        let matches: Vec<&DrawnEntry> = self
-            .entries
+        self.entries
             .iter()
             .filter(|entry| {
                 !entry.metadata_only
@@ -1568,7 +1562,30 @@ impl<'a> DrawnView<'a> {
                         Some(sel) => entry.matches_member(sel),
                     }
             })
-            .collect();
+            .collect()
+    }
+
+    pub(crate) fn has_matching_entry(
+        &self,
+        reference: &ElementRef,
+        panel: Option<&PanelPath>,
+    ) -> Result<bool> {
+        let target_panel = Self::member_panel(reference, panel)?;
+        Ok(!self.matching_entries(reference, target_panel).is_empty())
+    }
+
+    /// Resolve a frozen [`DrawnElement`] strictly by birth identity (`ElementRef`),
+    /// supporting both declaration references, compact sub-member selections
+    /// (`row_id`/`row_slot`/`group`/`member`), and single-domain layer-root member selections,
+    /// never matching by sibling name across foreign outputs.
+    pub(crate) fn get(
+        &self,
+        reference: &ElementRef,
+        panel: Option<&PanelPath>,
+    ) -> Result<DrawnElement> {
+        let target_panel = Self::member_panel(reference, panel)?;
+        let target_sel = reference.selection();
+        let matches = self.matching_entries(reference, target_panel);
         match matches.as_slice() {
             [] => {
                 // Layer-root K-selection (`DF16_ELEMENT_ACCESS` §7): address a layer's per-member

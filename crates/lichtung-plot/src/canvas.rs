@@ -226,14 +226,27 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
                     .into(),
             )
         })?;
-        self.scope.canvas().verify_local_element_ref(reference)?;
-        let reference = reference.clone().with_mounted_identity(
+        if reference.root_id() != &self.scope.canvas().placements.root_id {
+            return Err(crate::elements::ops::stale_ref_error(reference));
+        }
+        let mounted = reference.clone().with_mounted_identity(
             self.scope.canvas_root_id(),
             self.scope.ancestors(),
             self.prefix,
         );
-        crate::elements::drawn::DrawnView::new(self.panels, entries, self.fonts, Some(self.prefix))
-            .get(&reference, panel)
+        let view = crate::elements::drawn::DrawnView::new(
+            self.panels,
+            entries,
+            self.fonts,
+            Some(self.prefix),
+        );
+        match view.get(&mounted, panel) {
+            Ok(piece) => Ok(piece),
+            Err(error) => match view.has_matching_entry(&mounted, panel) {
+                Ok(false) => Err(crate::elements::ops::stale_ref_error(reference)),
+                Ok(true) | Err(_) => Err(error),
+            },
+        }
     }
 }
 

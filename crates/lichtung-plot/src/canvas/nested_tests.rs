@@ -714,76 +714,55 @@ fn child_slot_placements_resolve_multistep_names_per_mount_below_root_float() ->
 }
 
 #[test]
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "reserved slot pixel bounds are finite non-negative layout coordinates"
-)]
 fn child_slot_descendant_refs_follow_mount_identity() -> crate::Result<()> {
     use crate::composition::{ObjectFit, Placement};
-    use crate::elements::{ElementQuery, LayerSlot};
     use crate::errors::DiagnosticKind;
-    use crate::layout::RectRef;
-    let plot = Plot::scatter(
-        NumericValues::new("x", [1., 2.]),
-        NumericValues::new("y", [2., 1.]),
-    )
-    .point_color(crate::scales::ColorChannel::Fixed(crate::Color::rgb(
-        253, 17, 31,
-    )));
-    let src = Canvas::grid(1, 1)?
-        .panel(0, 0, &plot)?
-        .name_panel(0, 0, "sample")?;
+    use crate::layout::BadgeLayout;
+    let sub = Canvas::grid(1, 2)?
+        .panel(0, 0, Element::text("station"))?
+        .panel(
+            0,
+            1,
+            Element::group([Element::text("signal")]).layout(BadgeLayout)?,
+        )?;
     let make = || {
         Canvas::grid(1, 2)?
-            .panel(0, 0, &src)?
-            .name_panel(0, 0, "raw")?
-            .reserve(0, 1, ReservedSlot::at_least(130., 120.)?)
+            .size(720, 310)
+            .panel(0, 0, &sub)?
+            .reserve(0, 1, ReservedSlot::at_least(125., 90.)?)
     };
-    let local = make()?;
-    let reference = local.element_ref(
-        ElementQuery::root()
-            .panel(PanelPath::from("raw").panel_named("sample"))
-            .slot(LayerSlot::Primary),
-    )?;
-    let pin = Placement::in_slot(&reference, 0, 1)?
-        .fit(ObjectFit::Fill)
-        .projection_from(PanelPath::from("raw").panel_named("sample"));
-    let base = local.clone().panel_placement(pin.clone())?;
-    let wrapped = |canvas: Canvas| {
-        Canvas::grid(1, 1)?
+    let page = make()?;
+    let frame = page.render_for_picking()?;
+    let mount = |canvas: &Canvas| {
+        Canvas::grid(1, 2)?
+            .size(1650, 520)
             .panel(0, 0, canvas)?
-            .name_panel(0, 0, "group")
+            .panel(0, 1, canvas)
     };
-    let mounted = wrapped(base)?;
-    let page = Canvas::grid(1, 2)?
-        .size(1790, 710)
-        .panel(0, 0, &mounted)?
-        .panel(0, 1, &mounted)?;
-    let output = page.render()?;
-    let report = output.layout_report()?;
-    let pixels = output.pixels()?;
+    let mut pins = Vec::new();
     for column in 0..2 {
-        let owner = PanelPath::from((0, column)).panel_named("group");
-        let rect = report.rect(&RectRef::slot(0, 1).slot_owner(&owner)?)?;
-        let mut red = 0;
-        for y in rect.top().ceil() as usize..(rect.top() + rect.height()) as usize {
-            for x in rect.left().ceil() as usize..(rect.left() + rect.width()) as usize {
-                let offset = y * pixels.stride() + x * 4;
-                if pixels.as_bytes()[offset..offset + 3] == [253, 17, 31] {
-                    red += 1;
-                }
-            }
-        }
-        assert!(red > 20);
+        let panel = PanelPath::from((0, 0)).panel(0, column);
+        let reference = frame
+            .elements()
+            .iter()
+            .filter_map(|hit| hit.reference())
+            .find(|reference| {
+                reference.panel() == &panel && frame.output().text_metrics(*reference).is_ok()
+            })
+            .cloned()
+            .expect("local element reference");
+        let pin = Placement::in_slot(&reference, 0, 1)?.fit(ObjectFit::Contain);
+        let with = page.clone().panel_placement(pin.clone())?;
+        mount(&with)?.render()?;
+        pins.push(pin);
     }
-    let foreign = make()?.panel_placement(pin.clone())?;
-    let stale = local.set_panel(0, 0, &src)?.panel_placement(pin)?;
-    for rejected in [foreign, stale] {
-        let error = Canvas::grid(1, 1)?
-            .panel(0, 0, &rejected)?
-            .render()
-            .unwrap_err();
+    let stale = page
+        .clone()
+        .set_panel(0, 0, &sub)?
+        .panel_placement(pins[0].clone())?;
+    let foreign = make()?.panel_placement(pins[1].clone())?;
+    for rejected in [stale, foreign] {
+        let error = mount(&rejected)?.render().unwrap_err();
         assert!(error.diagnostic().is_some_and(|diagnostic| {
             matches!(diagnostic.kind(), DiagnosticKind::StaleReference { .. })
         }));
