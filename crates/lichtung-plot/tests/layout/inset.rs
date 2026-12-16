@@ -1,5 +1,6 @@
 use lichtung_plot::{
     coordinates::Inverse2D,
+    elements::{ElementEdit, ElementQuery, ElementRole, LayerSlot},
     layout::{LayoutRect, PanelPath, Rect, RectRef},
     plots::HistogramInput,
     Canvas, NumericValues, Plot,
@@ -101,6 +102,11 @@ fn composed_inset_keeps_nested_owner_paths_and_scientific_results() -> lichtung_
     let parent_path = PanelPath::root().panel(0, 0).panel(0, 0);
     let parent_area = report.rect(&RectRef::plot_area(&parent_path))?;
     let child_path = parent_path.inset(0);
+    let child_layer = canvas.element_ref(
+        ElementQuery::root()
+            .panel(child_path.clone())
+            .slot(LayerSlot::Primary),
+    )?;
     let grand_path = child_path.clone().inset(0);
     let child_panel = report.rect(&RectRef::panel(child_path.clone()))?;
     let expected_child = Rect::new(
@@ -130,6 +136,50 @@ fn composed_inset_keeps_nested_owner_paths_and_scientific_results() -> lichtung_
         grand_area.top() + grand_area.height() <= grand_panel.top() + grand_panel.height() + 1e-6
     );
     assert_eq!(rendered.results().len(), 1);
+    assert_eq!(rendered.results()[0].layers()[0], child_layer);
     assert_eq!(rendered.results()[0].layers()[0].panel(), &child_path);
+    Ok(())
+}
+
+#[test]
+fn inset_mount_identity_is_independent_and_stale_checked() -> lichtung_plot::Result<()> {
+    let child = Plot::scatter(
+        NumericValues::new("x", [2., 7., 12.]),
+        NumericValues::new("y", [0., 5., 10.]),
+    )
+    .x_limits(0., 20.)
+    .y_limits(0., 20.);
+    let host = line([0., 10., 20.], [0., 10., 20.])
+        .x_limits(0., 20.)
+        .y_limits(0., 20.)
+        .size(900, 700)
+        .inset(&child, LayoutRect::fraction(0.1, 0.1, 0.5, 0.5)?)?;
+    let canvas = Canvas::grid(1, 2)?
+        .size(1600, 700)
+        .panel(0, 0, &host)?
+        .panel(0, 1, &host)?;
+    let p0 = PanelPath::root().panel(0, 0).inset(0);
+    let p1 = PanelPath::root().panel(0, 1).inset(0);
+    let query = |panel: PanelPath| ElementQuery::root().panel(panel).slot(LayerSlot::Primary);
+    let r0 = canvas.element_ref(query(p0.clone()))?;
+    let r1 = canvas.element_ref(query(p1.clone()))?;
+    assert_ne!(r0, r1);
+    let pts0 = canvas.element_ref(ElementQuery::children(&r0).role(ElementRole::Point))?;
+    let pts1 = canvas.element_ref(ElementQuery::children(&r1).role(ElementRole::Point))?;
+    let edited = canvas
+        .clone()
+        .edit_elements([pts0.clone()], [ElementEdit::point_size(9.)?])?;
+    assert_eq!(edited.element_properties(&pts0)?.point_size()?, Some(9.));
+    assert_eq!(edited.element_properties(&pts1)?.point_size()?, None);
+    assert!(!edited.data_roles_at(&pts0)?.is_empty());
+    let frame = edited.render_for_picking()?;
+    let hit = frame.project_in(&p0, (7., 5.))?.unwrap();
+    assert!(frame
+        .hit_test_with_radius(hit, 20.)?
+        .iter()
+        .any(|hit| hit.element().and_then(|e| e.declaration()) == Some(&pts0)));
+    assert!(!frame.output().drawn_element(&pts0)?.is_empty());
+    let replaced = canvas.clone().set_panel(0, 0, &host)?;
+    assert!(replaced.element_info(&r0).is_err());
     Ok(())
 }
