@@ -3592,7 +3592,7 @@ def waterfall(
 
 
 class Canvas:
-    """A mutable native grid with insertion-time Plot captures."""
+    """A mutable native composition with insertion-time Plot and Canvas captures."""
     __module__ = "lichtung_plot"
 
     __slots__ = ("_owner", "__weakref__")
@@ -3857,15 +3857,15 @@ class Canvas:
 
     @overload
     def panel(
-        self, row: int, column: int, plot: Plot | _NativePanelInput, *,
+        self, row: int, column: int, plot: Plot | Canvas | _NativePanelInput, *,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> Canvas: ...
 
     @overload
-    def panel(self, row: str, column: Plot | _NativePanelInput, *, overwrite: bool = False) -> Canvas: ...
+    def panel(self, row: str, column: Plot | Canvas | _NativePanelInput, *, overwrite: bool = False) -> Canvas: ...
 
     @overload
-    def panel(self, row: str, *, plot: Plot | _NativePanelInput, overwrite: bool = False) -> Canvas: ...
+    def panel(self, row: str, *, plot: Plot | Canvas | _NativePanelInput, overwrite: bool = False) -> Canvas: ...
 
     @overload
     def panel(
@@ -3903,7 +3903,7 @@ class Canvas:
 
     @overload
     def panel(
-        self, item: Plot | _NativePanelInput, /, *, rect: _RectInput, name: str | None = None,
+        self, item: Plot | Canvas | _NativePanelInput, /, *, rect: _RectInput, name: str | None = None,
     ) -> Canvas: ...
 
     @overload
@@ -3916,9 +3916,9 @@ class Canvas:
 
     def panel(
         self,
-        row: int | str | Placement | Plot | _NativePanelInput | _ImageInput | None,
-        column: int | Plot | _NativePanelInput | _ImageInput | None = None,
-        plot: Plot | _NativePanelInput | _ImageInput | None = None,
+        row: int | str | Placement | Plot | Canvas | _NativePanelInput | _ImageInput | None,
+        column: int | Plot | Canvas | _NativePanelInput | _ImageInput | None = None,
+        plot: Plot | Canvas | _NativePanelInput | _ImageInput | None = None,
         *,
         title: TextInput = cast(TextInput, _UNSET),
         body: TextInput = cast(TextInput, _UNSET),
@@ -3933,15 +3933,17 @@ class Canvas:
         column_span: int = cast(int, _UNSET),
         overwrite: bool = cast(bool, _UNSET),
     ) -> Canvas:
-        """Place native content, a fixed source or a user panel at a grid anchor or free rect.
+        """Place native content, a nested Canvas, a fixed source or a user panel.
 
         Grid placement uses row/column or a named anchor. Free placement uses
         ``Canvas.panel(item, rect=...)`` with a fractional four-tuple or an
-        explicit ``layout.LayoutRect``. Pass Text for a body alone, or TextPanel
-        or both title= and body= for two roles. Use coordinates.Axis for a
-        numeric or time axis, coordinates.Ticks for a major or minor tick band,
-        guides.Legend to move a legend, guides.LegendGroup for independent keys,
-        or guides.LegendEntry / guides.LegendSymbol for one authored key or
+        explicit ``layout.LayoutRect``. Pass a child ``Canvas`` to nest a
+        subgrid or free canvas (captured at insertion without a live alias).
+        Pass Text for a body alone, or TextPanel or both title= and body= for
+        two roles. Use coordinates.Axis for a numeric or time axis,
+        coordinates.Ticks for a major or minor tick band, guides.Legend to move
+        a legend, guides.LegendGroup for independent keys, or
+        guides.LegendEntry / guides.LegendSymbol for one authored key or
         symbol. A bare string names a local image when used as item content.
         """
         image_options = any(value is not _UNSET for value in (width, height, fit, position, image_rendering))
@@ -3965,6 +3967,10 @@ class Canvas:
                 if image_options:
                     raise TypeError("fixed-image options require image or frozen output content")
                 self._owner.panel_free(row._owner, rect, name_value)
+            elif isinstance(row, Canvas):
+                if image_options:
+                    raise TypeError("fixed-image options require image or frozen output content")
+                self._owner.panel_free_canvas(row._owner, rect, name_value)
             elif isinstance(row, _NativePanelInput):
                 if image_options:
                     raise TypeError("fixed-image options require image or frozen output content")
@@ -4000,7 +4006,7 @@ class Canvas:
                     raise TypeError("a named panel accepts one content item")
                 plot = column
         else:
-            if column is None or isinstance(column, Plot):
+            if column is None or isinstance(column, (Plot, Canvas)):
                 raise TypeError("a grid panel requires row and column")
             target = (cast(int, row), cast(int, column))
         if title is not _UNSET or body is not _UNSET:
@@ -4017,6 +4023,14 @@ class Canvas:
             if image_options:
                 raise TypeError("fixed-image options require image or frozen output content")
             self._owner.panel(
+                target, plot._owner,
+                row_span=row_span_value, column_span=column_span_value,
+                overwrite=overwrite_value,
+            )
+        elif isinstance(plot, Canvas):
+            if image_options:
+                raise TypeError("fixed-image options require image or frozen output content")
+            self._owner.panel_canvas(
                 target, plot._owner,
                 row_span=row_span_value, column_span=column_span_value,
                 overwrite=overwrite_value,
@@ -4038,6 +4052,27 @@ class Canvas:
             )
         else:
             raise TypeError("panel requires content or both title and body")
+        return self
+
+    def subgrid(
+        self,
+        row: int,
+        column: int,
+        canvas: Canvas,
+        *,
+        row_span: int = 1,
+        column_span: int = 1,
+    ) -> Canvas:
+        """Place a nested Canvas at a grid anchor, capturing its current declarations."""
+        if not isinstance(canvas, Canvas):
+            raise TypeError("subgrid() expects a Canvas instance")
+        self._owner.panel_canvas(
+            (row, column),
+            canvas._owner,
+            row_span=row_span,
+            column_span=column_span,
+            overwrite=False,
+        )
         return self
 
     def name_panel(self, row: int, column: int, name: str) -> Canvas:

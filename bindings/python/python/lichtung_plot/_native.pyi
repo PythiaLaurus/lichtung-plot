@@ -7851,6 +7851,15 @@ class _CanvasOwner:
         column_span: int = 1,
         overwrite: bool = False,
     ) -> None: ...
+    def panel_canvas(
+        self,
+        target: tuple[int, int] | str,
+        canvas: _CanvasOwner,
+        *,
+        row_span: int,
+        column_span: int,
+        overwrite: bool = False,
+    ) -> None: ...
     def panel_text(
         self, target: tuple[int, int] | str, title: _Text, body: _Text, unset: object, *,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
@@ -7872,6 +7881,10 @@ class _CanvasOwner:
     ) -> None: ...
     def panel_free(
         self, plot: _PlotOwner, rect: LayoutRect | tuple[float, float, float, float],
+        name: str | None = None,
+    ) -> None: ...
+    def panel_free_canvas(
+        self, canvas: _CanvasOwner, rect: LayoutRect | tuple[float, float, float, float],
         name: str | None = None,
     ) -> None: ...
     def panel_free_native_content(
