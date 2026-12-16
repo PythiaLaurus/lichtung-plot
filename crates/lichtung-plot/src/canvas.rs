@@ -7892,6 +7892,10 @@ where
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one shared tick span resolves rails, outside guide tracks, projection and the fallible view cache together"
+)]
 fn actual_tick_span(
     root: CanvasScope<'_, '_>,
     measurement: &crate::orchestrator::assignment::RootAssignment,
@@ -7931,32 +7935,75 @@ fn actual_tick_span(
     };
     let categories = [registered.axes.categories(0), registered.axes.categories(1)]
         .map(|categories| categories.map(|categories| categories.raw.len()));
-    let frame = if factory
-        .intrinsic
-        .rail_set()
-        .is_some_and(|rails| !rails.rails.is_empty())
-    {
-        match crate::decorations::plan::prepare_plot_rail_layout(
-            &factory,
-            rect,
-            Some([x_range, y_range]),
-            round,
-        )? {
-            crate::layout::fit::FitOutcome::Measured(layout) => layout.split.content,
-            crate::layout::fit::FitOutcome::Miss(_) => return Ok(None),
-        }
-    } else {
-        rect
+    let layout = match crate::decorations::plan::prepare_plot_rail_layout(
+        &factory,
+        rect,
+        Some([x_range, y_range]),
+        round,
+    )? {
+        crate::layout::fit::FitOutcome::Measured(layout) => layout,
+        crate::layout::fit::FitOutcome::Miss(_) => return Ok(None),
     };
-    let [left, right, bottom, top] =
+    let minimum = layout.minimum;
+    let frame = layout.split.as_ref().map_or(rect, |split| split.content);
+    let assigned_gutters =
         crate::orchestrator::assignment::ParentInsets::consumed(round, &registered.scope.address)
             .assigned_gutters();
-    let body = PixelRect::new(
-        frame.x0 + left,
-        frame.x1 - right,
-        frame.y0 + bottom,
-        frame.y1 - top,
-    );
+    let use_kind = root.canvas_guide_use(canvas_slot, registered);
+    let role = if use_kind == crate::decorations::legend::discrete::scoped::GuideUse::Local {
+        crate::decorations::plan::LegendRole::Panel
+    } else {
+        crate::decorations::plan::LegendRole::Suppressed
+    };
+    let local_guide = if role == crate::decorations::plan::LegendRole::Panel {
+        registered.local_guide_slot()?
+    } else {
+        None
+    };
+    let plot = registered.source;
+    let discrete_guide = if matches!(
+        plot.kind(),
+        crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
+    ) {
+        None
+    } else {
+        local_guide.as_ref()
+    };
+    let position = plot.legend_position_spec();
+    let outside_legend = role == crate::decorations::plan::LegendRole::Panel
+        && discrete_guide.is_some()
+        && crate::orchestrator::registration::legend_policy(plot, Some(registered))
+            != crate::spec::LegendPolicy::Hidden
+        && (position == crate::spec::LegendPosition::Auto
+            || crate::decorations::plan::is_outside(position));
+    let legend_panel = if outside_legend {
+        let guide = discrete_guide.expect("outside plot guide");
+        match crate::decorations::plan::preview_outside_guide_panel(
+            &factory,
+            &guide.owner,
+            &guide.descriptor,
+            frame,
+            minimum,
+            false,
+            position,
+            round,
+        )? {
+            Some(panel) => Some(panel),
+            None => return Ok(None),
+        }
+    } else {
+        None
+    };
+    let body = if let Some(panel) = legend_panel {
+        panel
+    } else {
+        PixelRect::new(
+            frame.x0 + assigned_gutters[0],
+            frame.x1 - assigned_gutters[1],
+            frame.y0 + assigned_gutters[2],
+            frame.y1 - assigned_gutters[3],
+        )
+    };
     if !body.width().is_finite()
         || !body.height().is_finite()
         || body.width() <= 0.0

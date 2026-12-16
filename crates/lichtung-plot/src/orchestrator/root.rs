@@ -312,6 +312,7 @@ pub(crate) struct PlotIntrinsics {
     rails: std::sync::OnceLock<crate::canvas::element_panel::PlotRailSet>,
     projections: crate::layout::interior::coordinate::ProjectionCache,
     rail_layouts: crate::layout::rail::PlotRailLayoutCache,
+    outside_guides: crate::decorations::plan::OutsideGuideCache,
 }
 
 #[derive(Debug)]
@@ -341,6 +342,7 @@ impl PlotIntrinsics {
             rails: std::sync::OnceLock::new(),
             projections: crate::layout::interior::coordinate::ProjectionCache::new(),
             rail_layouts: crate::layout::rail::PlotRailLayoutCache::new(),
+            outside_guides: crate::decorations::plan::OutsideGuideCache::new(),
         }
     }
 
@@ -358,6 +360,10 @@ impl PlotIntrinsics {
 
     pub(crate) fn rail_layout_cache(&self) -> &crate::layout::rail::PlotRailLayoutCache {
         &self.rail_layouts
+    }
+
+    pub(crate) fn outside_guide_cache(&self) -> &crate::decorations::plan::OutsideGuideCache {
+        &self.outside_guides
     }
 }
 

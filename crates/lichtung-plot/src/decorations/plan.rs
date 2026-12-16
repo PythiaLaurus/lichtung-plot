@@ -319,6 +319,248 @@ const fn is_inside(position: LegendPosition) -> bool {
     !is_outside(position)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OutsideGuideViewKey {
+    round: usize,
+    ordinal: u32,
+    descriptor: usize,
+    edge: usize,
+    compact: bool,
+    compact_changes: bool,
+    outer: [u64; 4],
+    content_height: bool,
+    minimum: [u64; 2],
+    assigned_gutters: [u64; 4],
+}
+
+#[derive(Debug)]
+enum CachedOutsideGuideOutcome {
+    Measured(Legend),
+    Miss(FitFailure),
+}
+
+#[derive(Debug)]
+struct CachedOutsideGuide {
+    outcome: CachedOutsideGuideOutcome,
+    compact_changes: bool,
+}
+
+impl CachedOutsideGuide {
+    fn copy(&self) -> Result<(crate::layout::fit::FitOutcome<Legend>, bool), Error> {
+        let outcome = match &self.outcome {
+            CachedOutsideGuideOutcome::Measured(guide) => {
+                crate::layout::fit::FitOutcome::Measured(guide.clone())
+            }
+            CachedOutsideGuideOutcome::Miss(failure) => {
+                let mut message = String::new();
+                crate::data::source::reserve_source_string(&mut message, failure.message.len())?;
+                message.push_str(&failure.message);
+                crate::layout::fit::FitOutcome::Miss(FitFailure {
+                    reason: failure.reason.clone(),
+                    message,
+                })
+            }
+        };
+        Ok((outcome, self.compact_changes))
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct OutsideGuideCache {
+    entries: std::sync::Mutex<Vec<(OutsideGuideViewKey, std::sync::Arc<CachedOutsideGuide>)>>,
+}
+
+impl OutsideGuideCache {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    fn resolve(
+        &self,
+        key: OutsideGuideViewKey,
+        build: impl FnOnce() -> Result<CachedOutsideGuide, Error>,
+    ) -> Result<std::sync::Arc<CachedOutsideGuide>, Error> {
+        crate::operation::check()?;
+        {
+            let entries = self.entries.lock().map_err(|_| {
+                Error::Render("outside guide view cache synchronization failed".into())
+            })?;
+            if let Some((_, cached)) = entries.iter().find(|(cached, _)| *cached == key) {
+                return Ok(std::sync::Arc::clone(cached));
+            }
+        }
+        let outcome = build()?;
+        crate::operation::check()?;
+        let stored = crate::data::source::source_arc(outcome)?;
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| Error::Render("outside guide view cache synchronization failed".into()))?;
+        if let Some((_, cached)) = entries.iter().find(|(cached, _)| *cached == key) {
+            return Ok(std::sync::Arc::clone(cached));
+        }
+        entries.retain(|(cached, _)| cached.round == key.round);
+        entries.try_reserve(1).map_err(|error| {
+            Error::Render(format!("outside guide view cache reservation failed: {error}").into())
+        })?;
+        entries.push((key, std::sync::Arc::clone(&stored)));
+        Ok(stored)
+    }
+}
+
+fn plot_assigned_gutters(round: &FeedbackRound, address: &ComponentAddress) -> [f64; 4] {
+    let mut assigned = round.assigned_axis_gutters(address);
+    for (gutter, ink) in assigned
+        .iter_mut()
+        .zip(round.insets(address, FeedbackKind::OwnedInk))
+    {
+        *gutter += ink;
+    }
+    assigned
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one cached outside-guide view keeps the selected owner, attempt view, constraints and round explicit"
+)]
+fn prepare_plot_outside_guide(
+    factory: &PlotMeasureAssignmentFactory<'_, '_>,
+    owner: &ComponentAddress,
+    descriptor: &std::sync::Arc<crate::decorations::legend::discrete::PreparedGuide>,
+    outer: PixelRect,
+    minimum: (f64, f64),
+    content_height: bool,
+    edge: LegendPosition,
+    compact: bool,
+    compact_changes: &mut bool,
+    ordinal: u32,
+    round: &FeedbackRound,
+) -> Result<crate::layout::fit::FitOutcome<Legend>, Error> {
+    use crate::layout::fit::FitOutcome;
+    let address = &factory.registered.scope.address;
+    let assigned_gutters = plot_assigned_gutters(round, address);
+    let key = OutsideGuideViewKey {
+        round: round.ordinal(),
+        ordinal,
+        descriptor: std::sync::Arc::as_ptr(descriptor) as usize,
+        edge: edge as usize,
+        compact,
+        compact_changes: *compact_changes,
+        outer: [
+            outer.x0.to_bits(),
+            outer.x1.to_bits(),
+            outer.y0.to_bits(),
+            outer.y1.to_bits(),
+        ],
+        content_height,
+        minimum: [minimum.0.to_bits(), minimum.1.to_bits()],
+        assigned_gutters: assigned_gutters.map(f64::to_bits),
+    };
+    let input_compact_changes = *compact_changes;
+    let cached = factory.intrinsic.outside_guide_cache().resolve(key, || {
+        let request =
+            crate::text::TextRequestContext::new(&factory.registered.appearance, factory.text);
+        let gap = Legend::outside_gap(descriptor, &request)?;
+        let frame = AssignedGuideFrame::new(edge, minimum, gap);
+        let available = frame.available(outer, assigned_gutters);
+        let mut next_compact_changes = input_compact_changes;
+        let guide_scope = FitScope::new(owner, ordinal);
+        #[cfg(test)]
+        OUTER_GUIDE_MEASUREMENTS.with(|calls| calls.set(calls.get() + 1));
+        let outcome = Legend::measure_assigned(
+            std::sync::Arc::clone(descriptor),
+            (available.0, (!content_height).then_some(available.1)),
+            GuidePlacement::Outside {
+                horizontal: frame.horizontal(),
+            },
+            compact,
+            &request,
+            &mut next_compact_changes,
+            &guide_scope,
+        )?;
+        let outcome = match outcome {
+            FitOutcome::Measured(guide) => CachedOutsideGuideOutcome::Measured(guide),
+            FitOutcome::Miss(failure) => CachedOutsideGuideOutcome::Miss(failure),
+        };
+        Ok(CachedOutsideGuide {
+            outcome,
+            compact_changes: next_compact_changes,
+        })
+    })?;
+    let (outcome, next_compact_changes) = cached.copy()?;
+    *compact_changes = next_compact_changes;
+    Ok(outcome)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "preview evaluates the same outside-guide candidates as plan_plot before shared tick spans"
+)]
+pub(crate) fn preview_outside_guide_panel(
+    factory: &PlotMeasureAssignmentFactory<'_, '_>,
+    owner: &ComponentAddress,
+    descriptor: &std::sync::Arc<crate::decorations::legend::discrete::PreparedGuide>,
+    outer: PixelRect,
+    minimum: (f64, f64),
+    content_height: bool,
+    position: LegendPosition,
+    round: &FeedbackRound,
+) -> Result<Option<PixelRect>, Error> {
+    use crate::layout::fit::FitOutcome;
+    let address = &factory.registered.scope.address;
+    let assigned_gutters = plot_assigned_gutters(round, address);
+    let automatic_edges = [
+        LegendPosition::OutsideRight,
+        LegendPosition::OutsideTop,
+        LegendPosition::OutsideBottom,
+        LegendPosition::OutsideLeft,
+    ];
+    let edges: &[LegendPosition] = if position == LegendPosition::Auto {
+        &automatic_edges
+    } else {
+        std::slice::from_ref(&position)
+    };
+    for (edge_index, &edge) in edges.iter().enumerate() {
+        let mut compact_changes = true;
+        for compact in [false, true] {
+            if compact && !compact_changes {
+                continue;
+            }
+            let ordinal = u32::try_from(edge_index * 2 + usize::from(compact))
+                .map_err(|_| Error::Render("guide attempt ordinal overflowed".into()))?;
+            let outcome = prepare_plot_outside_guide(
+                factory,
+                owner,
+                descriptor,
+                outer,
+                minimum,
+                content_height,
+                edge,
+                compact,
+                &mut compact_changes,
+                ordinal,
+                round,
+            )?;
+            let guide = match outcome {
+                FitOutcome::Measured(guide) => guide,
+                FitOutcome::Miss(_) => continue,
+            };
+            let frame = AssignedGuideFrame::new(edge, minimum, guide.metrics.outside_gap);
+            let scope = FitScope::new(address, ordinal);
+            match frame.assign_fit(
+                outer,
+                Some((guide.allocation_width(), guide.allocation_height())),
+                assigned_gutters,
+                &scope,
+            )? {
+                FitOutcome::Measured(panel) => return Ok(Some(panel)),
+                FitOutcome::Miss(_) => {}
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn prepare_plot_rail_layout(
     factory: &PlotMeasureAssignmentFactory<'_, '_>,
     outer: PixelRect,
@@ -332,8 +574,7 @@ pub(crate) fn prepare_plot_rail_layout(
     let rails = factory
         .intrinsic
         .rail_set()
-        .filter(|rails| !rails.rails.is_empty())
-        .ok_or_else(|| Error::Render("Plot rail layout requested without rails".into()))?;
+        .filter(|rails| !rails.rails.is_empty());
     let address = &factory.registered.scope.address;
     let gutters = round.assigned_axis_gutters(address);
     let ink = round.insets(address, FeedbackKind::OwnedInk);
@@ -349,24 +590,29 @@ pub(crate) fn prepare_plot_rail_layout(
             &request,
             ranges,
         )?;
-        let minimum_for_rails = (
-            minimum.0 + gutters[0] + gutters[1] + ink[0] + ink[1],
-            minimum.1 + gutters[2] + gutters[3] + ink[2] + ink[3],
-        );
-        match crate::layout::rail::allocate_tracks(
-            outer,
-            rails,
-            minimum_for_rails,
-            &request,
-            address,
-        )? {
-            FitOutcome::Measured(split) => Ok(crate::layout::rail::CachedPlotRailLayout::Measured(
-                std::sync::Arc::new(crate::layout::rail::PlotRailLayout { minimum, split }),
-            )),
-            FitOutcome::Miss(failure) => {
-                Ok(crate::layout::rail::CachedPlotRailLayout::Miss(failure))
+        let split = if let Some(rails) = rails {
+            let minimum_for_rails = (
+                minimum.0 + gutters[0] + gutters[1] + ink[0] + ink[1],
+                minimum.1 + gutters[2] + gutters[3] + ink[2] + ink[3],
+            );
+            match crate::layout::rail::allocate_tracks(
+                outer,
+                rails,
+                minimum_for_rails,
+                &request,
+                address,
+            )? {
+                FitOutcome::Measured(split) => Some(split),
+                FitOutcome::Miss(failure) => {
+                    return Ok(crate::layout::rail::CachedPlotRailLayout::Miss(failure));
+                }
             }
-        }
+        } else {
+            None
+        };
+        Ok(crate::layout::rail::CachedPlotRailLayout::Measured(
+            std::sync::Arc::new(crate::layout::rail::PlotRailLayout { minimum, split }),
+        ))
     })?;
     Ok(match cached.as_ref() {
         crate::layout::rail::CachedPlotRailLayout::Measured(layout) => {
@@ -406,30 +652,12 @@ pub(crate) fn plan_plot(
     } else {
         discrete_guide
     };
-    let rail_layout = if factory
-        .intrinsic
-        .rail_set()
-        .is_some_and(|rails| !rails.rails.is_empty())
-    {
-        match prepare_plot_rail_layout(factory, entry.frame, entry.ranges(), round)? {
-            FitOutcome::Measured(layout) => Some(layout),
-            FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-        }
-    } else {
-        None
+    let rail_layout = match prepare_plot_rail_layout(factory, entry.frame, entry.ranges(), round)? {
+        FitOutcome::Measured(layout) => layout,
+        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
     };
-    let minimum = match rail_layout.as_deref() {
-        Some(layout) => layout.minimum,
-        None => crate::layout::interior::intrinsic_body_minimum_for_ranges(
-            factory.registered,
-            factory.intrinsic,
-            factory.operation,
-            &request,
-            entry.ranges(),
-        )?,
-    };
-    let rail_split: Option<&crate::layout::rail::RailSplit> =
-        rail_layout.as_deref().map(|layout| &layout.split);
+    let minimum = rail_layout.minimum;
+    let rail_split: Option<&crate::layout::rail::RailSplit> = rail_layout.split.as_ref();
     if let Some(split) = rail_split {
         entry.frame = split.content;
         entry.body = split.content;
@@ -550,43 +778,23 @@ pub(crate) fn plan_plot(
                 u32::try_from(edge_index * 2 + usize::from(compact))
                     .map_err(|_| Error::Render("guide attempt ordinal overflowed".into()))?,
             )?;
-            let scope = FitScope::new(
-                address,
-                u32::try_from(edge_index * 2 + usize::from(compact))
-                    .map_err(|_| Error::Render("guide attempt ordinal overflowed".into()))?,
-            );
-            let guide_scope = FitScope::new(
-                &discrete_guide.expect("contributing panel guide").owner,
-                scope.ordinal,
-            );
-            let gutters = round.assigned_axis_gutters(address);
-            let ink = round.insets(address, FeedbackKind::OwnedInk);
-            let gap = Legend::outside_gap(
-                &discrete_guide.expect("contributing panel guide").descriptor,
-                &request,
-            )?;
-            let frame = AssignedGuideFrame::new(edge, minimum, gap);
-            let available = frame.available(
+            let ordinal = u32::try_from(edge_index * 2 + usize::from(compact))
+                .map_err(|_| Error::Render("guide attempt ordinal overflowed".into()))?;
+            let scope = FitScope::new(address, ordinal);
+            let assigned_gutters = plot_assigned_gutters(round, address);
+            let guide_slot = discrete_guide.expect("contributing panel guide");
+            let guide = match prepare_plot_outside_guide(
+                factory,
+                &guide_slot.owner,
+                &guide_slot.descriptor,
                 entry.frame,
-                [
-                    gutters[0] + ink[0],
-                    gutters[1] + ink[1],
-                    gutters[2] + ink[2],
-                    gutters[3] + ink[3],
-                ],
-            );
-            #[cfg(test)]
-            OUTER_GUIDE_MEASUREMENTS.with(|calls| calls.set(calls.get() + 1));
-            let guide = match Legend::measure_assigned(
-                std::sync::Arc::clone(
-                    &discrete_guide.expect("contributing panel guide").descriptor,
-                ),
-                (available.0, (!entry.content_height).then_some(available.1)),
-                GuidePlacement::Outside { horizontal },
+                minimum,
+                entry.content_height,
+                edge,
                 compact,
-                &request,
                 &mut compact_changes,
-                &guide_scope,
+                ordinal,
+                round,
             )? {
                 FitOutcome::Measured(guide) => guide,
                 FitOutcome::Miss(reason) => {
@@ -610,10 +818,6 @@ pub(crate) fn plan_plot(
             } else {
                 (entry.frame, entry.content_preference)
             };
-            let mut assigned_gutters = gutters;
-            for (gutter, reserve) in assigned_gutters.iter_mut().zip(ink) {
-                *gutter += reserve;
-            }
             let panel =
                 match frame.assign_fit(trial_frame.0, Some(size), assigned_gutters, &scope)? {
                     FitOutcome::Measured(panel) => panel,

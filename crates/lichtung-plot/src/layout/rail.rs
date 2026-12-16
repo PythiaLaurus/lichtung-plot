@@ -286,7 +286,7 @@ pub(crate) struct RailSplit {
 #[derive(Debug)]
 pub(crate) struct PlotRailLayout {
     pub(crate) minimum: (f64, f64),
-    pub(crate) split: RailSplit,
+    pub(crate) split: Option<RailSplit>,
 }
 
 #[derive(Debug, Clone)]
