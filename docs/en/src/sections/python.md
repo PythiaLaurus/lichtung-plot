@@ -165,11 +165,13 @@ Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
 `slot` targets. They retain structured exact labels, snapshot and pin callback
 roots during work, propagate original exceptions unchanged, and release
 locator/formatter roots after freezing so readback and exports do not rerun
-callbacks. Borrowed primary `Axis.from_panel(...)` and its `Ticks.major` /
-`Ticks.minor` copies also enter `compose` and re-measure against the first
-frozen base output without replaying supplier callbacks; `GridLines` and
-standalone axis placement recipes remain explicitly rejected in composition
-(see `specs/05_LAYOUT_SYSTEM.md`).
+callbacks. Borrowed `Axis.from_panel(...)` primary and
+`AxisRef.secondary(side, index)` copies and their `Ticks.major` / `Ticks.minor`
+bands also enter `compose` and re-measure against the first frozen base output
+without replaying supplier callbacks, preserving same-side slots, visibility,
+rich labels, explanations, direction, breaks, temporal nanoseconds, fit and
+scale reflow; `GridLines` and standalone axis placement recipes remain
+explicitly rejected in composition (see `specs/05_LAYOUT_SYSTEM.md`).
 `coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture plot
 gridlines from independent or borrowed axes (`get_axis()` returns the original
 declaration with the same generic type and `is_minor` is read-only). Attach one
