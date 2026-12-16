@@ -1158,6 +1158,7 @@ mod feedback_tests {
                             stage,
                             None,
                             None,
+                            |()| Ok(None),
                             |backend| {
                                 content.render(
                                     source.description(),

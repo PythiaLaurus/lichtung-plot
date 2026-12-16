@@ -138,6 +138,7 @@ impl TextReplayPlan {
                 backend.draw_canonical_bracket(&call.canonical)?;
             }
             PlannedCall::Fixed(content) => backend.draw_fixed_content(content)?,
+            PlannedCall::Noop => {}
             PlannedCall::BeginCompositeGroup {
                 opacity,
                 blend,
@@ -227,6 +228,7 @@ enum PlannedCall {
     RoundedRect(CanonicalRoundedBox),
     PlannedBracket(PlannedBracketCall),
     Fixed(crate::composition::PlacedContent),
+    Noop,
     BeginCompositeGroup {
         opacity: f64,
         blend: crate::style::BlendMode,
@@ -270,7 +272,7 @@ impl PlannedCall {
             Self::Scatter(scatter) | Self::ScatterWithPickOwners(scatter, _) => {
                 serializer.draw_canonical_scatter(scatter)?;
             }
-            Self::BeginPickOwner(_) | Self::EndPickOwner => {}
+            Self::BeginPickOwner(_) | Self::EndPickOwner | Self::Noop => {}
             Self::Line { points, style } => serializer.draw_canonical_line(points, style)?,
             Self::Polygon { points, style } => serializer.draw_canonical_polygon(points, style)?,
             Self::LinearGradient(gradient) => serializer.draw_canonical_gradient(gradient)?,
@@ -345,6 +347,7 @@ pub(super) struct TextPlanningBackend<'v, 'env, 'a, 'b> {
     captured_layout_scopes: Vec<u32>,
     paint_captures: Vec<paint::PaintCapture>,
     active_paint: Option<paint::PaintCapture>,
+    deferred_fixed: Vec<Option<usize>>,
     final_stage: &'a mut crate::layout::kernel::FinalStage<'b>,
 }
 
@@ -364,6 +367,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             captured_layout_scopes: Vec::new(),
             paint_captures: Vec::new(),
             active_paint: None,
+            deferred_fixed: Vec::new(),
             final_stage,
         }
     }
@@ -575,23 +579,24 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
     }
 }
 
-pub(crate) fn capture_calls(
+pub(crate) fn capture_calls<C>(
     size: crate::layout::RootSize,
     verifier: &SealedTextVerifier<'_>,
     final_stage: &mut crate::layout::kernel::FinalStage<'_>,
     retained_fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
-    capture: Option<(crate::layout::LayoutReport, LayoutTexts)>,
-    draw: impl FnOnce(&mut dyn Backend) -> Result<(), Error>,
+    layout_texts: Option<LayoutTexts>,
+    report: impl FnOnce(C) -> Result<Option<crate::layout::LayoutReport>, Error>,
+    draw: impl FnOnce(&mut dyn Backend) -> Result<C, Error>,
 ) -> Result<TextReplayPlan, Error> {
     let (_, height) = size
         .layout_dimensions()
         .map_err(|_| Error::Render("prepared scene dimensions must be positive".into()))?;
     let mut backend = TextPlanningBackend::new(verifier, final_stage, height);
-    let report = capture.map(|(report, texts)| {
+    if let Some(texts) = layout_texts {
         backend.layout_texts = texts;
-        report
-    });
-    draw(&mut backend)?;
+    }
+    let captured = draw(&mut backend)?;
+    let report = report(captured)?;
     backend.into_plan(size, report, retained_fonts)
 }
 
@@ -611,6 +616,51 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
     ) -> Result<(), Error> {
         let content = content.shifted_y(self.height)?;
         self.draw_fixed_content(&content)
+    }
+    fn defer_fixed_content(&mut self) -> Result<usize, Error> {
+        self.reserve_call()?;
+        let placeholder = crate::composition::PlacedContent::empty_at((0., 0.))?;
+        self.final_stage.reserve_capture(
+            &mut self.deferred_fixed,
+            1,
+            "deferred fixed content tokens",
+        )?;
+        let token = self.deferred_fixed.len();
+        let call_index = self.calls.len();
+        self.calls.push(PlannedCall::Fixed(placeholder));
+        self.deferred_fixed.push(Some(call_index));
+        Ok(token)
+    }
+    fn complete_fixed_content(
+        &mut self,
+        token: usize,
+        content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        let call_index = self
+            .deferred_fixed
+            .get_mut(token)
+            .and_then(Option::take)
+            .ok_or_else(|| Error::Render("invalid deferred fixed content token".into()))?;
+        let slot = self
+            .calls
+            .get_mut(call_index)
+            .ok_or_else(|| Error::Render("deferred fixed content call is missing".into()))?;
+        content.prepare()?;
+        *slot = PlannedCall::Fixed(content.clone());
+        Ok(())
+    }
+    fn cancel_fixed_content(&mut self, token: usize) -> Result<(), Error> {
+        let call_index = self
+            .deferred_fixed
+            .get_mut(token)
+            .and_then(Option::take)
+            .ok_or_else(|| Error::Render("invalid deferred fixed content token".into()))?;
+        let slot = self
+            .calls
+            .get_mut(call_index)
+            .ok_or_else(|| Error::Render("deferred fixed content call is missing".into()))?;
+        *slot = PlannedCall::Noop;
+        Ok(())
     }
     fn draw_legend_ops_math(
         &mut self,

@@ -223,7 +223,11 @@ pub(crate) fn capture_selected(
             .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
         guard.set_panels(std::sync::Arc::clone(&winning_panels));
     }
-    let provisional_report = crate::layout::LayoutReport::capture(root, &plan, &[])?;
+    let provisional_report = if has_slot_placements {
+        Some(crate::layout::LayoutReport::capture(root, &plan, &[])?)
+    } else {
+        None
+    };
     let root_drawn_ref = matches!(
         root.source,
         RootSource::Canvas(canvas)
@@ -244,46 +248,32 @@ pub(crate) fn capture_selected(
     } else {
         None
     };
-    let (prepared_placements, captured_free_nodes): (
-        crate::canvas::PreparedCanvasPlacements,
-        Vec<crate::layout::CapturedCanvasFreeNode>,
-    ) = if has_slot_placements {
-        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
-        let prepared = crate::canvas::prepare_captured_canvas_placements(
-            root,
-            &plan,
-            &provisional_report,
-            &winning_panels,
-            projection_index.as_ref(),
-            retained_fonts.as_ref(),
-        )?;
-        crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
-        prepared
-    } else {
-        (crate::canvas::PreparedCanvasPlacements::new(), Vec::new())
-    };
-    let report = crate::layout::LayoutReport::capture(root, &plan, &captured_free_nodes)?;
-    let render_report = report.clone();
     let placement_context = crate::canvas::CapturedSlotPlacementContext::new(
-        &render_report,
+        provisional_report.as_ref(),
         &winning_panels,
         projection_index.as_ref(),
         retained_fonts.as_ref(),
-        Some(&prepared_placements),
     );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
-    let capture = Some((report, texts));
     capture_calls(
         plan.size,
         verifier,
         stage,
         retained_fonts.clone(),
-        capture,
+        Some(texts),
+        |captured_free_nodes: Vec<crate::layout::CapturedCanvasFreeNode>| {
+            Ok(Some(crate::layout::LayoutReport::capture(
+                root,
+                &plan,
+                &captured_free_nodes,
+            )?))
+        },
         |backend| {
             let (width, height) = plan.size.layout_dimensions()?;
             match root.source {
                 RootSource::Plot(source) => {
-                    render_plot_scene(root, source, source.kind(), width, height, &plan, backend)
+                    render_plot_scene(root, source, source.kind(), width, height, &plan, backend)?;
+                    Ok(Vec::new())
                 }
                 RootSource::Canvas(source) => source.render_planned_canvas(
                     root,

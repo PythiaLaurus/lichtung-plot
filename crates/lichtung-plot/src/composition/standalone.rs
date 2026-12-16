@@ -102,7 +102,8 @@ pub(crate) fn capture_standalone(
         &verifier,
         stage,
         None,
-        Some((report, LayoutTexts::default())),
+        Some(LayoutTexts::default()),
+        |()| Ok(Some(report)),
         draw,
     )
 }

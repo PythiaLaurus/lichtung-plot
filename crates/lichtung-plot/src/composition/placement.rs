@@ -998,6 +998,10 @@ impl Placement {
         self
     }
 
+    pub(crate) fn paints_frozen(&self) -> bool {
+        !matches!(&self.source.0, Source::Fixed(FixedSource::Image(_)))
+    }
+
     pub(crate) fn replaced_source(mut self, source: CompositionSource) -> Result<Self> {
         self.source = source;
         self.validate()?;
