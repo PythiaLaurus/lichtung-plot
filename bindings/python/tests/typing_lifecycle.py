@@ -12,7 +12,7 @@ from lichtung_plot.coordinates import (
 )
 from lichtung_plot.data import Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
+from lichtung_plot.elements import ElementRef, Geometry2D, MultiPolygon, Path2D, PathText, PlotTextAnnotation, Polygon
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import (
     GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup,
@@ -241,6 +241,14 @@ def axis_panel_contract(
     assert_type(item.get_grid_lines(), GridLines | None)
     assert_type(chart.component(item), Scatter)
     chart.component(item, side="left", gap=2.0)
+    path = Path2D.rect(-2.0, 3.0, 8.0, 5.0)
+    polygon = Polygon([(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)])
+    multi = MultiPolygon([polygon])
+    geometry = Geometry2D.path(path)
+    assert_type(chart.component(path, side=side), Scatter)
+    assert_type(chart.component(polygon, side=side, gap=2.0), Scatter)
+    assert_type(chart.component(multi, side=side), Scatter)
+    assert_type(chart.component(geometry, side=side), Scatter)
     chart.component(rail, side="up")  # type: ignore[arg-type]
     chart.component(rail, gap="4")  # type: ignore[arg-type]
     chart.component(axis)  # type: ignore[arg-type]
