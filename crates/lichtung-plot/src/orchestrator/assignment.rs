@@ -83,6 +83,7 @@ pub(crate) struct RootPlotAssignmentRef<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct PlotMeasureAssignment {
     pub(crate) plot_id: PlotOccurrenceId,
+    pub(crate) round: usize,
     #[expect(
         dead_code,
         reason = "retains a pure candidate label on the selected allocation, not a rendering input"
@@ -304,6 +305,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         let shared_secondary_ranges = self.collect_shared_secondary_ranges();
         Ok(PlotMeasureAssignment {
             plot_id: self.registered.scope.id.clone(),
+            round: consumed.ordinal(),
             candidate: self.root.candidate.clone(),
             dimensions: inputs.dimensions,
             cell: inputs.cell,
@@ -337,6 +339,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         self.attempt_domains(&mut domains, consumed)?;
         let local = PlotMeasureAssignment {
             plot_id: entry.plot_id.clone(),
+            round: consumed.ordinal(),
             candidate: root.candidate.clone(),
             dimensions: entry.dimensions,
             cell: entry.cell,

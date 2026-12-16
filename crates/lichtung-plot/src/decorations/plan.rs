@@ -319,6 +319,65 @@ const fn is_inside(position: LegendPosition) -> bool {
     !is_outside(position)
 }
 
+pub(crate) fn prepare_plot_rail_layout(
+    factory: &PlotMeasureAssignmentFactory<'_, '_>,
+    outer: PixelRect,
+    ranges: Option<[(f64, f64); 2]>,
+    round: &FeedbackRound,
+) -> Result<
+    crate::layout::fit::FitOutcome<std::sync::Arc<crate::layout::rail::PlotRailLayout>>,
+    Error,
+> {
+    use crate::layout::fit::FitOutcome;
+    let rails = factory
+        .intrinsic
+        .rail_set()
+        .filter(|rails| !rails.rails.is_empty())
+        .ok_or_else(|| Error::Render("Plot rail layout requested without rails".into()))?;
+    let address = &factory.registered.scope.address;
+    let gutters = round.assigned_axis_gutters(address);
+    let ink = round.insets(address, FeedbackKind::OwnedInk);
+    let key =
+        crate::layout::rail::PlotRailLayoutKey::new(round.ordinal(), outer, ranges, gutters, ink);
+    let cached = factory.intrinsic.rail_layout_cache().resolve(key, || {
+        let request =
+            crate::text::TextRequestContext::new(&factory.registered.appearance, factory.text);
+        let minimum = crate::layout::interior::intrinsic_body_minimum_for_ranges(
+            factory.registered,
+            factory.intrinsic,
+            factory.operation,
+            &request,
+            ranges,
+        )?;
+        let minimum_for_rails = (
+            minimum.0 + gutters[0] + gutters[1] + ink[0] + ink[1],
+            minimum.1 + gutters[2] + gutters[3] + ink[2] + ink[3],
+        );
+        match crate::layout::rail::allocate_tracks(
+            outer,
+            rails,
+            minimum_for_rails,
+            &request,
+            address,
+        )? {
+            FitOutcome::Measured(split) => Ok(crate::layout::rail::CachedPlotRailLayout::Measured(
+                std::sync::Arc::new(crate::layout::rail::PlotRailLayout { minimum, split }),
+            )),
+            FitOutcome::Miss(failure) => {
+                Ok(crate::layout::rail::CachedPlotRailLayout::Miss(failure))
+            }
+        }
+    })?;
+    Ok(match cached.as_ref() {
+        crate::layout::rail::CachedPlotRailLayout::Measured(layout) => {
+            FitOutcome::Measured(std::sync::Arc::clone(layout))
+        }
+        crate::layout::rail::CachedPlotRailLayout::Miss(failure) => {
+            FitOutcome::Miss(failure.clone())
+        }
+    })
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the two-pass panel lifecycle keeps discovery, reservation, collision resolution, and frozen output together"
@@ -347,38 +406,31 @@ pub(crate) fn plan_plot(
     } else {
         discrete_guide
     };
-    let minimum = crate::layout::interior::intrinsic_body_minimum_for_ranges(
-        factory.registered,
-        factory.intrinsic,
-        factory.operation,
-        &request,
-        entry.ranges(),
-    )?;
-    let rail_split = if let Some(rails) = factory
+    let rail_layout = if factory
         .intrinsic
         .rail_set()
-        .filter(|rails| !rails.rails.is_empty())
+        .is_some_and(|rails| !rails.rails.is_empty())
     {
-        let gutters = round.assigned_axis_gutters(address);
-        let ink = round.insets(address, FeedbackKind::OwnedInk);
-        let minimum_for_rails = (
-            minimum.0 + gutters[0] + gutters[1] + ink[0] + ink[1],
-            minimum.1 + gutters[2] + gutters[3] + ink[2] + ink[3],
-        );
-        match crate::layout::rail::allocate_tracks(
-            entry.frame,
-            rails,
-            minimum_for_rails,
-            &request,
-            address,
-        )? {
-            FitOutcome::Measured(split) => Some(split),
+        match prepare_plot_rail_layout(factory, entry.frame, entry.ranges(), round)? {
+            FitOutcome::Measured(layout) => Some(layout),
             FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
         }
     } else {
         None
     };
-    if let Some(split) = &rail_split {
+    let minimum = match rail_layout.as_deref() {
+        Some(layout) => layout.minimum,
+        None => crate::layout::interior::intrinsic_body_minimum_for_ranges(
+            factory.registered,
+            factory.intrinsic,
+            factory.operation,
+            &request,
+            entry.ranges(),
+        )?,
+    };
+    let rail_split: Option<&crate::layout::rail::RailSplit> =
+        rail_layout.as_deref().map(|layout| &layout.split);
+    if let Some(split) = rail_split {
         entry.frame = split.content;
         entry.body = split.content;
         entry.axis_label_width = split.content.width();
@@ -423,9 +475,10 @@ pub(crate) fn plan_plot(
             address,
             None,
             None,
+            minimum,
             entry.frame,
             entry.content_preference,
-            rail_split.as_ref(),
+            rail_split,
         );
     }
     let initial_scope = FitScope::new(address, 0);
@@ -454,9 +507,10 @@ pub(crate) fn plan_plot(
             address,
             None,
             Some((discovery_assignment, discovered, discovery)),
+            minimum,
             entry.frame,
             entry.content_preference,
-            rail_split.as_ref(),
+            rail_split,
         );
     }
     let automatic_edges = [
@@ -595,9 +649,10 @@ pub(crate) fn plan_plot(
                 address,
                 Some(guide),
                 None,
+                minimum,
                 trial_frame.0,
                 trial_frame.1,
-                rail_split.as_ref(),
+                rail_split,
             )?;
             let plan = match outcome {
                 FitOutcome::Measured(plan) => plan,
@@ -830,6 +885,7 @@ fn plan_plot_attempt(
     address: &ComponentAddress,
     assigned_guide: Option<Legend>,
     initial: Option<(PlotMeasureAssignment, PlotRenderResult, GeometrySnapshot)>,
+    minimum: (f64, f64),
     frame_box: PixelRect,
     content_preference: Option<f64>,
     rail_split: Option<&crate::layout::rail::RailSplit>,
@@ -840,13 +896,6 @@ fn plan_plot_attempt(
     let kind = plot.kind();
     let request =
         crate::text::TextRequestContext::new(&factory.registered.appearance, factory.text);
-    let minimum = crate::layout::interior::intrinsic_body_minimum_for_ranges(
-        factory.registered,
-        factory.intrinsic,
-        factory.operation,
-        &request,
-        entry.ranges(),
-    )?;
     let cell = frame_box;
     round.begin_owner(address)?;
     round.observe_box(cell)?;

@@ -321,6 +321,89 @@ pub(crate) fn terminal_parallel_minimum(
     crate::layout::kernel::required_length(parallel + 2.0 * crate::layout::panel::LABEL_CLEARANCE)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProjectionViewKey {
+    panel: [u64; 4],
+    ranges: [(u64, u64); 2],
+    categories: [Option<usize>; 2],
+}
+
+impl ProjectionViewKey {
+    fn new(
+        panel: crate::layout::PixelRect,
+        ranges: [(f64, f64); 2],
+        categories: [Option<usize>; 2],
+    ) -> Self {
+        Self {
+            panel: [
+                panel.x0.to_bits(),
+                panel.x1.to_bits(),
+                panel.y0.to_bits(),
+                panel.y1.to_bits(),
+            ],
+            ranges: ranges.map(|(lower, upper)| (lower.to_bits(), upper.to_bits())),
+            categories,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct ProjectionCacheState {
+    round: Option<usize>,
+    entries: Vec<(ProjectionViewKey, Projection)>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ProjectionCache {
+    state: std::sync::Mutex<ProjectionCacheState>,
+}
+
+impl ProjectionCache {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+}
+
+pub(crate) fn projection_for_panel_cached(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    cache: &ProjectionCache,
+    round: usize,
+    panel: crate::layout::PixelRect,
+    ranges: [(f64, f64); 2],
+    categories: [Option<usize>; 2],
+) -> Result<Projection, crate::Error> {
+    crate::operation::check()?;
+    let key = ProjectionViewKey::new(panel, ranges, categories);
+    {
+        let state = cache.state.lock().map_err(|_| {
+            crate::Error::Render("Plot projection cache synchronization failed".into())
+        })?;
+        if state.round == Some(round) {
+            if let Some((_, projection)) = state.entries.iter().find(|(cached, _)| *cached == key) {
+                return Ok(projection.clone());
+            }
+        }
+    }
+    let projection = projection_for_panel(registered, panel, ranges, categories)?;
+    crate::operation::check()?;
+    let mut state = cache
+        .state
+        .lock()
+        .map_err(|_| crate::Error::Render("Plot projection cache synchronization failed".into()))?;
+    if state.round != Some(round) {
+        state.round = Some(round);
+        state.entries.clear();
+    }
+    if let Some((_, cached)) = state.entries.iter().find(|(cached, _)| *cached == key) {
+        return Ok(cached.clone());
+    }
+    state.entries.try_reserve(1).map_err(|error| {
+        crate::Error::Render(format!("Plot projection cache reservation failed: {error}").into())
+    })?;
+    state.entries.push((key, projection.clone()));
+    Ok(projection)
+}
+
 pub(crate) fn projection_for_panel(
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     panel: crate::layout::PixelRect,
@@ -452,8 +535,10 @@ impl InteriorRoute {
         let eff_specs = [horiz_spec, vert_spec];
         let eff_visible = [horiz_visible, vert_visible];
         let eff_touched = [horiz_touched, vert_touched];
-        let projection = projection_for_panel(
+        let projection = projection_for_panel_cached(
             context.registered,
+            context.intrinsic().projection_cache(),
+            context.assignment.local.round,
             panel,
             [x_range?, y_range?],
             [inputs.categories(0), inputs.categories(1)]

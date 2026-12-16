@@ -5231,6 +5231,7 @@ impl Canvas {
             }
             if let Some(min) = min {
                 for id in &group.members {
+                    reserve_tick_span_entry(&mut primary, "shared x tick spans")?;
                     primary.insert((id.slot, 0), min);
                 }
             }
@@ -5252,6 +5253,7 @@ impl Canvas {
             }
             if let Some(min) = min {
                 for id in &group.members {
+                    reserve_tick_span_entry(&mut primary, "shared y tick spans")?;
                     primary.insert((id.slot, 1), min);
                 }
             }
@@ -5277,6 +5279,7 @@ impl Canvas {
             }
             if let Some(min) = min {
                 for id in &group.members {
+                    reserve_tick_span_entry(&mut secondary, "shared secondary tick spans")?;
                     secondary.insert((id.slot, group.axis.clone()), min);
                 }
             }
@@ -7580,6 +7583,19 @@ fn resolve_canvas_group_domain(
     Ok(shared)
 }
 
+fn reserve_tick_span_entry<K, V>(
+    entries: &mut std::collections::HashMap<K, V>,
+    label: &str,
+) -> Result<(), Error>
+where
+    K: Eq + std::hash::Hash,
+{
+    crate::operation::check()?;
+    entries.try_reserve(1).map_err(|error| {
+        Error::Render(format!("Canvas {label} cache reservation failed: {error}").into())
+    })
+}
+
 fn actual_tick_span(
     root: CanvasScope<'_, '_>,
     measurement: &crate::orchestrator::assignment::RootAssignment,
@@ -7605,22 +7621,6 @@ fn actual_tick_span(
     let Some(rect) = cells.get(canvas_slot).copied().flatten() else {
         return Ok(None);
     };
-    let [left, right, bottom, top] =
-        crate::orchestrator::assignment::ParentInsets::consumed(round, &registered.scope.address)
-            .assigned_gutters();
-    let body = PixelRect::new(
-        rect.x0 + left,
-        rect.x1 - right,
-        rect.y0 + bottom,
-        rect.y1 - top,
-    );
-    if !body.width().is_finite()
-        || !body.height().is_finite()
-        || body.width() <= 0.0
-        || body.height() <= 0.0
-    {
-        return Ok(None);
-    }
     let factory = root.plot_assignment_factory(measurement, id)?;
     let domains = factory.entry_domains(round, None)?;
     let (x_range, y_range) = match domains {
@@ -7635,14 +7635,50 @@ fn actual_tick_span(
     };
     let categories = [registered.axes.categories(0), registered.axes.categories(1)]
         .map(|categories| categories.map(|categories| categories.raw.len()));
-    let projection = crate::layout::interior::coordinate::projection_for_panel(
+    let frame = if factory
+        .intrinsic
+        .rail_set()
+        .is_some_and(|rails| !rails.rails.is_empty())
+    {
+        match crate::decorations::plan::prepare_plot_rail_layout(
+            &factory,
+            rect,
+            Some([x_range, y_range]),
+            round,
+        )? {
+            crate::layout::fit::FitOutcome::Measured(layout) => layout.split.content,
+            crate::layout::fit::FitOutcome::Miss(_) => return Ok(None),
+        }
+    } else {
+        rect
+    };
+    let [left, right, bottom, top] =
+        crate::orchestrator::assignment::ParentInsets::consumed(round, &registered.scope.address)
+            .assigned_gutters();
+    let body = PixelRect::new(
+        frame.x0 + left,
+        frame.x1 - right,
+        frame.y0 + bottom,
+        frame.y1 - top,
+    );
+    if !body.width().is_finite()
+        || !body.height().is_finite()
+        || body.width() <= 0.0
+        || body.height() <= 0.0
+    {
+        return Ok(None);
+    }
+    let projection = crate::layout::interior::coordinate::projection_for_panel_cached(
         registered,
+        factory.intrinsic.projection_cache(),
+        round.ordinal(),
         body,
         [x_range, y_range],
         categories,
     )?;
     let plot = projection.panel_box();
     let dimensions = (plot.width(), plot.height());
+    reserve_tick_span_entry(cache, "shared tick span")?;
     cache.insert(id.slot, dimensions);
     let span = if horizontal {
         dimensions.0

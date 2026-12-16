@@ -310,6 +310,8 @@ pub(crate) enum CanvasAnchor {
 pub(crate) struct PlotIntrinsics {
     kind: PlotIntrinsicKind,
     rails: std::sync::OnceLock<crate::canvas::element_panel::PlotRailSet>,
+    projections: crate::layout::interior::coordinate::ProjectionCache,
+    rail_layouts: crate::layout::rail::PlotRailLayoutCache,
 }
 
 #[derive(Debug)]
@@ -337,6 +339,8 @@ impl PlotIntrinsics {
         Self {
             kind,
             rails: std::sync::OnceLock::new(),
+            projections: crate::layout::interior::coordinate::ProjectionCache::new(),
+            rail_layouts: crate::layout::rail::PlotRailLayoutCache::new(),
         }
     }
 
@@ -346,6 +350,14 @@ impl PlotIntrinsics {
 
     pub(crate) fn rail_set(&self) -> Option<&crate::canvas::element_panel::PlotRailSet> {
         self.rails.get()
+    }
+
+    pub(crate) fn projection_cache(&self) -> &crate::layout::interior::coordinate::ProjectionCache {
+        &self.projections
+    }
+
+    pub(crate) fn rail_layout_cache(&self) -> &crate::layout::rail::PlotRailLayoutCache {
+        &self.rail_layouts
     }
 }
 
