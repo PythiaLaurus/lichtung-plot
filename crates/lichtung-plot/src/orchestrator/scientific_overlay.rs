@@ -15,7 +15,7 @@ use crate::decorations::legend::discrete::scoped::SUPPRESSED_GUIDES;
 use crate::elements::model::LocalEditRecord;
 use crate::elements::overlay::{
     facet_mask_for_spec, independent_secondary_auto_bounds, plot_axis_domain_kinds,
-    split_mask_for_cols,
+    split_mask_for_cols, AxisDomainKind,
 };
 use crate::elements::primary_emit::{PrimaryOverrideBackend, PrimaryRenderContext};
 use crate::elements::{ElementQuery, ElementRef, LayerSlot};
@@ -1475,18 +1475,63 @@ fn build_overlay_projection(
 
     // Build category slot remapping whenever a shared primary axis is categorical on source.
     let src_kinds = plot_axis_domain_kinds(&sci.source);
+    let skip_sides = [
+        matches!(sci.x_axis, Some(AxisRef::Secondary { .. })),
+        matches!(sci.y_axis, Some(AxisRef::Secondary { .. })),
+    ];
+    project_overlay_categories(
+        proj,
+        src_kinds,
+        registered,
+        host_categories,
+        skip_sides,
+        false,
+    )
+}
+
+/// Reuse the attached-overlay category mechanism for standalone layers on a frozen
+/// projection, rejecting original keys absent from the donor category mapping.
+pub(crate) fn project_standalone_categories(
+    projection: Projection,
+    source: &PlotDescription,
+    registered: &PlotRegistration<'_>,
+    host_categories: [Option<&HostCategoryMap>; 2],
+) -> Result<Projection> {
+    let src_kinds = plot_axis_domain_kinds(source);
+    project_overlay_categories(
+        projection,
+        src_kinds,
+        registered,
+        host_categories,
+        [false, false],
+        true,
+    )
+}
+
+fn project_overlay_categories(
+    mut proj: Projection,
+    src_kinds: [AxisDomainKind; 2],
+    registered: &PlotRegistration<'_>,
+    host_categories: [Option<&HostCategoryMap>; 2],
+    skip_sides: [bool; 2],
+    reject_unknown: bool,
+) -> Result<Projection> {
     let mut slot_remap: [Option<Arc<[f64]>>; 2] = [None, None];
     let mut cat_counts: [Option<usize>; 2] = [None, None];
     for side in 0..2 {
-        let is_secondary = if side == 0 {
-            matches!(sci.x_axis, Some(AxisRef::Secondary { .. }))
-        } else {
-            matches!(sci.y_axis, Some(AxisRef::Secondary { .. }))
-        };
-        if is_secondary || !src_kinds[side].is_categorical() {
+        if skip_sides[side] || !src_kinds[side].is_categorical() {
             continue;
         }
         let Some(src_cats) = registered.axes.categories(side) else {
+            if reject_unknown {
+                return Err(Error::Data(
+                    format!(
+                        "projected scientific layer has no prepared {} categories",
+                        if side == 0 { "x-axis" } else { "y-axis" }
+                    )
+                    .into(),
+                ));
+            }
             continue;
         };
         let n = src_cats.raw.len();
@@ -1494,18 +1539,49 @@ fn build_overlay_projection(
             continue;
         }
         cat_counts[side] = Some(n);
+        if reject_unknown && host_categories[side].is_none() {
+            return Err(Error::Data(
+                format!(
+                    "frozen panel has no {} category projection metadata",
+                    if side == 0 { "x-axis" } else { "y-axis" }
+                )
+                .into(),
+            ));
+        }
         if let Some(host_map) = host_categories[side] {
+            let mut host_index: std::collections::HashMap<&crate::data::RawKey, f64> =
+                std::collections::HashMap::new();
+            crate::operation::check()?;
+            host_index.try_reserve(host_map.len()).map_err(|error| {
+                Error::Render(format!("projected category key index reservation: {error}").into())
+            })?;
+            for (key, position) in host_map {
+                crate::operation::check()?;
+                host_index.entry(key).or_insert(*position);
+            }
             let src_reversed = side == 1 && src_kinds[1].is_reversed_categorical();
-            let mut centers = vec![0.0_f64; n];
+            let mut centers = Vec::new();
+            crate::layout::fit::reserve(&mut centers, n, "projected category slot centers")?;
+            centers.resize(n, 0.0_f64);
             let mut needs_remap = false;
             for (i, src_key) in src_cats.keys.iter().enumerate() {
+                crate::operation::check()?;
                 let local_slot = if src_reversed { n - 1 - i } else { i };
                 #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
                 let default_center = local_slot as f64 + 0.5;
-                let host_center = host_map
-                    .iter()
-                    .find_map(|(hk, pos)| (hk == src_key).then_some(*pos))
-                    .unwrap_or(default_center);
+                let host_center = match host_index.get(src_key).copied() {
+                    Some(position) => position,
+                    None if reject_unknown => {
+                        return Err(Error::Data(
+                            format!(
+                                "projected scientific layer references {} category key {src_key:?} absent from the frozen panel",
+                                if side == 0 { "x-axis" } else { "y-axis" }
+                            )
+                            .into(),
+                        ));
+                    }
+                    None => default_center,
+                };
                 if (host_center - default_center).abs() > 1e-12 {
                     needs_remap = true;
                 }
@@ -1604,6 +1680,63 @@ fn host_layer_group_override(
         || isolation != Isolation::Auto)
         .then_some((opacity, blend, isolation));
     (visible, group)
+}
+
+/// Dispatch a prepared native scientific registration to its canonical family
+/// geometry producer under either a host panel or a frozen standalone projection.
+fn measure_registered_marks(
+    registered: &PlotRegistration<'_>,
+    projection: &Projection,
+    request: &TextRequestContext<'_, '_>,
+    context: &PlotMeasureContext<'_, '_>,
+    layout: &Layout,
+) -> std::result::Result<Arc<SelectedMarkPlan>, PlanError> {
+    let source = registered.source;
+    match source.kind() {
+        PlotKind::Beeswarm => {
+            let PreparedFamily::Beeswarm(ref prepared) = registered.family else {
+                return Err(Error::Render("Beeswarm overlay preparation missing".into()).into());
+            };
+            let levels = &registered
+                .axes
+                .categories(1)
+                .ok_or_else(|| Error::Render("Beeswarm overlay categories missing".into()))?
+                .raw;
+            crate::plots::beeswarm::measure_overlay_marks(
+                source, prepared, levels, projection, request,
+            )
+        }
+        PlotKind::Heatmap => {
+            let PreparedFamily::Heatmap(ref prepared) = registered.family else {
+                return Err(Error::Render("Heatmap overlay preparation missing".into()).into());
+            };
+            let x_levels = &registered
+                .axes
+                .categories(0)
+                .ok_or_else(|| Error::Render("Heatmap overlay x categories missing".into()))?
+                .raw;
+            let y_levels = &registered
+                .axes
+                .categories(1)
+                .ok_or_else(|| Error::Render("Heatmap overlay y categories missing".into()))?
+                .raw;
+            crate::plots::heatmap::measure_overlay_marks(
+                source,
+                prepared,
+                [x_levels.as_slice(), y_levels.as_slice()],
+                projection,
+                request,
+                context.fit_scope(),
+            )
+        }
+        PlotKind::Waterfall => {
+            let PreparedFamily::Waterfall(ref prepared) = registered.family else {
+                return Err(Error::Render("Waterfall overlay preparation missing".into()).into());
+            };
+            crate::plots::waterfall::measure_overlay_marks(source, prepared, projection, request)
+        }
+        _ => measure_selected_interior(context, layout, request).map(|m| m.marks),
+    }
 }
 
 /// Measure one overlaid/added native [`ScientificLayer`] in the host panel's coordinates,
@@ -1711,62 +1844,8 @@ pub(crate) fn measure_scientific_layer(
         guides: SUPPRESSED_GUIDES,
         fit_scope: host_context.fit_scope,
     };
-    let marks_res: std::result::Result<Arc<SelectedMarkPlan>, PlanError> = match sci.source.kind() {
-        PlotKind::Beeswarm => {
-            let PreparedFamily::Beeswarm(ref prepared) = registered.family else {
-                return Err(Error::Render("Beeswarm overlay preparation missing".into()));
-            };
-            let levels = &registered
-                .axes
-                .categories(1)
-                .ok_or_else(|| Error::Render("Beeswarm overlay categories missing".into()))?
-                .raw;
-            crate::plots::beeswarm::measure_overlay_marks(
-                &sci.source,
-                prepared,
-                levels,
-                &overlay_proj,
-                &ov_request,
-            )
-        }
-        PlotKind::Heatmap => {
-            let PreparedFamily::Heatmap(ref prepared) = registered.family else {
-                return Err(Error::Render("Heatmap overlay preparation missing".into()));
-            };
-            let x_levels = &registered
-                .axes
-                .categories(0)
-                .ok_or_else(|| Error::Render("Heatmap overlay x categories missing".into()))?
-                .raw;
-            let y_levels = &registered
-                .axes
-                .categories(1)
-                .ok_or_else(|| Error::Render("Heatmap overlay y categories missing".into()))?
-                .raw;
-            crate::plots::heatmap::measure_overlay_marks(
-                &sci.source,
-                prepared,
-                [x_levels.as_slice(), y_levels.as_slice()],
-                &overlay_proj,
-                &ov_request,
-                host_context.fit_scope,
-            )
-        }
-        PlotKind::Waterfall => {
-            let PreparedFamily::Waterfall(ref prepared) = registered.family else {
-                return Err(Error::Render(
-                    "Waterfall overlay preparation missing".into(),
-                ));
-            };
-            crate::plots::waterfall::measure_overlay_marks(
-                &sci.source,
-                prepared,
-                &overlay_proj,
-                &ov_request,
-            )
-        }
-        _ => measure_selected_interior(&ov_ctx, &ov_layout, &ov_request).map(|m| m.marks),
-    };
+    let marks_res =
+        measure_registered_marks(registered, &overlay_proj, &ov_request, &ov_ctx, &ov_layout);
     let marks = marks_res.map_err(PlanError::into_error)?;
 
     let (root_id, ancestors, placement_id, declaring_panel, panel_path) = match pick_ref {
@@ -1817,6 +1896,165 @@ pub(crate) fn measure_scientific_layer(
         marks,
         primary_context,
         owner: panel_path,
+        layer_group,
+    }))
+}
+
+/// Prepare one standalone scientific layer under a new operation without a host Plot.
+pub(crate) fn prepare_standalone_scientific_layer<'src>(
+    sci: &'src ScientificLayer,
+    temporal_axes: &[Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
+    appearance: ResolvedTheme,
+    operation: &OperationContext,
+) -> Result<PreparedScientificOverlay<'src>> {
+    let mut host_scope = Scope::new(
+        &sci.source,
+        operation,
+        0,
+        crate::layout::ComponentAddress::root(),
+        RowSelection::Full,
+        None,
+        None,
+    )?;
+    host_scope.temporal_axes.clone_from(temporal_axes);
+    let secondary_temporal = std::collections::HashMap::new();
+    prepare_overlay_registration(
+        0,
+        &host_scope,
+        &secondary_temporal,
+        sci,
+        vec![PanelPath::root()],
+        appearance,
+        RowSelection::Full,
+        operation,
+    )
+}
+
+/// Measure one standalone scientific layer on an already frozen projection,
+/// reusing the same native family/geometry producers as attached overlays.
+#[expect(
+    clippy::too_many_lines,
+    reason = "standalone native layers consume frozen projection, prepared registration, operation fonts and source theme"
+)]
+pub(crate) fn measure_standalone_scientific_layer(
+    sci: &ScientificLayer,
+    registered: &PlotRegistration<'_>,
+    projection: &Projection,
+    root_size: (f64, f64),
+    operation: &OperationContext,
+    text: &crate::text::TextService,
+) -> Result<Option<MeasuredScientificDraw>> {
+    if !sci.visible {
+        return Ok(None);
+    }
+    let (visible, layer_group) = host_layer_group_override(&sci.source, &sci.source.identity, None);
+    if !visible {
+        return Ok(None);
+    }
+    let panel_box = projection.panel_box();
+    let size = crate::layout::RootSize::new(root_size.0, root_size.1);
+    let xr = projection.x_range();
+    let yr = projection.y_range();
+    let root_assignment = crate::orchestrator::assignment::RootAssignment {
+        candidate: crate::orchestrator::registration::CandidateId {
+            root: operation.root_identity(),
+            serial: 0,
+        },
+        request: crate::layout::RootRequest::ExactSize(size),
+        measurement_size: size,
+    };
+    let local_assign = crate::orchestrator::assignment::PlotMeasureAssignment {
+        plot_id: registered.scope.id.clone(),
+        candidate: root_assignment.candidate.clone(),
+        dimensions: crate::orchestrator::assignment::PlotMeasureDimensions {
+            canvas: size,
+            output_override: Some(size),
+        },
+        cell: panel_box,
+        frame: panel_box,
+        body: panel_box,
+        axis_label_width: panel_box.width(),
+        content_height: false,
+        fill_content_height: false,
+        content_preference: None,
+        insets: crate::orchestrator::assignment::ParentInsets {
+            axis_gutter: [0; 4],
+            owned_ink: [0; 4],
+            shared_alignment: [0; 4],
+        },
+        domains: AxisDomainAssignments::Pair([
+            AxisDomainAssignment {
+                extent: DisplayExtent {
+                    lower: xr.0,
+                    upper: xr.1,
+                },
+                provenance: RangeProvenance::Configured,
+                shared_tick_span: None,
+            },
+            AxisDomainAssignment {
+                extent: DisplayExtent {
+                    lower: yr.0,
+                    upper: yr.1,
+                },
+                provenance: RangeProvenance::Configured,
+                shared_tick_span: None,
+            },
+        ]),
+        guide: crate::orchestrator::assignment::GuideTrialAssignment {
+            edge: crate::spec::LegendPosition::Auto,
+            compact: false,
+            allocation: None,
+        },
+        shared_secondary_ranges: std::collections::HashMap::new(),
+    };
+    let intrinsic = crate::orchestrator::root::PlotIntrinsics::for_kind(sci.source.kind());
+    let fit_scope = crate::layout::fit::FitScope::new(&registered.scope.address, 0);
+    let ov_context = PlotMeasureContext {
+        registered,
+        assignment: RootPlotAssignmentRef {
+            root: &root_assignment,
+            local: &local_assign,
+        },
+        canvas: None,
+        text,
+        operation,
+        intrinsic: &intrinsic,
+        guides: SUPPRESSED_GUIDES,
+        fit_scope: &fit_scope,
+    };
+    let ov_request = TextRequestContext::new(&registered.appearance, text);
+    let ov_layout = Layout {
+        projection: projection.clone(),
+        x_axis: minimal_axis(&sci.source, registered, 0),
+        y_axis: minimal_axis(&sci.source, registered, 1),
+    };
+    let marks_res =
+        measure_registered_marks(registered, projection, &ov_request, &ov_context, &ov_layout);
+    let marks = marks_res.map_err(PlanError::into_error)?;
+    let primary_context = PrimaryRenderContext {
+        root_id: sci.source.identity.clone(),
+        ancestors: crate::elements::AncestorChain::EMPTY,
+        placement_id: sci.source.identity.clone(),
+        declaring_panel: PanelPath::root(),
+        panel_path: PanelPath::root(),
+        is_facet_panel: false,
+        root_size,
+        projection: projection.clone(),
+        pick_collector: None,
+        drawn_collector: Arc::new(std::sync::Mutex::new(
+            crate::elements::drawn::DrawnCollector::new(),
+        )),
+        layer_slot: LayerSlot::Primary,
+        layer_identity: sci.source.identity.clone(),
+        layer_name: None,
+        layer_axis: None,
+        clip_override: sci.clip.clone(),
+    };
+    Ok(Some(MeasuredScientificDraw {
+        source: sci.source.clone(),
+        marks,
+        primary_context,
+        owner: PanelPath::root(),
         layer_group,
     }))
 }
