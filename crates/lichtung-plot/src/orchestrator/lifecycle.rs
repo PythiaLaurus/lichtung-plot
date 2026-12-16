@@ -393,6 +393,7 @@ fn capture_winning_panel_projections(
                     registered,
                     &plot.result.layout,
                     plot.result.secondary_axes.clone(),
+                    &plot.result.frozen_primary_scaled,
                 )?;
                 push_panel(
                     &mut panels,

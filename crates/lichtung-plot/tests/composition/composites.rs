@@ -295,6 +295,85 @@ fn standalone_axis_places_on_real_span_and_freezes_readback() -> lichtung_plot::
 }
 
 #[test]
+fn frozen_output_borrowed_axis_and_tick_bands_reuse_primary_state_without_callbacks(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{Axis, AxisRef, AxisScale, MinorTicks, Ticks},
+        layout::PanelPath,
+        Text,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let donor = Plot::scatter(
+        NumericValues::new("x", [1., 2., 7.]),
+        NumericValues::new("y", [3., 1., 2.]),
+    )
+    .x_limits(1., 7.)
+    .x_reversed(true)
+    .x_label("spin")
+    .x_scale(AxisScale::function(
+        move |value| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            Ok(value * value)
+        },
+        |value| Ok(value.sqrt()),
+    ))
+    .x_ticks(vec![
+        (1., Text::new("A-start")),
+        (3.125, Text::math("x^2").alt_text("curved-tick")),
+        (7., Text::new("C-end")),
+    ])
+    .x_minor_ticks(MinorTicks::positions([2., 5.])?);
+    let base = Canvas::grid(1, 1)?
+        .size(1000, 560)
+        .panel(0, 0, &donor)?
+        .name_panel(0, 0, "profile")?
+        .render()?;
+    let original_calls = calls.load(Ordering::Relaxed);
+    assert!(original_calls > 0);
+    let original_svg = base.encode(Format::svg().preserve_text(true))?;
+
+    let axis = Axis::from_panel("profile", AxisRef::X);
+    let major = Ticks::major(&axis);
+    let minor = Ticks::minor(&axis);
+    let composed = base.compose([
+        Placement::boxed(&axis, (38., 20., 670., 120.))?,
+        Placement::boxed(&major, (38., 150., 900., 93.))?,
+        Placement::boxed(&minor, (38., 250., 900., 64.))?,
+    ])?;
+    let svg = composed
+        .output()
+        .encode(Format::svg().preserve_text(true))?;
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert_eq!(text.matches("curved-tick").count(), 3);
+    assert_eq!(text.matches(">A-start</text>").count(), 3);
+    assert_eq!(text.matches(">C-end</text>").count(), 3);
+    assert_eq!(text.matches(">spin</text>").count(), 2);
+    assert_eq!(calls.load(Ordering::Relaxed), original_calls);
+    assert!(!composed.pixels()?.as_bytes().is_empty());
+    assert_eq!(
+        base.encode(Format::svg().preserve_text(true))?,
+        original_svg
+    );
+
+    // Minor bands validate the frozen numeric source even when hidden.
+    let plain = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .render()?;
+    let no_minor = Axis::from_panel(PanelPath::root(), AxisRef::X);
+    assert!(plain
+        .compose([Placement::boxed(
+            Ticks::minor(&no_minor).show_labels(false),
+            (10., 10., 120., 60.),
+        )?])
+        .is_err());
+    Ok(())
+}
+
+#[test]
 fn local_anchor_preserves_original_local_origin_before_scaling() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         elements::Path2D,

@@ -3292,18 +3292,25 @@ evaluations, direction, breaks, title, units, major/minor ticks, frozen
 re-projecting and re-measuring on the destination panel's own physical span
 (including unequal widths or heights). Neither the first nor any subsequent
 borrowed axis re-runs supplier locators, formatters, or `AxisScale::function`
-callbacks, adds extra layout feedback rounds, or allocates supplier capture
-state when no borrowed axis references that channel. Ordinary `render()` builds
-no pick index and does not capture borrowed-axis pick tick values; those metadata
-are copied only for `render_for_picking()`, which emits
+callbacks, adds extra layout feedback rounds, or allocates live borrow/picking
+capture state when no live borrowed axis references that channel. Ordinary
+`render()` builds no pick index and does not capture borrowed-axis pick tick
+values; those metadata are copied only for `render_for_picking()`, which emits
 `GuideHit::AxisTick(AxisTickHit)`
 at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, exact temporal `AxisValue`s
 (including original nanoseconds and timezone metadata), or original category
 `RawKey`s, and original pre-filter major/minor source slots. Independently of
-pick indexing, the captured winning panel projection retains only the compact
-prepared temporal bounds and ordered category/series metadata needed by typed
-`PlacePoint::project` resolution, without retaining source tables.
+pick indexing, every captured winning ordinary coordinate panel retains compact
+frozen primary-axis state for later finalized composition (title, selected
+major/minor ticks and rich labels, source kind, explanation and temporal
+context text, category count and label eligibility, frozen mapping and
+pre-evaluated scaled tick coordinates for nonlinear scales). That frozen
+primary snapshot retains no supplier `AxisScale` or other callbacks, picking
+slots or source tables, and capturing it adds no supplier callback execution;
+alongside it the projection metadata retains only the compact prepared
+temporal bounds and ordered category/series metadata needed by typed
+`PlacePoint::project` resolution.
 
 ##### Plot gridlines (Rust)
 
@@ -3994,11 +4001,24 @@ receiver compose, `Placement` and editable Canvas reserved-slot placements.
 Capture snapshots authored structured exact labels and callback roots; working
 operations pin that snapshot, original exceptions propagate unchanged, and
 frozen outputs release locator/formatter roots and replay readback and exports
-without re-running callbacks. Borrowed `Axis::from_panel` / `Ticks` (including
-Python `Axis.from_panel`) placements and `projection_from` are explicitly
-rejected by Rust pending their supplier contract, `GridLines` placement is
-explicitly rejected by Rust, and portable independent-axis placement recipes
-are explicitly rejected by Rust pending the unified 36a declaration codec.
+without re-running callbacks.
+
+Finalized `compose` / `Placement` accepts
+borrowed primary `Axis::from_panel(path, AxisRef::X | AxisRef::Y)` and
+`Ticks::major`/`Ticks::minor` copies resolved against the first frozen base
+Output's canonical `LayoutReport` and captured winning panel; the original
+supplier output and its own axis remain unchanged. Copies re-project and
+re-measure on the destination span from the captured frozen ticks, rich labels,
+title, category/temporal identity, direction, breaks, nonlinear pre-evaluated
+coordinates, explanations and temporal context without re-running supplier
+callbacks, and preserve the title override, independent part switches and band
+presentation rules (including hidden minor validation and omitted label/
+explanation/context semantics) on finalized outputs and repeated compositions.
+Secondary, floating and `projection_from`-qualified standalone axis placements,
+flat image bases, unknown/covered/non-Plot/non-ordinary/faceted/non-Cartesian
+sources and specialized grids are rejected with explicit errors, and portable
+independent-axis placement recipes explicitly reject pending the unified 36a
+declaration codec. `GridLines` remains a Plot component.
 
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its

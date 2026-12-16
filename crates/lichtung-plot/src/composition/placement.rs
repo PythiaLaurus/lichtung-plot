@@ -607,9 +607,13 @@ impl CompositionSource {
                 super::guide::prepare(guide, constraint, parent_theme, builds)
                     .map(FixedSource::frozen)
             }
-            Source::Axis(axis) => {
-                Self::prepare_axis(axis.as_ref(), projection_from, constraint, parent_theme)
-            }
+            Source::Axis(axis) => Self::prepare_axis(
+                axis.as_ref(),
+                projection_from,
+                constraint,
+                parent_theme,
+                base,
+            ),
         }
     }
 
@@ -618,13 +622,19 @@ impl CompositionSource {
         projection_from: Option<&ProjectionFrom>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
     ) -> Result<FixedSource> {
         if projection_from.is_some() {
             return Err(Error::Data(
                 "projection_from cannot be applied to a standalone axis or tick band".into(),
             ));
         }
-        crate::canvas::standalone_axis::prepare_standalone_axis(axis, constraint, parent_theme)
+        crate::canvas::standalone_axis::prepare_standalone_axis(
+            axis,
+            constraint,
+            parent_theme,
+            base,
+        )
     }
 
     fn prepare_authored_snapshot(
@@ -777,10 +787,6 @@ impl CompositionSource {
 
     fn is_standalone_axis(&self) -> bool {
         matches!(self.0, Source::Axis(_))
-    }
-
-    fn is_borrowed_axis(&self) -> bool {
-        matches!(&self.0, Source::Axis(axis) if axis.is_borrowed())
     }
 }
 
@@ -1011,12 +1017,6 @@ impl Placement {
         if self.projection_from.is_some() && self.source.is_standalone_axis() {
             return Err(Error::Data(
                 "projection_from cannot be applied to a standalone axis or tick band".into(),
-            ));
-        }
-        if self.source.is_borrowed_axis() {
-            return Err(Error::Data(
-                "borrowed Axis/Ticks placement requires a Canvas supplier and is not yet supported"
-                    .into(),
             ));
         }
         Ok(())

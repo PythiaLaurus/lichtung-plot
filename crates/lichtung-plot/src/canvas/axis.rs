@@ -272,6 +272,137 @@ impl AxisSource {
         crate::layout::text::push_tick_labels(requirements, &owner, labels, role, Some(stage))
     }
 
+    /// Freeze text requirements for a borrowed axis resolved from a finalized
+    /// Output. Exact labels are authored requirements; generated labels,
+    /// explanations and temporal context are admitted during measurement.
+    pub(super) fn census_frozen_borrowed(
+        &self,
+        cell: &ComponentAddress,
+        theme: &TextRequestContext<'_, '_>,
+        source: &crate::layout::panel::FrozenPrimaryAxis,
+        requirements: &mut Vec<PreparedTextRequirement>,
+        stage: &mut PreparedStage<'_>,
+    ) -> Result<()> {
+        if !self.visible {
+            return Ok(());
+        }
+        let owner = self.address(cell)?;
+        let title = if self.parts.title {
+            self.borrowed_title_override()
+                .or(source.axis.label.as_ref())
+        } else {
+            None
+        };
+        PreparedTextRequirement::push_authored(
+            requirements,
+            owner.clone(),
+            PreparedTextRole::AxisTitle,
+            title,
+            &theme.typography.axes.axis_title,
+            false,
+            Some(stage),
+        )?;
+        if !self.major_labels(theme) || !source.axis.explicit_ticks {
+            return Ok(());
+        }
+        let role = theme.tick_text_appearance(self.orientation());
+        let labels =
+            DisplayTick::visible_labels(source.axis.ticks.iter().map(|tick| &tick.label), role)?;
+        crate::layout::text::push_tick_labels(requirements, &owner, labels, role, Some(stage))
+    }
+
+    /// Intrinsic sizing for a finalized borrowed axis, using frozen exact
+    /// labels and title without rerunning supplier callbacks.
+    pub(super) fn frozen_borrowed_intrinsics(
+        &self,
+        theme: &TextRequestContext<'_, '_>,
+        source: &crate::layout::panel::FrozenPrimaryAxis,
+        root_request: crate::layout::RootRequest,
+    ) -> Result<AxisIntrinsics> {
+        let mut hard = MINIMUM_PANEL_SPAN;
+        let mut intrinsic = AxisIntrinsics {
+            range: (0., 1.),
+            hard,
+            preferred_span: hard,
+            preferred_width: hard,
+        };
+        if !self.visible {
+            return Ok(intrinsic);
+        }
+        let vertical = !self.side.is_horizontal();
+        let role = theme.tick_text_appearance(self.orientation());
+        let title = if self.parts.title {
+            self.borrowed_title_override()
+                .or(source.axis.label.as_ref())
+        } else {
+            None
+        };
+        if let Some(title) = title {
+            hard = Axis::title_minimum(theme, title, vertical)?.max(hard);
+        }
+        let major_labels = self.major_labels(theme);
+        let has_exact = source.axis.explicit_ticks;
+        if major_labels && has_exact {
+            hard = hard.max(Axis::exact_minimum(
+                theme,
+                source.axis.ticks.iter().map(|tick| &tick.label),
+                role,
+                usize::from(vertical),
+            )?);
+        }
+        intrinsic.hard = hard;
+        let natural_width = root_request.exact_width().is_none();
+        let natural_span = if vertical {
+            root_request.automatic_height()
+        } else {
+            natural_width
+        };
+        if !natural_span && !natural_width {
+            return Ok(intrinsic);
+        }
+
+        let labels = if major_labels && has_exact {
+            DisplayTick::visible_labels(source.axis.ticks.iter().map(|tick| &tick.label), role)?
+        } else {
+            Vec::new()
+        };
+        let deferred = major_labels && !has_exact;
+        if natural_span {
+            let ch = self.character_width(theme, &labels, title)?;
+            intrinsic.preferred_span = hard.max(
+                if ch == 0. && (deferred || !major_labels && (self.parts.ticks || self.parts.spine))
+                {
+                    66. * role.theme.get_font_size() / 2.
+                } else {
+                    66. * ch
+                },
+            );
+        }
+        if vertical && natural_width {
+            let extent = if !major_labels {
+                0.
+            } else if deferred {
+                self.deferred_gutter(theme)?
+            } else {
+                Axis::label_gutter(theme, labels, self.orientation())?
+            };
+            intrinsic.preferred_width = self.vertical_preference(
+                theme,
+                &VerticalPreference {
+                    ticks: true,
+                    label_extent: extent,
+                    explanation: None,
+                    title,
+                    fixed_labels: has_exact,
+                    has_minor_format: source.minor_has_format,
+                },
+            )?;
+        } else {
+            intrinsic.preferred_width = intrinsic.preferred_span;
+        }
+        Ok(intrinsic)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "standalone axis intrinsics compute hard minimum, natural span, and vertical gutter in one pass"

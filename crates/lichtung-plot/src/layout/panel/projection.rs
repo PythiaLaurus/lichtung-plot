@@ -151,6 +151,16 @@ impl Projection {
         panel: PixelRect,
         mapping: &super::BorrowedAxisMapping,
     ) -> Result<Self, crate::Error> {
+        Self::from_borrowed_mapping_with_categories(target_horizontal, panel, mapping, None)
+    }
+
+    /// Build a normalized 1D projection retaining the supplier category count.
+    pub(crate) fn from_borrowed_mapping_with_categories(
+        target_horizontal: bool,
+        panel: PixelRect,
+        mapping: &super::BorrowedAxisMapping,
+        category_count: Option<usize>,
+    ) -> Result<Self, crate::Error> {
         let unit = (0., 1.);
         let (x_range, y_range) = if target_horizontal {
             (mapping.scaled_range, unit)
@@ -191,7 +201,11 @@ impl Projection {
             x_range,
             y_range,
             pixel_box,
-            category_counts: [None; 2],
+            category_counts: if target_horizontal {
+                [category_count, None]
+            } else {
+                [None, category_count]
+            },
             transforms,
         })
     }
