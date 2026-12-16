@@ -180,6 +180,48 @@ def test_canvas_primary_read_keeps_plot_callbacks_and_isolates_siblings():
     assert left_scale() is None and left_tick() is None
 
 
+def test_inset_snapshots_child_roots_and_rejects_reentrant_rect_atomically():
+    events = []
+
+    def forward(value):
+        events.append(value)
+        return value * value if value >= 0.0 else -(value * value)
+
+    scale = AxisScale.function(
+        forward,
+        lambda value: value ** 0.5 if value >= 0.0 else -((-value) ** 0.5),
+    )
+    forward_ref = weakref.ref(forward)
+    child = scatter(x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 1.0]).x_scale(scale)
+    parent = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).size(500, 400)
+    parent.inset(child, rect=(0.2, 0.2, 0.6, 0.6))
+    child.x_scale(AxisScale.linear())
+    del child, scale, forward
+    gc.collect()
+    assert forward_ref() is not None
+    out = parent.render()
+    assert events
+    child_path = PanelPath.root().inset(0)
+    assert out.layout_report().rect(RectRef.panel(child_path)).width > 0
+
+    class Reentrant:
+        def __float__(self):
+            parent.theme(lp.Theme.publication())
+            return 0.5
+
+    other = scatter(x=[0.0, 1.0], y=[0.0, 1.0])
+    with pytest.raises(RuntimeError, match="stale"):
+        parent.inset(other, rect=(Reentrant(), 0.1, 0.4, 0.4))
+    assert parent.get_theme() == lp.Theme.publication()
+    rerendered = parent.render()
+    assert rerendered.layout_report().rect(RectRef.panel(child_path)).width > 0
+    with pytest.raises(DataError):
+        rerendered.layout_report().rect(RectRef.panel(PanelPath.root().inset(1)))
+    del parent, out, rerendered, other
+    gc.collect()
+    assert forward_ref() is None
+
+
 def test_shared_scale_group_rejects_structural_layer_edits_atomically():
     from lichtung_plot import Element, Layer
     from lichtung_plot.scales import ScaleChannel, ScaleRef

@@ -3,8 +3,12 @@
 import gc
 import weakref
 
-from lichtung_plot import Element, scatter
+import pytest
+
+from lichtung_plot import Color, Element, NumericFormat, scatter
+from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import BadgeLayout
+from lichtung_plot.scales import AlphaMapping
 
 
 class Tracker:
@@ -57,3 +61,60 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
     del attached
     gc.collect()
     assert selected_ref() is None
+
+
+def test_multigroup_legend_roots_follow_selected_group_and_build_once() -> None:
+    events = []
+
+    def build() -> Element:
+        events.append("build")
+        return Element.rect(0.0, 0.0, 12.0, 8.0)
+
+    def format_alpha(ctx):
+        events.append("format")
+        return ctx.format_builtin()
+
+    legend = Legend.groups([
+        LegendGroup.entries([
+            LegendEntry("key", LegendSymbol.build(build, key_size=(12.0, 8.0))),
+        ]),
+        LegendGroup.alpha(
+            AlphaMapping.linear((0.0, 1.0), (0.0, 1.0)),
+            LegendSymbol.fill(Color(16, 32, 48)),
+            examples=[0.0, 1.0],
+            format=NumericFormat.set_function(format_alpha),
+        ),
+    ])
+    build_ref, format_ref = weakref.ref(build), weakref.ref(format_alpha)
+    views = chart().component(legend, side="right", gap=5.0).copy().get_components()
+    del legend, build, format_alpha
+    gc.collect()
+    assert build_ref() is not None and format_ref() is not None
+
+    selected = views[0].get_legend().source[0]
+    del views
+    gc.collect()
+    assert build_ref() is not None and format_ref() is None and events == []
+
+    attached = chart().component(selected, side="left")
+    del selected
+    gc.collect()
+    assert build_ref() is not None
+    attached.render()
+    assert events == ["build"]
+    del attached
+    gc.collect()
+    assert build_ref() is None
+
+    failure = LookupError("original build failure")
+
+    def fail() -> Element:
+        raise failure
+
+    bad = chart().component(
+        LegendGroup.entries([LegendEntry("bad", LegendSymbol.build(fail))]),
+        side="left",
+    )
+    with pytest.raises(LookupError) as caught:
+        bad.preflight()
+    assert caught.value is failure

@@ -135,7 +135,7 @@ pub mod style;
 /// Authorable blank 2D drawing area (`Plot<kind::Drawing>`).
 pub type Drawing = Plot<kind::Drawing>;
 
-pub use builder::Plot;
+pub use builder::{InsetOptions, Plot};
 pub use canvas::Canvas;
 pub use elements::{Element, Layer};
 pub use error::{Error, Result};

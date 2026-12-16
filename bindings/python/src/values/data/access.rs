@@ -487,6 +487,11 @@ impl PyPanelPath {
             native: self.native.clone().marginal(region),
         })
     }
+    fn inset(&self, index: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.clone().inset(nonnegative_index(index)?),
+        })
+    }
 }
 
 #[pymethods]

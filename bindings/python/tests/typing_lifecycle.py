@@ -1,5 +1,6 @@
 """Static contracts for the installed lifecycle package; these functions do not run."""
 
+from typing import Literal
 from typing_extensions import assert_type
 from datetime import date, datetime, timedelta
 from io import BytesIO
@@ -187,6 +188,10 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(sc.text_annotation(note), Scatter)
     assert_type(heat.heatmap_null_row_annotation(HeatmapNullRowAnnotation("x", text)), Heatmap)
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
+    assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5)), Scatter)
+    assert_type(sc.inset(rain, rect=LayoutRect.pixels(0.0, 0.0, 80.0, 60.0)), Scatter)
+    assert_type(PanelPath.root().inset(0), PanelPath)
+    sc.inset("child", rect=(0.0, 0.0, 0.5, 0.5))  # type: ignore[arg-type]
     sc.get_line_width_label()  # type: ignore[attr-defined]
     line.get_color_label()  # type: ignore[attr-defined]
 
@@ -239,8 +244,27 @@ def axis_panel_contract(
     assert_type(item.gap, float)
     assert_type(item.get_element(), Element | None)
     assert_type(item.get_grid_lines(), GridLines | None)
+    assert_type(item.get_text(), Text | None)
+    assert_type(item.get_text_panel(), TextPanel | None)
+    assert_type(item.get_legend(), Legend | None)
+    assert_type(item.get_legend_group(), LegendGroup | None)
+    assert_type(item.get_legend_entry(), LegendEntry | None)
+    assert_type(item.get_legend_symbol(), LegendSymbol | None)
     assert_type(chart.component(item), Scatter)
     chart.component(item, side="left", gap=2.0)
+    text_rail = Text("side marker")
+    panel_rail = TextPanel("Panel title", "Panel body")
+    guide_group = LegendGroup.entries([
+        LegendEntry("key", LegendSymbol.fill(Color(16, 32, 48))),
+    ])
+    assert_type(chart.component(text_rail, side=side), Scatter)
+    assert_type(chart.component(panel_rail, side="bottom", gap=4.0), Scatter)
+    assert_type(chart.component(guide_group, side=side), Scatter)
+    assert_type(
+        chart.component(LegendEntry("key", LegendSymbol.fill()), side=side), Scatter
+    )
+    assert_type(chart.component(LegendSymbol.fill(), side=side), Scatter)
+    assert_type(chart.component(Legend.groups([guide_group]), side=side), Scatter)
     path = Path2D.rect(-2.0, 3.0, 8.0, 5.0)
     polygon = Polygon([(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)])
     multi = MultiPolygon([polygon])
@@ -490,6 +514,27 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.name_panel(0, 0, "overview"), Canvas)
     assert_type(canvas.slots(), tuple[PanelSlot, ...])
     assert_type(PanelPath.root().panel("overview"), PanelPath)
+    class PanelIndex:
+        def __index__(self) -> int:
+            return 0
+
+    assert_type(canvas.align("x", ["overview", (0, 1)]), Canvas)
+    assert_type(canvas.align("x", ["overview", (PanelIndex(), PanelIndex())]), Canvas)
+    assert_type(
+        canvas.align(AxisRef.x(), ["overview", (0, 1)], box="plot_area", edges="both"),
+        Canvas,
+    )
+    assert_type(
+        canvas.alignments(),
+        tuple[tuple[Literal["x", "y"], tuple[PanelPath, ...]], ...],
+    )
+    assert_type(canvas.clear_alignment("x"), Canvas)
+    assert_type(canvas.clear_alignment(AxisRef.y()), Canvas)
+    assert_type(canvas.clear_alignments(), Canvas)
+    canvas.align("x", ["overview", (0, 1)], box="panel")  # type: ignore[arg-type]
+    canvas.align("x", ["overview", (0, 1)], edges="left")  # type: ignore[arg-type]
+    canvas.align("z", ["overview", (0, 1)])  # type: ignore[arg-type]
+    canvas.clear_alignment("z")  # type: ignore[arg-type]
     assert_type(canvas.range_group("x", ["overview", (0, 1)]), Canvas)
     assert_type(canvas.panel("overview", plot, overwrite=True), Canvas)
     child = Canvas.grid(1, 2)

@@ -32,6 +32,104 @@ impl PlotDescription {
         Ok(())
     }
 
+    fn validate_inset_window_options(
+        &self,
+        source_window: Option<&crate::coordinates::AxisWindow2D>,
+    ) -> Result<(), Error> {
+        let Some(window) = source_window else {
+            return Ok(());
+        };
+        if !self.coordinates_spec().is_cartesian() {
+            return Err(Error::Data(
+                "inset source_window cannot project through a custom 2D coordinate transform"
+                    .into(),
+            ));
+        }
+        for side in 0..2 {
+            let (axis, spec, window) = if side == 0 {
+                ("x-axis", self.x_axis_spec(), window.get_x())
+            } else {
+                ("y-axis", self.y_axis_spec(), window.get_y())
+            };
+            if spec.scale.is_function() {
+                return Err(Error::Data(
+                    format!(
+                        "{axis}: inset source_window cannot be projected through a custom function scale without rerunning parent callbacks"
+                    )
+                    .into(),
+                ));
+            }
+            if self
+                .automatic_axis_category_values(self.kind(), side == 0)
+                .is_some()
+            {
+                return Err(Error::Data(
+                    format!("{axis}: inset source_window cannot address a categorical parent axis")
+                        .into(),
+                ));
+            }
+            let bounds = [window.lower(), window.upper()];
+            if let Some(kind) = self.temporal_axis_kind(side == 0) {
+                if bounds
+                    .iter()
+                    .any(|bound| bound.temporal_kind() != Some(kind))
+                {
+                    return Err(Error::Data(
+                        format!(
+                            "{axis}: inset source_window bounds must match the parent {} axis",
+                            kind.label()
+                        )
+                        .into(),
+                    ));
+                }
+            } else {
+                let (Some(lower), Some(upper)) = (bounds[0].as_numeric(), bounds[1].as_numeric())
+                else {
+                    return Err(Error::Data(
+                        format!(
+                            "{axis}: inset source_window requires numeric bounds for the parent numeric axis"
+                        )
+                        .into(),
+                    ));
+                };
+                for value in [lower, upper] {
+                    if spec.breaks.iter().any(|b| b.contains_open(value)) {
+                        return Err(Error::Data(
+                            format!(
+                                "{axis}: inset source_window coordinate {value} lies inside an open axis break"
+                            )
+                            .into(),
+                        ));
+                    }
+                    let projected = spec.scale.forward(value).map_err(|error| {
+                        Error::Data(
+                            format!(
+                                "{axis}: inset source_window coordinate {value} cannot be projected: {error}"
+                            )
+                            .into(),
+                        )
+                    })?;
+                    if !projected.is_finite() {
+                        return Err(Error::Data(
+                            format!(
+                                "{axis}: inset source_window coordinate {value} projected to a non-finite parent coordinate"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_inset_options(
+        &self,
+        options: &crate::InsetOptions,
+    ) -> Result<(), Error> {
+        self.validate_inset_window_options(options.source_window.as_ref())
+    }
+
     pub(crate) fn validate_configuration(&self, kind: PlotKind) -> Result<(), Error> {
         if self.insets_spec().is_empty() {
             return self.validate_own_configuration(kind);
@@ -54,6 +152,7 @@ impl PlotDescription {
             }
             plot.validate_own_configuration(plot_kind)?;
             for inset in plot.insets_spec().iter().rev() {
+                plot.validate_inset_window_options(inset.source_window.as_ref())?;
                 crate::layout::fit::reserve_growth(&mut stack, 1, "inset validation stack")?;
                 stack.push((&inset.child, inset.child.kind(), true));
             }
@@ -191,9 +290,20 @@ impl PlotDescription {
         self.validate_interval_configuration(kind)?;
         self.validate_facet_configuration()?;
         self.validate_supplemental_configuration(kind)?;
-        if !self.element_components_spec().is_empty() && self.has_facets() {
+        if self.has_rail_components() && self.has_facets() {
+            if !self.element_components_spec().is_empty() {
+                return Err(Error::Data(
+                    "Plot Element component rails are not yet supported on faceted plots".into(),
+                ));
+            }
             return Err(Error::Data(
-                "Plot Element component rails are not yet supported on faceted plots".into(),
+                "Plot Text, TextPanel and guide component rails are not yet supported on faceted plots"
+                    .into(),
+            ));
+        }
+        if !self.fixed_components_spec().is_empty() && self.has_facets() {
+            return Err(Error::Data(
+                "Plot fixed component rails are not yet supported on faceted plots".into(),
             ));
         }
         if !self.grid_lines_spec().is_empty() {

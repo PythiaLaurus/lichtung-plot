@@ -188,7 +188,7 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
                 .collect::<Vec<_>>();
             assert_eq!(sections.len(), 3);
             assert!(sections.iter().all(|section| section.entries.len() == 5
-                && section.sources[0].glyphs[0].members.len() == 2));
+                && section.sources()[0].glyphs[0].members.len() == 2));
             let invalid_histogram = histogram.kde(
                 NumericValues::new("x", [-2.0, 2.0]),
                 NumericValues::new("density", [f64::INFINITY, 0.5]),

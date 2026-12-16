@@ -1449,6 +1449,15 @@ impl ContinuousColorScale {
         cloned.domain = None;
         cloned
     }
+
+    /// Clone the resolved selection without retaining user normalization callbacks.
+    pub(crate) fn without_callbacks(&self) -> Self {
+        let mut cloned = self.clone();
+        if matches!(cloned.normalization, Normalization::Function(_)) {
+            cloned.normalization = Normalization::Linear;
+        }
+        cloned
+    }
     /// Replace a diverging center; reject non-diverging kind or an excluding exact domain.
     pub fn center(mut self, value: f64) -> Result<Self> {
         let ContinuousSelection::Diverging { center, .. } = &mut self.selection else {

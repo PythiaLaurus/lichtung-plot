@@ -1,6 +1,6 @@
 //! Canvas-owned TextPanel content uses the active quantized sequence producer.
 
-use super::{PanelProse, TextPanelPlan};
+use super::{PanelProseRef, TextPanelPlan};
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
     allocate_grid_axis, nearest_spatial_quanta, FitKind, GridRequirement, TrackSpec,
@@ -22,7 +22,7 @@ fn pixels(quanta: i64) -> f64 {
     quanta as f64 / 1024.0
 }
 
-impl PanelProse {
+impl<'prose> PanelProseRef<'prose> {
     pub(crate) fn append_census_requirements(
         &self,
         request: &crate::text::TextRequestContext<'_, '_>,
@@ -41,13 +41,13 @@ impl PanelProse {
             (
                 AddressRole::TextPanelTitle,
                 PreparedTextRole::Header,
-                self.title.as_ref(),
+                self.title,
                 typography.get_text_panel_title(),
             ),
             (
                 AddressRole::TextPanelBody,
                 PreparedTextRole::Body,
-                Some(&self.body),
+                Some(self.body),
                 typography.get_body(),
             ),
         ] {
@@ -68,11 +68,13 @@ impl PanelProse {
     fn appearances<'a>(
         &'a self,
         theme: &'a crate::theme::ResolvedTheme,
-    ) -> (Option<TextAppearance<'a>>, TextAppearance<'a>) {
+    ) -> (Option<TextAppearance<'a>>, TextAppearance<'a>)
+    where
+        'prose: 'a,
+    {
         let roles = theme.typography.get_composition();
         (
             self.title
-                .as_ref()
                 .map(|text| text.appearance(roles.get_text_panel_title())),
             self.body.appearance(roles.get_body()),
         )
@@ -82,7 +84,10 @@ impl PanelProse {
         &'a self,
         theme: &'a TextRequestContext<'_, 'src>,
         panel: Option<&FitScope>,
-    ) -> Result<(Option<PanelRow<'a, 'src>>, PanelRow<'a, 'src>), Error> {
+    ) -> Result<(Option<PanelRow<'a, 'src>>, PanelRow<'a, 'src>), Error>
+    where
+        'prose: 'a,
+    {
         let (title, body) = self.appearances(theme);
         let row =
             |text: &'a crate::Text, style: TextAppearance<'a>, owner, role| -> Result<_, Error> {
@@ -101,14 +106,13 @@ impl PanelProse {
             };
         Ok((
             self.title
-                .as_ref()
                 .zip(title)
                 .map(|(text, style)| {
                     row(text, style, "text panel title", AddressRole::TextPanelTitle)
                 })
                 .transpose()?,
             row(
-                &self.body,
+                self.body,
                 body,
                 "text panel body",
                 AddressRole::TextPanelBody,
@@ -279,24 +283,19 @@ pub(crate) struct TextPanelIntrinsics {
 
 impl TextPanelIntrinsics {
     pub(crate) fn prepare(
-        source: &PanelProse,
+        source: PanelProseRef<'_>,
         theme: &crate::text::TextRequestContext<'_, '_>,
     ) -> Result<Self, Error> {
         let (title_style, body_style) = source.appearances(theme);
         let title = source
             .title
-            .as_ref()
             .zip(title_style)
             .map(|(text, style)| {
                 fit::authored_widths(theme, text, style, "text panel title intrinsics")
             })
             .transpose()?;
-        let body = fit::authored_widths(
-            theme,
-            &source.body,
-            body_style,
-            "text panel body intrinsics",
-        )?;
+        let body =
+            fit::authored_widths(theme, source.body, body_style, "text panel body intrinsics")?;
         let lengths = theme.text_panel_lengths(
             title_style.map(|style| style.theme.get_font_size()),
             body_style.theme.get_font_size(),
@@ -410,7 +409,7 @@ impl TextPanelIntrinsics {
 }
 
 pub(crate) fn natural_height(
-    source: &PanelProse,
+    source: PanelProseRef<'_>,
     width: f64,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<f64, Error> {
@@ -439,7 +438,7 @@ pub(crate) fn natural_height(
 }
 
 pub(crate) fn standalone_measure(
-    source: &PanelProse,
+    source: PanelProseRef<'_>,
     cell: PixelRect,
     theme: &crate::text::TextRequestContext<'_, '_>,
     intrinsics: TextPanelIntrinsics,
@@ -452,7 +451,7 @@ pub(crate) fn standalone_measure(
 
 impl TextPanelPlan {
     pub(super) fn measure(
-        source: &PanelProse,
+        source: PanelProseRef<'_>,
         index: usize,
         cell: PixelRect,
         theme: &crate::text::TextRequestContext<'_, '_>,
@@ -585,7 +584,7 @@ mod tests {
             .unwrap();
         let request =
             crate::text::TextLayout::default().fit(crate::text::TextFit::shrink_to(2.0).unwrap());
-        let source = crate::layout::TextPanel::new(
+        let source: crate::canvas::PanelProse = crate::layout::TextPanel::new(
             crate::Text::new("A")
                 .style(style.clone())
                 .layout(request.clone()),
@@ -593,13 +592,13 @@ mod tests {
         )
         .unwrap()
         .into();
-        let intrinsics = TextPanelIntrinsics::prepare(&source, &theme).unwrap();
+        let intrinsics = TextPanelIntrinsics::prepare(source.as_ref(), &theme).unwrap();
         let lengths = theme.text_panel_lengths(Some(10.0), 10.0).unwrap();
         let reserve =
             crate::theme::composition::hard(&lengths.padding.vertical().add_length(&lengths.gap))
                 .unwrap();
         let plan = TextPanelPlan::measure(
-            &source,
+            source.as_ref(),
             0,
             PixelRect::new(0.0, 160.0, 0.0, reserve + 20.0),
             &theme,
