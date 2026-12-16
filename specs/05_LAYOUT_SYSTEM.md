@@ -204,6 +204,21 @@ All-max remainder is trailing parent slack unless full coverage is required, whi
 misses. Recheck spans after shrink; failure does not invoke another allocator.
 Natural dimension uses preferred/content vector, not surplus up to a bound.
 
+Canvas `row_track` and `column_track` replace an undeclared track's ordinary
+content-stretching behavior with one `TrackSize`: `natural` keeps content hard and
+preferred sizes without absorbing surplus; `fixed(px)` holds one exact
+minimum/preferred/maximum; `minmax(min,max)` bounds a content-preferred track and
+caps soft demand; `weight(w)` retains its hard minimum and shares only surplus with
+other weighted or undeclared flexible tracks, proportional to weight and rounded by
+largest remainder. Fixed and content burdens are satisfied before weighted surplus,
+and weights never enlarge fixed/minmax bounds. Spans raise only eligible tracks and
+redistribute remaining deficit after caps; fixed tracks never grow. Any explicit
+declaration on an axis allows trailing slack instead of requiring full coverage.
+Root requests, gaps, headers, nested Canvas allocation and responsive reflow use the
+same allocated tracks. Track declarations conflicting with fixed `Canvas::split`
+cut positions reject with axis and index; complete and style recipe capture reject
+declarations they cannot represent.
+
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
 Declared Canvas/facet tracks have hard 1 quantum and preferred one
 owner-local font-size em: Canvas `composition_header`, Plot `facet_header`;

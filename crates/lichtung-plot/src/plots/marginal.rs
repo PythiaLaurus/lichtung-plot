@@ -586,6 +586,8 @@ pub(crate) fn natural_body_height(
             preferred: preferred.max(min),
             max: None,
             flexible: true,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         })
     };
     let quarter = i64::try_from((i128::from(preference.body_quanta.0) + 3) / 4)
@@ -676,6 +678,8 @@ pub(crate) fn measure(
             preferred: preferred.max(min),
             max: None,
             flexible: true,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         })
     };
     let quarter = |value: i64| -> Result<i64, Error> {

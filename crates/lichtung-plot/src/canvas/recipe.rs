@@ -682,6 +682,11 @@ impl Canvas {
                 "{path}: Canvas::split cut declarations are not supported in recipes"
             )));
         }
+        if self.has_track_declarations() {
+            return Err(invalid(format!(
+                "{path}: Canvas track size declarations are not supported in recipes"
+            )));
+        }
         Ok(())
     }
 

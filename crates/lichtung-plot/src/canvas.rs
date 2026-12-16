@@ -804,6 +804,8 @@ pub struct Canvas {
     guide_text_layouts: [Option<crate::text::TextLayout>; 3],
     rows: usize,
     columns: usize,
+    row_tracks: Vec<Option<crate::layout::TrackSize>>,
+    column_tracks: Vec<Option<crate::layout::TrackSize>>,
     x_cuts: Vec<crate::layout::PositionComponent>,
     y_cuts: Vec<crate::layout::PositionComponent>,
     placements: Arc<placement::Placements>,
@@ -854,6 +856,8 @@ impl Canvas {
             rows: 0,
             guide_text_layouts: [None, None, None],
             columns: 0,
+            row_tracks: Vec::new(),
+            column_tracks: Vec::new(),
             x_cuts: Vec::new(),
             y_cuts: Vec::new(),
             placements: Arc::new(placement::Placements::free()),
@@ -888,10 +892,22 @@ impl Canvas {
                 "canvas grid rows and columns must both be greater than zero".into(),
             ));
         }
+        let mut row_tracks = Vec::new();
+        crate::layout::fit::reserve(&mut row_tracks, rows, "Canvas row track declarations")?;
+        row_tracks.resize(rows, None);
+        let mut column_tracks = Vec::new();
+        crate::layout::fit::reserve(
+            &mut column_tracks,
+            columns,
+            "Canvas column track declarations",
+        )?;
+        column_tracks.resize(columns, None);
         Ok(Self {
             rows,
             guide_text_layouts: [None, None, None],
             columns,
+            row_tracks,
+            column_tracks,
             x_cuts: Vec::new(),
             y_cuts: Vec::new(),
             placements: Arc::new(placement::Placements::new(rows, columns)?),
@@ -977,6 +993,131 @@ impl Canvas {
     #[must_use]
     pub fn get_y_cuts(&self) -> &[crate::layout::PositionComponent] {
         &self.y_cuts
+    }
+
+    /// Declare the sizing policy of one zero-based Canvas column track.
+    ///
+    /// Explicit declarations replace that track's ordinary content-stretching
+    /// behavior. Cut axes from Canvas::split have fixed cut positions and reject
+    /// overlapping track declarations.
+    pub fn column_track(
+        mut self,
+        index: usize,
+        size: crate::layout::TrackSize,
+    ) -> Result<Self, Error> {
+        if !self.placements.is_grid() {
+            return Err(Error::Data(
+                "Canvas::free() has no grid columns for column_track()".into(),
+            ));
+        }
+        if index >= self.columns {
+            return Err(Error::Data(
+                format!(
+                    "Canvas column_track index {index} out of bounds (canvas has {} columns)",
+                    self.columns
+                )
+                .into(),
+            ));
+        }
+        if !self.x_cuts.is_empty() {
+            return Err(Error::Data(
+                format!(
+                    "Canvas column_track {index} cannot override declared x_cuts; split cut positions are fixed"
+                )
+                .into(),
+            ));
+        }
+        self.column_tracks[index] = Some(size);
+        Ok(self)
+    }
+
+    /// Declare the sizing policy of one zero-based Canvas row track.
+    pub fn row_track(
+        mut self,
+        index: usize,
+        size: crate::layout::TrackSize,
+    ) -> Result<Self, Error> {
+        if !self.placements.is_grid() {
+            return Err(Error::Data(
+                "Canvas::free() has no grid rows for row_track()".into(),
+            ));
+        }
+        if index >= self.rows {
+            return Err(Error::Data(
+                format!(
+                    "Canvas row_track index {index} out of bounds (canvas has {} rows)",
+                    self.rows
+                )
+                .into(),
+            ));
+        }
+        if !self.y_cuts.is_empty() {
+            return Err(Error::Data(
+                format!(
+                    "Canvas row_track {index} cannot override declared y_cuts; split cut positions are fixed"
+                )
+                .into(),
+            ));
+        }
+        self.row_tracks[index] = Some(size);
+        Ok(self)
+    }
+
+    pub(crate) fn has_track_declarations(&self) -> bool {
+        self.row_tracks.iter().any(Option::is_some)
+            || self.column_tracks.iter().any(Option::is_some)
+    }
+
+    /// Read the declared sizing policy of one zero-based column track.
+    #[must_use]
+    pub fn get_column_track(&self, index: usize) -> Option<crate::layout::TrackSize> {
+        self.column_tracks.get(index).copied().flatten()
+    }
+
+    /// Read the declared sizing policy of one zero-based row track.
+    #[must_use]
+    pub fn get_row_track(&self, index: usize) -> Option<crate::layout::TrackSize> {
+        self.row_tracks.get(index).copied().flatten()
+    }
+
+    /// Clear one declared column-track policy, restoring ordinary track behavior.
+    pub fn clear_column_track(mut self, index: usize) -> Result<Self, Error> {
+        if !self.placements.is_grid() {
+            return Err(Error::Data(
+                "Canvas::free() has no grid columns for clear_column_track()".into(),
+            ));
+        }
+        let Some(track) = self.column_tracks.get_mut(index) else {
+            return Err(Error::Data(
+                format!(
+                    "Canvas clear_column_track index {index} out of bounds (canvas has {} columns)",
+                    self.columns
+                )
+                .into(),
+            ));
+        };
+        *track = None;
+        Ok(self)
+    }
+
+    /// Clear one declared row-track policy, restoring ordinary track behavior.
+    pub fn clear_row_track(mut self, index: usize) -> Result<Self, Error> {
+        if !self.placements.is_grid() {
+            return Err(Error::Data(
+                "Canvas::free() has no grid rows for clear_row_track()".into(),
+            ));
+        }
+        let Some(track) = self.row_tracks.get_mut(index) else {
+            return Err(Error::Data(
+                format!(
+                    "Canvas clear_row_track index {index} out of bounds (canvas has {} rows)",
+                    self.rows
+                )
+                .into(),
+            ));
+        };
+        *track = None;
+        Ok(self)
     }
 
     /// Whether this cell is a declared slot's own anchor, regardless of content.
@@ -2593,6 +2734,18 @@ impl Canvas {
             }
         }
         let _ = self.reconcile_all_scale_groups(&self.scale_groups)?;
+        if !self.x_cuts.is_empty() && self.column_tracks.iter().any(Option::is_some) {
+            return Err(Error::Data(
+                "Canvas column track declarations conflict with declared x_cuts; split cut positions are fixed"
+                    .into(),
+            ));
+        }
+        if !self.y_cuts.is_empty() && self.row_tracks.iter().any(Option::is_some) {
+            return Err(Error::Data(
+                "Canvas row track declarations conflict with declared y_cuts; split cut positions are fixed"
+                    .into(),
+            ));
+        }
         self.validate_row_titles()?;
         for placement in self.slot_placements.iter() {
             let (owner, row, column) = placement.slot_borrow()?;

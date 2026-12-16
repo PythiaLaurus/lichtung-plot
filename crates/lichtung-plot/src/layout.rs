@@ -19,7 +19,7 @@ mod layout_rect;
 mod length;
 mod paint;
 pub use layout_rect::{FreePanel, FreePanelTarget, LayoutRect};
-pub use length::{GridGap, Insets, Length, LengthUnit};
+pub use length::{GridGap, Insets, Length, LengthUnit, TrackSize};
 pub(crate) use length::{GridGapPixels, ResolvedInsets};
 pub use paint::{BoundaryRef, PaintBatch, PaintBatchRef, PaintRole};
 pub(crate) mod panel;

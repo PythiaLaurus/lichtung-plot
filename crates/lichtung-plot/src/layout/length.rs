@@ -183,6 +183,72 @@ impl Insets {
     }
 }
 
+/// Authored sizing policy for one grid track.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TrackSize {
+    /// Size the track from its content's natural demand.
+    Natural,
+    /// Keep the track at an exact CSS-pixel size.
+    Fixed(f64),
+    /// Share remaining space in proportion to the authored positive weight.
+    Weight(f64),
+    /// Bound a content-sized track between minimum and maximum CSS pixels.
+    MinMax {
+        /// Nonnegative minimum CSS pixels.
+        minimum: f64,
+        /// Maximum CSS pixels, at least the minimum.
+        maximum: f64,
+    },
+}
+
+fn track_pixels(value: f64, owner: &str) -> Result<f64> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(Error::Data(
+            format!("{owner} CSS pixels must be finite and nonnegative").into(),
+        ));
+    }
+    let normalized = if value == 0.0 { 0.0 } else { value };
+    crate::layout::kernel::nearest_spatial_quanta(normalized).map_err(|_| {
+        Error::Data(format!("{owner} CSS pixels are not representable in layout quanta").into())
+    })?;
+    Ok(normalized)
+}
+
+impl TrackSize {
+    /// Content-sized natural track; it does not absorb surplus space.
+    #[must_use]
+    pub const fn natural() -> Self {
+        Self::Natural
+    }
+
+    /// Exact fixed CSS-pixel track.
+    pub fn fixed(css_px: f64) -> Result<Self> {
+        Ok(Self::Fixed(track_pixels(css_px, "TrackSize::fixed")?))
+    }
+
+    /// Weighted track that shares only the space left after other burdens.
+    pub fn weight(weight: f64) -> Result<Self> {
+        if !weight.is_finite() || weight <= 0.0 {
+            return Err(Error::Data(
+                "TrackSize::weight requires a finite positive weight".into(),
+            ));
+        }
+        Ok(Self::Weight(weight))
+    }
+
+    /// Content-sized track constrained between a minimum and maximum.
+    pub fn minmax(min_px: f64, max_px: f64) -> Result<Self> {
+        let minimum = track_pixels(min_px, "TrackSize::minmax minimum")?;
+        let maximum = track_pixels(max_px, "TrackSize::minmax maximum")?;
+        if minimum > maximum {
+            return Err(Error::Data(
+                "TrackSize::minmax requires minimum <= maximum".into(),
+            ));
+        }
+        Ok(Self::MinMax { minimum, maximum })
+    }
+}
+
 /// The independent space between rows and between columns of a grid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GridGap {

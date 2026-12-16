@@ -6,11 +6,65 @@ use crate::layout::ComponentAddress;
 use crate::Error;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TrackSizing {
+    Legacy,
+    Natural,
+    Fixed,
+    MinMax,
+    Weight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TrackSpec {
     pub min: i64,
     pub preferred: i64,
     pub max: Option<i64>,
     pub flexible: bool,
+    pub sizing: TrackSizing,
+    pub weight: f64,
+}
+
+impl TrackSpec {
+    fn is_legacy(self) -> bool {
+        self.sizing == TrackSizing::Legacy
+    }
+
+    fn shrinkable(self) -> bool {
+        match self.sizing {
+            TrackSizing::Legacy => self.flexible,
+            TrackSizing::Natural | TrackSizing::MinMax => true,
+            TrackSizing::Fixed | TrackSizing::Weight => false,
+        }
+    }
+
+    fn raises_span(self, hard: bool) -> bool {
+        match self.sizing {
+            TrackSizing::Legacy => self.flexible,
+            TrackSizing::Natural | TrackSizing::MinMax => true,
+            TrackSizing::Weight => hard,
+            TrackSizing::Fixed => false,
+        }
+    }
+
+    fn growth_weight(self) -> f64 {
+        if self.sizing == TrackSizing::Weight {
+            self.weight
+        } else {
+            1.0
+        }
+    }
+
+    fn surplus_weight(self) -> Option<f64> {
+        match self.sizing {
+            TrackSizing::Legacy if self.flexible => Some(1.0),
+            TrackSizing::Weight => Some(self.weight),
+            _ => None,
+        }
+    }
+
+    fn raises_preferred(self) -> bool {
+        self.sizing != TrackSizing::Weight
+    }
 }
 
 #[derive(Debug)]
@@ -30,6 +84,12 @@ pub(crate) struct GridRequirement<'a> {
     pub address: &'a ComponentAddress,
 }
 
+struct TrackShare {
+    index: usize,
+    cap: i64,
+    weight: f64,
+}
+
 fn admitted<T>(count: usize) -> Result<Vec<T>, Error> {
     let mut values = Vec::new();
     crate::operation::check()?;
@@ -41,6 +101,182 @@ fn admitted<T>(count: usize) -> Result<Vec<T>, Error> {
 
 fn checked(value: i128) -> Result<i64, Error> {
     i64::try_from(value).map_err(|_| Error::Render("track length overflowed layout quanta".into()))
+}
+
+fn check_cancellation(index: usize) -> Result<(), Error> {
+    if index.is_multiple_of(256) {
+        crate::operation::check()?;
+    }
+    Ok(())
+}
+
+/// Distribute integer quanta among capped shares proportional to finite positive
+/// weights, in O(n log n), with deterministic largest-remainder rounding.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::too_many_lines,
+    reason = "layout quanta are bounded by root dimensions and weights are normalized before proportional shares"
+)]
+fn distribute_quanta(total: i64, shares: &[TrackShare]) -> Result<(Vec<i64>, i64), Error> {
+    if total < 0 {
+        return Err(Error::Render(
+            "track distribution requires nonnegative quanta".into(),
+        ));
+    }
+    let count = shares.len();
+    let mut grants = admitted(count)?;
+    grants.resize(count, 0_i64);
+    if count == 0 || total == 0 {
+        return Ok((grants, total));
+    }
+    let mut max_weight = 0.0_f64;
+    for (index, share) in shares.iter().enumerate() {
+        check_cancellation(index)?;
+        if share.cap < 0 {
+            return Err(Error::Render(
+                "track share headroom must be nonnegative".into(),
+            ));
+        }
+        if !share.weight.is_finite() || share.weight <= 0.0 {
+            return Err(Error::Render(
+                "Grid track weight must be finite and positive".into(),
+            ));
+        }
+        max_weight = max_weight.max(share.weight);
+    }
+    let mut weights = admitted(count)?;
+    for (index, share) in shares.iter().enumerate() {
+        check_cancellation(index)?;
+        let normalized = share.weight / max_weight;
+        if !normalized.is_finite() {
+            return Err(Error::Render(
+                "Grid track weight ratio overflowed layout arithmetic".into(),
+            ));
+        }
+        weights.push(if normalized == 0.0 {
+            f64::MIN_POSITIVE
+        } else {
+            normalized
+        });
+    }
+    let mut order = admitted(count)?;
+    order.extend(0..count);
+    order.sort_unstable_by(|&left, &right| {
+        let left_ratio = shares[left].cap as f64 / weights[left];
+        let right_ratio = shares[right].cap as f64 / weights[right];
+        left_ratio
+            .total_cmp(&right_ratio)
+            .then_with(|| shares[left].index.cmp(&shares[right].index))
+    });
+    let suffix_len = count
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("track share count overflowed".into()))?;
+    let mut suffix = admitted(suffix_len)?;
+    suffix.resize(suffix_len, 0.0_f64);
+    let mut sum = 0.0_f64;
+    for position in (0..count).rev() {
+        check_cancellation(position)?;
+        sum += weights[order[position]];
+        if !sum.is_finite() {
+            return Err(Error::Render(
+                "Grid track weight sum overflowed layout arithmetic".into(),
+            ));
+        }
+        suffix[position] = sum;
+    }
+    let mut remaining = i128::from(total);
+    let mut next = 0usize;
+    while next < count {
+        check_cancellation(next)?;
+        if remaining <= 0 {
+            break;
+        }
+        let share_index = order[next];
+        let share = &shares[share_index];
+        let share_weight = weights[share_index];
+        let suffix_weight = suffix[next];
+        let capped = (share.cap as f64) * suffix_weight < share_weight * (remaining as f64);
+        if !capped {
+            break;
+        }
+        grants[share_index] = share.cap;
+        remaining -= i128::from(share.cap);
+        next += 1;
+    }
+    let remaining = checked(remaining)?;
+    if next == count {
+        return Ok((grants, remaining));
+    }
+    if remaining == 0 {
+        return Ok((grants, 0));
+    }
+    let active_weight = suffix[next];
+    if !(active_weight.is_finite() && active_weight > 0.0) {
+        return Err(Error::Render(
+            "Grid track active weight sum is invalid".into(),
+        ));
+    }
+    let active_count = count - next;
+    let mut remainders = admitted(active_count)?;
+    let mut floor_sum = 0_i128;
+    for (position, &share_index) in order.iter().enumerate().skip(next) {
+        check_cancellation(position)?;
+        let share = &shares[share_index];
+        let exact = (remaining as f64) * (weights[share_index] / active_weight);
+        if !exact.is_finite() {
+            return Err(Error::Render(
+                "Grid track weighted share overflowed layout arithmetic".into(),
+            ));
+        }
+        let raw_floor = exact.floor();
+        let floor = i64::try_from(raw_floor as i128)
+            .map_err(|_| Error::Render("Grid track share overflowed".into()))?
+            .clamp(0, share.cap);
+        let fraction = if floor < share.cap {
+            (exact - raw_floor).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        grants[share_index] = floor;
+        floor_sum += i128::from(floor);
+        remainders.push((fraction, share.index, share_index));
+    }
+    let leftover = i128::from(remaining) - floor_sum;
+    if leftover < 0
+        || leftover
+            > i128::try_from(active_count)
+                .map_err(|_| Error::Render("Grid track active share count overflowed".into()))?
+    {
+        return Err(Error::Render(
+            "weighted track rounding overflowed allocation".into(),
+        ));
+    }
+    let mut leftover = i64::try_from(leftover)
+        .map_err(|_| Error::Render("Grid track rounding overflowed".into()))?;
+    remainders.sort_unstable_by(|left, right| {
+        right
+            .0
+            .total_cmp(&left.0)
+            .then_with(|| left.1.cmp(&right.1))
+    });
+    if leftover > 0 {
+        for &(_, _, share_index) in &remainders {
+            if leftover == 0 {
+                break;
+            }
+            if grants[share_index] < shares[share_index].cap {
+                grants[share_index] = checked(i128::from(grants[share_index]) + 1)?;
+                leftover -= 1;
+            }
+        }
+    }
+    if leftover != 0 {
+        return Err(Error::Render(
+            "weighted track rounding left undistributed quanta".into(),
+        ));
+    }
+    Ok((grants, 0))
 }
 
 /// Allocate once in canonical order. Excess after all maxima is visible parent
@@ -55,7 +291,6 @@ pub(crate) fn allocate_tracks(
     insets: [i64; 2],
     gap: i64,
     require_full: bool,
-
     scope: &FitScope,
 ) -> Result<FitOutcome<TrackAllocation>, Error> {
     if total < 0 || gap < 0 || insets.into_iter().any(|inset| inset < 0) {
@@ -63,30 +298,37 @@ pub(crate) fn allocate_tracks(
             "track constraints must be nonnegative".into(),
         ));
     }
-    let mut sizes = admitted(specs.len())?;
-    let mut flexible = admitted(specs.len())?;
+    let count = specs.len();
+    let mut sizes = admitted(count)?;
+    let mut shrinkable = admitted(count)?;
     let mut inflexible_total = 0_i128;
     let mut flexible_min = 0_i128;
     let mut flexible_preferred = 0_i128;
     for (index, spec) in specs.iter().enumerate() {
+        check_cancellation(index)?;
         if spec.min < 0 || spec.preferred < spec.min || spec.max.is_some_and(|max| max < spec.min) {
             return Err(Error::Render(
                 "inconsistent track minimum, preference, or maximum".into(),
+            ));
+        }
+        if spec.sizing == TrackSizing::Weight && (!spec.weight.is_finite() || spec.weight <= 0.0) {
+            return Err(Error::Render(
+                "Grid track weight must be finite and positive".into(),
             ));
         }
         let preferred = spec
             .max
             .map_or(spec.preferred, |max| spec.preferred.min(max));
         sizes.push(preferred);
-        if spec.flexible {
-            flexible.push(index);
+        if spec.shrinkable() {
+            shrinkable.push(index);
             flexible_min += i128::from(spec.min);
             flexible_preferred += i128::from(preferred);
         } else {
             inflexible_total += i128::from(preferred);
         }
     }
-    let gaps = i128::try_from(specs.len().saturating_sub(1))
+    let gaps = i128::try_from(count.saturating_sub(1))
         .map_err(|_| Error::Render("track gap count overflowed".into()))?
         .checked_mul(i128::from(gap))
         .ok_or_else(|| Error::Render("track gaps overflowed".into()))?;
@@ -102,15 +344,25 @@ pub(crate) fn allocate_tracks(
     if remainder < flexible_preferred {
         let deficit = checked(flexible_preferred - remainder)?;
         let capacity = checked(flexible_preferred - flexible_min)?;
-        let mut remainders = admitted(flexible.len())?;
+        if capacity <= 0 {
+            return Err(Error::Render(
+                "proportional track shrink has no feasible capacity".into(),
+            ));
+        }
+        let mut remainders = admitted(shrinkable.len())?;
         let mut spent = 0_i64;
-        for &index in &flexible {
+        for &index in &shrinkable {
+            check_cancellation(index)?;
             let cap = sizes[index] - specs[index].min;
             let numerator = u128::try_from(deficit)
-                .unwrap()
-                .checked_mul(u128::try_from(cap).unwrap())
+                .map_err(|_| Error::Render("proportional shrink overflowed".into()))?
+                .checked_mul(
+                    u128::try_from(cap)
+                        .map_err(|_| Error::Render("proportional shrink overflowed".into()))?,
+                )
                 .ok_or_else(|| Error::Render("proportional shrink overflowed".into()))?;
-            let denominator = u128::try_from(capacity).unwrap();
+            let denominator = u128::try_from(capacity)
+                .map_err(|_| Error::Render("proportional shrink overflowed".into()))?;
             let whole = i64::try_from(numerator / denominator)
                 .map_err(|_| Error::Render("proportional shrink overflowed".into()))?;
             sizes[index] -= whole;
@@ -119,7 +371,6 @@ pub(crate) fn allocate_tracks(
                 .ok_or_else(|| Error::Render("proportional shrink overflowed".into()))?;
             remainders.push((numerator % denominator, index));
         }
-
         remainders.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         let mut leftover = deficit - spent;
         for &(_, index) in &remainders {
@@ -138,31 +389,54 @@ pub(crate) fn allocate_tracks(
         }
     } else {
         let mut surplus = checked(remainder - flexible_preferred)?;
-        let mut active = admitted(flexible.len())?;
-        active.extend(flexible);
-        while surplus > 0 && !active.is_empty() {
-            let count = i64::try_from(active.len())
-                .map_err(|_| Error::Render("track count overflowed".into()))?;
-            let quotient = surplus / count;
-            let remainder = surplus % count;
-            let mut spent = 0_i64;
-            for (order, &index) in active.iter().enumerate() {
-                let order = i64::try_from(order)
-                    .map_err(|_| Error::Render("track index overflowed".into()))?;
-                let grant = quotient + i64::from(order < remainder);
-                let headroom = specs[index]
+        let mut shares = admitted(count)?;
+        for (index, spec) in specs.iter().enumerate() {
+            check_cancellation(index)?;
+            if let Some(weight) = spec.surplus_weight() {
+                let cap = spec
                     .max
-                    .map_or(i64::MAX - sizes[index], |max| max - sizes[index]);
-                let grant = grant.min(headroom);
-                sizes[index] = sizes[index]
-                    .checked_add(grant)
-                    .ok_or_else(|| Error::Render("track surplus overflowed".into()))?;
-                spent = spent
-                    .checked_add(grant)
-                    .ok_or_else(|| Error::Render("track surplus overflowed".into()))?;
+                    .map_or(i64::MAX.checked_sub(sizes[index]), |max| {
+                        Some(max - sizes[index])
+                    })
+                    .ok_or_else(|| Error::Render("track surplus headroom overflowed".into()))?;
+                shares.push(TrackShare { index, cap, weight });
             }
-            surplus -= spent;
-            active.retain(|&index| specs[index].max.is_none_or(|max| sizes[index] < max));
+        }
+        let weighted = shares.iter().any(|share| !specs[share.index].is_legacy());
+        if surplus > 0 && !shares.is_empty() && weighted {
+            let (grants, leftover) = distribute_quanta(surplus, &shares)?;
+            for (share, grant) in shares.iter().zip(grants) {
+                sizes[share.index] = checked(i128::from(sizes[share.index]) + i128::from(grant))?;
+            }
+            surplus = leftover;
+        } else if surplus > 0 && !shares.is_empty() {
+            let mut active = admitted(shares.len())?;
+            active.extend(shares.iter().map(|share| share.index));
+            while surplus > 0 && !active.is_empty() {
+                let count = i64::try_from(active.len())
+                    .map_err(|_| Error::Render("track count overflowed".into()))?;
+                let quotient = surplus / count;
+                let remainder = surplus % count;
+                let mut spent = 0_i64;
+                for (order, &index) in active.iter().enumerate() {
+                    check_cancellation(order)?;
+                    let order = i64::try_from(order)
+                        .map_err(|_| Error::Render("track index overflowed".into()))?;
+                    let grant = quotient + i64::from(order < remainder);
+                    let headroom = specs[index]
+                        .max
+                        .map_or(i64::MAX - sizes[index], |max| max - sizes[index]);
+                    let grant = grant.min(headroom);
+                    sizes[index] = sizes[index]
+                        .checked_add(grant)
+                        .ok_or_else(|| Error::Render("track surplus overflowed".into()))?;
+                    spent = spent
+                        .checked_add(grant)
+                        .ok_or_else(|| Error::Render("track surplus overflowed".into()))?;
+                }
+                surplus -= spent;
+                active.retain(|&index| specs[index].max.is_none_or(|max| sizes[index] < max));
+            }
         }
         if require_full && surplus > 0 {
             return Ok(FitOutcome::Miss(scope.failure(
@@ -175,22 +449,20 @@ pub(crate) fn allocate_tracks(
             trailing_slack: surplus,
         }));
     }
-    let trailing_slack = available
-        - sizes
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| specs[*index].flexible)
-            .map(|(_, size)| *size)
-            .sum::<i64>();
+    let mut trailing = i128::from(available);
+    for (index, size) in sizes.iter().enumerate() {
+        if specs[index].shrinkable() {
+            trailing -= i128::from(*size);
+        }
+    }
     Ok(FitOutcome::Measured(TrackAllocation {
         sizes,
-        trailing_slack,
+        trailing_slack: checked(trailing)?,
     }))
 }
 
-/// Raise only the flexible tracks covered by one span. Return false when the
-/// span has no remaining headroom; hard failure and capped soft preference are
-/// distinguished by the caller.
+/// Raise only tracks covered by one span that accept that requirement. Return
+/// false when the span has no remaining headroom.
 fn raise_span(
     tracks: &mut [TrackSpec],
     start: usize,
@@ -199,53 +471,92 @@ fn raise_span(
     gap: i64,
     hard: bool,
 ) -> Result<bool, Error> {
+    let gap_count = span
+        .checked_sub(1)
+        .ok_or_else(|| Error::Render("Grid span overflowed".into()))?;
     let mut current = i128::from(gap)
-        * i128::try_from(span - 1).map_err(|_| Error::Render("Grid span overflowed".into()))?;
-    for track in &tracks[start..start + span] {
+        * i128::try_from(gap_count).map_err(|_| Error::Render("Grid span overflowed".into()))?;
+    for (offset, track) in tracks[start..start + span].iter().enumerate() {
+        check_cancellation(offset)?;
         current += i128::from(if hard { track.min } else { track.preferred });
     }
     let mut deficit = i128::from(target) - current;
     if deficit <= 0 {
         return Ok(true);
     }
-    let mut active = admitted(span)?;
-    active.extend((start..start + span).filter(|&index| tracks[index].flexible));
-    while deficit > 0 && !active.is_empty() {
-        let count = i128::try_from(active.len())
-            .map_err(|_| Error::Render("Grid span count overflowed".into()))?;
-        let quotient = deficit / count;
-        let remainder = deficit % count;
-        let mut spent = 0_i128;
-        for (order, &index) in active.iter().enumerate() {
-            let proposal = quotient
-                + i128::from(
-                    i128::try_from(order)
-                        .map_err(|_| Error::Render("Grid span index overflowed".into()))?
-                        < remainder,
-                );
-            let track = &mut tracks[index];
-            let size = if hard {
-                &mut track.min
-            } else {
-                &mut track.preferred
-            };
-            let headroom = i128::from(track.max.unwrap_or(i64::MAX) - *size);
-            let grant = proposal.min(headroom);
-            *size = checked(i128::from(*size) + grant)?;
-            spent += grant;
+    let mut shares = admitted(span)?;
+    for (offset, track) in tracks[start..start + span].iter().enumerate() {
+        if !track.raises_span(hard) {
+            continue;
         }
-        deficit -= spent;
-        active.retain(|&index| {
-            let track = &tracks[index];
-            let size = if hard { track.min } else { track.preferred };
-            track.max.is_none_or(|max| size < max)
+        let size = if hard { track.min } else { track.preferred };
+        let cap = track
+            .max
+            .map_or(i64::MAX.checked_sub(size), |max| {
+                Some(max.saturating_sub(size))
+            })
+            .ok_or_else(|| Error::Render("Grid span headroom overflowed".into()))?;
+        shares.push(TrackShare {
+            index: start + offset,
+            cap,
+            weight: track.growth_weight(),
         });
     }
-    Ok(deficit == 0)
+    if shares.is_empty() {
+        return Ok(false);
+    }
+    let legacy_only = shares.iter().all(|share| tracks[share.index].is_legacy());
+    if legacy_only {
+        let mut active = admitted(shares.len())?;
+        active.extend(shares.iter().map(|share| share.index));
+        while deficit > 0 && !active.is_empty() {
+            let count = i128::try_from(active.len())
+                .map_err(|_| Error::Render("Grid span count overflowed".into()))?;
+            let quotient = deficit / count;
+            let remainder = deficit % count;
+            let mut spent = 0_i128;
+            for (order, &index) in active.iter().enumerate() {
+                check_cancellation(order)?;
+                let proposal = quotient
+                    + i128::from(
+                        i128::try_from(order)
+                            .map_err(|_| Error::Render("Grid span index overflowed".into()))?
+                            < remainder,
+                    );
+                let track = &mut tracks[index];
+                let size = if hard {
+                    &mut track.min
+                } else {
+                    &mut track.preferred
+                };
+                let headroom = i128::from(track.max.unwrap_or(i64::MAX) - *size);
+                let grant = proposal.min(headroom);
+                *size = checked(i128::from(*size) + grant)?;
+                spent += grant;
+            }
+            deficit -= spent;
+            active.retain(|&index| {
+                let track = &tracks[index];
+                let size = if hard { track.min } else { track.preferred };
+                track.max.is_none_or(|max| size < max)
+            });
+        }
+        return Ok(deficit == 0);
+    }
+    let deficit_q =
+        i64::try_from(deficit).map_err(|_| Error::Render("Grid span growth overflowed".into()))?;
+    let (grants, leftover) = distribute_quanta(deficit_q, &shares)?;
+    for (share, grant) in shares.iter().zip(grants) {
+        let track = &mut tracks[share.index];
+        let field = if hard {
+            &mut track.min
+        } else {
+            &mut track.preferred
+        };
+        *field = checked(i128::from(*field) + i128::from(grant))?;
+    }
+    Ok(leftover == 0)
 }
-
-/// Normalize half-open local track ranges in place into sorted disjoint spans.
-/// Empty input returns without allocating or sorting.
 pub(crate) fn normalize_local_tracks(ranges: &mut Vec<(usize, usize)>) -> Result<(), Error> {
     if ranges.is_empty() {
         return Ok(());
@@ -322,6 +633,8 @@ pub(crate) fn allocate_grid_axis(
         if track.min < 0
             || track.preferred < track.min
             || track.max.is_some_and(|max| max < track.min)
+            || (track.sizing == TrackSizing::Weight
+                && (!track.weight.is_finite() || track.weight <= 0.0))
         {
             return Err(Error::Render(
                 "Grid track declaration is inconsistent".into(),
@@ -361,16 +674,10 @@ pub(crate) fn allocate_grid_axis(
     let mut tracks = admitted(base.len())?;
     tracks.extend_from_slice(base);
     if let Some(em) = declared_em {
-        if local_tracks.is_empty() {
-            for track in &mut tracks {
-                track.min = track.min.max(1);
-                track.preferred = track.preferred.max(track.min).max(em);
-                track.flexible = true;
-            }
-        } else {
-            let mut local = LocalTrackCursor::new(local_tracks);
-            for (index, track) in tracks.iter_mut().enumerate() {
-                let floor = if local.contains(index) { 1 } else { em };
+        let mut local = LocalTrackCursor::new(local_tracks);
+        for (index, track) in tracks.iter_mut().enumerate() {
+            let floor = if local.contains(index) { 1 } else { em };
+            if track.is_legacy() {
                 track.min = track.min.max(1);
                 track.preferred = track.preferred.max(track.min).max(floor);
                 track.flexible = true;
@@ -380,7 +687,9 @@ pub(crate) fn allocate_grid_axis(
     for child in children {
         if child.fill {
             for track in &mut tracks[child.start..child.start + child.span] {
-                track.flexible = true;
+                if track.is_legacy() {
+                    track.flexible = true;
+                }
             }
         }
     }
@@ -418,9 +727,11 @@ pub(crate) fn allocate_grid_axis(
         let child = &children[index];
         if child.span == 1 {
             let track = &mut tracks[child.start];
-            track.preferred = track.preferred.max(child.preferred).max(track.min);
-            if let Some(max) = track.max {
-                track.preferred = track.preferred.min(max);
+            if track.raises_preferred() {
+                track.preferred = track.preferred.max(child.preferred).max(track.min);
+                if let Some(max) = track.max {
+                    track.preferred = track.preferred.min(max);
+                }
             }
         } else {
             // Preferences cap at maxima; infeasible soft surplus is not a hard miss.
@@ -432,6 +743,15 @@ pub(crate) fn allocate_grid_axis(
                 gap,
                 false,
             )?;
+        }
+    }
+    for track in &mut tracks {
+        if track.sizing == TrackSizing::Natural {
+            track.max = Some(
+                track
+                    .max
+                    .map_or(track.preferred, |max| max.min(track.preferred)),
+            );
         }
     }
     let total = match total.into() {
@@ -500,6 +820,8 @@ mod tests {
                 preferred: 0,
                 max: None,
                 flexible: false,
+                sizing: crate::layout::kernel::TrackSizing::Legacy,
+                weight: 0.0,
             }; 3],
             &[],
             12,
@@ -523,6 +845,8 @@ mod tests {
                 preferred: 0,
                 max: None,
                 flexible: false,
+                sizing: crate::layout::kernel::TrackSizing::Legacy,
+                weight: 0.0,
             }; 2],
             &[grid(&empty, 0, 1, 0, 0)],
             5,
@@ -548,6 +872,8 @@ mod tests {
                 preferred: 0,
                 max: None,
                 flexible: false,
+                sizing: crate::layout::kernel::TrackSizing::Legacy,
+                weight: 0.0,
             }; 4],
             &[grid(&filled, 2, 1, 7, 7)],
             10,
