@@ -386,12 +386,72 @@ impl AxisSource {
             &source_layout.y_axis
         };
         let built = self.build_borrowed_axis(
-            source_axis,
-            source_capture,
-            source_nonlinear,
-            side,
+            BorrowedBuild {
+                axis: source_axis,
+                capture: source_capture,
+                major_scaled: source_capture.and_then(|capture| capture.major_scaled.as_deref()),
+                minor_scaled: source_capture.and_then(|capture| capture.minor_scaled.as_deref()),
+                nonlinear: source_nonlinear,
+                side,
+                capture_picking: operation.pick_collector.is_some(),
+            },
             theme,
-            operation.pick_collector.is_some(),
+        )?;
+        self.freeze_panel_plan(
+            panel,
+            &projection,
+            side,
+            reference,
+            &built.axis,
+            built.minor_scaled,
+            built.tick_picking,
+            theme,
+            operation,
+            owner,
+            scope,
+            false,
+        )
+    }
+
+    /// Re-measure one finalized borrowed primary axis on the destination span
+    /// from frozen ticks, labels, explanations and pre-evaluated scale state.
+    pub(crate) fn measure_borrowed_frozen(
+        &self,
+        panel: PixelRect,
+        source: &crate::layout::panel::FrozenPrimaryAxis,
+        theme: &TextRequestContext<'_, '_>,
+        operation: &crate::font::canonical::OperationContext,
+        owner: &crate::layout::PanelPath,
+        scope: &FitScope,
+    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
+        crate::operation::checkpoint()?;
+        if !self.visible {
+            return Ok(None);
+        }
+        assert!(
+            self.is_borrowed(),
+            "frozen borrowed measurement called on standalone axis"
+        );
+        let horizontal = self.side.is_horizontal();
+        let side = self.orientation();
+        let reference = if horizontal { AxisRef::X } else { AxisRef::Y };
+        let projection = Projection::from_borrowed_mapping_with_categories(
+            horizontal,
+            panel,
+            &source.mapping,
+            source.category_count,
+        )?;
+        let built = self.build_borrowed_axis(
+            BorrowedBuild {
+                axis: &source.axis,
+                capture: None,
+                major_scaled: source.major_scaled.as_deref(),
+                minor_scaled: source.minor_scaled.as_deref(),
+                nonlinear: source.nonlinear,
+                side,
+                capture_picking: false,
+            },
+            theme,
         )?;
         self.freeze_panel_plan(
             panel,
@@ -619,22 +679,31 @@ impl AxisSource {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "assembles live or finalized borrowed ticks, labels, explanations and picking slots in one path"
+    )]
     fn build_borrowed_axis<'a>(
         &self,
-        source_axis: &Axis,
-        source_capture: Option<&'a crate::layout::panel::BorrowedAxisSource>,
-        source_nonlinear: bool,
-        side: AxisSide,
+        build: BorrowedBuild<'a>,
         theme: &TextRequestContext<'_, '_>,
-        capture_picking: bool,
     ) -> Result<BuiltBorrowedAxis<'a>> {
+        let BorrowedBuild {
+            axis: source_axis,
+            capture: source_capture,
+            major_scaled: source_major_scaled,
+            minor_scaled: source_minor_scaled,
+            nonlinear: source_nonlinear,
+            side,
+            capture_picking,
+        } = build;
         let labels = self.parts.labels && !theme.tick_text_appearance(side).hidden();
         let major_labels = self.major_labels(theme);
         let major_scaled = if self.minor_only {
             None
         } else {
             validated_scaled(
-                source_capture.and_then(|capture| capture.major_scaled.as_deref()),
+                source_major_scaled,
                 source_axis.ticks.len(),
                 source_nonlinear,
                 "major",
@@ -657,7 +726,7 @@ impl AxisSource {
                 capture_picking,
             )?;
         let minor_scaled = validated_scaled(
-            source_capture.and_then(|capture| capture.minor_scaled.as_deref()),
+            source_minor_scaled,
             minor_ticks.len(),
             source_nonlinear,
             "minor",
@@ -927,6 +996,17 @@ impl AxisSource {
             .map(Some)
             .map_err(Into::into)
     }
+}
+
+#[derive(Clone, Copy)]
+struct BorrowedBuild<'a> {
+    axis: &'a Axis,
+    capture: Option<&'a crate::layout::panel::BorrowedAxisSource>,
+    major_scaled: Option<&'a [f64]>,
+    minor_scaled: Option<&'a [f64]>,
+    nonlinear: bool,
+    side: AxisSide,
+    capture_picking: bool,
 }
 
 struct BuiltBorrowedAxis<'a> {

@@ -625,10 +625,8 @@ impl InteriorRoute {
         let mut scaled_captures: [Option<crate::layout::panel::AxisScaledCapture>; 2] =
             [AxisSide::Bottom, AxisSide::Left].map(|axis_side| {
                 let side = usize::from(axis_side == AxisSide::Left);
-                (borrowed_channels[side]
-                    && eff_visible[side]
-                    && !layout.projection.axis_mapping(axis_side).scale.is_linear())
-                .then(Default::default)
+                (eff_visible[side] && !layout.projection.axis_mapping(axis_side).scale.is_linear())
+                    .then(Default::default)
             });
         let [x_capture, y_capture] = &mut scaled_captures;
         let frozen = layout.measure_axes_with_capture(
@@ -649,15 +647,24 @@ impl InteriorRoute {
             context.registered.policy.replace_default_grid,
             || CoordinateLayoutInputs::new(request),
         )?;
-        for (slot, capture) in borrowed_sources.iter_mut().zip(scaled_captures) {
-            if let Some(capture) = capture {
-                let major = (!capture.major.is_empty()).then_some(capture.major);
-                let minor = (!capture.minor.is_empty()).then_some(capture.minor);
+        let mut frozen_primary_scaled: [Option<crate::layout::panel::AxisScaledCapture>; 2] =
+            [None, None];
+        for (side, (slot, capture)) in borrowed_sources.iter_mut().zip(scaled_captures).enumerate()
+        {
+            let Some(capture) = capture else {
+                continue;
+            };
+            if borrowed_channels[side] {
+                let major = (!capture.major.is_empty()).then(|| capture.major.clone());
+                let minor = (!capture.minor.is_empty()).then(|| capture.minor.clone());
                 if major.is_some() || minor.is_some() {
                     let entry = slot.get_or_insert_with(Default::default);
                     entry.major_scaled = major;
                     entry.minor_scaled = minor;
                 }
+            }
+            if !capture.major.is_empty() || !capture.minor.is_empty() {
+                frozen_primary_scaled[side] = Some(capture);
             }
         }
         let marks = super::measure_selected_interior(context, &layout, request)?;
@@ -673,6 +680,7 @@ impl InteriorRoute {
         [result.x_tick_keys, result.y_tick_keys] = keys;
         result.x_domain = domains[0];
         result.y_domain = domains[1];
+        result.frozen_primary_scaled = frozen_primary_scaled;
         if borrowed_sources[0].is_some() || borrowed_sources[1].is_some() {
             result.borrowed_axes = Some(Box::new(borrowed_sources));
         }
