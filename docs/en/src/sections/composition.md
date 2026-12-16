@@ -181,12 +181,13 @@ scalars, pure fixed `xy` points, and typed projected declarations
 
 ```python
 from lichtung_plot.coordinates import DataCoordinate
+from lichtung_plot.layout import PanelPath, PlacePoint
 from lichtung_plot.text import TextCoordinate, TextPosition
 
 mixed = PlacePoint.project(
     TextPosition.coordinates(
         x=TextCoordinate.data(DataCoordinate.numeric(10.0)),
-        y=TextCoordinate.figure_fraction(0.25),
+        y=TextCoordinate.figure_fraction(0.25),  # fractions: positive y is up
     ),
     panel=PanelPath.root().panel("overview"),
 ).offset(6.0, -4.0)
