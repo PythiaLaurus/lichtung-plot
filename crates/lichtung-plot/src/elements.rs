@@ -40,7 +40,7 @@ pub use path::{
     Polygon,
 };
 pub use picking::{FrameId, Hit, PickAxisKind, PickFrame, PickedElement, PickedPart};
-pub(crate) use reference::LayerDeclaration;
+pub(crate) use reference::{AncestorChain, LayerDeclaration};
 pub use reference::{ElementQuery, ElementRef, ElementSnapshot, Layer, LayerSlot};
 pub(crate) use scene::AuthoredLayer;
 pub use scene::{

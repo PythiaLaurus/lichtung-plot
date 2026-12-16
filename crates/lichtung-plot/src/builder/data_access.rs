@@ -82,6 +82,7 @@ impl PlotDescription {
     pub(crate) fn layer_refs(
         &self,
         root: &InstanceId,
+        ancestors: &crate::elements::AncestorChain,
         placement: &InstanceId,
         declaring_panel: &PanelPath,
         panel: &PanelPath,
@@ -91,13 +92,21 @@ impl PlotDescription {
         let mut push = |current, instance, rev: InstanceId| {
             if slot.is_none() || slot == Some(current) {
                 references.push(
-                    ElementRef::layer(root, placement, instance, current, panel, declaring_panel)
-                        .with_domain_revision(Some(rev))
-                        .with_line_domain(if current == LayerSlot::Primary {
-                            self.line_group_domain()
-                        } else {
-                            None
-                        }),
+                    ElementRef::layer(
+                        root,
+                        ancestors,
+                        placement,
+                        instance,
+                        current,
+                        panel,
+                        declaring_panel,
+                    )
+                    .with_domain_revision(Some(rev))
+                    .with_line_domain(if current == LayerSlot::Primary {
+                        self.line_group_domain()
+                    } else {
+                        None
+                    }),
                 );
             }
         };
@@ -982,6 +991,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         crate::elements::ops::query_elements(
             &self.description,
             &self.description.identity,
+            &crate::elements::AncestorChain::EMPTY,
             &self.description.identity,
             &root,
             &panel,
@@ -1000,6 +1010,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         crate::elements::ops::element_info(
             &self.description,
             &self.description.identity,
+            &crate::elements::AncestorChain::EMPTY,
             &self.description.identity,
             &root,
             reference,
@@ -1015,6 +1026,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         crate::elements::ops::element_properties(
             &self.description,
             &self.description.identity,
+            &crate::elements::AncestorChain::EMPTY,
             &self.description.identity,
             &root,
             reference,
@@ -1027,6 +1039,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         crate::elements::ops::read_element(
             &self.description,
             &self.description.identity,
+            &crate::elements::AncestorChain::EMPTY,
             &self.description.identity,
             &root,
             reference,
@@ -1046,6 +1059,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         crate::elements::ops::edit_elements(
             &mut self.description,
             &id,
+            &crate::elements::AncestorChain::EMPTY,
             &id,
             &root,
             &refs,
@@ -1065,6 +1079,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         let _ = crate::elements::ops::replace_element(
             &mut self.description,
             &id,
+            &crate::elements::AncestorChain::EMPTY,
             &id,
             &root,
             reference,
@@ -1086,7 +1101,15 @@ impl<K: crate::kind::Marker> Plot<K> {
         let refs: Vec<ElementRef> = references.into_iter().collect();
         let root = PanelPath::root();
         let id = self.description.identity.clone();
-        crate::elements::ops::move_elements(&mut self.description, &id, &id, &root, &refs, &order)?;
+        crate::elements::ops::move_elements(
+            &mut self.description,
+            &id,
+            &crate::elements::AncestorChain::EMPTY,
+            &id,
+            &root,
+            &refs,
+            &order,
+        )?;
         Ok(self)
     }
 
@@ -1098,7 +1121,14 @@ impl<K: crate::kind::Marker> Plot<K> {
         let refs: Vec<ElementRef> = references.into_iter().collect();
         let root = PanelPath::root();
         let id = self.description.identity.clone();
-        crate::elements::ops::remove_elements(&mut self.description, &id, &id, &root, &refs)?;
+        crate::elements::ops::remove_elements(
+            &mut self.description,
+            &id,
+            &crate::elements::AncestorChain::EMPTY,
+            &id,
+            &root,
+            &refs,
+        )?;
         Ok(self)
     }
 

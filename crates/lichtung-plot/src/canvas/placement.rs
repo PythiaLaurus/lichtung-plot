@@ -737,6 +737,12 @@ impl Placements {
             _ => None,
         }
     }
+    pub fn canvas_mut(&mut self, index: usize) -> Option<&mut Canvas> {
+        match self.payload_mut(index)? {
+            Payload::Canvas(canvas) => Some(Arc::make_mut(canvas)),
+            _ => None,
+        }
+    }
     pub(super) fn payload(&self, index: usize) -> Option<&Payload> {
         if let Some(owner) = self.owners.get(index) {
             return owner.as_ref().map(|owner| &owner.payload);
@@ -1122,6 +1128,7 @@ impl Placements {
                 plot,
                 crate::elements::ops::path_text::Scope {
                     root: &self.root_id,
+                    ancestors: &crate::elements::AncestorChain::EMPTY,
                     placement: &identity,
                     declaring_panel: &panel,
                 },
@@ -1310,6 +1317,7 @@ impl Placements {
                 plot,
                 crate::elements::ops::path_text::Scope {
                     root: &self.root_id,
+                    ancestors: &crate::elements::AncestorChain::EMPTY,
                     placement: &identity,
                     declaring_panel: &panel,
                 },

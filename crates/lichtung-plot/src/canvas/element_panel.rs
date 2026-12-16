@@ -1164,7 +1164,13 @@ impl ElementPanelPlan {
                 request,
                 &cell_scope,
                 Some(operation),
-                Some((root_id, placement_id, panel_path, panel_path)),
+                Some(crate::orchestrator::elements_draw::PickRefContext {
+                    root: root_id,
+                    ancestors: &crate::elements::AncestorChain::EMPTY,
+                    placement: placement_id,
+                    declaring_panel: panel_path,
+                    active_panel: panel_path,
+                }),
                 capturing_picks,
                 &mut ops,
             )?;
@@ -1238,7 +1244,13 @@ impl ElementPanelPlan {
             request,
             scope,
             Some(operation),
-            Some((root_id, placement_id, panel_path, panel_path)),
+            Some(crate::orchestrator::elements_draw::PickRefContext {
+                root: root_id,
+                ancestors: &crate::elements::AncestorChain::EMPTY,
+                placement: placement_id,
+                declaring_panel: panel_path,
+                active_panel: panel_path,
+            }),
             capturing_picks,
             &mut ops,
         )?;

@@ -6548,6 +6548,7 @@ impl PortableSelector {
         let (target, _) = ops::resolve_ref(
             plot,
             reference.root_id(),
+            reference.ancestors(),
             reference.placement_id(),
             reference.declaring_panel(),
             reference,
@@ -6641,13 +6642,29 @@ impl PortableSelector {
         let root = PanelPath::root();
         let panel = self.panel.as_ref().unwrap_or(&root);
         let query = |q: ElementQuery| {
-            ops::query_elements(plot, &plot.identity, &plot.identity, &root, panel, &q)
+            ops::query_elements(
+                plot,
+                &plot.identity,
+                &crate::elements::AncestorChain::EMPTY,
+                &plot.identity,
+                &root,
+                panel,
+                &q,
+            )
         };
         let [mut leaf]: [_; 1] = query(slot.into())?
             .try_into()
             .map_err(|_| invalid(format!("missing or ambiguous layer {slot:?}")))?;
         let authored = matches!(
-            ops::resolve_ref(plot, &plot.identity, &plot.identity, &root, &leaf)?.0,
+            ops::resolve_ref(
+                plot,
+                &plot.identity,
+                &crate::elements::AncestorChain::EMPTY,
+                &plot.identity,
+                &root,
+                &leaf,
+            )?
+            .0,
             ops::ResolvedTarget::AuthoredRoot { .. }
         );
         if authored {
@@ -7206,6 +7223,7 @@ impl PortableOverrideEntry {
             let props = ops::element_properties(
                 staged_desc,
                 &staged_desc.identity,
+                &crate::elements::AncestorChain::EMPTY,
                 &staged_desc.identity,
                 &PanelPath::root(),
                 &reference,

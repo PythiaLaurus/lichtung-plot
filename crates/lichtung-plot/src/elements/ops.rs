@@ -33,8 +33,8 @@ use crate::elements::model::{
 };
 use crate::elements::scene::{AuthoredLayer, ClosedElementEnv, Element, ElementKind};
 use crate::elements::{
-    BarPointLayer, ElementQuery, ElementRef, ElementSnapshot, Layer, LayerDeclaration, LayerSlot,
-    PointLayer,
+    AncestorChain, BarPointLayer, ElementQuery, ElementRef, ElementSnapshot, Layer,
+    LayerDeclaration, LayerSlot, PointLayer,
 };
 use crate::errors::{
     Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase,
@@ -1205,6 +1205,7 @@ fn find_element_path_by_id(elements: &[Element], id: &InstanceId, prefix: &mut V
 pub(crate) fn root_layer_refs(
     desc: &PlotDescription,
     root: &InstanceId,
+    ancestors: &AncestorChain,
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     panel: &PanelPath,
@@ -1216,6 +1217,7 @@ pub(crate) fn root_layer_refs(
             LayerSlot::Primary if desc.payload.primary_present => {
                 let r = ElementRef::layer(
                     root,
+                    ancestors,
                     placement,
                     placement,
                     LayerSlot::Primary,
@@ -1231,6 +1233,7 @@ pub(crate) fn root_layer_refs(
                     let layer = &desc.payload.point_layers[i];
                     let r = ElementRef::layer(
                         root,
+                        ancestors,
                         placement,
                         &layer.identity,
                         slot,
@@ -1243,6 +1246,7 @@ pub(crate) fn root_layer_refs(
                     let layer = &desc.payload.bar_point_layers[i];
                     let r = ElementRef::layer(
                         root,
+                        ancestors,
                         placement,
                         &layer.identity,
                         slot,
@@ -1260,14 +1264,22 @@ pub(crate) fn root_layer_refs(
                             primary_obs_revision(&sci.source, &sci.source.identity)
                         }
                     };
-                    let r = ElementRef::layer(root, placement, id, slot, panel, declaring_panel)
-                        .with_domain_revision(Some(rev))
-                        .with_line_domain(
-                            entry
-                                .as_scientific()
-                                .and_then(|sci| sci.source.line_group_domain()),
-                        )
-                        .with_authored_layer(desc, entry.as_authored());
+                    let r = ElementRef::layer(
+                        root,
+                        ancestors,
+                        placement,
+                        id,
+                        slot,
+                        panel,
+                        declaring_panel,
+                    )
+                    .with_domain_revision(Some(rev))
+                    .with_line_domain(
+                        entry
+                            .as_scientific()
+                            .and_then(|sci| sci.source.line_group_domain()),
+                    )
+                    .with_authored_layer(desc, entry.as_authored());
                     out.push((r, entry.name().map(str::to_owned)));
                 }
             }
@@ -1277,7 +1289,7 @@ pub(crate) fn root_layer_refs(
     out
 }
 
-fn stale_ref_error(reference: &ElementRef) -> Error {
+pub(crate) fn stale_ref_error(reference: &ElementRef) -> Error {
     Error::Data(
         Diagnostic::new(
             DiagnosticKind::StaleReference {
@@ -1301,15 +1313,17 @@ fn unknown_key_error(msg: impl Into<String>) -> Error {
     )
 }
 
-/// Resolve a live `ElementRef` against `desc` (verifying root, placement, parent, instance, role, side, declaring panel, and panel validity).
+/// Resolve a live `ElementRef` against `desc` (verifying root, ancestors, placement, parent, instance, role, side, declaring panel, and panel validity).
 pub(crate) fn resolve_ref(
     desc: &PlotDescription,
     root: &InstanceId,
+    ancestors: &AncestorChain,
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<(ResolvedTarget, ElementRef)> {
     if reference.root_id() != root
+        || reference.ancestors() != ancestors
         || reference.placement_id() != placement
         || reference.declaring_panel() != declaring_panel
     {
@@ -1343,6 +1357,7 @@ pub(crate) fn resolve_ref(
                 }
                 let canonical = ElementRef::layer(
                     root,
+                    ancestors,
                     placement,
                     placement,
                     LayerSlot::Primary,
@@ -1365,6 +1380,7 @@ pub(crate) fn resolve_ref(
                     {
                         let canonical = ElementRef::child(
                             root,
+                            ancestors,
                             placement,
                             placement,
                             id,
@@ -1405,6 +1421,7 @@ pub(crate) fn resolve_ref(
                 {
                     let canonical = ElementRef::layer(
                         root,
+                        ancestors,
                         placement,
                         &layer.identity,
                         slot,
@@ -1431,6 +1448,7 @@ pub(crate) fn resolve_ref(
                 {
                     let canonical = ElementRef::layer(
                         root,
+                        ancestors,
                         placement,
                         &layer.identity,
                         slot,
@@ -1459,6 +1477,7 @@ pub(crate) fn resolve_ref(
                             {
                                 let canonical = ElementRef::layer(
                                     root,
+                                    ancestors,
                                     placement,
                                     &layer.id,
                                     slot,
@@ -1501,6 +1520,7 @@ pub(crate) fn resolve_ref(
                                 let order = *path.last().expect("non-empty path");
                                 let canonical = ElementRef::child(
                                     root,
+                                    ancestors,
                                     placement,
                                     expected_parent,
                                     &el.id,
@@ -1542,6 +1562,7 @@ pub(crate) fn resolve_ref(
                             {
                                 let canonical = ElementRef::layer(
                                     root,
+                                    ancestors,
                                     placement,
                                     sid,
                                     slot,
@@ -1578,6 +1599,7 @@ pub(crate) fn resolve_ref(
                                 {
                                     let canonical = ElementRef::child(
                                         root,
+                                        ancestors,
                                         placement,
                                         sid,
                                         id,
@@ -1615,6 +1637,7 @@ pub(crate) fn resolve_ref(
 pub(crate) fn query_elements(
     desc: &PlotDescription,
     root: &InstanceId,
+    ancestors: &AncestorChain,
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     panel: &PanelPath,
@@ -1627,7 +1650,7 @@ pub(crate) fn query_elements(
                     .into(),
             ));
         }
-        let (target, _) = resolve_ref(desc, root, placement, declaring_panel, parent)?;
+        let (target, _) = resolve_ref(desc, root, ancestors, placement, declaring_panel, parent)?;
         let child_panel = parent.panel();
         let obs_rev = Some(primary_obs_revision(desc, placement));
         match target {
@@ -1643,6 +1666,7 @@ pub(crate) fn query_elements(
                         Some((
                             ElementRef::child(
                                 root,
+                                ancestors,
                                 placement,
                                 placement,
                                 id,
@@ -1672,6 +1696,7 @@ pub(crate) fn query_elements(
                         (
                             ElementRef::child(
                                 root,
+                                ancestors,
                                 placement,
                                 &layer.id,
                                 &el.id,
@@ -1707,6 +1732,7 @@ pub(crate) fn query_elements(
                         Some((
                             ElementRef::child(
                                 root,
+                                ancestors,
                                 placement,
                                 sid,
                                 id,
@@ -1740,6 +1766,7 @@ pub(crate) fn query_elements(
                             (
                                 ElementRef::child(
                                     root,
+                                    ancestors,
                                     placement,
                                     &el.id,
                                     &c.id,
@@ -1764,7 +1791,7 @@ pub(crate) fn query_elements(
             | ResolvedTarget::BarPointLayer { .. } => Vec::new(),
         }
     } else {
-        root_layer_refs(desc, root, placement, declaring_panel, panel)
+        root_layer_refs(desc, root, ancestors, placement, declaring_panel, panel)
     };
 
     candidates.retain(|(r, name)| {
@@ -2729,11 +2756,13 @@ fn validate_selection(
 pub(crate) fn element_info(
     desc: &PlotDescription,
     root: &InstanceId,
+    ancestors: &AncestorChain,
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<ElementInfo> {
-    let (target, canonical) = resolve_ref(desc, root, placement, declaring_panel, reference)?;
+    let (target, canonical) =
+        resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     validate_selection(desc, placement, &target, reference)?;
     let props = element_properties_resolved(desc, placement, &target, reference);
     let occurrence = reference
@@ -2814,6 +2843,7 @@ pub(crate) fn element_info(
         } => {
             let parent_ref = ElementRef::layer(
                 root,
+                ancestors,
                 placement,
                 placement,
                 LayerSlot::Primary,
@@ -3003,6 +3033,7 @@ pub(crate) fn element_info(
             let sid = &sci.source.identity;
             let parent_ref = ElementRef::layer(
                 root,
+                ancestors,
                 placement,
                 sid,
                 LayerSlot::Added(*slot),
@@ -3068,6 +3099,7 @@ pub(crate) fn element_info(
             let parent_ref = if path.len() == 1 {
                 ElementRef::layer(
                     root,
+                    ancestors,
                     placement,
                     &layer.id,
                     LayerSlot::Added(*slot),
@@ -3088,6 +3120,7 @@ pub(crate) fn element_info(
                 };
                 ElementRef::child(
                     root,
+                    ancestors,
                     placement,
                     gp_id,
                     &parent_el.id,
@@ -3103,6 +3136,7 @@ pub(crate) fn element_info(
             let (dims, keys, kinds) = authored_members(layer);
             let layer_decl = ElementRef::layer(
                 root,
+                ancestors,
                 placement,
                 &layer.id,
                 LayerSlot::Added(*slot),
@@ -3410,11 +3444,12 @@ fn element_properties_resolved(
 pub(crate) fn element_properties(
     desc: &PlotDescription,
     root: &InstanceId,
+    ancestors: &AncestorChain,
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<ElementProperties> {
-    let (target, _) = resolve_ref(desc, root, placement, declaring_panel, reference)?;
+    let (target, _) = resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     validate_selection(desc, placement, &target, reference)?;
     Ok(element_properties_resolved(
         desc, placement, &target, reference,
@@ -3875,6 +3910,7 @@ fn build_closed_primary_child(
 pub(crate) fn read_element(
     desc: &PlotDescription,
     root: &InstanceId,
+    ancestors: &AncestorChain,
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     reference: &ElementRef,
@@ -3885,7 +3921,8 @@ pub(crate) fn read_element(
                 .into(),
         ));
     }
-    let (target, canonical) = resolve_ref(desc, root, placement, declaring_panel, reference)?;
+    let (target, canonical) =
+        resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     let snapshot: Result<_> = match target {
         ResolvedTarget::PrimaryRoot => Ok(ElementSnapshot::Layer(Layer {
             declaration: LayerDeclaration::Primary(desc.clone()),
@@ -3985,6 +4022,7 @@ pub(crate) fn read_element(
             let side = canonical.side();
             let owner = ElementRef::layer(
                 root,
+                ancestors,
                 placement,
                 placement,
                 LayerSlot::Primary,
@@ -4073,6 +4111,7 @@ pub(crate) fn read_element(
             let sid = &sci.source.identity;
             let owner = ElementRef::layer(
                 root,
+                ancestors,
                 placement,
                 sid,
                 LayerSlot::Added(slot),
@@ -4185,6 +4224,7 @@ pub(crate) fn read_element(
             );
             let owner = ElementRef::layer(
                 root,
+                ancestors,
                 placement,
                 &layer.id,
                 LayerSlot::Added(slot),
@@ -4216,10 +4256,11 @@ pub(crate) fn read_element(
     let mut snapshot = snapshot?;
     // Source-row identities can renew the observation domain without
     // replacing the Line leaf. Return the same current ref as a fresh query.
-    path_text::bind_snapshot(
+    path_text::bind_installed_snapshot(
         desc,
         path_text::Scope {
             root,
+            ancestors,
             placement,
             declaring_panel,
         },
@@ -5723,6 +5764,7 @@ fn validate_final_structural_state(
 pub(crate) fn edit_elements(
     desc: &mut PlotDescription,
     root: &InstanceId,
+    ancestors: &AncestorChain,
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     refs: &[ElementRef],
@@ -5734,7 +5776,9 @@ pub(crate) fn edit_elements(
         if !edits.iter().any(|e| e.field == ElementEditField::Text) {
             return error;
         }
-        let Ok((target, _)) = resolve_ref(desc, root, placement, declaring_panel, reference) else {
+        let Ok((target, _)) =
+            resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)
+        else {
             return error;
         };
         if let ResolvedTarget::PointLayer { vec_index, .. } = target {
@@ -5783,7 +5827,7 @@ pub(crate) fn edit_elements(
         Vec::with_capacity(refs.len());
 
     for r in refs {
-        let (target, _) = resolve_ref(&staged, root, placement, declaring_panel, r)?;
+        let (target, _) = resolve_ref(&staged, root, ancestors, placement, declaring_panel, r)?;
         validate_selection(&staged, placement, &target, r)?;
         let anc = ancestry_ids(&staged, placement, &target);
         resolved.push((target, anc, r));
@@ -6264,6 +6308,7 @@ fn selections_overlap(
 pub(crate) fn replace_element(
     desc: &mut PlotDescription,
     root: &InstanceId,
+    ancestors: &AncestorChain,
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     reference: &ElementRef,
@@ -6276,11 +6321,19 @@ pub(crate) fn replace_element(
         ));
     }
     let mut staged = desc.clone();
-    let (target, _) = resolve_ref(&staged, root, placement, declaring_panel, reference)?;
+    let (target, _) = resolve_ref(
+        &staged,
+        root,
+        ancestors,
+        placement,
+        declaring_panel,
+        reference,
+    )?;
     let mut dead_ids: HashSet<InstanceId> = HashSet::new();
 
     let scope = path_text::Scope {
         root,
+        ancestors,
         placement,
         declaring_panel,
     };
@@ -6325,6 +6378,7 @@ pub(crate) fn replace_element(
             }
             ElementRef::layer(
                 root,
+                ancestors,
                 placement,
                 &new_id,
                 LayerSlot::Added(slot),
@@ -6354,6 +6408,7 @@ pub(crate) fn replace_element(
                 staged.payload_mut().point_layers[vec_index] = pl;
                 ElementRef::layer(
                     root,
+                    ancestors,
                     placement,
                     &new_id,
                     LayerSlot::Added(slot),
@@ -6379,6 +6434,7 @@ pub(crate) fn replace_element(
                 });
                 ElementRef::layer(
                     root,
+                    ancestors,
                     placement,
                     &new_id,
                     LayerSlot::Added(slot),
@@ -6404,6 +6460,7 @@ pub(crate) fn replace_element(
                     staged.payload_mut().bar_point_layers[vec_index] = bpl;
                     ElementRef::layer(
                         root,
+                        ancestors,
                         placement,
                         &new_id,
                         LayerSlot::Added(slot),
@@ -6475,6 +6532,7 @@ pub(crate) fn replace_element(
             staged.payload_mut().added_layers[vec_index].content = fresh;
             ElementRef::layer(
                 root,
+                ancestors,
                 placement,
                 &new_id,
                 LayerSlot::Added(slot),
@@ -6541,6 +6599,7 @@ pub(crate) fn replace_element(
                 .expect("authored layer");
             ElementRef::child(
                 root,
+                ancestors,
                 placement,
                 &parent_id,
                 &new_id,
@@ -6631,6 +6690,7 @@ enum ReorderTarget {
 pub(crate) fn move_elements(
     desc: &mut PlotDescription,
     root: &InstanceId,
+    ancestors: &AncestorChain,
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     refs: &[ElementRef],
@@ -6641,7 +6701,7 @@ pub(crate) fn move_elements(
         if let LayerOrder::Before(LayerAnchor::Ref(a)) | LayerOrder::After(LayerAnchor::Ref(a)) =
             order
         {
-            let _ = resolve_ref(desc, root, placement, declaring_panel, a)?;
+            let _ = resolve_ref(desc, root, ancestors, placement, declaring_panel, a)?;
         }
         return Ok(());
     }
@@ -6655,7 +6715,7 @@ pub(crate) fn move_elements(
                     .into(),
             ));
         }
-        let (t, _) = resolve_ref(&staged, root, placement, declaring_panel, r)?;
+        let (t, _) = resolve_ref(&staged, root, ancestors, placement, declaring_panel, r)?;
         if !seen_ids.insert(r.instance().clone()) {
             return Err(Error::Data(
                 "duplicate target reference in atomic move_elements batch".into(),
@@ -6709,7 +6769,14 @@ pub(crate) fn move_elements(
                                         .into(),
                                 ));
                             }
-                            let _ = resolve_ref(&staged, root, placement, declaring_panel, ar)?;
+                            let _ = resolve_ref(
+                                &staged,
+                                root,
+                                ancestors,
+                                placement,
+                                declaring_panel,
+                                ar,
+                            )?;
                             if ar.parent_id().is_some() {
                                 return Err(Error::Data(
                                     "move_elements() anchor must be a sibling root layer".into(),
@@ -6768,7 +6835,8 @@ pub(crate) fn move_elements(
                             "move_elements() anchor must be a declaration-level reference".into(),
                         ));
                     }
-                    let (at, _) = resolve_ref(&staged, root, placement, declaring_panel, ar)?;
+                    let (at, _) =
+                        resolve_ref(&staged, root, ancestors, placement, declaring_panel, ar)?;
                     if ar.parent_id() != first_parent.as_ref() {
                         return Err(Error::Data(
                             "move_elements() anchor must share the same immediate parent".into(),
@@ -6824,6 +6892,7 @@ pub(crate) fn move_elements(
 pub(crate) fn remove_elements(
     desc: &mut PlotDescription,
     root: &InstanceId,
+    ancestors: &AncestorChain,
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     refs: &[ElementRef],
@@ -6841,7 +6910,7 @@ pub(crate) fn remove_elements(
                     .into(),
             ));
         }
-        let (t, _) = resolve_ref(&staged, root, placement, declaring_panel, r)?;
+        let (t, _) = resolve_ref(&staged, root, ancestors, placement, declaring_panel, r)?;
         if !seen_ids.insert(r.instance().clone()) {
             return Err(Error::Data(
                 "duplicate target reference in atomic remove_elements batch".into(),
@@ -6980,6 +7049,7 @@ pub(crate) fn remove_elements(
         .retain(|k, _| !dead_ids.contains(&k.instance));
     let scope = path_text::Scope {
         root,
+        ancestors,
         placement,
         declaring_panel,
     };

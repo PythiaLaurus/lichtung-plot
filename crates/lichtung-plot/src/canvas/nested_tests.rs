@@ -1,4 +1,6 @@
 use super::*;
+use crate::data::DataRole;
+use crate::elements::{ElementEdit, ElementQuery, ElementRole, Layer, LayerOrder, LayerSlot};
 use crate::layout::{
     GridGap, Insets, LayoutNode, LayoutRect, LayoutRole, PanelPath, RectRef, ReservedSlot,
     TextPanel,
@@ -152,5 +154,93 @@ fn nested_canvas_prepares_each_registered_plot_once() -> crate::Result<()> {
     parent.preflight()?;
     let after = crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
     assert_eq!(after - before, 1);
+    Ok(())
+}
+
+#[test]
+fn nested_canvas_plot_access_edits_and_ancestor_identity() -> crate::Result<()> {
+    let tagged = |x0: f64| -> crate::Result<_> {
+        let xs = NumericValues::new("x", [x0, x0 + 1.]);
+        let ys = NumericValues::new("y", [0.5, 1.5]);
+        Plot::scatter(xs, ys).add(Layer::new([Element::text("t")]).name("ann")?)
+    };
+    let over = ("over", LayoutRect::fraction(0.2, 0.2, 0.6, 0.6)?);
+    let child = Canvas::grid(1, 2)?
+        .panel_span(0, 0, 1, 2, tagged(10.)?)?
+        .name_panel(0, 0, "dup")?
+        .panel_at(tagged(20.)?, over)?;
+    let parent = Canvas::grid(1, 2)?
+        .size(760, 400)
+        .subgrid(0, 0, child.clone())?
+        .name_panel(0, 0, "dup")?
+        .subgrid(0, 1, child.clone())?
+        .name_panel(0, 1, "right")?;
+
+    let p_l = PanelPath::from("dup").panel_named("dup");
+    let p_o = PanelPath::from("dup").panel_named("over");
+    let p_r = PanelPath::from("right").panel_named("dup");
+    let prim = |c: &Canvas, p: &PanelPath| {
+        c.element_ref(
+            ElementQuery::root()
+                .slot(LayerSlot::Primary)
+                .panel(p.clone()),
+        )
+    };
+    let (r_l, r_o, r_r) = (
+        prim(&parent, &p_l)?,
+        prim(&parent, &p_o)?,
+        prim(&parent, &p_r)?,
+    );
+    let all = parent.elements(ElementQuery::root().slot(LayerSlot::Primary))?;
+    assert_eq!(
+        (all.len(), &all[..3]),
+        (4, &[r_l.clone(), r_o, r_r.clone()][..])
+    );
+    assert!(parent
+        .elements(ElementQuery::root().panel("dup".into()))
+        .is_err());
+    assert!(prim(&parent, &PanelPath::from("dup").panel(0, 1)).is_err());
+    assert!(parent.element_ref(LayerSlot::Primary).is_err() && parent.data(DataRole::X).is_err());
+    assert_eq!(parent.data_roles_in(&p_l)?.len(), 2);
+
+    let r_pts = parent.element_ref(ElementQuery::children(&r_l).role(ElementRole::Point))?;
+    let right_pts = parent.element_ref(ElementQuery::children(&r_r).role(ElementRole::Point))?;
+    let r_ann = parent.element_ref(ElementQuery::root().panel(p_l.clone()).name("ann"))?;
+    let sz = [ElementEdit::point_size(8.)?];
+    let edited = parent
+        .clone()
+        .edit_elements([r_pts.clone(), right_pts], sz.clone())?;
+    assert_eq!(edited.element_properties(&r_pts)?.point_size()?, Some(8.));
+    assert_ne!(parent.element_properties(&r_pts)?.point_size()?, Some(8.));
+    assert!(parent
+        .clone()
+        .edit_elements([r_pts.clone(), r_ann], sz)
+        .is_err());
+    assert!(parent
+        .clone()
+        .move_elements([r_l.clone(), r_r.clone()], LayerOrder::Above)
+        .is_err());
+
+    let pick = parent.render_for_picking()?;
+    let pt = pick.project_in(&p_l, (11., 1.5))?.expect("projected");
+    let hits = pick.hit_test_with_radius(pt, 8.)?;
+    assert!(hits
+        .iter()
+        .any(|h| h.element().and_then(|e| e.declaration()) == Some(&r_pts)));
+    assert!(pick
+        .output()
+        .drawn_element_in(&p_l, &r_pts)?
+        .ink_bounds()
+        .is_some());
+
+    let replaced = parent.clone().set_panel(0, 0, child)?;
+    assert_ne!(
+        prim(&replaced, &PanelPath::root().panel(0, 0).panel(0, 0))?,
+        r_l
+    );
+    assert!(
+        replaced.element_info(&r_l).is_err() && replaced.render()?.drawn_element(&r_pts).is_err()
+    );
+    assert!(replaced.element_info(&r_r).is_ok());
     Ok(())
 }

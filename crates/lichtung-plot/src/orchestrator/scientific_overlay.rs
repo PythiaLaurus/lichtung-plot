@@ -294,6 +294,9 @@ fn build_overlay_scope(
         address: host_scope.address.child(AddressRole::MarkLayer, slot_u32)?,
         panel_prefix: host_scope.panel_prefix.clone(),
         canvas_slot: host_scope.canvas_slot,
+        canvas_root: host_scope.canvas_root.clone(),
+        canvas_ancestors: host_scope.canvas_ancestors.clone(),
+        canvas_placement: host_scope.canvas_placement.clone(),
         numeric_owner,
         axis_numeric_owner,
         rows,
@@ -1621,7 +1624,7 @@ pub(crate) fn measure_scientific_layer(
         return Ok(None);
     }
     let default_panel = PanelPath::root();
-    let active_panel = pick_ref.map_or(&default_panel, |(_, _, _, p)| p);
+    let active_panel = pick_ref.map_or(&default_panel, |ctx| ctx.active_panel);
     let occ = (facet_cell.is_some()
         || matches!(host_source.kind(), PlotKind::Marginal | PlotKind::Matrix))
     .then_some(active_panel);
@@ -1761,10 +1764,17 @@ pub(crate) fn measure_scientific_layer(
     };
     let marks = marks_res.map_err(PlanError::into_error)?;
 
-    let (root_id, placement_id, declaring_panel, panel_path) = match pick_ref {
-        Some((r, p, dp, pp)) => (r.clone(), p.clone(), dp.clone(), pp.clone()),
+    let (root_id, ancestors, placement_id, declaring_panel, panel_path) = match pick_ref {
+        Some(ctx) => (
+            ctx.root.clone(),
+            ctx.ancestors.clone(),
+            ctx.placement.clone(),
+            ctx.declaring_panel.clone(),
+            ctx.active_panel.clone(),
+        ),
         None => (
             host_source.identity.clone(),
+            crate::elements::AncestorChain::EMPTY,
             host_source.identity.clone(),
             PanelPath::root(),
             PanelPath::root(),
@@ -1782,6 +1792,7 @@ pub(crate) fn measure_scientific_layer(
         .cloned();
     let primary_context = PrimaryRenderContext {
         root_id,
+        ancestors,
         placement_id,
         declaring_panel,
         panel_path: panel_path.clone(),
@@ -1841,6 +1852,7 @@ fn added_layer_ref(source: RootSource<'_>, panel: &PanelPath, slot: usize) -> Re
             let mut found = crate::elements::ops::query_elements(
                 desc,
                 &desc.identity,
+                &crate::elements::AncestorChain::EMPTY,
                 &desc.identity,
                 &PanelPath::root(),
                 panel,

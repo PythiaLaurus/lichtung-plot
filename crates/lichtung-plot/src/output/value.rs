@@ -271,7 +271,11 @@ impl Output {
                 "cannot extract a native drawn element from a flat or non-native output".into(),
             )
         })?;
-        registry.get(reference, Some(panel))
+        let canonical = match self.scene.layout_report() {
+            Ok(report) => Some(report.canonical_panel(panel)?),
+            Err(_) => None,
+        };
+        registry.get(reference, Some(canonical.as_ref().unwrap_or(panel)))
     }
 
     /// Extract one frozen native vector fragment using a stable `36a` recipe selector.
@@ -284,6 +288,13 @@ impl Output {
                 "cannot select a native drawn element from a flat or non-native output".into(),
             )
         })?;
+        if let (Some(panel), Ok(report)) = (selector.panel.as_ref(), self.scene.layout_report()) {
+            let canonical = report.canonical_panel(panel)?;
+            if &canonical != panel {
+                let resolved = selector.clone().panel(canonical);
+                return registry.select(&resolved);
+            }
+        }
         registry.select(selector)
     }
 
