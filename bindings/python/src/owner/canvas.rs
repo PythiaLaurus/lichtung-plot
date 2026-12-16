@@ -95,6 +95,13 @@ struct PanelRoots {
     projection_roots: CallbackRoots,
 }
 
+fn panel_roots_are_projection(panel: &PanelRoots) -> bool {
+    panel
+        .key
+        .as_ref()
+        .is_some_and(|key| key.slot == ElementRootSlot::Projection)
+}
+
 fn anchor_panel(anchor: &PanelAnchor) -> PanelPath {
     match anchor {
         PanelAnchor::Grid(row, column) => PanelPath::root().panel(*row, *column),
@@ -622,44 +629,69 @@ impl PyCanvasOwner {
         )
     }
 
-    pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Arc<Canvas>, CallbackRoots)> {
-        let (native, mut roots, proj) = self.snapshot_split(py)?;
-        roots
-            .try_reserve(proj.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        roots.extend(proj);
-        Ok((native, roots))
+    fn count_non_projection_roots(&self) -> PyResult<usize> {
+        let count = self
+            .roots
+            .iter()
+            .try_fold(self.slot_roots.len(), |count, panel| {
+                if panel_roots_are_projection(panel) {
+                    Ok(count)
+                } else {
+                    count.checked_add(panel.roots.len()).ok_or_else(|| {
+                        PyMemoryError::new_err("callback root count overflows storage")
+                    })
+                }
+            })?;
+        self.legend_content_roots
+            .checked_len()?
+            .checked_add(count)
+            .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
     }
 
-    pub(super) fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
-        let count =
-            self.roots
-                .iter()
-                .try_fold(self.recipe_projection_roots.len(), |count, panel| {
-                    let count = panel
-                        .key
-                        .as_ref()
-                        .filter(|key| key.slot == ElementRootSlot::Projection)
-                        .map_or(Ok(count), |_| {
-                            count.checked_add(panel.roots.len()).ok_or_else(|| {
-                                PyMemoryError::new_err("callback root count overflows storage")
-                            })
-                        })?;
-                    count
-                        .checked_add(panel.projection_roots.len())
-                        .ok_or_else(|| {
-                            PyMemoryError::new_err("callback root count overflows storage")
-                        })
-                })?;
+    fn pin_non_projection_roots(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        let count = self.count_non_projection_roots()?;
         let mut pins = Vec::new();
         pins.try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for panel in &self.roots {
-            if panel
-                .key
-                .as_ref()
-                .is_some_and(|key| key.slot == ElementRootSlot::Projection)
-            {
+            if !panel_roots_are_projection(panel) {
+                pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
+            }
+        }
+        pins.extend(self.slot_roots.iter().map(|root| root.clone_ref(py)));
+        pins.extend(
+            self.legend_content_roots
+                .iter()
+                .flatten()
+                .map(|root| root.clone_ref(py)),
+        );
+        Ok(pins)
+    }
+
+    fn count_projection_roots(&self) -> PyResult<usize> {
+        self.roots
+            .iter()
+            .try_fold(self.recipe_projection_roots.len(), |count, panel| {
+                let count = if panel_roots_are_projection(panel) {
+                    count.checked_add(panel.roots.len()).ok_or_else(|| {
+                        PyMemoryError::new_err("callback root count overflows storage")
+                    })?
+                } else {
+                    count
+                };
+                count
+                    .checked_add(panel.projection_roots.len())
+                    .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
+            })
+    }
+
+    fn pin_projection_roots(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        let count = self.count_projection_roots()?;
+        let mut pins = Vec::new();
+        pins.try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for panel in &self.roots {
+            if panel_roots_are_projection(panel) {
                 pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
             }
             pins.extend(panel.projection_roots.iter().map(|root| root.clone_ref(py)));
@@ -670,6 +702,43 @@ impl PyCanvasOwner {
                 .map(|root| root.clone_ref(py)),
         );
         Ok(pins)
+    }
+
+    fn pin_all_roots(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        let count = self
+            .count_non_projection_roots()?
+            .checked_add(self.count_projection_roots()?)
+            .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
+        let mut pins = Vec::new();
+        pins.try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for panel in &self.roots {
+            pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
+            pins.extend(panel.projection_roots.iter().map(|root| root.clone_ref(py)));
+        }
+        pins.extend(self.slot_roots.iter().map(|root| root.clone_ref(py)));
+        pins.extend(
+            self.legend_content_roots
+                .iter()
+                .flatten()
+                .map(|root| root.clone_ref(py)),
+        );
+        pins.extend(
+            self.recipe_projection_roots
+                .iter()
+                .map(|root| root.clone_ref(py)),
+        );
+        Ok(pins)
+    }
+
+    pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Arc<Canvas>, CallbackRoots)> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let roots = self.pin_all_roots(py)?;
+        Ok((native, roots))
+    }
+
+    pub(super) fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        self.pin_projection_roots(py)
     }
 
     fn snapshot_embed(&self, py: Python<'_>) -> PyResult<(Arc<Canvas>, RootCapture)> {
@@ -753,50 +822,8 @@ impl PyCanvasOwner {
         py: Python<'_>,
     ) -> PyResult<(Arc<Canvas>, CallbackRoots, CallbackRoots)> {
         let native = native_snapshot(self.native.as_ref())?;
-        let count = self
-            .roots
-            .iter()
-            .try_fold(self.slot_roots.len(), |count, panel| {
-                count
-                    .checked_add(panel.roots.len())
-                    .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
-            })?;
-        let count = self
-            .legend_content_roots
-            .checked_len()?
-            .checked_add(count)
-            .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
-        let mut pins = Vec::new();
-        pins.try_reserve(count)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        pins.extend(
-            self.roots
-                .iter()
-                .flat_map(|panel| panel.roots.iter())
-                .chain(self.slot_roots.iter())
-                .chain(self.legend_content_roots.iter().flatten())
-                .map(|root| root.clone_ref(py)),
-        );
-        let proj_count =
-            self.roots
-                .iter()
-                .try_fold(self.recipe_projection_roots.len(), |count, panel| {
-                    count
-                        .checked_add(panel.projection_roots.len())
-                        .ok_or_else(|| {
-                            PyMemoryError::new_err("callback root count overflows storage")
-                        })
-                })?;
-        let mut proj = Vec::new();
-        proj.try_reserve(proj_count)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        proj.extend(
-            self.roots
-                .iter()
-                .flat_map(|panel| panel.projection_roots.iter())
-                .chain(self.recipe_projection_roots.iter())
-                .map(|root| root.clone_ref(py)),
-        );
+        let pins = self.pin_non_projection_roots(py)?;
+        let proj = self.pin_projection_roots(py)?;
         Ok((native, pins, proj))
     }
 }

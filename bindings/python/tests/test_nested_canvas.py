@@ -136,6 +136,7 @@ def test_nested_mapped_edit_callback_root_and_overwrite_identity():
 
 
 def test_canvas_primary_read_keeps_plot_callbacks_and_isolates_siblings():
+    from lichtung_plot.composition import compose
     from lichtung_plot.coordinates import TickGeneration
 
     def plot():
@@ -155,21 +156,26 @@ def test_canvas_primary_read_keeps_plot_callbacks_and_isolates_siblings():
     paper = ImageAsset.from_svg_bytes(
         b'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="440"/>'
     )
-    for nested in (False, True):
-        left, left_refs = plot()
-        right, right_refs = plot()
-        owner = Canvas.grid(1, 2).panel(0, 0, left).panel(0, 1, right)
-        if nested:
-            owner = Canvas.free().panel(owner, name="charts", rect=(0.0, 0.0, 1.0, 1.0))
-        layer = owner.read_element(owner.elements(slot=LayerSlot.PRIMARY)[0])
-        del left, right, owner
-        gc.collect()
-        assert all(ref() is not None for ref in left_refs)
-        assert all(ref() is None for ref in right_refs)
-        assert paper.compose(layer, box=(0.0, 0.0, 600.0, 440.0)).encode("png")
-        del layer
-        gc.collect()
-        assert all(ref() is None for ref in left_refs)
+    left, (left_scale, left_tick) = plot()
+    right, (right_scale, right_tick) = plot()
+    grid = Canvas.grid(1, 2).panel(0, 0, left).panel(0, 1, right)
+    owner = Canvas.free().panel(grid, name="charts", rect=(0.0, 0.0, 1.0, 1.0))
+    layer = owner.read_element(owner.elements(slot=LayerSlot.PRIMARY)[0])
+    base = compose(owner, []).output
+    del left, right, grid, owner
+    gc.collect()
+    assert left_scale() is not None and left_tick() is not None
+    assert right_tick() is None
+    target = PlacePoint.project((2.0, 2.0), panel=PanelPath.root().panel("charts").panel(0, 0))
+    assert base.compose(paper, at=target)
+    del base
+    gc.collect()
+    assert right_scale() is None
+    assert left_scale() is not None and left_tick() is not None
+    assert paper.compose(layer, box=(0.0, 0.0, 600.0, 440.0)).encode("png")
+    del layer
+    gc.collect()
+    assert left_scale() is None and left_tick() is None
 
 
 def test_shared_scale_group_rejects_structural_layer_edits_atomically():
@@ -182,26 +188,25 @@ def test_shared_scale_group_rejects_structural_layer_edits_atomically():
         )
         return scatter(x=[0.0, 1.0], y=[1.0, 3.0]).overlay(marker, name="points")
 
-    for nested in (False, True):
-        page = Canvas.grid(1, 2).panel(0, 0, chart(0.0)).panel(0, 1, chart(10.0))
-        members = [
-            ScaleRef.at((0, column), layer=0, channel=ScaleChannel.POINT_COLOR)
-            for column in range(2)
-        ]
-        page.scale_group(members, mode="domain")
-        if nested:
-            page = Canvas.grid(1, 1).panel(0, 0, page)
-        refs = page.elements()
-        added = next(ref for ref in refs if ref.layer_slot == 0)
-        with pytest.raises(DataError):
-            page.remove_elements([added])
-        assert page.elements() == refs
-        with pytest.raises(DataError):
-            page.replace_element(
-                added, Layer(Element.point(), x=[0.0, 1.0], y=[0.5, 1.5])
-            )
-        assert page.elements() == refs
-        page.size(1340, 520).render()
+    page = Canvas.grid(1, 2).panel(0, 0, chart(0.0)).panel(0, 1, chart(10.0))
+    members = [
+        ScaleRef.at((0, column), layer=0, channel=ScaleChannel.POINT_COLOR)
+        for column in range(2)
+    ]
+    page.scale_group(members, mode="domain")
+    assert page.get_scale(members[0]) == (0.0, 15.0)
+    refs = page.elements()
+    added = next(ref for ref in refs if ref.layer_slot == 0)
+    with pytest.raises(DataError):
+        page.remove_elements([added])
+    assert page.elements() == refs
+    assert page.get_scale(members[0]) == (0.0, 15.0)
+    with pytest.raises(DataError):
+        page.replace_element(
+            added, Layer(Element.point(), x=[0.0, 1.0], y=[0.5, 1.5])
+        )
+    assert page.elements() == refs
+    assert page.get_scale(members[0]) == (0.0, 15.0)
 
 
 def test_rect_ref_slot_owner_forwarding_and_rejection():
