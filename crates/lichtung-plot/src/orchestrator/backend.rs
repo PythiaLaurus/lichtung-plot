@@ -1,5 +1,6 @@
 //! Capturing and validating backend implementations used by render orchestration.
 
+use crate::elements::drawn_store::{ScopeKind, ScopeNode};
 use crate::text::target::{LayoutTextSlot, LayoutTexts, SelectedText};
 use crate::Error;
 use std::cell::RefCell;
@@ -305,12 +306,43 @@ struct PlannedBracketCall {
     canonical: CanonicalPlannedBracket,
 }
 
+enum OpenLayoutScope {
+    Rect(PixelRect),
+    Call(usize),
+}
+
+fn layout_scope_kind(calls: &[PlannedCall], scope: &OpenLayoutScope) -> Result<ScopeKind, Error> {
+    match scope {
+        OpenLayoutScope::Rect(rect) => Ok(ScopeKind::RectClip(*rect)),
+        OpenLayoutScope::Call(index) => match calls.get(*index) {
+            Some(PlannedCall::BeginPathClip { svg_d, fill_rule }) => Ok(ScopeKind::PathClip {
+                svg_d: std::sync::Arc::from(svg_d.as_str()),
+                fill_rule: *fill_rule,
+            }),
+            Some(PlannedCall::BeginCompositeGroup {
+                opacity,
+                blend,
+                isolation,
+            }) => Ok(ScopeKind::Group {
+                opacity: *opacity,
+                blend: *blend,
+                isolation: *isolation,
+            }),
+            _ => Err(Error::Render(
+                "layout text scope does not reference a clip or group".into(),
+            )),
+        },
+    }
+}
+
 pub(super) struct TextPlanningBackend<'v, 'env, 'a, 'b> {
     height: f64,
     verifier: &'v SealedTextVerifier<'env>,
     calls: Vec<PlannedCall>,
     layout_texts: LayoutTexts,
-    scopes: crate::elements::drawn_store::ScopeTable,
+    layout_scopes: Vec<ScopeNode>,
+    open_layout_scopes: Vec<OpenLayoutScope>,
+    captured_layout_scopes: Vec<u32>,
     paint_captures: Vec<paint::PaintCapture>,
     active_paint: Option<paint::PaintCapture>,
     final_stage: &'a mut crate::layout::kernel::FinalStage<'b>,
@@ -327,11 +359,71 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             verifier,
             calls: Vec::new(),
             layout_texts: LayoutTexts::default(),
-            scopes: crate::elements::drawn_store::ScopeTable::default(),
+            layout_scopes: Vec::new(),
+            open_layout_scopes: Vec::new(),
+            captured_layout_scopes: Vec::new(),
             paint_captures: Vec::new(),
             active_paint: None,
             final_stage,
         }
+    }
+
+    fn open_layout_scope(&mut self, scope: OpenLayoutScope) -> Result<(), Error> {
+        crate::layout::fit::reserve_growth(
+            &mut self.open_layout_scopes,
+            1,
+            "open layout text scopes",
+        )?;
+        self.open_layout_scopes.push(scope);
+        Ok(())
+    }
+
+    fn close_layout_scope(&mut self) -> Result<(), Error> {
+        crate::operation::check()?;
+        let depth = self.open_layout_scopes.len();
+        self.open_layout_scopes.pop().ok_or_else(|| {
+            Error::Render("layout text scope closed without an open scope".into())
+        })?;
+        if self.captured_layout_scopes.len() == depth {
+            self.captured_layout_scopes
+                .pop()
+                .ok_or_else(|| Error::Render("layout text scope chain underflowed".into()))?;
+        }
+        Ok(())
+    }
+
+    fn capture_layout_scopes(&mut self) -> Result<Option<u32>, Error> {
+        let start = self.captured_layout_scopes.len();
+        let open_len = self.open_layout_scopes.len();
+        if start > open_len {
+            return Err(Error::Render(
+                "layout text scope chain exceeds open scopes".into(),
+            ));
+        }
+        let suffix = open_len - start;
+        if suffix > 0 {
+            crate::layout::fit::reserve_growth(
+                &mut self.layout_scopes,
+                suffix,
+                "layout text scope nodes",
+            )?;
+            crate::layout::fit::reserve_growth(
+                &mut self.captured_layout_scopes,
+                suffix,
+                "layout text scope chain",
+            )?;
+            let mut parent = self.captured_layout_scopes.last().copied();
+            for index in start..open_len {
+                crate::operation::check()?;
+                let kind = layout_scope_kind(&self.calls, &self.open_layout_scopes[index])?;
+                let id = u32::try_from(self.layout_scopes.len())
+                    .map_err(|_| Error::Render("layout text scope node count overflowed".into()))?;
+                self.layout_scopes.push(ScopeNode { parent, kind });
+                self.captured_layout_scopes.push(id);
+                parent = Some(id);
+            }
+        }
+        Ok(self.captured_layout_scopes.last().copied())
     }
 
     fn record_layout_text(
@@ -339,16 +431,13 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         slot: LayoutTextSlot,
         selected: SelectedText,
     ) -> Result<(), Error> {
+        let scope = self.capture_layout_scopes()?;
         let batch = self
             .active_paint
             .as_ref()
             .ok_or_else(|| Error::Render("layout text has no active paint owner".into()))?;
-        self.layout_texts.record(
-            batch.reference.owner(),
-            slot,
-            selected,
-            self.scopes.current(),
-        )
+        self.layout_texts
+            .record(batch.reference.owner(), slot, selected, scope)
     }
 
     fn capture_text(
@@ -375,6 +464,9 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
     ) -> Result<TextReplayPlan, Error> {
         if self.active_paint.is_some() {
             return Err(Error::Render("native paint capture is not closed".into()));
+        }
+        if !self.open_layout_scopes.is_empty() || !self.captured_layout_scopes.is_empty() {
+            return Err(Error::Render("layout text scopes are not closed".into()));
         }
         let calls = self.calls;
         let mut depth = 0_usize;
@@ -441,7 +533,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         )?;
         null.recorder.fixed = true;
         let mut layout_texts = self.layout_texts;
-        layout_texts.set_scopes(self.scopes.into_arc());
+        layout_texts.set_scopes(self.layout_scopes.into());
         Ok(TextReplayPlan {
             layout_texts: std::sync::Arc::new(layout_texts),
             calls,
@@ -529,19 +621,18 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         isolation: crate::style::Isolation,
     ) -> Result<(), Error> {
         self.reserve_call()?;
+        let call_index = self.calls.len();
         self.calls.push(PlannedCall::BeginCompositeGroup {
             opacity,
             blend,
             isolation,
         });
-        self.scopes.push_group(opacity, blend, isolation);
-        Ok(())
+        self.open_layout_scope(OpenLayoutScope::Call(call_index))
     }
     fn end_composite_group(&mut self) -> Result<(), Error> {
         self.reserve_call()?;
         self.calls.push(PlannedCall::EndCompositeGroup);
-        self.scopes.pop();
-        Ok(())
+        self.close_layout_scope()
     }
     fn begin_path_clip(
         &mut self,
@@ -550,10 +641,10 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
     ) -> Result<(), Error> {
         self.reserve_call()?;
         let svg_d = self.copy_string(svg_d, "path clip definition")?;
-        self.scopes.push_path_clip(&svg_d, fill_rule);
+        let call_index = self.calls.len();
         self.calls
             .push(PlannedCall::BeginPathClip { svg_d, fill_rule });
-        Ok(())
+        self.open_layout_scope(OpenLayoutScope::Call(call_index))
     }
     fn draw_vector_path(
         &mut self,
@@ -628,15 +719,13 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         let canonical =
             CanonicalBox::from_bottom_up(backend::validate_clip_region(region)?, self.height)?;
         self.calls.push(PlannedCall::BeginClip(canonical));
-        self.scopes.push_rect_clip(region);
-        Ok(())
+        self.open_layout_scope(OpenLayoutScope::Rect(region))
     }
 
     fn end_clip(&mut self) -> Result<(), Error> {
         self.reserve_call()?;
         self.calls.push(PlannedCall::EndClip);
-        self.scopes.pop();
-        Ok(())
+        self.close_layout_scope()
     }
 
     fn draw_surface(

@@ -421,7 +421,15 @@ impl LayoutTexts {
         })?;
         let mut occurrence = TextOccurrence::new(selected);
         while let Some(id) = head {
-            let node = &self.scopes[id as usize];
+            let node = self
+                .scopes
+                .get(id as usize)
+                .ok_or_else(|| Error::Render("layout text scope node is missing".into()))?;
+            crate::layout::fit::reserve_growth(
+                &mut occurrence.scopes,
+                1,
+                "layout text scope chain",
+            )?;
             occurrence.scopes.push(&node.kind);
             head = node.parent;
         }
