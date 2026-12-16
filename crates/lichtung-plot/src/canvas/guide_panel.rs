@@ -164,7 +164,7 @@ impl Root<'_> {
                 })?;
                 let destination_path = canvas.placements.owner_path_prefixed(prefix, destination);
                 let owner = match source {
-                    Source::Shared => PanelPath::root(),
+                    Source::Shared => prefix.clone(),
                     Source::Plot(index) => {
                         let owner = canvas.placements.owner_path_prefixed(prefix, index);
                         if super::plot_at(plots, &topology.slots, index)
