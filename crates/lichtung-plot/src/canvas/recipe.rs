@@ -123,7 +123,7 @@ fn read_range_groups(item: &Item, canvas: &mut Canvas) -> Result<()> {
         let mode_str: String = field(fields, "mode", Some("domain".to_owned()))?;
         let share = crate::scales::RangeShare::parse(&mode_str)?;
         let paths: Vec<PanelPath> = field(fields, "panels", None)?;
-        *canvas = canvas.clone().range_group_with(axis, share, paths)?;
+        canvas.declare_range_group(axis, share, paths)?;
     }
     Ok(())
 }
