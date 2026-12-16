@@ -11,7 +11,10 @@ from lichtung_plot.data import Duration, RawKey, RawKeyValues, TimeValues, Times
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
-from lichtung_plot.guides import GuideHit, Legend, LegendContent, LegendEntry, LegendGroup, LegendRef, LegendSymbol
+from lichtung_plot.guides import (
+    GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup,
+    LegendRef, LegendSymbol,
+)
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
@@ -326,7 +329,36 @@ def guide_panel_contract(guide: GuideHit) -> None:
         LegendGroup,
     )
     assert_type(legend.source, Literal["shared"] | PanelPath | tuple[LegendGroup, ...])
-    assert_type(page.legend_content(prepend=keys, append=(strip,)), Canvas)
+    anchor = LegendAnchor.before(reference)
+    after = LegendAnchor.after(reference)
+    assert_type(anchor, LegendAnchor)
+    assert_type(anchor.reference, LegendRef)
+    assert_type(anchor.is_before, bool)
+    assert_type(anchor.is_after, bool)
+    anchor.is_before = False  # type: ignore[misc]
+    ins_edit = LegendEdit.insert(anchor, [entry, reference])
+    rem_edit = LegendEdit.remove(reference)
+    mov_edit = LegendEdit.move_to(reference, after)
+    upd_label = LegendEdit.update(reference, label=Text.math("x"))
+    upd_sym = LegendEdit.update(reference, symbol=symbol)
+    upd_both = LegendEdit.update(reference, label="renamed", symbol=symbol)
+    rep_edit = LegendEdit.replace(reference, keys)
+    assert_type(ins_edit.kind, Literal["insert", "remove", "move_to", "update", "replace"])
+    assert_type(ins_edit.target, LegendRef | None)
+    assert_type(ins_edit.anchor, LegendAnchor | None)
+    assert_type(ins_edit.items, tuple[LegendGroup | LegendEntry | LegendRef, ...] | None)
+    assert_type(rep_edit.item, LegendGroup | LegendEntry | LegendRef | None)
+    assert_type(upd_both.label, Text | None)
+    assert_type(upd_both.symbol, LegendSymbol | None)
+    LegendEdit.update(reference)  # type: ignore[call-overload]
+    LegendEdit.update(reference, label=None, symbol=None)  # type: ignore[call-overload]
+    LegendEdit.update(reference, "renamed")  # type: ignore[call-overload]
+    LegendEdit.insert(anchor, [symbol])  # type: ignore[list-item]
+    LegendEdit.replace(reference, symbol)  # type: ignore[arg-type]
+    ins_edit.kind = "remove"  # type: ignore[misc]
+    assert_type(page.legend_content(prepend=keys, append=(strip,), edit=upd_label), Canvas)
+    assert_type(page.legend_content(edit=[ins_edit, rem_edit, mov_edit, upd_sym, rep_edit]), Canvas)
+    assert_type(page.legend_content(), Canvas)
     assert_type(page.legend_content(replace=[keys]), Canvas)
     assert_type(page.legend_content(replace=[reference, keys]), Canvas)
     assert_type(page.get_legend_content(), LegendContent)
@@ -335,11 +367,15 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(content.is_replace, bool)
     assert_type(content.prepend_groups, tuple[LegendGroup, ...])
     assert_type(content.append_groups, tuple[LegendGroup, ...])
+    assert_type(content.edits, tuple[LegendEdit, ...])
     assert_type(content.replace_groups, tuple[LegendGroup | LegendRef, ...] | None)
     plot = scatter(x=[0.0], y=[1.0])
-    assert_type(plot.legend_content(append=keys), Scatter)
+    assert_type(plot.legend_content(append=keys, edit=upd_label), Scatter)
+    assert_type(plot.legend_content(edit=[ins_edit]), Scatter)
     assert_type(plot.get_legend_content(), LegendContent)
     page.legend_content(prepend=keys, replace=keys)  # type: ignore[call-overload]
+    page.legend_content(edit=upd_label, replace=keys)  # type: ignore[call-overload]
+    plot.legend_content(edit=[upd_label], replace=[keys])  # type: ignore[call-overload]
     assert_type(
         guide.kind,
         Literal["swatch", "symbol", "image", "custom", "colorbar_tick", "colorbar_bin", "axis_tick"],
