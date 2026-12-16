@@ -1844,6 +1844,7 @@ impl Canvas {
         if let Some(index) = legend_dependency {
             return Err(fail(index, "Canvas legend content native reference".into()));
         }
+        let mut implicit_unique_source = false;
         for placement in self.slot_placements.iter() {
             crate::operation::check()?;
             if let Ok((owner, _, _)) = placement.slot_borrow() {
@@ -1864,6 +1865,23 @@ impl Canvas {
                     return Err(fail(
                         index,
                         "ElementRef at floating reserved-slot placement".into(),
+                    ));
+                }
+            }
+            if placement.projection_from_path().is_none()
+                && placement.borrows_unique_base_projection()
+            {
+                implicit_unique_source = true;
+            }
+        }
+        if implicit_unique_source {
+            if let Some(path) = self.unique_plot_panel_path()? {
+                if let Some(index) = self.free_reference_target(&path, &targets) {
+                    return Err(fail(
+                        index,
+                        format!(
+                            "implicit unique-panel projection at floating reserved-slot placement ({path:?})"
+                        ),
                     ));
                 }
             }

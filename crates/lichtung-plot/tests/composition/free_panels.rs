@@ -460,6 +460,39 @@ fn free_panel_edits_reject_dependencies_and_bad_reorders() -> lichtung_plot::Res
         .remove_free_panels(["free"])
         .is_ok());
 
+    let layer =
+        plot.read_element(&plot.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    let single = Canvas::grid(1, 2)?
+        .size(1024, 520)
+        .reserve(0, 1, (120.0, 100.0))?
+        .panel_at(&plot, ("free", bounds))?;
+    let implicit = single
+        .clone()
+        .panel_placement(Pin::in_slot(layer.clone(), 0, 1)?)?;
+    assert!(implicit.clone().remove_free_panels(["free"]).is_err());
+    assert!(implicit.replace_free_panel("free", &plot).is_err());
+    let child = Canvas::grid(1, 2)?
+        .panel(0, 0, &plot)?
+        .panel(0, 1, Element::text("local"))?;
+    let nested = Canvas::grid(1, 2)?
+        .size(1024, 520)
+        .reserve(0, 1, (120.0, 100.0))?
+        .panel_at(&child, ("free", bounds))?
+        .panel_placement(Pin::in_slot(layer.clone(), 0, 1)?)?;
+    assert!(nested.clone().remove_free_panels(["free"]).is_err());
+    assert!(nested.replace_free_panel("free", &child).is_err());
+    let local = single
+        .clone()
+        .panel_at(Element::text("local"), ("local", bounds))?
+        .panel_placement(Pin::in_slot(layer, 0, 1)?)?;
+    assert!(local.clone().remove_free_panels(["local"]).is_ok());
+    assert!(local.remove_free_panels(["free"]).is_err());
+    assert!(single
+        .clone()
+        .panel_placement(Pin::in_slot(Element::text("local"), 0, 1)?)?
+        .remove_free_panels(["free"])
+        .is_ok());
+
     let rect = LayoutRect::fraction(0.0, 0.0, 0.5, 0.5)?;
     let dep = Canvas::free()
         .size(800, 480)

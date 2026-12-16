@@ -761,6 +761,39 @@ impl Placement {
         }
     }
 
+    pub(crate) fn borrows_unique_base_projection(&self) -> bool {
+        if self.projection_from.is_some() {
+            return false;
+        }
+        let Source::Element(snapshot) = &self.source.0 else {
+            return false;
+        };
+        match snapshot.as_ref() {
+            crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
+                crate::elements::LayerDeclaration::Primary(desc) => desc.primary_visible_spec(),
+                crate::elements::LayerDeclaration::Points(_) => true,
+                crate::elements::LayerDeclaration::BarPoints(_) => false,
+                crate::elements::LayerDeclaration::Authored(authored) => {
+                    !authored
+                        .elements
+                        .iter()
+                        .any(crate::Element::has_component_layout_in_tree)
+                        && (authored.from_read_element
+                            || crate::orchestrator::elements_draw::layer_uses_data_bindings(
+                                authored,
+                            ))
+                }
+            },
+            crate::elements::ElementSnapshot::Element(el) => {
+                !el.has_component_layout()
+                    && !el.has_component_layout_in_tree()
+                    && (el.closed_env.is_some()
+                        || el.has_custom_callback()
+                        || crate::orchestrator::elements_draw::element_uses_data_space(el))
+            }
+        }
+    }
+
     /// Validate this placement's authored options without resolving a base.
     pub fn validate(&self) -> Result<()> {
         if self

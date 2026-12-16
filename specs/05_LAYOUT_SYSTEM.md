@@ -2837,7 +2837,12 @@ group, scale group, floating reserved-slot placement (including its live
 `ElementRef` source or `projection_from` panel path), or another panel's live
 reference rejects before commit without redrawing or invoking user callbacks;
 frozen `DrawnElement` sources and references rooted in another declaration do
-not count as dependencies on this Canvas panel.
+not count as dependencies on this Canvas panel. A floating placement whose
+source is an implicit unique-panel primary or read-element layer without
+`projection_from` also depends on the single captured plot projection in the
+own-level Canvas subtree (including a unique Plot inside a nested Canvas);
+local Element/component panels are not plot projections, and independent local
+placement content remains unrelated.
 Recipes and Python do not expose these free-panel edit operations yet.
 
 Both edges of each free panel quantize with origin parity against the actual
