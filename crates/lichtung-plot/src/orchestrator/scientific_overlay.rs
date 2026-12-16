@@ -1549,17 +1549,27 @@ fn project_overlay_categories(
             ));
         }
         if let Some(host_map) = host_categories[side] {
+            let mut host_index: std::collections::HashMap<&crate::data::RawKey, f64> =
+                std::collections::HashMap::new();
+            crate::operation::check()?;
+            host_index.try_reserve(host_map.len()).map_err(|error| {
+                Error::Render(format!("projected category key index reservation: {error}").into())
+            })?;
+            for (key, position) in host_map {
+                crate::operation::check()?;
+                host_index.entry(key).or_insert(*position);
+            }
             let src_reversed = side == 1 && src_kinds[1].is_reversed_categorical();
-            let mut centers = vec![0.0_f64; n];
+            let mut centers = Vec::new();
+            crate::layout::fit::reserve(&mut centers, n, "projected category slot centers")?;
+            centers.resize(n, 0.0_f64);
             let mut needs_remap = false;
             for (i, src_key) in src_cats.keys.iter().enumerate() {
+                crate::operation::check()?;
                 let local_slot = if src_reversed { n - 1 - i } else { i };
                 #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
                 let default_center = local_slot as f64 + 0.5;
-                let host_center = match host_map
-                    .iter()
-                    .find_map(|(hk, pos)| (hk == src_key).then_some(*pos))
-                {
+                let host_center = match host_index.get(src_key).copied() {
                     Some(position) => position,
                     None if reject_unknown => {
                         return Err(Error::Data(
