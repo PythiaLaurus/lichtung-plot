@@ -219,6 +219,32 @@ struct ComponentPlanData {
     leaf_text: Option<LeafTextPlan>,
 }
 
+impl Drop for ComponentPlanData {
+    fn drop(&mut self) {
+        let mut work = Vec::new();
+        if let PlanKind::ChildGroup { inner, .. } =
+            std::mem::replace(&mut self.kind, PlanKind::Finished)
+        {
+            work.push(inner);
+        }
+        for placed in std::mem::take(&mut self.placements) {
+            work.push(placed.plan);
+        }
+        while let Some(plan) = work.pop() {
+            if let Ok(mut data) = Arc::try_unwrap(plan.inner) {
+                if let PlanKind::ChildGroup { inner, .. } =
+                    std::mem::replace(&mut data.kind, PlanKind::Finished)
+                {
+                    work.push(inner);
+                }
+                for placed in std::mem::take(&mut data.placements) {
+                    work.push(placed.plan);
+                }
+            }
+        }
+    }
+}
+
 /// Immutable measured plan of one responsive component.
 ///
 /// Plans are produced only by a native component measurement context. They

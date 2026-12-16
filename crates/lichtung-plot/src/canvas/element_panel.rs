@@ -27,7 +27,20 @@ use crate::text::TextRequestContext;
 use crate::{Error, Result};
 
 const LOCAL_MEASURE_SPAN: f64 = 16_384.0;
-const MAX_RESPONSIVE_DEPTH: usize = 32;
+/// Minimum real thread stack headroom required before entering another
+/// synchronous recursive `ComponentLayout::measure` frame.
+const MIN_COMPONENT_CALLBACK_STACK: usize = 192 * 1024;
+
+fn check_component_stack() -> Result<()> {
+    if let Some(remaining) = stacker::remaining_stack() {
+        if remaining < MIN_COMPONENT_CALLBACK_STACK {
+            return Err(Error::Render(
+                "insufficient thread stack space for nested responsive component layout".into(),
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Validated standalone local geometry owned by a Canvas grid anchor.
 #[derive(Clone)]
@@ -39,8 +52,8 @@ pub(crate) struct ElementPanelSource {
 fn validate_responsive_children(root: &Element) -> Result<()> {
     let mut stack = Vec::new();
     fit::reserve(&mut stack, 1, "responsive component validation stack")?;
-    stack.push((root, true, 1_usize));
-    while let Some((el, allow_text, depth)) = stack.pop() {
+    stack.push((root, true));
+    while let Some((el, allow_text)) = stack.pop() {
         crate::operation::check()?;
         let ElementKind::Group { children } = &el.kind else {
             return Err(Error::Data(
@@ -63,16 +76,8 @@ fn validate_responsive_children(root: &Element) -> Result<()> {
                         "Element::layout is only valid on Element::group".into(),
                     ));
                 }
-                if depth >= MAX_RESPONSIVE_DEPTH {
-                    return Err(Error::Data(
-                        format!(
-                            "responsive Element group layout exceeds maximum nesting depth of {MAX_RESPONSIVE_DEPTH}"
-                        )
-                        .into(),
-                    ));
-                }
                 fit::reserve(&mut stack, 1, "responsive component validation stack")?;
-                stack.push((child, true, depth + 1));
+                stack.push((child, true));
                 continue;
             }
             match &child.kind {
@@ -104,16 +109,8 @@ fn validate_responsive_children(root: &Element) -> Result<()> {
                     ));
                 }
                 ElementKind::Group { .. } => {
-                    if depth >= MAX_RESPONSIVE_DEPTH {
-                        return Err(Error::Data(
-                            format!(
-                                "responsive Element group layout exceeds maximum nesting depth of {MAX_RESPONSIVE_DEPTH}"
-                            )
-                            .into(),
-                        ));
-                    }
                     fit::reserve(&mut stack, 1, "responsive component validation stack")?;
-                    stack.push((child, false, depth + 1));
+                    stack.push((child, false));
                 }
                 _ => {}
             }
@@ -513,10 +510,30 @@ pub(crate) struct ResponsivePanel {
     cache: RefCell<Vec<ComponentCacheEntry>>,
 }
 
+impl Drop for ResponsivePanel {
+    fn drop(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let mut work = Vec::new();
+        for child in std::mem::take(&mut self.children) {
+            if let ResponsiveChildKind::Group(group) = child.kind {
+                work.push(group.panel);
+            }
+        }
+        while let Some(mut panel) = work.pop() {
+            for child in std::mem::take(&mut panel.children) {
+                if let ResponsiveChildKind::Group(group) = child.kind {
+                    work.push(group.panel);
+                }
+            }
+        }
+    }
+}
+
 struct ResponsiveBackend<'a, 'r, 'v, 'src> {
     children: &'a [ResponsiveChild],
     request: &'r TextRequestContext<'v, 'src>,
-    depth: usize,
 }
 
 fn child_miss(
@@ -603,6 +620,7 @@ fn shift_local_rect(rect: Rect, origin: (f64, f64)) -> Result<Rect> {
     )
 }
 
+#[inline(never)]
 fn apply_child_group_plan(
     group: &ResponsiveChildGroup,
     inner: ComponentPlan,
@@ -684,42 +702,54 @@ fn apply_child_group_plan(
     })
 }
 
+#[inline(never)]
+fn group_viewport_miss(
+    viewport: Rect,
+    index: usize,
+    constraints: Constraints,
+    parent_scope: &FitScope,
+) -> Result<Option<ChildMeasureResult>> {
+    if let Some(bound) = constraints
+        .max_width
+        .filter(|bound| viewport.width() > *bound)
+    {
+        return Ok(Some(child_miss(
+            parent_scope,
+            index,
+            FitKind::Constraint,
+            format!(
+                "component child {index} requires hard width {} px but constraints allow at most {bound} px",
+                viewport.width()
+            ),
+        )?));
+    }
+    if let Some(bound) = constraints
+        .max_height
+        .filter(|bound| viewport.height() > *bound)
+    {
+        return Ok(Some(child_miss(
+            parent_scope,
+            index,
+            FitKind::Constraint,
+            format!(
+                "component child {index} requires hard height {} px but constraints allow at most {bound} px",
+                viewport.height()
+            ),
+        )?));
+    }
+    Ok(None)
+}
+
 fn measure_group_child(
     group: &ResponsiveChildGroup,
     index: usize,
     constraints: Constraints,
     parent_scope: &FitScope,
     request: &TextRequestContext<'_, '_>,
-    depth: usize,
 ) -> Result<ChildMeasureResult> {
     if let Some(viewport) = group.panel.viewport {
-        if let Some(bound) = constraints
-            .max_width
-            .filter(|bound| viewport.width() > *bound)
-        {
-            return child_miss(
-                parent_scope,
-                index,
-                FitKind::Constraint,
-                format!(
-                    "component child {index} requires hard width {} px but constraints allow at most {bound} px",
-                    viewport.width()
-                ),
-            );
-        }
-        if let Some(bound) = constraints
-            .max_height
-            .filter(|bound| viewport.height() > *bound)
-        {
-            return child_miss(
-                parent_scope,
-                index,
-                FitKind::Constraint,
-                format!(
-                    "component child {index} requires hard height {} px but constraints allow at most {bound} px",
-                    viewport.height()
-                ),
-            );
+        if let Some(miss) = group_viewport_miss(viewport, index, constraints, parent_scope)? {
+            return Ok(miss);
         }
     }
     let child_constraints = group
@@ -735,7 +765,6 @@ fn measure_group_child(
         child_constraints,
         || parent_scope.child(AddressRole::ComponentChild, index),
         request,
-        depth + 1,
     )? {
         FitOutcome::Measured(plan) => plan,
         FitOutcome::Miss(failure) => return Ok(ChildMeasureResult::Miss(failure)),
@@ -747,6 +776,7 @@ fn measure_group_child(
     )?))
 }
 
+#[inline(never)]
 fn measure_text_child(
     child: &ResponsiveChild,
     text_child: &ResponsiveTextChild,
@@ -856,6 +886,61 @@ fn measure_text_child(
     }))
 }
 
+#[inline(never)]
+fn measure_non_group_child(
+    child: &ResponsiveChild,
+    index: usize,
+    constraints: Constraints,
+    parent_scope: &FitScope,
+    request: &TextRequestContext<'_, '_>,
+) -> Result<ChildMeasureResult> {
+    let hard = child.requirements.hard;
+    if let Some(bound) = constraints.max_width.filter(|bound| hard.0 > *bound) {
+        return child_miss(
+            parent_scope,
+            index,
+            FitKind::Constraint,
+            format!(
+                "component child {index} requires hard width {} px but constraints allow at most {bound} px",
+                hard.0
+            ),
+        );
+    }
+    if let Some(bound) = constraints.max_height.filter(|bound| hard.1 > *bound) {
+        return child_miss(
+            parent_scope,
+            index,
+            FitKind::Constraint,
+            format!(
+                "component child {index} requires hard height {} px but constraints allow at most {bound} px",
+                hard.1
+            ),
+        );
+    }
+    if let ResponsiveChildKind::Text(text_child) = &child.kind {
+        return measure_text_child(child, text_child, index, constraints, parent_scope, request);
+    }
+    let size = (
+        child.size.0.max(constraints.min_width),
+        child.size.1.max(constraints.min_height),
+    );
+    let mut clips = Vec::new();
+    fit::reserve(
+        &mut clips,
+        child.clips.len(),
+        "component child planned clips",
+    )?;
+    clips.extend_from_slice(&child.clips);
+    Ok(ChildMeasureResult::Measured(LeafChildPlan {
+        size,
+        origin: child.origin,
+        ink: child.ink,
+        baseline: child.baseline,
+        clips,
+        text: None,
+    }))
+}
+
 impl ComponentMeasureBackend for ResponsiveBackend<'_, '_, '_, '_> {
     fn child_count(&self) -> usize {
         self.children.len()
@@ -892,67 +977,9 @@ impl ComponentMeasureBackend for ResponsiveBackend<'_, '_, '_, '_> {
             ));
         };
         if let ResponsiveChildKind::Group(group) = &child.kind {
-            return measure_group_child(
-                group,
-                index,
-                constraints,
-                parent_scope,
-                self.request,
-                self.depth,
-            );
+            return measure_group_child(group, index, constraints, parent_scope, self.request);
         }
-        let hard = child.requirements.hard;
-        if let Some(bound) = constraints.max_width.filter(|bound| hard.0 > *bound) {
-            return child_miss(
-                parent_scope,
-                index,
-                FitKind::Constraint,
-                format!(
-                    "component child {index} requires hard width {} px but constraints allow at most {bound} px",
-                    hard.0
-                ),
-            );
-        }
-        if let Some(bound) = constraints.max_height.filter(|bound| hard.1 > *bound) {
-            return child_miss(
-                parent_scope,
-                index,
-                FitKind::Constraint,
-                format!(
-                    "component child {index} requires hard height {} px but constraints allow at most {bound} px",
-                    hard.1
-                ),
-            );
-        }
-        if let ResponsiveChildKind::Text(text_child) = &child.kind {
-            return measure_text_child(
-                child,
-                text_child,
-                index,
-                constraints,
-                parent_scope,
-                self.request,
-            );
-        }
-        let size = (
-            child.size.0.max(constraints.min_width),
-            child.size.1.max(constraints.min_height),
-        );
-        let mut clips = Vec::new();
-        fit::reserve(
-            &mut clips,
-            child.clips.len(),
-            "component child planned clips",
-        )?;
-        clips.extend_from_slice(&child.clips);
-        Ok(ChildMeasureResult::Measured(LeafChildPlan {
-            size,
-            origin: child.origin,
-            ink: child.ink,
-            baseline: child.baseline,
-            clips,
-            text: None,
-        }))
+        measure_non_group_child(child, index, constraints, parent_scope, self.request)
     }
 }
 
@@ -970,60 +997,43 @@ impl ResponsivePanel {
         scope: &FitScope,
         request: &TextRequestContext<'_, '_>,
     ) -> Result<FitOutcome<ComponentPlan>> {
-        self.measure_in_scope(constraints, || Ok(scope.clone()), request, 1)
+        self.measure_in_scope(constraints, || Ok(scope.clone()), request)
     }
 
-    fn measure_in_scope(
+    #[inline(never)]
+    fn cache_lookup(&self, key: &ConstraintKey) -> Result<Option<FitOutcome<ComponentPlan>>> {
+        let cache = self
+            .cache
+            .try_borrow()
+            .map_err(|_| Error::Render("re-entrant responsive component layout borrow".into()))?;
+        Ok(cache
+            .iter()
+            .find(|entry| &entry.constraints == key)
+            .map(|entry| outcome_to_fit(&entry.outcome)))
+    }
+
+    #[inline(never)]
+    fn validate_and_cache(
         &self,
-        constraints: Constraints,
-        make_scope: impl FnOnce() -> Result<FitScope>,
-        request: &TextRequestContext<'_, '_>,
-        depth: usize,
+        key: ConstraintKey,
+        token: &crate::layout::ComponentPlanToken,
+        outcome: &ComponentOutcome,
     ) -> Result<FitOutcome<ComponentPlan>> {
-        crate::operation::check()?;
-        if depth > MAX_RESPONSIVE_DEPTH {
-            return Err(Error::Data(
-                format!(
-                    "responsive Element group layout exceeds maximum nesting depth of {MAX_RESPONSIVE_DEPTH}"
-                )
-                .into(),
-            ));
-        }
-        constraints.validate()?;
-        let key = constraints.key();
-        {
-            let cache = self.cache.try_borrow().map_err(|_| {
-                Error::Render("re-entrant responsive component layout borrow".into())
-            })?;
-            if let Some(entry) = cache.iter().find(|entry| entry.constraints == key) {
-                return Ok(outcome_to_fit(&entry.outcome));
-            }
-        }
-        let scope = make_scope()?;
-        let mut backend = ResponsiveBackend {
-            children: &self.children,
-            request,
-            depth,
-        };
-        let mut ctx =
-            ComponentMeasureContext::new(self.host_id.clone(), constraints, scope, &mut backend)?;
-        let token = ctx.token().clone();
-        let outcome = self.layout.layout().measure(&mut ctx, constraints)?;
-        match &outcome {
+        match outcome {
             ComponentOutcome::Measured(plan) => {
                 if !plan.is_finished_group() {
                     return Err(Error::Render(
                         "component layout returned a child plan without finishing the group".into(),
                     ));
                 }
-                if plan.token() != &token {
+                if plan.token() != token {
                     return Err(Error::Render(
                         "component layout returned a plan for another host or constraints".into(),
                     ));
                 }
             }
             ComponentOutcome::Miss(miss) => {
-                if miss.token() != &token {
+                if miss.token() != token {
                     return Err(Error::Render(
                         "component layout returned a fit miss for another host or constraints"
                             .into(),
@@ -1043,7 +1053,32 @@ impl ResponsivePanel {
                 outcome: outcome.clone(),
             });
         }
-        Ok(outcome_to_fit(&outcome))
+        Ok(outcome_to_fit(outcome))
+    }
+
+    fn measure_in_scope(
+        &self,
+        constraints: Constraints,
+        make_scope: impl FnOnce() -> Result<FitScope>,
+        request: &TextRequestContext<'_, '_>,
+    ) -> Result<FitOutcome<ComponentPlan>> {
+        crate::operation::check()?;
+        constraints.validate()?;
+        let key = constraints.key();
+        if let Some(cached) = self.cache_lookup(&key)? {
+            return Ok(cached);
+        }
+        check_component_stack()?;
+        let scope = make_scope()?;
+        let mut backend = ResponsiveBackend {
+            children: &self.children,
+            request,
+        };
+        let mut ctx =
+            ComponentMeasureContext::new(self.host_id.clone(), constraints, scope, &mut backend)?;
+        let token = ctx.token().clone();
+        let outcome = self.layout.layout().measure(&mut ctx, constraints)?;
+        self.validate_and_cache(key, &token, &outcome)
     }
 }
 
@@ -1058,46 +1093,56 @@ pub(crate) enum ElementPanelIntrinsics {
     Responsive(Rc<ResponsivePanel>),
 }
 
-fn prepare_responsive_child(
+struct PrepareResponsiveFrame<'a> {
+    el: &'a Element,
+    layout: SharedComponentLayout,
+    viewport: Option<Rect>,
+    children: &'a [Element],
+    next_child: usize,
+    child_requirements: Vec<Requirements>,
+    child_data: Vec<ResponsiveChild>,
+}
+
+fn enter_prepare_frame(el: &Element, viewport: Option<Rect>) -> Result<PrepareResponsiveFrame<'_>> {
+    let layout = el
+        .component_layout_handle()
+        .ok_or_else(|| Error::Render("responsive component group lost its layout handle".into()))?;
+    let ElementKind::Group { children } = &el.kind else {
+        return Err(Error::Data(
+            "Element::layout is only valid on Element::group".into(),
+        ));
+    };
+    let mut child_requirements = Vec::new();
+    let mut child_data = Vec::new();
+    fit::reserve(
+        &mut child_requirements,
+        children.len(),
+        "component child requirements",
+    )?;
+    fit::reserve(
+        &mut child_data,
+        children.len(),
+        "component child intrinsics",
+    )?;
+    Ok(PrepareResponsiveFrame {
+        el,
+        layout,
+        viewport,
+        children,
+        next_child: 0,
+        child_requirements,
+        child_data,
+    })
+}
+
+fn prepare_leaf_responsive_child(
     child: &Element,
     frame: &crate::coordinates::space::FrameContext<'_>,
     clip: PixelRect,
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
-    depth: usize,
 ) -> Result<(ResponsiveChild, Requirements)> {
-    let (measured, kind, requirements) = if child.has_component_layout() {
-        if child.visible == Some(false) {
-            let measured = measure_child_intrinsic(child, frame, clip, request, operation)?;
-            let requirements = Requirements::new(measured.size, measured.size, false)?;
-            (measured, ResponsiveChildKind::Static, requirements)
-        } else {
-            let child_viewport = valid_child_viewport(child);
-            let panel =
-                prepare_responsive_panel(child, child_viewport, request, operation, depth + 1)?;
-            let requirements = panel.requirements;
-            let local_transform = child_local_transform(child)?;
-            let clip_tf = local_transform.clone().unwrap_or_else(Transform2D::local);
-            let local_clip = local_element_clip_rect(child, &clip_tf, LOCAL_MEASURE_SPAN);
-            let measured = MeasuredChildIntrinsic {
-                origin: child_viewport.map_or((0.0, 0.0), |vp| (vp.left(), vp.top())),
-                size: requirements.preferred,
-                ink: InkExtent::Empty,
-                baseline: None,
-                clips: Vec::new(),
-            };
-            (
-                measured,
-                ResponsiveChildKind::Group(Box::new(ResponsiveChildGroup {
-                    panel,
-                    opacity_zero: child.opacity.is_some_and(|opacity| opacity <= 0.0),
-                    local_transform,
-                    local_clip,
-                })),
-                requirements,
-            )
-        }
-    } else if let ElementKind::Text { text } = &child.kind {
+    let (measured, kind, requirements) = if let ElementKind::Text { text } = &child.kind {
         let appearance = text.appearance(&request.typography.axes.tick_label);
         if child.visible != Some(false) && !appearance.hidden() && !is_text_template(text) {
             let (text, measured, requirements) =
@@ -1131,71 +1176,97 @@ fn prepare_responsive_child(
     ))
 }
 
+fn wrap_prepared_child_group(
+    child: &Element,
+    panel: ResponsivePanel,
+) -> Result<(ResponsiveChild, Requirements)> {
+    let requirements = panel.requirements;
+    let local_transform = child_local_transform(child)?;
+    let clip_tf = local_transform.clone().unwrap_or_else(Transform2D::local);
+    let local_clip = local_element_clip_rect(child, &clip_tf, LOCAL_MEASURE_SPAN);
+    let origin = panel
+        .viewport
+        .map_or((0.0, 0.0), |vp| (vp.left(), vp.top()));
+    Ok((
+        ResponsiveChild {
+            requirements,
+            origin,
+            size: requirements.preferred,
+            ink: InkExtent::Empty,
+            baseline: None,
+            clips: Vec::new(),
+            kind: ResponsiveChildKind::Group(Box::new(ResponsiveChildGroup {
+                panel,
+                opacity_zero: child.opacity.is_some_and(|opacity| opacity <= 0.0),
+                local_transform,
+                local_clip,
+            })),
+        },
+        requirements,
+    ))
+}
+
 fn prepare_responsive_panel(
     root: &Element,
     viewport: Option<Rect>,
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
-    depth: usize,
 ) -> Result<ResponsivePanel> {
-    crate::operation::check()?;
-    if depth > MAX_RESPONSIVE_DEPTH {
-        return Err(Error::Data(
-            format!(
-                "responsive Element group layout exceeds maximum nesting depth of {MAX_RESPONSIVE_DEPTH}"
-            )
-            .into(),
-        ));
-    }
-    let layout = root
-        .component_layout_handle()
-        .ok_or_else(|| Error::Render("responsive component group lost its layout handle".into()))?;
-    let ElementKind::Group { children } = &root.kind else {
-        return Err(Error::Data(
-            "Element::layout is only valid on Element::group".into(),
-        ));
-    };
     let frame =
         crate::coordinates::space::FrameContext::local_only(LOCAL_MEASURE_SPAN, LOCAL_MEASURE_SPAN);
     let clip = PixelRect::new(0.0, LOCAL_MEASURE_SPAN, 0.0, LOCAL_MEASURE_SPAN);
-    let mut child_requirements = Vec::new();
-    let mut child_data = Vec::new();
-    fit::reserve(
-        &mut child_requirements,
-        children.len(),
-        "component child requirements",
-    )?;
-    fit::reserve(
-        &mut child_data,
-        children.len(),
-        "component child intrinsics",
-    )?;
-    for child in children {
+    let mut stack = Vec::new();
+    fit::reserve(&mut stack, 1, "responsive component preparation stack")?;
+    stack.push(enter_prepare_frame(root, viewport)?);
+    while let Some(top) = stack.last_mut() {
+        let mut pushed_child = false;
+        while top.next_child < top.children.len() {
+            crate::operation::check()?;
+            let child = &top.children[top.next_child];
+            top.next_child += 1;
+            if child.has_component_layout() && child.visible != Some(false) {
+                let next = enter_prepare_frame(child, valid_child_viewport(child))?;
+                fit::reserve(&mut stack, 1, "responsive component preparation stack")?;
+                stack.push(next);
+                pushed_child = true;
+                break;
+            }
+            let (entry, requirements) =
+                prepare_leaf_responsive_child(child, &frame, clip, request, operation)?;
+            top.child_requirements.push(requirements);
+            top.child_data.push(entry);
+        }
+        if pushed_child {
+            continue;
+        }
+        let finished = stack.pop().expect("non-empty prepare stack");
         crate::operation::check()?;
-        let (entry, requirements) =
-            prepare_responsive_child(child, &frame, clip, request, operation, depth)?;
-        child_requirements.push(requirements);
-        child_data.push(entry);
+        let mut intrinsic_ctx = ComponentIntrinsicContext::new(&finished.child_requirements);
+        let mut requirements = finished.layout.layout().intrinsic(&mut intrinsic_ctx)?;
+        requirements.validate()?;
+        if let Some(vp) = finished.viewport {
+            requirements =
+                Requirements::new((vp.width(), vp.height()), (vp.width(), vp.height()), false)?;
+        }
+        let panel = ResponsivePanel {
+            host_id: InstanceId::new(),
+            layout: finished.layout,
+            requirements,
+            children: finished.child_data,
+            viewport: finished.viewport,
+            cache: RefCell::new(Vec::new()),
+        };
+        if let Some(parent) = stack.last_mut() {
+            let (entry, child_req) = wrap_prepared_child_group(finished.el, panel)?;
+            parent.child_requirements.push(child_req);
+            parent.child_data.push(entry);
+        } else {
+            return Ok(panel);
+        }
     }
-    let mut intrinsic_ctx = ComponentIntrinsicContext::new(&child_requirements);
-    let mut requirements = layout.layout().intrinsic(&mut intrinsic_ctx)?;
-    requirements.validate()?;
-    if let Some(viewport) = viewport {
-        requirements = Requirements::new(
-            (viewport.width(), viewport.height()),
-            (viewport.width(), viewport.height()),
-            false,
-        )?;
-    }
-    let host_id = InstanceId::new();
-    Ok(ResponsivePanel {
-        host_id,
-        layout,
-        requirements,
-        children: child_data,
-        viewport,
-        cache: RefCell::new(Vec::new()),
-    })
+    Err(Error::Render(
+        "responsive component preparation finished without root panel".into(),
+    ))
 }
 
 fn prepare_responsive(
@@ -1228,7 +1299,7 @@ fn prepare_responsive(
             text_plan: None,
         });
     }
-    let panel = prepare_responsive_panel(root, viewport, request, operation, 1)?;
+    let panel = prepare_responsive_panel(root, viewport, request, operation)?;
     Ok(ElementPanelIntrinsics::Responsive(Rc::new(panel)))
 }
 
