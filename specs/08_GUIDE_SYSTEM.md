@@ -193,6 +193,15 @@ the scientific guide. Switching back to Shared resolves the current sources
 and destination anew. See [Canvas placement](05_LAYOUT_SYSTEM.md) for
 the physical owners and frozen queries.
 
+Inside nested Canvas levels, Shared is local to that Canvas level. Only its
+direct participating (non-Hidden) plots contribute; parent/child levels,
+same-name sibling levels and repeated mounts of one subtree retain independent
+contributions, domains, formatters, automatic outside placement and explicit
+`Legend::shared()` destinations. Each level's Shared text belongs to that level
+path (or its routed destination), never aliasing root or outside paths.
+Cross-level `Legend::from_panel` and cross-level Shared combination remain
+explicitly rejected.
+
 ## Independent legend groups
 
 Rust `guides::LegendGroup::entries` accepts a nonempty ordered sequence of
