@@ -11,7 +11,7 @@ use lichtung_plot::{
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 
 fn image(width: u32, height: u32, pixel: [u8; 4]) -> ImageAsset {
@@ -525,5 +525,89 @@ fn joint_coordinates_reject_single_scientific_axis_mixed_with_fraction() -> lich
         output.compose([Placement::at(&green, PlacePoint::project(position)?)?]),
         Err(lichtung_plot::Error::Data(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn projected_secondary_prevalidates_and_rejects_fraction_axes() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{
+            AxisRef as A, AxisSide as S, DataCoordinate as D, SecondaryAxis as SA,
+            UnitTransform as U,
+        },
+        layout::PlacePoint as P,
+        text::{TextCoordinate as TC, TextPosition as TP},
+    };
+    let green = image(6, 6, [0, 255, 0, 255]);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&calls);
+    let u = U::function(
+        |x| Ok(3. * x + 7.),
+        move |q| {
+            log.lock().unwrap().push(q);
+            Ok((q - 7.) / 3.)
+        },
+    );
+    let n = |name| NumericValues::new(name, [1., 9.]);
+    let sx = SA::converted(S::Top, u)?;
+    let sy = SA::independent(S::Right)
+        .limits(1., 100.)?
+        .scale(AxisScale::Log10)?;
+    let out = Plot::scatter(n("x"), n("y"))
+        .x_limits(1., 11.)
+        .y_limits(1., 10.)
+        .secondary_axis(sx)?
+        .secondary_axis(sy)?
+        .size(320, 220)
+        .render()?;
+    let (top, right) = (A::secondary(S::Top, 0), A::secondary(S::Right, 0));
+    let mixed = TP::new(TC::data_area_fraction(0.3)?, TC::data(D::numeric(1.)?));
+    let miss = A::secondary(S::Top, 222);
+    assert!(P::project(mixed)?.x_axis(miss).is_err());
+    let pure = TP::new(TC::figure_fraction(0.2)?, TC::figure_fraction(0.3)?);
+    assert!(P::project(pure.clone())?.x_axis(top.clone()).is_err());
+    let pure_pin = P::project(pure)?;
+    assert!(out.compose([Placement::at(&green, pure_pin)?]).is_ok());
+    calls.lock().unwrap().clear();
+    let bad = P::project((19., -1.))?;
+    let bad = bad.x_axis(top.clone())?.y_axis(right.clone())?;
+    assert!(out.compose([Placement::at(&green, bad)?]).is_err());
+    assert!(calls.lock().unwrap().is_empty());
+    let ok = P::project((19., 2.))?.x_axis(top)?.y_axis(right)?;
+    assert!(out.compose([Placement::at(&green, ok)?]).is_ok());
+    assert_eq!(*calls.lock().unwrap(), vec![19.]);
+    Ok(())
+}
+
+#[test]
+fn projected_temporal_secondary_is_exact_after_reverse() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisRef as A, AxisSide as S},
+        data::{Date, LocalTimestamp, TimeValues, TimeZone},
+        elements::Overlay,
+    };
+    let green = image(6, 6, [0, 255, 0, 255]);
+    let zone = TimeZone::iana("America/New_York")?;
+    let day = Date::new(2024, 11, 3)?;
+    let at = |ns| zone.resolve_local(LocalTimestamp::new(day, 1, 30, 0, ns)?, Some(0));
+    let (start, mid, end) = (at(0)?, at(13)?, at(100)?);
+    let tv = TimeValues::new("t", [start.clone(), end.clone()])?;
+    let clock = Plot::line(tv, NumericValues::new("v", [0., 1.]));
+    let clock = clock.x_limits(start, end).x_reversed(true);
+    let n = |name| NumericValues::new(name, [0., 10.]);
+    let mut plot = Plot::scatter(n("x"), n("y"));
+    plot = plot.x_limits(0., 10.).y_limits(0., 10.);
+    let out = plot
+        .overlay_with(clock, Overlay::default().x_axis(S::Top))?
+        .size(640, 420)
+        .render()?;
+    let report = out.layout_report()?;
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    let pin = PlacePoint::project((mid, 5.))?.x_axis(A::secondary(S::Top, 0))?;
+    let comp = out.compose([Placement::at(&green, pin)?.anchor(Anchor::Center)])?;
+    let pixels = comp.pixels()?;
+    let px = area.left() + area.width() * (1. - 13. / 100.);
+    let py = area.top() + area.height() * 0.5;
+    assert_eq!(sample(&pixels, px, py), [0, 255, 0, 255]);
     Ok(())
 }
