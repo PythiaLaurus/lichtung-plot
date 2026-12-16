@@ -403,6 +403,23 @@ impl PyComponentMeasureContext {
         miss_from_outcome(outcome)
     }
 
+    /// Pre-check a candidate size without building a plan; returns `None` or a fit miss, or raises `DataError`.
+    fn check_size(
+        &self,
+        py: Python<'_>,
+        size: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<PyComponentFitMiss>> {
+        self.key.check(py)?;
+        let size = extract_pair(size, "size")?;
+        let ComponentMeasureReply::SizeChecked { miss, .. } = self
+            .key
+            .call_component_measure(py, ComponentMeasureRequest::CheckSize(size))?
+        else {
+            return Err(invalid_reply());
+        };
+        Ok(miss.map(|native| PyComponentFitMiss { native }))
+    }
+
     fn finish(
         &self,
         py: Python<'_>,
@@ -413,14 +430,14 @@ impl PyComponentMeasureContext {
         let size = extract_pair(size, "size")?;
         // Run native size/constraint validation before consuming placements,
         // releasing the exclusive borrow before any Python iteration runs.
-        let ComponentMeasureReply::SizeChecked { count, outcome } = self
+        let ComponentMeasureReply::SizeChecked { count, miss } = self
             .key
             .call_component_measure(py, ComponentMeasureRequest::CheckSize(size))?
         else {
             return Err(invalid_reply());
         };
-        if let Some(outcome) = outcome {
-            return outcome_object(py, outcome);
+        if let Some(native) = miss {
+            return Ok(Py::new(py, PyComponentFitMiss { native })?.into_any());
         }
         if placements.is_instance_of::<PyString>()
             || placements.is_instance_of::<PyBytes>()

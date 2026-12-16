@@ -500,12 +500,16 @@ impl<'a> ComponentMeasureContext<'a> {
         })
     }
 
-    /// Create a fit miss at this component actual native address.
-    pub fn miss(&self, kind: FitKind, message: impl Into<String>) -> ComponentOutcome {
-        ComponentOutcome::Miss(ComponentFitMiss {
+    fn fit_miss(&self, kind: FitKind, message: impl Into<String>) -> ComponentFitMiss {
+        ComponentFitMiss {
             token: self.token.clone(),
             failure: self.scope.failure(kind, message),
-        })
+        }
+    }
+
+    /// Create a fit miss at this component actual native address.
+    pub fn miss(&self, kind: FitKind, message: impl Into<String>) -> ComponentOutcome {
+        ComponentOutcome::Miss(self.fit_miss(kind, message))
     }
 
     /// Create a fit miss at direct child actual native address.
@@ -522,16 +526,12 @@ impl<'a> ComponentMeasureContext<'a> {
         }))
     }
 
-    /// Finish this component plan from its measured size and placed children.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "single-pass placement validation, clip admission, ink union and baseline selection stay together"
-    )]
-    pub fn finish<I, P>(&mut self, size: (f64, f64), placements: I) -> Result<ComponentOutcome>
-    where
-        I: IntoIterator<Item = P>,
-        P: Borrow<ComponentPlacement>,
-    {
+    /// Pre-check a candidate component size against assigned constraints.
+    ///
+    /// Returns `Ok(None)` when the size is valid and satisfies constraints,
+    /// `Ok(Some(miss))` when it violates constraints, or a data/cancellation
+    /// error without allocating or building a plan.
+    pub fn check_size(&self, size: (f64, f64)) -> Result<Option<ComponentFitMiss>> {
         crate::operation::check()?;
         if !size.0.is_finite() || !size.1.is_finite() || size.0 < 0.0 || size.1 < 0.0 {
             return Err(Error::Data(
@@ -540,13 +540,25 @@ impl<'a> ComponentMeasureContext<'a> {
         }
         self.constraints.validate()?;
         if self.constraints_violated(size) {
-            return Ok(self.miss(
+            return Ok(Some(self.fit_miss(
                 FitKind::Constraint,
                 format!(
                     "component size {}x{} violates assigned constraints",
                     size.0, size.1
                 ),
-            ));
+            )));
+        }
+        Ok(None)
+    }
+
+    /// Finish this component plan from its measured size and placed children.
+    pub fn finish<I, P>(&mut self, size: (f64, f64), placements: I) -> Result<ComponentOutcome>
+    where
+        I: IntoIterator<Item = P>,
+        P: Borrow<ComponentPlacement>,
+    {
+        if let Some(miss) = self.check_size(size)? {
+            return Ok(ComponentOutcome::Miss(miss));
         }
         let count = self.backend.child_count();
         let mut seen = Vec::new();

@@ -68,7 +68,7 @@ pub(super) enum ComponentMeasureReply {
     Placement(core::layout::ComponentPlacement),
     SizeChecked {
         count: usize,
-        outcome: Option<core::layout::ComponentOutcome>,
+        miss: Option<core::layout::ComponentFitMiss>,
     },
 }
 
@@ -298,38 +298,9 @@ impl ContextKey {
                     .map(ComponentMeasureReply::Outcome),
                 ComponentMeasureRequest::CheckSize(size) => {
                     let count = context.len();
-                    match context.finish(
-                        size,
-                        std::iter::empty::<&core::layout::ComponentPlacement>(),
-                    ) {
-                        Ok(outcome @ core::layout::ComponentOutcome::Miss(_)) => {
-                            Ok(ComponentMeasureReply::SizeChecked {
-                                count,
-                                outcome: Some(outcome),
-                            })
-                        }
-                        Ok(core::layout::ComponentOutcome::Measured(_)) => {
-                            Ok(ComponentMeasureReply::SizeChecked {
-                                count,
-                                outcome: None,
-                            })
-                        }
-                        Err(core::Error::Render(diagnostic))
-                            if count > 0
-                                && matches!(
-                                    diagnostic.kind(),
-                                    core::errors::DiagnosticKind::Message
-                                )
-                                && diagnostic.message()
-                                    == "component plan omits declared child 0" =>
-                        {
-                            Ok(ComponentMeasureReply::SizeChecked {
-                                count,
-                                outcome: None,
-                            })
-                        }
-                        Err(error) => Err(error),
-                    }
+                    context
+                        .check_size(size)
+                        .map(|miss| ComponentMeasureReply::SizeChecked { count, miss })
                 }
                 ComponentMeasureRequest::Finish(size, placements) => context
                     .finish(size, placements)

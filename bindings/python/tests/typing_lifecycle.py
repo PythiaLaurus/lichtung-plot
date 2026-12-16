@@ -508,6 +508,7 @@ def component_layout_contract() -> None:
             return Requirements(c.child(0).hard, c.child(0).preferred, True)
         def measure(self, c: ComponentMeasureContext, b: Constraints) -> ComponentPlan | ComponentFitMiss:
             assert_type(c.miss(FitKind.CONSTRAINT, "miss"), ComponentFitMiss)
+            assert_type(c.check_size((12.0, 8.0)), ComponentFitMiss | None)
             c.miss("constraint", "bad")  # type: ignore[arg-type]
             return c.finish((12.0, 8.0), (c.place(0, (0.0, 0.0)),))
     class BadReturn:

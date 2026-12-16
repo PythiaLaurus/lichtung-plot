@@ -2590,6 +2590,8 @@ opaque native `ComponentPlan` (`size`, `baseline`, `ink`, `clips`),
 scoped `ComponentIntrinsicContext` (`len(ctx)`, `child(i)`) and
 `ComponentMeasureContext` (`len(ctx)`, `child(i)`, `measure_child(i, constraints)`,
 `place(i, position)`, `miss(kind, message)`, `miss_child(i, kind, message)`,
+`check_size(size)` — pre-checking size and constraints to return `None`, a
+`ComponentFitMiss`, or a data error without building a plan — and
 `finish(size, placements)`), and built-in `BadgeLayout()`. Built-in
 `BadgeLayout()` attaches directly without Python callback roots and also
 implements `intrinsic`/`measure` natively when composed inside custom layouts.
