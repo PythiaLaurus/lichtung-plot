@@ -636,6 +636,15 @@ impl PyCanvasOwner {
             self.roots
                 .iter()
                 .try_fold(self.recipe_projection_roots.len(), |count, panel| {
+                    let count = panel
+                        .key
+                        .as_ref()
+                        .filter(|key| key.slot == ElementRootSlot::Projection)
+                        .map_or(Ok(count), |_| {
+                            count.checked_add(panel.roots.len()).ok_or_else(|| {
+                                PyMemoryError::new_err("callback root count overflows storage")
+                            })
+                        })?;
                     count
                         .checked_add(panel.projection_roots.len())
                         .ok_or_else(|| {
@@ -645,11 +654,19 @@ impl PyCanvasOwner {
         let mut pins = Vec::new();
         pins.try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for panel in &self.roots {
+            if panel
+                .key
+                .as_ref()
+                .is_some_and(|key| key.slot == ElementRootSlot::Projection)
+            {
+                pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
+            }
+            pins.extend(panel.projection_roots.iter().map(|root| root.clone_ref(py)));
+        }
         pins.extend(
-            self.roots
+            self.recipe_projection_roots
                 .iter()
-                .flat_map(|panel| panel.projection_roots.iter())
-                .chain(self.recipe_projection_roots.iter())
                 .map(|root| root.clone_ref(py)),
         );
         Ok(pins)
@@ -760,7 +777,26 @@ impl PyCanvasOwner {
                 .chain(self.legend_content_roots.iter().flatten())
                 .map(|root| root.clone_ref(py)),
         );
-        let proj = self.projection_pins(py)?;
+        let proj_count =
+            self.roots
+                .iter()
+                .try_fold(self.recipe_projection_roots.len(), |count, panel| {
+                    count
+                        .checked_add(panel.projection_roots.len())
+                        .ok_or_else(|| {
+                            PyMemoryError::new_err("callback root count overflows storage")
+                        })
+                })?;
+        let mut proj = Vec::new();
+        proj.try_reserve(proj_count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        proj.extend(
+            self.roots
+                .iter()
+                .flat_map(|panel| panel.projection_roots.iter())
+                .chain(self.recipe_projection_roots.iter())
+                .map(|root| root.clone_ref(py)),
+        );
         Ok((native, pins, proj))
     }
 }

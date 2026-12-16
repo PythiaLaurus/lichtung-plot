@@ -77,6 +77,8 @@ pub(crate) enum ElementRootSlot {
     PointColor(LayerSlot),
     LayerExtra(usize),
     Extra(LayerSlot),
+    PlotRoots,
+    Projection,
 }
 
 pub(crate) struct RootCapture {
@@ -322,6 +324,7 @@ impl PlotRoots {
         let count = usize::from(!primary.is_empty())
             .checked_add(point_layers)
             .and_then(|count| count.checked_add(extras))
+            .and_then(|count| count.checked_add(2))
             .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
         let mut scoped = Vec::new();
         scoped
@@ -354,11 +357,21 @@ impl PlotRoots {
         }
         let roots =
             Self::collect_iter(py, self.canvas_unscoped_iter(), self.canvas_unscoped_iter())?;
+        if !roots.is_empty() {
+            scoped.push((PanelPath::root(), ElementRootSlot::PlotRoots, roots));
+        }
         let projection_roots = self.projection_pins(py)?;
+        if !projection_roots.is_empty() {
+            scoped.push((
+                PanelPath::root(),
+                ElementRootSlot::Projection,
+                projection_roots,
+            ));
+        }
         Ok(RootCapture {
             scoped,
-            roots,
-            projection_roots,
+            roots: Vec::new(),
+            projection_roots: Vec::new(),
         })
     }
 

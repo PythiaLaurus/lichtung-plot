@@ -135,6 +135,43 @@ def test_nested_mapped_edit_callback_root_and_overwrite_identity():
         parent.element_info(points[0])
 
 
+def test_canvas_primary_read_keeps_plot_callbacks_and_isolates_siblings():
+    from lichtung_plot.coordinates import TickGeneration
+
+    def plot():
+        def forward(value: float) -> float:
+            return value * 2.0
+
+        def locate(_context):
+            return [1.0, 2.0]
+
+        item = (
+            scatter(x=[1.0, 2.0], y=[2.0, 3.0])
+            .x_scale(AxisScale.function(forward, lambda value: value / 2.0))
+            .x_tick_generation(TickGeneration.function(locate))
+        )
+        return item, (weakref.ref(forward), weakref.ref(locate))
+
+    paper = ImageAsset.from_svg_bytes(
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="440"/>'
+    )
+    for nested in (False, True):
+        left, left_refs = plot()
+        right, right_refs = plot()
+        owner = Canvas.grid(1, 2).panel(0, 0, left).panel(0, 1, right)
+        if nested:
+            owner = Canvas.free().panel(owner, name="charts", rect=(0.0, 0.0, 1.0, 1.0))
+        layer = owner.read_element(owner.elements(slot=LayerSlot.PRIMARY)[0])
+        del left, right, owner
+        gc.collect()
+        assert all(ref() is not None for ref in left_refs)
+        assert all(ref() is None for ref in right_refs)
+        assert paper.compose(layer, box=(0.0, 0.0, 600.0, 440.0)).encode("png")
+        del layer
+        gc.collect()
+        assert all(ref() is None for ref in left_refs)
+
+
 def test_rect_ref_slot_owner_forwarding_and_rejection():
     inner = Canvas.grid(1, 2).panel(0, 0, Text("L")).reserve(0, 1, min_width=60, min_height=60)
     outer = Canvas.grid(1, 1).subgrid(0, 0, inner).name_panel(0, 0, "inner")
