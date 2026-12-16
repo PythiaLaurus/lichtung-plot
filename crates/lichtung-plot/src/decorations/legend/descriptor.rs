@@ -365,11 +365,16 @@ impl<'v> ContinuousContributor<'v> {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass merges and validates continuous guide contributors before final shared formatting"
+)]
 pub(crate) fn merge_continuous<'v>(
     root: &crate::orchestrator::registration::RootIdentity,
     operation: &crate::font::canonical::OperationContext,
     contributors: impl IntoIterator<Item = ContinuousContributor<'v>>,
     ticks_mode: SharedTicksMaterialization,
+    canvas_occurrence: Option<usize>,
 ) -> Result<Option<ContinuousDescriptor>, Error> {
     let mut combined: Option<ContinuousDescriptor> = None;
     let mut automatic = None;
@@ -466,7 +471,15 @@ pub(crate) fn merge_continuous<'v>(
         let owner = numeric_owner
             .as_mut()
             .ok_or_else(|| Error::Render("shared guide source identity missing".into()))?;
-        finish_shared(root, operation, existing, &samples, owner, ticks_mode)?;
+        finish_shared(
+            root,
+            operation,
+            existing,
+            &samples,
+            owner,
+            ticks_mode,
+            canvas_occurrence,
+        )?;
     }
     Ok(combined)
 }
@@ -478,6 +491,7 @@ fn finish_shared(
     samples: &[f64],
     owner: &mut crate::numeric::context::OwnerInfo,
     ticks_mode: SharedTicksMaterialization,
+    canvas_occurrence: Option<usize>,
 ) -> crate::Result<()> {
     existing.selection = existing.selection.clone().domain(
         existing
@@ -493,18 +507,34 @@ fn finish_shared(
     }
     owner.shared = true;
     owner.canvas = None;
+    owner.free_panel = None;
     owner.facet = None;
     owner.original_facet = None;
+    owner.canvas_occurrence = canvas_occurrence;
     let mut scope = String::new();
     let field = existing.mapping()?.0.as_str();
     let prefix = "shared continuous ";
+    let level_digits = canvas_occurrence.map(|level| {
+        level
+            .checked_ilog10()
+            .map_or(1, |digits| digits as usize + 1)
+    });
     let length = prefix
         .len()
         .checked_add(field.len())
+        .and_then(|length| {
+            level_digits.map_or(Some(length), |digits| {
+                length.checked_add(" canvas level ".len() + digits)
+            })
+        })
         .ok_or_else(|| Error::Render("shared numeric owner length overflow".into()))?;
     crate::data::source::reserve_source_string(&mut scope, length)?;
     scope.push_str(prefix);
     scope.push_str(field);
+    if let Some(level) = canvas_occurrence {
+        use std::fmt::Write as _;
+        write!(scope, " canvas level {level}").expect("admitted shared numeric owner scope");
+    }
     owner.scope = Some(scope);
     let numeric = crate::numeric::source::NumericBinding::shared(root, operation, owner)?;
     if ticks_mode == SharedTicksMaterialization::Deferred {

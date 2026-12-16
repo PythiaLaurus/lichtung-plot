@@ -199,6 +199,7 @@ pub(crate) struct PreparedAlphaSection {
     format: Option<Arc<crate::NumericFormat>>,
     pub(crate) numeric: Option<Arc<crate::numeric::set::FormattedSet>>,
     pending_owner: Option<Arc<PendingAlphaOwner>>,
+    shared_occurrence: Option<usize>,
 }
 
 /// Complete prepared state of an independent authored [`LegendGroup::alpha`](crate::guides::LegendGroup::alpha)
@@ -605,6 +606,7 @@ impl PreparedAlphaSection {
             format: None,
             numeric,
             pending_owner: None,
+            shared_occurrence: self.shared_occurrence,
         })
     }
 
@@ -670,7 +672,8 @@ impl PreparedAlphaSection {
             };
             self.materialize_numeric(binding, identity)
         } else {
-            self.materialize_shared(operation, identity)
+            let occurrence = self.shared_occurrence;
+            self.materialize_shared(operation, identity, occurrence)
         }
     }
 
@@ -678,7 +681,9 @@ impl PreparedAlphaSection {
         &mut self,
         operation: &crate::font::canonical::OperationContext,
         identity: &AlphaSectionIdentity,
+        canvas_occurrence: Option<usize>,
     ) -> Result<()> {
+        self.shared_occurrence = canvas_occurrence;
         let kind = self.sources.first().expect("alpha guide source").producer;
         let owner = crate::numeric::context::OwnerInfo {
             kind: self
@@ -692,6 +697,7 @@ impl PreparedAlphaSection {
             facet: None,
             original_facet: None,
             shared: true,
+            canvas_occurrence,
             scope: None,
             alpha_guide: None,
             matrix_variable: None,
@@ -749,6 +755,11 @@ impl PreparedAlphaSection {
         } else {
             None
         };
+        let shared_occurrence = if self.shared_occurrence == other.shared_occurrence {
+            self.shared_occurrence
+        } else {
+            None
+        };
         source_arc(Self {
             declaration: self.declaration.clone(),
             entries: shared_slice(entries)?,
@@ -756,6 +767,7 @@ impl PreparedAlphaSection {
             format: self.format.clone(),
             numeric: self.numeric.clone(),
             pending_owner,
+            shared_occurrence,
         })
     }
 }
@@ -1125,6 +1137,11 @@ fn alpha_section(
         format: format.filter(|_| values.has_numeric_guide()).cloned(),
         numeric: None,
         pending_owner,
+        shared_occurrence: if mode == AlphaMaterialization::Shared {
+            binding.owner.canvas_occurrence
+        } else {
+            None
+        },
     };
     if mode == AlphaMaterialization::Immediate {
         body.materialize_numeric(binding, &identity)?;
@@ -1207,6 +1224,7 @@ mod tests {
         let guide_a = PreparedGuide::authored(
             &[group_a],
             crate::numeric::context::CanvasPanelOrigin::Grid(0, 0),
+            None,
             &theme,
             None,
             &op,
@@ -1214,6 +1232,7 @@ mod tests {
         let guide_b = PreparedGuide::authored(
             &[group_b],
             crate::numeric::context::CanvasPanelOrigin::Grid(0, 0),
+            None,
             &theme,
             None,
             &op,

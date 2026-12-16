@@ -225,6 +225,7 @@ pub(crate) struct AuthoredGuideOwner<'a> {
     facet: Option<&'a crate::layout::FacetCell>,
     original_facet: Option<&'a crate::layout::FacetCell>,
     shared: bool,
+    canvas_occurrence: Option<usize>,
     plot_id: Option<&'a crate::orchestrator::registration::PlotOccurrenceId>,
     scope_prefix: &'static str,
 }
@@ -238,6 +239,7 @@ impl<'a> AuthoredGuideOwner<'a> {
             facet: None,
             original_facet: None,
             shared: false,
+            canvas_occurrence: None,
             plot_id: None,
             scope_prefix: "standalone",
         }
@@ -251,9 +253,15 @@ impl<'a> AuthoredGuideOwner<'a> {
             facet: None,
             original_facet: None,
             shared: false,
+            canvas_occurrence: None,
             plot_id: None,
             scope_prefix: "standalone",
         }
+    }
+
+    pub(crate) const fn with_canvas_occurrence(mut self, occurrence: Option<usize>) -> Self {
+        self.canvas_occurrence = occurrence;
+        self
     }
 
     pub(crate) fn for_panel(scope: &'a crate::orchestrator::registration::Scope) -> Self {
@@ -264,6 +272,7 @@ impl<'a> AuthoredGuideOwner<'a> {
             facet: scope.numeric_owner.facet.as_ref(),
             original_facet: scope.numeric_owner.original_facet.as_ref(),
             shared: false,
+            canvas_occurrence: scope.numeric_owner.canvas_occurrence,
             plot_id: Some(&scope.id),
             scope_prefix: "legend",
         }
@@ -277,12 +286,13 @@ impl<'a> AuthoredGuideOwner<'a> {
             facet: None,
             original_facet: None,
             shared: true,
+            canvas_occurrence: None,
             plot_id: None,
             scope_prefix: "legend",
         }
     }
 
-    pub(crate) const fn shared() -> Self {
+    pub(crate) const fn shared(canvas_occurrence: Option<usize>) -> Self {
         Self {
             kind: None,
             canvas: None,
@@ -290,6 +300,7 @@ impl<'a> AuthoredGuideOwner<'a> {
             facet: None,
             original_facet: None,
             shared: true,
+            canvas_occurrence,
             plot_id: None,
             scope_prefix: "shared legend",
         }
@@ -330,6 +341,7 @@ impl<'a> AuthoredGuideOwner<'a> {
                 .map(crate::layout::FacetCell::try_copy)
                 .transpose()?,
             shared: self.shared,
+            canvas_occurrence: self.canvas_occurrence,
             scope: Some(scope),
             alpha_guide: None,
             matrix_variable: None,
@@ -669,13 +681,14 @@ impl PreparedGuide {
     pub(crate) fn authored(
         groups: &[crate::guides::LegendGroup],
         origin: crate::numeric::context::CanvasPanelOrigin,
+        canvas_occurrence: Option<usize>,
         theme: &crate::theme::ResolvedTheme,
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<Self>> {
         Self::authored_with_owner(
             groups,
-            AuthoredGuideOwner::standalone(origin),
+            AuthoredGuideOwner::standalone(origin).with_canvas_occurrence(canvas_occurrence),
             theme,
             labels,
             operation,
@@ -874,7 +887,7 @@ impl PreparedGuide {
     ) -> Result<Option<Arc<Self>>> {
         if content.is_auto() {
             return if finalize_alpha {
-                Self::finalize_shared_alpha(baseline, operation)
+                Self::finalize_shared_alpha(baseline, operation, owner.canvas_occurrence)
             } else {
                 Ok(baseline)
             };
@@ -967,7 +980,7 @@ impl PreparedGuide {
         if let Some(base) = baseline {
             add_counts(&mut counts, base.counts)?;
             let base = if finalize_alpha {
-                Self::finalize_shared_alpha(Some(base), operation)?
+                Self::finalize_shared_alpha(Some(base), operation, owner.canvas_occurrence)?
                     .expect("nonempty baseline guide")
             } else {
                 base
@@ -1009,11 +1022,12 @@ impl PreparedGuide {
         plot_append: &[SharedPlotLegendGroups<'_>],
         composition: LegendComposition,
         owner_scope: LegendOwnerScope<'_, '_>,
+        canvas_occurrence: Option<usize>,
         canvas_theme: &crate::theme::ResolvedTheme,
         canvas_labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Option<Arc<Self>>> {
-        let owner = AuthoredGuideOwner::shared();
+        let owner = AuthoredGuideOwner::shared(canvas_occurrence);
         if let Some(groups) = canvas_content.replace_groups() {
             return Self::replace_sections(
                 merged.as_ref(),
@@ -1028,7 +1042,7 @@ impl PreparedGuide {
             .map(Some);
         }
         if canvas_content.is_auto() && plot_prepend.is_empty() && plot_append.is_empty() {
-            return Self::finalize_shared_alpha(merged, operation);
+            return Self::finalize_shared_alpha(merged, operation, canvas_occurrence);
         }
         let edits = canvas_content.edits();
         let plan = if edits.is_empty() {
@@ -1102,8 +1116,8 @@ impl PreparedGuide {
             plan.emit(canvas_theme, canvas_labels, &mut sections, &mut counts)?;
         } else if let Some(base) = merged {
             add_counts(&mut counts, base.counts)?;
-            let base =
-                Self::finalize_shared_alpha(Some(base), operation)?.expect("nonempty merged guide");
+            let base = Self::finalize_shared_alpha(Some(base), operation, canvas_occurrence)?
+                .expect("nonempty merged guide");
             sections.extend(base.sections.iter().cloned());
         }
         for plot in plot_append {
@@ -1263,6 +1277,7 @@ impl PreparedGuide {
     pub(crate) fn finalize_shared_alpha(
         guide: Option<Arc<Self>>,
         operation: &crate::font::canonical::OperationContext,
+        canvas_occurrence: Option<usize>,
     ) -> Result<Option<Arc<Self>>> {
         let Some(guide) = guide else {
             return Ok(None);
@@ -1277,7 +1292,7 @@ impl PreparedGuide {
             if let (GuideSectionIdentity::Alpha(identity), GuideSectionBody::Alpha(alpha)) =
                 (&section.identity, &mut section.body)
             {
-                Arc::make_mut(alpha).materialize_shared(operation, identity)?;
+                Arc::make_mut(alpha).materialize_shared(operation, identity, canvas_occurrence)?;
             }
             Ok(section)
         }))?;
@@ -1682,7 +1697,7 @@ fn legend_content_overflow_includes_preceding_sections_before_formatting() -> Re
         Some(baseline),
         &content,
         LegendComposition::Combined,
-        AuthoredGuideOwner::shared(),
+        AuthoredGuideOwner::shared(None),
         LegendOwnerScope::Facets { panels: &[] },
         &theme,
         None,
