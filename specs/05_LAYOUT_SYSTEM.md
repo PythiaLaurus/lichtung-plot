@@ -241,34 +241,34 @@ a fixed row even for a natural root. Row aspects resolve after columns settle,
 using actual natural, weighted, minmax, legacy, aspect, or split-cut column
 track sizes. Aspect tracks are exact like fixed tracks: they neither grow with
 soft content preferences nor absorb surplus. Content hard minima must fit the
-derived track. Before aspect spans are solved, existing single-track column hard
-minima, explicit maxima, and the declared 1-quantum floor are formed with the
-ordinary Grid hard phase. Multi-column hard width requirements are not
-pre-split into fixed per-column minima: when every covered column maps uniquely
-through a 1:1 aspect row, those horizontal spans enter the same simultaneous
-lower-bound system as aspect spans, preserving their ability to redistribute
-width between columns as vertical constraints change. Hard row requirements,
-including spans, are translated using the same nearest-even forward conversion
-in exact integer arithmetic: gaps, fixed/`minmax(h,h)` contributions, and
-finite minmax headroom are deducted, and only remaining aspect-row demands
-enter the lower-bound system. Overlapping horizontal and aspect spans are
-solved together over one variable ordering (row order or column order when all
-constraints are contiguous intervals in that order), with lower/upper bounds
-from column minima/maxima; shared rows therefore contribute once rather than
-being budgeted per span. Independent connected span components are decomposed
-and solved separately to keep many disjoint constraints linear in the number
-of components. Each component is a min-cost circulation with integer costs and
-ratio-weighted capacities yielding minimal height increments, mapped back
-through the exact nearest-even inverse to exact column quanta. Negative-cycle
-cancellation and shortest-path potentials terminate only when no residual
-negative cycle remains (infeasible combinations with declared maxima become fit
-misses), use fallible storage and cancellation checks, and add no arbitrary
-search budget or root-width trial loop. Horizontal/aspect coupling requires
-unit aspect widths and interval-representability in row or column order;
-non-unit ratio horizontal spans, non-interval footprint families, and repeated
-references to one opposite column fall back to the pre-split or grouped
-per-column forward-sum paths. Residual hard requirements that cannot fit a
-fixed or capped aspect column are fit misses. Cycles, aspect columns whose
+derived track. Before any horizontal span is split, existing single-track column
+hard minima, explicit maxima, the declared 1-quantum floor, and exact inverse
+images of single-row/single-column/single-effective-provider and bounded-span
+requirements are propagated bi-directionally over column-width variables.
+Multi-column hard width requirements are not pre-split into fixed per-column
+minima: each horizontal span and aspect span is represented as a lower bound on
+a sum of monotone column-width terms (horizontal columns use exact width;
+aspect rows use the nearest-even forward height for their opposite column,
+many-to-one when rows reuse a column), preserving width redistribution between
+columns. Propagation uses exact nearest-even forward/inverse values and finite
+declared upper bounds to derive necessary lower bounds and reject bounded
+infeasibility before any distribution. Remaining constraints are decomposed
+into independent connected components over columns. Contiguous interval
+components supported by row or column ordering use the min-cost circulation
+with integer costs and ratio-weighted capacities, then the exact nearest-even
+inverse back to column quanta. Other connected components use a general
+component-local feasibility path with the same exact forward/inverse functions:
+derived finite per-column caps bound the domain; monotone bound propagation
+tightens lower bounds; a sparse dual packing LP with certified fixed-charge
+rounding allowances supplies a component lower bound and fractional width
+guidance; greedy and LP-guided feasible starts with coordinate tightening seed
+the incumbent; remaining integer width branches split at LP fractional or
+violated-constraint thresholds and minimize total required column width. This
+is not quantum-by-quantum stepping or whole-table enumeration. Infeasible
+combinations with declared maxima become fit misses; all storage is fallible,
+cancellation is checked in propagation and search loops, and no arbitrary
+search budget, ratio hardcoding, or root-width trial loop is added. Residual hard requirements that cannot fit
+a fixed or capped aspect column are fit misses. Cycles, aspect columns whose
 opposite row is not determined before columns (including reverse dependencies
 through non-fixed or split rows), and out-of-range or invalid declarations are
 rejected without guessing. Early dependency resolution uses an explicit
