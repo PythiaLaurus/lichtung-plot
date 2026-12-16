@@ -145,16 +145,16 @@ fn alpha_preserves_original_filtered_slots_coincident_points_paint_order_and_out
                 panic!("declared point alpha body")
             };
             assert_eq!(
-                alpha.sources[0].glyphs[0]
+                alpha.sources()[0].glyphs[0]
                     .members
                     .iter()
                     .map(|member| member.value.alpha)
                     .collect::<Vec<_>>(),
                 [0.0, 128.0 / 255.0, 0.0]
             );
-            assert_eq!(alpha.sources[0].input.values().unwrap().len(), 4);
-            assert_eq!(hidden_alpha.sources[0].glyphs, alpha.sources[0].glyphs);
-            assert_eq!(hidden_alpha.sources[0].input, alpha.sources[0].input);
+            assert_eq!(alpha.sources()[0].input.values().unwrap().len(), 4);
+            assert_eq!(hidden_alpha.sources[0].glyphs, alpha.sources()[0].glyphs);
+            assert_eq!(hidden_alpha.sources[0].input, alpha.sources()[0].input);
             let calls = crate::font::canonical::FONT_DISCOVERY_CALLS.with(std::cell::Cell::get);
             let error = source
                 .clone()

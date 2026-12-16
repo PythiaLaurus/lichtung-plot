@@ -36,7 +36,9 @@ mod measurement;
 pub(crate) mod source;
 pub(crate) use identity::GuideEntryIdentity;
 pub(crate) use source::GuideSourceKey;
+pub(crate) mod captured;
 pub(crate) mod descriptor;
+pub(crate) use captured::{CapturedLegends, FrozenLegend};
 use discrete::PreparedGuide;
 pub(crate) use measurement::GuideMeasurements;
 
@@ -329,6 +331,19 @@ impl PartialEq for ResolvedGuideKey {
 impl Eq for ResolvedGuideKey {}
 
 impl ResolvedGuideKey {
+    pub(crate) fn detached(&self) -> crate::Result<Self> {
+        let ordered = crate::data::source::collect_source(
+            self.ordered.iter().map(|glyph| Ok(glyph.detached())),
+        )?;
+        Ok(Self {
+            ordered: crate::decorations::legend::discrete::shared_slice(ordered)?,
+            point: self.point.clone(),
+            line: self.line.clone(),
+            fill: self.fill.clone(),
+            explanation: self.explanation.clone(),
+        })
+    }
+
     fn mismatched_component(&self, other: &Self) -> &'static str {
         if !optional_point_style_eq(self.point.as_ref(), other.point.as_ref()) {
             "point component"
@@ -664,6 +679,8 @@ impl LegendMetrics {
 pub(crate) struct Legend {
     /// The sole prepared semantic guide retained by the measured plan.
     descriptor: std::sync::Arc<PreparedGuide>,
+    /// The placement for which this measured guide was resolved.
+    placement: GuidePlacement,
     /// Resolved theme-owned metrics retained for selection and frozen drawing.
     pub(crate) metrics: std::sync::Arc<LegendMetrics>,
     // Unfitted role size for suppressed explanations without a text plan.
@@ -769,6 +786,14 @@ impl LegendBox {
 }
 
 impl Legend {
+    pub(crate) fn descriptor(&self) -> &std::sync::Arc<PreparedGuide> {
+        &self.descriptor
+    }
+
+    pub(crate) const fn placement(&self) -> GuidePlacement {
+        self.placement
+    }
+
     /// Local fit can select a different em even before the parent assigns
     /// a width. Use only eligible members and the same prepared paragraphs.
     fn label_size(

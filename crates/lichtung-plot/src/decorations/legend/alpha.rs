@@ -192,23 +192,28 @@ impl PreparedAlphaInputs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PreparedAlphaSection {
-    pub(crate) declaration: AlphaValues,
-    pub(crate) entries: Arc<[PreparedGuideEntry]>,
-    pub(crate) sources: Arc<[AlphaGuideSource]>,
+struct PreparedAlphaSource {
+    declaration: AlphaValues,
+    sources: Arc<[AlphaGuideSource]>,
     format: Option<Arc<crate::NumericFormat>>,
-    pub(crate) numeric: Option<Arc<crate::numeric::set::FormattedSet>>,
     pending_owner: Option<Arc<PendingAlphaOwner>>,
     shared_occurrence: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PreparedAlphaSection {
+    pub(crate) entries: Arc<[PreparedGuideEntry]>,
+    pub(crate) numeric: Option<Arc<crate::numeric::set::FormattedSet>>,
+    source: Option<PreparedAlphaSource>,
 }
 
 /// Complete prepared state of an independent authored [`LegendGroup::alpha`](crate::guides::LegendGroup::alpha)
 /// section, retaining the full original mapping without fabricating scientific sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreparedAuthoredAlphaSection {
-    pub(crate) declaration: Arc<crate::guides::AuthoredAlpha>,
+    declaration: Option<Arc<crate::guides::AuthoredAlpha>>,
     pub(crate) entries: Arc<[PreparedGuideEntry]>,
-    pub(crate) format: Option<Arc<crate::NumericFormat>>,
+    format: Option<Arc<crate::NumericFormat>>,
     pub(crate) numeric: Option<Arc<crate::numeric::set::FormattedSet>>,
 }
 
@@ -440,6 +445,24 @@ fn prepare_authored_threshold(
 }
 
 impl PreparedAuthoredAlphaSection {
+    pub(crate) fn detached(&self) -> Result<Arc<Self>> {
+        crate::operation::checkpoint()?;
+        let entries = crate::data::source::collect_source(
+            self.entries.iter().map(PreparedGuideEntry::detached),
+        )?;
+        let numeric = self
+            .numeric
+            .as_ref()
+            .map(|numeric| crate::data::source::source_arc(numeric.try_copy_detached()?))
+            .transpose()?;
+        crate::data::source::source_arc(Self {
+            declaration: None,
+            entries: shared_slice(entries)?,
+            format: None,
+            numeric,
+        })
+    }
+
     pub(super) fn prepare(
         declaration: &Arc<crate::guides::AuthoredAlpha>,
         context: AuthoredAlphaContext<'_>,
@@ -519,7 +542,7 @@ impl PreparedAuthoredAlphaSection {
         };
 
         source_arc(Self {
-            declaration: Arc::clone(declaration),
+            declaration: Some(Arc::clone(declaration)),
             entries: shared_slice(entries)?,
             format: context.format.cloned(),
             numeric,
@@ -528,8 +551,47 @@ impl PreparedAuthoredAlphaSection {
 }
 
 impl PreparedAlphaSection {
+    pub(crate) fn detached(&self) -> Result<Arc<Self>> {
+        crate::operation::checkpoint()?;
+        if self.pending_numeric() {
+            return Err(Error::Render(
+                "cannot copy an alpha legend before its numeric presentation is materialized"
+                    .into(),
+            ));
+        }
+        let entries = crate::data::source::collect_source(
+            self.entries.iter().map(PreparedGuideEntry::detached),
+        )?;
+        let numeric = self
+            .numeric
+            .as_ref()
+            .map(|numeric| crate::data::source::source_arc(numeric.try_copy_detached()?))
+            .transpose()?;
+        crate::data::source::source_arc(Self {
+            entries: shared_slice(entries)?,
+            numeric,
+            source: None,
+        })
+    }
+
+    pub(crate) fn declaration(&self) -> Option<&AlphaValues> {
+        self.source.as_ref().map(|source| &source.declaration)
+    }
+
+    pub(crate) fn mapping(&self) -> Option<&crate::alpha::AlphaMapping> {
+        self.declaration().map(AlphaValues::get_mapping)
+    }
+
+    pub(crate) fn sources(&self) -> &[AlphaGuideSource] {
+        self.source
+            .as_ref()
+            .map_or(&[], |source| source.sources.as_ref())
+    }
+
     pub(super) fn pending_numeric(&self) -> bool {
-        self.format.is_some() && self.numeric.is_none()
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.format.is_some() && self.numeric.is_none())
     }
 
     fn materialize_numeric(
@@ -547,19 +609,28 @@ impl PreparedAlphaSection {
         };
         let mut owner = binding.owner.try_copy()?;
         owner.alpha_guide = Some(identity.clone());
-        let numeric = self.declaration.numeric_guide(
-            self.format.as_deref().expect("pending numeric format"),
-            crate::numeric::source::NumericBinding {
-                owner: &owner,
-                ..binding
-            },
-            role,
-        )?;
-        let thresholds = if self.declaration.semantics() == AlphaSemantics::Threshold {
-            Some(crate::alpha::threshold_labels(&numeric.labels)?)
-        } else {
-            None
+        let numeric = {
+            let Some(source) = self.source.as_ref() else {
+                return Err(Error::Render(
+                    "cannot materialize a terminal frozen alpha legend".into(),
+                ));
+            };
+            let numeric = source.declaration.numeric_guide(
+                source.format.as_deref().expect("pending numeric format"),
+                crate::numeric::source::NumericBinding {
+                    owner: &owner,
+                    ..binding
+                },
+                role,
+            )?;
+            let thresholds = if source.declaration.semantics() == AlphaSemantics::Threshold {
+                Some(crate::alpha::threshold_labels(&numeric.labels)?)
+            } else {
+                None
+            };
+            (numeric, thresholds)
         };
+        let (numeric, thresholds) = numeric;
         let labels = thresholds.as_deref().unwrap_or(&numeric.labels);
         let entries = collect_source(self.entries.iter().map(|entry| {
             let mut entry = entry.clone();
@@ -582,7 +653,14 @@ impl PreparedAlphaSection {
         if !self.pending_numeric() {
             return Ok(());
         }
-        if let Some(pending) = self.pending_owner.clone() {
+        let Some(source) = self.source.as_ref() else {
+            return Err(Error::Render(
+                "cannot materialize a terminal frozen alpha legend".into(),
+            ));
+        };
+        let pending = source.pending_owner.clone();
+        let occurrence = source.shared_occurrence;
+        if let Some(pending) = pending {
             let binding = crate::numeric::source::NumericBinding {
                 operation,
                 owner: &pending.owner,
@@ -590,7 +668,6 @@ impl PreparedAlphaSection {
             };
             self.materialize_numeric(binding, identity)
         } else {
-            let occurrence = self.shared_occurrence;
             self.materialize_shared(operation, identity, occurrence)
         }
     }
@@ -601,10 +678,18 @@ impl PreparedAlphaSection {
         identity: &AlphaSectionIdentity,
         canvas_occurrence: Option<usize>,
     ) -> Result<()> {
-        self.shared_occurrence = canvas_occurrence;
-        let kind = self.sources.first().expect("alpha guide source").producer;
+        if !self.pending_numeric() {
+            return Ok(());
+        }
+        let Some(source) = self.source.as_mut() else {
+            return Err(Error::Render(
+                "cannot materialize a terminal frozen alpha legend".into(),
+            ));
+        };
+        source.shared_occurrence = canvas_occurrence;
+        let kind = source.sources.first().expect("alpha guide source").producer;
         let owner = crate::numeric::context::OwnerInfo {
-            kind: self
+            kind: source
                 .sources
                 .iter()
                 .all(|source| source.producer == kind)
@@ -633,7 +718,11 @@ impl PreparedAlphaSection {
     }
 
     pub(crate) fn source_occurrences(&self) -> Result<usize> {
-        self.sources
+        let Some(source) = self.source.as_ref() else {
+            return Ok(0);
+        };
+        source
+            .sources
             .iter()
             .flat_map(|source| source.glyphs.iter())
             .try_fold(0_usize, |count, glyph| {
@@ -644,8 +733,16 @@ impl PreparedAlphaSection {
     }
 
     pub(super) fn merge(&self, other: &Self, context: &str) -> Result<Arc<Self>> {
-        if !self.declaration.same_declaration(&other.declaration)
-            || !compatible_glyphs(self, other)
+        let (Some(left_source), Some(right_source)) = (self.source.as_ref(), other.source.as_ref())
+        else {
+            return Err(Error::Render(
+                format!("{context} cannot merge a terminal frozen alpha legend").into(),
+            ));
+        };
+        if !left_source
+            .declaration
+            .same_declaration(&right_source.declaration)
+            || !compatible_glyphs(left_source, right_source)
             || !compatible_numeric(self, other)
         {
             return Err(Error::Render(format!("{context} requires compatible semantic titles, labels, and styles: alpha declarations, numeric policies, and complete projected glyphs must match").into()));
@@ -667,33 +764,37 @@ impl PreparedAlphaSection {
         crate::data::source::sort_source_by(&mut entries, |left, right| {
             ordinal(left).cmp(&ordinal(right))
         })?;
-        let mut sources = collect_source(self.sources.iter().cloned().map(Ok))?;
-        reserve_source(&mut sources, other.sources.len())?;
-        sources.extend_from_slice(&other.sources);
-        let pending_owner = if self.pending_owner == other.pending_owner {
-            self.pending_owner.clone()
+        let mut sources = collect_source(left_source.sources.iter().cloned().map(Ok))?;
+        reserve_source(&mut sources, right_source.sources.len())?;
+        sources.extend_from_slice(&right_source.sources);
+        let pending_owner = if left_source.pending_owner == right_source.pending_owner {
+            left_source.pending_owner.clone()
         } else {
             None
         };
-        let shared_occurrence = if self.shared_occurrence == other.shared_occurrence {
-            self.shared_occurrence
+        let shared_occurrence = if left_source.shared_occurrence == right_source.shared_occurrence {
+            left_source.shared_occurrence
         } else {
             None
         };
         source_arc(Self {
-            declaration: self.declaration.clone(),
             entries: shared_slice(entries)?,
-            sources: shared_slice(sources)?,
-            format: self.format.clone(),
             numeric: self.numeric.clone(),
-            pending_owner,
-            shared_occurrence,
+            source: Some(PreparedAlphaSource {
+                declaration: left_source.declaration.clone(),
+                sources: shared_slice(sources)?,
+                format: left_source.format.clone(),
+                pending_owner,
+                shared_occurrence,
+            }),
         })
     }
 }
 
 fn compatible_numeric(left: &PreparedAlphaSection, right: &PreparedAlphaSection) -> bool {
-    if left.format != right.format {
+    if left.source.as_ref().map(|source| &source.format)
+        != right.source.as_ref().map(|source| &source.format)
+    {
         return false;
     }
     match (&left.numeric, &right.numeric) {
@@ -717,9 +818,9 @@ fn ordinal(entry: &PreparedGuideEntry) -> u32 {
     member.ordinal
 }
 
-fn compatible_glyphs(left: &PreparedAlphaSection, right: &PreparedAlphaSection) -> bool {
-    fn glyphs(section: &PreparedAlphaSection) -> Option<&[AlphaGlyphSource]> {
-        section.sources.first().map(|source| source.glyphs.as_ref())
+fn compatible_glyphs(left: &PreparedAlphaSource, right: &PreparedAlphaSource) -> bool {
+    fn glyphs(source: &PreparedAlphaSource) -> Option<&[AlphaGlyphSource]> {
+        source.sources.first().map(|source| source.glyphs.as_ref())
     }
     let (Some(left), Some(right)) = (glyphs(left), glyphs(right)) else {
         return false;
@@ -1051,17 +1152,19 @@ fn alpha_section(
         AlphaMaterialization::Immediate | AlphaMaterialization::Shared => None,
     };
     let mut body = PreparedAlphaSection {
-        declaration: values.clone(),
         entries: shared_slice(entries)?,
-        sources: shared_slice(collect_source(std::iter::once(Ok(source.clone())))?)?,
-        format: format.filter(|_| values.has_numeric_guide()).cloned(),
         numeric: None,
-        pending_owner,
-        shared_occurrence: if mode == AlphaMaterialization::Shared {
-            binding.owner.canvas_occurrence
-        } else {
-            None
-        },
+        source: Some(PreparedAlphaSource {
+            declaration: values.clone(),
+            sources: shared_slice(collect_source(std::iter::once(Ok(source.clone())))?)?,
+            format: format.filter(|_| values.has_numeric_guide()).cloned(),
+            pending_owner,
+            shared_occurrence: if mode == AlphaMaterialization::Shared {
+                binding.owner.canvas_occurrence
+            } else {
+                None
+            },
+        }),
     };
     if mode == AlphaMaterialization::Immediate {
         body.materialize_numeric(binding, &identity)?;

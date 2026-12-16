@@ -455,6 +455,28 @@ impl GuidePanel {
         Ok(Self::from_slot(slot, Orientation::Vertical, None))
     }
 
+    pub(crate) fn frozen(
+        owner: crate::layout::ComponentAddress,
+        descriptor: std::sync::Arc<PreparedGuide>,
+        placement: GuidePlacement,
+    ) -> Self {
+        let slot = GuideSlot { descriptor, owner };
+        Self {
+            slot,
+            source_slot: None,
+            placement,
+            intrinsics: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn descriptor(&self) -> &std::sync::Arc<PreparedGuide> {
+        &self.slot.descriptor
+    }
+
+    pub(crate) const fn placement(&self) -> GuidePlacement {
+        self.placement
+    }
+
     pub(crate) fn append_requirements(
         &self,
         requirements: &mut Vec<PreparedTextRequirement>,

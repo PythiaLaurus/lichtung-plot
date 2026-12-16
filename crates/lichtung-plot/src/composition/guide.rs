@@ -18,6 +18,7 @@ use crate::{Error, Output, Result};
 pub(crate) enum Source {
     Legend(Legend),
     Symbol(LegendSymbol),
+    Frozen(crate::decorations::legend::FrozenLegend),
 }
 
 struct PreparedGuide {
@@ -49,9 +50,15 @@ fn plan_guide(
                             None,
                             &operation,
                         )?,
-                        _ => {
+                        LegendSource::Shared => {
                             return Err(Error::Data(
-                                "composition accepts independent authored Legend::groups only"
+                                "Legend::shared() requires a native Output base with an effective Canvas Shared legend"
+                                    .into(),
+                            ))
+                        }
+                        LegendSource::Panel(path) => {
+                            return Err(Error::Data(
+                                format!("Legend::from_panel({path:?}) requires a native Output base with an effective PerPlot legend")
                                     .into(),
                             ))
                         }
@@ -62,6 +69,11 @@ fn plan_guide(
                         &base.theme,
                         &operation,
                     )?,
+                    Source::Frozen(legend) => GuidePanel::frozen(
+                        ComponentAddress::root(),
+                        legend.descriptor,
+                        legend.placement,
+                    ),
                 }
             };
             let context = TextRequestContext::new(&base.theme, &base.text);

@@ -1319,6 +1319,55 @@ impl LayoutReport {
         Ok(self.index.rects.get_or_init(|| index))
     }
 
+    pub(crate) fn is_plot_owner(&self, owner: &PanelPath) -> Result<bool> {
+        let index = self.rect_index()?;
+        if index.plot_area(owner).is_some() {
+            return Ok(true);
+        }
+        let prefix = owner.steps();
+        if prefix.is_empty() && !self.canvas_levels.is_empty() {
+            return Ok(false);
+        }
+        let Some(child_depth) = prefix.len().checked_add(1) else {
+            return Ok(false);
+        };
+        for candidate in index.owners.keys() {
+            crate::operation::checkpoint()?;
+            let steps = candidate.steps();
+            if steps.len() == child_depth
+                && steps.starts_with(prefix)
+                && matches!(
+                    steps.last(),
+                    Some(PanelStep::Matrix(_, _) | PanelStep::Marginal(_))
+                )
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn owner_role(&self, owner: &PanelPath) -> Result<Option<LayoutRole>> {
+        let mut stack = Vec::new();
+        crate::layout::fit::reserve_growth(
+            &mut stack,
+            self.nodes.len().max(1),
+            "layout owner role traversal",
+        )?;
+        stack.extend(self.nodes.iter().rev());
+        while let Some(node) = stack.pop() {
+            crate::operation::checkpoint()?;
+            if node.owner() == owner {
+                return Ok(Some(node.role()));
+            }
+            for child in node.children().iter().rev() {
+                crate::layout::fit::reserve_growth(&mut stack, 1, "layout owner role traversal")?;
+                stack.push(child);
+            }
+        }
+        Ok(None)
+    }
+
     pub(crate) fn canonical_panel_cow<'a>(
         &self,
         panel: &'a PanelPath,

@@ -3907,9 +3907,25 @@ Canvas reservation; frozen composition never supplies the base's theme. Box or
 slot placement without explicit `fit` relayouts the guide under target
 constraints and fails on hard fit misses, while explicit `fit` lays out the
 natural guide viewport first and then applies object-fit scaling.
-`projection_from` rejects guide sources. Owner-dependent routes
-`Legend::shared()` and `Legend::from_panel(...)` are rejected rather than
-copied, and portable recipes explicitly reject authored guide placements.
+`projection_from` rejects guide sources. On a frozen native `Output` base,
+Rust final composition also copies accepted owner-dependent effective legends
+without retaining or rerunning formatter, edit or build callbacks.
+`Legend::shared()` copies only the root Canvas effective Shared legend;
+nested-Canvas Shared legends stay local and are not exposed.
+`Legend::from_panel(path)` resolves the canonical owner path across nested
+Canvas grids and free or named panels, including downward cross-level PerPlot
+route sources and repeated mounts, a standalone single-Plot root, actual inset
+child paths, and actual Marginal Joint, Top or Right subregions; non-Plot
+owners, forged or missing subregions, hidden or absent PerPlot legends, and
+bases without an effective root Shared legend fail explicitly. The copied
+legend uses native `GuidePanel` measurement, text census, box/fit reflow and
+frozen drawing without changing the base output. Editable Canvas
+`panel_placement` still rejects these routes (use Canvas panel routing), and
+portable recipes explicitly reject authored guide placements. Python final
+composition mirrors this frozen-Output copy through `Placement`, `compose`,
+`Output.compose` and `Composite.compose`, including chained copies that
+accumulate effective occurrences without rerunning callbacks; flat image bases
+and editable Canvas reserved-slot placements still reject automatic routes.
 
 `CompositionSource`, `Placement`, `compose` and receiver compose also accept
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,
