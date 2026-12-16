@@ -2573,10 +2573,23 @@ baseline, viewport/clip scopes and the frozen text command follow the measured
 plan. Width-dependent text height participates in Canvas sizing, and the
 accepted text plan is replayed without re-measuring during capture,
 publication or picking. A responsive group keeps its declared transforms,
-clips, opacity, child order and child identities. Declarations are immutable
-and unchanged by measurement. Plot layers, overlays, markers and other old
-paths, portable recipes, `PathText` children, text inside nested groups, and
-nested responsive groups reject this declaration explicitly rather than
+clips, opacity, child order and child identities; ancestor transforms, clips
+and opacity apply once along the group chain. A responsive
+`Element::group(...).layout(...)` may appear as a direct child of another
+responsive group without an arbitrary nesting-depth cap, recursively reusing
+the same `ComponentLayout`, text/local geometry/viewport measurement,
+independent per-occurrence host identity and constraint caching, placement,
+capture, picking and freeze pipeline; non-callback tree stages run iteratively
+and synchronous recursive layout callbacks check actual remaining thread stack
+space, failing cleanly on insufficient stack instead of aborting. Cross-level
+`ctx.child` exposes the nested group's real `Requirements`, `ctx.measure_child`
+forwards actual constraints while preserving logical size, baseline, ink,
+clips, origin and full descendant `ComponentChild` miss addresses, and
+returning a direct child group plan without `ctx.finish` remains rejected.
+Declarations are immutable and unchanged by measurement. Plot layers, overlays,
+markers and other old paths, marginal tracks, portable recipes, `PathText`
+children, responsive groups inside ordinary non-layout groups, and text inside
+ordinary non-layout groups reject this declaration explicitly rather than
 treating it as an ordinary group.
 
 Python exposes the same native responsive component protocol through
