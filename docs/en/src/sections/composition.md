@@ -78,6 +78,30 @@ requires explicit `overwrite=True` to replace it. Rust uses
 `panel` for prose. Scientific references can select a named anchor through
 `PanelPath::panel_named` (Python `PanelPath.root().panel(name)`).
 
+Declare actual Canvas track policies with `layout.TrackSize`. `natural()` follows
+content demand without absorbing surplus, `fixed(css_px)` keeps an exact size,
+`weight(w)` keeps content preferences and shares only surplus after other burdens,
+and `minmax(min_px, max_px)` bounds a content-sized track. Declarations are immutable
+native values; setters and clears return the same `Canvas`:
+
+```python
+from lichtung_plot.layout import TrackSize
+
+page = (Canvas.grid(2, 2)
+    .column_track(0, TrackSize.weight(1))
+    .column_track(1, TrackSize.weight(3))
+    .row_track(0, TrackSize.fixed(80))
+    .row_track(1, TrackSize.minmax(40, 160)))
+
+assert page.get_column_track(1) == TrackSize.weight(3)
+page.clear_row_track(0)  # restore ordinary allocation
+```
+
+Copies share declarations until an edit separates them; invalid indices, values
+and split conflicts raise the native errors. Rust uses the same `TrackSize`
+factories and consuming `Canvas` methods; recipe capture rejects declarations it
+cannot represent.
+
 Read the actual accepted allocation from a frozen output. In Python:
 
 ```python
@@ -188,14 +212,17 @@ composition's first base; pass `projection_from=(src_out, path)` (Rust
 `.projection_from((&src_out, path))`) to use another frozen `Output`'s actual
 panel projection independently. The supplier's real plot area, directions,
 scales, breaks, categories and temporal mapping prepare only the new authored
-`Element`/`Layer`, without copying old tables or re-rendering the supplier. A
-flat `ImageAsset` base can accept such a new declaration with an explicit box or
-point; target `PlacePoint.project` and rectangle references still resolve only
-against the first base. Authored data-axis bindings are prevalidated against the
-supplier's frozen numeric, exact temporal or categorical kind and original
-category keys: mismatches and unknown present keys fail before preparation,
-missing observations stay skippable, and one-axis roles validate only their used
-axis. Callbacks needed by the selected supplier panel remain
+`Element`/`Layer` or `read_element` `Primary` layer, without copying old tables,
+re-rendering the supplier, or running that declaration's private scales, titles
+or locators. Supplier and target panel paths resolve independently, including
+root and child panels with the same name. A flat `ImageAsset` base can accept
+such a new declaration with an explicit box or point; target
+`PlacePoint.project` and rectangle references still resolve only against the
+first base. Authored data-axis bindings are prevalidated against the supplier's
+frozen numeric, exact temporal or categorical kind and original category keys:
+mismatches and unknown present keys fail before preparation, missing
+observations stay skippable, and one-axis roles validate only their used axis.
+Callbacks needed by the selected supplier panel remain
 alive for the placement or its holder, and frozen outputs/composites release
 unused external roots. Fixed images, text, plots, canvases and frozen fragments
 reject `projection_from`; recipe capture currently rejects an external supplier

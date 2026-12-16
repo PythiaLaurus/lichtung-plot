@@ -667,16 +667,6 @@ impl CompositionSource {
                             .into(),
                     ));
                 }
-                if matches!(
-                    &layer.declaration,
-                    crate::elements::LayerDeclaration::Primary(_)
-                ) && projection_from.is_some_and(ProjectionFrom::is_external)
-                {
-                    return Err(Error::Data(
-                        "external projection_from is not supported for read_element primary layers"
-                            .into(),
-                    ));
-                }
                 Self::prepare_authored_snapshot(
                     crate::elements::ElementSnapshot::Layer(layer),
                     projection_from,
@@ -693,6 +683,25 @@ impl CompositionSource {
             self.0,
             Source::Fixed(_) | Source::Drawn(_) | Source::DrawnRef(_)
         )
+    }
+
+    fn is_projected_primary_layer(
+        &self,
+        projection_from: Option<&ProjectionFrom>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
+    ) -> bool {
+        let Source::Element(snapshot) = &self.0 else {
+            return false;
+        };
+        let primary = matches!(
+            snapshot.as_ref(),
+            crate::elements::ElementSnapshot::Layer(layer)
+                if matches!(
+                    layer.declaration,
+                    crate::elements::LayerDeclaration::Primary(_)
+                )
+        );
+        primary && (projection_from.is_some() || base.is_some_and(|base| base.panel_count() > 0))
     }
 
     fn has_explicit_viewport(&self) -> bool {
@@ -938,7 +947,11 @@ impl Placement {
         builds: &SharedLegendBuilds,
     ) -> Result<PlacedContent> {
         self.validate()?;
-        let fixed = self.source.is_fixed() || self.source.has_explicit_viewport();
+        let fixed = self.source.is_fixed()
+            || self.source.has_explicit_viewport()
+            || self
+                .source
+                .is_projected_primary_layer(self.projection_from.as_ref(), base);
         let responsive = self.source.is_responsive_element();
         let rendering = self.rendering.unwrap_or_default();
         let proj_from = self.projection_from.as_ref();

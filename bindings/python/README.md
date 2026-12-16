@@ -121,6 +121,14 @@ grid, `Full` and `Layout` recipe capture reject split canvases (including
 placements and composition plans carrying cuts), while `Style` capture and
 `apply_style` preserve the declared cuts.
 
+`Canvas.column_track(index, size)` and `row_track` assign immutable native
+`layout.TrackSize` declarations (`natural()`, `fixed(css_px)`, `weight(w)` or
+`minmax(min_px, max_px)`); `get_column_track` / `get_row_track` return the declaration
+or `None`, and `clear_column_track` / `clear_row_track` restore ordinary allocation.
+Track setters and clears return the same Canvas, remain isolated across `.copy()`
+and nested snapshots, and reject invalid values, indices, booleans and split cut
+conflicts through the native error protocol.
+
 `Canvas.free()` creates a gridless canvas; place panels with
 `panel(item, *, rect, name=None)` using a bare fractional
 `(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
