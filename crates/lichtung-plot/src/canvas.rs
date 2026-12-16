@@ -5679,20 +5679,8 @@ impl Canvas {
             };
             let cell = cell.expect("guide panel allocation");
             fit::reserve(&mut guide_panels, 1, "Canvas guide panels")?;
-            match panel.select(index, cell, &theme, round)? {
-                FitOutcome::Measured(mut plan) => {
-                    if !root.is_root_level() {
-                        plan.layer = String::new();
-                        crate::data::source::reserve_source_string(&mut plan.layer, 48)?;
-                        write!(
-                            plan.layer,
-                            "canvas-{}-panel-{index}-legend",
-                            root.level_id()
-                        )
-                        .expect("admitted nested Canvas guide layer");
-                    }
-                    guide_panels.push(plan);
-                }
+            match panel.select(root.level_id(), index, cell, &theme, round)? {
+                FitOutcome::Measured(plan) => guide_panels.push(plan),
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             }
         }

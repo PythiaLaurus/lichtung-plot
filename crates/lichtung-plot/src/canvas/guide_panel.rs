@@ -197,7 +197,7 @@ impl Root<'_> {
 pub(super) struct GuidePanelPlan {
     pub(super) anchor: usize,
     pub(super) role: PaintRole,
-    pub(super) layer: String,
+    layer: String,
     pub(super) draw: LegendDrawPlan,
     descriptor: std::sync::Arc<PreparedGuide>,
 }
@@ -280,6 +280,7 @@ impl GuidePanel {
 
     pub(super) fn select(
         &self,
+        level_id: usize,
         anchor: usize,
         cell: PixelRect,
         request: &TextRequestContext<'_, '_>,
@@ -299,7 +300,11 @@ impl GuidePanel {
             } else {
                 PaintRole::Legend
             },
-            layer: format!("panel-{anchor}-legend"),
+            layer: if level_id == 0 {
+                format!("panel-{anchor}-legend")
+            } else {
+                format!("canvas-{level_id}-panel-{anchor}-legend")
+            },
             draw: resolved.legend.select(bounds)?,
             descriptor: self.slot.descriptor.clone(),
         }))
