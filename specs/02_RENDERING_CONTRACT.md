@@ -379,6 +379,21 @@ Install the finite strictly ascending domain union before child measurement and
 align the left and right drawing-area gutters. Each member keeps its own
 format and tick instructions.
 
+`Canvas::align(AxisRef::X | AxisRef::Y, panels)` independently constrains only
+sibling scientific plot-area geometry: X aligns both left and right edges and
+Y aligns both top and bottom edges. It never shares domains, ticks, direction,
+transforms or labels, and preserves `range_group`/`scale_group` science.
+Members must be direct actual sibling Plots on that Canvas level; secondary or
+floating axes, duplicate alias addresses, non-Plot content, covered/vacant
+cells and Matrix/Marginal Plots reject statically. Grid, spanning and free
+panels participate, nested levels remain local, and overlapping declarations
+merge into deterministic equivalence classes whose feasible intersection uses
+actual plot-area borders plus pending inset feedback. Empty or hard-minimum
+infeasible intersections report participating panels and axis instead of
+compressing past hard requirements. `alignments()`, `clear_alignments()` and
+`clear_alignment(axis)` expose and clear declarations, while Full/Layout recipe
+capture explicitly rejects nonempty alignments.
+
 ### Scientific Windows And Required Content
 
 `x_limits`/`y_limits` are explicit data windows. Retain finite off-window marks and

@@ -2688,6 +2688,39 @@ continuous horizontal domain and aligned gutters of its actual scientific
 members. Each member keeps its own formatting and tick policy. Explicit
 windows, categorical or incompatible scales and non-scientific content are
 inadmissible. Declared vacant slots are excluded until filled.
+
+`Canvas::align(AxisRef, panels)` aligns both edges of the actual scientific
+plot areas of direct sibling Plots on one Canvas level. Only primary
+`AxisRef::X` and `AxisRef::Y` are accepted; secondary or floating axes,
+non-Plot members, covered or vacant cells, non-direct paths, and Matrix or
+Marginal Plots reject statically. Direct anchors resolve by coordinate,
+canonical path or unique name; duplicate addresses or aliases to one panel
+reject, and at least two members are required. `alignments()` borrows the
+declared `AlignmentGroup` values (`axis()` and canonical direct `panels()`) in
+declaration order; `clear_alignments()` clears all declarations and
+`clear_alignment(axis)` clears the matching primary axis. Alignment changes
+geometry only: members retain their complete scientific domains, ticks,
+directions, transforms and labels. X aligns both left and right actual
+plot-area edges; Y aligns both top and bottom edges. Grid cells, spanning
+owners and free panels participate; each nested Canvas level resolves its own
+local declarations, and repeated mounts or equal local names remain isolated.
+
+Overlapping declarations on one axis merge into deterministic equivalence
+classes before layout. A class computes the intersection of its members'
+actual plot-area intervals adjusted by current-round pending axis-gutter and
+owned-ink feedback, so class results are independent of declaration order.
+Members receive only nonnegative alignment reserves through
+`SharedAlignment` feedback at their direct plot owner; X and Y declarations
+compose and existing `range_group` scientific domain and gutter behavior is
+unchanged. If the intersection is empty or narrower than a member's hard body
+requirement after its actual body-to-area slack, layout returns a `Render`
+failure naming the participating panels and axis; hard minima are never
+compressed and root widths are never searched. Alignment uses the existing
+feedback rounds without adding a convergence loop, rerendering trial widths or
+invoking extra callbacks, and absent alignments leave default geometry
+unchanged. `Full` and `Layout` recipe capture explicitly reject nonempty
+alignment declarations instead of dropping them.
+
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
 
@@ -2937,7 +2970,8 @@ data; projecting a new requested point evaluates only the necessary frozen
 transforms once.
 
 Each nested Canvas level resolves and prepares its own `scale_group`
-declarations against that level's direct panels in the same operation,
+and plot-area `align` declarations against that level's direct panels in the
+same operation,
 preserving the existing `Full`/`Domain`, intra-Plot transitivity, continuous
 and component domains, categorical order and mapping, alias/conflict
 validation, named/span/free-panel, replace and clear contracts. Sibling
