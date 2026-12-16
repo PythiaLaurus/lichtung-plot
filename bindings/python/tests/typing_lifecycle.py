@@ -284,6 +284,9 @@ def guide_panel_contract(guide: GuideHit) -> None:
         LegendRef,
     )
     assert_type(LegendRef.group("colorbar", domain=(0, 1)), LegendRef)
+    assert_type(LegendRef.group("entries", owner="panel"), LegendRef)
+    assert_type(LegendRef.group("entries", owner=(0, 1)), LegendRef)
+    assert_type(LegendRef.group("entries", owner=PanelPath.root().panel("panel")), LegendRef)
     assert_type(LegendRef.group("alpha").alpha_interval(None, 2.5), LegendRef)
     assert_type(LegendRef.group("entries").entry_pair([(True, 1), ("site", "A")]), LegendRef)
     assert_type(reference.kind, Literal["entries", "swatches", "colorbar", "alpha"])
@@ -293,6 +296,7 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(reference.target_value, Literal["point", "line", "fill"] | None)
     assert_type(reference.unit_value, Literal["observation", "series", "aggregate", "bin", "single"] | None)
     assert_type(reference.domain_bounds, tuple[float, float] | None)
+    assert_type(reference.owner_path, PanelPath | None)
     assert_type(reference.entry_value, RawKey | None)
     assert_type(reference.entry_pairs, tuple[tuple[RawKey, RawKey], ...] | None)
     assert_type(reference.alpha_sample_value, RawKey | None)
@@ -303,6 +307,7 @@ def guide_panel_contract(guide: GuideHit) -> None:
     LegendRef.group("alpha", unit="bad")  # type: ignore[arg-type]
     LegendRef.group("colorbar", domain=[0.0, 1.0])  # type: ignore[arg-type]
     LegendRef.group("colorbar", domain=(0.0,))  # type: ignore[arg-type]
+    LegendRef.group("entries", owner=1)  # type: ignore[arg-type]
     assert_type(LegendGroup.entries([entry, reference]), LegendGroup)
     page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2)
     assert_type(page.name_panel(0, 0, "key").panel("key", keys, overwrite=True), Canvas)

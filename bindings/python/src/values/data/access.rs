@@ -11,7 +11,7 @@ use lichtung_plot::{
     layout::{FacetCell, MarginalRegion, PanelPath, PanelSlot},
 };
 use pyo3::{
-    exceptions::PyTypeError,
+    exceptions::{PyAttributeError, PyTypeError},
     prelude::*,
     types::{PyBool, PyInt, PyString, PyTuple},
 };
@@ -343,12 +343,34 @@ fn logical_positions<'py>(
 ) -> PyResult<Vec<usize>> {
     let original = values
         .map(|value| {
-            if value.is_instance_of::<PyBool>() || !value.is_instance_of::<PyInt>() {
+            if value.is_instance_of::<PyBool>() || crate::input::instance(&value, "numpy", "bool_")?
+            {
                 return Err(PyTypeError::new_err(
                     "a logical address requires an integer",
                 ));
             }
-            super::exact_integer(&value)
+            let indexed = if value.is_instance_of::<PyInt>() {
+                value
+            } else {
+                match value.call_method0("__index__") {
+                    Ok(indexed) => {
+                        if indexed.is_instance_of::<PyBool>() || !indexed.is_instance_of::<PyInt>()
+                        {
+                            return Err(PyTypeError::new_err(
+                                "a logical address requires an integer",
+                            ));
+                        }
+                        indexed
+                    }
+                    Err(error) if error.is_instance_of::<PyAttributeError>(value.py()) => {
+                        return Err(PyTypeError::new_err(
+                            "a logical address requires an integer",
+                        ));
+                    }
+                    Err(error) => return Err(error),
+                }
+            };
+            super::exact_integer(&indexed)
         })
         .collect::<PyResult<Vec<_>>>()?;
     original

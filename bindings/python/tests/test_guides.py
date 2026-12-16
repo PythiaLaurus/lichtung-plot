@@ -316,6 +316,54 @@ def test_legend_ref_target_unit_and_domain_protocol():
     assert caught.value is failure
 
 
+def test_legend_ref_owner_path_protocol_readback_and_equality():
+    import numpy as np
+    from lichtung_plot.layout import FacetCell
+
+    base = LegendRef.group("entries", field="series")
+    assert base.owner_path is None
+    assert LegendRef.group("entries", field="series", owner=None) == base
+    assert LegendRef.group("entries", owner="left").owner_path == PanelPath.root().panel("left")
+    assert LegendRef.group("entries", owner=(0, 1)).owner_path == PanelPath.root().panel(0, 1)
+    assert (
+        LegendRef.group("entries", owner=(np.int64(2), np.int64(3))).owner_path
+        == PanelPath.root().panel(2, 3)
+    )
+    facet_path = PanelPath.root().panel("outer").facet(FacetCell.grid("row", "col"))
+    assert LegendRef.group("entries", owner=facet_path).owner_path == facet_path
+    free_path = Canvas.free().panel(
+        Text("free"), rect=(0.0, 0.0, 1.0, 1.0), name="free",
+    ).free_panels()[0].path
+    assert LegendRef.group("entries", owner=free_path).owner_path == free_path
+    calls = []
+
+    class Index:
+        def __index__(self):
+            calls.append("index")
+            return 4
+
+    owned = LegendRef.group("entries", owner=(Index(), 0))
+    assert owned.owner_path == PanelPath.root().panel(4, 0) and calls == ["index"]
+    assert owned == LegendRef.group("entries", owner=(4, 0))
+    assert owned != LegendRef.group("entries", owner=(5, 0))
+    assert LegendEdit.remove(owned).target.owner_path == PanelPath.root().panel(4, 0)
+    failure = LookupError("bad index")
+
+    class BadIndex:
+        def __index__(self):
+            raise failure
+
+    with pytest.raises(LookupError) as caught:
+        LegendRef.group("entries", owner=(BadIndex(), 0))
+    assert caught.value is failure
+    for bad in (
+        True, np.bool_(True), 1, (0.0, 1), (True, 1), (0, np.bool_(True)),
+        (0,), (0, 1, 2), object(),
+    ):
+        with pytest.raises(TypeError):
+            LegendRef.group("entries", owner=bad)
+
+
 def test_legend_symbol_build_custom_hit_and_python_roots():
     from lichtung_plot import Element
     from lichtung_plot.layout import PanelPath, RectRef
