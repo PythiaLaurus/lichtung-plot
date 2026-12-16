@@ -341,3 +341,47 @@ fn nested_canvas_fixed_and_frozen_keep_prefix_sizing_and_isolation() -> crate::R
     Canvas::free().panel_at(leaf, px)?.preflight()?;
     Ok(())
 }
+
+#[test]
+fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<()> {
+    use crate::scales::{ColorChannel, ScaleChannel};
+    let plot = |vals| scatter().point_color(ColorChannel::numeric(NumericValues::new("v", vals)));
+    let child = |vals: [[f64; 3]; 2]| -> crate::Result<Canvas> {
+        Canvas::grid(1, 2)?
+            .panel(0, 0, plot(vals[0]))?
+            .panel(0, 1, plot(vals[1]))?
+            .name_panel(0, 0, "left")?
+            .name_panel(0, 1, "right")?
+            .scale_group(ScaleChannel::PointColor, ["left", "right"])
+    };
+    let left = child([[50.0, 0.0, 50.0], [50.0, 100.0, 50.0]])?;
+    let right = child([[2000.0, 1000.0, 2000.0], [2000.0, 3000.0, 2000.0]])?;
+    let root = Canvas::grid(2, 2)?
+        .size(900, 560)
+        .panel(0, 0, plot([10100.0, 10000.0, 10100.0]))?
+        .panel(0, 1, plot([10100.0, 10200.0, 10100.0]))?
+        .subgrid(1, 0, left)?
+        .subgrid(1, 1, right)?
+        .scale_group(ScaleChannel::PointColor, [(0, 0), (0, 1)])?;
+    let frame = root.render_for_picking()?;
+    let pixels = frame.output().pixels()?;
+    let at = |panel: &PanelPath, x: f64| -> [u8; 4] {
+        let (x, y) = frame.project_in(panel, (x, 0.5)).unwrap().unwrap();
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (px, py) = (x.round() as usize, y.round() as usize);
+        let off = py * pixels.stride() + px * 4;
+        pixels.as_bytes()[off..off + 4].try_into().unwrap()
+    };
+    let level = |a: &PanelPath, b: &PanelPath| {
+        let [a0, a1, b0, b1] = [at(a, 0.0), at(a, 1.0), at(b, 0.0), at(b, 1.0)];
+        assert!(a0 == b0 && a0 != a1 && a0 != b1 && a1 != b1);
+        a0
+    };
+    let root_panel = |r, c| PanelPath::root().panel(r, c);
+    let path = |r, c, i| PanelPath::root().panel(r, c).panel(0, i);
+    let root_mid = level(&root_panel(0, 0), &root_panel(0, 1));
+    let left_mid = level(&path(1, 0, 0), &path(1, 0, 1));
+    let right_mid = level(&path(1, 1, 0), &path(1, 1, 1));
+    assert_eq!([left_mid, right_mid], [root_mid; 2]);
+    Ok(())
+}

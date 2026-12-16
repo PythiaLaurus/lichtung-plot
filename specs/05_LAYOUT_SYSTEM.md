@@ -2848,8 +2848,10 @@ live alias to the source value. A nested Canvas is a native composition owner:
 it keeps its own grid/split/free topology, names, reservations, free panels,
 theme, padding, grid gaps, local cuts, text, local elements, fixed/frozen
 panels (`PanelImage`, local image paths/`ImageAsset`, frozen `Output`,
-`Composite`, and placeable `DrawnElement`), and plots, and paints through the
-same backend without pre-rendering the nested Canvas into an `Output`,
+`Composite`, and placeable `DrawnElement`), plots, and level-local
+non-positional `scale_group` / `scale_group_channel_with` /
+`scale_group_with(ScaleRef)` declarations, and paints through the same
+backend without pre-rendering the nested Canvas into an `Output`,
 encoding SVG/PNG, re-entering public render/preflight, or opening a second
 engine. A Canvas without nested children retains the existing direct path and
 does not allocate nested plans or layers.
@@ -2922,10 +2924,19 @@ component address; a child's local `(0, 0)` is never treated as the root.
 Frozen projection lookup and inverse projection reuse the accepted global
 projection without re-running shared or projection callbacks.
 
+Each nested Canvas level resolves and prepares its own `scale_group`
+declarations against that level's direct panels in the same operation,
+preserving the existing `Full`/`Domain`, intra-Plot transitivity, continuous
+and component domains, categorical order and mapping, alias/conflict
+validation, named/span/free-panel, replace and clear contracts. Sibling
+subtrees and the parent retain independent local panel indices, group ordinals
+and effective scale overrides, so repeated local names or `#0` groups never
+cross-contaminate another level.
+
 Nested Canvases intentionally reject unsupported structures at addition or
 preparation time instead of dropping them: authored legend panels, shared
-Canvas legends, column/row headers and row titles, cross-panel range or scale
-groups, embedded child `slot_placements`, and Matrix/Marginal/faceted plots.
+Canvas legends, column/row headers and row titles, cross-panel range groups,
+embedded child `slot_placements`, and Matrix/Marginal/faceted plots.
 Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly; element access/editing through a nested
 Canvas path is not yet exposed and rejects explicitly. Existing root-only
