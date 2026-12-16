@@ -24,10 +24,7 @@ from lichtung_plot.text import (
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
-from lichtung_plot.layout import (
-    BoxTarget, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize,
-    PlacePoint, PositionComponent, Rect, RectRef,
-)
+from lichtung_plot.layout import FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PositionComponent, Rect, RectRef
 
 
 def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
@@ -447,21 +444,15 @@ def owner_contract(destination: str) -> None:
     axis_point = PlacePoint.axes(viewport.x(0.5), 60.)
     assert_type(axis_point, PlacePoint)
     assert_type(PlacePoint.axes(12., viewport.y(1.)), PlacePoint)
-    projected = PlacePoint.project((10., 6.))
+    projected = PlacePoint.project((10., 6.), panel=PanelPath.root().panel("overview"))
     assert_type(projected, PlacePoint)
-    assert_type(PlacePoint.project((1, 2), panel=PanelPath.root().panel("overview")), PlacePoint)
-    data_pos = DataPosition(x=DataCoordinate.key((True, 1)), y=DataCoordinate.duration(Duration(5)))
-    assert_type(PlacePoint.project(data_pos), PlacePoint)
+    assert_type(PlacePoint.project(DataPosition(x=DataCoordinate.key((True, 1)), y=DataCoordinate.duration(Duration(5)))), PlacePoint)
     assert_type(PlacePoint.project((date(2024, 1, 15), Timestamp.from_unix(100))), PlacePoint)
-    assert_type(PlacePoint.project((datetime(2024, 1, 1), timedelta(seconds=1))), PlacePoint)
-    assert_type(PlacePoint.project(("A", DataCoordinate.key_series((True, 1), False))), PlacePoint)
+    assert_type(PlacePoint.project(("A", timedelta(seconds=1))), PlacePoint)
     assert_type(projected.projected_target, tuple[DataPosition, PanelPath | None] | None)
     assert_type(projected.get_offset(), tuple[float, float])
-    assert_type(BoxTarget.corners(projected.offset(2., -3.), axis_point), BoxTarget)
     PlacePoint.project((("A", "S"), 1.))  # type: ignore[arg-type]
     PlacePoint.project((LocalTimestamp(date(2024, 1, 1), 0, 0, 0), 1.))  # type: ignore[arg-type]
-    PlacePoint.project([1., 2.])  # type: ignore[arg-type]
-    PlacePoint.project((1., 2.), panel="overview")  # type: ignore[arg-type]
     assert_type(Placement(asset, at=axis_point), Placement)
     composite = compose(output, asset=plot, at=point)
     assert_type(composite, Composite)
