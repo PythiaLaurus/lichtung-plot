@@ -2321,6 +2321,8 @@ fn emit_secondary_axis(
         .map(|entry| (entry.range, entry.tick_span))
         .or_else(|| source.shared_secondary_range(&sec_axis_ref));
     let shared_group = shared_entry.and_then(|entry| entry.tick_group.as_ref());
+    let merged_opts = shared_group.map(|group| group.policy.apply_to_secondary(opts));
+    let opts = merged_opts.as_ref().unwrap_or(opts);
 
     // Determine secondary value range, effective spacing scale, and provenance.
     let mut independent_scaled_range = None;

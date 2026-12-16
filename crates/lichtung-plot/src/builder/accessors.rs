@@ -346,24 +346,11 @@ impl PlotDescription {
         &self,
         side: usize,
     ) -> Result<Option<crate::coordinates::time::PreparedTemporalAxis>, Error> {
-        let is_x = side == 0;
-        let axis_name = if is_x { "x-axis" } else { "y-axis" };
-        let spec = if is_x {
-            self.x_axis_spec()
-        } else {
-            self.y_axis_spec()
-        };
         let (collector, explicit_window) =
             crate::orchestrator::scientific_overlay::collect_primary_temporal_domain(
                 self, side, None, None, None,
             )?;
-        let Some(prepared) = collector.build(explicit_window)? else {
-            return Ok(None);
-        };
-        if let Some(ticks) = &spec.temporal_exact_ticks {
-            prepared.validate_exact_ticks(ticks, (prepared.lower, prepared.upper), axis_name)?;
-        }
-        Ok(Some(prepared))
+        collector.build(explicit_window)
     }
 
     pub(crate) fn row_count(&self) -> usize {

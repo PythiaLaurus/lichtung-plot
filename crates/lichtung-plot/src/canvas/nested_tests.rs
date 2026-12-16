@@ -658,19 +658,25 @@ fn nested_shared_ticks_generate_once_with_a_shared_owner_and_minor_labels() -> c
             (0..ctx.values().len()).map(|i| format!("m{i}")).collect(),
         ))
     });
-    let ticks = MinorTicks::positions([10., 90.])?
-        .show_labels(true)
-        .format(Some(format));
+    let ticks = MinorTicks::positions([10., 90.])?.show_labels(true);
     let base = Plot::scatter(
         NumericValues::new("x", [0., 100.]),
         NumericValues::new("y", [0., 100.]),
     )
     .x_tick_generation(locator)
     .x_minor_ticks(ticks);
+    let formatted = Plot::scatter(
+        NumericValues::new("x", [0., 100.]),
+        NumericValues::new("y", [0., 100.]),
+    )
+    .x_minor_tick_format(format);
     let equal = base.clone().aspect(Aspect::Equal);
     let child = Canvas::free()
         .panel_at(&equal, ("one", LayoutRect::pixels(0., 0., 530., 340.)?))?
-        .panel_at(&base, ("two", LayoutRect::pixels(535., 0., 760., 375.)?))?
+        .panel_at(
+            &formatted,
+            ("two", LayoutRect::pixels(535., 0., 760., 375.)?),
+        )?
         .range_group_with(AxisRef::X, RangeShare::Ticks, ["one", "two"])?;
     let frame = Canvas::grid(1, 1)?
         .size(1450, 500)
@@ -738,6 +744,136 @@ fn shared_temporal_y_domain_unions_feedback_across_panels() -> crate::Result<()>
     assert!(((a[1] - a[0]) / (a[3] - a[0]) - 2. / 13.).abs() < 1e-3);
     assert!((a[3] - a[0]).abs() <= 1.001 && (a[3] - a[0]).abs() > 0.7);
     assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-3));
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one regression covers explicit window precedence, conflict rejection, shared tick policies and category raw keys"
+)]
+fn canvas_range_groups_merge_windows_ticks_and_category_keys() -> crate::Result<()> {
+    use crate::coordinates::AxisRef;
+    use crate::data::{KeyValues, RawKey, RawKeyValues, TimeValues, Timestamp};
+    use crate::formatting::NumericLabels;
+    use crate::plots::BarInput;
+    use crate::scales::RangeShare;
+    use crate::Text;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let base = || {
+        Plot::scatter(
+            NumericValues::new("x", [10., 30.]),
+            NumericValues::new("y", [1., 3.]),
+        )
+    };
+    let frame = Canvas::grid(1, 2)?
+        .size(800, 400)
+        .panel(0, 0, base().x_limits(0., 40.))?
+        .name_panel(0, 0, "a")?
+        .panel(0, 1, base())?
+        .name_panel(0, 1, "b")?
+        .range_group(AxisRef::X, ["a", "b"])?
+        .render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    for name in ["a", "b"] {
+        let path = PanelPath::from(name);
+        let area = report.rect(&RectRef::plot_area(&path))?;
+        let x = frame.project_in(&path, (10., 1.))?.unwrap().0;
+        assert!((x - area.left() - area.width() * 0.25).abs() < 0.01);
+    }
+    let conflict = Canvas::grid(1, 2)?
+        .panel(0, 0, base().x_limits(0., 40.))?
+        .name_panel(0, 0, "a")?
+        .panel(0, 1, base().x_limits(0., 50.))?
+        .name_panel(0, 1, "b")?
+        .range_group(AxisRef::X, ["a", "b"])?
+        .render();
+    assert!(matches!(conflict, Err(crate::Error::Data(_))));
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let fmt = |tag: &'static str| {
+        let calls = calls.clone();
+        NumericFormat::default().set_function(move |ctx| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(NumericLabels::new(
+                (0..ctx.values().len())
+                    .map(|i| format!("{tag}{i}"))
+                    .collect(),
+            ))
+        })
+    };
+    let conflict = Canvas::grid(1, 2)?
+        .panel(0, 0, base().x_tick_format(fmt("a")))?
+        .name_panel(0, 0, "a")?
+        .panel(0, 1, base().x_tick_format(fmt("b")))?
+        .name_panel(0, 1, "b")?
+        .range_group_with(AxisRef::X, RangeShare::Ticks, ["a", "b"])?
+        .render();
+    assert!(matches!(conflict, Err(crate::Error::Data(_))));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let at = |i: i128| Timestamp::from_unix_ns(1_844_993_112_999_999_993 + i);
+    let chart = |i: i128| -> crate::Result<_> {
+        Ok(Plot::scatter(
+            NumericValues::new("x", [1., 2.]),
+            TimeValues::new("t", [at(i)?, at(i + 2)?])?,
+        ))
+    };
+    let svg = Canvas::grid(1, 2)?
+        .size(1200, 600)
+        .panel(0, 0, chart(0)?.y_limits(at(0)?, at(13)?))?
+        .name_panel(0, 0, "a")?
+        .panel(
+            0,
+            1,
+            chart(11)?.y_ticks(vec![
+                (at(0)?, Text::new("open")),
+                (at(2)?, Text::new("near")),
+                (at(13)?, Text::new("close")),
+            ]),
+        )?
+        .name_panel(0, 1, "b")?
+        .range_group_with(AxisRef::Y, RangeShare::Ticks, ["a", "b"])?
+        .render()?
+        .encode(crate::output::Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).expect("svg");
+    for label in ["open", "near", "close"] {
+        assert_eq!(svg.matches(label).count(), 2);
+    }
+    let conflict = Canvas::grid(1, 2)?
+        .panel(0, 0, chart(0)?.y_limits(at(0)?, at(13)?))?
+        .name_panel(0, 0, "a")?
+        .panel(0, 1, chart(11)?.y_limits(at(1)?, at(13)?))?
+        .name_panel(0, 1, "b")?
+        .range_group(AxisRef::Y, ["a", "b"])?
+        .render();
+    assert!(matches!(conflict, Err(crate::Error::Data(_))));
+
+    let mk = |keys: [RawKey; 2]| -> crate::Result<Plot<crate::kind::Bar>> {
+        let categories = CategoryValues::new("site", ["A", "B"])?
+            .with_key_values(KeyValues::Raw(RawKeyValues::new("keys", keys)?))?;
+        Ok(Plot::bar(
+            categories,
+            BarInput::estimates(NumericValues::new("v", [1., 2.])),
+        ))
+    };
+    let keys = [RawKey::from("x"), RawKey::from("y")];
+    let one = Canvas::grid(1, 2)?
+        .panel(0, 0, mk(keys.clone())?)?
+        .name_panel(0, 0, "a")?
+        .panel(0, 1, mk(keys)?)?
+        .name_panel(0, 1, "b")?
+        .range_group_with(AxisRef::X, RangeShare::Ticks, ["a", "b"])?;
+    one.render()?;
+    let bad = Canvas::grid(1, 2)?
+        .panel(0, 0, mk([RawKey::from("x"), RawKey::from("y")])?)?
+        .name_panel(0, 0, "a")?
+        .panel(0, 1, mk([RawKey::from("x"), RawKey::from("z")])?)?
+        .name_panel(0, 1, "b")?
+        .range_group(AxisRef::X, ["a", "b"])?
+        .render();
+    assert!(matches!(bad, Err(crate::Error::Data(_))));
     Ok(())
 }
 

@@ -229,6 +229,31 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
         self.numeric_probe_on(theme, numeric, axis_side)
     }
 
+    pub(crate) fn numeric_probe_with(
+        self,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        numeric: crate::numeric::source::NumericBinding<'_>,
+        authored: &crate::layout::AuthoredAxisSpec,
+    ) -> Result<Option<crate::numeric::set::FormattedSet>, Error> {
+        let (AxisSlot::Pair(axis_side) | AxisSlot::MarginalCentral(axis_side)) =
+            self.source.witness.slot
+        else {
+            unreachable!("numeric coordinate source")
+        };
+        if authored.exact_ticks.is_some()
+            || self.source.categories.is_some()
+            || self.source.temporal.is_some()
+        {
+            return Ok(None);
+        }
+        let Some(request) =
+            crate::numeric::source::AxisRequest::base_authored(numeric, self, axis_side, authored)?
+        else {
+            return Ok(None);
+        };
+        request.numeric_probe(theme)
+    }
+
     pub(crate) fn numeric_probe_on(
         self,
         theme: &crate::text::TextRequestContext<'_, '_>,
@@ -1489,6 +1514,63 @@ pub(crate) fn complete_shared_bases(
         }
         PreparedComposition::Canvas(topology) => {
             for members in &topology.range_groups {
+                let mut any_categorical = false;
+                let mut any_continuous = false;
+                let mut category_keys: Option<Vec<crate::data::RawKey>> = None;
+                for id in members {
+                    crate::operation::check()?;
+                    let axes = panels[id.slot].axes.as_ref().ok_or_else(|| {
+                        Error::Render("Canvas x range group member has no prepared axes".into())
+                    })?;
+                    if let Some(categories) = axes.categories(0) {
+                        any_categorical = true;
+                        if let Some(reference) = &category_keys {
+                            if *reference != categories.keys {
+                                return Err(Error::Data(
+                                    "canvas x-range group requires identical original categorical keys and order"
+                                        .into(),
+                                ));
+                            }
+                        } else {
+                            category_keys = Some(crate::data::source::collect_source(
+                                categories.keys.iter().cloned().map(Ok),
+                            )?);
+                        }
+                    } else {
+                        any_continuous = true;
+                    }
+                }
+                if any_categorical && any_continuous {
+                    return Err(Error::Data(
+                        "canvas x-range group cannot mix categorical and continuous x axes".into(),
+                    ));
+                }
+                if any_categorical {
+                    for id in members {
+                        crate::operation::check()?;
+                        let panel = &mut panels[id.slot];
+                        let source = &mut panel
+                            .axes
+                            .as_mut()
+                            .expect("prepared categorical shared x axes")
+                            .sources_mut()[0];
+                        if source.base_seed.is_none() {
+                            let len = source
+                                .categories
+                                .as_ref()
+                                .map_or(0, |categories| categories.raw.len());
+                            let upper = f64::from(u32::try_from(len).map_err(|_| {
+                                Error::Data(
+                                    "Canvas categorical range group count exceeds supported range"
+                                        .into(),
+                                )
+                            })?);
+                            source.base_seed = Some(DisplayExtent { lower: 0.0, upper });
+                        }
+                        source.base_provenance = crate::layout::RangeProvenance::Shared;
+                    }
+                    continue;
+                }
                 let mut temporal_kind: Option<crate::coordinates::time::TemporalKind> = None;
                 let mut any_temporal = false;
                 let mut any_non_temporal = false;
@@ -1525,6 +1607,20 @@ pub(crate) fn complete_shared_bases(
                     ));
                 }
                 if let Some((union_lo, union_hi)) = exact_union {
+                    let group_configured = members.iter().any(|id| {
+                        let panel = &panels[id.slot];
+                        let scope = &panel.scope;
+                        let effective = panel
+                            .source
+                            .effective_primary_axis_spec(
+                                0,
+                                scope.numeric_owner.original_facet.as_ref(),
+                                &scope.panel_path(),
+                            )
+                            .0;
+                        effective.temporal_window.is_some()
+                            || panel.source.x_axis_spec().temporal_window.is_some()
+                    });
                     for id in members {
                         let panel = &mut panels[id.slot];
                         let source = &mut panel
@@ -1552,15 +1648,39 @@ pub(crate) fn complete_shared_bases(
                             lower: extent.0,
                             upper: extent.1,
                         });
-                        if source.base_provenance != crate::layout::RangeProvenance::Configured {
-                            source.base_provenance = crate::layout::RangeProvenance::Shared;
-                        }
+                        source.base_provenance = if group_configured {
+                            crate::layout::RangeProvenance::Configured
+                        } else {
+                            crate::layout::RangeProvenance::Shared
+                        };
                     }
                     continue;
                 }
                 let mut shared: Option<(f64, f64)> = None;
+                let mut explicit_window: Option<(f64, f64)> = None;
                 for id in members {
+                    crate::operation::check()?;
                     let panel = &panels[id.slot];
+                    if let Some(win) = panel
+                        .source
+                        .x_axis_spec()
+                        .window
+                        .map(crate::layout::RawWindow::pair)
+                    {
+                        if let Some(previous) = explicit_window {
+                            if (previous.0 - win.0) != 0.0 || (previous.1 - win.1) != 0.0 {
+                                return Err(Error::Data(
+                                    format!(
+                                        "canvas x-range group has conflicting explicit windows ({}, {}) and ({}, {})",
+                                        previous.0, previous.1, win.0, win.1
+                                    )
+                                    .into(),
+                                ));
+                            }
+                        } else {
+                            explicit_window = Some(win);
+                        }
+                    }
                     let family = panel.family.as_ref();
                     let range = if let Some(marks) = family.filter(|family| {
                         !matches!(
@@ -1608,8 +1728,25 @@ pub(crate) fn complete_shared_bases(
                         shared.map_or(range, |prior| (prior.0.min(range.0), prior.1.max(range.1))),
                     );
                 }
-                let shared = shared.expect("validated nonempty shared x group");
+                let shared = explicit_window
+                    .or(shared)
+                    .expect("validated nonempty shared x group");
+                if !(shared.0.is_finite() && shared.1.is_finite() && shared.0 < shared.1) {
+                    return Err(Error::Data(
+                        "canvas x-range group shared domain must be finite and strictly ascending"
+                            .into(),
+                    ));
+                }
                 for id in members {
+                    crate::operation::check()?;
+                    panels[id.slot]
+                        .source
+                        .x_axis_spec()
+                        .scale
+                        .validate_range(shared, "x-axis")?;
+                }
+                for id in members {
+                    crate::operation::check()?;
                     let panel = &mut panels[id.slot];
                     if let Some(ticks) = panel.source.explicit_x_ticks() {
                         for tick in ticks {
@@ -1641,9 +1778,11 @@ pub(crate) fn complete_shared_bases(
                         lower: shared.0,
                         upper: shared.1,
                     });
-                    if source.base_provenance != crate::layout::RangeProvenance::Configured {
-                        source.base_provenance = crate::layout::RangeProvenance::Shared;
-                    }
+                    source.base_provenance = if explicit_window.is_some() {
+                        crate::layout::RangeProvenance::Configured
+                    } else {
+                        crate::layout::RangeProvenance::Shared
+                    };
                 }
             }
             Ok(())

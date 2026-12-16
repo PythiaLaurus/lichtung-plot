@@ -480,8 +480,10 @@ number. Preserve the ordered cumulative terminal, not a recomputed delta sum.
 ### Parent Domains And Waterfall Eligibility
 
 Facet formats come from owning Plot; value sets stay per-panel even with shared
-axis domains. Canvas range groups can use different per-panel formats. A truly
-shared displayed numeric axis requires equal effective format/operand context.
+axis domains. Canvas range-group `Domain` members can use different per-panel
+formats; `Ticks` merges explicit formats over automatic members and rejects
+conflicting explicit formats before callbacks. A truly shared displayed numeric
+axis requires equal effective format/operand context.
 Shared continuous contributors compare complete effective policy before fonts,
 not equal current strings/widths. Then merge domains and format one final set.
 Suppress local guide formatting before a locally ambiguous set can reject a

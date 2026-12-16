@@ -313,6 +313,91 @@ impl<'v> AxisRequest<'v> {
         }))
     }
 
+    /// Construct a base-domain probe with a Canvas shared group policy.
+    pub(crate) fn base_authored(
+        binding: NumericBinding<'v>,
+        axis: crate::orchestrator::registration::BaseAxisRef<'v>,
+        side: crate::layout::AxisSide,
+        authored: &'v crate::layout::AuthoredAxisSpec,
+    ) -> Result<Option<Self>> {
+        if axis.authored().is_none() {
+            return Self::base(binding, axis, side);
+        }
+        Ok(Some(Self {
+            binding: NumericBinding {
+                plot_id: Some(&axis.witness().plot_id),
+                ..binding
+            },
+            format: authored.format.as_deref(),
+            generation: &authored.generation,
+            axis: match side {
+                crate::layout::AxisSide::Bottom => AxisRef::X,
+                crate::layout::AxisSide::Left => AxisRef::Y,
+            },
+            domain: DomainInfo::base_axis(axis)?,
+            phase: AxisNumericPhase::Base,
+            explanation_role: None,
+            matrix_variable: None,
+        }))
+    }
+
+    /// Construct an actual-value request with a Canvas shared group policy
+    /// while retaining the assigned plot witness and scientific domain.
+    pub(crate) fn actual_authored(
+        binding: NumericBinding<'v>,
+        axis: crate::orchestrator::assignment::AssignedAxisRef<'v>,
+        projection: &crate::layout::Projection,
+        side: crate::layout::AxisSide,
+        authored: &'v crate::layout::AuthoredAxisSpec,
+    ) -> Result<Option<Self>> {
+        if axis.base.authored().is_none() {
+            return Self::actual(binding, axis, projection, side);
+        }
+        let range = axis.domain.extent.pair();
+        let scale = match &axis.base.witness().space {
+            crate::orchestrator::registration::AxisSpace::Categorical => {
+                crate::coordinates::AxisScale::Linear
+            }
+            crate::orchestrator::registration::AxisSpace::Continuous(scale) => scale.clone(),
+        };
+        let is_log10 = scale.is_log10();
+        Ok(Some(Self {
+            binding: NumericBinding {
+                plot_id: Some(&axis.base.witness().plot_id),
+                ..binding
+            },
+            format: authored.format.as_deref(),
+            generation: &authored.generation,
+            axis: match side {
+                crate::layout::AxisSide::Bottom => AxisRef::X,
+                crate::layout::AxisSide::Left => AxisRef::Y,
+            },
+            domain: DomainInfo::axis(
+                range,
+                scale,
+                match axis.base.witness().slot {
+                    crate::orchestrator::registration::AxisSlot::MarginalCentral(_) => {
+                        axis.domain.provenance
+                    }
+                    _ => axis.base.provenance(),
+                },
+                if is_log10 {
+                    axis.base.raw_window().map(|window| window.pair())
+                } else {
+                    Some(range)
+                },
+            ),
+            phase: AxisNumericPhase::Actual {
+                parallel_span: match side {
+                    crate::layout::AxisSide::Bottom => projection.panel_box().width(),
+                    crate::layout::AxisSide::Left => projection.panel_box().height(),
+                },
+            },
+            explanation_role: None,
+            matrix_variable: None,
+        }))
+    }
+
     /// Construct a request for a resolved domain, with a span only at assignment.
     pub(crate) fn for_axis(
         binding: NumericBinding<'v>,
