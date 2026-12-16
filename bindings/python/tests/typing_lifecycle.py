@@ -461,6 +461,12 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.layout_report(), LayoutReport)
     assert_type(plot.layout_report(), LayoutReport)
     assert_type(canvas.layout_report().rect(RectRef.panel("overview")), Rect)
+    assert_type(RectRef.slot(0, 1, owner=None), RectRef)
+    assert_type(RectRef.slot(0, 1, owner=PanelPath.root().panel("overview")), RectRef)
+    assert_type(RectRef.slot(0, 1, owner=(0, 0)), RectRef)
+    assert_type(RectRef.slot(0, 1, owner="overview"), RectRef)
+    RectRef.slot(0, 1, "overview")  # type: ignore[misc]
+    RectRef.slot(0, 1, owner=1)  # type: ignore[arg-type]
     output = plot.render()
     assert_type(output, Output)
     assert_type(output.width, float)

@@ -1176,7 +1176,12 @@ class RectRef:
     @staticmethod
     def viewport() -> RectRef: ...
     @staticmethod
-    def slot(row: int, column: int) -> RectRef: ...
+    def slot(
+        row: int,
+        column: int,
+        *,
+        owner: PanelPath | tuple[int, int] | str | None = None,
+    ) -> RectRef: ...
     @staticmethod
     def panel(path: PanelPath | tuple[int, int] | str) -> RectRef: ...
     @staticmethod

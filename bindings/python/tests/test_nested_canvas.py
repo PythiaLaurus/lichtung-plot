@@ -9,7 +9,7 @@ import pytest
 from lichtung_plot import Canvas, Text, scatter
 from lichtung_plot.composition import ImageAsset
 from lichtung_plot.coordinates import AxisScale
-from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.layout import PanelPath, PlacePoint, RectRef
 
 
 def _scale(calls: list[float] | None = None):
@@ -67,3 +67,21 @@ def test_subgrid_reentrant_index_rejects_stale_edit_and_keeps_inner_edit():
     with pytest.raises(RuntimeError, match="stale"):
         parent.subgrid(0, 0, child, row_span=Reentrant())
     assert [(slot.row, slot.column) for slot in parent.slots()] == [(1, 1)]
+
+
+def test_rect_ref_slot_owner_forwarding_and_rejection():
+    inner = Canvas.grid(1, 2).panel(0, 0, Text("L")).reserve(0, 1, min_width=60, min_height=60)
+    outer = Canvas.grid(1, 1).subgrid(0, 0, inner).name_panel(0, 0, "inner")
+    page = (Canvas.grid(1, 2).size(320, 160)
+            .subgrid(0, 0, outer).name_panel(0, 0, "outer")
+            .reserve(0, 1, min_width=60, min_height=60))
+    named = RectRef.slot(0, 1, owner=PanelPath.root().panel("outer").panel("inner"))
+    canon = RectRef.slot(0, 1, owner=PanelPath.root().panel(0, 0).panel(0, 0))
+    root = RectRef.slot(0, 1)
+    assert named != root
+    report = page.layout_report()
+    assert report.rect(named) == report.rect(canon) != report.rect(root)
+    with pytest.raises(TypeError):
+        RectRef.slot(0, 1, owner=(True, 0))
+    with pytest.raises(TypeError):
+        RectRef.slot(0, 1, "outer")

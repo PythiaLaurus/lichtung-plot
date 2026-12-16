@@ -91,8 +91,10 @@ notes_box = report.rect(RectRef.panel("notes"))
 
 The report uses CSS pixels from the top-left of the output. `grid_cells`
 distinguishes ordinary empty cells, reservations, vacant template slots,
-content anchors and covered cells. `RectRef.slot(row, column)` selects the
-complete footprint of an unfilled reservation or vacant slot.
+content anchors and covered cells. `RectRef.slot(row, column, *, owner=None)` selects the
+complete footprint of an unfilled reservation or vacant slot (defaulting to the
+root grid, or bound to a nested grid owner via `PanelPath`, `(row, column)` or
+panel name; Rust uses `RectRef::slot(row, column).slot_owner(owner)?`).
 `paint_order` and `boundaries` describe the real closed
 native drawing batches and their stable adjacent gaps. Rust exposes the same
 values through `out.layout_report()?.rect(&RectRef::plot_area("overview"))?`.

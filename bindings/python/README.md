@@ -141,9 +141,13 @@ the child's current declarations, callback roots and projection roots without
 a live alias; copies, overwrites, GC, re-entrant edits and failures stay
 independent and atomic, and frozen outputs retain only effective custom
 projection roots. Use complete prefixed `PanelPath` values for nested
-`layout_report`, `text_metrics`, picking and `project`/`unproject`; native
-nested-Canvas restrictions (including unsupported child content, recipes and
-nested element access) remain explicit errors.
+`layout_report`, `text_metrics`, picking and `project`/`unproject`, and
+`RectRef.slot(row, column, *, owner=None)` (`PanelPath | tuple[int, int] | str`,
+defaulting to root) to bind nested reserved/vacant slot anchors across
+`layout_report().rect(...)`, `Placement(..., slot=/box=)`,
+`Canvas.panel(Placement)` and `Output.compose`; native nested-Canvas
+restrictions (including unsupported child content, embedded child
+`slot_placements`, recipes and nested element access) remain explicit errors.
 
 `Element.group(children).layout(layout)` attaches a responsive layout to a
 standalone local `Canvas` group (grid, split or free panel) using built-in
