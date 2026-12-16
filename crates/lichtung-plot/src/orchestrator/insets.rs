@@ -167,8 +167,15 @@ fn prepare_inset_registration<'src>(
         appearance.clone(),
         resources,
     )?;
-    registry.panels[id.slot].scope.panel_prefix = occurrence.declaring_panel.clone();
-    registry.panels[id.slot].scope.occurrence = occurrence.clone();
+    let panel = &mut registry.panels[id.slot];
+    panel.scope.panel_prefix = occurrence.declaring_panel.clone();
+    panel.scope.occurrence = occurrence.clone();
+    // The child owns its own registration occurrence (`Scope.id.slot`) rather
+    // than borrowing the parent's Canvas cell, numeric owner or shared flag.
+    // The per-occurrence key separates identical sibling and nested inset
+    // mounts in numeric materialization and formatter caches.
+    panel.scope.numeric_owner.canvas_occurrence = Some(id.slot);
+    panel.scope.axis_numeric_owner.canvas_occurrence = Some(id.slot);
     let composition = PreparedComposition::Single {
         plot_id: id.clone(),
     };

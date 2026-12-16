@@ -1,10 +1,15 @@
 use lichtung_plot::{
     coordinates::Inverse2D,
     elements::{ElementEdit, ElementQuery, ElementRole, LayerSlot},
+    formatting::NumericLabels,
+    guides::{LegendContent, LegendGroup, LegendSymbol},
     layout::{LayoutRect, PanelPath, Rect, RectRef},
+    output::Format,
     plots::HistogramInput,
-    Canvas, NumericValues, Plot,
+    scales::AlphaMapping,
+    Canvas, Color, NumericFormat, NumericValues, Plot,
 };
+use std::sync::{Arc, Mutex};
 
 fn line(
     x: impl IntoIterator<Item = f64>,
@@ -181,5 +186,57 @@ fn inset_mount_identity_is_independent_and_stale_checked() -> lichtung_plot::Res
     assert!(!frame.output().drawn_element(&pts0)?.is_empty());
     let replaced = canvas.clone().set_panel(0, 0, &host)?;
     assert!(replaced.element_info(&r0).is_err());
+    Ok(())
+}
+
+#[test]
+fn inset_numeric_owners_follow_each_mounted_occurrence() -> lichtung_plot::Result<()> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let format = NumericFormat::default().set_function(move |context| {
+        assert!(!context.owner().is_shared());
+        assert_eq!(context.owner().canvas_cell(), None);
+        let mut log = log.lock().expect("owner log");
+        let index = log.len();
+        log.push((context.owner().is_shared(), context.owner().canvas_cell()));
+        Ok(NumericLabels::new(vec![
+            format!("insetLow{index}"),
+            format!("insetHigh{index}"),
+        ]))
+    });
+    let alpha = LegendGroup::alpha(
+        AlphaMapping::Linear {
+            domain: [1., 9.],
+            range: [0.1, 0.9],
+        },
+        LegendSymbol::line(Color::rgb(70, 1, 103)),
+    )?
+    .examples([1., 9.])?
+    .format(format);
+    let base = Plot::scatter(
+        NumericValues::new("x", [1., 3.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .x_limits(0., 4.)
+    .y_limits(0., 1.);
+    let grandchild = base.clone().legend_content(LegendContent::append(alpha)?);
+    let child = base
+        .clone()
+        .inset(&grandchild, LayoutRect::fraction(0.05, 0.05, 0.9, 0.9)?)?;
+    let parent = base
+        .clone()
+        .inset(&child, LayoutRect::fraction(0.02, 0.05, 0.46, 0.9)?)?
+        .inset(&child, LayoutRect::fraction(0.52, 0.05, 0.46, 0.9)?)?
+        .size(1800, 1100);
+    let output = parent.render()?;
+    assert_eq!(
+        *seen.lock().expect("owner log"),
+        [(false, None), (false, None)]
+    );
+    let svg = output.encode(Format::svg().preserve_text(true))?;
+    let xml = std::str::from_utf8(&svg).expect("utf8 svg");
+    for index in 0..2 {
+        assert_eq!(xml.matches(&format!("insetHigh{index}")).count(), 1);
+    }
     Ok(())
 }
