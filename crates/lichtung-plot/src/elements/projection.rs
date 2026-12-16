@@ -17,14 +17,14 @@ use crate::text::position::DataValue;
 use crate::{Error, Result};
 
 /// Compact frozen mapping for one declared secondary axis of a winning panel.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct CapturedSecondaryAxis {
     pub(crate) axis: AxisRef,
     pub(crate) projection: CapturedSecondaryProjection,
 }
 
 /// Frozen secondary-axis transform and mapping metadata, without source tables.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) enum CapturedSecondaryProjection {
     Converted {
         transform: UnitTransform,
@@ -42,7 +42,7 @@ pub(crate) enum CapturedSecondaryProjection {
 pub(crate) struct PanelProjectionMetadata {
     pub(crate) temporal: [Option<PreparedTemporalAxis>; 2],
     pub(crate) categories: [Option<CategoryProjectionMetadata>; 2],
-    pub(crate) secondary: Vec<CapturedSecondaryAxis>,
+    pub(crate) secondary: Arc<Vec<CapturedSecondaryAxis>>,
 }
 
 /// Ordered categorical key centers and optional positioned-series geometry.
@@ -90,13 +90,13 @@ impl PanelProjectionMetadata {
     pub(crate) fn capture(
         registered: &PlotRegistration<'_>,
         layout: &Layout,
-        secondary: Option<&[CapturedSecondaryAxis]>,
+        secondary: Option<Arc<Vec<CapturedSecondaryAxis>>>,
     ) -> Result<Arc<Self>> {
         crate::operation::checkpoint()?;
-        let mut metadata = Self::default();
-        if let Some(entries) = secondary {
-            metadata.secondary = entries.to_vec();
-        }
+        let mut metadata = Self {
+            secondary: secondary.unwrap_or_default(),
+            ..Self::default()
+        };
         let Some(axes_owner) = registered.axes.coordinate() else {
             return if metadata.secondary.is_empty() {
                 Ok(Self::empty())

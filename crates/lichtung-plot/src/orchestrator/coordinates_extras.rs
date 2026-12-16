@@ -957,6 +957,10 @@ impl CoordinateExtrasSnapshot {
             borrowed_secondary: Vec::new(),
             secondary_axes: Vec::new(),
         };
+        let secondary_count = source.secondary_axes_spec().len();
+        if secondary_count > 0 {
+            crate::data::source::reserve_source(&mut snap.secondary_axes, secondary_count)?;
+        }
 
         let spine_color = Color::rgb(60, 60, 60);
         let grid_color = Color::rgba(140, 140, 140, 0.45)?;
@@ -1193,7 +1197,9 @@ impl CoordinateExtrasSnapshot {
             result.borrowed_secondary = Some(std::mem::take(&mut snap.borrowed_secondary));
         }
         if !snap.secondary_axes.is_empty() {
-            result.secondary_axes = Some(std::mem::take(&mut snap.secondary_axes));
+            result.secondary_axes = Some(crate::data::source::source_arc(std::mem::take(
+                &mut snap.secondary_axes,
+            ))?);
         }
         Ok(Some(snap))
     }
@@ -2456,6 +2462,7 @@ fn emit_secondary_axis(
             }
         }
     };
+    crate::data::source::reserve_source(&mut snap.secondary_axes, 1)?;
     snap.secondary_axes
         .push(crate::elements::projection::CapturedSecondaryAxis {
             axis: sec_axis_ref.clone(),
