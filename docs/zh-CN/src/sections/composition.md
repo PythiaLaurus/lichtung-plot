@@ -136,6 +136,27 @@ comp = compose(out, [
 comp.svg("plate")
 ```
 
+`Text` 和 `TextPanel` 也可直接放置，无需内部包装 Canvas。
+`Text` 只使用正文角色，`TextPanel` 保留标题和正文两部分。
+独立的单段文字只保留 TextPanel 自身正文内边距（body padding），不借用 Canvas
+外层 `root_padding`。`box` 未显式给 `fit` 时按目标约束重排正文；显式 `fit`
+先按自然视口布局，再整体缩放。
+
+```python
+from lichtung_plot import Text
+from lichtung_plot.layout import TextPanel
+
+plate = out.compose([
+    Placement(Text("复核 2"), at=(24, 16)),
+    Placement(TextPanel("说明", "自动换行的正文"), box=(24, 44, 160, 72)),
+    Placement(TextPanel("缩放", "正文"), box=(24, 132, 80, 30), fit="contain"),
+])
+```
+
+Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
+`Placement::boxed(&TextPanel::new("说明", "正文")?, frame)?`；`compose`
+基图同样直接接收文字。
+
 `PlacePoint.axes(x, y)` 的两个分量可各自取自实际矩形坐标
 `rect.x(f)`／`rect.y(f)` 或有限 CSS px 数值。混合分量在同一冻结基图报告上
 解析后统一加一次有符号 CSS px 偏移；双固定数值等价于 `PlacePoint.xy`。

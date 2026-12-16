@@ -2918,11 +2918,22 @@ invalid owners, and frozen paint boundaries). In `36a` recipes,
 `PanelStep::Free` paths alongside grid/named segments, and round-trips preserve
 non-root owners); Canvas recipes still reject nested Canvas bodies, free
 panels, and non-root floating slot owners without falling back to the root
-grid. Reports, text owners, pick records, paint batches, local
-transforms, global projections and fit failures use the full prefixed path or
-component address; a child's local `(0, 0)` is never treated as the root.
-Frozen projection lookup and inverse projection reuse the accepted global
-projection without re-running shared or projection callbacks.
+grid. Nested grid and split Canvases (including under free-panel ancestors)
+also own local `column_header`, `row_header`, and `row_title` declarations
+inside their assigned content box without hoisting them to the root or
+occupying outer tracks: they share root registration, font census, intrinsic
+sizing, track allocation, feedback, rendering, freezing, and `LayoutReport`,
+retaining full prefixed paths, same-name sibling isolation, ancestor
+offset/clipping, effective theme inheritance, spanning tracks, math/rich text
+`alt_text`, full prefixed fit-failure addresses, declaration-ordinal report
+decorations, and zero-based start-track `Output::text_metrics_in` /
+`Output::text_outline_in` queries. Reports, text owners, pick records, paint
+batches, local transforms, global projections and fit failures use the full
+prefixed path or component address; a child's local `(0, 0)` is never treated
+as the root. Frozen projection lookup and inverse projection reuse the accepted
+global projection without replaying preparation, shared training or source
+data; projecting a new requested point evaluates only the necessary frozen
+transforms once.
 
 An embedded child Canvas may carry its own `slot_placements`. Each declaration
 addresses its owning Grid through a complete `PanelPath` relative to that
@@ -2968,9 +2979,8 @@ atomically before callbacks. Cross-level routes and nested Shared legends remain
 unsupported and are explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
-preparation time instead of dropping them: shared Canvas legends, column/row
-headers and row titles, cross-panel range groups, and
-Matrix/Marginal/faceted plots. Canvas recipe capture
+preparation time instead of dropping them: shared Canvas legends,
+cross-panel range groups, and Matrix/Marginal/faceted plots. Canvas recipe capture
 (`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas content
 explicitly; element access/editing through a nested Canvas path is not yet
 exposed and rejects explicitly. Existing root-only paths, plots, picking, fonts
@@ -3543,6 +3553,23 @@ must resolve against the same frozen base report, after which one signed
 CSS-pixel offset is applied to the combined point. Two fixed axes normalize to
 `xy`.
 
+`CompositionSource`, `Placement`, `compose` and receiver compose also accept
+`Text`/`&Text` as body-only prose and `TextPanel`/`&TextPanel` with both
+authored rows; `Text` never creates an empty title, and strings and paths
+remain images. Standalone prose reuses PanelProse body/text-panel roles,
+measurement, font shaping and formula resources. A directly placed single
+`Text` keeps the TextPanel body's own padding, but does not borrow Canvas outer
+`root_padding`; standalone prose has no wrapper Canvas paper or
+construction-context theme. Standalone sources use Publication, a borrowed
+editable Canvas reservation uses its actual parent theme, and frozen composition
+never supplies the base's theme. Its natural
+viewport is the logical prose layout box while exact ink remains actual
+glyph/formula ink. At placement measures naturally or under explicit
+dimensions; box or slot placement without explicit `fit` relayouts under target
+constraints and fails on hard requirements, while explicit `fit` lays out the
+natural viewport first and then object-fit scales it. `projection_from` rejects
+text sources.
+
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
 leaving the original numeric `(f64, f64)` call unchanged), independently
@@ -3551,10 +3578,26 @@ qualified 04 `TextPosition::new(x, y)` mixed positions, or inspectable
 exposes exact readback through `PlacePoint::projected_target() ->
 Option<(&ProjectedPosition, Option<&PanelPath>)>`. Scientific coordinates
 resolve through the same frozen native base's captured winning scientific panel
-projection — honoring its actual panel, axis directions, scales (including
-nonlinear and custom transforms), axis breaks, and joint 2D coordinates without
+projection — honoring its actual panel, directions, scales (including
+nonlinear and custom transforms), breaks, and joint 2D coordinates without
 retraining, linear plot-area inversion, or secondary rendering — and then
-apply one signed CSS-pixel `offset` last. Numeric axes use their actual scale
+apply one signed CSS-pixel `offset` last. `x_axis` and `y_axis` optionally select
+a non-default scientific component for `project`: `x_axis` accepts the primary
+`x` axis or a horizontal secondary axis (`bottom`/`top`), and `y_axis` accepts
+the primary `y` axis or a vertical secondary axis (`left`/`right`). Floating
+axes, wrong-orientation axes and non-project points are rejected statically;
+`get_x_axis`/`get_y_axis` expose the explicit selections without changing the
+default primary path. The selected panel's captured secondary mappings come
+from its own winning native declarations (including multiple same-side indices
+and hidden declarations), independent of `Axis::from_panel` or picking: numeric
+independent axes use their frozen range, nonlinear scale, reversal and open
+breaks; temporal independent axes use exact prepared origin-relative time
+(including overlay-extended domains and preserved timezone/fold metadata); and
+converted axes apply the captured transform's inverse to the primary coordinate
+before the same primary scale, direction, window and break mapping. Joint
+non-separable coordinates reject secondary selections; both dimensions are
+prevalidated before any transform callback runs, and projecting a new point
+invokes only the necessary transforms once. Numeric axes use their actual scale
 and break projection; temporal axes accept exact `Date`, `Timestamp` (retaining
 nanoseconds and original timezone/fold metadata) and `Duration` values relative
 to the captured exact integer origin; categorical axes resolve exact original
@@ -3575,7 +3618,9 @@ axis's scale callback. `TextPosition::corner` is a text-annotation inset
 shorthand and is rejected explicitly by `PlacePoint::project`. The same
 captured panel metadata serves `PickFrame::project`/`project_in`, which still
 accept only complete scientific `IntoDataPosition` points; projection never
-builds a pick index, reruns callbacks or source data, or retains source tables.
+builds a pick index, replays preparation/training or retains source tables, and
+evaluates only the necessary forward or inverse transforms for the newly
+requested point.
 Omitting `panel` succeeds only when the base contains a unique real scientific
 panel — except pure `(figure_fraction, figure_fraction)` on a native base,
 which needs no panel selection when `panel` is omitted; an explicit `PanelPath`
@@ -3618,24 +3663,50 @@ the accumulated `(dx, dy)` CSS-pixel offset.
 
 Recipe capture preserves the existing rectangle-component field table, encodes a
 fixed component as a finite CSS-pixel scalar, and stores `PlacePoint::project`
-in the `{ project = ..., panel = ..., offset = ... }` form without
-pre-evaluating to a computed coordinate: `ProjectedPosition::Data` keeps the
-existing `project = [x, y]` array through the shared `DataCoordinate` codec,
-while `ProjectedPosition::Text` encodes `project = { x = ..., y = ... }`
+in the `{ project = ..., panel = ..., x_axis = ..., y_axis = ..., offset = ... }`
+form without pre-evaluating to a computed coordinate: `ProjectedPosition::Data`
+keeps the existing `project = [x, y]` array through the shared `DataCoordinate`
+codec, while `ProjectedPosition::Text` encodes `project = { x = ..., y = ... }`
 directly through the `TextPosition` coordinate codec (preserving exact raw
-types and rejecting `DataAreaCorner` strings); rebuilding or running the recipe
-re-resolves it against the bound base's frozen projection. Pure fixed axis
+types and rejecting `DataAreaCorner` strings). Like `panel`, `x_axis`/`y_axis`
+are written only for non-default scientific axes and use the shared `AxisRef`
+codec; rebuilding or running the recipe re-resolves it against the bound base's
+frozen projection. Pure fixed axis
 points use the canonical `xy` representation, while layout codec and schema
 remain projected from one native declaration source and round-trip with the same
 placement geometry.
 
 At-placement dimensions constrain newly prepared native content; fixed
 content uses its intrinsic ratio to infer an omitted dimension. The anchor
-refers to the item's viewport. Box placement gives newly prepared native
-content the actual assigned width and height unless the author explicitly
-selects fixed-source fitting. Existing frozen outputs and images use
-object-fit and object-position. Exact fractional assignments retain their
-CSS dimensions while inward layout allowances use the ordinary quantum.
+belongs to the item's source viewport. `Anchor::local(x, y)` is a point in the
+content's original local CSS coordinates: tight-ink and explicit-viewport
+frozen `Element`, `Path2D` and authored `Layer` outputs retain that true local
+origin, responsive groups use their logical or explicit viewport origin, and
+scaling subtracts the origin before applying the target/source viewport ratio.
+Borrowed projection panels use the plot area's own local coordinates; whole
+images, outputs and composites and captured `DrawnElement` fragments keep
+their own viewport origin. Box placement gives newly prepared native content
+the actual assigned width and height unless the author explicitly selects
+fixed-source fitting. Existing frozen outputs and images use object-fit and
+object-position. Exact fractional assignments retain their CSS dimensions
+while inward layout allowances use the ordinary quantum.
+
+A standalone local responsive `Element` group placed by `Placement::at`,
+`boxed` or `in_slot` reuses the Canvas local component intrinsic,
+measurement, capture, font and frozen-output lifecycle. Natural `at` uses its
+logical plan viewport; explicit width or height constrains reflow. A box
+without `fit` measures under the box maxima, positions the natural plan by
+`position` (center by default) without scaling glyphs or strokes, and returns
+the real component-child fit miss when hard requirements exceed the box. An
+explicit `fit` first freezes the natural or explicit-viewport plan and then
+frames it as fixed content, so `contain` scales the whole viewport once.
+Explicit local viewports keep negative origins, transforms, clips and actual
+ink; frozen placement consumes that output without re-measuring, re-drawing
+or re-entering layout. Editing a reserved-slot placement inherits the actual
+parent Canvas theme. Responsive group placement never trains or projects a
+host, rejects `projection_from`, and portable recipes explicitly reject
+`Element::layout`; existing Plot, Layer and local geometry placement paths are
+unchanged.
 
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its

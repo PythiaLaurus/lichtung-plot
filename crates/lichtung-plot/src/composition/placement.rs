@@ -52,6 +52,8 @@ impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
         &self,
         point: &crate::layout::ProjectedPosition,
         panel: Option<&crate::layout::PanelPath>,
+        x_axis: Option<&crate::coordinates::AxisRef>,
+        y_axis: Option<&crate::coordinates::AxisRef>,
     ) -> Result<(f64, f64)> {
         crate::operation::checkpoint()?;
         let registry = self.registry.ok_or_else(|| {
@@ -68,7 +70,7 @@ impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
         };
         let css = match point {
             crate::layout::ProjectedPosition::Data(position) => {
-                resolve_panel(panel)?.project_position_css(position)?
+                resolve_panel(panel)?.project_position_css(position, x_axis, y_axis)?
             }
             crate::layout::ProjectedPosition::Text(position) => {
                 let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
@@ -92,7 +94,13 @@ impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
                     }
                     (css_x, css_y)
                 } else {
-                    resolve_panel(panel)?.project_text_coordinates_css(x, y, self.viewport)?
+                    resolve_panel(panel)?.project_text_coordinates_css(
+                        x,
+                        y,
+                        self.viewport,
+                        x_axis,
+                        y_axis,
+                    )?
                 }
             }
         };
@@ -167,9 +175,24 @@ impl From<&TextPanel> for CompositionSource {
         Self::from(text.clone())
     }
 }
+impl TryFrom<crate::Text> for CompositionSource {
+    type Error = Error;
+    fn try_from(text: crate::Text) -> Result<Self> {
+        Ok(Self(
+            Source::Text(crate::canvas::PanelProse::body_only(text)?),
+            None,
+        ))
+    }
+}
+impl TryFrom<&crate::Text> for CompositionSource {
+    type Error = Error;
+    fn try_from(text: &crate::Text) -> Result<Self> {
+        Self::try_from(text.clone())
+    }
+}
 impl From<Output> for CompositionSource {
     fn from(output: Output) -> Self {
-        Self(Source::Fixed(FixedSource::Frozen(output)), None)
+        Self(Source::Fixed(FixedSource::frozen(output)), None)
     }
 }
 impl From<&Output> for CompositionSource {
@@ -304,7 +327,7 @@ impl CompositionSource {
                     ));
                 }
                 Ok(match piece.to_output()? {
-                    Some(out) => FixedSource::Frozen(out),
+                    Some(out) => FixedSource::frozen(out),
                     None => FixedSource::Empty,
                 })
             }
@@ -318,19 +341,12 @@ impl CompositionSource {
                 let canonical = canonical_projection_from()?;
                 let piece = base.drawn_element(&reference, canonical.as_ref())?;
                 Ok(match piece.to_output()? {
-                    Some(out) => FixedSource::Frozen(out),
+                    Some(out) => FixedSource::frozen(out),
                     None => FixedSource::Empty,
                 })
             }
             Source::Element(snapshot) => {
-                let canonical = canonical_projection_from()?;
-                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
-                    *snapshot,
-                    canonical.as_ref(),
-                    base,
-                    constraint,
-                    parent_theme,
-                )
+                Self::prepare_element(*snapshot, projection_from, base, constraint, parent_theme)
             }
             Source::Plot(plot) => {
                 if projection_from.is_some() {
@@ -345,7 +361,7 @@ impl CompositionSource {
                 if let Some(parent) = parent_theme {
                     plot.inherit_composition_theme(parent);
                 }
-                Ok(FixedSource::Frozen(Output::new(
+                Ok(FixedSource::frozen(Output::new(
                     crate::orchestrator::render_scene(RootSource::Plot(&plot))?,
                 )))
             }
@@ -364,20 +380,89 @@ impl CompositionSource {
                         canvas = canvas.theme(parent.clone());
                     }
                 }
-                Ok(FixedSource::Frozen(Output::new(
+                Ok(FixedSource::frozen(Output::new(
                     crate::orchestrator::render_scene(RootSource::Canvas(&canvas))?,
                 )))
             }
             Source::Text(text) => {
                 if projection_from.is_some() {
                     return Err(Error::Data(
-                        "projection_from applies only to native Element/Layer declarations or ElementRef, not TextPanel sources".into(),
+                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Text/TextPanel sources".into(),
                     ));
                 }
-                // A standalone text panel reuses the real one-panel layout.
-                // The internal wrapper has no construction-context default.
-                let canvas = Canvas::grid(1, 1)?.default_theme(None).panel(0, 0, text)?;
-                Self::from(canvas).prepare(constraint, parent_theme, None, None)
+                super::text::prepare(text, constraint, parent_theme).map(FixedSource::frozen)
+            }
+        }
+    }
+
+    fn prepare_element(
+        snapshot: crate::elements::ElementSnapshot,
+        projection_from: Option<&crate::layout::PanelPath>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
+        constraint: Option<RootRequest>,
+        parent_theme: Option<&crate::Theme>,
+    ) -> Result<FixedSource> {
+        let canonical_projection_from = || {
+            projection_from
+                .map(|path| match base {
+                    Some(base) => base.canonical_panel(path),
+                    None => Ok(path.clone()),
+                })
+                .transpose()
+        };
+        match snapshot {
+            crate::elements::ElementSnapshot::Element(el) if el.has_component_layout() => {
+                if projection_from.is_some() {
+                    return Err(Error::Data(
+                        "projection_from cannot be applied to a responsive Element group layout"
+                            .into(),
+                    ));
+                }
+                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_responsive_element(
+                    el,
+                    constraint,
+                    parent_theme,
+                )
+            }
+            crate::elements::ElementSnapshot::Element(el) => {
+                if el.has_component_layout_in_tree() {
+                    return Err(Error::Data(
+                        "responsive Element group layout must be the root standalone local Element group"
+                            .into(),
+                    ));
+                }
+                let canonical = canonical_projection_from()?;
+                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+                    crate::elements::ElementSnapshot::Element(el),
+                    canonical.as_ref(),
+                    base,
+                    constraint,
+                    parent_theme,
+                )
+            }
+            crate::elements::ElementSnapshot::Layer(layer) => {
+                let hosts_layout = matches!(
+                    &layer.declaration,
+                    crate::elements::LayerDeclaration::Authored(authored)
+                        if authored
+                            .elements
+                            .iter()
+                            .any(crate::Element::has_component_layout_in_tree)
+                );
+                if hosts_layout {
+                    return Err(Error::Data(
+                        "responsive Element group layout is only supported on standalone local Element panels, not authored layers"
+                            .into(),
+                    ));
+                }
+                let canonical = canonical_projection_from()?;
+                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+                    crate::elements::ElementSnapshot::Layer(layer),
+                    canonical.as_ref(),
+                    base,
+                    constraint,
+                    parent_theme,
+                )
             }
         }
     }
@@ -409,6 +494,18 @@ impl CompositionSource {
 
     pub(crate) fn needs_drawn_entries(&self) -> bool {
         matches!(self.0, Source::DrawnRef(_))
+    }
+
+    fn is_responsive_element(&self) -> bool {
+        matches!(
+            &self.0,
+            Source::Element(snapshot)
+                if matches!(
+                    snapshot.as_ref(),
+                    crate::elements::ElementSnapshot::Element(el)
+                        if el.has_component_layout()
+                )
+        )
     }
 }
 
@@ -584,6 +681,11 @@ impl Placement {
                 "image_rendering requires an image source".into(),
             ));
         }
+        if self.projection_from.is_some() && self.source.is_responsive_element() {
+            return Err(Error::Data(
+                "projection_from cannot be applied to a responsive Element group layout".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -611,10 +713,13 @@ impl Placement {
     ) -> Result<PlacedContent> {
         self.validate()?;
         let fixed = self.source.is_fixed() || self.source.has_explicit_viewport();
+        let responsive = self.source.is_responsive_element();
         let rendering = self.rendering.unwrap_or_default();
         let proj_from = self.projection_from.as_ref();
         let project = |point: &crate::layout::ProjectedPosition,
-                       panel: Option<&crate::layout::PanelPath>| {
+                       panel: Option<&crate::layout::PanelPath>,
+                       x_axis: Option<&crate::coordinates::AxisRef>,
+                       y_axis: Option<&crate::coordinates::AxisRef>| {
             base.map_or_else(
                 || {
                     Err(Error::Data(
@@ -622,7 +727,7 @@ impl Placement {
                             .into(),
                     ))
                 },
-                |base| base.project_point(point, panel),
+                |base| base.project_point(point, panel, x_axis, y_axis),
             )
         };
         let placed = match self.target {
@@ -637,19 +742,22 @@ impl Placement {
                                 if matches!(layer.declaration, crate::elements::LayerDeclaration::Primary(_))
                         )
                 );
-                let request = (!fixed && !is_bare_element && self.fit.is_none())
+                let request = (!fixed && (responsive || !is_bare_element) && self.fit.is_none())
                     .then(|| RootRequest::size(frame.width(), frame.height()));
                 let source = self
                     .source
                     .prepare(request, parent_theme, proj_from, base)?;
+                let fit = if responsive && !fixed {
+                    self.fit.unwrap_or(ObjectFit::None)
+                } else if request.is_some() {
+                    ObjectFit::Fill
+                } else {
+                    self.fit.unwrap_or_default()
+                };
                 PlacedContent::boxed(
                     source,
                     frame,
-                    if request.is_some() {
-                        ObjectFit::Fill
-                    } else {
-                        self.fit.unwrap_or_default()
-                    },
+                    fit,
                     self.position.unwrap_or_default(),
                     rendering,
                 )?
@@ -663,20 +771,20 @@ impl Placement {
                     [None, None] => None,
                 };
                 let is_element = matches!(self.source.0, Source::Element(_));
-                let source = self.source.prepare(
-                    if fixed || is_element { None } else { request },
-                    parent_theme,
-                    proj_from,
-                    base,
-                )?;
+                let (request, placed_requested) = if responsive && !fixed {
+                    (request, [None, None])
+                } else if fixed || is_element {
+                    (None, self.requested)
+                } else {
+                    (request, [None, None])
+                };
+                let source = self
+                    .source
+                    .prepare(request, parent_theme, proj_from, base)?;
                 PlacedContent::at(
                     source,
                     point,
-                    if fixed || is_element {
-                        self.requested
-                    } else {
-                        [None, None]
-                    },
+                    placed_requested,
                     self.anchor.unwrap_or_default(),
                     rendering,
                 )?
