@@ -6,7 +6,10 @@ use crate::layout::kernel::{
     allocate_grid_axis, nearest_spatial_quanta, FitKind, GridRequirement, TrackSpec,
 };
 use crate::layout::text::placement;
-use crate::layout::{AddressRole, PhysicalTextAlignment, PixelRect, ResolvedTextPlan, TextBlock};
+use crate::layout::{
+    AddressRole, ComponentAddress, PhysicalTextAlignment, PixelRect, PreparedTextRequirement,
+    PreparedTextRole, ResolvedTextPlan, TextBlock,
+};
 use crate::render::backend::PlannedTextPlacement;
 use crate::text::{TextAppearance, TextRequestContext};
 use crate::{text::TextAlignment, Error};
@@ -20,6 +23,48 @@ fn pixels(quanta: i64) -> f64 {
 }
 
 impl PanelProse {
+    pub(crate) fn append_census_requirements(
+        &self,
+        request: &crate::text::TextRequestContext<'_, '_>,
+        owner: &ComponentAddress,
+        index: usize,
+        requirements: &mut Vec<PreparedTextRequirement>,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> Result<(), Error> {
+        let address = owner.child(
+            AddressRole::TextPanelContent,
+            u32::try_from(index)
+                .map_err(|_| Error::Render("text-panel census index overflowed".into()))?,
+        )?;
+        let typography = request.typography.get_composition();
+        for (slot, role, source, appearance) in [
+            (
+                AddressRole::TextPanelTitle,
+                PreparedTextRole::Header,
+                self.title.as_ref(),
+                typography.get_text_panel_title(),
+            ),
+            (
+                AddressRole::TextPanelBody,
+                PreparedTextRole::Body,
+                Some(&self.body),
+                typography.get_body(),
+            ),
+        ] {
+            let Some(source) = source else { continue };
+            PreparedTextRequirement::push_authored(
+                requirements,
+                address.child(slot, 0)?,
+                role,
+                Some(source),
+                appearance,
+                true,
+                Some(stage),
+            )?;
+        }
+        Ok(())
+    }
+
     fn appearances<'a>(
         &'a self,
         theme: &'a crate::theme::ResolvedTheme,
@@ -228,12 +273,12 @@ impl PanelRow<'_, '_> {
 pub(crate) struct TextPanelIntrinsics {
     title: Option<(f64, f64)>,
     body: (f64, f64),
-    pub(super) minimum: (f64, f64),
-    pub(super) preferred_width: f64,
+    pub(crate) minimum: (f64, f64),
+    pub(crate) preferred_width: f64,
 }
 
 impl TextPanelIntrinsics {
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         source: &PanelProse,
         theme: &crate::text::TextRequestContext<'_, '_>,
     ) -> Result<Self, Error> {
@@ -364,7 +409,7 @@ impl TextPanelIntrinsics {
     }
 }
 
-pub(super) fn natural_height(
+pub(crate) fn natural_height(
     source: &PanelProse,
     width: f64,
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -391,6 +436,18 @@ pub(super) fn natural_height(
         height = height.add_pixels(title.occupied_size().1)?;
     }
     crate::theme::composition::hard(&height.add_pixels(body.occupied_size().1)?)
+}
+
+pub(crate) fn standalone_measure(
+    source: &PanelProse,
+    cell: PixelRect,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    intrinsics: TextPanelIntrinsics,
+    scope: &FitScope,
+) -> Result<TextPanelPlan, fit::PlanError> {
+    let mut plan = TextPanelPlan::measure(source, 0, cell, theme, intrinsics, scope)?;
+    "composition-text-panel".clone_into(&mut plan.layer);
+    Ok(plan)
 }
 
 impl TextPanelPlan {

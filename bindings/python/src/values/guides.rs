@@ -170,7 +170,7 @@ impl PyLegendRef {
         clippy::too_many_arguments,
         reason = "complete LegendRef.group limiters"
     )]
-    #[pyo3(signature = (kind, *, field=None, fields=None, channel=None, target=None, unit=None, domain=None))]
+    #[pyo3(signature = (kind, *, field=None, fields=None, channel=None, target=None, unit=None, domain=None, owner=None))]
     fn group(
         kind: &str,
         field: Option<&Bound<'_, PyAny>>,
@@ -179,6 +179,7 @@ impl PyLegendRef {
         target: Option<&str>,
         unit: Option<&str>,
         domain: Option<&Bound<'_, PyTuple>>,
+        owner: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let kind = LegendGroupKind::parse(kind).map_err(native_error)?;
         let mut native = LegendRef::group(kind);
@@ -202,6 +203,9 @@ impl PyLegendRef {
         if let Some(domain) = domain {
             let (min, max) = legend_ref_domain(domain)?;
             native = native.domain(min, max).map_err(native_error)?;
+        }
+        if let Some(owner) = owner {
+            native = native.owner(super::data::access::panel_selector(owner)?);
         }
         Self::validated(native)
     }
@@ -295,6 +299,15 @@ impl PyLegendRef {
     #[getter]
     fn domain_bounds(&self) -> Option<(f64, f64)> {
         self.native.domain_bounds()
+    }
+
+    #[getter]
+    fn owner_path(&self) -> Option<super::data::access::PyPanelPath> {
+        self.native
+            .owner_path()
+            .map(|path| super::data::access::PyPanelPath {
+                native: path.clone(),
+            })
     }
 
     #[getter]

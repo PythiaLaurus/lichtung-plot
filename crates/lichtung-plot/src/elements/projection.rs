@@ -4,20 +4,45 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use crate::coordinates::time::PreparedTemporalAxis;
-use crate::coordinates::DataCoordinate;
+use crate::coordinates::{
+    AxisInterval, AxisRef, AxisScale, DataCoordinate, ProjectionTransformId, UnitTransform,
+};
 use crate::data::source::{reserve_source, source_arc};
 use crate::data::RawKey;
+use crate::layout::panel::BorrowedAxisMapping;
 use crate::layout::Layout;
 use crate::orchestrator::registration::{FamilyRef, PlotRegistration};
 use crate::plots::bar_data::BarMode;
 use crate::text::position::DataValue;
 use crate::{Error, Result};
 
+/// Compact frozen mapping for one declared secondary axis of a winning panel.
+#[derive(Debug)]
+pub(crate) struct CapturedSecondaryAxis {
+    pub(crate) axis: AxisRef,
+    pub(crate) projection: CapturedSecondaryProjection,
+}
+
+/// Frozen secondary-axis transform and mapping metadata, without source tables.
+#[derive(Debug)]
+pub(crate) enum CapturedSecondaryProjection {
+    Converted {
+        transform: UnitTransform,
+    },
+    Independent {
+        scale: AxisScale,
+        mapping: BorrowedAxisMapping,
+        breaks: Vec<AxisInterval>,
+        temporal: Option<PreparedTemporalAxis>,
+    },
+}
+
 /// Captured per-axis scientific projection metadata for one frozen panel.
 #[derive(Debug, Default)]
 pub(crate) struct PanelProjectionMetadata {
     pub(crate) temporal: [Option<PreparedTemporalAxis>; 2],
     pub(crate) categories: [Option<CategoryProjectionMetadata>; 2],
+    pub(crate) secondary: Arc<Vec<CapturedSecondaryAxis>>,
 }
 
 /// Ordered categorical key centers and optional positioned-series geometry.
@@ -61,21 +86,33 @@ impl PanelProjectionMetadata {
         Arc::clone(EMPTY.get_or_init(|| Arc::new(Self::default())))
     }
 
-    /// Capture the panel's actual temporal and categorical axis metadata once.
-    pub(crate) fn capture(registered: &PlotRegistration<'_>, layout: &Layout) -> Result<Arc<Self>> {
+    /// Capture the panel's actual temporal, categorical and secondary axis metadata once.
+    pub(crate) fn capture(
+        registered: &PlotRegistration<'_>,
+        layout: &Layout,
+        secondary: Option<Arc<Vec<CapturedSecondaryAxis>>>,
+    ) -> Result<Arc<Self>> {
         crate::operation::checkpoint()?;
+        let mut metadata = Self {
+            secondary: secondary.unwrap_or_default(),
+            ..Self::default()
+        };
         let Some(axes_owner) = registered.axes.coordinate() else {
-            return Ok(Self::empty());
+            return if metadata.secondary.is_empty() {
+                Ok(Self::empty())
+            } else {
+                source_arc(metadata)
+            };
         };
         let sources = axes_owner.sources();
         if sources
             .iter()
             .all(|source| source.temporal.is_none() && source.categories.is_none())
+            && metadata.secondary.is_empty()
         {
             crate::operation::checkpoint()?;
             return Ok(Self::empty());
         }
-        let mut metadata = Self::default();
         for (side, source) in sources.iter().enumerate() {
             crate::operation::checkpoint()?;
             if source.temporal.is_some() {
@@ -121,6 +158,20 @@ impl PanelProjectionMetadata {
             });
         }
         source_arc(metadata)
+    }
+
+    /// Lazily yield custom transform identities referenced by selected secondary axes.
+    pub(crate) fn custom_transform_ids(&self) -> impl Iterator<Item = &ProjectionTransformId> + '_ {
+        self.secondary
+            .iter()
+            .filter_map(|entry| match &entry.projection {
+                CapturedSecondaryProjection::Converted { transform } => {
+                    transform.transform_identity()
+                }
+                CapturedSecondaryProjection::Independent { scale, .. } => {
+                    scale.transform_identity()
+                }
+            })
     }
 
     /// Resolve one typed data coordinate to the display coordinate projected by the panel.

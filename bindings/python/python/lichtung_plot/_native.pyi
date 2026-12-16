@@ -3,7 +3,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Seq
 from datetime import date, date as _date, datetime, timedelta
 from os import PathLike
 from pathlib import Path
-from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, TypeAlias, TypeVar, final, overload
+from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, SupportsIndex, TypeAlias, TypeVar, final, overload
 
 from ._owners import (
     _Array,
@@ -1217,7 +1217,13 @@ class PlacePoint:
         point: DataPosition | TextPosition | tuple[_ProjectedCoordinate, _ProjectedCoordinate],
         *,
         panel: PanelPath | None = None,
+        x_axis: Literal["x", "y"] | AxisRef | None = None,
+        y_axis: Literal["x", "y"] | AxisRef | None = None,
     ) -> PlacePoint: ...
+    @property
+    def x_axis(self) -> AxisRef | None: ...
+    @property
+    def y_axis(self) -> AxisRef | None: ...
     @property
     def projected_target(self) -> tuple[TextPosition | DataPosition, PanelPath | None] | None: ...
     def get_offset(self) -> tuple[float, float]: ...
@@ -4823,6 +4829,7 @@ class LegendRef:
         target: Literal["point", "line", "fill"] | None = None,
         unit: Literal["observation", "series", "aggregate", "bin", "single"] | None = None,
         domain: tuple[float, float] | None = None,
+        owner: PanelPath | str | tuple[SupportsIndex, SupportsIndex] | None = None,
     ) -> LegendRef: ...
     def entry(self, value: RawKey) -> LegendRef: ...
     def entry_pair(self, pairs: Sequence[tuple[RawKey, RawKey]]) -> LegendRef: ...
@@ -4842,6 +4849,8 @@ class LegendRef:
     def unit_value(self) -> Literal["observation", "series", "aggregate", "bin", "single"] | None: ...
     @property
     def domain_bounds(self) -> tuple[float, float] | None: ...
+    @property
+    def owner_path(self) -> PanelPath | None: ...
     @property
     def entry_value(self) -> RawKey | None: ...
     @property
@@ -6874,7 +6883,7 @@ class CancelToken:
     def is_cancelled(self) -> bool: ...
 
 _ComposeSource: TypeAlias = (
-    _Canvas | _Plot | ImageAsset | Output | Composite
+    _Canvas | _Plot | ImageAsset | Output | Composite | Text | TextPanel
     | Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | ElementRef
     | str | PathLike[str] | PathLike[bytes]
 )

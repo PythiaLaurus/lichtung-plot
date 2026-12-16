@@ -390,7 +390,7 @@ impl Blueprint {
                 }
                 DeclaredContent::Drawn(piece) => {
                     let fixed = match piece.to_output()? {
-                        Some(out) => crate::composition::FixedSource::Frozen(out),
+                        Some(out) => crate::composition::FixedSource::frozen(out),
                         None => crate::composition::FixedSource::Empty,
                     };
                     placement::Payload::Fixed(panel.fixed.admit(fixed)?)
