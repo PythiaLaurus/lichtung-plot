@@ -1309,10 +1309,14 @@ impl PyCanvasOwner {
     }
 
     fn get_column_track(
-        &self,
+        slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
     ) -> PyResult<Option<PyTrackSize>> {
-        Ok(native_snapshot(self.native.as_ref())?
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        Ok(native
             .get_column_track(index)
             .map(|native| PyTrackSize { native }))
     }
@@ -1334,10 +1338,14 @@ impl PyCanvasOwner {
     }
 
     fn get_row_track(
-        &self,
+        slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
     ) -> PyResult<Option<PyTrackSize>> {
-        Ok(native_snapshot(self.native.as_ref())?
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        Ok(native
             .get_row_track(index)
             .map(|native| PyTrackSize { native }))
     }

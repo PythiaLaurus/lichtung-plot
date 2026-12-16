@@ -472,16 +472,20 @@ def owner_contract(destination: str) -> None:
     free.panel(child, rect=fraction, width=20.0)  # type: ignore[call-overload]
     assert_type(canvas.panel(0, 1, title="Notes", body="Text"), Canvas)
     assert_type(canvas.reserve(0, 1, min_width=160., min_height=96.), Canvas)
+    class TrackIndex:
+        def __index__(self) -> int:
+            return 0
+
     assert_type(TrackSize.natural(), TrackSize)
     assert_type(TrackSize.fixed(80), TrackSize)
     assert_type(TrackSize.weight(1.0), TrackSize)
     assert_type(TrackSize.minmax(40.0, 160.0), TrackSize)
-    assert_type(canvas.column_track(0, TrackSize.fixed(80)), Canvas)
-    assert_type(canvas.row_track(0, TrackSize.weight(1.0)), Canvas)
-    assert_type(canvas.get_column_track(0), TrackSize | None)
-    assert_type(canvas.get_row_track(0), TrackSize | None)
-    assert_type(canvas.clear_column_track(0), Canvas)
-    assert_type(canvas.clear_row_track(0), Canvas)
+    assert_type(canvas.column_track(TrackIndex(), TrackSize.fixed(80)), Canvas)
+    assert_type(canvas.row_track(TrackIndex(), TrackSize.weight(1.0)), Canvas)
+    assert_type(canvas.get_column_track(TrackIndex()), TrackSize | None)
+    assert_type(canvas.get_row_track(TrackIndex()), TrackSize | None)
+    assert_type(canvas.clear_column_track(TrackIndex()), Canvas)
+    assert_type(canvas.clear_row_track(TrackIndex()), Canvas)
     canvas.column_track(0, 80)  # type: ignore[arg-type]
     canvas.row_track(0, TrackSize.natural(), 1)  # type: ignore[call-arg]
     with Theme.context(Theme.nature()):

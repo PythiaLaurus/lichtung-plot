@@ -12,6 +12,7 @@ from typing import (
     Mapping,
     NoReturn,
     Sequence,
+    SupportsIndex,
     TypeAlias,
     TypedDict,
     TypeVar,
@@ -4117,30 +4118,30 @@ class Canvas:
         )
         return self
 
-    def get_column_track(self, index: int) -> TrackSize | None:
+    def get_column_track(self, index: SupportsIndex) -> TrackSize | None:
         """Read one declared column track, or None when ordinary allocation applies."""
         return self._owner.get_column_track(index)
 
-    def column_track(self, index: int, size: TrackSize) -> Canvas:
+    def column_track(self, index: SupportsIndex, size: TrackSize) -> Canvas:
         """Declare one zero-based column track's sizing policy."""
         self._owner.column_track(index, size)
         return self
 
-    def clear_column_track(self, index: int) -> Canvas:
+    def clear_column_track(self, index: SupportsIndex) -> Canvas:
         """Clear one column track declaration, restoring ordinary allocation."""
         self._owner.clear_column_track(index)
         return self
 
-    def get_row_track(self, index: int) -> TrackSize | None:
+    def get_row_track(self, index: SupportsIndex) -> TrackSize | None:
         """Read one declared row track, or None when ordinary allocation applies."""
         return self._owner.get_row_track(index)
 
-    def row_track(self, index: int, size: TrackSize) -> Canvas:
+    def row_track(self, index: SupportsIndex, size: TrackSize) -> Canvas:
         """Declare one zero-based row track's sizing policy."""
         self._owner.row_track(index, size)
         return self
 
-    def clear_row_track(self, index: int) -> Canvas:
+    def clear_row_track(self, index: SupportsIndex) -> Canvas:
         """Clear one row track declaration, restoring ordinary allocation."""
         self._owner.clear_row_track(index)
         return self
