@@ -6891,6 +6891,7 @@ _ComposeItems: TypeAlias = _ComposeSource | Placement | Sequence[Placement]
 _ComposeSlot: TypeAlias = tuple[int, int] | RectRef
 _ComposeBox: TypeAlias = Rect | RectRef | BoxTarget | tuple[float, float, float, float]
 _ComposePoint: TypeAlias = PlacePoint | tuple[float, float]
+_ComposeProjectionFrom: TypeAlias = PanelPath | tuple[Output, PanelPath]
 
 @final
 class Placement:
@@ -6900,7 +6901,7 @@ class Placement:
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, projection_from: PanelPath | None = None,
+        boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
         image_rendering: ImageRendering | None = None,
         cancel: CancelToken | None = None,
     ) -> Placement: ...
@@ -7037,7 +7038,7 @@ class Composite:
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, projection_from: PanelPath | None = None,
+        boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
         image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
@@ -7053,7 +7054,9 @@ class ImageAsset:
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, image_rendering: ImageRendering | None = None,
+        boundary: BoundaryRef | None = None,
+        projection_from: _ComposeProjectionFrom | None = None,
+        image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
     @staticmethod
@@ -7155,7 +7158,7 @@ class Output:
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, projection_from: PanelPath | None = None,
+        boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
         image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
