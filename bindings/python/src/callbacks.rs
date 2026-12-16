@@ -417,6 +417,7 @@ pub(crate) fn unit_transform_functions(
             )
         },
     );
+    bind_projection_identity(py, &roots, native.transform_identity())?;
     Ok((native, roots))
 }
 
