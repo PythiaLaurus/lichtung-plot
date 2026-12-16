@@ -49,7 +49,8 @@ pub(crate) mod guide_panel;
 mod placement;
 pub(crate) mod plot_rail;
 pub(crate) mod standalone_axis;
-pub use alignment::AlignmentGroup;
+pub(crate) use alignment::PreparedAlignment;
+pub use alignment::{AlignmentEdges, AlignmentGroup, AlignmentOptions};
 pub(crate) use placement::Placements;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
@@ -4222,7 +4223,7 @@ impl Canvas {
             producers,
             range_groups,
             y_range_groups: Vec::new(),
-            alignment_groups: Default::default(),
+            alignment_groups: PreparedAlignment::default(),
             x_tick_groups: Vec::new(),
             y_tick_groups: Vec::new(),
             secondary_tick_groups: Vec::new(),
@@ -7418,12 +7419,7 @@ impl Canvas {
             }
         }
 
-        if root
-            .canvas_topology()
-            .alignment_groups
-            .iter()
-            .any(|groups| !groups.is_empty())
-        {
+        if !root.canvas_topology().alignment_groups.is_empty() {
             let mut plans: Vec<Option<&crate::decorations::plan::MeasuredPlotPlan>> = Vec::new();
             fit::reserve(
                 &mut plans,
