@@ -3411,7 +3411,17 @@ with a diagnostic directing the caller to `component_with`. Supported rail
 elements are local static geometry, real `Element::text` declarations
 (including top-level text, distinct from the bare `Text` type), groups, and
 recursive `Element::group.layout` responsive groups at any nesting depth;
-validation is iterative rather than call-stack recursive. Images, markers,
+validation is iterative rather than call-stack recursive. `Plot::component_with`
+also accepts owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and
+`Geometry2D` arguments, converting them through the same Canvas/CompositionSource
+geometry-to-Element conversion into one real local `Element` declaration before
+rail validation and attachment. Readback exposes that `Element` (never a
+separate geometry component type) and preserves negative coordinates, holes,
+fill rules and styles, actual measured size, picking, generated rail identity
+and view reattachment. Geometry has no inherent side, so `Plot::component`
+rejects a bare geometry argument with the same missing-side diagnostic; the
+ndarray and Polars adapters accept owned or borrowed geometries through their
+existing forwarding. Images, markers,
 path text, custom callbacks, frozen fragments and faceted target plots are
 rejected explicitly. Nested scientific Canvas boards (including ordinary
 nested plot panels, not faceted plots) are supported without an added rail
@@ -3503,7 +3513,11 @@ by the real Plot and Canvas owners, plot/canvas copies and readback wrappers
 Python attaches a supported local `Element` rail through
 `plot.component(item, *, side=None, gap=None)`, returning the same plot
 receiver. A bare `Element` requires an explicit `side` among the four physical
-`"bottom"`, `"left"`, `"top"` and `"right"` edges; `gap` is an exact finite
+`"bottom"`, `"left"`, `"top"` and `"right"` edges; direct
+`elements.Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D` arguments also
+attach through the Python geometry snapshot conversion to a real local
+`Element` declaration with no callback roots, preserving conversion errors
+unchanged and reading back as `Element`; `gap` is an exact finite
 nonnegative CSS-pixel clearance defaulting to zero, and invalid sides or gaps
 report the shared native diagnostics. Explicit rail options follow native
 `ComponentOptions` semantics: overriding one field on a readback Element view
