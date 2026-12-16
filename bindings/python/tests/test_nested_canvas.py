@@ -7,9 +7,9 @@ import weakref
 import pytest
 
 from lichtung_plot import Canvas, Text, scatter
-from lichtung_plot.composition import ImageAsset
+from lichtung_plot.composition import ImageAsset, Placement
 from lichtung_plot.coordinates import AxisScale
-from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.layout import PanelPath, PlacePoint, RectRef
 
 
 def _scale(calls: list[float] | None = None):
@@ -67,3 +67,23 @@ def test_subgrid_reentrant_index_rejects_stale_edit_and_keeps_inner_edit():
     with pytest.raises(RuntimeError, match="stale"):
         parent.subgrid(0, 0, child, row_span=Reentrant())
     assert [(slot.row, slot.column) for slot in parent.slots()] == [(1, 1)]
+
+
+def test_rect_ref_slot_owner_python_boundaries():
+    import numpy as np
+
+    root = RectRef.slot(0, 1)
+    assert root == RectRef.slot(0, 1, owner=None) == RectRef.slot(0, 1, owner=PanelPath.root())
+    for bad in (True, np.bool_(True)):
+        for args, kw in (((bad, 0), {}), ((0, bad), {}), ((0, 1), {"owner": (bad, 0)}), ((0, 1), {"owner": (0, bad)})):
+            with pytest.raises(TypeError):
+                RectRef.slot(*args, **kw)
+    for call in (lambda: RectRef.slot(0, 1, "sub"), lambda: RectRef.slot(0, 1, owner=1)):
+        with pytest.raises(TypeError):
+            call()
+    child = Canvas.grid(1, 2).panel(0, 0, Text("L")).reserve(0, 1, min_width=60, min_height=60)
+    page = Canvas.grid(1, 2).size(320, 160).subgrid(0, 0, child).name_panel(0, 0, "sub").reserve(0, 1, min_width=60, min_height=60)
+    owned, dot = RectRef.slot(0, 1, owner="sub"), ImageAsset.from_svg_bytes(b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>')
+    out = page.panel(Placement(dot, slot=owned)).render()
+    assert out.layout_report().rect(owned) != out.layout_report().rect(root)
+    assert out.compose(Placement(dot, box=owned)).encode("svg").startswith(b"<svg")
