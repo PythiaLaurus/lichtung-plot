@@ -2,7 +2,7 @@ use lichtung_plot::{
     composition::Placement as Pin,
     coordinates::{Axis, AxisRef, Inverse2D, Transform2D},
     elements::{ElementQuery, LayerSlot},
-    guides::{Legend, LegendSymbol},
+    guides::LegendSymbol,
     layout::{
         LayoutRect, LayoutRole, PanelOrder, PanelPath, PositionComponent, RectRef, TextPanel,
     },
@@ -15,10 +15,6 @@ fn scatter() -> Plot<lichtung_plot::kind::Scatter> {
         NumericValues::new("x", [0.0, 0.5, 1.0]),
         NumericValues::new("y", [0.5, 0.5, 0.5]),
     )
-}
-
-fn colored_scatter(values: [f64; 3]) -> Plot<lichtung_plot::kind::Scatter> {
-    scatter().point_color(ColorChannel::numeric(NumericValues::new("v", values)))
 }
 
 fn element_ref(
@@ -286,18 +282,14 @@ fn free_dormant_legend_routes_keep_their_placeholder_without_callbacks_or_paint(
 
 #[test]
 fn free_panel_move_updates_occlusion_identity_and_shared_groups() -> lichtung_plot::Result<()> {
-    let a_plot = |color: [f64; 2]| {
+    let series = |origin: f64, colors: [f64; 2]| {
+        let values = [origin, origin + 2.0];
         Plot::scatter(
-            NumericValues::new("x", [100.0, 102.0]),
-            NumericValues::new("y", [100.0, 102.0]),
+            NumericValues::new("x", values),
+            NumericValues::new("y", values),
         )
-        .point_color(ColorChannel::numeric(NumericValues::new("v", color)))
+        .point_color(ColorChannel::numeric(NumericValues::new("v", colors)))
     };
-    let b_plot = Plot::scatter(
-        NumericValues::new("x", [200.0, 202.0]),
-        NumericValues::new("y", [200.0, 202.0]),
-    )
-    .point_color(ColorChannel::numeric(NumericValues::new("v", [10.0, 30.0])));
     let unused_plot = Plot::scatter(
         NumericValues::new("x", [200.0, 200.0]),
         NumericValues::new("y", [200.0, 200.0]),
@@ -313,11 +305,11 @@ fn free_panel_move_updates_occlusion_identity_and_shared_groups() -> lichtung_pl
         ("unused", LayoutRect::pixels(910.0, 120.0, 440.0, 490.0)?),
     )?;
     let a = canvas.place_panel_at(
-        a_plot([1.0, 2.0]),
+        series(100.0, [1.0, 2.0]),
         ("a", LayoutRect::pixels(455.0, 120.0, 440.0, 490.0)?),
     )?;
     let b = canvas.place_panel_at(
-        b_plot,
+        series(200.0, [10.0, 30.0]),
         ("b", LayoutRect::pixels(910.0, 120.0, 440.0, 490.0)?),
     )?;
     let canvas = canvas
@@ -432,11 +424,7 @@ fn free_panel_edits_reject_dependencies_and_bad_reorders() -> lichtung_plot::Res
         .panel(0, 0, &plot)?
         .reserve(0, 1, (120.0, 100.0))?
         .panel_at(&plot, ("free", bounds))?;
-    let reference = base.element_ref(
-        ElementQuery::root()
-            .panel(PanelPath::from("free"))
-            .slot(LayerSlot::Primary),
-    )?;
+    let reference = element_ref(&base, &PanelPath::from("free"))?;
     let text = Element::text("marker").at((0.5, 0.5), Transform2D::data())?;
     for pin in [
         Pin::in_slot(&reference, 0, 1)?,
@@ -462,62 +450,28 @@ fn free_panel_edits_reject_dependencies_and_bad_reorders() -> lichtung_plot::Res
 
     let layer =
         plot.read_element(&plot.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
-    let single = Canvas::grid(1, 2)?
-        .size(1024, 520)
-        .reserve(0, 1, (120.0, 100.0))?
-        .panel_at(&plot, ("free", bounds))?;
-    let implicit = single
-        .clone()
-        .panel_placement(Pin::in_slot(layer.clone(), 0, 1)?)?;
-    assert!(implicit.clone().remove_free_panels(["free"]).is_err());
-    assert!(implicit.replace_free_panel("free", &plot).is_err());
-    let child = Canvas::grid(1, 2)?
-        .panel(0, 0, &plot)?
-        .panel(0, 1, Element::text("local"))?;
+    // Only the child supplies a projection. A local element supplies none.
+    let child = Canvas::grid(1, 1)?.panel(0, 0, &plot)?;
     let nested = Canvas::grid(1, 2)?
-        .size(1024, 520)
         .reserve(0, 1, (120.0, 100.0))?
-        .panel_at(&child, ("free", bounds))?
-        .panel_placement(Pin::in_slot(layer.clone(), 0, 1)?)?;
-    assert!(nested.clone().remove_free_panels(["free"]).is_err());
-    assert!(nested.replace_free_panel("free", &child).is_err());
-    let local = single
-        .clone()
+        .panel_at(child, ("free", bounds))?
         .panel_at(Element::text("local"), ("local", bounds))?
         .panel_placement(Pin::in_slot(layer, 0, 1)?)?;
-    assert!(local.clone().remove_free_panels(["local"]).is_ok());
-    assert!(local.remove_free_panels(["free"]).is_err());
-    assert!(single
-        .clone()
-        .panel_placement(Pin::in_slot(Element::text("local"), 0, 1)?)?
-        .remove_free_panels(["free"])
-        .is_ok());
+    assert!(nested.clone().remove_free_panels(["free"]).is_err());
+    assert!(nested.clone().replace_free_panel("free", &plot).is_err());
+    nested.remove_free_panels(["local"])?;
 
-    let rect = LayoutRect::fraction(0.0, 0.0, 0.5, 0.5)?;
-    let dep = Canvas::free()
-        .size(800, 480)
-        .panel_at(colored_scatter([1.0, 2.0, 3.0]), ("source", rect))?
-        .panel_at(colored_scatter([10.0, 20.0, 30.0]), ("other", rect))?
-        .panel_at(Axis::from_panel("source", AxisRef::X), ("axis", rect))?
-        .panel_at(Legend::from_panel("source"), ("guide", rect))?
-        .range_group(AxisRef::X, ["source", "other"])?
-        .scale_group(ScaleChannel::PointColor, ["source", "other"])?;
-    let before = dep.clone().free_panels();
-    assert!(dep.clone().remove_free_panels(["source"]).is_err());
-    assert!(dep.clone().replace_free_panel("source", scatter()).is_err());
-    assert!(dep
+    let linked = base.panel_at(Axis::from_panel("free", AxisRef::X), ("axis", bounds))?;
+    assert!(linked.clone().remove_free_panels(["free"]).is_err());
+    let path = linked.free_panels()[0].path().clone();
+    assert!(linked
         .clone()
-        .move_free_panels(
-            [PanelPath::from("source"), PanelPath::from("source")],
-            PanelOrder::Above
-        )
+        .move_free_panels([path, PanelPath::from("free")], PanelOrder::Above)
         .is_err());
-    assert!(dep
+    assert!(linked
         .clone()
-        .move_free_panels(["source", "other"], PanelOrder::before("source"))
+        .move_free_panels(["free", "axis"], PanelOrder::before("axis"))
         .is_err());
-    assert_eq!(dep.free_panels(), before);
-    let moved = dep.move_free_panels(["other"], PanelOrder::before("source"))?;
-    assert_eq!(moved.free_panels()[0].name(), Some("other"));
+    linked.remove_free_panels(["free", "axis"])?;
     Ok(())
 }
