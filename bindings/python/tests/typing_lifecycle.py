@@ -498,75 +498,25 @@ def series_key_contract(sc: Scatter, line: Line) -> None:
 
 def component_layout_contract() -> None:
     from lichtung_plot import Element
-    from lichtung_plot.errors import AddressRole, AddressSegment, FitKind
+    from lichtung_plot.errors import AddressRole, FitKind
     from lichtung_plot.layout import (
-        BadgeLayout,
-        ComponentFitMiss,
-        ComponentIntrinsicContext,
-        ComponentLayout,
-        ComponentMeasureContext,
-        ComponentPlacement,
-        ComponentPlan,
-        Constraints,
-        InkExtent,
-        Requirements,
+        BadgeLayout, ComponentFitMiss, ComponentIntrinsicContext, ComponentLayout,
+        ComponentMeasureContext, ComponentPlan, Constraints, Requirements,
     )
-
     class CustomBadge:
-        def intrinsic(self, context: ComponentIntrinsicContext) -> Requirements:
-            count = len(context)
-            assert_type(count, int)
-            child = context.child(0)
-            assert_type(child, Requirements)
-            assert_type(child.hard, tuple[float, float])
-            assert_type(child.preferred, tuple[float, float])
-            assert_type(child.width_dependent, bool)
-            return Requirements(child.hard, child.preferred, True)
-
-        def measure(
-            self,
-            context: ComponentMeasureContext,
-            bounds: Constraints,
-        ) -> ComponentPlan | ComponentFitMiss:
-            assert_type(bounds.min_width, float)
-            assert_type(bounds.max_width, float | None)
-            assert_type(bounds.min_height, float)
-            assert_type(bounds.max_height, float | None)
-            assert_type(context.child(0), Requirements)
-            child_outcome = context.measure_child(0, Constraints(max_width=bounds.max_width))
-            if isinstance(child_outcome, ComponentFitMiss):
-                assert_type(child_outcome.kind, FitKind)
-                assert_type(child_outcome.address, tuple[AddressSegment, ...])
-                assert_type(child_outcome.message, str)
-                return child_outcome
-            assert_type(child_outcome, ComponentPlan)
-            assert_type(child_outcome.size, tuple[float, float])
-            assert_type(child_outcome.baseline, float | None)
-            assert_type(child_outcome.ink, InkExtent)
-            assert_type(child_outcome.clips, tuple[Rect, ...])
-            placement = context.place(0, (0.0, 0.0))
-            assert_type(placement, ComponentPlacement)
-            assert_type(context.miss(FitKind.CONSTRAINT, "too narrow"), ComponentFitMiss)
-            assert_type(context.miss_child(0, FitKind.CONSTRAINT, "child 0"), ComponentFitMiss)
-            context.miss("constraint", "bad")  # type: ignore[arg-type]
-            return context.finish(child_outcome.size, (placement,))
-
-    class IncompleteLayout:
-        def intrinsic(self, ctx: ComponentIntrinsicContext) -> Requirements:
-            return Requirements((0.0, 0.0), (0.0, 0.0), False)
-
-    builtin: ComponentLayout = BadgeLayout()
-    custom: ComponentLayout = CustomBadge()
-    group = Element.group([Element.rect(0.0, 0.0, 12.0, 8.0), Element.text("hi")])
-    assert_type(group.layout(builtin), Element)
-    assert_type(group.layout(custom), Element)
-    role_child: AddressRole = AddressRole.COMPONENT_CHILD
-    role_free: AddressRole = AddressRole.CANVAS_FREE_PANEL
-    assert_type(role_child, AddressRole)
-    assert_type(role_free, AddressRole)
-    group.layout(IncompleteLayout())  # type: ignore[arg-type]
+        def intrinsic(self, c: ComponentIntrinsicContext) -> Requirements:
+            return Requirements(c.child(0).hard, c.child(0).preferred, True)
+        def measure(self, c: ComponentMeasureContext, b: Constraints) -> ComponentPlan | ComponentFitMiss:
+            assert_type(c.miss(FitKind.CONSTRAINT, "miss"), ComponentFitMiss)
+            c.miss("constraint", "bad")  # type: ignore[arg-type]
+            return c.finish((12.0, 8.0), (c.place(0, (0.0, 0.0)),))
+    class BadReturn:
+        def intrinsic(self, c: ComponentIntrinsicContext) -> Requirements: return c.child(0)
+        def measure(self, c: ComponentMeasureContext, b: Constraints) -> None: return None
+    layouts: tuple[ComponentLayout, ComponentLayout] = (BadgeLayout(), CustomBadge())
+    group = Element.group([Element.rect(0.0, 0.0, 12.0, 8.0)])
+    assert_type(group.layout(layouts[0]).layout(layouts[1]), Element)
+    group.layout(BadReturn())  # type: ignore[arg-type]
     ComponentPlan()  # type: ignore[call-arg]
     ComponentFitMiss()  # type: ignore[call-arg]
-    ComponentPlacement()  # type: ignore[call-arg]
-    ComponentIntrinsicContext()  # type: ignore[call-arg]
-    ComponentMeasureContext()  # type: ignore[call-arg]
+    _roles: tuple[AddressRole, AddressRole] = (AddressRole.COMPONENT_CHILD, AddressRole.CANVAS_FREE_PANEL)

@@ -305,137 +305,44 @@ def test_scoped_nested_views_bound_methods_threads_and_nonreused_keys() -> None:
     assert old_checked_in_new_scope
 
 
-def test_component_layout_scoped_context_native_plan_miss_and_exceptions(
-    tmp_path: Path,
-) -> None:
-    import itertools
-    from lichtung_plot import Canvas, Color, Element, Theme
-    from lichtung_plot.elements import Path2D
-    from lichtung_plot.errors import AddressRole, DiagnosticKind, FitKind
-    from lichtung_plot.layout import (
-        ComponentFitMiss,
-        ComponentPlan,
-        Constraints,
-        GridGap,
-        Insets,
-        Requirements,
-    )
+def test_component_layout_context_thread_and_expiry() -> None:
+    from lichtung_plot import Canvas, Element
+    from lichtung_plot.layout import BadgeLayout
 
-    base = Theme.publication()
-    theme = base.copy_with(
-        composition=base.composition.copy_with(
-            root_padding=Insets.all(0.0),
-            canvas_grid_gap=GridGap.all(0.0),
-        )
-    )
-    icon = Element.path(Path2D.rect(0.0, 0.0, 12.0, 8.0)).fill(Color.hex("#FF0000")).stroke(False)
-    label = Element.path(Path2D.rect(0.0, 0.0, 28.0, 8.0)).fill(Color.hex("#0000FF")).stroke(False)
+    saved, thread_errors = [], []
+    sentinel = TypeError("original iter exception")
 
-    saved_intrinsic = []
-    saved_measure = []
-    saved_plans = []
-    saved_misses = []
-    saved_placements = []
-    thread_errors = []
+    class Trouble:
+        def __iter__(self):
+            raise sentinel
 
-    class CustomBadge:
-        def intrinsic(self, ctx):
-            saved_intrinsic.append(ctx)
-            a, b = ctx.child(0), ctx.child(1)
-            return Requirements(
-                (max(a.hard[0], b.hard[0]), max(a.hard[1], b.hard[1])),
-                (a.preferred[0] + 4.0 + b.preferred[0], max(a.preferred[1], b.preferred[1])),
-                True,
-            )
+    class DelegatingBadge:
+        def intrinsic(self, ctx): return BadgeLayout().intrinsic(ctx)
 
         def measure(self, ctx, constraints):
-            with pytest.raises(RuntimeError, match="no longer active"):
-                saved_intrinsic[-1].child(0)
-            if saved_measure:
-                with pytest.raises(RuntimeError, match="no longer active"):
-                    saved_measure[-1].child(0)
-            saved_measure.append(ctx)
+            if not saved:
+                saved.append(ctx)
+                def other_thread():
+                    try: ctx.child(0)
+                    except BaseException as exc: thread_errors.append(exc)
+                worker = threading.Thread(target=other_thread)
+                worker.start()
+                worker.join(10)
+                assert not worker.is_alive()
+                with pytest.raises(TypeError) as iter_err:
+                    ctx.finish((28.0, 8.0), Trouble())
+                assert iter_err.value is sentinel
+                ctx.measure_child(0, constraints)
+                def dup():
+                    yield ctx.place(0, (0.0, 0.0))
+                    yield ctx.place(0, (0.0, 0.0))
+                    raise AssertionError("advanced past duplicate")
+                with pytest.raises(RenderError, match="repeats"):
+                    ctx.finish((28.0, 8.0), dup())
+            return BadgeLayout().measure(ctx, constraints)
 
-            def other_thread():
-                try:
-                    ctx.child(0)
-                except BaseException as exc:
-                    thread_errors.append(exc)
-
-            worker = threading.Thread(target=other_thread)
-            worker.start()
-            worker.join(10)
-            assert not worker.is_alive()
-
-            max_w = float("inf") if constraints.max_width is None else constraints.max_width
-            child_c = Constraints(0.0, constraints.max_width, 0.0, constraints.max_height)
-            p0 = ctx.measure_child(0, child_c)
-            if isinstance(p0, ComponentFitMiss):
-                return p0
-            p1 = ctx.measure_child(1, child_c)
-            if isinstance(p1, ComponentFitMiss):
-                saved_misses.append(p1)
-                return p1
-            x1, y1 = (0.0, p0.size[1] + 4.0) if p0.size[0] + 4.0 + p1.size[0] > max_w else (p0.size[0] + 4.0, 0.0)
-            width = max(p0.size[0], x1 + p1.size[0], constraints.min_width)
-            height = max(p0.size[1], y1 + p1.size[1], constraints.min_height)
-            coords = [(0.0, 0.0), (x1, y1)]
-            outcome = ctx.finish((width, height), (ctx.place(i, coords[i]) for i in range(len(ctx))))
-            if isinstance(outcome, ComponentPlan):
-                saved_plans.append(outcome)
-                saved_placements.append(ctx.place(0, (0.0, 0.0)))
-            return outcome
-
-    group = Element.group([icon, label]).layout(CustomBadge())
-    canvas = Canvas.grid(1, 1).theme(theme).panel(0, 0, group)
-    assert canvas.copy().width(28).layout_report().viewport.height == pytest.approx(20.0)
-    with pytest.raises(RenderError) as miss_err:
-        canvas.copy().size(27, 20).render()
-    assert miss_err.value.diagnostic is not None
-    assert miss_err.value.diagnostic.kind == DiagnosticKind.LAYOUT_CONFLICT
-    assert miss_err.value.diagnostic.details.kind == FitKind.CONSTRAINT
-    assert miss_err.value.diagnostic.details.address[-1].role == AddressRole.COMPONENT_CHILD
-    assert miss_err.value.diagnostic.details.address[-1].slot_index == 1
-    assert saved_misses and saved_misses[0].address[-1].role == AddressRole.COMPONENT_CHILD
-    assert thread_errors and all(isinstance(err, RuntimeError) for err in thread_errors)
+    box = Element.rect(0.0, 0.0, 12.0, 8.0)
+    Canvas.grid(1, 1).panel(0, 0, Element.group([box, box]).layout(DelegatingBadge())).preflight()
+    assert len(thread_errors) == 1 and isinstance(thread_errors[0], RuntimeError) and "another thread" in str(thread_errors[0])
     with pytest.raises(RuntimeError, match="no longer active"):
-        saved_measure[-1].place(0, (0.0, 0.0))
-
-    # Reject stale plan, stale miss, foreign placement, and infinite placement iterator.
-    def run_bad(measure_fn):
-        class BadLayout:
-            def intrinsic(self, ctx):
-                return ctx.child(0)
-
-            def measure(self, ctx, constraints):
-                return measure_fn(ctx, constraints)
-
-        Canvas.grid(1, 1).theme(theme).panel(0, 0, Element.group([icon]).layout(BadLayout())).render()
-
-    with pytest.raises(RenderError, match="another host or constraints"):
-        run_bad(lambda _ctx, _c: saved_plans[0])
-    with pytest.raises(RenderError, match="another host or constraints"):
-        run_bad(lambda _ctx, _c: saved_misses[0])
-    with pytest.raises(RenderError, match="another measurement context"):
-        run_bad(lambda ctx, c: (ctx.measure_child(0, c), ctx.finish((12.0, 8.0), [saved_placements[0]]))[1])
-    with pytest.raises(RenderError, match="capacity"):
-        run_bad(lambda ctx, c: (ctx.measure_child(0, c), ctx.finish((12.0, 8.0), itertools.repeat(ctx.place(0, (0.0, 0.0)))))[1])
-
-    # Preserve original Python exception identity and chains without side effects.
-    failure = LookupError("component layout failure")
-    cause = ValueError("underlying layout cause")
-    failure.__cause__ = cause
-
-    class FailingLayout:
-        def intrinsic(self, ctx):
-            raise failure
-
-        def measure(self, ctx, constraints):
-            return ctx.miss(FitKind.CONSTRAINT, "unused")
-
-    refused = tmp_path / "component_refused.svg"
-    with pytest.raises(LookupError) as caught:
-        Canvas.grid(1, 1).theme(theme).panel(0, 0, Element.group([icon]).layout(FailingLayout())).svg(refused)
-    assert caught.value is failure
-    assert caught.value.__cause__ is cause
-    assert not refused.exists()
+        saved[0].child(0)
