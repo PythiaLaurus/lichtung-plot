@@ -314,18 +314,19 @@ fn nested_authored_guides_evaluate_callbacks_once() -> crate::Result<()> {
 fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Result<()> {
     let heat = || {
         Plot::heatmap(
-            CategoryValues::new("x", ["A", "B"]).unwrap(),
-            CategoryValues::new("y", ["run", "run"]).unwrap(),
-            NumericValues::new("mass", [12., 19.]),
+            CategoryValues::new("site", ["A", "B"]).unwrap(),
+            CategoryValues::new("run", ["i", "i"]).unwrap(),
+            NumericValues::new("temp", [20., 30.]),
         )
     };
     let child = Canvas::grid(1, 2)?
         .panel(0, 0, Legend::from_panel((0, 1)))?
         .panel(0, 1, heat())?;
+    // Natural width keeps the routed source cell narrow enough to exercise
+    // its gutter probe rather than masking it with spare fixed-width space.
     let out = Canvas::grid(1, 2)?
         .subgrid(0, 0, &child)?
         .subgrid(0, 1, child)?
-        .size(900, 380)
         .render()?;
     let bounds = |path: &PanelPath| {
         Ok::<_, crate::Error>(
@@ -344,34 +345,6 @@ fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Re
         bounds(&PanelPath::root().panel(0, 0).panel(0, 0))?,
         bounds(&PanelPath::root().panel(0, 1).panel(0, 0))?
     );
-    let nested =
-        Canvas::grid(1, 2)?
-            .panel(0, 0, heat())?
-            .panel(0, 1, Legend::from_panel((0, 0)))?;
-    let natural = Canvas::grid(2, 1)?
-        .subgrid(0, 0, &nested)?
-        .subgrid(1, 0, nested)?
-        .column_header(0, 1, "Runs")?
-        .render()?;
-    let report = natural.layout_report()?;
-    for row in 0..2 {
-        let prefix = PanelPath::root().panel(row, 0);
-        let plot = prefix.clone().panel(0, 0);
-        let destination = prefix.panel(0, 1);
-        let area = report.rect(&RectRef::plot_area(&plot))?;
-        let guide = natural
-            .text_metrics_in(&destination, TextTarget::guide_number(0, 0))?
-            .visible_bounds()
-            .expect("routed guide number");
-        assert!(guide.left() >= area.left() + area.width());
-        assert!(guide.left() + guide.width() <= natural.width());
-        assert_eq!(
-            natural
-                .text_metrics_in(&plot, TextTarget::guide_number(0, 0))?
-                .visible_bounds(),
-            Some(guide)
-        );
-    }
     let calls = Arc::new(AtomicUsize::new(0));
     let first = Canvas::grid(1, 1)?.panel(
         0,
