@@ -220,14 +220,16 @@ fn nested_canvas_borrows_isolate_same_name_mounts_and_drill_down() -> crate::Res
 #[test]
 fn nested_canvas_shorthand_rejects_outer_name_fallback() -> crate::Result<()> {
     use crate::coordinates::{Axis, AxisRef};
+    use crate::errors::DiagnosticKind;
     let child = Canvas::grid(1, 1)?.panel(0, 0, Axis::from_panel("outer_only", AxisRef::X))?;
-    let err = Canvas::grid(1, 2)?
+    let error = Canvas::grid(1, 2)?
         .panel(0, 0, scatter())?
         .name_panel(0, 0, "outer_only")?
         .subgrid(0, 1, child)?
         .preflight()
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("(0, 1) / (0, 0)"), "{err}");
+        .unwrap_err();
+    assert!(error
+        .diagnostic()
+        .is_some_and(|diagnostic| matches!(diagnostic.kind(), DiagnosticKind::UnknownKey { .. })));
     Ok(())
 }
