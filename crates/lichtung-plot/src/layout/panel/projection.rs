@@ -1048,6 +1048,29 @@ impl Projection {
         PixelRect::new(x0, x1, y0, y1)
     }
 
+    /// Predict the plot-area box after additional side insets shrink or expand
+    /// its base body, retaining non-cartesian conservative linear handling.
+    pub(crate) fn pixel_box_after_inset_deltas(&self, deltas: [f64; 4]) -> PixelRect {
+        let [left, right, bottom, top] = deltas;
+        if let Some(transforms) = self.transforms.as_deref() {
+            if transforms.coordinates.is_none() {
+                let base = transforms.base_pixel_box;
+                let adjusted = (base.0 + left, base.1 - right, base.2 + bottom, base.3 - top);
+                let dx = transforms.x_scaled_range.1 - transforms.x_scaled_range.0;
+                let dy = transforms.y_scaled_range.1 - transforms.y_scaled_range.0;
+                let (x0, x1, y0, y1) = transforms.aspect.apply_to_box(adjusted, dx, dy);
+                return PixelRect::new(x0, x1, y0, y1);
+            }
+        }
+        let current = self.pixel_box;
+        PixelRect::new(
+            current.0 + left,
+            current.1 - right,
+            current.2 + bottom,
+            current.3 - top,
+        )
+    }
+
     /// Whether a data-space point lies within both resolved axis ranges.
     #[must_use]
     pub fn contains_data(&self, x: f64, y: f64) -> bool {

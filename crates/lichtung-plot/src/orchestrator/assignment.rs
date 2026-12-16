@@ -114,6 +114,16 @@ pub(crate) struct ParentInsets {
     pub(crate) shared_alignment: [i64; 4],
 }
 
+pub(crate) fn next_assigned_gutters(
+    round: &crate::layout::kernel::FeedbackRound,
+    address: &crate::layout::ComponentAddress,
+) -> [f64; 4] {
+    let gutters = round.next_axis_gutters(address);
+    let ink = round.next_insets(address, FeedbackKind::OwnedInk);
+    let shared = round.next_insets(address, FeedbackKind::SharedAlignment);
+    std::array::from_fn(|side| gutters[side] + ink[side] + shared[side])
+}
+
 impl ParentInsets {
     pub(crate) fn consumed(
         round: &crate::layout::kernel::FeedbackRound,
@@ -133,7 +143,11 @@ impl ParentInsets {
     )]
     pub(crate) fn assigned_gutters(&self) -> [f64; 4] {
         let ink = self.owned_ink_pixels();
-        std::array::from_fn(|side| self.axis_gutter[side] as f64 / 1024.0 + ink[side])
+        std::array::from_fn(|side| {
+            self.axis_gutter[side] as f64 / 1024.0
+                + ink[side]
+                + self.shared_alignment[side] as f64 / 1024.0
+        })
     }
 
     #[expect(
