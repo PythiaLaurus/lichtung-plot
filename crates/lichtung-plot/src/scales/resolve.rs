@@ -1640,9 +1640,9 @@ pub(crate) fn validate_secondary_axes_compatible(
         (SecondaryAxisKind::Independent, SecondaryAxisKind::Independent) => {
             let oa = a.get_options();
             let ob = b.get_options();
-            if oa.scale != ob.scale {
+            if share_ticks && oa.scale != ob.scale {
                 return Err(Error::Data(
-                    "canvas secondary range group requires identical scales on independent secondary axes"
+                    "canvas secondary range group with mode='ticks' requires identical scales on independent secondary axes"
                         .into(),
                 ));
             }

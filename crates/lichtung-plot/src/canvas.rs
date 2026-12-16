@@ -3146,7 +3146,12 @@ impl Canvas {
             crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
             self.validate_shared_child(plot)?;
         }
-        for group in &self.x_range_groups {
+        for (group_index, group) in self.x_range_groups.iter().enumerate() {
+            let share = self
+                .x_range_shares
+                .get(group_index)
+                .copied()
+                .unwrap_or(crate::scales::RangeShare::Domain);
             let mut shared_scale = None;
             for &index in group {
                 if let Some((row, column)) = self.placements.grid_coord(index) {
@@ -3187,18 +3192,17 @@ impl Canvas {
                         .into(),
                     ));
                 }
-                // The current shared-x reduction operates in the prepared
-                // display coordinate space. A raw union across different
-                // transformations requires the later general axis-sharing path.
-                let scale = plot.axis_scale_spec();
-                if shared_scale.get_or_insert_with(|| scale.clone()) != &scale {
-                    return Err(Error::Data(
-                        format!(
-                            "canvas x-range group panel {} has an incompatible x-axis scale",
-                            self.placements.owner_label(index)
-                        )
-                        .into(),
-                    ));
+                if share == crate::scales::RangeShare::Ticks {
+                    let scale = plot.axis_scale_spec();
+                    if shared_scale.get_or_insert_with(|| scale.clone()) != &scale {
+                        return Err(Error::Data(
+                            format!(
+                                "canvas x-range group panel {} has an incompatible x-axis scale with mode='ticks' (identical scales required)",
+                                self.placements.owner_label(index)
+                            )
+                            .into(),
+                        ));
+                    }
                 }
             }
         }
@@ -4032,7 +4036,6 @@ impl Canvas {
                 let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> =
                     Vec::new();
                 let mut shared_y: Option<(f64, f64)> = None;
-                let mut first_scale: Option<crate::coordinates::AxisScale> = None;
                 let mut ref_spec: Option<(&crate::layout::AuthoredAxisSpec, Option<String>)> = None;
                 let mut temporal_kind: Option<crate::coordinates::time::TemporalKind> = None;
                 let mut any_temporal = false;
@@ -4069,15 +4072,6 @@ impl Canvas {
                         return Err(Error::Data(
                             format!("canvas y-range group panel {index} has a categorical y axis")
                                 .into(),
-                        ));
-                    }
-                    let y_scale = plot.y_axis_spec().scale.clone();
-                    if first_scale.get_or_insert_with(|| y_scale.clone()) != &y_scale {
-                        return Err(Error::Data(
-                            format!(
-                                "canvas y-range group panel {index} has an incompatible y-axis scale"
-                            )
-                            .into(),
                         ));
                     }
                     if let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] {
@@ -4170,6 +4164,19 @@ impl Canvas {
                         }
                     }
                 } else if let Some((lo, hi)) = shared_y {
+                    if !(lo.is_finite() && hi.is_finite() && lo < hi) {
+                        return Err(Error::Data(
+                            "axis domain must be finite and strictly ascending".into(),
+                        ));
+                    }
+                    for &index in group {
+                        let Some(plot) = self.placements.plot(index) else {
+                            continue;
+                        };
+                        plot.y_axis_spec()
+                            .scale
+                            .validate_range((lo, hi), "y-axis")?;
+                    }
                     for id in &member_ids {
                         if let Some(axes) = registry.panels[id.slot].axes.as_mut() {
                             if let Some(y_src) = axes.sources_mut().get_mut(1) {
@@ -4290,16 +4297,33 @@ impl Canvas {
                     }
                 }
                 if let Some(shared_sec) = explicit_win.or(auto_union) {
-                    if let Some(first_sec) = ref_sec {
-                        if matches!(
-                            first_sec.kind(),
+                    for &index in group {
+                        let Some(plot) = self.placements.plot(index) else {
+                            continue;
+                        };
+                        let Some(sec) = plot.get_secondary_axis_spec(axis) else {
+                            continue;
+                        };
+                        if !matches!(
+                            sec.kind(),
                             crate::coordinates::SecondaryAxisKind::Independent
                         ) {
-                            let _ = first_sec
-                                .get_options()
-                                .scale
-                                .validate_range(shared_sec, "secondary axis")?;
+                            continue;
                         }
+                        let temporal = slots[index].as_ref().is_some_and(|anchor| {
+                            let crate::orchestrator::root::CanvasAnchor::Plot(id) = anchor else {
+                                return false;
+                            };
+                            registry.panels[id.slot]
+                                .secondary_temporal
+                                .contains_key(axis)
+                        });
+                        if temporal {
+                            continue;
+                        }
+                        sec.get_options()
+                            .scale
+                            .validate_range(shared_sec, "secondary axis")?;
                     }
                     for id in &member_ids {
                         secondary_ranges_out.insert((id.slot, axis.clone()), shared_sec);

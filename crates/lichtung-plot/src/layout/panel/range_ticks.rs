@@ -6,13 +6,14 @@ const NICE_STEPS: [f64; 5] = [10.0, 5.0, 2.5, 2.0, 1.0];
 
 impl super::AuthoredAxisSpec {
     /// Pad an observed physical range before combining it with other panels.
-    /// Linear padding across several decades can make a Log10 bound negative.
+    /// Nonlinear scales expand in their own transformed coordinate space so
+    /// linear padding cannot manufacture an invalid shared scientific bound.
     pub(crate) fn physical_range(
         &self,
         observed: (f64, f64),
         axis: &str,
     ) -> crate::Result<(f64, f64)> {
-        if self.window.is_none() && self.scale.is_log10() {
+        if self.window.is_none() && self.scale.is_nonlinear() {
             return self.scale.auto_range(observed, axis);
         }
         continuous_auto_range(observed, self.window.map(super::RawWindow::pair))

@@ -2708,9 +2708,15 @@ Missing/TextPanel peers or unequal vertical footprints refuse before fonts; equa
 visible names cannot replace full raw/order/policy identity. Coordinate range groups
 name anchors only. `range_group(AxisRef::X, panels)` shares the automatic
 continuous horizontal domain and aligned gutters of its actual scientific
-members. Each member keeps its own formatting and tick policy. Explicit
-windows, categorical or incompatible scales and non-scientific content are
-inadmissible. Declared vacant slots are excluded until filled.
+members. `RangeShare::Domain` combines each member's automatic expansion in
+its own transformed scale into one raw scientific domain; members may retain
+different continuous scales, directions and tick policies, and the shared
+domain must be valid and strictly ascending for every member scale without
+clamping or approximation. Each member keeps its own transform, formatting and
+ticks. `RangeShare::Ticks` additionally requires compatible scales, breaks,
+direction and tick settings. Explicit windows, categorical, non-scientific or
+incompatible converted-secondary mappings remain inadmissible. Declared vacant
+slots are excluded until filled.
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
 
@@ -2997,9 +3003,12 @@ Split, Free, names and spanning anchors). Supported X, Y and actual independent
 secondary axes with `Domain`/`Ticks` and temporal sources use that level's
 real scientific declarations, same-round tracks/feedback, applicable gutter
 alignment, and full prefixed addresses and report paths. `Domain` shares the
-scientific window, including the union of automatic mark-ink feedback
-expansions across all mounted members while preserving each panel's projection
-and layout. `Ticks` additionally shares generated major and minor positions
+raw scientific window, including each member's scale-aware automatic expansion
+and the union of automatic mark-ink feedback expansions across all mounted
+members, while preserving each panel's scale, direction, projection and layout;
+shared domains invalid for any member scale are rejected. `Ticks` additionally
+requires compatible scales, direction, breaks and tick settings and shares
+generated major and minor positions
 and formatting: each actual mounted group, axis and assigned view generates one
 shared automatic tick plan with a shared numeric owner at the tightest actual
 plot-area span (including data aspect), and each panel consumes that plan in
