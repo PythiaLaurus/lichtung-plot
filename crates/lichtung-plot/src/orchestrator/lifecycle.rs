@@ -422,14 +422,22 @@ fn capture_winning_panel_projections(
         let mut stack: Vec<usize> = Vec::new();
         crate::data::source::reserve_source(&mut stack, roots.len())?;
         for &index in roots.iter().rev() {
+            crate::operation::check()?;
             stack.push(index);
         }
         while let Some(index) = stack.pop() {
             crate::operation::check()?;
             let node = plan.inset_plan(index);
             push_plot(level_id, &node.plot)?;
+            if !node.children.is_empty() {
+                crate::layout::fit::reserve_growth(
+                    &mut stack,
+                    node.children.len(),
+                    "winning inset projection traversal stack",
+                )?;
+            }
             for &child in node.children.iter().rev() {
-                crate::data::source::reserve_source(&mut stack, 1)?;
+                crate::operation::check()?;
                 stack.push(child);
             }
         }

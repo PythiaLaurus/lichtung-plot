@@ -62,12 +62,23 @@ impl PlotDescription {
                 inset_slots: Vec::new(),
             });
         }
+        let inset_count = steps
+            .iter()
+            .take_while(|step| matches!(step, PanelStep::Inset(_)))
+            .count();
+        let ancestor_capacity = base
+            .ancestors
+            .as_slice()
+            .len()
+            .checked_add(inset_count)
+            .ok_or_else(|| Error::Render("inset ancestor chain length overflowed".into()))?;
         let mut ancestor_ids = Vec::new();
-        crate::data::source::reserve_source(&mut ancestor_ids, base.ancestors.as_slice().len())?;
+        crate::data::source::reserve_source(&mut ancestor_ids, ancestor_capacity)?;
         ancestor_ids.extend_from_slice(base.ancestors.as_slice());
         let mut placement = base.placement.clone();
         let mut declaring_panel = base.declaring_panel.clone();
         let mut inset_slots = Vec::new();
+        crate::data::source::reserve_source(&mut inset_slots, inset_count)?;
         while let Some((PanelStep::Inset(slot), rest)) = remaining.split_first() {
             crate::operation::check()?;
             let inset = plot.payload.insets.get(*slot).ok_or_else(|| {
@@ -79,11 +90,9 @@ impl PlotDescription {
                 )
             })?;
             if !declaring_panel.is_root() {
-                crate::data::source::reserve_source(&mut ancestor_ids, 1)?;
                 ancestor_ids.push(placement);
             }
             placement = inset.identity.clone();
-            crate::data::source::reserve_source(&mut inset_slots, 1)?;
             inset_slots.push(*slot);
             declaring_panel = declaring_panel.inset(*slot);
             plot = &inset.child;

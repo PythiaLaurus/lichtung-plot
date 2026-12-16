@@ -658,7 +658,7 @@ impl PlotDescription {
             },
         )?;
         let payload = self.payload_mut();
-        crate::data::source::reserve_source(&mut payload.insets, 1)?;
+        crate::layout::fit::reserve_growth(&mut payload.insets, 1, "inset declarations")?;
         payload.insets.push(PlotInset {
             rect,
             child,

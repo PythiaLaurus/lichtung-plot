@@ -54,7 +54,7 @@ impl PlotDescription {
             }
             plot.validate_own_configuration(plot_kind)?;
             for inset in plot.insets_spec().iter().rev() {
-                crate::data::source::reserve_source(&mut stack, 1)?;
+                crate::layout::fit::reserve_growth(&mut stack, 1, "inset validation stack")?;
                 stack.push((&inset.child, inset.child.kind(), true));
             }
         }

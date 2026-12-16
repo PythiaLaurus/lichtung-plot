@@ -636,16 +636,23 @@ pub(crate) fn append_inset_report_children(
     let mut stack: Vec<(usize, bool)> = Vec::new();
     crate::data::source::reserve_source(&mut stack, roots.len())?;
     for &index in roots.iter().rev() {
+        crate::operation::check()?;
         stack.push((index, false));
     }
     while let Some((index, expanded)) = stack.pop() {
         crate::operation::checkpoint()?;
         let inset = plan.inset_plan(index);
         if !expanded {
-            crate::data::source::reserve_source(&mut stack, 1)?;
+            let additional = 1usize
+                .checked_add(inset.children.len())
+                .ok_or_else(|| Error::Render("inset report traversal depth overflowed".into()))?;
+            crate::layout::fit::reserve_growth(
+                &mut stack,
+                additional,
+                "inset report traversal stack",
+            )?;
             stack.push((index, true));
             for &child in inset.children.iter().rev() {
-                crate::data::source::reserve_source(&mut stack, 1)?;
                 stack.push((child, false));
             }
             continue;
@@ -658,17 +665,29 @@ pub(crate) fn append_inset_report_children(
             height,
         )?;
         let owner = inset.plot.panel_path.clone();
-        if let Some((_, legend)) = &inset.legend {
-            crate::data::source::reserve_source(&mut node.children, 1)?;
-            node.children
-                .push(legend.report_node(&owner, height, false)?);
-        }
+        let legend_node = match &inset.legend {
+            Some((_, legend)) => Some(legend.report_node(&owner, height, false)?),
+            None => None,
+        };
         let root_text_nodes = inset.frame.root_text.report_nodes(&owner, height)?;
-        crate::data::source::reserve_source(&mut node.children, root_text_nodes.len())?;
+        let additional = root_text_nodes
+            .len()
+            .checked_add(inset.children.len())
+            .and_then(|n| n.checked_add(usize::from(legend_node.is_some())))
+            .ok_or_else(|| Error::Render("inset report children overflowed".into()))?;
+        if additional > 0 {
+            crate::layout::fit::reserve_growth(
+                &mut node.children,
+                additional,
+                "inset report children",
+            )?;
+        }
+        if let Some(legend_node) = legend_node {
+            node.children.push(legend_node);
+        }
         node.children.extend(root_text_nodes);
         for &child in &inset.children {
             if let Some(child_node) = built.remove(&child) {
-                crate::data::source::reserve_source(&mut node.children, 1)?;
                 node.children.push(child_node);
             }
         }
@@ -678,9 +697,16 @@ pub(crate) fn append_inset_report_children(
         })?;
         built.insert(index, node);
     }
+    if !roots.is_empty() {
+        crate::layout::fit::reserve_growth(
+            &mut parent_node.children,
+            roots.len(),
+            "inset report roots",
+        )?;
+    }
     for &index in roots {
+        crate::operation::check()?;
         if let Some(node) = built.remove(&index) {
-            crate::data::source::reserve_source(&mut parent_node.children, 1)?;
             parent_node.children.push(node);
         }
     }

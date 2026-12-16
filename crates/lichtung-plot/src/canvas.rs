@@ -3496,7 +3496,7 @@ impl Canvas {
                 grid_plots.push(index);
             }
             if !source.insets_spec().is_empty() {
-                crate::data::source::reserve_source(&mut inset_parents, 1)?;
+                crate::layout::fit::reserve_growth(&mut inset_parents, 1, "Canvas inset parents")?;
                 inset_parents.push(id.clone());
             }
             slots.push(Some(crate::orchestrator::root::CanvasAnchor::Plot(id)));
@@ -4413,7 +4413,11 @@ impl Canvas {
             topologies.push(topology);
             pending_refs.push((borrowed_axes, grid_plots));
             if !node_inset_parents.is_empty() {
-                crate::data::source::reserve_source(&mut inset_parents, node_inset_parents.len())?;
+                crate::layout::fit::reserve_growth(
+                    &mut inset_parents,
+                    node_inset_parents.len(),
+                    "Canvas inset parents",
+                )?;
                 inset_parents.append(&mut node_inset_parents);
             }
         }
