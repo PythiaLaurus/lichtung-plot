@@ -238,9 +238,9 @@ impl RectAxisPosition {
         })
     }
 
-    fn resolve(&self, rect: &impl Fn(&RectRef) -> Result<Rect>) -> Result<f64> {
+    fn resolve(&self, rect: &impl Fn(&RectRef) -> Result<Rect>, fixed_origin: f64) -> Result<f64> {
         match &self.source {
-            AxisPosition::Fixed(value) => Ok(*value),
+            AxisPosition::Fixed(value) => Ok(*value + fixed_origin),
             AxisPosition::Rect {
                 reference,
                 axis,
@@ -496,11 +496,15 @@ impl PlacePoint {
             Option<&AxisRef>,
             Option<&AxisRef>,
         ) -> Result<(f64, f64)>,
+        fixed_origin: (f64, f64),
     ) -> Result<(f64, f64)> {
         let point = match &self.target {
-            PointTarget::Absolute(point) => *point,
+            PointTarget::Absolute(point) => (point.0 + fixed_origin.0, point.1 + fixed_origin.1),
             PointTarget::On(reference, anchor) => anchor.point(rect(reference)?)?,
-            PointTarget::Axes(x, y) => (x.resolve(rect)?, y.resolve(rect)?),
+            PointTarget::Axes(x, y) => (
+                x.resolve(rect, fixed_origin.0)?,
+                y.resolve(rect, fixed_origin.1)?,
+            ),
             PointTarget::Project {
                 point,
                 panel,
@@ -558,14 +562,20 @@ impl BoxTarget {
             Option<&AxisRef>,
             Option<&AxisRef>,
         ) -> Result<(f64, f64)>,
+        fixed_origin: (f64, f64),
     ) -> Result<Rect> {
         let bounds = match &self.target {
-            RectTarget::Absolute(rect) => *rect,
+            RectTarget::Absolute(rect) => Rect::new(
+                rect.left() + fixed_origin.0,
+                rect.top() + fixed_origin.1,
+                rect.width(),
+                rect.height(),
+            )?,
             RectTarget::Reference(reference) => rect(reference)?,
             RectTarget::Corners(points) => {
                 let (first, second) = points.as_ref();
-                let (left, top) = first.resolve(rect, project)?;
-                let (right, bottom) = second.resolve(rect, project)?;
+                let (left, top) = first.resolve(rect, project, fixed_origin)?;
+                let (right, bottom) = second.resolve(rect, project, fixed_origin)?;
                 Rect::new(left, top, right - left, bottom - top)?
             }
         };

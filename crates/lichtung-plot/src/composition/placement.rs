@@ -798,19 +798,18 @@ impl Placement {
         Ok(())
     }
 
-    pub(crate) fn slot_borrow(&self) -> Result<(&crate::layout::PanelPath, usize, usize)> {
+    pub(crate) fn editable_target_borrow(
+        &self,
+    ) -> Result<Option<(&crate::layout::PanelPath, usize, usize)>> {
         self.validate()?;
         if self.boundary.is_some() {
             return Err(Error::Data(
                 "a paint boundary requires a frozen base scene".into(),
             ));
         }
-        match &self.target {
+        Ok(match &self.target {
             Target::Box(target) => target.reservation_slot(),
             Target::At(_) => None,
-        }
-        .ok_or_else(|| {
-            Error::Data("an editable Canvas placement must borrow a reserved slot".into())
         })
     }
 
@@ -819,6 +818,7 @@ impl Placement {
         resolve: impl Fn(&RectRef) -> Result<Rect>,
         parent_theme: Option<&crate::Theme>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
+        raw_origin: (f64, f64),
         builds: &SharedLegendBuilds,
     ) -> Result<PlacedContent> {
         self.validate()?;
@@ -846,7 +846,7 @@ impl Placement {
         };
         let placed = match self.target {
             Target::Box(target) => {
-                let frame = target.resolve(&resolve, &project)?;
+                let frame = target.resolve(&resolve, &project, raw_origin)?;
                 let is_bare_element = matches!(
                     &self.source.0,
                     Source::Element(snap)
@@ -877,7 +877,7 @@ impl Placement {
                 )?
             }
             Target::At(target) => {
-                let point = target.resolve(&resolve, &project)?;
+                let point = target.resolve(&resolve, &project, raw_origin)?;
                 let request = match self.requested {
                     [Some(w), Some(h)] => Some(RootRequest::size(w, h)),
                     [Some(w), None] => Some(RootRequest::width(w)),

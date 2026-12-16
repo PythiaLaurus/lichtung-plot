@@ -83,6 +83,7 @@ use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
 
 pub(crate) struct OwnedCanvasPlan {
     level_id: usize,
+    content_box: PixelRect,
     grid: tracks::CanvasGridAssignment,
     axes: Vec<axis::AxisPanel>,
     plots: Vec<OwnedCanvasPlot>,
@@ -1103,6 +1104,95 @@ pub struct Canvas {
     scale_groups: Vec<crate::scales::ScaleGroup>,
 }
 
+/// Target-shorthand dispatch used by [`Canvas::panel_at`].
+#[doc(hidden)]
+pub trait CanvasPanelAt {
+    /// Apply this item and target pair to `canvas`.
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error>;
+}
+
+fn panel_at_free<I, T>(mut canvas: Canvas, item: I, target: T) -> Result<Canvas, Error>
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+    T: TryInto<crate::layout::FreePanelTarget, Error: Into<Error>>,
+{
+    let _ = canvas.place_panel_at(item, target)?;
+    Ok(canvas)
+}
+
+impl<I> CanvasPanelAt for (I, crate::layout::LayoutRect)
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        panel_at_free(canvas, item, target)
+    }
+}
+
+impl<I> CanvasPanelAt for (I, &crate::layout::LayoutRect)
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        panel_at_free(canvas, item, target)
+    }
+}
+
+impl<I> CanvasPanelAt for (I, crate::layout::FreePanelTarget)
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        panel_at_free(canvas, item, target)
+    }
+}
+
+impl<I> CanvasPanelAt for (I, (f64, f64, f64, f64))
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        panel_at_free(canvas, item, target)
+    }
+}
+
+impl<I, S, R> CanvasPanelAt for (I, (S, R))
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+    S: AsRef<str>,
+    R: TryInto<crate::layout::LayoutRect>,
+    R::Error: Into<Error>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        panel_at_free(canvas, item, target)
+    }
+}
+
+impl<I> CanvasPanelAt for (I, crate::layout::PlacePoint)
+where
+    I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        canvas.panel_placement(crate::composition::Placement::at(item, target)?)
+    }
+}
+
+impl<I> CanvasPanelAt for (I, crate::layout::BoxTarget)
+where
+    I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
+{
+    fn place(self, canvas: Canvas) -> Result<Canvas, Error> {
+        let (item, target) = self;
+        canvas.panel_placement(crate::composition::Placement::boxed(item, target)?)
+    }
+}
+
 impl Canvas {
     /// Replace a guide role's layout default for Shared and independent Canvas guides.
     #[must_use]
@@ -1578,19 +1668,21 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Place native content at an explicit [`crate::layout::LayoutRect`].
+    /// Place native content at an explicit free-panel rectangle or as a
+    /// placement-target shorthand.
     ///
-    /// `target` accepts a [`crate::layout::LayoutRect`] directly or a
-    /// `(name, rect)` pair. Works on [`Self::free`], [`Self::grid`], and
-    /// [`Self::split`]; free panels paint in declaration order on top of any
-    /// grid content and clip to their assigned box.
-    pub fn panel_at(
-        mut self,
-        item: impl TryInto<PanelContent, Error: Into<Error>>,
-        target: impl TryInto<crate::layout::FreePanelTarget, Error: Into<Error>>,
-    ) -> Result<Self, Error> {
-        let _ = self.place_panel_at(item, target)?;
-        Ok(self)
+    /// A [`crate::layout::LayoutRect`], `(name, rect)` pair, or
+    /// [`crate::layout::FreePanelTarget`] retains its existing free-panel
+    /// meaning. A [`crate::layout::PlacePoint`] is shorthand for
+    /// [`Self::panel_placement`] with [`crate::composition::Placement::at`],
+    /// and a [`crate::layout::BoxTarget`] is shorthand for the same operation
+    /// with [`crate::composition::Placement::boxed`]. The shorthand shares
+    /// the complete placement validation, preparation, and paint-order model.
+    pub fn panel_at<I, T>(self, item: I, target: T) -> Result<Self, Error>
+    where
+        (I, T): CanvasPanelAt,
+    {
+        (item, target).place(self)
     }
 
     /// Place native content at an explicit [`crate::layout::LayoutRect`] without
@@ -1696,8 +1788,9 @@ impl Canvas {
         &mut self,
         placement: crate::composition::Placement,
     ) -> Result<(), Error> {
-        let (owner, row, column) = placement.slot_borrow()?;
-        self.resolve_reserved_slot(owner, row, column)?;
+        if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+            self.resolve_reserved_slot(owner, row, column)?;
+        }
         let items = Arc::make_mut(&mut self.slot_placements);
         crate::data::source::reserve_source(items, 1)?;
         items.push(placement);
@@ -1781,9 +1874,12 @@ impl Canvas {
         &self,
         placement: &crate::composition::Placement,
     ) -> Result<Option<&Theme>, Error> {
-        let (owner, row, column) = placement.slot_borrow()?;
-        self.resolve_reserved_slot(owner, row, column)
-            .map(|(_, theme)| theme)
+        if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+            self.resolve_reserved_slot(owner, row, column)
+                .map(|(_, theme)| theme)
+        } else {
+            Ok(self.get_theme().or(self.get_default_theme()))
+        }
     }
 
     pub(crate) fn slot_placements(&self) -> &[crate::composition::Placement] {
@@ -2732,8 +2828,9 @@ impl Canvas {
 
     fn validate_slot_placements(&self) -> Result<(), Error> {
         for placement in self.slot_placements.iter() {
-            let (owner, row, column) = placement.slot_borrow()?;
-            self.resolve_reserved_slot(owner, row, column)?;
+            if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+                self.resolve_reserved_slot(owner, row, column)?;
+            }
         }
         Ok(())
     }
@@ -4177,11 +4274,19 @@ impl Canvas {
             RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
         };
         let builds = scope.root.operation.legend_builds.clone();
+        let content_box = context.report.canvas_content_box(&prefix)?;
+        let raw_origin = (content_box.left(), content_box.top());
         for (index, placement) in self.slot_placements.iter().enumerate() {
             crate::operation::checkpoint()?;
-            let (local_owner, row, column) = placement.slot_borrow()?;
-            let full_owner = prefix.prefixed(local_owner);
-            let (_, theme) = root_canvas.resolve_reserved_slot(&full_owner, row, column)?;
+            let slot = placement.editable_target_borrow()?;
+            let full_owner = slot.map(|(owner, _, _)| prefix.prefixed(owner));
+            let theme = if let (Some(full_owner), Some((_, row, column))) = (&full_owner, slot) {
+                root_canvas
+                    .resolve_reserved_slot(full_owner, row, column)?
+                    .1
+            } else {
+                root_canvas.resolve_canvas_owner_with_theme(&prefix)?.1
+            };
             let fallback;
             let parent_theme = if let Some(theme) = theme {
                 theme
@@ -4193,20 +4298,10 @@ impl Canvas {
                 placement
                     .clone()
                     .prepare(
-                        |reference| {
-                            let (owner, row, column) = reference.reservation_slot().ok_or_else(|| {
-                                Error::Data(
-                                    "an editable Canvas placement must borrow a reserved slot"
-                                        .into(),
-                                )
-                            })?;
-                            let owner = prefix.prefixed(owner);
-                            let target = crate::layout::RectRef::slot(row, column)
-                                .slot_owner(owner)?;
-                            context.report.rect(&target)
-                        },
+                        |reference| context.report.rect(&reference.prefixed(&prefix)),
                         Some(parent_theme),
                         Some(base as &dyn crate::elements::drawn::PlacementBase),
+                        raw_origin,
                         &builds,
                     )
                     .map_err(|error| {
@@ -4248,10 +4343,14 @@ impl Canvas {
             if placed_content.is_empty() {
                 continue;
             }
-            let owner = context
-                .report
-                .canonical_panel(&full_owner)?
-                .panel(row, column);
+            let owner = if let (Some(full_owner), Some((_, row, column))) = (&full_owner, slot) {
+                context
+                    .report
+                    .canonical_panel(full_owner)?
+                    .panel(row, column)
+            } else {
+                prefix.clone()
+            };
             let role = if placed_content.is_frozen() {
                 PaintRole::FrozenPanel
             } else {
@@ -4317,9 +4416,12 @@ impl Canvas {
         }
         let mut fallback = None;
         for placement in self.slot_placements.iter() {
-            let (owner, row, column) = placement.slot_borrow()?;
-            let (_, effective) = self.resolve_reserved_slot(owner, row, column)?;
-            let parent = match effective {
+            let theme = if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+                self.resolve_reserved_slot(owner, row, column)?.1
+            } else {
+                self.get_theme().or(self.get_default_theme())
+            };
+            let parent = match theme {
                 Some(theme) => theme,
                 None => fallback.get_or_insert_with(Theme::publication),
             };
@@ -6411,6 +6513,7 @@ impl Canvas {
         drop(all_cells);
         let content = OwnedCanvasPlan {
             level_id: root.level_id(),
+            content_box: outer,
             grid,
             axes,
             plots: panels,

@@ -204,9 +204,18 @@ fn render_scene_captured(
                     .expect("resolved slot placement parent theme");
                 (placement, theme)
             });
+            let content_box = frozen
+                .plan()
+                .layout_report
+                .as_ref()
+                .ok_or_else(|| {
+                    Error::Render("prepared Canvas has no accepted layout report".into())
+                })?
+                .canvas_content_box(&PanelPath::root())?;
             scene = crate::composition::append_slot_placements(
                 crate::Output::new(scene),
                 themed,
+                (content_box.left(), content_box.top()),
                 builds,
             )?;
             if let (Some(pb), Some(comp)) = (pick_builder.as_mut(), scene.composition()) {
