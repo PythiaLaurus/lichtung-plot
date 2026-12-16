@@ -174,6 +174,7 @@ const PATH_SEGMENTS: &[grammar::Field] = &[
             grammar::pair(ctx.reference::<usize>()),
         ])
     }),
+    grammar::optional::<usize>("free_panel"),
     grammar::custom("facet", false, |ctx| {
         grammar::any_of([
             ctx.reference::<RawKey>(),
@@ -190,7 +191,7 @@ impl Codec for PanelPath {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         let segments = grammar::with(
             grammar::record(ctx, PATH_SEGMENTS),
-            grammar::exclusive(&["panel", "facet", "matrix", "marginal"]),
+            grammar::exclusive(&["panel", "free_panel", "facet", "matrix", "marginal"]),
         );
         grammar::any_of([
             ctx.reference::<String>(),
@@ -269,6 +270,7 @@ impl Codec for PanelPath {
                         path.panel(row, column)
                     }
                 }
+                "free_panel" => path.free_panel(usize::decode(value, None)?),
                 "facet" => {
                     let cell = if value.get("row").is_some() || value.get("column").is_some() {
                         let fields = grammar::record_fields(value, PATH_FACET_FIELDS)?;
@@ -347,6 +349,7 @@ const RECT_SLOT: &[grammar::Field] = &[
     grammar::custom("role", true, |_| grammar::literal("slot")),
     grammar::mandatory::<usize>("row"),
     grammar::mandatory::<usize>("column"),
+    grammar::optional::<PanelPath>("owner"),
 ];
 
 pub(crate) fn slot_reference_schema(ctx: &mut Schema) -> serde_json::Value {
@@ -386,9 +389,12 @@ impl Codec for RectRef {
         let mut fields = InlineTable::new();
         let role = match &self.0 {
             RefKind::Viewport => LayoutRole::Viewport,
-            RefKind::Slot(row, column) => {
+            RefKind::Slot { owner, row, column } => {
                 fields.insert("row", row.encode());
                 fields.insert("column", column.encode());
+                if !owner.is_root() {
+                    fields.insert("owner", owner.encode());
+                }
                 fields.insert("role", "slot".into());
                 return fields.into();
             }
@@ -414,10 +420,10 @@ impl Codec for RectRef {
         let fields = table(item, &["role", "row", "column", "owner", "index"])?;
         if field::<String>(fields, "role", None)? == "slot" {
             grammar::record_fields(item, RECT_SLOT)?;
-            return Ok(Self::slot(
-                field(fields, "row", None)?,
-                field(fields, "column", None)?,
-            ));
+            let row = field(fields, "row", None)?;
+            let column = field(fields, "column", None)?;
+            let owner = field(fields, "owner", Some(PanelPath::root()))?;
+            return Self::slot(row, column).slot_owner(owner);
         }
         let role = field::<LayoutRole>(fields, "role", None)?;
         let owner = field(fields, "owner", Some(PanelPath::root()))?;

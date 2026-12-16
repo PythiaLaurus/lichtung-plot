@@ -1266,22 +1266,106 @@ impl Canvas {
         &mut self,
         placement: crate::composition::Placement,
     ) -> Result<(), Error> {
-        let (row, column) = placement.slot_borrow()?;
-        if row >= self.rows
-            || column >= self.columns
-            || self
-                .placements
-                .reservation(row * self.columns + column)
-                .is_none()
-        {
-            return Err(Error::Data(
-                format!("Canvas cell ({row}, {column}) is not an actual reserved anchor").into(),
-            ));
-        }
+        let (owner, row, column) = placement.slot_borrow()?;
+        self.resolve_reserved_slot(owner, row, column)?;
         let items = Arc::make_mut(&mut self.slot_placements);
         crate::data::source::reserve_source(items, 1)?;
         items.push(placement);
         Ok(())
+    }
+
+    pub(crate) fn resolve_canvas_owner(&self, owner: &PanelPath) -> Result<&Self, Error> {
+        let mut current = self;
+        for step in owner.steps() {
+            let index = current.placements.resolve_step(step)?;
+            current = current.placements.canvas(index).ok_or_else(|| {
+                Error::Data(
+                    format!(
+                        "Canvas panel {} is not a nested Canvas grid",
+                        current.placements.owner_label(index)
+                    )
+                    .into(),
+                )
+            })?;
+        }
+        Ok(current)
+    }
+
+    pub(crate) fn resolve_reserved_slot(
+        &self,
+        owner: &PanelPath,
+        row: usize,
+        column: usize,
+    ) -> Result<&Self, Error> {
+        let target = self.resolve_canvas_owner(owner)?;
+        if !target.placements.is_grid() {
+            return Err(Error::Data(
+                "Canvas::free() has no grid cells for reserved-slot placement".into(),
+            ));
+        }
+        if row >= target.rows || column >= target.columns {
+            return Err(Error::Data(
+                format!("Canvas cell ({row}, {column}) is not an actual reserved anchor").into(),
+            ));
+        }
+        if let Some(anchor) = target.placements.anchor(row, column) {
+            let expected = row * target.columns + column;
+            if anchor != expected {
+                let footprint = target
+                    .placements
+                    .footprint(anchor)
+                    .expect("occupied anchor");
+                return Err(Error::Data(
+                    format!(
+                        "Canvas cell ({row}, {column}) is covered by anchor ({}, {})",
+                        footprint.row, footprint.column
+                    )
+                    .into(),
+                ));
+            }
+            if target.placements.reservation(anchor).is_some() {
+                return Ok(target);
+            }
+            if target.placements.vacant(anchor) {
+                return Err(Error::Data(
+                    format!(
+                        "Canvas cell ({row}, {column}) is a vacant template slot, not an actual reserved anchor"
+                    )
+                    .into(),
+                ));
+            }
+        }
+        Err(Error::Data(
+            format!("Canvas cell ({row}, {column}) is not an actual reserved anchor").into(),
+        ))
+    }
+
+    pub(crate) fn effective_owner_theme(&self, owner: &PanelPath) -> Option<&Theme> {
+        let mut current = self;
+        let mut theme = current.get_theme().or(current.get_default_theme());
+        for step in owner.steps() {
+            let Ok(index) = current.placements.resolve_step(step) else {
+                break;
+            };
+            let Some(child) = current.placements.canvas(index) else {
+                break;
+            };
+            current = child;
+            if let Some(child_theme) = current.get_theme().or(current.get_default_theme()) {
+                theme = Some(child_theme);
+            }
+        }
+        theme
+    }
+
+    pub(crate) fn slot_placement_theme(
+        &self,
+        placement: &crate::composition::Placement,
+    ) -> Option<&Theme> {
+        let Ok((owner, _, _)) = placement.slot_borrow() else {
+            return self.get_theme().or(self.get_default_theme());
+        };
+        self.effective_owner_theme(owner)
     }
 
     pub(crate) fn slot_placements(&self) -> &[crate::composition::Placement] {
@@ -2548,6 +2632,10 @@ impl Canvas {
         }
         let _ = self.reconcile_all_scale_groups(&self.scale_groups)?;
         self.validate_row_titles()?;
+        for placement in self.slot_placements.iter() {
+            let (owner, row, column) = placement.slot_borrow()?;
+            self.resolve_reserved_slot(owner, row, column)?;
+        }
         Ok(bands)
     }
 
@@ -3725,21 +3813,10 @@ impl Canvas {
             })?;
         }
         let fallback = Theme::publication();
-        let parent = self
-            .get_theme()
-            .or(self.get_default_theme())
-            .unwrap_or(&fallback);
         for placement in self.slot_placements.iter() {
-            let (row, column) = placement.slot_borrow()?;
-            if self
-                .placements
-                .reservation(row * self.columns + column)
-                .is_none()
-            {
-                return Err(Error::Data(
-                    "floating placement requires an actual reservation".into(),
-                ));
-            }
+            let (owner, row, column) = placement.slot_borrow()?;
+            self.resolve_reserved_slot(owner, row, column)?;
+            let parent = self.effective_owner_theme(owner).unwrap_or(&fallback);
             placement.check_recipe_science(Some(parent))?;
         }
         Ok(())

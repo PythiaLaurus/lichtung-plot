@@ -157,19 +157,21 @@ fn render_scene_captured(
     };
     if let RootSource::Canvas(canvas) = source {
         if !canvas.slot_placements().is_empty() {
-            let theme = canvas.get_theme().or(canvas.get_default_theme());
-            let publication;
-            let theme = if let Some(theme) = theme {
-                theme
-            } else {
-                publication = crate::Theme::publication();
-                &publication
-            };
-            scene = crate::composition::append_slot_placements(
-                crate::Output::new(scene),
-                canvas.slot_placements(),
-                theme,
-            )?;
+            let needs_fallback = canvas
+                .slot_placements()
+                .iter()
+                .any(|placement| canvas.slot_placement_theme(placement).is_none());
+            let fallback = needs_fallback.then(crate::Theme::publication);
+            let mut themed = Vec::new();
+            crate::data::source::reserve_source(&mut themed, canvas.slot_placements().len())?;
+            for placement in canvas.slot_placements() {
+                let theme = canvas
+                    .slot_placement_theme(placement)
+                    .or(fallback.as_ref())
+                    .expect("resolved slot placement parent theme");
+                themed.push((placement.clone(), theme));
+            }
+            scene = crate::composition::append_slot_placements(crate::Output::new(scene), themed)?;
             if let (Some(pb), Some(comp)) = (pick_builder.as_mut(), scene.composition()) {
                 use crate::render::backend::Backend as _;
                 for placement in &comp.placements {

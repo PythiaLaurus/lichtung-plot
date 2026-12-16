@@ -358,10 +358,19 @@ impl BoxTarget {
         Ok(result)
     }
 
-    pub(crate) fn reservation_anchor(&self) -> Option<(usize, usize)> {
+    pub(crate) fn reservation_slot(&self) -> Option<(&super::PanelPath, usize, usize)> {
         match &self.target {
-            RectTarget::Reference(reference) => reference.reservation_anchor(),
+            RectTarget::Reference(reference) => reference.reservation_slot(),
             _ => None,
+        }
+    }
+
+    pub(crate) fn set_slot_owner(&mut self, owner: super::PanelPath) -> Result<()> {
+        match &mut self.target {
+            RectTarget::Reference(reference) => reference.set_slot_owner(owner),
+            _ => Err(Error::Data(
+                "Placement::slot_owner is only valid on a reserved-slot placement".into(),
+            )),
         }
     }
 }
