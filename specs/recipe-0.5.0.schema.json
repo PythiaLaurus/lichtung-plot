@@ -13536,6 +13536,12 @@
                   "type": "object"
                 }
               ]
+            },
+            "x_axis": {
+              "$ref": "#/$defs/AxisRef"
+            },
+            "y_axis": {
+              "$ref": "#/$defs/AxisRef"
             }
           },
           "required": [

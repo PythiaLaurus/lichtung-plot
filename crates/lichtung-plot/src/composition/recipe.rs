@@ -504,7 +504,7 @@ pub(crate) fn capture_content(
     if let Some(origin) = &source.1 {
         let role = match &source.0 {
             Source::Fixed(FixedSource::Image(_)) => "asset",
-            Source::Fixed(FixedSource::Frozen(_) | FixedSource::Empty) | Source::Drawn(_) => {
+            Source::Fixed(FixedSource::Frozen { .. } | FixedSource::Empty) | Source::Drawn(_) => {
                 "frozen"
             }
             _ => "native",
@@ -616,6 +616,11 @@ fn validate_element_snapshot_portability(
     match snapshot {
         crate::elements::ElementSnapshot::Element(el) => {
             el.visit_text(&mut crate::Text::validate_content)?;
+            if el.has_component_layout_in_tree() {
+                return Err(invalid(format!(
+                    "{path}: non-portable responsive Element group layout cannot be exported in a portable recipe"
+                )));
+            }
             if el.has_custom_callback() {
                 return Err(invalid(format!(
                     "{path}: non-portable Element.custom build callback cannot be exported in a portable recipe"
@@ -625,6 +630,11 @@ fn validate_element_snapshot_portability(
         crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
             crate::elements::LayerDeclaration::Authored(al) => {
                 for element in &al.elements {
+                    if element.has_component_layout_in_tree() {
+                        return Err(invalid(format!(
+                            "{path}: non-portable responsive Element group layout cannot be exported in a portable recipe"
+                        )));
+                    }
                     element.visit_text(&mut crate::Text::validate_content)?;
                 }
                 if let crate::elements::LayerKey::Label(text) = &al.layer_key {
@@ -670,7 +680,7 @@ fn capture_fixed(
             };
             fields.insert("asset", value);
         }
-        FixedSource::Frozen(_) | FixedSource::Empty => {
+        FixedSource::Frozen { .. } | FixedSource::Empty => {
             fields.insert("frozen", context.independent("frozen"));
         }
     }
@@ -710,7 +720,7 @@ impl FixedOptions {
     pub(crate) fn admit(self, source: FixedSource) -> Result<FixedPanel> {
         let mut panel = match source {
             FixedSource::Image(asset) => PanelImage::from(asset),
-            FixedSource::Frozen(output) => PanelImage::from(output),
+            FixedSource::Frozen { output, .. } => PanelImage::from(output),
             FixedSource::Empty => PanelImage::from(crate::elements::DrawnElement::empty(
                 crate::layout::PanelPath::root(),
                 crate::elements::LayerSlot::Added(0),
