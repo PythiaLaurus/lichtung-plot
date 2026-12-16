@@ -809,6 +809,25 @@ impl PyLegend {
         Ok((self.native.clone(), self.callback_roots(py)?))
     }
 
+    pub(crate) fn component_snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Legend, Vec<CallbackRoots>)> {
+        let mut roots = Vec::new();
+        roots
+            .try_reserve(self.roots.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for group in &self.roots {
+            callbacks::ensure_live(py, group)?;
+            roots.push(callbacks::clone_roots(py, group)?);
+        }
+        Ok((self.native.clone(), roots))
+    }
+
+    pub(crate) fn from_parts(native: Legend, roots: Vec<CallbackRoots>) -> Self {
+        Self { native, roots }
+    }
+
     pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
         let content = PanelContent::from(&self.native);
         let roots = self.callback_roots(py)?;
@@ -1576,6 +1595,10 @@ impl PyLegendSymbol {
         ))
     }
 
+    pub(crate) fn from_parts(native: LegendSymbol, roots: CallbackRoots) -> Self {
+        Self { native, roots }
+    }
+
     pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
         let (native, roots) = self.snapshot(py)?;
         let content = PanelContent::try_from(&native).map_err(crate::native_error)?;
@@ -1781,6 +1804,10 @@ impl PyLegendEntry {
         ))
     }
 
+    pub(crate) fn from_parts(native: LegendEntry, roots: CallbackRoots) -> Self {
+        Self { native, roots }
+    }
+
     pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
         let (native, roots) = self.snapshot(py)?;
         let content = PanelContent::try_from(&native).map_err(crate::native_error)?;
@@ -1848,6 +1875,10 @@ impl PyLegendGroup {
             self.native.clone(),
             callbacks::clone_roots(py, &self.roots)?,
         ))
+    }
+
+    pub(crate) fn from_parts(native: LegendGroup, roots: CallbackRoots) -> Self {
+        Self { native, roots }
     }
 
     pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {

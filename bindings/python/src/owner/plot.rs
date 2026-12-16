@@ -26,10 +26,12 @@ use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
 use crate::values::numeric::{
     PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks,
 };
+use crate::values::text_owners::PyTextPanel;
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
-    PyHistogramGeometry, PyInteractionStyle, PyLabels, PyRaincloudGeometry,
-    PySignificanceMarkStyle, PyTextLayout, PyTextPosition, PyTheme, TextIntent,
+    PyHistogramGeometry, PyInteractionStyle, PyLabels, PyLegend, PyLegendEntry, PyLegendGroup,
+    PyLegendSymbol, PyRaincloudGeometry, PySignificanceMarkStyle, PyText, PyTextLayout,
+    PyTextPosition, PyTheme, TextIntent,
 };
 
 fn numeric_target(
@@ -305,6 +307,27 @@ macro_rules! apply_label {
         }
         plot
     }};
+}
+
+fn rail_component_options(
+    stored: Option<core::layout::ComponentOptions>,
+    explicit: bool,
+    side: Option<core::coordinates::AxisSide>,
+    gap: Option<f64>,
+) -> PyResult<Option<core::layout::ComponentOptions>> {
+    if !explicit {
+        return Ok(stored);
+    }
+    let Some(side) = side.or_else(|| stored.map(|options| options.get_side())) else {
+        return Ok(None);
+    };
+    let gap = gap
+        .or_else(|| stored.map(|options| options.get_gap()))
+        .unwrap_or(0.0);
+    core::layout::ComponentOptions::side(side)
+        .gap(gap)
+        .map(Some)
+        .map_err(crate::native_error)
 }
 
 fn attach_component_native(
@@ -3239,6 +3262,10 @@ owner_api! {
         ))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one public attachment entry snapshots every supported declaration kind before native validation and commit"
+    )]
     #[pyo3(signature = (item, *, side=None, gap=None))]
     fn component(
         slf: &Bound<'_, Self>,
@@ -3274,9 +3301,55 @@ owner_api! {
                 roots: Vec::new(),
                 options: None,
             }
+        } else if let Ok(text) = item.extract::<PyRef<'_, PyText>>() {
+            let native = text.native.clone();
+            drop(text);
+            ComponentSnapshot::Text {
+                native,
+                options: None,
+            }
+        } else if let Ok(panel) = item.extract::<PyRef<'_, PyTextPanel>>() {
+            let native = panel.native.clone();
+            drop(panel);
+            ComponentSnapshot::TextPanel {
+                native,
+                options: None,
+            }
+        } else if let Ok(legend) = item.extract::<PyRef<'_, PyLegend>>() {
+            let (native, roots) = legend.component_snapshot(py)?;
+            drop(legend);
+            ComponentSnapshot::Legend {
+                native,
+                roots,
+                options: None,
+            }
+        } else if let Ok(group) = item.extract::<PyRef<'_, PyLegendGroup>>() {
+            let (native, roots) = group.snapshot(py)?;
+            drop(group);
+            ComponentSnapshot::LegendGroup {
+                native,
+                roots,
+                options: None,
+            }
+        } else if let Ok(entry) = item.extract::<PyRef<'_, PyLegendEntry>>() {
+            let (native, roots) = entry.snapshot(py)?;
+            drop(entry);
+            ComponentSnapshot::LegendEntry {
+                native,
+                roots,
+                options: None,
+            }
+        } else if let Ok(symbol) = item.extract::<PyRef<'_, PyLegendSymbol>>() {
+            let (native, roots) = symbol.snapshot(py)?;
+            drop(symbol);
+            ComponentSnapshot::LegendSymbol {
+                native,
+                roots,
+                options: None,
+            }
         } else {
             return Err(PyTypeError::new_err(
-                "Plot.component expects a coordinates.GridLines, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or layout.PlotComponent",
+                "Plot.component expects a coordinates.GridLines, Element, Path2D, Polygon, MultiPolygon, Geometry2D, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, or layout.PlotComponent",
             ));
         };
         let explicit_side = side
@@ -3292,30 +3365,75 @@ owner_api! {
                         explicit_side.unwrap_or(core::coordinates::AxisSide::Right),
                     )
                 });
-                (component, ComponentRoots::grid_lines(roots), options)
+                (component, ComponentRoots::GridLines(roots), options)
             }
             ComponentSnapshot::Element {
                 native,
                 roots,
                 options: stored,
             } => {
-                let options = if explicit {
-                    explicit_side
-                        .or_else(|| stored.map(|options| options.get_side()))
-                        .map(|side| {
-                            let gap = gap
-                                .or_else(|| stored.map(|options| options.get_gap()))
-                                .unwrap_or(0.0);
-                            core::layout::ComponentOptions::side(side).gap(gap)
-                        })
-                        .transpose()
-                        .map_err(crate::native_error)?
-                } else {
-                    stored
-                };
+                let options = rail_component_options(stored, explicit, explicit_side, gap)?;
                 let component = core::layout::PlotComponent::try_from(*native)
                     .map_err(crate::native_error)?;
-                (component, ComponentRoots::element(roots), options)
+                (component, ComponentRoots::Element(roots), options)
+            }
+            ComponentSnapshot::Text {
+                native,
+                options: stored,
+            } => {
+                let options = rail_component_options(stored, explicit, explicit_side, gap)?;
+                let component = core::layout::PlotComponent::try_from(native)
+                    .map_err(crate::native_error)?;
+                (component, ComponentRoots::Text, options)
+            }
+            ComponentSnapshot::TextPanel {
+                native,
+                options: stored,
+            } => {
+                let options = rail_component_options(stored, explicit, explicit_side, gap)?;
+                let component = core::layout::PlotComponent::try_from(native)
+                    .map_err(crate::native_error)?;
+                (component, ComponentRoots::TextPanel, options)
+            }
+            ComponentSnapshot::Legend {
+                native,
+                roots,
+                options: stored,
+            } => {
+                let options = rail_component_options(stored, explicit, explicit_side, gap)?;
+                let component = core::layout::PlotComponent::try_from(native)
+                    .map_err(crate::native_error)?;
+                (component, ComponentRoots::Legend(roots), options)
+            }
+            ComponentSnapshot::LegendGroup {
+                native,
+                roots,
+                options: stored,
+            } => {
+                let options = rail_component_options(stored, explicit, explicit_side, gap)?;
+                let component = core::layout::PlotComponent::try_from(native)
+                    .map_err(crate::native_error)?;
+                (component, ComponentRoots::LegendGroup(roots), options)
+            }
+            ComponentSnapshot::LegendEntry {
+                native,
+                roots,
+                options: stored,
+            } => {
+                let options = rail_component_options(stored, explicit, explicit_side, gap)?;
+                let component = core::layout::PlotComponent::try_from(native)
+                    .map_err(crate::native_error)?;
+                (component, ComponentRoots::LegendEntry(roots), options)
+            }
+            ComponentSnapshot::LegendSymbol {
+                native,
+                roots,
+                options: stored,
+            } => {
+                let options = rail_component_options(stored, explicit, explicit_side, gap)?;
+                let component = core::layout::PlotComponent::try_from(native)
+                    .map_err(crate::native_error)?;
+                (component, ComponentRoots::LegendSymbol(roots), options)
             }
         };
         let expected = {
@@ -3326,6 +3444,10 @@ owner_api! {
         Self::commit_component(slf, &expected, Arc::new(incoming), roots)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one readback entry maps every native component kind to its isolated snapshot and roots"
+    )]
     fn get_components<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let native = native_snapshot(self.native.as_ref())?;
         let views = all_families!(call_configs, native.as_ref(), config =>
@@ -3339,42 +3461,163 @@ owner_api! {
         items
             .try_reserve(views.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let rail_options = |side: Option<core::coordinates::AxisSide>, gap: f64| {
+            let side = side.ok_or_else(|| {
+                PyRuntimeError::new_err("plot component is missing its rail side")
+            })?;
+            core::layout::ComponentOptions::side(side)
+                .gap(gap)
+                .map_err(crate::native_error)
+        };
         for (index, view) in views.into_iter().enumerate() {
             let root = self.roots.component_roots(index).ok_or_else(|| {
                 PyRuntimeError::new_err(
                     "plot component declarations do not match retained callback roots",
                 )
             })?;
+            let options = || rail_options(view.get_side(), view.get_gap());
             if let Some(declaration) = view.get_grid_lines() {
-                let roots = root.grid_roots().ok_or_else(|| {
-                    PyRuntimeError::new_err("plot component kinds do not match retained callback roots")
-                })?;
+                let ComponentRoots::GridLines(roots) = root else {
+                    return Err(PyRuntimeError::new_err(
+                        "plot component kinds do not match retained callback roots",
+                    ));
+                };
                 items.push(
                     Py::new(
                         py,
-                        PyPlotComponent::grid_lines(declaration.clone(), roots.snapshot(py)?),
+                        PyPlotComponent::from_snapshot(ComponentSnapshot::GridLines {
+                            native: declaration.clone(),
+                            roots: roots.snapshot(py)?,
+                        }),
                     )?
                     .into_any(),
                 );
             } else if let Some(declaration) = view.get_element() {
                 let roots = root.element_roots().ok_or_else(|| {
-                    PyRuntimeError::new_err("plot component kinds do not match retained callback roots")
-                })?;
-                let side = view.get_side().ok_or_else(|| {
-                    PyRuntimeError::new_err("plot element component is missing its rail side")
+                    PyRuntimeError::new_err(
+                        "plot component kinds do not match retained callback roots",
+                    )
                 })?;
                 callbacks::ensure_live(py, roots)?;
-                let options = core::layout::ComponentOptions::side(side)
-                    .gap(view.get_gap())
-                    .map_err(crate::native_error)?;
                 items.push(
                     Py::new(
                         py,
-                        PyPlotComponent::element(
-                            declaration.clone(),
-                            callbacks::clone_roots(py, roots)?,
-                            options,
-                        ),
+                        PyPlotComponent::from_snapshot(ComponentSnapshot::Element {
+                            native: Box::new(declaration.clone()),
+                            roots: callbacks::clone_roots(py, roots)?,
+                            options: Some(options()?),
+                        }),
+                    )?
+                    .into_any(),
+                );
+            } else if let Some(declaration) = view.get_text() {
+                if !matches!(root, ComponentRoots::Text) {
+                    return Err(PyRuntimeError::new_err(
+                        "plot component kinds do not match retained callback roots",
+                    ));
+                }
+                items.push(
+                    Py::new(
+                        py,
+                        PyPlotComponent::from_snapshot(ComponentSnapshot::Text {
+                            native: declaration.clone(),
+                            options: Some(options()?),
+                        }),
+                    )?
+                    .into_any(),
+                );
+            } else if let Some(declaration) = view.get_text_panel() {
+                if !matches!(root, ComponentRoots::TextPanel) {
+                    return Err(PyRuntimeError::new_err(
+                        "plot component kinds do not match retained callback roots",
+                    ));
+                }
+                items.push(
+                    Py::new(
+                        py,
+                        PyPlotComponent::from_snapshot(ComponentSnapshot::TextPanel {
+                            native: declaration.clone(),
+                            options: Some(options()?),
+                        }),
+                    )?
+                    .into_any(),
+                );
+            } else if let Some(declaration) = view.get_legend() {
+                let ComponentRoots::Legend(roots) = root else {
+                    return Err(PyRuntimeError::new_err(
+                        "plot component kinds do not match retained callback roots",
+                    ));
+                };
+                let mut copied = Vec::new();
+                copied
+                    .try_reserve(roots.len())
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                for group in roots {
+                    callbacks::ensure_live(py, group)?;
+                    copied.push(callbacks::clone_roots(py, group)?);
+                }
+                items.push(
+                    Py::new(
+                        py,
+                        PyPlotComponent::from_snapshot(ComponentSnapshot::Legend {
+                            native: declaration.clone(),
+                            roots: copied,
+                            options: Some(options()?),
+                        }),
+                    )?
+                    .into_any(),
+                );
+            } else if let Some(declaration) = view.get_legend_group() {
+                let ComponentRoots::LegendGroup(roots) = root else {
+                    return Err(PyRuntimeError::new_err(
+                        "plot component kinds do not match retained callback roots",
+                    ));
+                };
+                callbacks::ensure_live(py, roots)?;
+                items.push(
+                    Py::new(
+                        py,
+                        PyPlotComponent::from_snapshot(ComponentSnapshot::LegendGroup {
+                            native: declaration.clone(),
+                            roots: callbacks::clone_roots(py, roots)?,
+                            options: Some(options()?),
+                        }),
+                    )?
+                    .into_any(),
+                );
+            } else if let Some(declaration) = view.get_legend_entry() {
+                let ComponentRoots::LegendEntry(roots) = root else {
+                    return Err(PyRuntimeError::new_err(
+                        "plot component kinds do not match retained callback roots",
+                    ));
+                };
+                callbacks::ensure_live(py, roots)?;
+                items.push(
+                    Py::new(
+                        py,
+                        PyPlotComponent::from_snapshot(ComponentSnapshot::LegendEntry {
+                            native: declaration.clone(),
+                            roots: callbacks::clone_roots(py, roots)?,
+                            options: Some(options()?),
+                        }),
+                    )?
+                    .into_any(),
+                );
+            } else if let Some(declaration) = view.get_legend_symbol() {
+                let ComponentRoots::LegendSymbol(roots) = root else {
+                    return Err(PyRuntimeError::new_err(
+                        "plot component kinds do not match retained callback roots",
+                    ));
+                };
+                callbacks::ensure_live(py, roots)?;
+                items.push(
+                    Py::new(
+                        py,
+                        PyPlotComponent::from_snapshot(ComponentSnapshot::LegendSymbol {
+                            native: declaration.clone(),
+                            roots: callbacks::clone_roots(py, roots)?,
+                            options: Some(options()?),
+                        }),
                     )?
                     .into_any(),
                 );

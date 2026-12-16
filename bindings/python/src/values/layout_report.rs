@@ -303,6 +303,7 @@ fn layout_role(py: Python<'_>, role: LayoutRole) -> PyResult<Py<PyAny>> {
         LayoutRole::RowHeader => "row_header",
         LayoutRole::RowTitle => "row_title",
         LayoutRole::FacetStrip => "facet_strip",
+        LayoutRole::ComponentRail => "component_rail",
         _ => return Err(PyTypeError::new_err("unsupported native layout role")),
     };
     enum_member(py, "lichtung_plot.layout", "LayoutRole", value)

@@ -173,35 +173,38 @@ struct AxisProjectionOverrideRoot {
 pub(crate) enum ComponentRoots {
     GridLines(AxisRoots),
     Element(CallbackRoots),
+    Text,
+    TextPanel,
+    Legend(Vec<CallbackRoots>),
+    LegendGroup(CallbackRoots),
+    LegendEntry(CallbackRoots),
+    LegendSymbol(CallbackRoots),
 }
 
 impl ComponentRoots {
-    pub(crate) fn grid_lines(roots: AxisRoots) -> Self {
-        Self::GridLines(roots)
-    }
-
-    pub(crate) fn element(roots: CallbackRoots) -> Self {
-        Self::Element(roots)
-    }
-
     pub(crate) fn grid_roots(&self) -> Option<&AxisRoots> {
         match self {
             Self::GridLines(roots) => Some(roots),
-            Self::Element(_) => None,
+            _ => None,
         }
     }
 
     pub(crate) fn element_roots(&self) -> Option<&CallbackRoots> {
         match self {
-            Self::GridLines(_) => None,
             Self::Element(roots) => Some(roots),
+            _ => None,
         }
     }
 
     fn root_groups(&self) -> ComponentRootsIter<'_> {
         match self {
             Self::GridLines(roots) => ComponentRootsIter::GridLines(roots.groups().into_iter()),
-            Self::Element(roots) => ComponentRootsIter::Element(std::iter::once(roots)),
+            Self::Element(roots)
+            | Self::LegendGroup(roots)
+            | Self::LegendEntry(roots)
+            | Self::LegendSymbol(roots) => ComponentRootsIter::One(std::iter::once(roots)),
+            Self::Legend(roots) => ComponentRootsIter::Many(roots.iter()),
+            Self::Text | Self::TextPanel => ComponentRootsIter::Empty(std::iter::empty()),
         }
     }
 
@@ -209,13 +212,30 @@ impl ComponentRoots {
         match self {
             Self::GridLines(roots) => Ok(Self::GridLines(roots.clone_refs(py)?)),
             Self::Element(roots) => Ok(Self::Element(clone_roots(py, roots)?)),
+            Self::Text => Ok(Self::Text),
+            Self::TextPanel => Ok(Self::TextPanel),
+            Self::Legend(roots) => {
+                let mut copied = Vec::new();
+                copied
+                    .try_reserve(roots.len())
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                for roots in roots {
+                    copied.push(clone_roots(py, roots)?);
+                }
+                Ok(Self::Legend(copied))
+            }
+            Self::LegendGroup(roots) => Ok(Self::LegendGroup(clone_roots(py, roots)?)),
+            Self::LegendEntry(roots) => Ok(Self::LegendEntry(clone_roots(py, roots)?)),
+            Self::LegendSymbol(roots) => Ok(Self::LegendSymbol(clone_roots(py, roots)?)),
         }
     }
 }
 
 enum ComponentRootsIter<'a> {
     GridLines(std::array::IntoIter<&'a CallbackRoots, 4>),
-    Element(std::iter::Once<&'a CallbackRoots>),
+    One(std::iter::Once<&'a CallbackRoots>),
+    Many(std::slice::Iter<'a, CallbackRoots>),
+    Empty(std::iter::Empty<&'a CallbackRoots>),
 }
 
 impl<'a> Iterator for ComponentRootsIter<'a> {
@@ -224,7 +244,9 @@ impl<'a> Iterator for ComponentRootsIter<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::GridLines(iter) => iter.next(),
-            Self::Element(iter) => iter.next(),
+            Self::One(iter) => iter.next(),
+            Self::Many(iter) => iter.next(),
+            Self::Empty(iter) => iter.next(),
         }
     }
 }
