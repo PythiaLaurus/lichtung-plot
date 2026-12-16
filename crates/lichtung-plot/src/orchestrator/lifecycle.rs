@@ -507,6 +507,7 @@ pub(super) fn complete_plot_root<'src>(
             &mut registry.panels,
             &prepared_stage.operation(),
             false,
+            None,
         )?
     };
     if let PreparedComposition::Facets(topology) = &mut composition {

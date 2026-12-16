@@ -9,14 +9,16 @@ use std::sync::Arc;
 use super::super::identity::PrimaryTitleIdentity;
 use super::super::source::RgbBinding;
 use super::{
-    reserve_growth, AuthoredGuideOwner, GuideEntryIdentity, GuideSectionBody, GuideSectionIdentity,
-    PreparedGuide, PreparedGuideEntry, PreparedGuideSection,
+    reserve_growth, AuthoredGuideOwner, GuideEntryIdentity, GuideKeySource, GuideSectionBody,
+    GuideSectionIdentity, LegendOwnerScope, PreparedGuide, PreparedGuideEntry,
+    PreparedGuideSection,
 };
 use crate::alpha::{AlphaExampleKey, AlphaMapping, AlphaTarget, AlphaUnitKind};
 use crate::data::category::RawField;
 use crate::data::RawKey;
 use crate::guides::reference::{canonical_domain_bits, LegendRefSelector};
 use crate::guides::{LegendGroupKind, LegendRef};
+use crate::layout::{ComponentAddress, FacetCell, PanelPath, PanelStep};
 use crate::scales::ScaleChannel;
 use crate::{Error, Result};
 
@@ -59,14 +61,343 @@ enum ChannelCache {
     Computed(Option<ScaleChannel>),
 }
 
-pub(super) struct ReferenceResolver<'a> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SourceChannel {
+    None,
+    One(ScaleChannel),
+    Mixed,
+}
+
+impl SourceChannel {
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::None, value) | (value, Self::None) => value,
+            (Self::One(left), Self::One(right)) if left == right => Self::One(left),
+            _ => Self::Mixed,
+        }
+    }
+
+    const fn unique(self) -> Option<ScaleChannel> {
+        match self {
+            Self::One(channel) => Some(channel),
+            Self::None | Self::Mixed => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SectionOwnerSummary {
+    whole_channel: SourceChannel,
+    channels_mask: u16,
+}
+
+struct SectionOwnerIndex<'a> {
+    by_address: HashMap<&'a ComponentAddress, SectionOwnerSummary>,
+    order: Vec<&'a ComponentAddress>,
+}
+
+#[derive(Clone, Copy)]
+enum OwnerResolution<'a> {
+    Unconstrained,
+    Resolved {
+        address: &'a ComponentAddress,
+        slot: usize,
+    },
+    Missing,
+}
+
+pub(super) struct ReferenceResolver<'a, 'src> {
     baseline: Option<&'a PreparedGuide>,
     owner: String,
+    owner_scope: LegendOwnerScope<'a, 'src>,
     operation: &'a crate::font::canonical::OperationContext,
     candidates: Vec<SectionCandidate>,
     channels: Vec<ChannelCache>,
+    section_owners: Vec<Option<SectionOwnerIndex<'a>>>,
+    canvas_names: Option<HashMap<&'a str, usize>>,
+    facet_index: Option<HashMap<&'a FacetCell, usize>>,
+    address_labels: Option<HashMap<&'a ComponentAddress, String>>,
+    alpha_member_owners: HashMap<(usize, usize), Vec<usize>>,
     entry_index: Option<HashMap<EntryIndexKey, Positions>>,
     materialized: Vec<Option<Arc<PreparedGuideSection>>>,
+}
+
+fn channel_bit(channel: ScaleChannel) -> u16 {
+    match channel {
+        ScaleChannel::Color => 1 << 0,
+        ScaleChannel::PointColor => 1 << 1,
+        ScaleChannel::LineColor => 1 << 2,
+        ScaleChannel::FillColor => 1 << 3,
+        ScaleChannel::EdgeColor => 1 << 4,
+        ScaleChannel::TextColor => 1 << 5,
+        ScaleChannel::Size => 1 << 6,
+        ScaleChannel::PointSize => 1 << 7,
+        ScaleChannel::Width => 1 << 8,
+        ScaleChannel::LineWidth => 1 << 9,
+        ScaleChannel::PointAlpha => 1 << 10,
+        ScaleChannel::LineAlpha => 1 << 11,
+        ScaleChannel::FillAlpha => 1 << 12,
+    }
+}
+
+fn channel_mask_matches(requested: ScaleChannel, mask: u16) -> bool {
+    if requested == ScaleChannel::Color {
+        const COLOR_FAMILY: u16 = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
+        (mask & COLOR_FAMILY) != 0
+    } else {
+        (mask & channel_bit(requested)) != 0
+    }
+}
+
+fn guide_source_channel(source: &GuideKeySource) -> SourceChannel {
+    let paints = &source.mapping.paint_bindings;
+    let mut found = SourceChannel::None;
+    for (binding, channel) in [
+        (&paints.point_fill, ScaleChannel::PointColor),
+        (&paints.point_outline, ScaleChannel::EdgeColor),
+        (&paints.line_stroke, ScaleChannel::LineColor),
+        (&paints.fill_paint, ScaleChannel::FillColor),
+        (&paints.fill_outline, ScaleChannel::EdgeColor),
+    ] {
+        if matches!(binding, Some(RgbBinding::Mapped { .. })) {
+            found = found.merge(SourceChannel::One(channel));
+            if found == SourceChannel::Mixed {
+                return found;
+            }
+        }
+    }
+    found
+}
+
+fn record_section_owner<'a>(
+    index: &mut SectionOwnerIndex<'a>,
+    address: &'a ComponentAddress,
+    channel: SourceChannel,
+) -> Result<()> {
+    let bit = channel.unique().map_or(0, channel_bit);
+    if let Some(summary) = index.by_address.get_mut(address) {
+        summary.whole_channel = summary.whole_channel.merge(channel);
+        summary.channels_mask |= bit;
+        return Ok(());
+    }
+    crate::operation::check()?;
+    index.by_address.try_reserve(1).map_err(|error| {
+        Error::Render(format!("legend owner index reservation: {error}").into())
+    })?;
+    reserve_growth(&mut index.order, 1)?;
+    index.order.push(address);
+    index.by_address.insert(
+        address,
+        SectionOwnerSummary {
+            whole_channel: channel,
+            channels_mask: bit,
+        },
+    );
+    Ok(())
+}
+
+fn build_section_owners(section: &PreparedGuideSection) -> Result<SectionOwnerIndex<'_>> {
+    let mut index = SectionOwnerIndex {
+        by_address: HashMap::new(),
+        order: Vec::new(),
+    };
+    match &section.body {
+        GuideSectionBody::ContinuousColor(color) => {
+            for source in color.sources.iter() {
+                crate::operation::check()?;
+                record_section_owner(
+                    &mut index,
+                    &source.owner,
+                    SourceChannel::One(source.channel),
+                )?;
+            }
+        }
+        GuideSectionBody::Alpha(alpha) => {
+            let channel = match &section.identity {
+                GuideSectionIdentity::Alpha(identity) => {
+                    SourceChannel::One(alpha_channel(identity.target))
+                }
+                _ => SourceChannel::None,
+            };
+            for source in alpha.sources.iter() {
+                crate::operation::check()?;
+                record_section_owner(&mut index, &source.owner, channel)?;
+            }
+        }
+        GuideSectionBody::Symbols(entries) => {
+            for entry in entries.iter() {
+                crate::operation::check()?;
+                for source in entry.sources.iter() {
+                    crate::operation::check()?;
+                    record_section_owner(
+                        &mut index,
+                        &source.contributor_address,
+                        guide_source_channel(source),
+                    )?;
+                }
+            }
+        }
+        GuideSectionBody::AuthoredAlpha(_)
+        | GuideSectionBody::Swatches(_)
+        | GuideSectionBody::Symbol(_) => {}
+    }
+    Ok(index)
+}
+
+fn alpha_member_owned_by(
+    alpha: &crate::decorations::legend::alpha::PreparedAlphaSection,
+    cache: &mut HashMap<(usize, usize), Vec<usize>>,
+    section_index: usize,
+    entry_index: usize,
+    address: &ComponentAddress,
+    owner_slot: usize,
+) -> Result<bool> {
+    match alpha.declaration.get_mapping() {
+        AlphaMapping::Linear { .. }
+        | AlphaMapping::Log10 { .. }
+        | AlphaMapping::Continuous { .. } => {
+            return Ok(alpha.sources.iter().any(|source| source.owner == *address));
+        }
+        AlphaMapping::Categorical(_) | AlphaMapping::Threshold { .. } => {}
+        AlphaMapping::Undeclared => return Ok(false),
+    }
+    let GuideEntryIdentity::AlphaMember(member) = &alpha.entries[entry_index].identity else {
+        return Ok(false);
+    };
+    let ordinal = usize::try_from(member.ordinal)
+        .map_err(|_| Error::Render("alpha member ordinal overflow".into()))?;
+    let key = (section_index, owner_slot);
+    if !cache.contains_key(&key) {
+        let mut ordinals = Vec::new();
+        for source in alpha.sources.iter().filter(|s| s.owner == *address) {
+            crate::operation::check()?;
+            let values = source.input.values().ok_or_else(|| {
+                Error::Render("alpha guide source is missing declared values".into())
+            })?;
+            for glyph in source.glyphs.iter() {
+                for actual in glyph.members.iter() {
+                    crate::operation::check()?;
+                    let Some(index) = actual.value.index else {
+                        continue;
+                    };
+                    if let Some(found) = values.declaration_ordinal(index)? {
+                        reserve_growth(&mut ordinals, 1)?;
+                        ordinals.push(found);
+                    }
+                }
+            }
+        }
+        ordinals.sort_unstable();
+        ordinals.dedup();
+        cache.try_reserve(1).map_err(|error| {
+            Error::Render(format!("alpha owner membership cache reservation: {error}").into())
+        })?;
+        cache.insert(key, ordinals);
+    }
+    Ok(cache
+        .get(&key)
+        .is_some_and(|ordinals| ordinals.binary_search(&ordinal).is_ok()))
+}
+
+fn member_matches_owner(
+    baseline: &PreparedGuide,
+    alpha_owners: &mut HashMap<(usize, usize), Vec<usize>>,
+    section_index: usize,
+    entry_index: usize,
+    address: &ComponentAddress,
+    owner_slot: usize,
+    requested_channel: Option<ScaleChannel>,
+) -> Result<bool> {
+    let section = &baseline.sections[section_index];
+    match &section.body {
+        GuideSectionBody::Symbols(entries) => {
+            let entry = &entries[entry_index];
+            let mut seen_owner = false;
+            let mut owner_channel = SourceChannel::None;
+            for source in entry.sources.iter() {
+                crate::operation::check()?;
+                if source.contributor_address == *address {
+                    seen_owner = true;
+                    owner_channel = owner_channel.merge(guide_source_channel(source));
+                }
+            }
+            if !seen_owner {
+                return Ok(false);
+            }
+            Ok(match requested_channel {
+                None => true,
+                Some(requested) => owner_channel.unique().is_some_and(|actual| {
+                    crate::guides::reference::legend_channel_matches(requested, actual)
+                }),
+            })
+        }
+        GuideSectionBody::Alpha(alpha) => {
+            if let Some(requested) = requested_channel {
+                let actual = match &section.identity {
+                    GuideSectionIdentity::Alpha(identity) => Some(alpha_channel(identity.target)),
+                    _ => None,
+                };
+                if !actual.is_some_and(|actual| {
+                    crate::guides::reference::legend_channel_matches(requested, actual)
+                }) {
+                    return Ok(false);
+                }
+            }
+            alpha_member_owned_by(
+                alpha,
+                alpha_owners,
+                section_index,
+                entry_index,
+                address,
+                owner_slot,
+            )
+        }
+        GuideSectionBody::ContinuousColor(_)
+        | GuideSectionBody::AuthoredAlpha(_)
+        | GuideSectionBody::Swatches(_)
+        | GuideSectionBody::Symbol(_) => Ok(false),
+    }
+}
+
+fn format_facet_cell(cell: &FacetCell) -> String {
+    if let Some(level) = cell.get_single() {
+        format!("facet({level:?})")
+    } else if let Some((row, column)) = cell.get_grid() {
+        format!("facet(({row:?}, {column:?}))")
+    } else {
+        format!("facet({cell:?})")
+    }
+}
+
+fn format_panel_path(path: &PanelPath) -> String {
+    if path.is_root() {
+        return "root".into();
+    }
+    let mut out = String::new();
+    for (index, step) in path.steps().iter().enumerate() {
+        if index > 0 {
+            out.push_str(" / ");
+        }
+        match step {
+            PanelStep::Cell(row, column) => {
+                write!(out, "({row}, {column})").expect("string write");
+            }
+            PanelStep::Free(id) => {
+                write!(out, "free #{id}").expect("string write");
+            }
+            PanelStep::Named(name) => {
+                write!(out, "{name:?}").expect("string write");
+            }
+            PanelStep::Facet(cell) => out.push_str(&format_facet_cell(cell)),
+            PanelStep::Matrix(x, y) => {
+                write!(out, "matrix({x:?}, {y:?})").expect("string write");
+            }
+            PanelStep::Marginal(region) => {
+                write!(out, "marginal({region:?})").expect("string write");
+            }
+        }
+    }
+    out
 }
 
 fn section_kind(section: &PreparedGuideSection) -> LegendGroupKind {
@@ -203,10 +534,11 @@ fn selector_lookup_key(selector: &LegendRefSelector) -> Option<EntryIndexKey> {
     }
 }
 
-impl<'a> ReferenceResolver<'a> {
+impl<'a, 'src> ReferenceResolver<'a, 'src> {
     pub(super) fn new(
         baseline: Option<&'a PreparedGuide>,
         owner: AuthoredGuideOwner<'_>,
+        owner_scope: LegendOwnerScope<'a, 'src>,
         operation: &'a crate::font::canonical::OperationContext,
     ) -> Result<Self> {
         let owner = owner.description();
@@ -230,15 +562,24 @@ impl<'a> ReferenceResolver<'a> {
         let mut channels = Vec::new();
         reserve_growth(&mut channels, length)?;
         channels.resize_with(length, || ChannelCache::Uncomputed);
+        let mut section_owners = Vec::new();
+        reserve_growth(&mut section_owners, length)?;
+        section_owners.resize_with(length, || None);
         let mut materialized = Vec::new();
         reserve_growth(&mut materialized, length)?;
         materialized.resize_with(length, || None);
         Ok(Self {
             baseline,
             owner,
+            owner_scope,
             operation,
             candidates,
             channels,
+            section_owners,
+            canvas_names: None,
+            facet_index: None,
+            address_labels: None,
+            alpha_member_owners: HashMap::new(),
             entry_index: None,
             materialized,
         })
@@ -249,6 +590,213 @@ impl<'a> ReferenceResolver<'a> {
             .baseline
             .expect("resolved reference has a baseline")
             .sections[index]
+    }
+
+    fn resolve_facet_owner(
+        &mut self,
+        panels: &'a [crate::orchestrator::registration::PlotRegistrationBuild<'src>],
+        path: &PanelPath,
+    ) -> Result<OwnerResolution<'a>> {
+        let [PanelStep::Facet(cell)] = path.steps() else {
+            return Ok(OwnerResolution::Missing);
+        };
+        if self.facet_index.is_none() {
+            let mut map = HashMap::new();
+            map.try_reserve(panels.len()).map_err(|error| {
+                Error::Render(format!("facet owner index reservation: {error}").into())
+            })?;
+            for (slot, panel) in panels.iter().enumerate() {
+                crate::operation::check()?;
+                if let Some(facet) = &panel.scope.numeric_owner.original_facet {
+                    map.insert(facet, slot);
+                }
+            }
+            self.facet_index = Some(map);
+        }
+        Ok(
+            match self
+                .facet_index
+                .as_ref()
+                .and_then(|map| map.get(cell).copied())
+            {
+                Some(slot) => OwnerResolution::Resolved {
+                    address: &panels[slot].scope.address,
+                    slot,
+                },
+                None => OwnerResolution::Missing,
+            },
+        )
+    }
+
+    fn resolve_canvas_shared_owner(
+        &mut self,
+        placements: &'a crate::canvas::Placements,
+        slots: &'a [Option<crate::orchestrator::root::CanvasAnchor>],
+        panels: &'a [crate::orchestrator::registration::PlotRegistrationBuild<'src>],
+        prefix_path: &'a PanelPath,
+        path: &PanelPath,
+    ) -> Result<OwnerResolution<'a>> {
+        let step = match path.steps() {
+            [step] => step,
+            steps
+                if !prefix_path.is_root()
+                    && steps.len() == prefix_path.steps().len() + 1
+                    && steps.starts_with(prefix_path.steps()) =>
+            {
+                &steps[prefix_path.steps().len()]
+            }
+            _ => return Ok(OwnerResolution::Missing),
+        };
+        let index = match step {
+            PanelStep::Named(name) if !placements.has_name_index() => {
+                if self.canvas_names.is_none() {
+                    self.canvas_names = Some(placements.build_name_index()?);
+                }
+                self.canvas_names
+                    .as_ref()
+                    .and_then(|map| map.get(name.as_str()).copied())
+            }
+            _ => placements.resolve_step(step).ok(),
+        };
+        let Some(index) = index else {
+            return Ok(OwnerResolution::Missing);
+        };
+        let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) =
+            slots.get(index).and_then(Option::as_ref)
+        else {
+            return Ok(OwnerResolution::Missing);
+        };
+        let panel = &panels[id.slot];
+        if panel.source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+            return Ok(OwnerResolution::Missing);
+        }
+        Ok(OwnerResolution::Resolved {
+            address: &panel.scope.address,
+            slot: id.slot,
+        })
+    }
+
+    fn resolve_owner(&mut self, path: &PanelPath) -> Result<OwnerResolution<'a>> {
+        crate::operation::check()?;
+        match self.owner_scope {
+            LegendOwnerScope::Standalone { address } => Ok(if path.is_root() {
+                OwnerResolution::Resolved { address, slot: 0 }
+            } else {
+                OwnerResolution::Missing
+            }),
+            LegendOwnerScope::CanvasPlot {
+                scope,
+                placements,
+                slot,
+            } => {
+                let matches_self = *path == placements.owner_path(slot)
+                    || placements.owner_name(slot).is_some_and(|name| {
+                        matches!(path.steps(), [PanelStep::Named(requested)] if requested == name)
+                    })
+                    || (!scope.panel_prefix.is_root() && *path == scope.panel_path());
+                Ok(if matches_self {
+                    OwnerResolution::Resolved {
+                        address: &scope.address,
+                        slot: 0,
+                    }
+                } else {
+                    OwnerResolution::Missing
+                })
+            }
+            LegendOwnerScope::Facets { panels } => self.resolve_facet_owner(panels, path),
+            LegendOwnerScope::CanvasShared {
+                placements,
+                slots,
+                panels,
+                prefix_path,
+            } => self.resolve_canvas_shared_owner(placements, slots, panels, prefix_path, path),
+        }
+    }
+
+    fn section_owners_for(&mut self, index: usize) -> Result<&SectionOwnerIndex<'a>> {
+        if self.section_owners[index].is_none() {
+            let section = &self
+                .baseline
+                .expect("resolved reference has a baseline")
+                .sections[index];
+            self.section_owners[index] = Some(build_section_owners(section)?);
+        }
+        Ok(self.section_owners[index]
+            .as_ref()
+            .expect("populated section owner index"))
+    }
+
+    fn describe_address(&mut self, address: &ComponentAddress) -> Result<String> {
+        match self.owner_scope {
+            LegendOwnerScope::Standalone { address: root } => Ok(if address == root {
+                "root".into()
+            } else {
+                format!("{address:?}")
+            }),
+            LegendOwnerScope::CanvasPlot {
+                scope,
+                placements,
+                slot,
+            } => Ok(if address == &scope.address {
+                placements.owner_label(slot)
+            } else {
+                format!("{address:?}")
+            }),
+            LegendOwnerScope::Facets { panels } => {
+                if self.address_labels.is_none() {
+                    let mut map = HashMap::new();
+                    map.try_reserve(panels.len()).map_err(|error| {
+                        Error::Render(format!("owner label index reservation: {error}").into())
+                    })?;
+                    for panel in panels {
+                        crate::operation::check()?;
+                        let label = panel
+                            .scope
+                            .numeric_owner
+                            .original_facet
+                            .as_ref()
+                            .map_or_else(|| "root".into(), format_facet_cell);
+                        map.insert(&panel.scope.address, label);
+                    }
+                    self.address_labels = Some(map);
+                }
+                Ok(self
+                    .address_labels
+                    .as_ref()
+                    .and_then(|map| map.get(address))
+                    .cloned()
+                    .unwrap_or_else(|| format!("{address:?}")))
+            }
+            LegendOwnerScope::CanvasShared {
+                placements,
+                slots,
+                panels,
+                ..
+            } => {
+                if self.address_labels.is_none() {
+                    let mut map = HashMap::new();
+                    map.try_reserve(slots.len()).map_err(|error| {
+                        Error::Render(format!("owner label index reservation: {error}").into())
+                    })?;
+                    for (index, slot) in slots.iter().enumerate() {
+                        crate::operation::check()?;
+                        if let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = slot {
+                            map.insert(
+                                &panels[id.slot].scope.address,
+                                placements.owner_label(index),
+                            );
+                        }
+                    }
+                    self.address_labels = Some(map);
+                }
+                Ok(self
+                    .address_labels
+                    .as_ref()
+                    .and_then(|map| map.get(address))
+                    .cloned()
+                    .unwrap_or_else(|| format!("{address:?}")))
+            }
+        }
     }
 
     fn compute_channel(&mut self, index: usize) -> Result<Option<ScaleChannel>> {
@@ -264,29 +812,17 @@ impl<'a> ReferenceResolver<'a> {
                 _ => None,
             },
             GuideSectionBody::Symbols(entries) => {
-                let mut found: Option<ScaleChannel> = None;
+                let mut found = SourceChannel::None;
                 for entry in entries.iter() {
                     crate::operation::check()?;
                     for source in entry.sources.iter() {
-                        let paints = &source.mapping.paint_bindings;
-                        for (binding, channel) in [
-                            (&paints.point_fill, ScaleChannel::PointColor),
-                            (&paints.point_outline, ScaleChannel::EdgeColor),
-                            (&paints.line_stroke, ScaleChannel::LineColor),
-                            (&paints.fill_paint, ScaleChannel::FillColor),
-                            (&paints.fill_outline, ScaleChannel::EdgeColor),
-                        ] {
-                            if matches!(binding, Some(RgbBinding::Mapped { .. })) {
-                                match found {
-                                    None => found = Some(channel),
-                                    Some(previous) if previous == channel => {}
-                                    Some(_) => return Ok(None),
-                                }
-                            }
+                        found = found.merge(guide_source_channel(source));
+                        if found == SourceChannel::Mixed {
+                            return Ok(None);
                         }
                     }
                 }
-                found
+                found.unique()
             }
             GuideSectionBody::AuthoredAlpha(_)
             | GuideSectionBody::Swatches(_)
@@ -304,7 +840,11 @@ impl<'a> ReferenceResolver<'a> {
         Ok(computed)
     }
 
-    fn matching_sections(&mut self, reference: &LegendRef) -> Result<Vec<usize>> {
+    fn matching_sections(
+        &mut self,
+        reference: &LegendRef,
+        resolved_owner: OwnerResolution<'a>,
+    ) -> Result<Vec<usize>> {
         let mut matching = Vec::new();
         for (index, candidate) in self.candidates.iter().enumerate() {
             crate::operation::check()?;
@@ -350,20 +890,51 @@ impl<'a> ReferenceResolver<'a> {
             reserve_growth(&mut matching, 1)?;
             matching.push(index);
         }
-        if let Some(requested) = reference.channel_value() {
-            let mut filtered = Vec::new();
-            reserve_growth(&mut filtered, matching.len())?;
-            for index in matching {
-                crate::operation::check()?;
-                if self.channel_for_section(index)?.is_some_and(|actual| {
-                    crate::guides::reference::legend_channel_matches(requested, actual)
-                }) {
-                    filtered.push(index);
+        match resolved_owner {
+            OwnerResolution::Missing => Ok(Vec::new()),
+            OwnerResolution::Resolved { address, .. } => {
+                let requested = reference.channel_value();
+                let has_selector = reference.selector().is_some();
+                let mut filtered = Vec::new();
+                reserve_growth(&mut filtered, matching.len())?;
+                for index in matching {
+                    crate::operation::check()?;
+                    let owners = self.section_owners_for(index)?;
+                    let Some(&summary) = owners.by_address.get(address) else {
+                        continue;
+                    };
+                    let channel_ok = match requested {
+                        None => true,
+                        Some(req) if has_selector => {
+                            channel_mask_matches(req, summary.channels_mask)
+                        }
+                        Some(req) => summary.whole_channel.unique().is_some_and(|actual| {
+                            crate::guides::reference::legend_channel_matches(req, actual)
+                        }),
+                    };
+                    if channel_ok {
+                        filtered.push(index);
+                    }
+                }
+                Ok(filtered)
+            }
+            OwnerResolution::Unconstrained => {
+                if let Some(requested) = reference.channel_value() {
+                    let mut filtered = Vec::new();
+                    reserve_growth(&mut filtered, matching.len())?;
+                    for index in matching {
+                        crate::operation::check()?;
+                        if self.channel_for_section(index)?.is_some_and(|actual| {
+                            crate::guides::reference::legend_channel_matches(requested, actual)
+                        }) {
+                            filtered.push(index);
+                        }
+                    }
+                    Ok(filtered)
+                } else {
+                    Ok(matching)
                 }
             }
-            Ok(filtered)
-        } else {
-            Ok(matching)
         }
     }
 
@@ -432,7 +1003,14 @@ impl<'a> ReferenceResolver<'a> {
                 .into(),
             ));
         }
-        let sections = self.matching_sections(reference)?;
+        let resolved_owner = match reference.owner_path() {
+            None => OwnerResolution::Unconstrained,
+            Some(path) => self.resolve_owner(path)?,
+        };
+        if matches!(resolved_owner, OwnerResolution::Missing) {
+            return Err(self.missing_group_error(reference)?);
+        }
+        let sections = self.matching_sections(reference, resolved_owner)?;
         if sections.is_empty() {
             return Err(self.missing_group_error(reference)?);
         }
@@ -452,10 +1030,26 @@ impl<'a> ReferenceResolver<'a> {
         let mut first: Option<(usize, usize)> = None;
         let mut duplicate = false;
         let mut matched_sections: Vec<usize> = Vec::new();
+        let baseline = self.baseline.expect("resolved reference has a baseline");
+        let requested_channel = reference.channel_value();
         if let Some(index) = &self.entry_index {
             if let Some(positions) = index.get(&key) {
+                let alpha_owners = &mut self.alpha_member_owners;
                 let mut visit = |position: (usize, usize)| -> Result<()> {
                     if sections.binary_search(&position.0).is_ok() {
+                        if let OwnerResolution::Resolved { address, slot } = resolved_owner {
+                            if !member_matches_owner(
+                                baseline,
+                                alpha_owners,
+                                position.0,
+                                position.1,
+                                address,
+                                slot,
+                                requested_channel,
+                            )? {
+                                return Ok(());
+                            }
+                        }
                         if let Some(previous) = first {
                             if !duplicate {
                                 duplicate = true;
@@ -574,6 +1168,9 @@ impl<'a> ReferenceResolver<'a> {
         if let Some((min, max)) = reference.domain_bounds() {
             write!(description, ", domain [{min}, {max}]").expect("string write");
         }
+        if let Some(owner) = reference.owner_path() {
+            write!(description, ", owner {}", format_panel_path(owner)).expect("string write");
+        }
         if let Some(selector) = reference.selector() {
             match selector {
                 LegendRefSelector::Entry(value) => {
@@ -643,6 +1240,36 @@ impl<'a> ReferenceResolver<'a> {
         } else if kind == LegendGroupKind::Alpha {
             summary.push_str(" domain none");
         }
+        let owner_entries = {
+            let owners = self.section_owners_for(index)?;
+            let mut entries = Vec::new();
+            reserve_growth(&mut entries, owners.order.len())?;
+            for &address in &owners.order {
+                let owner_channel = owners
+                    .by_address
+                    .get(address)
+                    .and_then(|summary| summary.whole_channel.unique());
+                entries.push((address, owner_channel));
+            }
+            entries
+        };
+        if !owner_entries.is_empty() {
+            summary.push_str(" owners [");
+            for (pos, (address, owner_channel)) in owner_entries.into_iter().enumerate() {
+                crate::operation::check()?;
+                if pos > 0 {
+                    summary.push_str(", ");
+                }
+                let label = self.describe_address(address)?;
+                summary.push_str(&label);
+                if channel.is_none() {
+                    if let Some(owner_ch) = owner_channel {
+                        write!(summary, " ({})", owner_ch.as_str()).expect("string write");
+                    }
+                }
+            }
+            summary.push(']');
+        }
         Ok(summary)
     }
 
@@ -689,7 +1316,7 @@ impl<'a> ReferenceResolver<'a> {
         let matches = self.summarize(sections)?;
         Ok(Error::Data(
             format!(
-                "ambiguous legend reference ({description}) for owner {}: matches {matches}; disambiguate with field, ordered fields, channel, target, unit or domain",
+                "ambiguous legend reference ({description}) for owner {}: matches {matches}; disambiguate with field, ordered fields, channel, target, unit, domain or owner",
                 self.owner
             )
             .into(),
@@ -717,7 +1344,7 @@ impl<'a> ReferenceResolver<'a> {
         let candidates = self.summarize(sections)?;
         Ok(Error::Data(
             format!(
-                "ambiguous legend member reference ({description}) for owner {}: matching groups {candidates}; disambiguate with field, ordered fields, channel, target, unit or domain",
+                "ambiguous legend member reference ({description}) for owner {}: matching groups {candidates}; disambiguate with field, ordered fields, channel, target, unit, domain or owner",
                 self.owner
             )
             .into(),

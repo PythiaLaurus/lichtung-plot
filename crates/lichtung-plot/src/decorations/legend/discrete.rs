@@ -330,8 +330,29 @@ pub(crate) struct SharedPlotLegendGroups<'a> {
     pub(crate) labels: &'a crate::formatting::Labels,
 }
 
-struct AuthoredResolution<'r, 'b> {
-    resolver: &'r mut reference::ReferenceResolver<'b>,
+#[derive(Clone, Copy)]
+pub(crate) enum LegendOwnerScope<'a, 'src> {
+    Standalone {
+        address: &'a ComponentAddress,
+    },
+    CanvasPlot {
+        scope: &'a crate::orchestrator::registration::Scope,
+        placements: &'a crate::canvas::Placements,
+        slot: usize,
+    },
+    Facets {
+        panels: &'a [crate::orchestrator::registration::PlotRegistrationBuild<'src>],
+    },
+    CanvasShared {
+        placements: &'a crate::canvas::Placements,
+        slots: &'a [Option<crate::orchestrator::root::CanvasAnchor>],
+        panels: &'a [crate::orchestrator::registration::PlotRegistrationBuild<'src>],
+        prefix_path: &'a crate::layout::PanelPath,
+    },
+}
+
+struct AuthoredResolution<'r, 'b, 'src> {
+    resolver: &'r mut reference::ReferenceResolver<'b, 'src>,
     entries: &'r [Option<reference::ResolvedReference>],
 }
 
@@ -476,7 +497,7 @@ impl PreparedGuide {
         theme: &crate::theme::ResolvedTheme,
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
-        resolution: Option<&mut AuthoredResolution<'_, '_>>,
+        resolution: Option<&mut AuthoredResolution<'_, '_, '_>>,
     ) -> Result<()> {
         use crate::guides::LegendBody;
 
@@ -614,6 +635,7 @@ impl PreparedGuide {
     }
 
     #[expect(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "two-phase reference validation and section assembly stay in one replacement boundary"
     )]
@@ -622,6 +644,7 @@ impl PreparedGuide {
         groups: &[crate::guides::LegendGroup],
         composition: LegendComposition,
         owner: AuthoredGuideOwner<'_>,
+        owner_scope: LegendOwnerScope<'_, '_>,
         theme: &crate::theme::ResolvedTheme,
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
@@ -632,8 +655,12 @@ impl PreparedGuide {
         {
             return Self::authored_sections(groups, composition, owner, theme, labels, operation);
         }
-        let mut resolver =
-            reference::ReferenceResolver::new(baseline.map(AsRef::as_ref), owner, operation)?;
+        let mut resolver = reference::ReferenceResolver::new(
+            baseline.map(AsRef::as_ref),
+            owner,
+            owner_scope,
+            operation,
+        )?;
         let mut plan = Vec::new();
         reserve_growth(&mut plan, groups.len())?;
         for group in groups {
@@ -754,6 +781,7 @@ impl PreparedGuide {
         content: &crate::guides::LegendContent,
         composition: LegendComposition,
         owner: AuthoredGuideOwner<'_>,
+        owner_scope: LegendOwnerScope<'_, '_>,
         theme: &crate::theme::ResolvedTheme,
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
@@ -772,6 +800,7 @@ impl PreparedGuide {
                 groups,
                 composition,
                 owner,
+                owner_scope,
                 theme,
                 labels,
                 operation,
@@ -784,7 +813,8 @@ impl PreparedGuide {
         if !edits.is_empty() {
             // Reference and conflict validation precedes every selected
             // formatter, including authored prepend/append groups.
-            let plan = edit::EditPlan::new(baseline.as_ref(), edits, owner, operation)?;
+            let plan =
+                edit::EditPlan::new(baseline.as_ref(), edits, owner, owner_scope, operation)?;
             let total = prepend
                 .len()
                 .checked_add(plan.section_count())
@@ -893,6 +923,7 @@ impl PreparedGuide {
         plot_prepend: &[SharedPlotLegendGroups<'_>],
         plot_append: &[SharedPlotLegendGroups<'_>],
         composition: LegendComposition,
+        owner_scope: LegendOwnerScope<'_, '_>,
         canvas_theme: &crate::theme::ResolvedTheme,
         canvas_labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
@@ -904,6 +935,7 @@ impl PreparedGuide {
                 groups,
                 composition,
                 owner,
+                owner_scope,
                 canvas_theme,
                 canvas_labels,
                 operation,
@@ -923,6 +955,7 @@ impl PreparedGuide {
                 merged.as_ref(),
                 edits,
                 owner,
+                owner_scope,
                 operation,
             )?)
         };
@@ -1086,7 +1119,7 @@ impl PreparedGuide {
         theme: &crate::theme::ResolvedTheme,
         counts: &mut GuideCounts,
         operation: &crate::font::canonical::OperationContext,
-        mut resolution: Option<&mut AuthoredResolution<'_, '_>>,
+        mut resolution: Option<&mut AuthoredResolution<'_, '_, '_>>,
     ) -> Result<GuideSectionBody> {
         use crate::guides::LegendEntryContent;
         let mut prepared = Vec::new();
@@ -1187,6 +1220,7 @@ impl PreparedGuide {
             &mut inputs.panels,
             &operation,
             false,
+            None,
         )
     }
 
@@ -1551,6 +1585,7 @@ fn legend_content_overflow_includes_preceding_sections_before_formatting() -> Re
         &content,
         LegendComposition::Combined,
         AuthoredGuideOwner::shared(),
+        LegendOwnerScope::Facets { panels: &[] },
         &theme,
         None,
         &op,
