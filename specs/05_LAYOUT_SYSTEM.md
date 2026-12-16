@@ -2910,9 +2910,16 @@ GC-collectable, re-entrant parent edits and unsupported native structures fail
 atomically, and frozen outputs (including direct publication terminals) retain
 only effective custom projection roots. Full prefixed `PanelPath` selectors
 distinguish repeated local names across `LayoutReport.rect`,
-`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Native
-unsupported nested-Canvas boundaries (including recipes and nested element
-access) remain unchanged.
+`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Nested
+reserved and vacant slot anchors bind through
+`RectRef.slot(row, column, *, owner=None)` (accepting
+`PanelPath | tuple[int, int] | str`, defaulting to root, reusing
+`panel_selector` and native `RectRef::slot(...).slot_owner(...)` with no
+duplicate Python lookup/validation) and retain their owner across
+`LayoutReport.rect`, `Placement(..., slot=/box=)`, `Canvas.panel(Placement)`,
+`compose`/`Output.compose`, `PlacePoint`/`BoxTarget` and `ExportRegion`.
+Native unsupported nested-Canvas boundaries (including embedded child
+`slot_placements`, recipes and nested element access) remain unchanged.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 

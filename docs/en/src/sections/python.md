@@ -88,11 +88,16 @@ roots without a live alias; copies, overwrites and failed or re-entrant edits
 stay independent and atomic, and frozen outputs keep only effective custom
 projection roots. Address nested panels with full prefixed `PanelPath` values
 (so sibling subgrids may reuse local names) in `LayoutReport.rect`,
-`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Native
-nested-Canvas restrictions remain unchanged: standalone/borrowed axes,
+`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Bind
+nested reserved or vacant slot anchors with
+`RectRef.slot(row, column, *, owner=None)` (defaulting to the root grid, or
+accepting `PanelPath`, `(row, column)` or panel name, including canonical
+free-panel paths) and pass them directly to `LayoutReport.rect`,
+`Placement(..., slot=/box=)`, `Canvas.panel(Placement)` and `Output.compose`.
+Native nested-Canvas restrictions remain unchanged: standalone/borrowed axes,
 authored or shared legends, headers/row titles, range/scale groups, fixed or
-frozen panels, Matrix/Marginal/faceted plots, chart `GridLines`, recipes and
-nested element access reject explicitly.
+frozen panels, embedded child `slot_placements`, Matrix/Marginal/faceted plots,
+chart `GridLines`, recipes and nested element access reject explicitly.
 
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel). Pass the
