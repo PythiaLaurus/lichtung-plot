@@ -666,15 +666,6 @@ pub(crate) fn allocate_tracks(
     }
     let mut tracks = Vec::new();
     fit::reserve(&mut tracks, rails.rails.len(), "Plot rail tracks")?;
-    for _ in 0..rails.rails.len() {
-        crate::operation::check()?;
-        tracks.push(RailTrack {
-            index: 0,
-            side: AxisSide::Right,
-            gap: 0.0,
-            track: PixelRect::new(0.0, 0.0, 0.0, 0.0),
-        });
-    }
     let mut left_cursor = content_left;
     let mut right_cursor = content_right;
     let mut bottom_cursor = content_bottom;
@@ -711,12 +702,12 @@ pub(crate) fn allocate_tracks(
         if x0 > x1 || y0 > y1 {
             return Err(Error::Render("component rail track reversed".into()));
         }
-        tracks[index] = RailTrack {
+        tracks.push(RailTrack {
             index,
             side: rail.side,
             gap: css(req.gap),
             track: PixelRect::new(css(x0), css(x1), css(y0), css(y1)),
-        };
+        });
     }
     Ok(FitOutcome::Measured(RailSplit {
         content: PixelRect::new(
