@@ -805,33 +805,31 @@ impl<'a, 'src> CanvasScope<'a, 'src> {
         use crate::decorations::legend::discrete::scoped::{
             ConsumedGuideDependency, DependencyUse,
         };
-        let canvas = self.canvas();
-        let count = canvas
-            .x_range_groups
-            .iter()
-            .filter(|group| group.contains(&index))
-            .count()
+        let group_index = self
+            .canvas_topology()
+            .x_group_index_by_slot
+            .get(&index)
+            .copied();
+        let count = usize::from(group_index.is_some())
             .checked_add(usize::from(shared_allocation.is_some()))
             .ok_or_else(|| Error::Render("Canvas dependency count overflowed".into()))?;
         let mut dependencies = Vec::new();
         crate::layout::fit::reserve(&mut dependencies, count, "Canvas consumed dependencies")?;
         let prefix = self.prefix_address();
-        for (group_index, group) in canvas.x_range_groups.iter().enumerate() {
-            if group.contains(&index) {
-                let owner = prefix
-                    .child(crate::layout::AddressRole::CanvasGrid, 0)?
-                    .child(
-                        crate::layout::AddressRole::CanvasRangeGroup,
-                        u32::try_from(group_index)
-                            .map_err(|_| Error::Render("Canvas group address overflowed".into()))?,
-                    )?;
-                dependencies.push(ConsumedGuideDependency::new(
-                    owner,
-                    DependencyUse::AllocationOnly,
-                    crate::decorations::legend::discrete::scoped::GuideAllocation::width(width)?,
-                    round,
-                )?);
-            }
+        if let Some(group_index) = group_index {
+            let owner = prefix
+                .child(crate::layout::AddressRole::CanvasGrid, 0)?
+                .child(
+                    crate::layout::AddressRole::CanvasRangeGroup,
+                    u32::try_from(group_index)
+                        .map_err(|_| Error::Render("Canvas group address overflowed".into()))?,
+                )?;
+            dependencies.push(ConsumedGuideDependency::new(
+                owner,
+                DependencyUse::AllocationOnly,
+                crate::decorations::legend::discrete::scoped::GuideAllocation::width(width)?,
+                round,
+            )?);
         }
         if let Some(allocation) = shared_allocation {
             dependencies.push(ConsumedGuideDependency::new(
@@ -1313,11 +1311,7 @@ pub struct Canvas {
     column_headers: Vec<CanvasHeader>,
     row_headers: Vec<CanvasHeader>,
     row_titles: Vec<CanvasHeader>,
-    x_range_groups: Vec<Vec<usize>>,
-    extra_range_groups: Vec<(AxisRef, crate::scales::RangeShare, Vec<usize>)>,
-    x_range_shares: Vec<crate::scales::RangeShare>,
-    x_range_members: Option<Arc<CanvasRangeGroupMemberSet>>,
-    extra_range_members: Option<Arc<CanvasExtraRangeGroupMemberMap>>,
+    range_groups: Arc<CanvasRangeGroups>,
     scale_groups: Vec<crate::scales::ScaleGroup>,
     alignments: Option<Arc<Vec<AlignmentGroup>>>,
 }
@@ -1357,6 +1351,15 @@ where
 type CanvasRangeGroupMemberSet = std::collections::HashSet<usize>;
 type CanvasExtraRangeGroupMemberMap = std::collections::HashMap<AxisRef, CanvasRangeGroupMemberSet>;
 
+#[derive(Default)]
+struct CanvasRangeGroups {
+    x_groups: Vec<Vec<usize>>,
+    x_shares: Vec<crate::scales::RangeShare>,
+    extra_groups: Vec<(AxisRef, crate::scales::RangeShare, Vec<usize>)>,
+    x_members: CanvasRangeGroupMemberSet,
+    extra_members: CanvasExtraRangeGroupMemberMap,
+}
+
 fn reserve_canvas_range_group_members(
     members: &mut CanvasRangeGroupMemberSet,
     additional: usize,
@@ -1368,81 +1371,125 @@ fn reserve_canvas_range_group_members(
         .map_err(|error| Error::Render(format!("{owner}: {error}").into()))
 }
 
-fn collect_x_range_group_members(
-    groups: &[Vec<usize>],
-    additional: &[usize],
-) -> Result<CanvasRangeGroupMemberSet, Error> {
-    let mut count = additional.len();
-    for group in groups {
+fn copy_canvas_range_groups(source: &CanvasRangeGroups) -> Result<CanvasRangeGroups, Error> {
+    let mut x_groups = Vec::new();
+    crate::layout::fit::reserve(
+        &mut x_groups,
+        source.x_groups.len(),
+        "Canvas x range group copy",
+    )?;
+    for group in &source.x_groups {
         crate::operation::check()?;
-        count = count
-            .checked_add(group.len())
-            .ok_or_else(|| Error::Render("Canvas x range group member count overflow".into()))?;
-    }
-    let mut members = CanvasRangeGroupMemberSet::new();
-    reserve_canvas_range_group_members(&mut members, count, "Canvas x range group member index")?;
-    for group in groups {
-        for &index in group {
+        let mut copied = Vec::new();
+        crate::layout::fit::reserve(&mut copied, group.len(), "Canvas x range group member copy")?;
+        for &member in group {
             crate::operation::check()?;
-            members.insert(index);
+            copied.push(member);
         }
+        x_groups.push(copied);
     }
-    for &index in additional {
+    let mut x_shares = Vec::new();
+    crate::layout::fit::reserve(
+        &mut x_shares,
+        source.x_shares.len(),
+        "Canvas x range share copy",
+    )?;
+    for &share in &source.x_shares {
         crate::operation::check()?;
-        members.insert(index);
+        x_shares.push(share);
     }
-    Ok(members)
+    let mut extra_groups = Vec::new();
+    crate::layout::fit::reserve(
+        &mut extra_groups,
+        source.extra_groups.len(),
+        "Canvas extra range group copy",
+    )?;
+    for (axis, share, group) in &source.extra_groups {
+        crate::operation::check()?;
+        let mut copied = Vec::new();
+        crate::layout::fit::reserve(
+            &mut copied,
+            group.len(),
+            "Canvas extra range group member copy",
+        )?;
+        for &member in group {
+            crate::operation::check()?;
+            copied.push(member);
+        }
+        extra_groups.push((axis.clone(), *share, copied));
+    }
+    let mut x_members = CanvasRangeGroupMemberSet::new();
+    reserve_canvas_range_group_members(
+        &mut x_members,
+        source.x_members.len(),
+        "Canvas x range group index copy",
+    )?;
+    for &member in &source.x_members {
+        crate::operation::check()?;
+        x_members.insert(member);
+    }
+    let mut extra_members = CanvasExtraRangeGroupMemberMap::new();
+    reserve_canvas_range_map(
+        &mut extra_members,
+        source.extra_members.len(),
+        "Canvas extra range group index copy",
+    )?;
+    for (axis, members) in &source.extra_members {
+        crate::operation::check()?;
+        let mut copied = CanvasRangeGroupMemberSet::new();
+        reserve_canvas_range_group_members(
+            &mut copied,
+            members.len(),
+            "Canvas extra range group member copy",
+        )?;
+        for &member in members {
+            crate::operation::check()?;
+            copied.insert(member);
+        }
+        extra_members.insert(axis.clone(), copied);
+    }
+    Ok(CanvasRangeGroups {
+        x_groups,
+        x_shares,
+        extra_groups,
+        x_members,
+        extra_members,
+    })
 }
 
-fn collect_extra_range_group_members(
-    groups: &[(AxisRef, crate::scales::RangeShare, Vec<usize>)],
-) -> Result<CanvasExtraRangeGroupMemberMap, Error> {
-    let mut members = CanvasExtraRangeGroupMemberMap::new();
-    for (axis, _, group) in groups {
-        crate::operation::check()?;
-        if !members.contains_key(axis) {
-            reserve_canvas_range_map(&mut members, 1, "Canvas extra range group index")?;
-        }
-        let set = members.entry(axis.clone()).or_default();
-        reserve_canvas_range_group_members(set, group.len(), "Canvas extra range group members")?;
-        for &index in group {
-            crate::operation::check()?;
-            set.insert(index);
-        }
-    }
-    Ok(members)
-}
-
-fn add_extra_range_group_members(
-    members: &mut CanvasExtraRangeGroupMemberMap,
+fn insert_extra_range_group_members(
+    groups: &mut CanvasRangeGroups,
     axis: &AxisRef,
     indices: &[usize],
 ) -> Result<(), Error> {
-    crate::operation::check()?;
-    if let Some(set) = members.get_mut(axis) {
-        reserve_canvas_range_group_members(set, indices.len(), "Canvas extra range group members")?;
-        for _ in indices {
-            crate::operation::check()?;
-        }
+    if let Some(members) = groups.extra_members.get_mut(axis) {
+        reserve_canvas_range_group_members(
+            members,
+            indices.len(),
+            "Canvas extra range group members",
+        )?;
+        crate::operation::check()?;
         for &index in indices {
-            set.insert(index);
+            members.insert(index);
         }
         return Ok(());
     }
-    reserve_canvas_range_map(members, 1, "Canvas extra range group index")?;
-    let mut set = CanvasRangeGroupMemberSet::new();
+    reserve_canvas_range_map(
+        &mut groups.extra_members,
+        1,
+        "Canvas extra range group index",
+    )?;
+    let mut members = CanvasRangeGroupMemberSet::new();
     reserve_canvas_range_group_members(
-        &mut set,
+        &mut members,
         indices.len(),
         "Canvas extra range group members",
     )?;
-    for _ in indices {
-        crate::operation::check()?;
-    }
+    crate::operation::check()?;
     for &index in indices {
-        set.insert(index);
+        members.insert(index);
     }
-    members.insert(axis.clone(), set);
+    groups.extra_members.insert(axis.clone(), members);
     Ok(())
 }
 
@@ -1612,11 +1659,7 @@ impl Canvas {
             column_headers: Vec::new(),
             row_headers: Vec::new(),
             row_titles: Vec::new(),
-            x_range_groups: Vec::new(),
-            extra_range_groups: Vec::new(),
-            x_range_shares: Vec::new(),
-            x_range_members: None,
-            extra_range_members: None,
+            range_groups: Arc::new(CanvasRangeGroups::default()),
             scale_groups: Vec::new(),
             alignments: None,
         }
@@ -1656,11 +1699,7 @@ impl Canvas {
             column_headers: Vec::new(),
             row_headers: Vec::new(),
             row_titles: Vec::new(),
-            x_range_groups: Vec::new(),
-            extra_range_groups: Vec::new(),
-            x_range_shares: Vec::new(),
-            x_range_members: None,
-            extra_range_members: None,
+            range_groups: Arc::new(CanvasRangeGroups::default()),
             scale_groups: Vec::new(),
             alignments: None,
         })
@@ -2221,21 +2260,47 @@ impl Canvas {
                     Error::Data("Canvas range group references a removed free panel".into())
                 })
         };
-        for group in &mut self.x_range_groups {
+        let groups = self.own_range_groups()?;
+        for group in &mut groups.x_groups {
             crate::operation::check()?;
             for member in group {
                 crate::operation::check()?;
                 *member = remap(*member)?;
             }
         }
-        for (_, _, group) in &mut self.extra_range_groups {
+        for (_, _, group) in &mut groups.extra_groups {
             crate::operation::check()?;
             for member in group {
                 crate::operation::check()?;
                 *member = remap(*member)?;
             }
         }
-        self.refresh_range_group_memberships()?;
+        let old_x_members = std::mem::take(&mut groups.x_members);
+        let mut x_members = CanvasRangeGroupMemberSet::new();
+        reserve_canvas_range_group_members(
+            &mut x_members,
+            old_x_members.len(),
+            "Canvas x range group index",
+        )?;
+        for member in old_x_members {
+            crate::operation::check()?;
+            x_members.insert(remap(member)?);
+        }
+        groups.x_members = x_members;
+        for members in groups.extra_members.values_mut() {
+            let old_members = std::mem::take(members);
+            let mut remapped = CanvasRangeGroupMemberSet::new();
+            reserve_canvas_range_group_members(
+                &mut remapped,
+                old_members.len(),
+                "Canvas extra range group member index",
+            )?;
+            for member in old_members {
+                crate::operation::check()?;
+                remapped.insert(remap(member)?);
+            }
+            *members = remapped;
+        }
         Ok(())
     }
 
@@ -2291,15 +2356,20 @@ impl Canvas {
                 .into(),
             )
         };
-        for (group_index, group) in self.x_range_groups.iter().enumerate() {
-            crate::operation::check()?;
-            for &member in group {
-                if targets.binary_search(&member).is_ok() {
-                    return Err(fail(member, format!("Canvas x range group {group_index}")));
+        if targets
+            .iter()
+            .any(|target| self.range_groups.x_members.contains(target))
+        {
+            for (group_index, group) in self.range_groups.x_groups.iter().enumerate() {
+                crate::operation::check()?;
+                for &member in group {
+                    if targets.binary_search(&member).is_ok() {
+                        return Err(fail(member, format!("Canvas x range group {group_index}")));
+                    }
                 }
             }
         }
-        for (axis, _, group) in &self.extra_range_groups {
+        for (axis, _, group) in &self.range_groups.extra_groups {
             crate::operation::check()?;
             for &member in group {
                 if targets.binary_search(&member).is_ok() {
@@ -2647,59 +2717,25 @@ impl Canvas {
     }
 
     pub(crate) fn range_group_contains(&self, index: usize) -> bool {
-        match &self.x_range_members {
-            Some(members) => members.contains(&index),
-            None => self
-                .x_range_groups
-                .iter()
-                .any(|group| group.contains(&index)),
-        }
+        self.range_groups.x_members.contains(&index)
     }
 
     fn range_group_member_exists(&self, axis: &AxisRef, index: usize) -> bool {
         if *axis == AxisRef::X {
             return self.range_group_contains(index);
         }
-        match &self.extra_range_members {
-            Some(members) => members.get(axis).is_some_and(|set| set.contains(&index)),
-            None => self
-                .extra_range_groups
-                .iter()
-                .any(|(group_axis, _, group)| group_axis == axis && group.contains(&index)),
-        }
+        self.range_groups
+            .extra_members
+            .get(axis)
+            .is_some_and(|members| members.contains(&index))
     }
 
-    fn ensure_range_group_memberships(&mut self, axis: &AxisRef) -> Result<(), Error> {
-        if *axis == AxisRef::X {
-            if self.x_range_members.is_none() && !self.x_range_groups.is_empty() {
-                let members = collect_x_range_group_members(&self.x_range_groups, &[])?;
-                self.x_range_members = Some(crate::data::source::source_arc(members)?);
-            }
-        } else if self.extra_range_members.is_none() && !self.extra_range_groups.is_empty() {
-            let members = collect_extra_range_group_members(&self.extra_range_groups)?;
-            self.extra_range_members = Some(crate::data::source::source_arc(members)?);
+    fn own_range_groups(&mut self) -> Result<&mut CanvasRangeGroups, Error> {
+        if Arc::strong_count(&self.range_groups) != 1 {
+            let copied = copy_canvas_range_groups(&self.range_groups)?;
+            self.range_groups = crate::data::source::source_arc(copied)?;
         }
-        Ok(())
-    }
-
-    fn refresh_range_group_memberships(&mut self) -> Result<(), Error> {
-        let x_members = if self.x_range_groups.is_empty() {
-            None
-        } else {
-            Some(crate::data::source::source_arc(
-                collect_x_range_group_members(&self.x_range_groups, &[])?,
-            )?)
-        };
-        let extra_members = if self.extra_range_groups.is_empty() {
-            None
-        } else {
-            Some(crate::data::source::source_arc(
-                collect_extra_range_group_members(&self.extra_range_groups)?,
-            )?)
-        };
-        self.x_range_members = x_members;
-        self.extra_range_members = extra_members;
-        Ok(())
+        Ok(Arc::get_mut(&mut self.range_groups).expect("unique Canvas range groups"))
     }
 
     fn commit_x_range_group(
@@ -2707,40 +2743,20 @@ impl Canvas {
         share: crate::scales::RangeShare,
         indices: Vec<usize>,
     ) -> Result<(), Error> {
-        let reuse = self
-            .x_range_members
-            .as_ref()
-            .is_some_and(|members| Arc::strong_count(members) == 1);
-        let staged = if reuse {
-            None
-        } else {
-            let members = collect_x_range_group_members(&self.x_range_groups, &indices)?;
-            Some(crate::data::source::source_arc(members)?)
-        };
-        crate::layout::fit::reserve_growth(&mut self.x_range_groups, 1, "Canvas x range groups")?;
-        crate::layout::fit::reserve_growth(&mut self.x_range_shares, 1, "Canvas x range shares")?;
-        if let Some(members) = staged {
-            self.x_range_members = Some(members);
-        } else {
-            let members = self
-                .x_range_members
-                .as_mut()
-                .and_then(Arc::get_mut)
-                .expect("unique Canvas x range members");
-            reserve_canvas_range_group_members(
-                members,
-                indices.len(),
-                "Canvas x range group member index",
-            )?;
-            for _ in &indices {
-                crate::operation::check()?;
-            }
-            for &index in &indices {
-                members.insert(index);
-            }
+        let groups = self.own_range_groups()?;
+        crate::layout::fit::reserve_growth(&mut groups.x_groups, 1, "Canvas x range groups")?;
+        crate::layout::fit::reserve_growth(&mut groups.x_shares, 1, "Canvas x range shares")?;
+        reserve_canvas_range_group_members(
+            &mut groups.x_members,
+            indices.len(),
+            "Canvas x range group index",
+        )?;
+        crate::operation::check()?;
+        for &index in &indices {
+            groups.x_members.insert(index);
         }
-        self.x_range_groups.push(indices);
-        self.x_range_shares.push(share);
+        groups.x_groups.push(indices);
+        groups.x_shares.push(share);
         Ok(())
     }
 
@@ -2750,37 +2766,20 @@ impl Canvas {
         share: crate::scales::RangeShare,
         indices: Vec<usize>,
     ) -> Result<(), Error> {
-        let reuse = self
-            .extra_range_members
-            .as_ref()
-            .is_some_and(|members| Arc::strong_count(members) == 1);
-        let staged = if reuse {
-            None
-        } else {
-            let mut members = collect_extra_range_group_members(&self.extra_range_groups)?;
-            add_extra_range_group_members(&mut members, &axis, &indices)?;
-            Some(crate::data::source::source_arc(members)?)
-        };
+        let groups = self.own_range_groups()?;
         crate::layout::fit::reserve_growth(
-            &mut self.extra_range_groups,
+            &mut groups.extra_groups,
             1,
             "Canvas extra range groups",
         )?;
-        if let Some(members) = staged {
-            self.extra_range_members = Some(members);
-        } else {
-            let members = self
-                .extra_range_members
-                .as_mut()
-                .and_then(Arc::get_mut)
-                .expect("unique Canvas extra range members");
-            add_extra_range_group_members(members, &axis, &indices)?;
-        }
-        self.extra_range_groups.push((axis, share, indices));
+        insert_extra_range_group_members(groups, &axis, &indices)?;
+        groups.extra_groups.push((axis, share, indices));
         Ok(())
     }
 
-    fn declare_range_group<P: Into<PanelPath>>(
+    /// Fallible, in-place range-group declaration used by language bindings.
+    #[doc(hidden)]
+    pub fn declare_range_group<P: Into<PanelPath>>(
         &mut self,
         axis: AxisRef,
         share: crate::scales::RangeShare,
@@ -2791,7 +2790,6 @@ impl Canvas {
                 "Canvas range groups support primary x/y and secondary axes".into(),
             ));
         }
-        self.ensure_range_group_memberships(&axis)?;
         let mut indices = Vec::new();
         let mut seen: Option<CanvasRangeGroupMemberSet> = None;
         for panel in panels {
@@ -3179,25 +3177,56 @@ impl Canvas {
     /// Remove all declared Canvas axis range sharing groups (X, Y, and secondary).
     #[must_use]
     pub fn clear_range_groups(mut self) -> Self {
-        self.x_range_groups.clear();
-        self.x_range_shares.clear();
-        self.extra_range_groups.clear();
-        self.x_range_members = None;
-        self.extra_range_members = None;
+        if let Some(groups) = Arc::get_mut(&mut self.range_groups) {
+            *groups = CanvasRangeGroups::default();
+        } else {
+            self.range_groups = Arc::new(CanvasRangeGroups::default());
+        }
         self
     }
 
     /// Remove all declared Canvas axis range sharing groups for `axis`.
     #[must_use]
     pub fn clear_range_group(mut self, axis: &AxisRef) -> Self {
-        if *axis == AxisRef::X {
-            self.x_range_groups.clear();
-            self.x_range_shares.clear();
-            self.x_range_members = None;
-        } else {
-            self.extra_range_groups.retain(|(a, _, _)| a != axis);
-            self.extra_range_members = None;
+        if let Some(groups) = Arc::get_mut(&mut self.range_groups) {
+            if *axis == AxisRef::X {
+                groups.x_groups.clear();
+                groups.x_shares.clear();
+                groups.x_members = CanvasRangeGroupMemberSet::new();
+            } else {
+                groups.extra_groups.retain(|(a, _, _)| a != axis);
+                groups.extra_members.remove(axis);
+            }
+            return self;
         }
+        let replacement = {
+            let source = &self.range_groups;
+            let mut replacement = CanvasRangeGroups::default();
+            if *axis == AxisRef::X {
+                replacement.extra_groups.clone_from(&source.extra_groups);
+                replacement.extra_members.clone_from(&source.extra_members);
+            } else {
+                replacement.x_groups.clone_from(&source.x_groups);
+                replacement.x_shares.clone_from(&source.x_shares);
+                replacement.x_members.clone_from(&source.x_members);
+                for (group_axis, share, group) in &source.extra_groups {
+                    if group_axis != axis {
+                        replacement
+                            .extra_groups
+                            .push((group_axis.clone(), *share, group.clone()));
+                    }
+                }
+                for (group_axis, members) in &source.extra_members {
+                    if group_axis != axis {
+                        replacement
+                            .extra_members
+                            .insert(group_axis.clone(), members.clone());
+                    }
+                }
+            }
+            replacement
+        };
+        self.range_groups = Arc::new(replacement);
         self
     }
 
@@ -3770,9 +3799,10 @@ impl Canvas {
             crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
             self.validate_shared_child(plot)?;
         }
-        for (group_index, group) in self.x_range_groups.iter().enumerate() {
+        for (group_index, group) in self.range_groups.x_groups.iter().enumerate() {
             let share = self
-                .x_range_shares
+                .range_groups
+                .x_shares
                 .get(group_index)
                 .copied()
                 .unwrap_or(crate::scales::RangeShare::Domain);
@@ -4255,7 +4285,7 @@ impl Canvas {
         composition: &PreparedComposition,
     ) -> Result<Vec<Option<(f64, f64)>>, Error> {
         let mut ranges = Vec::new();
-        if self.x_range_groups.is_empty() {
+        if self.range_groups.x_groups.is_empty() {
             return Ok(ranges);
         }
 
@@ -4286,7 +4316,7 @@ impl Canvas {
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<CanvasAnchor>],
     ) -> Result<ReconciledCanvasRanges, Error> {
-        let count = self.extra_range_groups.len();
+        let count = self.range_groups.extra_groups.len();
         let mut reconciled = ReconciledCanvasRanges {
             y_range_groups: Vec::new(),
             x_tick_groups: Vec::new(),
@@ -4305,7 +4335,8 @@ impl Canvas {
             count,
             "Canvas secondary tick groups",
         )?;
-        for (extra_index, (axis, share, group)) in self.extra_range_groups.iter().enumerate() {
+        for (extra_index, (axis, share, group)) in self.range_groups.extra_groups.iter().enumerate()
+        {
             crate::operation::check()?;
             if *axis == AxisRef::Y {
                 if let Some(resolved) =
@@ -4692,17 +4723,19 @@ impl Canvas {
         slots: &[Option<CanvasAnchor>],
     ) -> Result<Vec<SharedTickGroupSpec>, Error> {
         let count = self
-            .x_range_groups
+            .range_groups
+            .x_groups
             .iter()
-            .zip(&self.x_range_shares)
+            .zip(&self.range_groups.x_shares)
             .filter(|(_, share)| **share == crate::scales::RangeShare::Ticks)
             .count();
         let mut groups = Vec::new();
         crate::layout::fit::reserve(&mut groups, count, "Canvas x tick groups")?;
         for (group_index, (group, &share)) in self
-            .x_range_groups
+            .range_groups
+            .x_groups
             .iter()
-            .zip(&self.x_range_shares)
+            .zip(&self.range_groups.x_shares)
             .enumerate()
         {
             if share != crate::scales::RangeShare::Ticks {
@@ -4945,9 +4978,9 @@ impl Canvas {
         crate::orchestrator::scientific_overlay::unify_canvas_temporal_axes(
             &mut registry.panels,
             &slots,
-            &self.x_range_groups,
-            &self.x_range_shares,
-            &self.extra_range_groups,
+            &self.range_groups.x_groups,
+            &self.range_groups.x_shares,
+            &self.range_groups.extra_groups,
         )?;
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
@@ -5030,7 +5063,7 @@ impl Canvas {
                 .map(|(index, _)| Ok(GridSlot(index))),
         )?;
         let mut range_groups =
-            crate::data::source::collect_source(self.x_range_groups.iter().map(|group| {
+            crate::data::source::collect_source(self.range_groups.x_groups.iter().map(|group| {
                 crate::data::source::collect_source(
                     group
                         .iter()
@@ -5129,7 +5162,7 @@ impl Canvas {
                 )?;
             }
         }
-        for group in &self.x_range_groups {
+        for group in &self.range_groups.x_groups {
             crate::operation::check()?;
             if !group.iter().any(|&index| {
                 self.placements
@@ -6123,10 +6156,7 @@ impl Canvas {
                 plot_at(plots, slots, index).expect("configured canvas panel has a resolved theme");
             let theme = &crate::text::TextRequestContext::new(&registered.appearance, request.text);
             let cell = self.placements.owner_address_prefixed(&root, index)?;
-            let filter_point_label_x_to_limits = !self
-                .x_range_groups
-                .iter()
-                .any(|group| group.contains(&index));
+            let filter_point_label_x_to_limits = !self.range_group_contains(index);
             crate::layout::PreparedTextRequirement::append_plot(
                 Some(std::slice::from_ref(registered)),
                 registered.guide.descriptor.as_ref(),

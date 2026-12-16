@@ -2384,7 +2384,11 @@ impl PyCanvasOwner {
             .into_iter()
             .map(|panel| values::data::access::panel_selector(&panel))
             .collect::<PyResult<Vec<_>>>()?;
-        Self::update(slf, |canvas| canvas.range_group_with(axis, share, panels))
+        let mut owner = slf.try_borrow_mut()?;
+        let canvas = owner.native.as_mut().ok_or_else(cleared_owner)?;
+        Arc::make_mut(canvas)
+            .declare_range_group(axis, share, panels)
+            .map_err(crate::native_error)
     }
 
     #[pyo3(signature = (channel, panels, *, mode="full"))]
