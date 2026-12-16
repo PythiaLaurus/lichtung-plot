@@ -2765,17 +2765,28 @@ mounts or equal local names remain isolated.
 Overlapping declarations on one axis apply simultaneously during preparation.
 Same physical edge constraints merge transitively into deterministic left/low
 and right/high equivalence classes; center constraints form midpoint classes.
-Mixed declarations on shared members compose their physical edge and center
-constraints together: a single-edge declaration never silently forces the
-opposite edge, while a both-edge declaration plus a center or single-edge
-overlap enforces every declared relation. Each class uses members' actual
-plot-area intervals adjusted by current-round pending axis-gutter and owned-ink
-feedback, so results are independent of declaration order. Members receive only
+Center classes sharing an edge class-pair merge transitively, while distinct
+center classes sharing edge classes are grouped into one local solve component
+rather than pinning shared edge classes to starting bounds; jointly feasible
+non-redundant overlaps solve all center equalities together (isolated center
+components retain the closed-form midpoint target; coupled components solve all
+equalities simultaneously with a deterministic two-phase feasibility/minimax
+solve minimizing the maximum participating panel inset reserve). Mixed
+declarations on shared members
+compose their physical edge and center constraints together: a single-edge
+declaration never silently forces the opposite edge, while a both-edge
+declaration plus a center or single-edge overlap enforces every declared
+relation. Each class uses members' actual plot-area intervals adjusted by
+current-round pending axis-gutter and owned-ink feedback, so results are
+independent of declaration order. Prepared graph components, class bounds and
+reserve vectors are built with fallible exact reservations and cancellation
+checks; solving and feedback allocate only linear local scratch or reuse
+per-axis scratch, never scan all panels per center class. Members receive only
 nonnegative additional alignment reserves through `SharedAlignment` feedback
 at their direct plot owner; X and Y declarations compose and existing
 `range_group` scientific domain and gutter behavior is unchanged. Center
-alignment chooses a deterministic midpoint target within its feasible common
-range and does not share scientific spans. Aspect-constrained plot areas
+alignment chooses a deterministic target within its feasible common range and
+does not share scientific spans. Aspect-constrained plot areas
 retain their exact `Aspect::Equal`/`Aspect::Ratio` scaling; the piecewise
 centered/width-limited inset mapping is solved directly so equality is reached
 within existing feedback rounds without convergence loops or extra root-width
