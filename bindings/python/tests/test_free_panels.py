@@ -179,7 +179,21 @@ def test_free_panel_target_iteration_preserves_errors_and_inner_edits():
     canvas.panel(Text("b"), rect=(0.5, 0.0, 0.5, 0.5), name="b")
     first = LayoutRect.pixels(10.0, 20.0, 120.0, 80.0)
 
-    class FailingLength:
+    class Mask(type):
+        @property
+        def __mro__(cls):
+            return (object,)
+
+        @property
+        def __dict__(cls):
+            return {}
+
+        def __getattribute__(cls, name):
+            if name == "__len__":
+                raise AttributeError("masked")
+            return super().__getattribute__(name)
+
+    class FailingLength(metaclass=Mask):
         def __len__(self):
             canvas.set_rect("a", first)
             raise LookupError("length failed")

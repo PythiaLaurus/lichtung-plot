@@ -364,16 +364,17 @@ fn free_panel_path_selector(value: &Bound<'_, PyAny>) -> PyResult<PanelPath> {
 
 fn type_has_len(value: &Bound<'_, PyAny>) -> PyResult<bool> {
     let py = value.py();
-    let type_type = py.get_type::<PyType>();
-    // Use `type`'s own MRO/dict accessors so a metaclass override cannot hide or
-    // invent the real special-method slot on the instance type.
-    let getattribute = type_type.getattr("__getattribute__")?;
-    let mro = getattribute
-        .call1((value.get_type(), "__mro__"))?
+    let type_dict = py.get_type::<PyType>().getattr("__dict__")?;
+    // Invoke the concrete `type` descriptors directly so neither a metaclass
+    // attribute override nor a data descriptor can hide or invent __mro__/__dict__.
+    let mro_descriptor = type_dict.get_item("__mro__")?;
+    let dict_descriptor = type_dict.get_item("__dict__")?;
+    let mro = mro_descriptor
+        .call_method1("__get__", (value.get_type(),))?
         .cast_into::<PyTuple>()?;
     let len_name = PyString::new(py, "__len__");
     for base in mro.iter() {
-        let dict = getattribute.call1((&base, "__dict__"))?;
+        let dict = dict_descriptor.call_method1("__get__", (&base,))?;
         if dict.contains(len_name.as_any())? {
             return Ok(true);
         }
