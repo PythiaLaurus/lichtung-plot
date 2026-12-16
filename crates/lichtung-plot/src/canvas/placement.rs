@@ -488,6 +488,8 @@ enum Overlap {
     Replace,
 }
 
+const FREE_LOOKUP_VISITED: usize = 1usize << (usize::BITS - 1);
+
 #[derive(Clone)]
 pub(crate) struct Placements {
     pub(super) root_id: crate::data::InstanceId,
@@ -497,6 +499,7 @@ pub(crate) struct Placements {
     occupancy: Vec<Option<usize>>,
     free_owners: Vec<FreeOwner>,
     next_free_id: usize,
+    free_lookup: Option<std::collections::HashMap<usize, usize>>,
     name_index: Option<std::collections::HashMap<Arc<str>, usize>>,
 }
 impl Placements {
@@ -512,6 +515,7 @@ impl Placements {
             occupancy: crate::data::source::collect_source((0..count).map(|_| Ok(None)))?,
             free_owners: Vec::new(),
             next_free_id: 0,
+            free_lookup: None,
             name_index: None,
         })
     }
@@ -525,6 +529,7 @@ impl Placements {
             occupancy: Vec::new(),
             free_owners: Vec::new(),
             next_free_id: 0,
+            free_lookup: None,
             name_index: None,
         }
     }
@@ -572,9 +577,11 @@ impl Placements {
     }
 
     pub fn free_order_by_id(&self, decl_id: usize) -> Option<usize> {
-        self.free_owners
-            .iter()
-            .position(|owner| owner.decl_id == decl_id)
+        if let Some(lookup) = &self.free_lookup {
+            return lookup.get(&decl_id).copied();
+        }
+        (decl_id < self.free_owners.len() && self.free_owners[decl_id].decl_id == decl_id)
+            .then_some(decl_id)
     }
 
     pub fn free_index_by_id(&self, decl_id: usize) -> Option<usize> {
@@ -584,10 +591,8 @@ impl Placements {
     }
 
     pub fn free_rect_bits_by_id(&self, decl_id: usize) -> Option<[u64; 5]> {
-        self.free_owners
-            .iter()
-            .find(|owner| owner.decl_id == decl_id)
-            .map(|owner| owner.rect.bits())
+        self.free_order_by_id(decl_id)
+            .map(|order| self.free_owners[order].rect.bits())
     }
 
     pub fn owner_origin(&self, index: usize) -> crate::numeric::context::CanvasPanelOrigin {
@@ -1147,44 +1152,55 @@ impl Placements {
                 if let Some(name) = &owner.name {
                     if let Some(slot) = index.get_mut(name.as_ref()) {
                         *slot = base + order;
-                    } else {
-                        index.insert(Arc::clone(name), base + order);
                     }
                 }
             }
         }
     }
 
-    pub(super) fn resolve_free_batch(&self, paths: &[PanelPath]) -> crate::Result<Vec<usize>> {
+    pub(super) fn resolve_free_batch(
+        &self,
+        paths: impl IntoIterator<Item = PanelPath>,
+    ) -> crate::Result<Vec<usize>> {
+        let mut paths = paths.into_iter();
+        let (minimum, maximum) = paths.size_hint();
         let mut orders = Vec::new();
-        crate::data::source::reserve_source(&mut orders, paths.len())?;
-        for path in paths {
-            let order = self.resolve_free_order(path)?;
-            if orders.contains(&order) {
+        crate::data::source::reserve_source(&mut orders, maximum.unwrap_or(minimum))?;
+        for path in paths.by_ref() {
+            crate::operation::check()?;
+            orders.push(self.resolve_free_order(&path)?);
+        }
+        orders.sort_unstable();
+        for pair in orders.windows(2) {
+            if pair[0] == pair[1] {
                 return Err(Error::Data(
                     format!(
                         "free panel batch repeats target {}",
-                        self.owner_label(self.owners.len() + order)
+                        self.owner_label(self.owners.len() + pair[0])
                     )
                     .into(),
                 ));
             }
-            orders.push(order);
         }
         Ok(orders)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass plans, validates, applies and indexes an atomic free-panel reorder"
+    )]
     pub(super) fn move_free(
         &mut self,
-        mut orders: Vec<usize>,
+        orders: &[usize],
         order: &crate::layout::PanelOrder,
-    ) -> crate::Result<Vec<Option<usize>>> {
+    ) -> crate::Result<Option<Vec<usize>>> {
         let anchor = match order {
             crate::layout::PanelOrder::Before(path) | crate::layout::PanelOrder::After(path) => {
                 let anchor = self.resolve_free_order(path)?;
-                if orders.contains(&anchor) {
+                if let Ok(selected) = orders.binary_search(&anchor) {
+                    let is_self = orders.len() == 1 && selected == 0;
                     return Err(Error::Data(
-                        if orders.len() == 1 && orders[0] == anchor {
+                        if is_self {
                             "move_free_panels() cannot anchor a free panel relative to itself"
                         } else {
                             "move_free_panels() anchor cannot be one of the moved free panels"
@@ -1199,7 +1215,7 @@ impl Placements {
             }
             crate::layout::PanelOrder::Above | crate::layout::PanelOrder::Below => None,
         };
-        orders.sort_unstable();
+        debug_assert!(orders.windows(2).all(|pair| pair[0] < pair[1]));
         let free_len = self.free_owners.len();
         let remaining_len = free_len - orders.len();
         let insert_index = match order {
@@ -1216,42 +1232,75 @@ impl Placements {
                 }
             }
         };
-        let mut old_order_indices = Vec::new();
-        crate::data::source::reserve_source(&mut old_order_indices, free_len)?;
-        let mut remaining_pos = 0usize;
-        for old in 0..free_len {
-            if orders.binary_search(&old).is_ok() {
-                continue;
-            }
-            if remaining_pos == insert_index {
-                old_order_indices.extend_from_slice(&orders);
-            }
-            old_order_indices.push(old);
-            remaining_pos += 1;
-        }
-        if remaining_pos == insert_index {
-            old_order_indices.extend_from_slice(&orders);
-        }
-        debug_assert_eq!(old_order_indices.len(), free_len);
         let mut mapping = Vec::new();
         crate::data::source::reserve_source(&mut mapping, free_len)?;
-        mapping.resize(free_len, None);
-        let mut destination = Vec::new();
-        crate::data::source::reserve_source(&mut destination, free_len)?;
-        destination.resize(free_len, 0usize);
-        for (new_order, &old_order) in old_order_indices.iter().enumerate() {
-            destination[old_order] = new_order;
-            mapping[old_order] = Some(new_order);
+        let mut selected_cursor = 0usize;
+        let mut remaining_pos = 0usize;
+        let mut changed = false;
+        for old in 0..free_len {
+            crate::operation::check()?;
+            let new_order = if selected_cursor < orders.len() && orders[selected_cursor] == old {
+                let new_order = insert_index + selected_cursor;
+                selected_cursor += 1;
+                new_order
+            } else {
+                let new_order = if remaining_pos < insert_index {
+                    remaining_pos
+                } else {
+                    remaining_pos + orders.len()
+                };
+                remaining_pos += 1;
+                new_order
+            };
+            changed |= new_order != old;
+            mapping.push(new_order);
         }
-        for index in 0..free_len {
-            while destination[index] != index {
-                let swap = destination[index];
-                self.free_owners.swap(index, swap);
-                destination.swap(index, swap);
+        if !changed {
+            return Ok(None);
+        }
+        if free_len >= FREE_LOOKUP_VISITED {
+            return Err(Error::Render("Canvas free panel count overflowed".into()));
+        }
+        if let Some(lookup) = self.free_lookup.as_mut() {
+            lookup.clear();
+        } else {
+            let mut lookup = std::collections::HashMap::new();
+            lookup.try_reserve(free_len).map_err(|error| {
+                Error::Render(format!("Canvas free-panel id index reservation: {error}").into())
+            })?;
+            self.free_lookup = Some(lookup);
+        }
+        for start in 0..free_len {
+            if mapping[start] & FREE_LOOKUP_VISITED != 0 {
+                continue;
+            }
+            let destination = mapping[start];
+            if destination == start {
+                mapping[start] |= FREE_LOOKUP_VISITED;
+                continue;
+            }
+            let mut item_old = start;
+            loop {
+                let target = mapping[item_old] & !FREE_LOOKUP_VISITED;
+                if target == start {
+                    mapping[item_old] |= FREE_LOOKUP_VISITED;
+                    break;
+                }
+                self.free_owners.swap(start, target);
+                mapping[item_old] |= FREE_LOOKUP_VISITED;
+                item_old = target;
             }
         }
+        for entry in &mut mapping {
+            *entry &= !FREE_LOOKUP_VISITED;
+        }
         self.refresh_free_name_indices();
-        Ok(mapping)
+        if let Some(lookup) = self.free_lookup.as_mut() {
+            for (order, owner) in self.free_owners.iter().enumerate() {
+                lookup.insert(owner.decl_id, order);
+            }
+        }
+        Ok(Some(mapping))
     }
 
     pub(super) fn remove_free(&mut self, orders: &[usize]) -> crate::Result<Vec<Option<usize>>> {
@@ -1261,6 +1310,7 @@ impl Placements {
         crate::data::source::reserve_source(&mut mapping, free_len)?;
         let mut next = 0usize;
         for old in 0..free_len {
+            crate::operation::check()?;
             if orders.binary_search(&old).is_ok() {
                 mapping.push(None);
             } else {
@@ -1268,6 +1318,15 @@ impl Placements {
                 next += 1;
             }
         }
+        let new_lookup = if self.free_lookup.is_none() {
+            let mut lookup = std::collections::HashMap::new();
+            lookup.try_reserve(next).map_err(|error| {
+                Error::Render(format!("Canvas free-panel id index reservation: {error}").into())
+            })?;
+            Some(lookup)
+        } else {
+            None
+        };
         if let Some(index) = self.name_index.as_mut() {
             for &order in orders {
                 let owner = &self.free_owners[order];
@@ -1286,6 +1345,23 @@ impl Placements {
             keep
         });
         self.refresh_free_name_indices();
+        let lookup = if let Some(mut lookup) = new_lookup {
+            for (order, owner) in self.free_owners.iter().enumerate() {
+                lookup.insert(owner.decl_id, order);
+            }
+            lookup
+        } else {
+            let lookup = self
+                .free_lookup
+                .as_mut()
+                .expect("existing free-panel id index");
+            lookup.clear();
+            for (order, owner) in self.free_owners.iter().enumerate() {
+                lookup.insert(owner.decl_id, order);
+            }
+            return Ok(mapping);
+        };
+        self.free_lookup = Some(lookup);
         Ok(mapping)
     }
 
@@ -1376,9 +1452,35 @@ impl Placements {
             _ => None,
         };
         crate::operation::check()?;
+        let free_order = self.free_owners.len();
+        let existing_lookup = self.free_lookup.is_some();
+        let mut prepared_lookup = None;
+        if existing_lookup {
+            self.free_lookup
+                .as_mut()
+                .expect("existing free-panel id index")
+                .try_reserve(1)
+                .map_err(|error| {
+                    Error::Render(format!("Canvas free-panel id index reservation: {error}").into())
+                })?;
+        } else if decl_id != free_order {
+            let mut lookup = std::collections::HashMap::new();
+            lookup
+                .try_reserve(free_order.saturating_add(1))
+                .map_err(|error| {
+                    Error::Render(format!("Canvas free-panel id index reservation: {error}").into())
+                })?;
+            for (order, owner) in self.free_owners.iter().enumerate() {
+                lookup.insert(owner.decl_id, order);
+            }
+            prepared_lookup = Some(lookup);
+        }
         if self.free_owners.len() == self.free_owners.capacity() {
             let additional = self.free_owners.len().max(1);
             crate::data::source::reserve_source(&mut self.free_owners, additional)?;
+        }
+        if let Some(lookup) = prepared_lookup {
+            self.free_lookup = Some(lookup);
         }
         if let Some(index) = rebuilt_index {
             self.name_index = Some(index);
@@ -1393,6 +1495,9 @@ impl Placements {
             content_origin: None,
             name,
         });
+        if let Some(lookup) = self.free_lookup.as_mut() {
+            lookup.insert(decl_id, free_order);
+        }
         self.next_free_id = next_id;
         Ok(panel)
     }

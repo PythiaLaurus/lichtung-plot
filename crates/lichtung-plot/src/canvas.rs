@@ -1276,15 +1276,13 @@ impl Canvas {
         paths: impl IntoIterator<Item = P>,
         order: crate::layout::PanelOrder,
     ) -> Result<Self, Error> {
-        let paths = crate::data::source::collect_source(
-            paths
-                .into_iter()
-                .map(|path| Ok::<PanelPath, Error>(path.into())),
-        )?;
-        let orders = self.placements.resolve_free_batch(&paths)?;
+        let orders = self
+            .placements
+            .resolve_free_batch(paths.into_iter().map(Into::into))?;
         let placements = Arc::make_mut(&mut self.placements);
-        let mapping = placements.move_free(orders, &order)?;
-        self.remap_range_groups(&mapping)?;
+        if let Some(mapping) = placements.move_free(&orders, &order)? {
+            self.remap_range_groups(|order| mapping.get(order).copied())?;
+        }
         Ok(self)
     }
 
@@ -1297,20 +1295,16 @@ impl Canvas {
         mut self,
         paths: impl IntoIterator<Item = P>,
     ) -> Result<Self, Error> {
-        let paths = crate::data::source::collect_source(
-            paths
-                .into_iter()
-                .map(|path| Ok::<PanelPath, Error>(path.into())),
-        )?;
-        let mut orders = self.placements.resolve_free_batch(&paths)?;
+        let orders = self
+            .placements
+            .resolve_free_batch(paths.into_iter().map(Into::into))?;
         if orders.is_empty() {
             return Ok(self);
         }
-        orders.sort_unstable();
         self.validate_free_panel_dependents(&orders)?;
         let placements = Arc::make_mut(&mut self.placements);
         let mapping = placements.remove_free(&orders)?;
-        self.remap_range_groups(&mapping)?;
+        self.remap_range_groups(|order| mapping.get(order).copied().flatten())?;
         Ok(self)
     }
 
@@ -1337,19 +1331,18 @@ impl Canvas {
         Ok(self)
     }
 
-    fn remap_range_groups(&mut self, free_mapping: &[Option<usize>]) -> Result<(), Error> {
+    fn remap_range_groups(
+        &mut self,
+        free_mapping: impl Fn(usize) -> Option<usize>,
+    ) -> Result<(), Error> {
         let grid_len = self.placements.grid_len();
         let remap = |member: usize| -> Result<usize, Error> {
             if member < grid_len {
                 return Ok(member);
             }
-            free_mapping
-                .get(member - grid_len)
-                .copied()
-                .flatten()
-                .ok_or_else(|| {
-                    Error::Data("Canvas range group references a removed free panel".into())
-                })
+            free_mapping(member - grid_len).ok_or_else(|| {
+                Error::Data("Canvas range group references a removed free panel".into())
+            })
         };
         for group in &mut self.x_range_groups {
             for member in group {
@@ -1368,6 +1361,24 @@ impl Canvas {
         let step = path.steps().first()?;
         let index = self.placements.resolve_step(step).ok()?;
         targets.binary_search(&index).ok().map(|_| index)
+    }
+
+    fn element_reference_target(
+        &self,
+        reference: &crate::elements::ElementRef,
+        targets: &[usize],
+    ) -> Option<usize> {
+        if reference.root_id() != &self.placements.root_id {
+            return None;
+        }
+        let index = self.free_reference_target(reference.panel(), targets)?;
+        let owner = self.placements.owner_identity(index)?;
+        let nested = reference
+            .ancestors()
+            .as_slice()
+            .iter()
+            .any(|ancestor| ancestor == owner);
+        (reference.placement_id() == owner || nested).then_some(index)
     }
 
     #[expect(
@@ -1399,6 +1410,7 @@ impl Canvas {
             )
         };
         for (group_index, group) in self.x_range_groups.iter().enumerate() {
+            crate::operation::check()?;
             for &member in group {
                 if targets.binary_search(&member).is_ok() {
                     return Err(fail(member, format!("Canvas x range group {group_index}")));
@@ -1406,6 +1418,7 @@ impl Canvas {
             }
         }
         for (axis, _, group) in &self.extra_range_groups {
+            crate::operation::check()?;
             for &member in group {
                 if targets.binary_search(&member).is_ok() {
                     return Err(fail(member, format!("Canvas {axis:?} range group")));
@@ -1413,12 +1426,14 @@ impl Canvas {
             }
         }
         for (group_index, group) in self.scale_groups.iter().enumerate() {
+            crate::operation::check()?;
             for member in &group.members {
                 if let Some(index) = self.free_reference_target(member.panel(), &targets) {
                     return Err(fail(index, format!("Canvas scale group {group_index}")));
                 }
             }
         }
+        crate::operation::check()?;
         let mut legend_dependency = None;
         self.legend_content.visit_native_refs(&mut |reference| {
             if legend_dependency.is_none() {
@@ -1431,13 +1446,31 @@ impl Canvas {
             return Err(fail(index, "Canvas legend content native reference".into()));
         }
         for placement in self.slot_placements.iter() {
+            crate::operation::check()?;
             if let Ok((owner, _, _)) = placement.slot_borrow() {
                 if let Some(index) = self.free_reference_target(owner, &targets) {
                     return Err(fail(index, "floating reserved-slot placement".into()));
                 }
             }
+            if let Some(path) = placement.projection_from_path() {
+                if let Some(index) = self.free_reference_target(path, &targets) {
+                    return Err(fail(
+                        index,
+                        format!("projection_from({path:?}) at floating reserved-slot placement"),
+                    ));
+                }
+            }
+            if let Some(reference) = placement.live_element_ref() {
+                if let Some(index) = self.element_reference_target(reference, &targets) {
+                    return Err(fail(
+                        index,
+                        "ElementRef at floating reserved-slot placement".into(),
+                    ));
+                }
+            }
         }
         for index in 0..self.placements.len() {
+            crate::operation::check()?;
             if targets.binary_search(&index).is_ok() {
                 continue;
             }

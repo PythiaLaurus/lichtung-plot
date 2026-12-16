@@ -2810,8 +2810,11 @@ rectangle, current order and untouched siblings, but assigns a new mount
 identity so references to the old content fail while frozen outputs remain
 unchanged. Removing or replacing a free panel that still backs an explicit
 borrowed axis or `GridLines` source, routed or shared legend reference, range
-group, scale group, floating reserved-slot placement, or another panel's live
-reference rejects before commit without redrawing or invoking user callbacks.
+group, scale group, floating reserved-slot placement (including its live
+`ElementRef` source or `projection_from` panel path), or another panel's live
+reference rejects before commit without redrawing or invoking user callbacks;
+frozen `DrawnElement` sources and references rooted in another declaration do
+not count as dependencies on this Canvas panel.
 Recipes and Python do not expose these free-panel edit operations yet.
 
 Both edges of each free panel quantize with origin parity against the actual

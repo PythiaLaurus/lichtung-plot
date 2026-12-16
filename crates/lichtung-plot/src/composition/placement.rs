@@ -532,6 +532,17 @@ impl Placement {
         self.boundary.as_ref()
     }
 
+    pub(crate) fn projection_from_path(&self) -> Option<&crate::layout::PanelPath> {
+        self.projection_from.as_ref()
+    }
+
+    pub(crate) fn live_element_ref(&self) -> Option<&crate::elements::ElementRef> {
+        match &self.source.0 {
+            Source::DrawnRef(reference) => Some(reference),
+            _ => None,
+        }
+    }
+
     /// Validate this placement's authored options without resolving a base.
     pub fn validate(&self) -> Result<()> {
         if self
