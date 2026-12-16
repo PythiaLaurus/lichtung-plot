@@ -6138,6 +6138,7 @@ impl Canvas {
 
     #[expect(
         clippy::too_many_lines,
+        clippy::too_many_arguments,
         reason = "one iterative Canvas layout driver owns every level's layout and shared-guide trials without recursive stack growth"
     )]
     fn build_canvas_attempt<'a, 'src>(
@@ -6546,19 +6547,21 @@ impl Canvas {
                 attempt.content.nested = std::mem::take(&mut frame.nested);
             }
             let scope_root = frame.scope.root;
-            let full_root_size = frame
-                .dimensions
-                .ok_or_else(|| Error::Render("measured Canvas dimensions missing".into()))?
-                .canvas;
-            for panel in &attempt.content.plots {
-                crate::operation::check()?;
-                let parent_id = &panel.plot.plot_id;
-                let required = scope_root
-                    .inset_roots(parent_id)
-                    .iter()
-                    .any(|&index| scope_root.inset_level(index).required);
-                if required {
-                    insets.measure_parent(scope_root, &panel.plot, full_root_size, round)?;
+            if !scope_root.insets.is_empty() {
+                let full_root_size = frame
+                    .dimensions
+                    .ok_or_else(|| Error::Render("measured Canvas dimensions missing".into()))?
+                    .canvas;
+                for panel in &attempt.content.plots {
+                    crate::operation::check()?;
+                    let parent_id = &panel.plot.plot_id;
+                    let required = scope_root
+                        .inset_roots(parent_id)
+                        .iter()
+                        .any(|&index| scope_root.inset_level(index).required);
+                    if required {
+                        insets.measure_parent(scope_root, &panel.plot, full_root_size, round)?;
+                    }
                 }
             }
             if frame.scope.canvas_topology().cross_level_borrows {

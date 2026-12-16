@@ -93,25 +93,13 @@ impl PreparedInsets {
         self.roots.roots_for(id)
     }
 
+    // Preparation appends both lists in declaration order, with no skipped slots.
     pub(crate) fn root_level(&self, id: &PlotOccurrenceId, slot: usize) -> Option<usize> {
-        self.roots_for(id).iter().copied().find(|&index| {
-            self.levels
-                .get(index)
-                .is_some_and(|level| level.slot == slot)
-        })
+        self.roots_for(id).get(slot).copied()
     }
 
     pub(crate) fn child_level(&self, parent: usize, slot: usize) -> Option<usize> {
-        self.levels
-            .get(parent)?
-            .children
-            .iter()
-            .copied()
-            .find(|&index| {
-                self.levels
-                    .get(index)
-                    .is_some_and(|level| level.slot == slot)
-            })
+        self.levels.get(parent)?.children.get(slot).copied()
     }
 
     pub(crate) fn require_inset_root(&mut self, root: usize) {
