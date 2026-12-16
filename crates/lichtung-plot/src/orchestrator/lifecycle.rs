@@ -25,7 +25,13 @@ use crate::theme::ResolvedTheme;
 pub(crate) fn plan_scene(
     source: RootSource<'_>,
 ) -> Result<crate::layout::FrozenRoot<TextReplayPlan>, Error> {
-    plan_scene_captured(source, false, false).map(|(frozen, _, _, _)| frozen)
+    plan_scene_captured(
+        source,
+        false,
+        false,
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
+    )
+    .map(|(frozen, _, _, _)| frozen)
 }
 
 pub(crate) fn layout_report(source: RootSource<'_>) -> crate::Result<crate::layout::LayoutReport> {
@@ -53,12 +59,14 @@ fn plan_scene_captured(
     source: RootSource<'_>,
     capture_results: bool,
     capture_picking: bool,
+    builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<PlannedSceneCapture, Error> {
     let mut results = std::sync::Arc::from([]);
-    let (frozen, collector, drawn) = crate::layout::kernel::plan_root_with_options(
+    let (frozen, collector, drawn) = crate::layout::kernel::plan_root_with_shared_builds(
         source.request(),
         capture_results,
         capture_picking,
+        builds.clone(),
         |stage| Root::prepare(source, stage),
         Root::measure,
         |root, size, plan, stage| {
@@ -84,13 +92,31 @@ fn plan_scene_captured(
 }
 
 pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::RenderedScene, Error> {
-    render_scene_captured(source, false, false).map(|(scene, _, _)| scene)
+    render_scene_captured(
+        source,
+        false,
+        false,
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
+    )
+    .map(|(scene, _, _)| scene)
+}
+
+pub(crate) fn render_scene_with_builds(
+    source: RootSource<'_>,
+    builds: &crate::decorations::legend::build::SharedLegendBuilds,
+) -> Result<crate::scene::RenderedScene, Error> {
+    render_scene_captured(source, false, false, builds).map(|(scene, _, _)| scene)
 }
 
 pub(crate) fn render_scene_with_results(
     source: RootSource<'_>,
 ) -> Result<crate::stats::RenderWithResults, Error> {
-    let (scene, results, _) = render_scene_captured(source, true, false)?;
+    let (scene, results, _) = render_scene_captured(
+        source,
+        true,
+        false,
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
+    )?;
     Ok(crate::stats::RenderWithResults::new(
         crate::Output::new(scene),
         results,
@@ -100,7 +126,12 @@ pub(crate) fn render_scene_with_results(
 pub(crate) fn render_scene_for_picking(
     source: RootSource<'_>,
 ) -> Result<crate::elements::PickFrame, Error> {
-    let (scene, _, collector) = render_scene_captured(source, false, true)?;
+    let (scene, _, collector) = render_scene_captured(
+        source,
+        false,
+        true,
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
+    )?;
     let output = crate::Output::new(scene);
     Ok(collector
         .unwrap_or_else(crate::elements::picking::PickCollector::new)
@@ -111,9 +142,10 @@ fn render_scene_captured(
     source: RootSource<'_>,
     capture_results: bool,
     capture_picking: bool,
+    builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<RenderedSceneCapture, Error> {
     let (frozen, results, mut collector, drawn) =
-        plan_scene_captured(source, capture_results, capture_picking)?;
+        plan_scene_captured(source, capture_results, capture_picking, builds)?;
     let (width, height) = frozen.size().layout_dimensions()?;
     let mut backend = frozen.plan().take_svg_backend()?;
     #[cfg(test)]
@@ -172,7 +204,11 @@ fn render_scene_captured(
                     .expect("resolved slot placement parent theme");
                 (placement, theme)
             });
-            scene = crate::composition::append_slot_placements(crate::Output::new(scene), themed)?;
+            scene = crate::composition::append_slot_placements(
+                crate::Output::new(scene),
+                themed,
+                builds,
+            )?;
             if let (Some(pb), Some(comp)) = (pick_builder.as_mut(), scene.composition()) {
                 use crate::render::backend::Backend as _;
                 for placement in &comp.placements {
@@ -206,59 +242,112 @@ pub(crate) fn capture_selected(
     verifier: &crate::font::canonical::SealedTextVerifier<'_>,
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
-    let winning_panels = capture_winning_panel_projections(root, &plan)?;
+    let has_nested_slot_placements = root
+        .nested_canvases
+        .iter()
+        .any(|level| !level.canvas.slot_placements().is_empty());
+    let (winning_panels, projection_index) =
+        capture_winning_panel_projections(root, &plan, has_nested_slot_placements)?;
     {
         let mut guard = root
             .operation
             .drawn_collector
             .lock()
             .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
-        guard.set_panels(winning_panels);
+        guard.set_panels(std::sync::Arc::clone(&winning_panels));
     }
     let report = crate::layout::LayoutReport::capture(root, &plan)?;
+    let render_report = report.clone();
+    let needs_drawn_entries = has_nested_slot_placements
+        && root.nested_canvases.iter().any(|level| {
+            level
+                .canvas
+                .slot_placements()
+                .iter()
+                .any(crate::composition::Placement::needs_drawn_entries)
+        });
+    let retained_fonts = if needs_drawn_entries {
+        Some(verifier.retain_fonts().map_err(Error::from)?)
+    } else {
+        None
+    };
+    let placement_context = crate::canvas::CapturedSlotPlacementContext::new(
+        &render_report,
+        &winning_panels,
+        projection_index.as_ref(),
+        retained_fonts.as_ref(),
+    );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
     let capture = Some((report, texts));
-    capture_calls(plan.size, verifier, stage, capture, |backend| {
-        let (width, height) = plan.size.layout_dimensions()?;
-        match root.source {
-            RootSource::Plot(source) => {
-                render_plot_scene(source, source.kind(), width, height, &plan, backend)
+    capture_calls(
+        plan.size,
+        verifier,
+        stage,
+        retained_fonts.clone(),
+        capture,
+        |backend| {
+            let (width, height) = plan.size.layout_dimensions()?;
+            match root.source {
+                RootSource::Plot(source) => {
+                    render_plot_scene(source, source.kind(), width, height, &plan, backend)
+                }
+                RootSource::Canvas(source) => source.render_planned_canvas(
+                    root,
+                    &plan,
+                    width,
+                    height,
+                    &placement_context,
+                    backend,
+                    root.operation.pick_collector.as_deref(),
+                ),
             }
-            RootSource::Canvas(source) => source.render_planned_canvas(
-                root,
-                &plan,
-                width,
-                height,
-                backend,
-                root.operation.pick_collector.as_deref(),
-            ),
-        }
-    })
+        },
+    )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "collects all plot projections and their Canvas level ids in one traversal"
+)]
 fn capture_winning_panel_projections(
     root: &Root<'_>,
     plan: &MeasuredOwnedPlan,
-) -> Result<Vec<crate::elements::drawn::CapturedPanelProjection>, Error> {
-    use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
+    build_projection_index: bool,
+) -> Result<
+    (
+        std::sync::Arc<[crate::elements::drawn::CapturedPanelProjection]>,
+        Option<crate::elements::drawn::ProjectionIndex>,
+    ),
+    Error,
+> {
+    use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind, ProjectionIndex};
     use crate::elements::projection::PanelProjectionMetadata;
     use crate::layout::interior::MarkPayload;
 
     fn push_panel(
         panels: &mut Vec<CapturedPanelProjection>,
+        panel_levels: &mut Option<Vec<usize>>,
+        level_id: usize,
         panel: CapturedPanelProjection,
     ) -> Result<(), Error> {
         if panels.len() == panels.capacity() {
             let additional = panels.len().max(8);
             crate::data::source::reserve_source(panels, additional)?;
+            if let Some(levels) = panel_levels.as_mut() {
+                crate::data::source::reserve_source(levels, additional)?;
+            }
         }
         panels.push(panel);
+        if let Some(levels) = panel_levels.as_mut() {
+            levels.push(level_id);
+        }
         Ok(())
     }
 
     let root_size = plan.size.layout_dimensions()?;
     let mut panels = Vec::new();
-    let mut push_plot = |plot: &MeasuredPlotPlan| -> Result<(), Error> {
+    let mut panel_levels = build_projection_index.then(Vec::new);
+    let mut push_plot = |level_id: usize, plot: &MeasuredPlotPlan| -> Result<(), Error> {
         let registered = root.plot(&plot.plot_id)?;
         let root_id = plot.result.primary_context.as_ref().map_or_else(
             || registered.source.identity.clone(),
@@ -269,6 +358,8 @@ fn capture_winning_panel_projections(
                 for (xk, yk, proj) in mp.region_projections() {
                     push_panel(
                         &mut panels,
+                        &mut panel_levels,
+                        level_id,
                         CapturedPanelProjection {
                             panel: plot.panel_path.clone().matrix(xk.clone(), yk.clone()),
                             projection: std::panic::AssertUnwindSafe(proj.clone()),
@@ -284,6 +375,8 @@ fn capture_winning_panel_projections(
                 for (region, proj) in mp.region_projections() {
                     push_panel(
                         &mut panels,
+                        &mut panel_levels,
+                        level_id,
                         CapturedPanelProjection {
                             panel: plot.panel_path.clone().marginal(region),
                             projection: std::panic::AssertUnwindSafe(proj.clone()),
@@ -303,6 +396,8 @@ fn capture_winning_panel_projections(
                 )?;
                 push_panel(
                     &mut panels,
+                    &mut panel_levels,
+                    level_id,
                     CapturedPanelProjection {
                         panel: plot.panel_path.clone(),
                         projection: std::panic::AssertUnwindSafe(
@@ -319,17 +414,61 @@ fn capture_winning_panel_projections(
         Ok(())
     };
     match &plan.content {
-        MeasuredRootContent::Single { plot, .. } => push_plot(plot)?,
+        MeasuredRootContent::Single { plot, .. } => push_plot(0, plot)?,
         MeasuredRootContent::Facets(facets) => {
             for plot in facets.plots() {
-                push_plot(plot)?;
+                push_plot(0, plot)?;
             }
         }
         MeasuredRootContent::Canvas(canvas) => {
             canvas.visit_plots(&mut push_plot)?;
         }
     }
-    Ok(panels)
+    let panels: std::sync::Arc<[CapturedPanelProjection]> = panels.into();
+    let Some(panel_levels) = panel_levels else {
+        return Ok((panels, None));
+    };
+    let parents = canvas_level_parents(root)?;
+    let index = ProjectionIndex::new(&panels, &panel_levels, parents.len(), &parents)?;
+    Ok((panels, Some(index)))
+}
+
+fn canvas_level_parents(root: &Root<'_>) -> Result<Vec<Option<usize>>, Error> {
+    let len = root
+        .nested_canvases
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("Canvas level count overflowed".into()))?;
+    let mut parents = Vec::new();
+    crate::layout::fit::reserve(&mut parents, len, "Canvas level parents")?;
+    crate::operation::checkpoint()?;
+    parents.resize(len, None);
+    for &child in root.canvas_children.iter().flatten() {
+        crate::operation::checkpoint()?;
+        let id = child
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("Canvas level id overflowed".into()))?;
+        *parents
+            .get_mut(id)
+            .ok_or_else(|| Error::Render("Canvas level id is outside its tree".into()))? = Some(0);
+    }
+    for level in &root.nested_canvases {
+        crate::operation::checkpoint()?;
+        if level.id >= len {
+            return Err(Error::Render("Canvas level id is outside its tree".into()));
+        }
+        for &child in level.children.iter().flatten() {
+            crate::operation::checkpoint()?;
+            let id = child
+                .checked_add(1)
+                .ok_or_else(|| Error::Render("Canvas level id overflowed".into()))?;
+            *parents
+                .get_mut(id)
+                .ok_or_else(|| Error::Render("Canvas level id is outside its tree".into()))? =
+                Some(level.id);
+        }
+    }
+    Ok(parents)
 }
 
 fn panel_axis_kinds(

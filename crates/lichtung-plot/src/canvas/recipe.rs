@@ -405,6 +405,12 @@ impl Blueprint {
                     )))
                 }
                 DeclaredContent::Canvas(_) => return Err(unsupported_nested_canvas(&panel.path)),
+                DeclaredContent::Guide(_) => {
+                    return Err(invalid(format!(
+                        "{}: Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
+                        panel.path
+                    )))
+                }
             };
             let placements = Arc::make_mut(&mut canvas.placements);
             placements.insert(panel.footprint, payload)?;

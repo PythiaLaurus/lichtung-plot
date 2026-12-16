@@ -40,6 +40,20 @@ pub(crate) struct BuildContent {
 
 pub(crate) type BuildCache = std::collections::HashMap<InstanceId, Arc<BuildSource>>;
 
+/// Callback results shared by the independent preparations of one outer
+/// operation. Font sealing, numeric presentation, coordinates and picking
+/// remain owned by each individual preparation.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SharedLegendBuilds(Arc<std::sync::Mutex<BuildCache>>);
+
+impl SharedLegendBuilds {
+    pub(crate) fn lock(&self) -> std::result::Result<std::sync::MutexGuard<'_, BuildCache>, Error> {
+        self.0
+            .lock()
+            .map_err(|_| Error::Render("legend build cache synchronization failed".into()))
+    }
+}
+
 fn unsupported(message: &str) -> Error {
     Error::Data(format!("legend build callback {message}").into())
 }
@@ -230,10 +244,7 @@ pub(crate) fn evaluate_build(
 ) -> Result<Arc<BuildSource>> {
     let identity = callback.identity();
     if let Some(operation) = operation {
-        let cache = operation
-            .legend_builds
-            .lock()
-            .map_err(|_| Error::Render("legend build cache synchronization failed".into()))?;
+        let cache = operation.legend_builds.lock()?;
         if let Some(source) = cache.get(identity) {
             return Ok(Arc::clone(source));
         }
@@ -246,10 +257,7 @@ pub(crate) fn evaluate_build(
     validate_viewport(viewport)?;
     let source = Arc::new(BuildSource { element, viewport });
     if let Some(operation) = operation {
-        let mut cache: std::sync::MutexGuard<'_, BuildCache> = operation
-            .legend_builds
-            .lock()
-            .map_err(|_| Error::Render("legend build cache synchronization failed".into()))?;
+        let mut cache = operation.legend_builds.lock()?;
         cache
             .try_reserve(1)
             .map_err(|error| Error::Render(format!("legend build cache growth: {error}").into()))?;

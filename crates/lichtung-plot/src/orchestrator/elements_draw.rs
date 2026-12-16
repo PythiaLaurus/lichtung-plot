@@ -545,7 +545,7 @@ impl AuthoredElementsSnapshot {
     pub(crate) fn prepare_standalone_snapshot(
         snapshot: crate::elements::ElementSnapshot,
         projection_from: Option<&crate::layout::PanelPath>,
-        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<crate::layout::RootRequest>,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<crate::composition::FixedSource> {
@@ -562,17 +562,17 @@ impl AuthoredElementsSnapshot {
                     }
                 }
                 let resolved_panel = if let Some(path) = projection_from {
-                    let reg = base_registry.ok_or_else(|| {
+                    let base = base.ok_or_else(|| {
                         Error::Data(
                             "projection_from requires a native Output base with captured panel projections"
                                 .into(),
                         )
                     })?;
-                    Some(reg.panel_projection(path)?)
-                } else if let Some(reg) = base_registry {
-                    if let Some(unique) = reg.unique_panel() {
+                    Some(base.panel_projection(path)?)
+                } else if let Some(base) = base {
+                    if let Some(unique) = base.unique_panel() {
                         Some(unique)
-                    } else if reg.panels().len() > 1 {
+                    } else if base.panel_count() > 1 {
                         return Err(Error::Data(
                             "read_element primary layer needs explicit projection_from on a multi-panel Output base"
                                 .into(),
@@ -622,18 +622,18 @@ impl AuthoredElementsSnapshot {
 
         // Resolve requested source projection if explicitly specified or inherited from unique base panel.
         let resolved_panel = if let Some(path) = projection_from {
-            let reg = base_registry.ok_or_else(|| {
+            let base = base.ok_or_else(|| {
                 Error::Data(
                     "projection_from requires a native Output base with captured panel projections"
                         .into(),
                 )
             })?;
-            Some(reg.panel_projection(path)?)
+            Some(base.panel_projection(path)?)
         } else if is_read_elem || (has_data_bindings && constraint.is_none()) {
-            if let Some(reg) = base_registry {
-                if let Some(unique) = reg.unique_panel() {
+            if let Some(base) = base {
+                if let Some(unique) = base.unique_panel() {
                     Some(unique)
-                } else if is_read_elem && reg.panels().len() > 1 {
+                } else if is_read_elem && base.panel_count() > 1 {
                     return Err(Error::Data(
                         "read_element declaration needs explicit projection_from on a multi-panel Output base".into(),
                     ));

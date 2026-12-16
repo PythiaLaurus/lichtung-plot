@@ -4,12 +4,14 @@ mod asset;
 mod composite;
 mod fixed;
 mod formula;
+mod guide;
 pub use formula::FormulaBox;
 pub(crate) use formula::{FormulaSizing, PreparedImage};
 mod ink;
 mod placement;
 mod plan;
 pub(crate) mod recipe;
+mod standalone;
 pub(crate) mod style;
 mod text;
 pub(crate) use composite::{

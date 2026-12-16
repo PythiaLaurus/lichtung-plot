@@ -7,7 +7,9 @@ use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
 use crate::decorations::legend::{GuidePlacement, Legend, LegendDrawPlan};
 use crate::guides::CanvasLegendPolicy;
 use crate::layout::fit::{FitOutcome, FitScope};
-use crate::layout::{AddressRole, PaintRole, PanelPath, PixelRect};
+use crate::layout::{
+    AddressRole, LayoutNode, PaintRole, PanelPath, PixelRect, PreparedTextRequirement,
+};
 use crate::orchestrator::registration::PlotRegistration;
 use crate::text::TextRequestContext;
 use crate::{Error, Result};
@@ -194,7 +196,7 @@ impl Root<'_> {
     }
 }
 
-pub(super) struct GuidePanelPlan {
+pub(crate) struct GuidePanelPlan {
     pub(super) anchor: usize,
     pub(super) role: PaintRole,
     layer: String,
@@ -203,7 +205,7 @@ pub(super) struct GuidePanelPlan {
 }
 
 impl GuidePanelPlan {
-    pub(super) fn paint(
+    pub(crate) fn paint(
         &self,
         backend: &mut dyn crate::render::backend::Backend,
         owner: &PanelPath,
@@ -216,6 +218,10 @@ impl GuidePanelPlan {
                     .draw_panel(backend, owner, &self.descriptor, picking)
             })
         })
+    }
+
+    pub(crate) fn report_node(&self, owner: &PanelPath, root_height: f64) -> Result<LayoutNode> {
+        self.draw.report_node(owner, root_height, false)
     }
 }
 
@@ -242,7 +248,21 @@ impl GuidePanel {
         Ok(Self::from_slot(slot, Orientation::Vertical, None))
     }
 
-    pub(super) fn symbol(
+    pub(crate) fn authored_detached(
+        owner: crate::layout::ComponentAddress,
+        groups: &[crate::guides::LegendGroup],
+        theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Self> {
+        let slot = GuideSlot {
+            descriptor: PreparedGuide::authored_detached(groups, theme, labels, operation)?,
+            owner,
+        };
+        Ok(Self::from_slot(slot, Orientation::Vertical, None))
+    }
+
+    pub(crate) fn symbol(
         owner: crate::layout::ComponentAddress,
         symbol: &crate::guides::LegendSymbol,
         theme: &crate::theme::ResolvedTheme,
@@ -253,6 +273,20 @@ impl GuidePanel {
             owner,
         };
         Ok(Self::from_slot(slot, Orientation::Vertical, None))
+    }
+
+    pub(crate) fn append_requirements(
+        &self,
+        requirements: &mut Vec<PreparedTextRequirement>,
+        request: &TextRequestContext<'_, '_>,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> Result<()> {
+        self.slot.descriptor.append_requirements(
+            requirements,
+            request,
+            &self.slot.owner,
+            Some(stage),
+        )
     }
 
     fn from_slot(slot: GuideSlot, orientation: Orientation, source: Option<usize>) -> Self {
@@ -267,7 +301,7 @@ impl GuidePanel {
     }
 
     // First read is after the root font census. All assignments use the same theme.
-    pub(super) fn intrinsics(
+    pub(crate) fn intrinsics(
         &self,
         request: &TextRequestContext<'_, '_>,
     ) -> Result<((f64, f64), f64)> {
@@ -278,7 +312,7 @@ impl GuidePanel {
         Ok(*self.intrinsics.get_or_init(|| value))
     }
 
-    pub(super) fn select(
+    pub(crate) fn select(
         &self,
         level_id: usize,
         anchor: usize,
@@ -310,7 +344,7 @@ impl GuidePanel {
         }))
     }
 
-    pub(super) fn measure(
+    pub(crate) fn measure(
         &self,
         width: f64,
         height: Option<f64>,
