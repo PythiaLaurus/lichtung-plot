@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use crate::coordinates::{DataClip, Transform2D};
+use crate::coordinates::{Affine2D, DataClip, Transform2D};
 use crate::data::InstanceId;
 use crate::elements::drawn::{
     clip_op_rect, compute_clipped_ink_bounds, compute_clipped_text_logical_bounds,
@@ -12,14 +12,14 @@ use crate::font::canonical::OperationContext;
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{nearest_spatial_quanta, required_length, FeedbackRound, FitKind};
 use crate::layout::{
-    ChildMeasureResult, ComponentIntrinsicContext, ComponentMeasureBackend,
+    AddressRole, ChildMeasureResult, ComponentIntrinsicContext, ComponentMeasureBackend,
     ComponentMeasureContext, ComponentOutcome, ComponentPlan, ConstraintKey, Constraints,
-    InkExtent, LeafChildPlan, LeafTextPlan, PaintRole, PanelPath, PixelRect, Rect, Requirements,
-    ResolvedTextPlan, SharedComponentLayout,
+    GroupChildPlan, InkExtent, LeafChildPlan, LeafTextPlan, PaintRole, PanelPath, PixelRect, Rect,
+    Requirements, ResolvedTextPlan, SharedComponentLayout,
 };
 use crate::orchestrator::elements_draw::{
     authored_text_alignment, emit_local_authored_layer, emit_local_authored_layer_captured,
-    is_text_template, replay_draw_ops, DrawOp,
+    is_text_template, local_element_clip_rect, replay_draw_ops, DrawOp, LocalElementClip,
 };
 use crate::render::backend::{with_layer, with_paint, Backend};
 use crate::render::geometry::GeometrySnapshot;
@@ -27,6 +27,7 @@ use crate::text::TextRequestContext;
 use crate::{Error, Result};
 
 const LOCAL_MEASURE_SPAN: f64 = 16_384.0;
+const MAX_RESPONSIVE_DEPTH: usize = 32;
 
 /// Validated standalone local geometry owned by a Canvas grid anchor.
 #[derive(Clone)]
@@ -35,57 +36,87 @@ pub(crate) struct ElementPanelSource {
     viewport: Option<Rect>,
 }
 
-fn validate_responsive_children(el: &Element, allow_text: bool) -> Result<()> {
-    let ElementKind::Group { children } = &el.kind else {
-        return Err(Error::Data(
-            "responsive Element group layout is only valid on Element::group".into(),
-        ));
-    };
-    for (index, child) in children.iter().enumerate() {
-        if child.has_component_layout() {
+fn validate_responsive_children(root: &Element) -> Result<()> {
+    let mut stack = Vec::new();
+    fit::reserve(&mut stack, 1, "responsive component validation stack")?;
+    stack.push((root, true, 1_usize));
+    while let Some((el, allow_text, depth)) = stack.pop() {
+        crate::operation::check()?;
+        let ElementKind::Group { children } = &el.kind else {
             return Err(Error::Data(
-                format!("nested responsive Element group layout at child {index} is not supported")
-                    .into(),
+                "responsive Element group layout is only valid on Element::group".into(),
             ));
-        }
-        match &child.kind {
-            ElementKind::Text { .. } if allow_text => {}
-            ElementKind::Text { .. } => {
-                return Err(Error::Data(
-                    format!(
-                        "responsive Element group layout does not yet support text child {index} inside a nested group"
-                    )
-                    .into(),
-                ));
+        };
+        for (index, child) in children.iter().enumerate() {
+            crate::operation::check()?;
+            if child.has_component_layout() {
+                if !allow_text {
+                    return Err(Error::Data(
+                        format!(
+                            "nested responsive Element group layout inside non-layout group at child {index} is not supported"
+                        )
+                        .into(),
+                    ));
+                }
+                if !matches!(child.kind, ElementKind::Group { .. }) {
+                    return Err(Error::Data(
+                        "Element::layout is only valid on Element::group".into(),
+                    ));
+                }
+                if depth >= MAX_RESPONSIVE_DEPTH {
+                    return Err(Error::Data(
+                        format!(
+                            "responsive Element group layout exceeds maximum nesting depth of {MAX_RESPONSIVE_DEPTH}"
+                        )
+                        .into(),
+                    ));
+                }
+                fit::reserve(&mut stack, 1, "responsive component validation stack")?;
+                stack.push((child, true, depth + 1));
+                continue;
             }
-            ElementKind::PathText { .. } => {
-                return Err(Error::Data(
-                    format!(
-                        "responsive Element group layout does not yet support path text child {index}"
-                    )
-                    .into(),
-                ));
+            match &child.kind {
+                ElementKind::Text { .. } if allow_text => {}
+                ElementKind::Text { .. } => {
+                    return Err(Error::Data(
+                        format!(
+                            "responsive Element group layout does not yet support text child {index} inside a nested group"
+                        )
+                        .into(),
+                    ));
+                }
+                ElementKind::PathText { .. } => {
+                    return Err(Error::Data(
+                        format!(
+                            "responsive Element group layout does not yet support path text child {index}"
+                        )
+                        .into(),
+                    ));
+                }
+                ElementKind::Custom { .. }
+                | ElementKind::Markers { .. }
+                | ElementKind::PixelImage { .. } => {
+                    return Err(Error::Data(
+                        format!(
+                            "responsive Element group layout requires standalone local geometry or text child {index}"
+                        )
+                        .into(),
+                    ));
+                }
+                ElementKind::Group { .. } => {
+                    if depth >= MAX_RESPONSIVE_DEPTH {
+                        return Err(Error::Data(
+                            format!(
+                                "responsive Element group layout exceeds maximum nesting depth of {MAX_RESPONSIVE_DEPTH}"
+                            )
+                            .into(),
+                        ));
+                    }
+                    fit::reserve(&mut stack, 1, "responsive component validation stack")?;
+                    stack.push((child, false, depth + 1));
+                }
+                _ => {}
             }
-            ElementKind::Custom { .. }
-            | ElementKind::Markers { .. }
-            | ElementKind::PixelImage { .. } => {
-                return Err(Error::Data(
-                    format!(
-                        "responsive Element group layout requires standalone local geometry or text child {index}"
-                    )
-                    .into(),
-                ));
-            }
-            ElementKind::Group { .. } => validate_responsive_children(child, false)?,
-            _ => {}
-        }
-        if child.has_component_layout_in_tree() {
-            return Err(Error::Data(
-                format!(
-                    "nested responsive Element group layout below child {index} is not supported"
-                )
-                .into(),
-            ));
         }
     }
     Ok(())
@@ -98,7 +129,7 @@ fn validate_component_declaration(el: &Element) -> Result<()> {
                 "Element::layout is only valid on Element::group".into(),
             ));
         }
-        validate_responsive_children(el, true)
+        validate_responsive_children(el)
     } else if el.has_component_layout_in_tree() {
         Err(Error::Data(
             "responsive Element group layout must be the root standalone local Element group"
@@ -445,6 +476,19 @@ struct ResponsiveTextChild {
     intrinsic_plan: ResolvedTextPlan,
 }
 
+struct ResponsiveChildGroup {
+    panel: ResponsivePanel,
+    opacity_zero: bool,
+    local_transform: Option<Transform2D>,
+    local_clip: LocalElementClip,
+}
+
+enum ResponsiveChildKind {
+    Static,
+    Text(Box<ResponsiveTextChild>),
+    Group(Box<ResponsiveChildGroup>),
+}
+
 struct ResponsiveChild {
     requirements: Requirements,
     origin: (f64, f64),
@@ -452,7 +496,7 @@ struct ResponsiveChild {
     ink: InkExtent,
     baseline: Option<f64>,
     clips: Vec<Rect>,
-    text: Option<Box<ResponsiveTextChild>>,
+    kind: ResponsiveChildKind,
 }
 
 struct ComponentCacheEntry {
@@ -472,6 +516,235 @@ pub(crate) struct ResponsivePanel {
 struct ResponsiveBackend<'a, 'r, 'v, 'src> {
     children: &'a [ResponsiveChild],
     request: &'r TextRequestContext<'v, 'src>,
+    depth: usize,
+}
+
+fn child_miss(
+    parent_scope: &FitScope,
+    index: usize,
+    kind: FitKind,
+    message: impl Into<String>,
+) -> Result<ChildMeasureResult> {
+    let scope = parent_scope.child(AddressRole::ComponentChild, index)?;
+    Ok(ChildMeasureResult::Miss(scope.failure(kind, message)))
+}
+
+fn child_local_transform(el: &Element) -> Result<Option<Transform2D>> {
+    if el.at.is_some() || (el.transform.is_none() && el.offset.is_none()) {
+        return Ok(None);
+    }
+    let mut tf = el.transform.clone().unwrap_or_else(Transform2D::local);
+    if let Some((dx, dy)) = el.offset {
+        tf = tf.after(Affine2D::translate(dx, dy)?);
+    }
+    Ok(Some(tf))
+}
+
+fn transform_local_rect(rect: Rect, tf: &Transform2D) -> Result<Option<Rect>> {
+    let frame =
+        crate::coordinates::space::FrameContext::local_only(LOCAL_MEASURE_SPAN, LOCAL_MEASURE_SPAN);
+    let corners = [
+        (rect.left(), rect.top()),
+        (rect.left() + rect.width(), rect.top()),
+        (rect.left(), rect.top() + rect.height()),
+        (rect.left() + rect.width(), rect.top() + rect.height()),
+    ];
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for corner in corners {
+        let Some((x, y)) = tf.resolve_css(corner, &frame) else {
+            return Ok(None);
+        };
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let width = max_x - min_x;
+    let height = max_y - min_y;
+    if !(min_x.is_finite()
+        && min_y.is_finite()
+        && width.is_finite()
+        && height.is_finite()
+        && width > 0.0
+        && height > 0.0)
+    {
+        return Ok(None);
+    }
+    Ok(Some(Rect::new(min_x, min_y, width, height)?))
+}
+
+fn transform_local_baseline(baseline: f64, tf: &Transform2D) -> Option<f64> {
+    let frame =
+        crate::coordinates::space::FrameContext::local_only(LOCAL_MEASURE_SPAN, LOCAL_MEASURE_SPAN);
+    let (_, y0) = tf.resolve_css((0.0, baseline), &frame)?;
+    let (_, y1) = tf.resolve_css((1.0, baseline), &frame)?;
+    ((y0 - y1).abs() <= 1e-9 && y0.is_finite()).then_some(y0)
+}
+
+fn clip_ink_extent(ink: InkExtent, clip: Rect) -> InkExtent {
+    match ink {
+        InkExtent::Empty => InkExtent::Empty,
+        InkExtent::Unknown => InkExtent::Unknown,
+        InkExtent::Bounds(rect) => rect
+            .intersection(clip)
+            .map_or(InkExtent::Empty, InkExtent::Bounds),
+    }
+}
+
+fn shift_local_rect(rect: Rect, origin: (f64, f64)) -> Result<Rect> {
+    Rect::new(
+        rect.left() - origin.0,
+        rect.top() - origin.1,
+        rect.width(),
+        rect.height(),
+    )
+}
+
+fn apply_child_group_plan(
+    group: &ResponsiveChildGroup,
+    inner: ComponentPlan,
+    constraints: Constraints,
+) -> Result<GroupChildPlan> {
+    let origin = group
+        .panel
+        .viewport
+        .map_or((0.0, 0.0), |viewport| (viewport.left(), viewport.top()));
+    let mut ink = if group.opacity_zero {
+        InkExtent::Empty
+    } else {
+        inner.ink()
+    };
+    let mut baseline = inner.baseline();
+    let mut clips = Vec::new();
+    let extra_clips = usize::from(group.panel.viewport.is_some())
+        + usize::from(matches!(group.local_clip, LocalElementClip::Bounds(_)));
+    let clip_capacity = inner
+        .clips()
+        .len()
+        .checked_add(extra_clips)
+        .ok_or_else(|| Error::Render("component child clip count overflowed".into()))?;
+    fit::reserve(&mut clips, clip_capacity, "component child planned clips")?;
+    if let Some(viewport) = group.panel.viewport {
+        clips.push(Rect::new(0.0, 0.0, viewport.width(), viewport.height())?);
+    }
+    for &clip in inner.clips() {
+        let clip = match &group.local_transform {
+            Some(tf) => {
+                let Some(mapped) = transform_local_rect(clip, tf)? else {
+                    continue;
+                };
+                mapped
+            }
+            None => clip,
+        };
+        clips.push(shift_local_rect(clip, origin)?);
+    }
+    if let Some(tf) = &group.local_transform {
+        ink = match ink {
+            InkExtent::Empty => InkExtent::Empty,
+            InkExtent::Unknown => InkExtent::Unknown,
+            InkExtent::Bounds(rect) => {
+                transform_local_rect(rect, tf)?.map_or(InkExtent::Empty, InkExtent::Bounds)
+            }
+        };
+        baseline = baseline.and_then(|value| transform_local_baseline(value, tf));
+    }
+    match group.local_clip {
+        LocalElementClip::None => {}
+        LocalElementClip::Empty => ink = InkExtent::Empty,
+        LocalElementClip::Bounds(clip_rect) => {
+            ink = clip_ink_extent(ink, clip_rect);
+            clips.push(shift_local_rect(clip_rect, origin)?);
+        }
+    }
+    let size = if let Some(viewport) = group.panel.viewport {
+        ink = match clip_ink_extent(ink, viewport) {
+            InkExtent::Empty => InkExtent::Empty,
+            InkExtent::Unknown => InkExtent::Unknown,
+            InkExtent::Bounds(clipped) => InkExtent::Bounds(shift_local_rect(clipped, origin)?),
+        };
+        baseline = baseline.map(|value| value - origin.1);
+        (
+            viewport.width().max(constraints.min_width),
+            viewport.height().max(constraints.min_height),
+        )
+    } else {
+        inner.size()
+    };
+    Ok(GroupChildPlan {
+        size,
+        origin,
+        ink,
+        baseline,
+        clips,
+        plan: inner,
+    })
+}
+
+fn measure_group_child(
+    group: &ResponsiveChildGroup,
+    index: usize,
+    constraints: Constraints,
+    parent_scope: &FitScope,
+    request: &TextRequestContext<'_, '_>,
+    depth: usize,
+) -> Result<ChildMeasureResult> {
+    if let Some(viewport) = group.panel.viewport {
+        if let Some(bound) = constraints
+            .max_width
+            .filter(|bound| viewport.width() > *bound)
+        {
+            return child_miss(
+                parent_scope,
+                index,
+                FitKind::Constraint,
+                format!(
+                    "component child {index} requires hard width {} px but constraints allow at most {bound} px",
+                    viewport.width()
+                ),
+            );
+        }
+        if let Some(bound) = constraints
+            .max_height
+            .filter(|bound| viewport.height() > *bound)
+        {
+            return child_miss(
+                parent_scope,
+                index,
+                FitKind::Constraint,
+                format!(
+                    "component child {index} requires hard height {} px but constraints allow at most {bound} px",
+                    viewport.height()
+                ),
+            );
+        }
+    }
+    let child_constraints = group
+        .panel
+        .viewport
+        .map_or(constraints, |viewport| Constraints {
+            min_width: 0.0,
+            max_width: Some(viewport.width()),
+            min_height: 0.0,
+            max_height: Some(viewport.height()),
+        });
+    let inner = match group.panel.measure_in_scope(
+        child_constraints,
+        || parent_scope.child(AddressRole::ComponentChild, index),
+        request,
+        depth + 1,
+    )? {
+        FitOutcome::Measured(plan) => plan,
+        FitOutcome::Miss(failure) => return Ok(ChildMeasureResult::Miss(failure)),
+    };
+    Ok(ChildMeasureResult::MeasuredGroup(apply_child_group_plan(
+        group,
+        inner,
+        constraints,
+    )?))
 }
 
 fn measure_text_child(
@@ -479,6 +752,7 @@ fn measure_text_child(
     text_child: &ResponsiveTextChild,
     index: usize,
     constraints: Constraints,
+    parent_scope: &FitScope,
     request: &TextRequestContext<'_, '_>,
 ) -> Result<ChildMeasureResult> {
     let ElementKind::Text { text } = &text_child.element.kind else {
@@ -514,10 +788,7 @@ fn measure_text_child(
         )? {
             FitOutcome::Measured(plan) => plan,
             FitOutcome::Miss(failure) => {
-                return Ok(ChildMeasureResult::Miss {
-                    kind: failure.reason.kind,
-                    message: failure.message,
-                });
+                return child_miss(parent_scope, index, failure.reason.kind, failure.message);
             }
         };
         let measured = measure_text_box(&text_child.element, &plan, request)?;
@@ -538,25 +809,29 @@ fn measure_text_child(
         .max_width
         .filter(|bound| measured.size.0 > *bound)
     {
-        return Ok(ChildMeasureResult::Miss {
-            kind: FitKind::Constraint,
-            message: format!(
+        return child_miss(
+            parent_scope,
+            index,
+            FitKind::Constraint,
+            format!(
                 "component child {index} text width {} px exceeds constraints {bound} px",
                 measured.size.0
             ),
-        });
+        );
     }
     if let Some(bound) = constraints
         .max_height
         .filter(|bound| measured.size.1 > *bound)
     {
-        return Ok(ChildMeasureResult::Miss {
-            kind: FitKind::Constraint,
-            message: format!(
+        return child_miss(
+            parent_scope,
+            index,
+            FitKind::Constraint,
+            format!(
                 "component child {index} text height {} px exceeds constraints {bound} px",
                 measured.size.1
             ),
-        });
+        );
     }
     let size = (
         measured.size.0.max(constraints.min_width),
@@ -605,6 +880,7 @@ impl ComponentMeasureBackend for ResponsiveBackend<'_, '_, '_, '_> {
         &mut self,
         index: usize,
         constraints: Constraints,
+        parent_scope: &FitScope,
     ) -> Result<ChildMeasureResult> {
         let Some(child) = self.children.get(index) else {
             return Err(Error::Data(
@@ -615,27 +891,48 @@ impl ComponentMeasureBackend for ResponsiveBackend<'_, '_, '_, '_> {
                 .into(),
             ));
         };
+        if let ResponsiveChildKind::Group(group) = &child.kind {
+            return measure_group_child(
+                group,
+                index,
+                constraints,
+                parent_scope,
+                self.request,
+                self.depth,
+            );
+        }
         let hard = child.requirements.hard;
         if let Some(bound) = constraints.max_width.filter(|bound| hard.0 > *bound) {
-            return Ok(ChildMeasureResult::Miss {
-                kind: FitKind::Constraint,
-                message: format!(
+            return child_miss(
+                parent_scope,
+                index,
+                FitKind::Constraint,
+                format!(
                     "component child {index} requires hard width {} px but constraints allow at most {bound} px",
                     hard.0
                 ),
-            });
+            );
         }
         if let Some(bound) = constraints.max_height.filter(|bound| hard.1 > *bound) {
-            return Ok(ChildMeasureResult::Miss {
-                kind: FitKind::Constraint,
-                message: format!(
+            return child_miss(
+                parent_scope,
+                index,
+                FitKind::Constraint,
+                format!(
                     "component child {index} requires hard height {} px but constraints allow at most {bound} px",
                     hard.1
                 ),
-            });
+            );
         }
-        if let Some(text_child) = child.text.as_deref() {
-            return measure_text_child(child, text_child, index, constraints, self.request);
+        if let ResponsiveChildKind::Text(text_child) = &child.kind {
+            return measure_text_child(
+                child,
+                text_child,
+                index,
+                constraints,
+                parent_scope,
+                self.request,
+            );
         }
         let size = (
             child.size.0.max(constraints.min_width),
@@ -673,24 +970,43 @@ impl ResponsivePanel {
         scope: &FitScope,
         request: &TextRequestContext<'_, '_>,
     ) -> Result<FitOutcome<ComponentPlan>> {
+        self.measure_in_scope(constraints, || Ok(scope.clone()), request, 1)
+    }
+
+    fn measure_in_scope(
+        &self,
+        constraints: Constraints,
+        make_scope: impl FnOnce() -> Result<FitScope>,
+        request: &TextRequestContext<'_, '_>,
+        depth: usize,
+    ) -> Result<FitOutcome<ComponentPlan>> {
+        crate::operation::check()?;
+        if depth > MAX_RESPONSIVE_DEPTH {
+            return Err(Error::Data(
+                format!(
+                    "responsive Element group layout exceeds maximum nesting depth of {MAX_RESPONSIVE_DEPTH}"
+                )
+                .into(),
+            ));
+        }
         constraints.validate()?;
         let key = constraints.key();
         {
-            let cache = self.cache.borrow();
+            let cache = self.cache.try_borrow().map_err(|_| {
+                Error::Render("re-entrant responsive component layout borrow".into())
+            })?;
             if let Some(entry) = cache.iter().find(|entry| entry.constraints == key) {
                 return Ok(outcome_to_fit(&entry.outcome));
             }
         }
+        let scope = make_scope()?;
         let mut backend = ResponsiveBackend {
             children: &self.children,
             request,
+            depth,
         };
-        let mut ctx = ComponentMeasureContext::new(
-            self.host_id.clone(),
-            constraints,
-            scope.clone(),
-            &mut backend,
-        )?;
+        let mut ctx =
+            ComponentMeasureContext::new(self.host_id.clone(), constraints, scope, &mut backend)?;
         let token = ctx.token().clone();
         let outcome = self.layout.layout().measure(&mut ctx, constraints)?;
         match &outcome {
@@ -716,12 +1032,17 @@ impl ResponsivePanel {
             }
         }
         crate::operation::check()?;
-        let mut cache = self.cache.borrow_mut();
-        fit::reserve(&mut cache, 1, "component measure cache")?;
-        cache.push(ComponentCacheEntry {
-            constraints: key,
-            outcome: outcome.clone(),
-        });
+        let mut cache = self
+            .cache
+            .try_borrow_mut()
+            .map_err(|_| Error::Render("re-entrant responsive component layout borrow".into()))?;
+        if !cache.iter().any(|entry| entry.constraints == key) {
+            fit::reserve(&mut cache, 1, "component measure cache")?;
+            cache.push(ComponentCacheEntry {
+                constraints: key,
+                outcome: outcome.clone(),
+            });
+        }
         Ok(outcome_to_fit(&outcome))
     }
 }
@@ -737,21 +1058,94 @@ pub(crate) enum ElementPanelIntrinsics {
     Responsive(Rc<ResponsivePanel>),
 }
 
-fn prepare_responsive(
-    source: &ElementPanelSource,
-    root: &Element,
+fn prepare_responsive_child(
+    child: &Element,
+    frame: &crate::coordinates::space::FrameContext<'_>,
+    clip: PixelRect,
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
-) -> Result<ElementPanelIntrinsics> {
-    if !source.layer.visible
-        || root.visible == Some(false)
-        || root.opacity.is_some_and(|opacity| opacity <= 0.0)
-    {
-        return Ok(ElementPanelIntrinsics::Static {
-            bounds: None,
-            clip_to_viewport: false,
-            text_plan: None,
-        });
+    depth: usize,
+) -> Result<(ResponsiveChild, Requirements)> {
+    let (measured, kind, requirements) = if child.has_component_layout() {
+        if child.visible == Some(false) {
+            let measured = measure_child_intrinsic(child, frame, clip, request, operation)?;
+            let requirements = Requirements::new(measured.size, measured.size, false)?;
+            (measured, ResponsiveChildKind::Static, requirements)
+        } else {
+            let child_viewport = valid_child_viewport(child);
+            let panel =
+                prepare_responsive_panel(child, child_viewport, request, operation, depth + 1)?;
+            let requirements = panel.requirements;
+            let local_transform = child_local_transform(child)?;
+            let clip_tf = local_transform.clone().unwrap_or_else(Transform2D::local);
+            let local_clip = local_element_clip_rect(child, &clip_tf, LOCAL_MEASURE_SPAN);
+            let measured = MeasuredChildIntrinsic {
+                origin: child_viewport.map_or((0.0, 0.0), |vp| (vp.left(), vp.top())),
+                size: requirements.preferred,
+                ink: InkExtent::Empty,
+                baseline: None,
+                clips: Vec::new(),
+            };
+            (
+                measured,
+                ResponsiveChildKind::Group(Box::new(ResponsiveChildGroup {
+                    panel,
+                    opacity_zero: child.opacity.is_some_and(|opacity| opacity <= 0.0),
+                    local_transform,
+                    local_clip,
+                })),
+                requirements,
+            )
+        }
+    } else if let ElementKind::Text { text } = &child.kind {
+        let appearance = text.appearance(&request.typography.axes.tick_label);
+        if child.visible != Some(false) && !appearance.hidden() && !is_text_template(text) {
+            let (text, measured, requirements) =
+                prepare_text_child_intrinsic(child, text, request)?;
+            (
+                measured,
+                ResponsiveChildKind::Text(Box::new(text)),
+                requirements,
+            )
+        } else {
+            let measured = measure_child_intrinsic(child, frame, clip, request, operation)?;
+            let requirements = Requirements::new(measured.size, measured.size, false)?;
+            (measured, ResponsiveChildKind::Static, requirements)
+        }
+    } else {
+        let measured = measure_child_intrinsic(child, frame, clip, request, operation)?;
+        let requirements = Requirements::new(measured.size, measured.size, false)?;
+        (measured, ResponsiveChildKind::Static, requirements)
+    };
+    Ok((
+        ResponsiveChild {
+            requirements,
+            origin: measured.origin,
+            size: measured.size,
+            ink: measured.ink,
+            baseline: measured.baseline,
+            clips: measured.clips,
+            kind,
+        },
+        requirements,
+    ))
+}
+
+fn prepare_responsive_panel(
+    root: &Element,
+    viewport: Option<Rect>,
+    request: &TextRequestContext<'_, '_>,
+    operation: &OperationContext,
+    depth: usize,
+) -> Result<ResponsivePanel> {
+    crate::operation::check()?;
+    if depth > MAX_RESPONSIVE_DEPTH {
+        return Err(Error::Data(
+            format!(
+                "responsive Element group layout exceeds maximum nesting depth of {MAX_RESPONSIVE_DEPTH}"
+            )
+            .into(),
+        ));
     }
     let layout = root
         .component_layout_handle()
@@ -778,51 +1172,15 @@ fn prepare_responsive(
     )?;
     for child in children {
         crate::operation::check()?;
-        let (measured, text, requirements) = if let ElementKind::Text { text } = &child.kind {
-            let appearance = text.appearance(&request.typography.axes.tick_label);
-            if child.visible != Some(false) && !appearance.hidden() && !is_text_template(text) {
-                let (text, measured, requirements) =
-                    prepare_text_child_intrinsic(child, text, request)?;
-                (measured, Some(Box::new(text)), requirements)
-            } else {
-                let measured = measure_child_intrinsic(child, &frame, clip, request, operation)?;
-                let requirements = Requirements::new(measured.size, measured.size, false)?;
-                (measured, None, requirements)
-            }
-        } else {
-            let measured = measure_child_intrinsic(child, &frame, clip, request, operation)?;
-            let requirements = Requirements::new(measured.size, measured.size, false)?;
-            (measured, None, requirements)
-        };
+        let (entry, requirements) =
+            prepare_responsive_child(child, &frame, clip, request, operation, depth)?;
         child_requirements.push(requirements);
-        child_data.push(ResponsiveChild {
-            requirements,
-            origin: measured.origin,
-            size: measured.size,
-            ink: measured.ink,
-            baseline: measured.baseline,
-            clips: measured.clips,
-            text,
-        });
+        child_data.push(entry);
     }
     let mut intrinsic_ctx = ComponentIntrinsicContext::new(&child_requirements);
     let mut requirements = layout.layout().intrinsic(&mut intrinsic_ctx)?;
     requirements.validate()?;
-    let viewport = source.viewport.and_then(|viewport| {
-        (viewport.width().is_finite()
-            && viewport.height().is_finite()
-            && viewport.width() > 0.0
-            && viewport.height() > 0.0)
-            .then_some(viewport)
-    });
-    if source.viewport.is_some() {
-        let Some(viewport) = viewport else {
-            return Ok(ElementPanelIntrinsics::Static {
-                bounds: None,
-                clip_to_viewport: true,
-                text_plan: None,
-            });
-        };
+    if let Some(viewport) = viewport {
         requirements = Requirements::new(
             (viewport.width(), viewport.height()),
             (viewport.width(), viewport.height()),
@@ -830,16 +1188,48 @@ fn prepare_responsive(
         )?;
     }
     let host_id = InstanceId::new();
-    Ok(ElementPanelIntrinsics::Responsive(Rc::new(
-        ResponsivePanel {
-            host_id,
-            layout,
-            requirements,
-            children: child_data,
-            viewport,
-            cache: RefCell::new(Vec::new()),
-        },
-    )))
+    Ok(ResponsivePanel {
+        host_id,
+        layout,
+        requirements,
+        children: child_data,
+        viewport,
+        cache: RefCell::new(Vec::new()),
+    })
+}
+
+fn prepare_responsive(
+    source: &ElementPanelSource,
+    root: &Element,
+    request: &TextRequestContext<'_, '_>,
+    operation: &OperationContext,
+) -> Result<ElementPanelIntrinsics> {
+    if !source.layer.visible
+        || root.visible == Some(false)
+        || root.opacity.is_some_and(|opacity| opacity <= 0.0)
+    {
+        return Ok(ElementPanelIntrinsics::Static {
+            bounds: None,
+            clip_to_viewport: false,
+            text_plan: None,
+        });
+    }
+    let viewport = source.viewport.and_then(|viewport| {
+        (viewport.width().is_finite()
+            && viewport.height().is_finite()
+            && viewport.width() > 0.0
+            && viewport.height() > 0.0)
+            .then_some(viewport)
+    });
+    if source.viewport.is_some() && viewport.is_none() {
+        return Ok(ElementPanelIntrinsics::Static {
+            bounds: None,
+            clip_to_viewport: true,
+            text_plan: None,
+        });
+    }
+    let panel = prepare_responsive_panel(root, viewport, request, operation, 1)?;
+    Ok(ElementPanelIntrinsics::Responsive(Rc::new(panel)))
 }
 
 fn prepare_static_text(

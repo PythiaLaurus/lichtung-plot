@@ -618,3 +618,238 @@ fn responsive_text_uses_logical_advance_and_survives_freeze_in_badge_and_local_p
     assert!(String::from_utf8_lossy(&svg).contains("Hello"));
     Ok(())
 }
+
+#[derive(Clone, Copy)]
+enum NestedMode {
+    CacheAndHosts,
+    ReturnChildPlan,
+    StealInnerPlan,
+    StealInnerMiss,
+}
+
+type MissSlot = Arc<Mutex<Option<lichtung_plot::layout::ComponentFitMiss>>>;
+type CallCount = Arc<std::sync::atomic::AtomicUsize>;
+
+struct NestedProbe {
+    outer: bool,
+    mode: NestedMode,
+    calls: CallCount,
+    plan: PlanSlot,
+    miss: MissSlot,
+}
+
+impl ComponentLayout for NestedProbe {
+    fn intrinsic(
+        &self,
+        ctx: &mut ComponentIntrinsicContext<'_>,
+    ) -> lichtung_plot::Result<Requirements> {
+        lichtung_plot::layout::BadgeLayout.intrinsic(ctx)
+    }
+    fn measure(
+        &self,
+        ctx: &mut ComponentMeasureContext<'_>,
+        c: Constraints,
+    ) -> lichtung_plot::Result<ComponentOutcome> {
+        use lichtung_plot::{errors::FitKind, layout::BadgeLayout};
+        if !self.outer {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if matches!(self.mode, NestedMode::StealInnerMiss) {
+                if let ComponentOutcome::Miss(m) = ctx.miss_child(0, FitKind::Constraint, "x")? {
+                    *self.miss.lock().unwrap() = Some(m);
+                }
+            }
+            let out = BadgeLayout.measure(ctx, c)?;
+            if let ComponentOutcome::Measured(p) = &out {
+                *self.plan.lock().unwrap() = Some(p.clone());
+            }
+            return Ok(out);
+        }
+        let child = match ctx.measure_child(0, c)? {
+            ComponentOutcome::Measured(p) => p,
+            miss @ ComponentOutcome::Miss(_) => return Ok(miss),
+        };
+        match self.mode {
+            NestedMode::CacheAndHosts => {
+                let _ = ctx.measure_child(0, c)?;
+                BadgeLayout.measure(ctx, c)
+            }
+            NestedMode::ReturnChildPlan => Ok(ComponentOutcome::Measured(child)),
+            NestedMode::StealInnerPlan => Ok(ComponentOutcome::Measured(
+                self.plan.lock().unwrap().clone().unwrap(),
+            )),
+            NestedMode::StealInnerMiss => Ok(ComponentOutcome::Miss(
+                self.miss.lock().unwrap().clone().unwrap(),
+            )),
+        }
+    }
+}
+
+#[test]
+fn responsive_nested_group_wraps_propagates_descendant_miss_and_freezes_text(
+) -> lichtung_plot::Result<()> {
+    use super::assets::sample;
+    use lichtung_plot::{
+        elements::Path2D,
+        errors::{AddressRole, DiagnosticKind, FitKind},
+        layout::BadgeLayout,
+        output::Format,
+        Color,
+    };
+    use std::sync::atomic::Ordering;
+
+    let theme = flat_theme()?;
+    let box_el = |w: f64, color: Color| -> lichtung_plot::Result<Element> {
+        Ok(Element::path(Path2D::rect(0., 0., w, 8.)?)
+            .fill_paint(color)
+            .no_stroke())
+    };
+    let child = Element::group([
+        box_el(12., Color::rgb(255, 0, 0))?,
+        box_el(28., Color::rgb(0, 0, 255))?,
+    ])
+    .layout(BadgeLayout)?;
+    let nested = grid_panel(
+        Element::group([box_el(8., Color::rgb(0, 200, 0))?, child]).layout(BadgeLayout)?,
+        theme.clone(),
+    )?;
+    let wrapped = nested.clone().width(28).render_for_picking()?;
+    assert_px(wrapped.output().layout_report()?.viewport().height(), 32.0);
+    let pixels = wrapped.output().pixels()?;
+    assert_eq!(sample(&pixels, 1., 1.), [0, 200, 0, 255]);
+    assert_eq!(sample(&pixels, 1., 13.), [255, 0, 0, 255]);
+    assert_eq!(sample(&pixels, 1., 25.), [0, 0, 255, 255]);
+    assert_eq!(wrapped.hit_test((1., 25.))?.len(), 1);
+
+    let err = nested.width(27).render().unwrap_err();
+    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
+        panic!("expected layout conflict");
+    };
+    assert_eq!(reason.kind, FitKind::Constraint);
+    let chain: Vec<_> = reason
+        .address
+        .segments()
+        .filter(|s| s.role == AddressRole::ComponentChild)
+        .map(|s| s.slot_index)
+        .collect();
+    assert_eq!(chain, vec![1, 1]);
+
+    // Ancestor opacity applies once along the nested responsive chain.
+    let faded =
+        Element::group(
+            [Element::group([box_el(12., Color::rgb(255, 0, 0))?]).layout(BadgeLayout)?],
+        )
+        .layout(BadgeLayout)?
+        .opacity(0.5)?;
+    let px = sample(
+        &grid_panel(faded, theme.clone())?.render()?.pixels()?,
+        2.,
+        2.,
+    );
+    assert!(px[0] == 255 && (125..=130).contains(&px[1]), "{px:?}");
+
+    // Nested wrapping text reuses cached plans and stays frozen after publication.
+    let calls = CallCount::default();
+    let text_panel = |width: u32| -> lichtung_plot::Result<Canvas> {
+        let inner = Element::group([
+            box_el(12., Color::rgb(255, 0, 0))?,
+            Element::text("Hello wrapping world"),
+        ])
+        .layout(NestedProbe {
+            outer: false,
+            mode: NestedMode::CacheAndHosts,
+            calls: Arc::clone(&calls),
+            plan: PlanSlot::default(),
+            miss: MissSlot::default(),
+        })?;
+        grid_panel(
+            Element::group([box_el(8., Color::rgb(0, 200, 0))?, inner]).layout(BadgeLayout)?,
+            theme.clone(),
+        )
+        .map(|c| c.width(width))
+    };
+    let wide = text_panel(220)?.render_for_picking()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let svg = wide.output().encode(Format::svg().preserve_text(true))?;
+    assert!(String::from_utf8_lossy(&svg).contains("Hello wrapping world"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let narrow = text_panel(80)?.render_for_picking()?;
+    assert!(
+        narrow.output().layout_report()?.viewport().height()
+            > wide.output().layout_report()?.viewport().height()
+    );
+    Ok(())
+}
+
+#[test]
+fn responsive_nested_group_rejects_forgery_plain_wrappers_and_excess_depth(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::BadgeLayout;
+    use std::sync::atomic::Ordering;
+
+    let theme = flat_theme()?;
+    let run = |mode: NestedMode, duplicate: bool| -> (lichtung_plot::Result<()>, usize) {
+        let (calls, plan, miss) = (
+            CallCount::default(),
+            PlanSlot::default(),
+            MissSlot::default(),
+        );
+        let chip = Element::group([red(0., 0.).unwrap()])
+            .layout(NestedProbe {
+                outer: false,
+                mode,
+                calls: Arc::clone(&calls),
+                plan: Arc::clone(&plan),
+                miss: Arc::clone(&miss),
+            })
+            .unwrap();
+        let children = if duplicate {
+            vec![chip.clone(), chip]
+        } else {
+            vec![chip]
+        };
+        let parent = Element::group(children)
+            .layout(NestedProbe {
+                outer: true,
+                mode,
+                calls: Arc::clone(&calls),
+                plan,
+                miss,
+            })
+            .unwrap();
+        let res = grid_panel(parent, theme.clone()).and_then(|c| c.render().map(|_| ()));
+        (res, calls.load(Ordering::SeqCst))
+    };
+
+    // Repeated cloned sibling gets independent hosts while same host+constraints hits cache.
+    let (ok, calls) = run(NestedMode::CacheAndHosts, true);
+    ok?;
+    assert_eq!(calls, 2);
+
+    // Direct child group plan, stolen inner plan, and stolen inner miss all reject.
+    for (mode, expected) in [
+        (NestedMode::ReturnChildPlan, "without finishing"),
+        (NestedMode::StealInnerPlan, "another host or constraints"),
+        (NestedMode::StealInnerMiss, "another host or constraints"),
+    ] {
+        let err = run(mode, false).0.unwrap_err().to_string();
+        assert!(err.contains(expected), "{err}");
+    }
+
+    // Ordinary non-layout groups wrapping responsive groups and excess depth reject.
+    let child = Element::group([red(0., 0.)?]).layout(BadgeLayout)?;
+    assert!(grid_panel(Element::group([child.clone()]), theme.clone()).is_err());
+    assert!(grid_panel(
+        Element::group([Element::group([child])]).layout(BadgeLayout)?,
+        theme.clone(),
+    )
+    .is_err());
+    let mut deep = red(0., 0.)?;
+    for _ in 0..33 {
+        deep = Element::group([deep]).layout(BadgeLayout)?;
+    }
+    assert!(matches!(
+        grid_panel(deep, theme),
+        Err(lichtung_plot::Error::Data(_))
+    ));
+    Ok(())
+}

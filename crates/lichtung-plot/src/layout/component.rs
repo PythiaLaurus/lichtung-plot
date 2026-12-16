@@ -160,10 +160,21 @@ pub(crate) struct LeafChildPlan {
     pub(crate) text: Option<LeafTextPlan>,
 }
 
+/// Native child data behind an immutable nested component group plan.
+pub(crate) struct GroupChildPlan {
+    pub(crate) size: (f64, f64),
+    pub(crate) origin: (f64, f64),
+    pub(crate) ink: InkExtent,
+    pub(crate) baseline: Option<f64>,
+    pub(crate) clips: Vec<Rect>,
+    pub(crate) plan: ComponentPlan,
+}
+
 /// Result of measuring one native child under constraints.
 pub(crate) enum ChildMeasureResult {
     Measured(LeafChildPlan),
-    Miss { kind: FitKind, message: String },
+    MeasuredGroup(GroupChildPlan),
+    Miss(FitFailure),
 }
 
 /// Native host backend used by a component measure context.
@@ -174,12 +185,19 @@ pub(crate) trait ComponentMeasureBackend {
         &mut self,
         index: usize,
         constraints: Constraints,
+        parent_scope: &FitScope,
     ) -> Result<ChildMeasureResult>;
 }
 
 #[derive(Clone)]
 enum PlanKind {
-    Leaf { origin: (f64, f64) },
+    Leaf {
+        origin: (f64, f64),
+    },
+    ChildGroup {
+        origin: (f64, f64),
+        inner: ComponentPlan,
+    },
     Finished,
 }
 
@@ -241,6 +259,24 @@ impl ComponentPlan {
         }
     }
 
+    pub(crate) fn child_group(token: ComponentPlanToken, child: GroupChildPlan) -> Self {
+        Self {
+            inner: Arc::new(ComponentPlanData {
+                token,
+                kind: PlanKind::ChildGroup {
+                    origin: child.origin,
+                    inner: child.plan,
+                },
+                size: child.size,
+                baseline: child.baseline,
+                ink: child.ink,
+                clips: child.clips,
+                placements: Vec::new(),
+                leaf_text: None,
+            }),
+        }
+    }
+
     /// Final measured width and height in CSS pixels.
     pub fn size(&self) -> (f64, f64) {
         self.inner.size
@@ -270,9 +306,16 @@ impl ComponentPlan {
     }
 
     pub(crate) fn origin(&self) -> Option<(f64, f64)> {
-        match self.inner.kind {
-            PlanKind::Leaf { origin } => Some(origin),
+        match &self.inner.kind {
+            PlanKind::Leaf { origin } | PlanKind::ChildGroup { origin, .. } => Some(*origin),
             PlanKind::Finished => None,
+        }
+    }
+
+    pub(crate) fn nested_group_plan(&self) -> Option<&Self> {
+        match &self.inner.kind {
+            PlanKind::ChildGroup { inner, .. } => Some(inner),
+            PlanKind::Leaf { .. } | PlanKind::Finished => None,
         }
     }
 
@@ -447,10 +490,19 @@ impl<'a> ComponentMeasureContext<'a> {
     ) -> Result<ComponentOutcome> {
         self.check_child_index(index)?;
         constraints.validate()?;
-        let measured = match self.backend.measure_child(index, constraints)? {
+        let measured = match self
+            .backend
+            .measure_child(index, constraints, &self.scope)?
+        {
             ChildMeasureResult::Measured(child) => ComponentPlan::leaf(self.token.clone(), child),
-            ChildMeasureResult::Miss { kind, message } => {
-                return self.miss_child(index, kind, message);
+            ChildMeasureResult::MeasuredGroup(child) => {
+                ComponentPlan::child_group(self.token.clone(), child)
+            }
+            ChildMeasureResult::Miss(failure) => {
+                return Ok(ComponentOutcome::Miss(ComponentFitMiss {
+                    token: self.token.clone(),
+                    failure,
+                }));
             }
         };
         crate::operation::check()?;

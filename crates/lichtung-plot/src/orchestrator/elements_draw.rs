@@ -894,19 +894,47 @@ pub(crate) fn element_is_standalone_local(el: &Element) -> bool {
     match &el.kind {
         ElementKind::Markers { .. }
         | ElementKind::Custom { .. }
-        | ElementKind::PixelImage { .. } => false,
+        | ElementKind::PixelImage { .. } => return false,
         ElementKind::PathText { guide, .. } => {
-            el.transform
+            return el
+                .transform
                 .as_ref()
                 .is_some_and(Transform2D::is_local_only)
                 && matches!(guide.carrier, crate::elements::PathTextCarrier::Path(_))
                 && !guide.visible_only
                 && !guide.repeat_groups
-                && guide.gap.is_none()
+                && guide.gap.is_none();
         }
-        ElementKind::Group { children } => children.iter().all(element_is_standalone_local),
-        _ => true,
+        ElementKind::Group { children } if !children.is_empty() => {}
+        _ => return true,
     }
+    let mut stack = vec![el];
+    while let Some(node) = stack.pop() {
+        if !element_local_fields_valid(node) {
+            return false;
+        }
+        match &node.kind {
+            ElementKind::Markers { .. }
+            | ElementKind::Custom { .. }
+            | ElementKind::PixelImage { .. } => return false,
+            ElementKind::PathText { guide, .. } => {
+                if !(node
+                    .transform
+                    .as_ref()
+                    .is_some_and(Transform2D::is_local_only)
+                    && matches!(guide.carrier, crate::elements::PathTextCarrier::Path(_))
+                    && !guide.visible_only
+                    && !guide.repeat_groups
+                    && guide.gap.is_none())
+                {
+                    return false;
+                }
+            }
+            ElementKind::Group { children } => stack.extend(children),
+            _ => {}
+        }
+    }
+    true
 }
 
 pub(crate) fn layer_uses_data_bindings(layer: &AuthoredLayer) -> bool {
@@ -1032,6 +1060,36 @@ fn component_group_plan<'a>(
         ));
     }
     Ok(Some(plan))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum LocalElementClip {
+    None,
+    Empty,
+    Bounds(crate::layout::Rect),
+}
+
+pub(crate) fn local_element_clip_rect(
+    el: &Element,
+    default_tf: &Transform2D,
+    measure_span: f64,
+) -> LocalElementClip {
+    let Some(clip) = el.clip.as_ref() else {
+        return LocalElementClip::None;
+    };
+    if matches!(clip, DataClip::Visible | DataClip::Panel) {
+        return LocalElementClip::None;
+    }
+    let frame = FrameContext::local_only(measure_span, measure_span);
+    let panel_clip = PixelRect::new(0.0, measure_span, 0.0, measure_span);
+    let mut ops = Vec::new();
+    let pushed = push_clip(clip, default_tf, &frame, panel_clip, &mut ops);
+    if pushed == 0 {
+        return LocalElementClip::None;
+    }
+    ops.iter()
+        .find_map(|op| crate::elements::drawn::clip_op_rect(op, measure_span))
+        .map_or(LocalElementClip::Empty, LocalElementClip::Bounds)
 }
 
 fn push_layout_child_viewport_clip(
@@ -2750,7 +2808,7 @@ fn emit_element_captured(
                 placement_frame.local_origin.0 += shift.0;
                 placement_frame.local_origin.1 += shift.1;
                 if child.has_component_layout() {
-                    placement_frame.component_plan = Some(child_plan);
+                    placement_frame.component_plan = child_plan.nested_group_plan();
                 } else {
                     placement_frame.component_text = child_plan.text_plan();
                 }
@@ -4210,7 +4268,7 @@ fn emit_element(
                     placement_frame.local_origin.0 += shift.0;
                     placement_frame.local_origin.1 += shift.1;
                     if child.has_component_layout() {
-                        placement_frame.component_plan = Some(child_plan);
+                        placement_frame.component_plan = child_plan.nested_group_plan();
                     } else {
                         placement_frame.component_text = child_plan.text_plan();
                     }

@@ -8,8 +8,8 @@ pub use component::{
     Requirements,
 };
 pub(crate) use component::{
-    ChildMeasureResult, ComponentMeasureBackend, ConstraintKey, LeafChildPlan, LeafTextPlan,
-    SharedComponentLayout,
+    ChildMeasureResult, ComponentMeasureBackend, ConstraintKey, GroupChildPlan, LeafChildPlan,
+    LeafTextPlan, SharedComponentLayout,
 };
 mod facet_binding;
 pub(crate) mod fit;

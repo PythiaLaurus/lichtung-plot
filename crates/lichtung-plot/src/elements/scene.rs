@@ -1765,15 +1765,34 @@ impl Element {
         visit: &mut impl FnMut(&Text, &str) -> Result<()>,
     ) -> Result<()> {
         match &self.kind {
-            ElementKind::PathText { text, .. } => visit(text, "path text element")?,
-            ElementKind::Text { text } => visit(text, "text element")?,
-            ElementKind::Group { children } => {
-                for child in children {
-                    child.visit_text(visit)?;
+            ElementKind::PathText { text, .. } => return visit(text, "path text element"),
+            ElementKind::Text { text } => return visit(text, "text element"),
+            ElementKind::Group { children } if !children.is_empty() => {}
+            ElementKind::Markers { .. } => {}
+            _ => return Ok(()),
+        }
+        let mut stack = Vec::new();
+        crate::layout::fit::reserve(&mut stack, 1, "element text traversal")?;
+        stack.push(self);
+        while let Some(el) = stack.pop() {
+            crate::operation::check()?;
+            match &el.kind {
+                ElementKind::PathText { text, .. } => visit(text, "path text element")?,
+                ElementKind::Text { text } => visit(text, "text element")?,
+                ElementKind::Group { children } => {
+                    crate::layout::fit::reserve(
+                        &mut stack,
+                        children.len(),
+                        "element text traversal",
+                    )?;
+                    stack.extend(children.iter().rev());
                 }
+                ElementKind::Markers { symbol, .. } => {
+                    crate::layout::fit::reserve(&mut stack, 1, "element text traversal")?;
+                    stack.push(symbol);
+                }
+                _ => {}
             }
-            ElementKind::Markers { symbol, .. } => symbol.visit_text(visit)?,
-            _ => {}
         }
         Ok(())
     }
@@ -1839,14 +1858,26 @@ impl Element {
     }
 
     pub(crate) fn has_component_layout_in_tree(&self) -> bool {
-        self.component_layout.is_some()
-            || match &self.kind {
-                ElementKind::Group { children } => {
-                    children.iter().any(Self::has_component_layout_in_tree)
-                }
-                ElementKind::Markers { symbol, .. } => symbol.has_component_layout_in_tree(),
-                _ => false,
+        if self.component_layout.is_some() {
+            return true;
+        }
+        match &self.kind {
+            ElementKind::Group { children } if !children.is_empty() => {}
+            ElementKind::Markers { .. } => {}
+            _ => return false,
+        }
+        let mut stack = vec![self];
+        while let Some(el) = stack.pop() {
+            if el.component_layout.is_some() {
+                return true;
             }
+            match &el.kind {
+                ElementKind::Group { children } => stack.extend(children),
+                ElementKind::Markers { symbol, .. } => stack.push(symbol),
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Stamp a local prototype `symbol` at every valid `(x[i], y[i])` observation (`01`).
