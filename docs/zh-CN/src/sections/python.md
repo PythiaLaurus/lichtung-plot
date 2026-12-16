@@ -170,7 +170,8 @@ symbol=None)` 与 `.replace(target, item)` 沿用同一原生声明与验证，�
 沿原生单条目／无标签符号指南面板放置，不构造伪组或隐式标签，并拒绝图片选项。
 `composition.Placement` 与 `compose` 同样直接接受独立手写的 `Legend`、
 `LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，支持 Canvas 预留槽放置；
-自动路由与配方明确拒绝，不复制或丢弃依赖原拥有者的配置。
+自动路由仍在 Python 合成中明确拒绝，不复制或丢弃依赖原拥有者的配置；Rust
+冻结 `Output` 最终合成的图例复制不在本 Python 接口的承诺范围内。
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center",
 key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图也不隐式读取路径。
 `fit` 与 `position` 沿用固定图片的 `ObjectFit`／`PositionInput` 规则；`key_size`

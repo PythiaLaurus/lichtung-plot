@@ -238,8 +238,9 @@ entry/symbol guide path, without a synthetic group or implicit label, and
 rejects image options. `composition.Placement` and `compose` accept independent
 authored `Legend`, `LegendGroup` (including colorbars), `LegendEntry` and
 `LegendSymbol` values directly too, including Canvas reserved-slot placements;
-automatic routes and recipes reject composition instead of copying or dropping
-their owner-dependent configuration.
+Python composition still rejects automatic routes without copying or dropping
+their owner-dependent configuration; the Rust frozen-Output final-composition
+legend copy is not exposed or promised by this Python interface.
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center", key_size="native")` wraps a `composition.ImageAsset` directly without creating
 an intermediate image or reading a path. `fit` and `position` follow the fixed
 image `ObjectFit` and `PositionInput` rules; `key_size` accepts "native",

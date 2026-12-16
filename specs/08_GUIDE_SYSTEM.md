@@ -412,9 +412,16 @@ Publication, an editable Canvas reserved-slot placement inherits its actual
 parent theme, and frozen composition never supplies the base's theme. Box or slot
 placement without explicit `fit` relayouts the guide under target constraints;
 explicit `fit` lays out the natural guide viewport first and scales it.
-`projection_from` rejects guide sources, owner-dependent routes
-`Legend::shared()` and `Legend::from_panel(...)` require their owning Canvas
-and are rejected, and recipes reject authored guide placements.
+`projection_from` rejects guide sources. On a frozen native `Output` base,
+Rust final composition copies `Legend::shared()` (root Canvas Shared only) and
+`Legend::from_panel(path)` (canonical PerPlot owner paths across nested Canvas
+levels, including actual Marginal subregions) as callback-free frozen legends
+with normal native guide measurement and fit reflow; original outputs remain
+unchanged and callbacks do not rerun. Non-Plot owners, forged or missing
+subregions, absent or hidden legends and missing root Shared guides fail
+explicitly. Editable Canvas reserved-slot placement still rejects these routes
+and recipes reject authored guide placements. Python final composition does not
+promise or enable this copy and still rejects automatic routes.
 
 Python `Canvas.panel` accepts the same `guides.LegendEntry` and bare
 `guides.LegendSymbol` values directly in positional, `plot=`, named, spanned,
