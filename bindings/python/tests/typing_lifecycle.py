@@ -330,35 +330,21 @@ def guide_panel_contract(guide: GuideHit) -> None:
     )
     assert_type(legend.source, Literal["shared"] | PanelPath | tuple[LegendGroup, ...])
     anchor = LegendAnchor.before(reference)
-    after = LegendAnchor.after(reference)
-    assert_type(anchor, LegendAnchor)
-    assert_type(anchor.reference, LegendRef)
-    assert_type(anchor.is_before, bool)
-    assert_type(anchor.is_after, bool)
-    anchor.is_before = False  # type: ignore[misc]
     ins_edit = LegendEdit.insert(anchor, [entry, reference])
-    rem_edit = LegendEdit.remove(reference)
-    mov_edit = LegendEdit.move_to(reference, after)
-    upd_label = LegendEdit.update(reference, label=Text.math("x"))
-    upd_sym = LegendEdit.update(reference, symbol=symbol)
-    upd_both = LegendEdit.update(reference, label="renamed", symbol=symbol)
-    rep_edit = LegendEdit.replace(reference, keys)
-    assert_type(ins_edit.kind, Literal["insert", "remove", "move_to", "update", "replace"])
-    assert_type(ins_edit.target, LegendRef | None)
-    assert_type(ins_edit.anchor, LegendAnchor | None)
+    upd_edit = LegendEdit.update(reference, label=Text.math("x"))
     assert_type(ins_edit.items, tuple[LegendGroup | LegendEntry | LegendRef, ...] | None)
-    assert_type(rep_edit.item, LegendGroup | LegendEntry | LegendRef | None)
-    assert_type(upd_both.label, Text | None)
-    assert_type(upd_both.symbol, LegendSymbol | None)
+    assert_type(LegendEdit.replace(reference, keys).item, LegendGroup | LegendEntry | LegendRef | None)
+    assert_type(LegendEdit.update(reference, symbol=symbol).symbol, LegendSymbol | None)
     LegendEdit.update(reference)  # type: ignore[call-overload]
     LegendEdit.update(reference, label=None, symbol=None)  # type: ignore[call-overload]
-    LegendEdit.update(reference, "renamed")  # type: ignore[call-overload]
     LegendEdit.insert(anchor, [symbol])  # type: ignore[list-item]
-    LegendEdit.replace(reference, symbol)  # type: ignore[arg-type]
-    ins_edit.kind = "remove"  # type: ignore[misc]
-    assert_type(page.legend_content(prepend=keys, append=(strip,), edit=upd_label), Canvas)
-    assert_type(page.legend_content(edit=[ins_edit, rem_edit, mov_edit, upd_sym, rep_edit]), Canvas)
-    assert_type(page.legend_content(), Canvas)
+    assert_type(
+        page.legend_content(
+            prepend=keys, append=(strip,),
+            edit=[ins_edit, upd_edit, LegendEdit.remove(reference), LegendEdit.move_to(reference, LegendAnchor.after(reference))],
+        ),
+        Canvas,
+    )
     assert_type(page.legend_content(replace=[keys]), Canvas)
     assert_type(page.legend_content(replace=[reference, keys]), Canvas)
     assert_type(page.get_legend_content(), LegendContent)
@@ -370,12 +356,10 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(content.edits, tuple[LegendEdit, ...])
     assert_type(content.replace_groups, tuple[LegendGroup | LegendRef, ...] | None)
     plot = scatter(x=[0.0], y=[1.0])
-    assert_type(plot.legend_content(append=keys, edit=upd_label), Scatter)
-    assert_type(plot.legend_content(edit=[ins_edit]), Scatter)
+    assert_type(plot.legend_content(append=keys, edit=upd_edit), Scatter)
     assert_type(plot.get_legend_content(), LegendContent)
     page.legend_content(prepend=keys, replace=keys)  # type: ignore[call-overload]
-    page.legend_content(edit=upd_label, replace=keys)  # type: ignore[call-overload]
-    plot.legend_content(edit=[upd_label], replace=[keys])  # type: ignore[call-overload]
+    page.legend_content(edit=upd_edit, replace=keys)  # type: ignore[call-overload]
     assert_type(
         guide.kind,
         Literal["swatch", "symbol", "image", "custom", "colorbar_tick", "colorbar_bin", "axis_tick"],

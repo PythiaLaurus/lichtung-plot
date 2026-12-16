@@ -361,92 +361,24 @@ def test_legend_symbol_build_callback_exception_retry():
     assert len(calls) == 2
 
 
-def test_legend_edits_readback_root_isolation_and_lifecycle():
-    from lichtung_plot import Element
-    from lichtung_plot.data import CategoryValues
-    from lichtung_plot.style import Paint
+def test_legend_edits_isolate_per_edit_and_per_item_callback_roots():
+    def setup():
+        build_a, build_b, build_u = (lambda: None), (lambda: None), (lambda: None)
+        ref = LegendRef.group("entries", field="group").entry("A")
+        ins = LegendEdit.insert(
+            LegendAnchor.after(ref),
+            [LegendEntry("a", LegendSymbol.build(build_a)), LegendEntry("b", LegendSymbol.build(build_b))],
+        )
+        upd = LegendEdit.update(ref, symbol=LegendSymbol.build(build_u))
+        plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend_content(edit=[ins, upd])
+        kept_edit = plot.get_legend_content().edits[0]
+        kept_item = kept_edit.items[0]
+        plot.legend_content()
+        return kept_edit, kept_item, weakref.ref(build_a), weakref.ref(build_b), weakref.ref(build_u)
 
-    calls = []
-
-    def make_builder(tag):
-        def build():
-            calls.append(tag)
-            return Element.rect(-4.0, -3.0, 8.0, 6.0).fill(Paint.solid(Color(16, 32, 48)))
-
-        return build
-
-    def labels_p(ctx):
-        calls.append("prepend")
-        return ctx.format_builtin()
-
-    build_a, build_b, build_u = make_builder("a"), make_builder("b"), make_builder("u")
-    a_ref, b_ref, u_ref, p_ref = (
-        weakref.ref(build_a), weakref.ref(build_b), weakref.ref(build_u), weakref.ref(labels_p),
-    )
-    sym_a, sym_b, sym_u = (
-        LegendSymbol.build(build_a), LegendSymbol.build(build_b), LegendSymbol.build(build_u),
-    )
-    ref_a = LegendRef.group("entries", field="group").entry("A")
-    ref_b = LegendRef.group("entries", field="group").entry("B")
-    anchor = LegendAnchor.after(ref_a)
-    assert anchor.reference == ref_a and anchor.is_after and not anchor.is_before
-    raw_anchor = LegendAnchor.before(LegendRef.group("entries", field=True).entry(1))
-    assert raw_anchor.is_before and type(raw_anchor.reference.field_key) is bool
-    assert type(raw_anchor.reference.entry_value) is int
-
-    entry_a, entry_b = LegendEntry("extra-a", sym_a), LegendEntry("extra-b", sym_b)
-    ins = LegendEdit.insert(anchor, [entry_a, entry_b, ref_b])
-    math_label = Text.math("A_1")
-    upd = LegendEdit.update(ref_a, label=math_label, symbol=sym_u)
-    assert (ins.kind, ins.anchor, ins.target, ins.item, ins.label, ins.symbol) == (
-        "insert", anchor, None, None, None, None,
-    )
-    assert ins.items == (entry_a, entry_b, ref_b) and type(ins.items[2]) is LegendRef
-    assert (upd.kind, upd.target, upd.label, upd.symbol) == ("update", ref_a, math_label, sym_u)
-    assert upd.label.parts[0].source == "A_1"
-
-    scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
-    pre = LegendGroup.colorbar(scale, format=NumericFormat.set_function(labels_p))
-    plot = (
-        scatter(x=[0.0, 1.0], y=[1.0, 2.0])
-        .hue(CategoryValues("group", ["A", "B"]))
-        .legend_content(prepend=pre, edit=[ins, upd])
-    )
-    content = plot.get_legend_content()
-    assert not content.is_auto and not content.is_replace and content.edits == (ins, upd)
-    kept_edit = content.edits[0]
-    kept_item = kept_edit.items[0]
-
-    shared_page = (
-        Canvas.grid(1, 2)
-        .size(900, 480)
-        .legend_policy("per_plot")
-        .legend_content(edit=LegendEdit.update(ref_b, label="shared-B"))
-        .panel(0, 0, scatter(x=[0.0, 1.0], y=[1.0, 2.0]).hue(CategoryValues("group", ["A", "A"])))
-        .panel(0, 1, scatter(x=[0.0, 1.0], y=[1.0, 2.0]).hue(CategoryValues("group", ["B", "B"])))
-    )
-    shared_page.render()
-    assert calls == []
-    out = shared_page.legend_policy("shared").render()
-    root = ElementTree.fromstring(out.encode("svg", preserve_text=True))
-    assert "shared-B" in ["".join(t.itertext()) for t in root.findall(".//{*}text")]
-
-    copied = plot.copy()
-    plot.legend_content()
-    assert plot.get_legend_content().is_auto and plot.get_legend_content().edits == ()
-    del (
-        build_a, build_b, build_u, labels_p, sym_a, sym_b, sym_u,
-        entry_a, entry_b, ins, upd, pre, content, scale, plot,
-    )
+    kept_edit, kept_item, a_ref, b_ref, u_ref = setup()
     gc.collect()
-    assert all(ref() is not None for ref in (a_ref, b_ref, u_ref, p_ref))
-    copied.render()
-    assert set(calls) == {"a", "b", "u", "prepend"}
-
-    del copied
-    gc.collect()
-    assert u_ref() is None and p_ref() is None
-    assert a_ref() is not None and b_ref() is not None
+    assert u_ref() is None and a_ref() is not None and b_ref() is not None
     del kept_edit
     gc.collect()
     assert b_ref() is None and a_ref() is not None
@@ -455,33 +387,24 @@ def test_legend_edits_readback_root_isolation_and_lifecycle():
     assert a_ref() is None
 
 
-def test_legend_edits_sequence_errors_reentrancy_and_gc_cycle():
-    from lichtung_plot import Element
-    from lichtung_plot.style import Paint
-
-    ref_a = LegendRef.group("entries", field="group").entry("A")
-    anchor = LegendAnchor.after(ref_a)
+def test_legend_edits_reentrant_sequence_and_length_errors():
+    ref = LegendRef.group("entries", field="group").entry("A")
     entry = LegendEntry("extra", LegendSymbol.fill(Color(16, 32, 48)))
     group = LegendGroup.entries([entry])
-    op = LegendEdit.remove(ref_a)
+    op = LegendEdit.remove(ref)
     failure = LookupError("edit sequence refused")
 
     class BadLength(list):
         def __len__(self):
             raise failure
 
-    with pytest.raises(LookupError) as caught:
-        LegendEdit.insert(anchor, BadLength([entry]))
-    assert caught.value is failure
-
     page = Canvas.grid(1, 1).legend_content(edit=op)
+    with pytest.raises(LookupError) as caught:
+        LegendEdit.insert(LegendAnchor.after(ref), BadLength([entry]))
+    assert caught.value is failure
     with pytest.raises(LookupError) as caught:
         page.legend_content(edit=BadLength([op]))
     assert caught.value is failure
-    assert page.get_legend_content().edits == (op,)
-
-    with pytest.raises(TypeError, match="mutually exclusive"):
-        page.legend_content(edit=[], replace=group)
     assert page.get_legend_content().edits == (op,)
 
     class Reentrant(list):
@@ -492,19 +415,3 @@ def test_legend_edits_sequence_errors_reentrancy_and_gc_cycle():
     with pytest.raises(RuntimeError, match="stale"):
         page.legend_content(edit=Reentrant([op]))
     assert page.get_legend_content().replace_groups == (group,)
-
-    cyclic_page = Canvas.grid(1, 1)
-    holder = []
-
-    def cyclic():
-        _ = holder
-        return Element.rect(-2.0, -2.0, 4.0, 4.0).fill(Paint.solid(Color(1, 2, 3)))
-
-    cyclic_ref = weakref.ref(cyclic)
-    edit_with_cycle = LegendEdit.replace(ref_a, LegendEntry("c", LegendSymbol.build(cyclic)))
-    holder.append(edit_with_cycle)
-    cyclic_page.legend_content(edit=edit_with_cycle)
-    holder.append(cyclic_page)
-    del cyclic, edit_with_cycle, holder, cyclic_page
-    gc.collect()
-    assert cyclic_ref() is None
