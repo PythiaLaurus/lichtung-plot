@@ -2721,6 +2721,49 @@ continuous horizontal domain and aligned gutters of its actual scientific
 members. Each member keeps its own formatting and tick policy. Explicit
 windows, categorical or incompatible scales and non-scientific content are
 inadmissible. Declared vacant slots are excluded until filled.
+
+##### Canvas align
+
+`Canvas::align(AxisRef, panels)` aligns both edges of the actual scientific
+plot areas of direct sibling Plots on one Canvas level. Only primary
+`AxisRef::X` and `AxisRef::Y` are accepted; secondary or floating axes,
+non-Plot members, covered or vacant cells, non-direct paths, and Matrix or
+Marginal Plots reject statically. Direct anchors resolve by coordinate,
+canonical path or unique name; duplicate addresses or aliases to one panel
+reject, and at least two members are required. Members are retained by
+canonical level-local direct address (grid cell or stable free-panel identity):
+reordering free panels preserves alignment identity, while removing or
+replacing an aligned free or grid member rejects before commit like
+`range_group` dependencies; editing independent non-members remains allowed.
+`alignments()` borrows the declared `AlignmentGroup` values (`axis()` and
+canonical direct `panels()`) in declaration order; `clear_alignments()` clears
+all declarations and `clear_alignment(axis)` clears the matching primary axis.
+Alignment changes geometry only: members retain their complete scientific domains, ticks,
+directions, transforms and labels. X aligns both left and right actual
+plot-area edges; Y aligns both top and bottom edges. Grid cells, spanning
+owners and free panels participate; each nested Canvas level resolves its own
+local declarations, and repeated mounts or equal local names remain isolated.
+
+Overlapping declarations on one axis merge into deterministic equivalence
+classes before layout. A class computes the intersection of its members'
+actual plot-area intervals adjusted by current-round pending axis-gutter and
+owned-ink feedback, so class results are independent of declaration order.
+Members receive only nonnegative alignment reserves through
+`SharedAlignment` feedback at their direct plot owner; X and Y declarations
+compose and existing `range_group` scientific domain and gutter behavior is
+unchanged. If the intersection is empty or narrower than a member's hard body
+requirement after its actual body-to-area slack, layout returns a `Render`
+failure naming the participating panels and axis; hard minima are never
+compressed and root widths are never searched. Plot-area border equality is
+checked in canonical 1/1024 CSS-pixel layout quanta, and aspect-constrained
+plot areas retain their exact `Aspect::Equal`/`Aspect::Ratio` scaling inside
+aligned bodies; component rails keep their hard edge-track allocation outside
+the aligned plot area within the panel's real allocated span. Alignment uses the existing
+feedback rounds without adding a convergence loop, rerendering trial widths or
+invoking extra callbacks, and absent alignments leave default geometry
+unchanged. `Full` and `Layout` recipe capture explicitly reject nonempty
+alignment declarations instead of dropping them.
+
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
 
@@ -2843,7 +2886,7 @@ rectangle, current order and untouched siblings, but assigns a new mount
 identity so references to the old content fail while frozen outputs remain
 unchanged. Removing or replacing a free panel that still backs an explicit
 borrowed axis or `GridLines` source, routed or shared legend reference, range
-group, scale group, floating reserved-slot placement (including its live
+group, plot-area alignment group, scale group, floating reserved-slot placement (including its live
 `ElementRef` source or `projection_from` panel path), or another panel's live
 reference rejects before commit without redrawing or invoking user callbacks;
 frozen `DrawnElement` sources and references rooted in another declaration do
@@ -3051,6 +3094,10 @@ Child-only floating placements validate and prepare through `preflight`,
 `layout_report`, `render_for_picking`, and `render` without re-rendering the
 subtree, rerunning on failure, or bypassing ancestor clipping.
 
+Plot-area `align` declarations remain level-local: each nested Canvas
+level resolves and validates its own direct member addresses and merges
+overlapping classes during preparation, while sibling levels and repeated
+mounts stay isolated.
 Authored legend panels (entries, multi-group sections, colorbars, image and
 callback-built keys), same-level and downward multi-step
 `CanvasLegendPolicy::PerPlot` `Legend::from_panel` routes, and local
