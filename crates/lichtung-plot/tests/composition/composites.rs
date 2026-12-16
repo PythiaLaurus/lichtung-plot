@@ -572,6 +572,67 @@ fn projected_scientific_layer_maps_categories_by_original_key() -> lichtung_plot
 }
 
 #[test]
+fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callback(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisSide, SecondaryAxis, Transform2D, UnitTransform},
+        Element, Layer,
+    };
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let frame = Plot::scatter(
+        NumericValues::new("x", [0., 10.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_limits(0., 10.)
+    .y_limits(0., 10.)
+    .y_scale(AxisScale::function(
+        move |value| {
+            seen.lock().unwrap().push(value);
+            Ok(value)
+        },
+        Ok,
+    ))
+    .secondary_axis(SecondaryAxis::converted(
+        AxisSide::Top,
+        UnitTransform::affine(2., 3.)?,
+    )?)?
+    .size(420, 260)
+    .render_for_picking()?;
+    let base = frame.output();
+    let area = base
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    calls.lock().unwrap().clear();
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [11.]))?
+        .y(NumericValues::new("y", [0.5]))?
+        .transform(Transform2D::blend(
+            Transform2D::data(),
+            Transform2D::panel(),
+        )?)?
+        .point_color(lichtung_plot::scales::ColorChannel::fixed(
+            lichtung_plot::Color::rgb(253, 7, 111),
+        ))?;
+    let pixels = base
+        .compose([Placement::boxed(&layer, area)?
+            .projection_from(PanelPath::root())
+            .x_axis(lichtung_plot::coordinates::AxisRef::secondary(
+                AxisSide::Top,
+                0,
+            ))?])?
+        .pixels()?;
+    assert!(calls.lock().unwrap().is_empty());
+    let expected = (
+        area.left() + area.width() * 0.4,
+        area.top() + area.height() * 0.5,
+    );
+    assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
+    Ok(())
+}
+
+#[test]
 fn typed_temporal_projection_preserves_raw_value_and_recipe() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         data::{TimeValues, TimeZone, Timestamp},
