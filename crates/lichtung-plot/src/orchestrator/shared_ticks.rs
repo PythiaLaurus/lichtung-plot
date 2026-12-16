@@ -305,7 +305,8 @@ impl CanvasSharedTickGroup {
         let first = members
             .first()
             .ok_or_else(|| Error::Render("shared Canvas tick group is empty".into()))?;
-        let mut kind = registrations[first.slot].scope.axis_numeric_owner.kind;
+        let first_owner = &registrations[first.slot].scope.axis_numeric_owner;
+        let mut kind = first_owner.kind;
         for member in &members {
             if registrations[member.slot].scope.axis_numeric_owner.kind != kind {
                 kind = None;
@@ -317,6 +318,7 @@ impl CanvasSharedTickGroup {
             kind,
             layer_slot: crate::elements::LayerSlot::Primary,
             canvas: None,
+            canvas_occurrence: first_owner.canvas_occurrence,
             free_panel: None,
             facet: None,
             original_facet: None,

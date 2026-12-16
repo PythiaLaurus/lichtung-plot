@@ -505,11 +505,13 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   [the consuming guide](08_GUIDE_SYSTEM.md#placed-guide-text). Indices are
   zero-based within the final descriptor, before visibility and column flow.
   `guide_explanation(s)` and `guide_missing(s)` identify distinct blocks;
-  neither consumes a number or entry index. Shared legends belong to the
-  root even when routed through a child. For an explicit Canvas
-  `Legend::shared()` destination, `text_metrics_in` at that anchor or its
-  name selects the same frozen occurrence as the root query, including
-  hidden labels. Contributing Plots do not gain local aliases. For a routed
+  neither consumes a number or entry index. Each Canvas level owns its local
+  Shared legend at that level's `PanelPath` (`PanelPath::root()` for the root,
+  otherwise the mounted child Canvas path). Automatic Shared text is recorded
+  at that owner; for an explicit `Legend::shared()` destination in the same
+  level, `text_metrics_in` at the level path, destination anchor or its name
+  selects one frozen occurrence, including hidden labels, without aliasing
+  another level. Contributing Plots do not gain local aliases. For a routed
   PerPlot legend the Plot anchor, its actual Marginal regions if present,
   and the destination select one frozen occurrence. Only guide targets
   follow the route. An independent authored legend (`LegendGroup`,
@@ -2849,7 +2851,10 @@ source is an implicit unique-panel primary or read-element layer without
 own-level Canvas subtree (including a unique Plot inside a nested Canvas);
 local Element/component panels are not plot projections, and independent local
 placement content remains unrelated.
-Recipes and Python do not expose these free-panel edit operations yet.
+Recipes do not expose these free-panel edit operations. Python mirrors them as
+`Canvas.move_free_panels`, `Canvas.remove_free_panels` and
+`Canvas.replace_free_panel` with the same native validation, atomicity and
+canonical identity behavior.
 
 Both edges of each free panel quantize with origin parity against the actual
 parent content box (after root padding, root prose, and any outside shared
@@ -2880,8 +2885,19 @@ rather than silently dropping free-panel declarations.
 
 Python mirrors free panels through `Canvas.free()`, `layout.LayoutRect.fraction`
 and `.pixels`, `Canvas.panel(item, *, rect, name=None)` (returning the same
-Canvas), `Canvas.free_panels()`, `Canvas.get_rect(path)` and
-`Canvas.set_rect(path, new_rect)` (returning the same Canvas). A bare Python
+Canvas), `Canvas.free_panels()`, `Canvas.get_rect(path)`,
+`Canvas.set_rect(path, new_rect)`, `Canvas.move_free_panels(targets, /, *,
+before=None, after=None, to=None)`, `Canvas.remove_free_panels(targets, /)` and
+`Canvas.replace_free_panel(path, item, /)` (all returning the same Canvas).
+Move/remove targets accept one `str`/`PanelPath` or an ordered iterable; free
+edit selectors accept only `str`/`PanelPath`, and `before`/`after` name a free
+panel while `to` is `"above"` or `"below"`. Replacement accepts the same content
+forms as free placement and preserves canonical path, name and declared rect
+while invalidating old element references. Callback roots synchronize by
+canonical owner path, so successful remove/replace retires only affected roots
+while untouched siblings, copies and previously frozen outputs keep independent
+roots; reentrant iterable or conversion failures preserve their exceptions and
+any valid inner edits. A bare Python
 four-tuple `(left, top, width, height)` is fractional; `LayoutRect` values retain
 their explicit fraction or fixed-CSS-pixel kind and expose `left`, `top`,
 `width`, `height`, `is_fraction`, `is_pixels` and equality. `free_panels()`
@@ -3054,23 +3070,28 @@ Child-only floating placements validate and prepare through `preflight`,
 subtree, rerunning on failure, or bypassing ancestor clipping.
 
 Authored legend panels (entries, multi-group sections, colorbars, image and
-callback-built keys) and same-level `CanvasLegendPolicy::PerPlot`
-`Legend::from_panel` routes participate in the same native preparation,
-materialization, font census, measurement, feedback, freezing, paint batches,
-report and text ownership, and picking at every nested Grid, Split and Free
-level. Authored guides keep the level's effective theme (including inherited
-parent theme); callback-built keys evaluate once per declaration identity per
-operation. Route names, cells and canonical Free paths resolve only in their
-own Canvas level; same-name sibling levels and repeated mounts of one subtree
-retain separate source and destination paths, and a parent route cannot use a
-child's local shorthand. Absent or Hidden legends and Shared requests under
-PerPlot remain dormant. Invalid sources and duplicate claims at any level fail
-atomically before callbacks. Cross-level routes and nested Shared legends remain
-unsupported and are explicitly rejected.
+callback-built keys), same-level `CanvasLegendPolicy::PerPlot`
+`Legend::from_panel` routes, and local `CanvasLegendPolicy::Shared` guides
+with automatic outside placement or a same-level `Legend::shared()` route
+participate in the same native preparation, materialization, font census,
+measurement, feedback, freezing, paint batches, report and text ownership, and
+picking at every nested Grid, Split and Free level. Authored guides keep the
+level's effective theme (including inherited parent theme); callback-built keys
+evaluate once per declaration identity per operation. Per-level Shared
+contributions, domains, formatters and `LegendContent` edits/`LegendRef`
+owners include only that level's direct participating (non-Hidden) plots;
+parent/child levels, same-name sibling levels and repeated mounts of one subtree
+retain separate contributions, domains, automatic placement, destinations and
+text paths. Route names, cells and canonical Free paths resolve only in their
+own Canvas level. Absent or Hidden legends and Shared requests under PerPlot
+remain dormant; Hidden plots contribute no Shared guide, formatter or font.
+Invalid sources, incompatible Shared domains and duplicate claims at any level
+fail atomically before callbacks. Cross-level `Legend::from_panel` and
+cross-level Shared combination remain unsupported and are explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
-preparation time instead of dropping them: shared Canvas legends,
-cross-level range-group references, and Matrix/Marginal/faceted plots. Canvas recipe
+preparation time instead of dropping them: cross-level range-group references
+and Matrix/Marginal/faceted plots. Canvas recipe
 capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly. Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and
@@ -3517,6 +3538,50 @@ so the shared standalone projection cache is reused. Callback roots are owned
 by the real Plot and Canvas owners, plot/canvas copies and readback wrappers
 (including `get_axis()`), and retire with replacement or GC.
 
+##### Python Plot component rails
+
+Python attaches a supported local `Element` rail through
+`plot.component(item, *, side=None, gap=None)`, returning the same plot
+receiver. A bare `Element` requires an explicit `side` among the four physical
+`"bottom"`, `"left"`, `"top"` and `"right"` edges; `gap` is an exact finite
+nonnegative CSS-pixel clearance defaulting to zero, and invalid sides or gaps
+report the shared native diagnostics. Explicit rail options follow native
+`ComponentOptions` semantics: overriding one field on a readback Element view
+retains the other carried field (a side-only override keeps its stored gap, and
+a gap-only override keeps its stored side), while a bare Element starts from
+zero gap once given a side. The
+existing `GridLines` and gridline readback path stays the data-area component
+entry, and explicit `side` or `gap` on either rejects with the native GridLines
+diagnostic. Bare `Element` without a side rejects with the native message
+directing callers to explicit placement. The binding uses native
+`Plot::component` / `Plot::component_with` validation, measurement, layout,
+freeze, picking, report and error paths without a Python layout implementation
+or shadow declaration; supported local elements, including root responsive
+`Element.group(...).layout(...)` groups with real Python `ComponentLayout`
+callbacks, follow the Rust rail contract above and unsupported element kinds,
+targets and options report native errors. Attachment snapshots declarations and
+clones callback roots before committing; supported options and callback roots
+are validated together, and a failed or stale attachment leaves the existing
+declarations and roots unchanged. Callbacks that edit the Plot during an active
+operation observe native snapshot isolation.
+
+`plot.get_components()` returns an ordered tuple of `layout.PlotComponent`
+readback views in native declaration order. Each view owns an isolated native
+snapshot and its cloned callback roots, exposes read-only `side` (`AxisSide`
+or `None` for GridLines) and `gap` (zero for GridLines), and `get_element()` /
+`get_grid_lines()` return the matching snapshot or `None`. Passing a view back
+to `plot.component(view)` reattaches its declaration without options, preserving
+Element rail side and gap and GridLines breaks; a single explicit `side` or
+`gap` combines with the other carried rail option. `plot.get_grid_lines()`
+keeps returning only gridline snapshots in declaration order, including when Element rails are interleaved.
+Callback roots are strongly owned by the real Plot and Canvas owners, copies,
+readback views and snapshot accessors (`get_element()`, `get_grid_lines()`,
+`get_axis()`), traverse and clear for GC cycles, and retire when those owners are
+replaced or collected. Native callback execution keeps the existing synchronous
+context expiry, re-entrancy snapshot isolation and original Python exception
+identity; Plot rail Python bindings add no floating `at`/`box` targets or
+recipes.
+
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
 selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`
@@ -3755,6 +3820,35 @@ copied, and portable recipes explicitly reject authored guide placements.
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,
 capturing a fresh declaration at placement without retaining the reference.
 
+`Placement::projection_from(path)` resolves the named frozen panel against the
+composition's first base. Passing an explicit `(output, PanelPath)` — Python
+`projection_from=(output, path)`, Rust `.projection_from((&output, path))` —
+uses one shared native projection declaration to read that frozen `Output`'s
+captured panel independently: its actual plot area, directions, units, scales,
+breaks, category positions, temporal mapping and projection, without copying
+old tables, retraining or re-rendering the supplier. External explicit
+suppliers apply to authored `Element`/`Layer` declarations and `read_element`
+`Primary` layers through the same active placement-base path; base-only path
+behavior remains unchanged. Authored data-axis bindings are checked before preparation against
+the frozen supplier panel's axis kinds and captured original category keys:
+incompatible numeric/temporal/categorical domains and unknown present keys are
+rejected, while already-missing observations are skipped and roles/transforms
+using only one data axis validate only that axis. A flat image base may receive
+such a new declaration with an explicit box or point, while target
+`PlacePoint::project` and target rectangle/box references still resolve only
+against the first base. Python frozen `Output` values lazily build a sparse
+index from each retained root's actual `ProjectionTransformId` on the first
+external selection; the index holds only identity keys and root positions (no
+additional Python ownership), hits clone only the roots selected for that
+supplier panel, and GC clearing or copying discards the index with the roots.
+Only callbacks needed by
+the selected supplier panel stay pinned by the placement or its holder; frozen
+outputs and composites release unused external roots. Fixed image/output, text,
+plot, canvas, frozen `DrawnElement` and `ElementRef` shorthand sources reject
+`projection_from`, and missing or non-native supplier panels report an error.
+Portable recipe capture still rejects an external supplier `projection_from`
+explicitly rather than dropping the supplier.
+
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
 leaving the original numeric `(f64, f64)` call unchanged), independently
@@ -3894,11 +3988,14 @@ and category-kind mismatches on either primary axis reject before callbacks.
 Native family measurement reuses the attached-overlay preparation and
 category/time mapping paths; source-declaration axis titles, ticks, locators,
 formatters and private callbacks are not imported, and the frozen projection
-evaluates only the new points' necessary transforms. Explicit and implicit
-provider resolution runs through the active placement base's current mounted
-subtree: nested Canvas child slot placements resolve relative to their own
-mount, multi-panel ambiguity rejects, and shared authored guide builds are
-preserved. This contract covers primary `x`/`y` scientific layer bindings;
+evaluates only the new points' necessary transforms. The same contract applies
+when `projection_from` selects an external `Output` supplier through the active
+placement base: supplier and target panel paths resolve independently, including
+root and child panels with the same name. Explicit and implicit provider
+resolution runs through the active placement base's current mounted subtree:
+nested Canvas child slot placements resolve relative to their own mount,
+multi-panel ambiguity rejects, and shared authored guide builds are preserved.
+This contract covers primary `x`/`y` scientific layer bindings;
 secondary-axis and other non-default axis projections remain outside this
 scope.
 
@@ -3931,11 +4028,17 @@ accounts for the actual fixed-label overhangs and internal label spacing;
 explicit constraints use the real target span and return the axis `Tick` fit
 miss when hard requirements cannot fit, while explicit `fit` freezes the
 natural plan and scales it once as fixed content. Placements inherit the actual
-parent Canvas theme or Publication. Borrowed `Axis::from_panel` / `Ticks`
-placements and `projection_from` are explicitly rejected pending their
-supplier contract, and portable independent-axis placement recipes explicitly
-reject pending the unified 36a declaration codec; `GridLines` placement and
-Python bindings are outside this standalone path.
+parent Canvas theme or Publication. Python `coordinates.Axis` and `Ticks`
+bindings supply the same standalone declarations to `compose(base, ...)`,
+receiver compose, `Placement` and editable Canvas reserved-slot placements.
+Capture snapshots authored structured exact labels and callback roots; working
+operations pin that snapshot, original exceptions propagate unchanged, and
+frozen outputs release locator/formatter roots and replay readback and exports
+without re-running callbacks. Borrowed `Axis::from_panel` / `Ticks` (including
+Python `Axis.from_panel`) placements and `projection_from` are explicitly
+rejected by Rust pending their supplier contract, `GridLines` placement is
+explicitly rejected by Rust, and portable independent-axis placement recipes
+are explicitly rejected by Rust pending the unified 36a declaration codec.
 
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its

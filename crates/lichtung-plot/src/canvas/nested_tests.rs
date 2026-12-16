@@ -6,7 +6,9 @@ use crate::layout::{
     TextPanel,
 };
 use crate::style::Stroke;
-use crate::{CategoryValues, Color, Element, NumericValues, Plot, TextTarget, Theme};
+use crate::{
+    CategoryValues, Color, Element, NumericFormat, NumericValues, Plot, TextTarget, Theme,
+};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -737,6 +739,84 @@ fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<
     Ok(())
 }
 
+fn shared_heat(lo: f64, hi: f64, fmt: &NumericFormat) -> Plot<crate::kind::Heatmap> {
+    Plot::heatmap(
+        CategoryValues::new("x", ["A", "B"]).unwrap(),
+        CategoryValues::new("y", ["run", "run"]).unwrap(),
+        NumericValues::new("mass", [lo, hi]),
+    )
+    .color_label_format(fmt.clone())
+}
+
+#[test]
+fn nested_shared_guides_keep_local_domains_routes_and_callbacks() -> crate::Result<()> {
+    use crate::guides::{CanvasLegendPolicy, Legend};
+    use std::sync::Mutex;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let domains = seen.clone();
+    let fmt = NumericFormat::default().set_function(move |ctx| {
+        assert!(ctx.owner().is_shared());
+        let domain = ctx
+            .domain()
+            .and_then(|d| d.data_limits())
+            .expect("measured shared domain");
+        domains.lock().expect("domain lock").push(domain);
+        ctx.format_builtin()
+    });
+    let a = Canvas::grid(1, 3)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, Legend::shared())?
+        .panel(0, 1, shared_heat(20., 25., &fmt))?
+        .panel(0, 2, shared_heat(25., 30., &fmt))?;
+    let b = Canvas::grid(1, 2)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, shared_heat(20., 28., &fmt))?
+        .panel(0, 1, shared_heat(22., 30., &fmt))?;
+    let out = Canvas::grid(1, 3)?
+        .size(1800, 620)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, shared_heat(-10., -5., &fmt))?
+        .subgrid(0, 1, a)?
+        .subgrid(0, 2, b)?
+        .render()?;
+    let target = || TextTarget::guide_number(0, 0);
+    let prefix = PanelPath::root().panel(0, 1);
+    let a_ink = out
+        .text_metrics_in(&prefix, target())?
+        .page_ink_bounds()
+        .expect("nested shared ink");
+    let anchor_ink = out
+        .text_metrics_in(&prefix.clone().panel(0, 0), target())?
+        .page_ink_bounds()
+        .expect("routed ink");
+    let b_ink = out
+        .text_metrics_in(&PanelPath::root().panel(0, 2), target())?
+        .page_ink_bounds()
+        .expect("sibling shared ink");
+    let root_ink = out
+        .text_metrics_in(&PanelPath::root(), target())?
+        .page_ink_bounds()
+        .expect("root shared ink");
+    assert_eq!(a_ink, anchor_ink);
+    assert!(root_ink != a_ink && a_ink != b_ink);
+    let mut domains = seen.lock().expect("domain lock").clone();
+    assert_eq!(domains.len(), 3);
+    domains.sort_by(|left, right| left.0.partial_cmp(&right.0).expect("finite domain"));
+    assert_eq!(domains, [(-10., -5.), (20., 30.), (20., 30.)]);
+    let duplicate = Canvas::grid(1, 2)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, Legend::shared())?
+        .panel(0, 1, Legend::shared())?;
+    let bad = Canvas::grid(1, 2)?
+        .size(1200, 500)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, shared_heat(-10., -5., &fmt))?
+        .subgrid(0, 1, duplicate)?;
+    assert!(matches!(bad.render(), Err(crate::Error::Data(_))));
+    assert_eq!(seen.lock().expect("domain lock").len(), 3);
+    Ok(())
+}
+
 #[test]
 fn nested_canvas_scale_groups_merge_across_levels_without_mount_leak() -> crate::Result<()> {
     use crate::elements::LayerSlot;
@@ -800,6 +880,68 @@ fn nested_canvas_scale_groups_merge_across_levels_without_mount_leak() -> crate:
     assert_eq!(domain(&cleared, "C", "east"), Some((40.0, 140.0)));
     let all = grouped.clear_scale_groups();
     assert_eq!(domain(&all, "A", "west"), Some((0.0, 100.0)));
+    Ok(())
+}
+
+#[test]
+fn nested_shared_middle_keeps_cross_level_borrowed_source_measured() -> crate::Result<()> {
+    use crate::coordinates::{Axis, AxisRef, GridLines};
+    use crate::guides::CanvasLegendPolicy;
+    use crate::output::Format;
+    let source = scatter().x_limits(0., 10.).x_ticks(vec![
+        (2., "2".into()),
+        (5., "5".into()),
+        (8., "8".into()),
+    ]);
+    let inner = Canvas::grid(1, 1)?
+        .panel(0, 0, source)?
+        .name_panel(0, 0, "src")?;
+    let middle = Canvas::free()
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel_at(inner, ("inner", LayoutRect::fraction(0.0, 0.0, 0.5, 1.0)?))?
+        .panel_at(
+            shared_heat(0.0, 1.0, &NumericFormat::default()),
+            ("map", LayoutRect::fraction(0.5, 0.0, 0.5, 1.0)?),
+        )?;
+    let donor = PanelPath::from("middle")
+        .panel_named("inner")
+        .panel_named("src");
+    let x_axis = Axis::from_panel(&donor, AxisRef::X);
+    let grid_plot = scatter().component(GridLines::major(&x_axis))?;
+    let root = Canvas::free()
+        .size(1200, 600)
+        .panel_at(
+            middle,
+            ("middle", LayoutRect::fraction(0.0, 0.0, 0.65, 1.0)?),
+        )?
+        .panel_at(
+            grid_plot,
+            ("dst", LayoutRect::fraction(0.7, 0.0, 0.25, 1.0)?),
+        )?;
+    let frame = root.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let dst = PanelPath::root().free_panel(1);
+    let area = report.rect(&RectRef::plot_area(&dst))?;
+    let svg = frame.output().encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).expect("SVG UTF-8");
+    for ratio in [0.2, 0.5, 0.8] {
+        let x = area.left() + area.width() * ratio;
+        let drawn = svg
+            .split("<polyline points=\"")
+            .skip(1)
+            .filter_map(|part| part.split_once('"'))
+            .filter_map(|(points, _)| points.split_once(' '))
+            .filter_map(|(start, end)| Some((start.split_once(',')?, end.split_once(',')?)))
+            .any(|((x1, y1), (x2, y2))| {
+                x1 == x2
+                    && (x1.parse::<f64>().expect("x") - x).abs() < 0.001
+                    && ((y1.parse::<f64>().expect("y1") - y2.parse::<f64>().expect("y2")).abs()
+                        - area.height())
+                    .abs()
+                        < 0.002
+            });
+        assert!(drawn, "borrowed grid line at {ratio}");
+    }
     Ok(())
 }
 

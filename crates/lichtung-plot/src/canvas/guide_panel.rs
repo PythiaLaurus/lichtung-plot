@@ -164,7 +164,7 @@ impl Root<'_> {
                 })?;
                 let destination_path = canvas.placements.owner_path_prefixed(prefix, destination);
                 let owner = match source {
-                    Source::Shared => PanelPath::root(),
+                    Source::Shared => prefix.clone(),
                     Source::Plot(index) => {
                         let owner = canvas.placements.owner_path_prefixed(prefix, index);
                         if super::plot_at(plots, &topology.slots, index)
@@ -236,13 +236,21 @@ impl GuidePanel {
     pub(super) fn authored(
         owner: crate::layout::ComponentAddress,
         origin: crate::numeric::context::CanvasPanelOrigin,
+        canvas_occurrence: Option<usize>,
         groups: &[crate::guides::LegendGroup],
         theme: &crate::theme::ResolvedTheme,
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Self> {
         let slot = GuideSlot {
-            descriptor: PreparedGuide::authored(groups, origin, theme, labels, operation)?,
+            descriptor: PreparedGuide::authored(
+                groups,
+                origin,
+                canvas_occurrence,
+                theme,
+                labels,
+                operation,
+            )?,
             owner,
         };
         Ok(Self::from_slot(slot, Orientation::Vertical, None))

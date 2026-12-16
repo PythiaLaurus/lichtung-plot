@@ -485,6 +485,50 @@ fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Resul
 }
 
 #[test]
+fn external_output_projection_supplier_preserves_named_reversed_scale_and_recipe_boundary(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Layer, scales::ColorChannel, Color, Element};
+
+    let supplier = Canvas::grid(1, 1)?
+        .size(1380, 620)
+        .panel(
+            0,
+            0,
+            Plot::scatter(
+                NumericValues::new("x", [1., 10.]),
+                NumericValues::new("y", [1., 100.]),
+            )
+            .x_limits(1., 10.)
+            .y_limits(0., 100.)
+            .x_reversed(true)
+            .x_scale(AxisScale::function(
+                |value| Ok(value * value),
+                |value| Ok(value.sqrt()),
+            )),
+        )?
+        .name_panel(0, 0, "survey")?
+        .render()?;
+    let path = PanelPath::root().panel_named("survey");
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [2.]))?
+        .y(NumericValues::new("y", [20.]))?
+        .point_color(ColorChannel::fixed(Color::rgb(235, 7, 91)))?;
+    let placement = Placement::boxed(layer, (31., 39., 594., 360.))?
+        .projection_from((&supplier, path))
+        .fit(ObjectFit::Fill);
+    let err = placement.get_recipe().unwrap_err().to_string();
+    assert!(err.contains("projection_from"), "{err}");
+    let base = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="780" height="480"><rect width="780" height="480" fill="lime"/></svg>"#,
+    )?;
+    let pixels = base.compose([placement])?.pixels()?;
+    let px = 31. + 594. * (100. - 2. * 2.) / 99.;
+    let py = 39. + 360. * (1. - 20. / 100.);
+    assert_eq!(sample(&pixels, px, py), [235, 7, 91, 255]);
+    Ok(())
+}
+
+#[test]
 fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::TickGeneration,
@@ -966,5 +1010,39 @@ fn projected_temporal_secondary_is_exact_after_reverse() -> lichtung_plot::Resul
     let px = area.left() + area.width() * (1. - 13. / 100.);
     let py = area.top() + area.height() * 0.5;
     assert_eq!(sample(&pixels, px, py), [0, 255, 0, 255]);
+    Ok(())
+}
+
+#[test]
+fn external_projection_validates_deep_authored_groups_iteratively() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Layer, scales::ColorChannel, Color, Element};
+
+    let supplier = Plot::scatter(
+        NumericValues::new("x", [0., 2.]),
+        NumericValues::new("y", [0., 2.]),
+    )
+    .x_limits(0., 2.)
+    .y_limits(0., 2.)
+    .size(200, 160)
+    .render()?;
+    let mut nested = Element::point();
+    for _ in 0..2048 {
+        nested = Element::group([nested]);
+    }
+    let layer = Layer::new([nested])
+        .x(NumericValues::new("x", [1.]))?
+        .y(NumericValues::new("y", [1.]))?
+        .point_color(ColorChannel::fixed(Color::rgb(255, 0, 0)))?;
+    let placement = Placement::boxed(layer, (0., 0., 40., 30.))?
+        .projection_from((&supplier, PanelPath::root()))
+        .fit(ObjectFit::Fill);
+    let base = image(40, 30, [0, 255, 0, 255]);
+    let pixels = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || -> lichtung_plot::Result<_> { base.compose([placement])?.pixels() })
+        .unwrap()
+        .join()
+        .unwrap()?;
+    assert_eq!(sample(&pixels, 20., 15.), [255, 0, 0, 255]);
     Ok(())
 }

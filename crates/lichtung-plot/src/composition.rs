@@ -18,7 +18,7 @@ pub(crate) use composite::{
     append_slot_placements, FrozenBase, FrozenComposition, FrozenPlacement,
 };
 pub use composite::{compose, ComposeOptions, Composite};
-pub use placement::{CompositionSource, Placement};
+pub use placement::{CompositionSource, Placement, ProjectionFrom};
 pub use plan::CompositionPlan;
 
 pub(crate) use asset::{

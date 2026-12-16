@@ -207,6 +207,49 @@ Rust uses `Placement::at(&Text::new("Recheck 2"), point)?` and
 `Placement::boxed(&TextPanel::new("Note", "Body")?, frame)?`; `compose` bases
 accept text directly as well.
 
+`Placement(..., projection_from=path)` borrows the named frozen panel on the
+composition's first base; pass `projection_from=(src_out, path)` (Rust
+`.projection_from((&src_out, path))`) to use another frozen `Output`'s actual
+panel projection independently. The supplier's real plot area, directions,
+scales, breaks, categories and temporal mapping prepare only the new authored
+`Element`/`Layer` or `read_element` `Primary` layer, without copying old tables,
+re-rendering the supplier, or running that declaration's private scales, titles
+or locators. Supplier and target panel paths resolve independently, including
+root and child panels with the same name. A flat `ImageAsset` base can accept
+such a new declaration with an explicit box or point; target
+`PlacePoint.project` and rectangle references still resolve only against the
+first base. Authored data-axis bindings are prevalidated against the supplier's
+frozen numeric, exact temporal or categorical kind and original category keys:
+mismatches and unknown present keys fail before preparation, missing
+observations stay skippable, and one-axis roles validate only their used axis.
+Callbacks needed by the selected supplier panel remain
+alive for the placement or its holder, and frozen outputs/composites release
+unused external roots. Fixed images, text, plots, canvases and frozen fragments
+reject `projection_from`; recipe capture currently rejects an external supplier
+explicitly instead of dropping it.
+
+Independent authored `coordinates.Axis` and `Ticks` values can be placed
+directly without a wrapper Canvas, including as the base of `compose(axis, ...)`
+and in recipient `compose` forms. They reuse native axis measurement, tick and
+text planning, independent layout feedback and frozen text/metrics readback;
+exact tick labels retain structured `Text` (including math and `alt`). `at`,
+`box` and reserved `slot` placements support explicit sizing and `fit`. Capture
+snapshots the declaration and its callback roots: callbacks stay pinned during
+working operations, original exceptions propagate unchanged, and frozen
+compositions release locator/formatter roots and replay exports and readback
+without re-running callbacks. Borrowed `Axis.from_panel(...)`, `GridLines` and
+standalone axis placement recipes are rejected in composition.
+
+```python
+from lichtung_plot.coordinates import Axis, Ticks
+
+axis = Axis.bottom(window=(0, 13), title="duration", major=[(0, "start"), (2, "mid"), (13, "end")])
+plate = out.compose([
+    Placement(axis, at=(15, 16), width=794),
+    Placement(Ticks.major(axis), box=(40, 176, 620, 100)),
+])
+```
+
 Independent authored `Legend::groups`, `LegendGroup` (including colorbars),
 `LegendEntry` and `LegendSymbol` values can be placed directly without a
 wrapper Canvas too. They reuse native guide preparation, `GuidePanel`
