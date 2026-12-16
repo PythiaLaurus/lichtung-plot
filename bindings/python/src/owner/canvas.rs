@@ -274,10 +274,10 @@ impl PyCanvasOwner {
     }
 
     fn panel_anchor(canvas: &Canvas, panel: &PanelPath) -> Option<PanelAnchor> {
-        if let Some((row, column)) = canvas.plot_anchor(panel) {
+        if let Some((row, column)) = canvas.top_level_grid_anchor(panel) {
             return Some(PanelAnchor::Grid(row, column));
         }
-        canvas.free_panel_path(panel).map(PanelAnchor::Free)
+        canvas.top_level_free_path(panel).map(PanelAnchor::Free)
     }
 
     fn place_content(

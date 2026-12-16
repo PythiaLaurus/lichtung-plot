@@ -9,7 +9,9 @@ import pytest
 from lichtung_plot import Canvas, Text, scatter
 from lichtung_plot.composition import ImageAsset
 from lichtung_plot.coordinates import AxisScale
+from lichtung_plot.elements import ElementRole, LayerSlot
 from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.scales import ColorChannel, ComponentColorScale, Normalization
 
 
 def _scale(calls: list[float] | None = None):
@@ -67,3 +69,31 @@ def test_subgrid_reentrant_index_rejects_stale_edit_and_keeps_inner_edit():
     with pytest.raises(RuntimeError, match="stale"):
         parent.subgrid(0, 0, child, row_span=Reentrant())
     assert [(slot.row, slot.column) for slot in parent.slots()] == [(1, 1)]
+
+
+def test_nested_mapped_edit_callback_root_and_overwrite_identity():
+    def setup():
+        def fwd(v: float) -> float:
+            return v
+
+        scale = ComponentColorScale.table(
+            [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
+            normalizations=(Normalization.function(fwd, lambda v: v), None),
+        )
+        color = ColorChannel.components([[0.0, 1.0], [1.0, 0.0]], scale)
+        child = Canvas.grid(1, 1).panel(0, 0, scatter(x=[0.0, 1.0], y=[1.0, 2.0])).name_panel(0, 0, "leaf")
+        parent = Canvas.grid(1, 2).size(420, 260).subgrid(0, 0, child, column_span=2).name_panel(0, 0, "sub")
+        path = PanelPath.root().panel("sub").panel("leaf")
+        pts = parent.element_ref(parent=parent.element_ref(LayerSlot.PRIMARY, panel=path), role=ElementRole.POINT)
+        parent.edit_elements([pts], point_color=color)
+        return parent, child, pts, weakref.ref(fwd)
+
+    parent, child, pts, cb_ref = setup()
+    gc.collect()
+    assert cb_ref() is not None and parent.render().width > 0
+    parent.panel(0, 1, Text("evict"), overwrite=True)
+    gc.collect()
+    assert cb_ref() is None
+    parent.panel(0, 0, child, overwrite=True)
+    with pytest.raises(ValueError, match="stale|foreign"):
+        parent.element_info(pts)
