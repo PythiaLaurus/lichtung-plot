@@ -155,6 +155,10 @@ Switching back to PerPlot resolves current paths again. Replacing a source
 rebinds its route if the path still resolves. Replacing the destination
 releases the source to its own placement. Failed operations can be retried
 after repairing the grid; previously frozen outputs retain their own routes.
+Inside nested Canvas levels the same resolution is level-local: names, cells
+and canonical Free paths address only that level's direct panels; same-name
+siblings and repeated mounts keep distinct source and destination paths, and
+cross-level paths are rejected before callbacks.
 
 ## Placing the Shared legend
 

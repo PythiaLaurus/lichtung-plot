@@ -2933,14 +2933,29 @@ subtrees and the parent retain independent local panel indices, group ordinals
 and effective scale overrides, so repeated local names or `#0` groups never
 cross-contaminate another level.
 
-Nested Canvases intentionally reject unsupported structures at addition or
-preparation time instead of dropping them: authored legend panels, shared
-Canvas legends, column/row headers and row titles, cross-panel range groups,
-embedded child `slot_placements`, and Matrix/Marginal/faceted plots.
-Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject
-nested Canvas content explicitly; element access/editing through a nested
-Canvas path is not yet exposed and rejects explicitly. Existing root-only
-paths, plots, picking, fonts and free-panel behavior are unchanged.
+Authored legend panels (entries, multi-group sections, colorbars, image and
+callback-built keys) and same-level `CanvasLegendPolicy::PerPlot`
+`Legend::from_panel` routes participate in the same native preparation,
+materialization, font census, measurement, feedback, freezing, paint batches,
+report and text ownership, and picking at every nested Grid, Split and Free
+level. Authored guides keep the level's effective theme (including inherited
+parent theme); callback-built keys evaluate once per declaration identity per
+operation. Route names, cells and canonical Free paths resolve only in their
+own Canvas level; same-name sibling levels and repeated mounts of one subtree
+retain separate source and destination paths, and a parent route cannot use a
+child's local shorthand. Absent or Hidden legends and Shared requests under
+PerPlot remain dormant. Invalid sources and duplicate claims at any level fail
+atomically before callbacks. Cross-level routes and nested Shared legends remain
+unsupported and are explicitly rejected.
+
+Nested Canvases intentionally reject other unsupported structures at addition or
+preparation time instead of dropping them: shared Canvas legends, column/row
+headers and row titles, cross-panel range groups, embedded child
+`slot_placements`, and Matrix/Marginal/faceted plots. Canvas recipe capture
+(`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas content
+explicitly; element access/editing through a nested Canvas path is not yet
+exposed and rejects explicitly. Existing root-only paths, plots, picking, fonts
+and free-panel behavior are unchanged.
 
 Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
 row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`

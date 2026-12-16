@@ -21,7 +21,7 @@ use crate::orchestrator::assignment::{
     PlotMeasureDimensions, RootAssignment,
 };
 use crate::orchestrator::plan::{MeasuredOwnedPlan, MeasuredRootContent};
-use crate::orchestrator::registration::{PlotOccurrenceId, PlotRegistration};
+use crate::orchestrator::registration::PlotOccurrenceId;
 use crate::orchestrator::root::{
     CanvasAnchor, CanvasHeaderRole, CanvasHeaderSource, CompositionIntrinsics, GridSlot,
     PreparedCanvasTopology, PreparedComposition, Root, RootSource,
@@ -476,10 +476,6 @@ impl Root<'_> {
             unreachable!("Canvas root topology")
         };
         topology
-    }
-
-    fn canvas_plot(&self, index: usize) -> Option<&PlotRegistration<'_>> {
-        plot_at(&self.plots, &self.canvas_topology().slots, index)
     }
 
     fn canvas_panels(&self) -> &[Option<PanelIntrinsics>] {
@@ -2455,11 +2451,6 @@ impl Canvas {
             for index in 0..canvas.placements.len() {
                 match canvas.placements.payload(index) {
                     Some(placement::Payload::Canvas(child)) => stack.push(child.as_ref()),
-                    Some(placement::Payload::Legend(_) | placement::Payload::Symbol(_)) => {
-                        return Err(Error::Data(
-                            "nested Canvas does not support authored legend panels".into(),
-                        ));
-                    }
                     Some(placement::Payload::Plot(plot)) => {
                         if matches!(plot.kind(), PlotKind::Matrix | PlotKind::Marginal) {
                             return Err(Error::Data(
@@ -2480,6 +2471,8 @@ impl Canvas {
                         placement::Payload::Axis(_)
                         | placement::Payload::Text(_)
                         | placement::Payload::Element(_)
+                        | placement::Payload::Legend(_)
+                        | placement::Payload::Symbol(_)
                         | placement::Payload::Fixed(_)
                         | placement::Payload::Reserved(_)
                         | placement::Payload::Vacant,
@@ -3072,7 +3065,8 @@ impl Canvas {
                     },
                     Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(
                         Box::new(guide_panel::GuidePanel::symbol(
-                            self.placements.owner_container_address(index)?,
+                            self.placements
+                                .owner_container_address_prefixed(prefix_address, index)?,
                             symbol,
                             root,
                             &resources,
@@ -3859,7 +3853,12 @@ impl Canvas {
         for node in nodes.iter().skip(1) {
             node.canvas.validate_structure()?;
         }
-        let routes = self.legend_routes()?;
+        let mut level_routes = Vec::new();
+        crate::layout::fit::reserve(&mut level_routes, nodes.len(), "Canvas legend routes")?;
+        for node in &nodes {
+            crate::operation::check()?;
+            level_routes.push(node.canvas.legend_routes(&node.prefix_path)?);
+        }
         let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
             stage.operation().root_identity(),
         );
@@ -3945,6 +3944,9 @@ impl Canvas {
                 sizing_request,
             )?);
         }
+        for (index, routes) in level_routes.into_iter().enumerate() {
+            routes.install(&mut topologies[index], &plots)?;
+        }
         let mut nodes_iter = nodes.into_iter();
         let mut themes_iter = themes.into_iter();
         let mut topologies_iter = topologies.into_iter();
@@ -3986,7 +3988,6 @@ impl Canvas {
         let category_bands = ids(&bands)?;
         root_topology.headers = headers;
         root_topology.category_bands = category_bands;
-        routes.install(&mut root_topology, &plots)?;
         let mut nested_canvases = Vec::new();
         crate::layout::fit::reserve(
             &mut nested_canvases,
@@ -5756,7 +5757,7 @@ impl Canvas {
             };
             let cell = cell.expect("guide panel allocation");
             fit::reserve(&mut guide_panels, 1, "Canvas guide panels")?;
-            match panel.select(index, cell, &theme, round)? {
+            match panel.select(root.level_id(), index, cell, &theme, round)? {
                 FitOutcome::Measured(plan) => guide_panels.push(plan),
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             }

@@ -1,10 +1,15 @@
 use super::*;
+use crate::guides::{Legend, LegendEntry, LegendGroup, LegendSymbol};
 use crate::layout::{
     GridGap, Insets, LayoutNode, LayoutRect, LayoutRole, PanelPath, RectRef, ReservedSlot,
     TextPanel,
 };
 use crate::style::Stroke;
-use crate::{Color, Element, NumericValues, Plot, TextTarget, Theme};
+use crate::{CategoryValues, Color, Element, NumericValues, Plot, TextTarget, Theme};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 
 fn scatter() -> Plot<crate::kind::Scatter> {
     Plot::scatter(
@@ -281,6 +286,79 @@ fn nested_reserved_slot_ownership_theme_and_non_coverage() -> crate::Result<()> 
     }
     let bnd = owned.at_boundary(report.boundaries()[0].clone());
     assert!(editable.place_panel_placement(bnd).is_err());
+    Ok(())
+}
+
+fn counting_key(calls: &Arc<AtomicUsize>) -> LegendSymbol {
+    let seen = calls.clone();
+    LegendSymbol::build(move || {
+        seen.fetch_add(1, Ordering::SeqCst);
+        Ok(Element::segment(0., 0., 8., 0.)?.stroke(Stroke::new(Color::rgb(20, 40, 80), 2.)?))
+    })
+}
+
+#[test]
+fn nested_authored_guides_evaluate_callbacks_once() -> crate::Result<()> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let group = LegendGroup::entries([LegendEntry::new("nested key", counting_key(&calls))])?;
+    let child = Canvas::grid(1, 1)?.panel(0, 0, group)?;
+    Canvas::grid(1, 2)?
+        .subgrid(0, 0, &child)?
+        .subgrid(0, 1, child)?
+        .render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Result<()> {
+    let heat = || {
+        Plot::heatmap(
+            CategoryValues::new("x", ["A", "B"]).unwrap(),
+            CategoryValues::new("y", ["run", "run"]).unwrap(),
+            NumericValues::new("mass", [12., 19.]),
+        )
+    };
+    let child = Canvas::grid(1, 2)?
+        .panel(0, 0, Legend::from_panel((0, 1)))?
+        .panel(0, 1, heat())?;
+    let out = Canvas::grid(1, 2)?
+        .subgrid(0, 0, &child)?
+        .subgrid(0, 1, child)?
+        .size(900, 380)
+        .render()?;
+    let bounds = |path: &PanelPath| {
+        Ok::<_, crate::Error>(
+            out.text_metrics_in(path, TextTarget::guide_number(0, 0))?
+                .page_ink_bounds(),
+        )
+    };
+    for cell in [0, 1] {
+        let prefix = PanelPath::root().panel(0, cell);
+        assert_eq!(
+            bounds(&prefix.clone().panel(0, 1))?,
+            bounds(&prefix.panel(0, 0))?
+        );
+    }
+    assert_ne!(
+        bounds(&PanelPath::root().panel(0, 0).panel(0, 0))?,
+        bounds(&PanelPath::root().panel(0, 1).panel(0, 0))?
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let first = Canvas::grid(1, 1)?.panel(
+        0,
+        0,
+        LegendGroup::entries([LegendEntry::new("a", counting_key(&calls))])?,
+    )?;
+    let bad = Canvas::grid(1, 3)?
+        .panel(0, 0, Legend::from_panel((0, 2)))?
+        .panel(0, 1, Legend::from_panel((0, 2)))?
+        .panel(0, 2, heat())?;
+    let invalid = Canvas::grid(1, 2)?
+        .subgrid(0, 0, first)?
+        .subgrid(0, 1, bad)?;
+    assert!(matches!(invalid.render(), Err(crate::Error::Data(_))));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
 

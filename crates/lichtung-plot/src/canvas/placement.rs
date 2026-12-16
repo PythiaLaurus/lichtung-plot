@@ -696,10 +696,6 @@ impl Placements {
         }
     }
 
-    pub fn owner_container_address(&self, index: usize) -> Result<ComponentAddress, Error> {
-        self.owner_container_address_prefixed(&ComponentAddress::root(), index)
-    }
-
     pub fn owner_container_address_prefixed(
         &self,
         prefix: &ComponentAddress,
