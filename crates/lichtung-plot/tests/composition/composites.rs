@@ -408,6 +408,52 @@ fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Resul
 }
 
 #[test]
+fn external_output_projection_supplier_preserves_named_reversed_scale_and_recipe_boundary(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Layer, scales::ColorChannel, Color, Element};
+
+    let supplier = Canvas::grid(1, 1)?
+        .size(1380, 620)
+        .panel(
+            0,
+            0,
+            Plot::scatter(
+                NumericValues::new("x", [1., 10.]),
+                NumericValues::new("y", [1., 100.]),
+            )
+            .x_limits(1., 10.)
+            .y_limits(0., 100.)
+            .x_reversed(true)
+            .x_scale(AxisScale::function(
+                |value| Ok(value * value),
+                |value| Ok(value.sqrt()),
+            )),
+        )?
+        .name_panel(0, 0, "survey")?
+        .render()?;
+    let path = PanelPath::root().panel_named("survey");
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [2., 6., 9.]))?
+        .y(NumericValues::new("y", [20., 40., 80.]))?
+        .point_color(ColorChannel::fixed(Color::rgb(235, 7, 91)))?;
+    let placement = Placement::boxed(layer, (31., 39., 594., 360.))?
+        .projection_from((&supplier, path))
+        .fit(ObjectFit::Fill);
+    let err = placement.get_recipe().unwrap_err().to_string();
+    assert!(err.contains("projection_from"), "{err}");
+    let base = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="780" height="480"><rect width="780" height="480" fill="lime"/></svg>"#,
+    )?;
+    let pixels = base.compose([placement])?.pixels()?;
+    for (x, y) in [(2., 20.), (6., 40.), (9., 80.)] {
+        let px = 31. + 594. * (100. - x * x) / 99.;
+        let py = 39. + 360. * (1. - y / 100.);
+        assert_eq!(sample(&pixels, px, py), [235, 7, 91, 255], "({x},{y})");
+    }
+    Ok(())
+}
+
+#[test]
 fn typed_temporal_projection_preserves_raw_value_and_recipe() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         data::{TimeValues, TimeZone, Timestamp},

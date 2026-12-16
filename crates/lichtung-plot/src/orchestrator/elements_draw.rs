@@ -720,11 +720,22 @@ impl AuthoredElementsSnapshot {
         };
 
         if let Some(captured) = resolved_panel {
+            let metadata = captured.metadata.as_ref();
+            let host_categories = [
+                metadata.categories[0]
+                    .as_ref()
+                    .map(|categories| categories.positions.as_slice()),
+                metadata.categories[1]
+                    .as_ref()
+                    .map(|categories| categories.positions.as_slice()),
+            ];
+            let host_temporal = [metadata.temporal[0].as_ref(), metadata.temporal[1].as_ref()];
             let frame = FrameContext::from_projection(
                 &captured.projection.0,
                 captured.root_size.0,
                 captured.root_size.1,
-            );
+            )
+            .with_host_axes(host_categories, host_temporal);
             let panel_clip = captured.projection.0.panel_box();
             return prepare_standalone_authored_layer(
                 &layer,

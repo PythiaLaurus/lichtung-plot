@@ -19,7 +19,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     fixed::FixedSource, placement::Source, CompositionSource, FixedPanel, ImageRendering,
-    ObjectFit, ObjectPosition, PanelImage,
+    ObjectFit, ObjectPosition, PanelImage, ProjectionFrom,
 };
 mod plan;
 pub(crate) use plan::{
@@ -797,7 +797,7 @@ impl SupplyPlacement {
             requested: self.requested,
             rendering: self.rendering,
             boundary: self.boundary,
-            projection_from: self.projection_from,
+            projection_from: self.projection_from.map(ProjectionFrom::from),
         };
         placement.validate()?;
         Ok(placement)
@@ -905,6 +905,15 @@ impl CompositionSource {
 
 impl Placement {
     pub(crate) fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
+        if self
+            .projection_from
+            .as_ref()
+            .is_some_and(ProjectionFrom::is_external)
+        {
+            return Err(invalid(
+                "external projection_from suppliers are not yet supported in composition recipes",
+            ));
+        }
         self.source.check_recipe_science(parent)
     }
 
@@ -939,7 +948,12 @@ impl Placement {
         if let Some(boundary) = &self.boundary {
             fields.insert("boundary", boundary.encode());
         }
-        if let Some(panel) = &self.projection_from {
+        if let Some(projection) = &self.projection_from {
+            let Some(panel) = projection.base_panel() else {
+                return Err(invalid(
+                    "external projection_from suppliers are not yet supported in composition recipes",
+                ));
+            };
             fields.insert("projection_from", panel.encode());
         }
         Ok(fields.into())

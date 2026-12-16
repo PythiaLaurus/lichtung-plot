@@ -18,6 +18,80 @@ pub struct CompositionSource(
     pub(crate) Option<crate::data::DataSourceInfo>,
 );
 
+/// One native panel projection supplier for a placement declaration.
+///
+/// A bare [`crate::layout::PanelPath`] resolves against the composition's first
+/// base. Passing a frozen [`Output`] with a panel reads that output's captured
+/// projection independently without copying or replaying its scene.
+#[derive(Clone)]
+pub struct ProjectionFrom {
+    panel: crate::layout::PanelPath,
+    output: Option<Output>,
+}
+
+impl ProjectionFrom {
+    pub(crate) fn is_external(&self) -> bool {
+        self.output.is_some()
+    }
+
+    pub(crate) fn base_panel(&self) -> Option<&crate::layout::PanelPath> {
+        self.output.is_none().then_some(&self.panel)
+    }
+
+    pub(crate) fn panel(&self) -> &crate::layout::PanelPath {
+        &self.panel
+    }
+
+    pub(crate) fn output(&self) -> Option<&Output> {
+        self.output.as_ref()
+    }
+}
+
+impl From<crate::layout::PanelPath> for ProjectionFrom {
+    fn from(panel: crate::layout::PanelPath) -> Self {
+        Self {
+            panel,
+            output: None,
+        }
+    }
+}
+
+impl From<(&Output, crate::layout::PanelPath)> for ProjectionFrom {
+    fn from((output, panel): (&Output, crate::layout::PanelPath)) -> Self {
+        Self {
+            panel,
+            output: Some(output.clone()),
+        }
+    }
+}
+
+impl From<(&Output, &crate::layout::PanelPath)> for ProjectionFrom {
+    fn from((output, panel): (&Output, &crate::layout::PanelPath)) -> Self {
+        Self {
+            panel: panel.clone(),
+            output: Some(output.clone()),
+        }
+    }
+}
+
+impl From<(Output, crate::layout::PanelPath)> for ProjectionFrom {
+    fn from((output, panel): (Output, crate::layout::PanelPath)) -> Self {
+        Self {
+            panel,
+            output: Some(output),
+        }
+    }
+}
+
+impl From<(Output, &crate::layout::PanelPath)> for ProjectionFrom {
+    fn from((output, panel): (Output, &crate::layout::PanelPath)) -> Self {
+        Self {
+            panel: panel.clone(),
+            output: Some(output),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum Source {
     Plot(Box<PlotDescription>),
@@ -185,13 +259,11 @@ impl CompositionSource {
         self,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
-        projection_from: Option<&crate::layout::PanelPath>,
+        projection_from: Option<&ProjectionFrom>,
         base_report: Option<&crate::layout::LayoutReport>,
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
-        let canonical_projection_from =
-            || Self::canonical_projection_from(projection_from, base_report);
         match self.0 {
             Source::Fixed(source) => {
                 if projection_from.is_some() {
@@ -214,13 +286,24 @@ impl CompositionSource {
                 })
             }
             Source::DrawnRef(reference) => {
+                let canonical = match projection_from {
+                    None => None,
+                    Some(projection) if !projection.is_external() => Some(
+                        Self::canonical_base_projection(projection.panel(), base_report)?,
+                    ),
+                    Some(_) => {
+                        return Err(Error::Data(
+                            "external projection_from cannot be applied to a frozen ElementRef shorthand"
+                                .into(),
+                        ))
+                    }
+                };
                 let registry = base_registry.ok_or_else(|| {
                     Error::Data(
                         "composing an ElementRef shorthand requires a native Output base with drawn captures"
                             .into(),
                     )
                 })?;
-                let canonical = canonical_projection_from()?;
                 let piece = registry.get(&reference, canonical.as_ref())?;
                 Ok(match piece.to_output()? {
                     Some(out) => FixedSource::frozen(out),
@@ -282,20 +365,52 @@ impl CompositionSource {
         }
     }
 
-    fn canonical_projection_from(
-        projection_from: Option<&crate::layout::PanelPath>,
+    fn canonical_base_projection(
+        panel: &crate::layout::PanelPath,
         base_report: Option<&crate::layout::LayoutReport>,
-    ) -> Result<Option<crate::layout::PanelPath>> {
-        projection_from
-            .map(|path| {
-                base_report.map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
-            })
-            .transpose()
+    ) -> Result<crate::layout::PanelPath> {
+        base_report.map_or_else(|| Ok(panel.clone()), |report| report.canonical_panel(panel))
+    }
+
+    fn resolve_projection_parts<'a>(
+        projection_from: Option<&'a ProjectionFrom>,
+        base_report: Option<&crate::layout::LayoutReport>,
+        base_registry: Option<&'a crate::elements::drawn::DrawnRegistry>,
+    ) -> Result<(
+        Option<crate::layout::PanelPath>,
+        Option<&'a crate::elements::drawn::DrawnRegistry>,
+    )> {
+        match projection_from {
+            None => Ok((None, base_registry)),
+            Some(projection) if !projection.is_external() => Ok((
+                Some(Self::canonical_base_projection(
+                    projection.panel(),
+                    base_report,
+                )?),
+                base_registry,
+            )),
+            Some(projection) => {
+                let output = projection.output().expect("external supplier output");
+                let registry = output.scene().drawn_registry().ok_or_else(|| {
+                    Error::Data(
+                        "external projection_from requires a native Output source with captured panel projections"
+                            .into(),
+                    )
+                })?;
+                let report = output.layout_report().map_err(|_| {
+                    Error::Data(
+                        "external projection_from source output has no native panel layout".into(),
+                    )
+                })?;
+                let canonical = report.canonical_panel(projection.panel())?;
+                Ok((Some(canonical), Some(registry)))
+            }
+        }
     }
 
     fn prepare_element(
         snapshot: crate::elements::ElementSnapshot,
-        projection_from: Option<&crate::layout::PanelPath>,
+        projection_from: Option<&ProjectionFrom>,
         base_report: Option<&crate::layout::LayoutReport>,
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
         constraint: Option<RootRequest>,
@@ -322,11 +437,12 @@ impl CompositionSource {
                             .into(),
                     ));
                 }
-                let canonical = Self::canonical_projection_from(projection_from, base_report)?;
+                let (projection, registry) =
+                    Self::resolve_projection_parts(projection_from, base_report, base_registry)?;
                 crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
                     crate::elements::ElementSnapshot::Element(el),
-                    canonical.as_ref(),
-                    base_registry,
+                    projection.as_ref(),
+                    registry,
                     constraint,
                     parent_theme,
                 )
@@ -346,11 +462,22 @@ impl CompositionSource {
                             .into(),
                     ));
                 }
-                let canonical = Self::canonical_projection_from(projection_from, base_report)?;
+                if matches!(
+                    &layer.declaration,
+                    crate::elements::LayerDeclaration::Primary(_)
+                ) && projection_from.is_some_and(ProjectionFrom::is_external)
+                {
+                    return Err(Error::Data(
+                        "external projection_from is not supported for read_element primary layers"
+                            .into(),
+                    ));
+                }
+                let (projection, registry) =
+                    Self::resolve_projection_parts(projection_from, base_report, base_registry)?;
                 crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
                     crate::elements::ElementSnapshot::Layer(layer),
-                    canonical.as_ref(),
-                    base_registry,
+                    projection.as_ref(),
+                    registry,
                     constraint,
                     parent_theme,
                 )
@@ -416,7 +543,7 @@ pub struct Placement {
     pub(super) requested: [Option<f64>; 2],
     pub(super) rendering: Option<ImageRendering>,
     pub(super) boundary: Option<BoundaryRef>,
-    pub(super) projection_from: Option<crate::layout::PanelPath>,
+    pub(super) projection_from: Option<ProjectionFrom>,
 }
 
 impl Placement {
@@ -523,8 +650,12 @@ impl Placement {
 
     /// Borrow the frozen projection of one native base panel when preparing a
     /// standalone declaration (or narrow a multi-facet [`crate::elements::ElementRef`] shorthand) (`01a`).
-    pub fn projection_from(mut self, panel: crate::layout::PanelPath) -> Self {
-        self.projection_from = Some(panel);
+    ///
+    /// A bare [`crate::layout::PanelPath`] resolves against the composition's first
+    /// base. Pass `(&output, panel)` to use another frozen [`Output`]'s captured
+    /// projection independently, without replaying or retaining its scene.
+    pub fn projection_from(mut self, projection: impl Into<ProjectionFrom>) -> Self {
+        self.projection_from = Some(projection.into());
         self
     }
 
