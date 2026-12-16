@@ -102,18 +102,19 @@ paths, or an ordered `tuple[LegendGroup, ...]` preserving duplicates.
 Each returned group retains its own callbacks independently of the
 `Legend` and `Canvas`.
 
-`plot.legend_content(*, prepend=..., append=...)` and
+`plot.legend_content(*, prepend=..., append=..., edit=...)` and
 `canvas.legend_content(...)` mirror the native `LegendContent` plan. Each
-keyword accepts one `LegendGroup` or an ordered indexable sequence of groups;
-`replace=` requires a nonempty group or sequence and is mutually exclusive with
-explicit incremental keywords; no arguments restore automatic generation.
-Every call replaces the previous plan and returns the owner. Declared groups
-are not formatted before the plan becomes active. `get_legend_content()`
+incremental keyword accepts one value (`LegendGroup` for `prepend=`/`append=`,
+`LegendEdit` for `edit=`) or an ordered indexable sequence; `replace=` requires
+a nonempty group/reference or sequence and is mutually exclusive with explicit
+incremental keywords; no arguments restore automatic generation. Every call
+replaces the previous plan and returns the owner. Declared groups and edits are
+not formatted or resolved before the plan becomes active. `get_legend_content()`
 returns an immutable `guides.LegendContent` with read-only `is_auto`,
-`is_replace`, `prepend_groups`, `append_groups` and `replace_groups` (`None`
-unless replacement). Returned groups keep their own callbacks alive
-independently, while copies, Canvas panel snapshots and named/span
-replacements retain and release the owning slot's callback roots.
+`is_replace`, `prepend_groups`, `append_groups`, `edits` and `replace_groups`
+(`None` unless replacement). Returned groups, edits and edit items keep only
+their own callbacks alive independently, while copies, Canvas panel snapshots
+and named/span replacements retain and release the owning slot's callback roots.
 
 ## Placing a PerPlot legend
 
@@ -657,10 +658,27 @@ ordered field/key pairs. Read-only `kind`, `field_key`, `fields_keys`,
 `Plot`/`Canvas.legend_content(replace=...)` accepts `LegendRef` mixed with
 `LegendGroup`, and `LegendGroup.entries(...)` accepts `LegendEntry` mixed with
 entry `LegendRef`; readback returns actual `LegendRef` or `LegendGroup` values.
-Independent groups, panel placement, `Legend.groups` and incremental
-`prepend`/`append` continue to reject native references without an automatic
-baseline. Incremental edit operations and the deferred
-`target`/`unit`/`domain`/`owner` limiters are not exposed in Python yet.
+Python `guides.LegendAnchor.before(reference)` / `.after(reference)` (with
+read-only `reference`, `is_before` and `is_after`) and
+`guides.LegendEdit.insert(anchor, items)`, `.remove(target)`,
+`.move_to(target, anchor)`, `.update(target, *, label=None, symbol=None)` and
+`.replace(target, item)` bind the same native incremental edit declarations and
+structural validation. `insert` requires an ordered indexable sequence of
+`LegendGroup`, `LegendEntry` or `LegendRef` values (preserving sequence protocol
+errors verbatim); `replace` accepts one such item; `update` preserves structured
+`Text` labels and callback-backed `LegendSymbol` values. Read-only `kind`
+(`"insert"`, `"remove"`, `"move_to"`, `"update"`, `"replace"`), `target`,
+`anchor`, `items`, `item`, `label` and `symbol` mirror the native declaration
+with real `LegendRef`, `LegendGroup`, `LegendEntry`, `LegendAnchor`, `Text` and
+`LegendSymbol` values. `Plot`/`Canvas.legend_content(edit=...)` accepts one
+`LegendEdit` or an ordered indexable sequence, coexists with `prepend=`/`append=`,
+remains mutually exclusive with `replace=`, preserves reentrancy atomicity and
+GC collection, and exposes ordered declarations through
+`get_legend_content().edits` where every extracted edit and item retains only
+its own callback roots. Independent groups, panel placement, `Legend.groups`
+and incremental `prepend`/`append` continue to reject native references without
+an automatic baseline. The deferred `target`/`unit`/`domain`/`owner` limiters
+are not exposed in Python yet.
 
 Reusing a native group preserves its complete prepared section, title, glyph
 paints, sources, projection mask, numeric format scope and hit semantics;

@@ -7,7 +7,9 @@ from xml.etree import ElementTree
 import pytest
 
 from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text, scatter
-from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendRef, LegendSymbol
+from lichtung_plot.guides import (
+    Legend, LegendAnchor, LegendEdit, LegendEntry, LegendGroup, LegendRef, LegendSymbol,
+)
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import (
     AlphaMapping, ColorDomain, ContinuousColorScale, Normalization, ScaleChannel,
@@ -357,3 +359,59 @@ def test_legend_symbol_build_callback_exception_retry():
     assert caught.value is failure
     page.render()
     assert len(calls) == 2
+
+
+def test_legend_edits_isolate_per_edit_and_per_item_callback_roots():
+    def setup():
+        build_a, build_b, build_u = (lambda: None), (lambda: None), (lambda: None)
+        ref = LegendRef.group("entries", field="group").entry("A")
+        ins = LegendEdit.insert(
+            LegendAnchor.after(ref),
+            [LegendEntry("a", LegendSymbol.build(build_a)), LegendEntry("b", LegendSymbol.build(build_b))],
+        )
+        upd = LegendEdit.update(ref, symbol=LegendSymbol.build(build_u))
+        plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend_content(edit=[ins, upd])
+        kept_edit = plot.get_legend_content().edits[0]
+        kept_item = kept_edit.items[0]
+        plot.legend_content()
+        return kept_edit, kept_item, weakref.ref(build_a), weakref.ref(build_b), weakref.ref(build_u)
+
+    kept_edit, kept_item, a_ref, b_ref, u_ref = setup()
+    gc.collect()
+    assert u_ref() is None and a_ref() is not None and b_ref() is not None
+    del kept_edit
+    gc.collect()
+    assert b_ref() is None and a_ref() is not None
+    del kept_item
+    gc.collect()
+    assert a_ref() is None
+
+
+def test_legend_edits_reentrant_sequence_and_length_errors():
+    ref = LegendRef.group("entries", field="group").entry("A")
+    entry = LegendEntry("extra", LegendSymbol.fill(Color(16, 32, 48)))
+    group = LegendGroup.entries([entry])
+    op = LegendEdit.remove(ref)
+    failure = LookupError("edit sequence refused")
+
+    class BadLength(list):
+        def __len__(self):
+            raise failure
+
+    page = Canvas.grid(1, 1).legend_content(edit=op)
+    with pytest.raises(LookupError) as caught:
+        LegendEdit.insert(LegendAnchor.after(ref), BadLength([entry]))
+    assert caught.value is failure
+    with pytest.raises(LookupError) as caught:
+        page.legend_content(edit=BadLength([op]))
+    assert caught.value is failure
+    assert page.get_legend_content().edits == (op,)
+
+    class Reentrant(list):
+        def __len__(self):
+            page.legend_content(replace=group)
+            return super().__len__()
+
+    with pytest.raises(RuntimeError, match="stale"):
+        page.legend_content(edit=Reentrant([op]))
+    assert page.get_legend_content().replace_groups == (group,)

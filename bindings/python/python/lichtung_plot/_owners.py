@@ -42,7 +42,7 @@ from .elements import (
     SignificanceTarget,
 )
 from .formatting import NumericTarget, _FixedNumericTarget
-from .guides import LegendContent, LegendGroup, LegendRef
+from .guides import LegendContent, LegendEdit, LegendGroup, LegendRef
 from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PositionComponent
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
@@ -114,6 +114,7 @@ _NativePanelInput: TypeAlias = (
     | _native.LegendEntry | _native.LegendSymbol
 )
 _LegendContentGroups: TypeAlias = LegendGroup | Sequence[LegendGroup]
+_LegendEdits: TypeAlias = LegendEdit | Sequence[LegendEdit]
 _LegendReplacement: TypeAlias = LegendGroup | LegendRef | Sequence[LegendGroup | LegendRef]
 _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
 _RectInput: TypeAlias = LayoutRect | tuple[float, float, float, float]
@@ -975,6 +976,7 @@ class Plot(_Handle):
         self: _P, *,
         prepend: _LegendContentGroups = ...,
         append: _LegendContentGroups = ...,
+        edit: _LegendEdits = ...,
     ) -> _P: ...
 
     @overload
@@ -984,12 +986,17 @@ class Plot(_Handle):
         self: _P, *,
         prepend: _LegendContentGroups | object = _UNSET,
         append: _LegendContentGroups | object = _UNSET,
+        edit: _LegendEdits | object = _UNSET,
         replace: _LegendReplacement | object = _UNSET,
     ) -> _P:
-        """Prepend/append authored groups or replace with LegendGroup/LegendRef; no arguments restore auto."""
-        if replace is not _UNSET and (prepend is not _UNSET or append is not _UNSET):
-            raise TypeError("legend_content replace= is mutually exclusive with prepend= and append=")
-        self._owner.legend_content(prepend, append, replace, _UNSET)
+        """Prepend/append authored groups, apply incremental LegendEdit operations, or replace; no arguments restore auto."""
+        if replace is not _UNSET and (
+            prepend is not _UNSET or append is not _UNSET or edit is not _UNSET
+        ):
+            raise TypeError(
+                "legend_content replace= is mutually exclusive with prepend=, append= and edit="
+            )
+        self._owner.legend_content(prepend, append, edit, replace, _UNSET)
         return self
 
     def get_legend_content(self) -> LegendContent:
@@ -4249,6 +4256,7 @@ class Canvas:
         self, *,
         prepend: _LegendContentGroups = ...,
         append: _LegendContentGroups = ...,
+        edit: _LegendEdits = ...,
     ) -> Canvas: ...
 
     @overload
@@ -4258,12 +4266,17 @@ class Canvas:
         self, *,
         prepend: _LegendContentGroups | object = _UNSET,
         append: _LegendContentGroups | object = _UNSET,
+        edit: _LegendEdits | object = _UNSET,
         replace: _LegendReplacement | object = _UNSET,
     ) -> Canvas:
-        """Prepare a Shared legend content plan; replace may mix LegendGroup and LegendRef and stays dormant under per_plot/hidden."""
-        if replace is not _UNSET and (prepend is not _UNSET or append is not _UNSET):
-            raise TypeError("legend_content replace= is mutually exclusive with prepend= and append=")
-        self._owner.legend_content(prepend, append, replace, _UNSET)
+        """Prepare a Shared legend content plan; edit/replace resolve against the merged baseline and stay dormant under per_plot/hidden."""
+        if replace is not _UNSET and (
+            prepend is not _UNSET or append is not _UNSET or edit is not _UNSET
+        ):
+            raise TypeError(
+                "legend_content replace= is mutually exclusive with prepend=, append= and edit="
+            )
+        self._owner.legend_content(prepend, append, edit, replace, _UNSET)
         return self
 
     def get_legend_content(self) -> LegendContent:

@@ -785,43 +785,53 @@ tuple of `LegendGroup` values in declaration order, including duplicates,
 for `Legend.groups(...)`. Each returned group keeps its own callbacks alive
 independently of the `Legend` and `Canvas`.
 
-### Add or replace automatic legend content
+### Add, edit or replace automatic legend content
 
-Use `plot.legend_content(prepend=..., append=...)` or
+Use `plot.legend_content(prepend=..., append=..., edit=...)` or
 `canvas.legend_content(...)` to add ordered `LegendGroup` sections before or
-after the automatic legend. Each keyword accepts one group or an ordered
-sequence of groups. `replace=` takes a nonempty group or sequence, suppresses
-automatic sections, and is mutually exclusive with explicit `prepend=` or
-`append=`. No arguments restore automatic generation; every call replaces the
-previous plan and returns the owner. Canvas content applies to the `shared`
-legend and stays stored, without preparing or formatting, while the policy is
-`per_plot` or `hidden`.
+after the automatic legend and declare ordered incremental `LegendEdit`
+operations over the unedited baseline. Each incremental keyword accepts one
+value or an ordered indexable sequence. `replace=` takes a nonempty
+group/reference or sequence, suppresses automatic sections, and is mutually
+exclusive with explicit `prepend=`, `append=` or `edit=`. No arguments restore
+automatic generation; every call replaces the previous plan and returns the
+owner. Canvas content applies to the `shared` legend and stays stored, without
+preparing, resolving references or formatting, while the policy is `per_plot` or
+`hidden`.
 
 `plot.get_legend_content()` and `canvas.get_legend_content()` return an
 immutable `guides.LegendContent` with read-only `is_auto`, `is_replace`,
-`prepend_groups`, `append_groups` and `replace_groups` (`None` unless the plan
-replaces the legend). Returned groups are real `LegendGroup` values that keep
-their own formatter callbacks alive independently of the owner or other
-groups; `replace_groups` returns actual `LegendRef` values where references
-were declared. Group inputs reject strings, mappings and iterator-only inputs
-such as generators and sets, and preserve errors raised by sequence protocols.
+`prepend_groups`, `append_groups`, `edits` and `replace_groups` (`None` unless
+the plan replaces the legend). Returned groups, edits and edit items are real
+values that keep only their own callback roots alive independently of the owner
+or sibling entries; direct native references return actual `LegendRef` values.
+Sequence inputs reject strings, bytes, mappings and iterator-only inputs such as
+generators and sets, and preserve errors raised by sequence protocols verbatim.
 
 `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None)`
-addresses native legend groups or members in `replace=` plans. `kind` is one of
-`"entries"`, `"swatches"`, `"colorbar"` or `"alpha"`; raw `field` and ordered
-`fields` are mutually exclusive; `channel` is a `scales.ScaleChannel`. Chain
-`.entry(value)`, `.entry_pair(pairs)`, `.alpha_sample(raw)` or
-`.alpha_interval(lo, hi)` to select a member. Read-only `kind`, `field_key`,
-`fields_keys`, `channel_value`, `entry_value`, `entry_pairs`,
-`alpha_sample_value` and `alpha_interval_bounds` mirror the native declaration,
-preserving raw Boolean/integer/string/tuple keys and ordered field/key pairs.
-`replace=` accepts `LegendRef` mixed with `LegendGroup`, and
-`LegendGroup.entries(...)` accepts `LegendEntry` mixed with entry `LegendRef`.
+addresses native legend groups or members in `replace=` and `edit=` plans.
+`kind` is one of `"entries"`, `"swatches"`, `"colorbar"` or `"alpha"`; raw
+`field` and ordered `fields` are mutually exclusive; `channel` is a
+`scales.ScaleChannel`. Chain `.entry(value)`, `.entry_pair(pairs)`,
+`.alpha_sample(raw)` or `.alpha_interval(lo, hi)` to select a member. Read-only
+`kind`, `field_key`, `fields_keys`, `channel_value`, `entry_value`,
+`entry_pairs`, `alpha_sample_value` and `alpha_interval_bounds` mirror the
+native declaration, preserving raw Boolean/integer/string/tuple keys and
+ordered field/key pairs. `replace=` accepts `LegendRef` mixed with
+`LegendGroup`, and `LegendGroup.entries(...)` accepts `LegendEntry` mixed with
+entry `LegendRef`.
+
+`guides.LegendAnchor.before(reference)` and `.after(reference)` name an
+original-baseline gap (with read-only `reference`, `is_before` and `is_after`).
+`guides.LegendEdit` exposes `.insert(anchor, items)`, `.remove(target)`,
+`.move_to(target, anchor)`, `.update(target, *, label=None, symbol=None)` and
+`.replace(target, item)` using the same native declaration and validation rules.
+Read-only `kind`, `target`, `anchor`, `items`, `item`, `label` (preserving
+structured `Text`) and `symbol` read back the actual declared values.
 References require the owner's automatic baseline: independent groups, panels,
 `Legend.groups` and incremental `prepend=`/`append=` reject them, while hidden
-or dormant owners keep structural validation without target lookup. Incremental
-edit operations and the `target`/`unit`/`domain`/`owner` limiters are not
-exposed yet.
+or dormant owners keep structural validation without target lookup. The
+deferred `target`/`unit`/`domain`/`owner` limiters are not exposed yet.
 
 ### Read guide hits
 
