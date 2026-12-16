@@ -2511,8 +2511,16 @@ An explicit top or bottom outside track keeps horizontal flow; other
 placements, including native right tracks, use vertical flow. The source
 retains its scientific contribution but consumes no local guide for
 preferred width, height feedback, inside clearance or final paint. Release
-the entire old track and its gap. An empty or dormant route retains the
-declared panel without guide demand, text, child or batch.
+the entire old track and its gap. A single-step path resolves only the
+declaring Canvas level. A multi-step path drills downward through nested
+Canvas owners to a direct descendant Plot, resolving named, grid-cell and
+canonical Free steps in each level's own namespace and isolating repeated
+mounts. Descendant Shared content cannot surrender any part, and a route to
+a descendant under Shared stays dormant. A source with no effective legend or
+a Hidden source stays dormant. Claims for one source across ancestor and
+descendant destinations fail atomically before callbacks with both
+destination addresses. An empty or dormant route retains the declared panel
+without guide demand, text, child or batch.
 
 Rust `Canvas` panels (including spans, splits, named fills, replacements and
 free-panel placements) also size unhosted standalone local `Element`
@@ -3044,24 +3052,33 @@ Child-only floating placements validate and prepare through `preflight`,
 subtree, rerunning on failure, or bypassing ancestor clipping.
 
 Authored legend panels (entries, multi-group sections, colorbars, image and
-callback-built keys), same-level `CanvasLegendPolicy::PerPlot`
-`Legend::from_panel` routes, and local `CanvasLegendPolicy::Shared` guides
-with automatic outside placement or a same-level `Legend::shared()` route
-participate in the same native preparation, materialization, font census,
-measurement, feedback, freezing, paint batches, report and text ownership, and
-picking at every nested Grid, Split and Free level. Authored guides keep the
-level's effective theme (including inherited parent theme); callback-built keys
-evaluate once per declaration identity per operation. Per-level Shared
-contributions, domains, formatters and `LegendContent` edits/`LegendRef`
-owners include only that level's direct participating (non-Hidden) plots;
-parent/child levels, same-name sibling levels and repeated mounts of one subtree
-retain separate contributions, domains, automatic placement, destinations and
-text paths. Route names, cells and canonical Free paths resolve only in their
-own Canvas level. Absent or Hidden legends and Shared requests under PerPlot
-remain dormant; Hidden plots contribute no Shared guide, formatter or font.
-Invalid sources, incompatible Shared domains and duplicate claims at any level
-fail atomically before callbacks. Cross-level `Legend::from_panel` and
-cross-level Shared combination remain unsupported and are explicitly rejected.
+callback-built keys), same-level and downward multi-step
+`CanvasLegendPolicy::PerPlot` `Legend::from_panel` routes, and local
+`CanvasLegendPolicy::Shared` guides with automatic outside placement or a
+same-level `Legend::shared()` route participate in the same native preparation,
+materialization, font census, measurement, feedback, freezing, paint batches,
+report and text ownership, and picking at every nested Grid, Split and Free
+level. Authored guides keep the level's effective theme (including inherited
+parent theme); callback-built keys evaluate once per declaration identity per
+operation. Per-level Shared contributions, domains, formatters and
+`LegendContent` edits/`LegendRef` owners include only that level's direct
+participating (non-Hidden) plots; parent/child levels, same-name sibling levels
+and repeated mounts of one subtree retain separate contributions, domains,
+automatic placement, destinations and text paths. Single-step route names,
+cells and canonical Free paths resolve only in their own Canvas level; a
+multi-step route drills downward one Canvas level per step to a direct
+PerPlot Plot occurrence, using each level's own grid, named and canonical Free
+namespace without rescanning unrelated levels. The source level releases its
+local guide slot, the destination uses the source Plot's resolved theme and
+terminal edits, and full source and destination text and pick paths remain
+distinct. Each source guide formats once without domain retraining. Descendant
+Shared content cannot be split or routed in part; a descendant under Shared
+stays dormant. Absent or Hidden legends/plots remain dormant; Hidden plots
+contribute no Shared guide, formatter or font. Invalid sources, incompatible
+Shared domains and duplicate claims at any level fail atomically before
+callbacks; a source claimed by ancestor and descendant destinations reports
+both addresses. Cross-level Shared combination remains unsupported and is
+explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
 preparation time instead of dropping them: cross-panel range groups and
