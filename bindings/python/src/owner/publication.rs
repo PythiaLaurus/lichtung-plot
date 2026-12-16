@@ -287,10 +287,15 @@ fn dispatch(
 ) -> PyResult<(Response, callbacks::CallbackRoots)> {
     let py = receiver.py();
     if let Ok(owner) = receiver.cast::<PyPlotOwner>() {
+        let wants_output = matches!(request, Request::Save(..) | Request::Stream(..));
         let (native, pins, keep) = {
             let guard = owner.try_borrow()?;
             let (native, pins) = guard.snapshot(py)?;
-            let keep = guard.projection_pins(py)?;
+            let keep = if wants_output {
+                guard.projection_pins(py)?
+            } else {
+                Vec::new()
+            };
             (native, pins, keep)
         };
         let mut context = lichtung_plot::errors::ErrorContext::new()
@@ -306,13 +311,22 @@ fn dispatch(
             options,
             move |operation| all_families!(call_configs,native.as_ref(),config=>apply_request!(config.native,request,operation)),
         )?;
+        let keep = match &resp {
+            Response::Output(out) => callbacks::retain_frozen_projection_roots(py, keep, out)?,
+            _ => Vec::new(),
+        };
         return Ok((resp, keep));
     }
     if let Ok(owner) = receiver.cast::<PyCanvasOwner>() {
+        let wants_output = matches!(request, Request::Save(..) | Request::Stream(..));
         let (native, pins, keep) = {
             let guard = owner.try_borrow()?;
             let (native, pins) = guard.snapshot(py)?;
-            let keep = guard.projection_pins(py)?;
+            let keep = if wants_output {
+                guard.projection_pins(py)?
+            } else {
+                Vec::new()
+            };
             (native, pins, keep)
         };
         let context = lichtung_plot::errors::ErrorContext::new()
@@ -324,6 +338,10 @@ fn dispatch(
             options,
             move |operation| apply_request!(native.as_ref(), request, operation),
         )?;
+        let keep = match &resp {
+            Response::Output(out) => callbacks::retain_frozen_projection_roots(py, keep, out)?,
+            _ => Vec::new(),
+        };
         return Ok((resp, keep));
     }
     if let Ok(output) = receiver.cast::<PyOutput>() {
