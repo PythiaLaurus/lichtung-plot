@@ -46,3 +46,73 @@ fn direct_guides_preserve_native_geometry_text_and_fit() -> lichtung_plot::Resul
     );
     Ok(())
 }
+
+#[test]
+fn frozen_output_legend_copy_preserves_edits_without_callbacks() -> lichtung_plot::Result<()> {
+    use lichtung_plot::composition::Placement;
+    use lichtung_plot::guides::{
+        Legend, LegendContent, LegendEdit, LegendEntry, LegendGroup, LegendGroupKind, LegendRef,
+        LegendSymbol,
+    };
+    use lichtung_plot::output::Format;
+    use lichtung_plot::style::Stroke;
+    use lichtung_plot::{Canvas, CategoryValues, Color, Element, NumericValues, Plot};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let marker = Arc::new(());
+    let weak = Arc::downgrade(&marker);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let key = LegendSymbol::build(move || {
+        std::hint::black_box(&marker);
+        seen.fetch_add(1, Ordering::SeqCst);
+        Ok(Element::segment(0., 0., 8., 0.)?.stroke(Stroke::new(Color::rgb(20, 40, 80), 2.)?))
+    });
+    let group = LegendGroup::entries([
+        LegendEntry::new("Alpha", LegendSymbol::fill(Color::rgb(9, 8, 7))),
+        LegendEntry::new("Beta", key),
+    ])?;
+    let reference = LegendRef::group(LegendGroupKind::Entries)
+        .field("group")
+        .entry("A");
+    let content = LegendContent::extend_with_edits(
+        [group],
+        [],
+        [LegendEdit::update(reference).label("Edited A")],
+    )?;
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2., 3.]),
+        NumericValues::new("y", [0., 1., 0., 1.]),
+    )
+    .hue(CategoryValues::new("group", ["A", "A", "B", "B"])?)
+    .legend_content(content);
+    let canvas = Canvas::grid(1, 2)?
+        .size(1000, 480)
+        .panel(0, 0, plot)?
+        .name_panel(0, 0, "profile")?;
+    let out = canvas.render()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let svg = |out: &lichtung_plot::Output| -> lichtung_plot::Result<String> {
+        Ok(
+            String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec())
+                .expect("UTF-8 SVG"),
+        )
+    };
+    let original = svg(&out)?;
+    assert!(original.contains(">Edited A</text>") && original.contains(">Beta</text>"));
+    assert!(original.contains("#142850"));
+    drop(canvas);
+    assert!(
+        weak.upgrade().is_none(),
+        "frozen output retained the legend build callback"
+    );
+    let composite = out.compose([Placement::at(Legend::from_panel("profile"), (700., 60.))?])?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let copied = svg(composite.output())?;
+    assert_eq!(copied.matches(">Edited A</text>").count(), 2);
+    assert_eq!(svg(&out)?, original);
+    Ok(())
+}

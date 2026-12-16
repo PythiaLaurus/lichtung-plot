@@ -1465,6 +1465,18 @@ impl PlotDescription {
                     .into(),
             ));
         }
+        if !payload.text_components.is_empty() {
+            return Err(Error::Data(
+                format!("{path}: Plot Text components cannot be exported in a portable recipe")
+                    .into(),
+            ));
+        }
+        if !payload.guide_components.is_empty() {
+            return Err(Error::Data(
+                format!("{path}: Plot guide components cannot be exported in a portable recipe")
+                    .into(),
+            ));
+        }
         let mut fields = InlineTable::new();
         fields.insert("kind", Value::from(self.kind.name()));
         fields.insert("input", plot_input::capture(&payload.input, context, path)?);

@@ -1,5 +1,5 @@
 use lichtung_plot::{
-    coordinates::{Aspect, AxisRef},
+    coordinates::{Aspect, AxisRef, AxisSide},
     layout::{LayoutRect, PanelOrder, PanelPath, RectRef},
     AlignmentEdges, AlignmentOptions, Canvas, NumericValues, Plot,
 };
@@ -198,6 +198,16 @@ fn infeasible_alignment_reports_members_and_clears_to_default_layout() -> lichtu
     );
     assert!(error.contains("hard minimum"), "{error}");
     assert!(infeasible.get_recipe().is_err());
+    assert!(infeasible
+        .clone()
+        .clear_alignment(&AxisRef::secondary(AxisSide::Top, 0))
+        .is_err());
+    assert_eq!(infeasible.alignments().len(), 1);
+    assert!(infeasible
+        .clone()
+        .clear_alignment(&AxisRef::X)?
+        .alignments()
+        .is_empty());
     let recovered = infeasible.clear_alignments().render()?;
     let fresh_output = fresh.render()?;
     assert_eq!(recovered.layout_report()?, fresh_output.layout_report()?);

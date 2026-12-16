@@ -33,6 +33,7 @@ pub(crate) struct RenderedScene {
     layout_texts: Arc<LayoutTexts>,
     layout_report: Option<crate::layout::LayoutReport>,
     drawn_registry: Option<Arc<crate::elements::drawn::DrawnRegistry>>,
+    captured_legends: Option<Arc<crate::decorations::legend::CapturedLegends>>,
 }
 
 impl fmt::Debug for RenderedScene {
@@ -49,6 +50,7 @@ impl fmt::Debug for RenderedScene {
             .field("layout_text_count", &self.layout_texts.len())
             .field("has_layout_report", &self.layout_report.is_some())
             .field("has_drawn_registry", &self.drawn_registry.is_some())
+            .field("has_captured_legends", &self.captured_legends.is_some())
             .finish()
     }
 }
@@ -75,6 +77,7 @@ impl RenderedScene {
             layout_texts: Arc::default(),
             layout_report: None,
             drawn_registry: None,
+            captured_legends: None,
         })
     }
 
@@ -197,6 +200,20 @@ impl RenderedScene {
     ) -> Self {
         self.drawn_registry = Some(Arc::new(registry));
         self
+    }
+
+    pub(crate) fn with_captured_legends(
+        mut self,
+        legends: Option<Arc<crate::decorations::legend::CapturedLegends>>,
+    ) -> Self {
+        self.captured_legends = legends;
+        self
+    }
+
+    pub(crate) fn captured_legends(&self) -> Option<&crate::decorations::legend::CapturedLegends> {
+        self.captured_legends
+            .as_deref()
+            .or_else(|| self.composition().and_then(|plan| plan.captured_legends()))
     }
 
     pub(crate) fn drawn_registry(&self) -> Option<&crate::elements::drawn::DrawnRegistry> {

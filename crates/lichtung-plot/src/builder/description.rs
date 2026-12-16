@@ -121,6 +121,8 @@ impl ScientificLayer {
             p.grid_lines = None;
             p.component_order.clear();
             p.element_components.clear();
+            p.text_components.clear();
+            p.guide_components.clear();
         }
         // The attachment operation mints the whole subtree together.
         Self {
@@ -332,13 +334,26 @@ pub(crate) enum PlotComponentKind {
         declaration: Box<crate::Element>,
         options: Option<crate::layout::ComponentOptions>,
     },
+    Text {
+        declaration: crate::Text,
+        options: Option<crate::layout::ComponentOptions>,
+    },
+    TextPanel {
+        declaration: crate::layout::TextPanel,
+        options: Option<crate::layout::ComponentOptions>,
+    },
+    Guide {
+        declaration: PlotGuideDeclaration,
+        options: Option<crate::layout::ComponentOptions>,
+    },
 }
 
 /// Borrowed view of one attached Plot component in declaration order.
 ///
-/// The view borrows the unique GridLines or Element rail declaration and never
-/// clones element geometry or gridline configuration. Cloning the view yields
-/// another lightweight reference accepted by `Plot::component` and
+/// The view borrows the unique GridLines, Element, text or authored guide rail
+/// declaration and never clones geometry, prose, guides or gridline
+/// configuration. Cloning the view yields another lightweight reference accepted
+/// by `Plot::component` and
 /// `Plot::component_with`; it preserves the view's side and gap, while
 /// explicit `Plot::component_with` options override them.
 #[derive(Debug, Clone, Copy)]
@@ -354,6 +369,21 @@ pub(crate) enum PlotComponentRefKind<'a> {
         side: crate::coordinates::AxisSide,
         gap: f64,
     },
+    Text {
+        declaration: &'a crate::Text,
+        side: crate::coordinates::AxisSide,
+        gap: f64,
+    },
+    TextPanel {
+        declaration: &'a crate::layout::TextPanel,
+        side: crate::coordinates::AxisSide,
+        gap: f64,
+    },
+    Guide {
+        declaration: &'a PlotGuideDeclaration,
+        side: crate::coordinates::AxisSide,
+        gap: f64,
+    },
 }
 
 impl PlotComponentRef<'_> {
@@ -362,7 +392,10 @@ impl PlotComponentRef<'_> {
     pub fn get_grid_lines(&self) -> Option<&crate::coordinates::GridLines> {
         match self.kind {
             PlotComponentRefKind::GridLines(declaration) => Some(declaration),
-            PlotComponentRefKind::Element { .. } => None,
+            PlotComponentRefKind::Element { .. }
+            | PlotComponentRefKind::Text { .. }
+            | PlotComponentRefKind::TextPanel { .. }
+            | PlotComponentRefKind::Guide { .. } => None,
         }
     }
 
@@ -370,8 +403,77 @@ impl PlotComponentRef<'_> {
     #[must_use]
     pub fn get_element(&self) -> Option<&crate::Element> {
         match self.kind {
-            PlotComponentRefKind::GridLines(_) => None,
+            PlotComponentRefKind::GridLines(_)
+            | PlotComponentRefKind::Text { .. }
+            | PlotComponentRefKind::TextPanel { .. }
+            | PlotComponentRefKind::Guide { .. } => None,
             PlotComponentRefKind::Element { declaration, .. } => Some(declaration),
+        }
+    }
+
+    /// Borrow the attached bare text declaration when this is a text rail component.
+    #[must_use]
+    pub fn get_text(&self) -> Option<&crate::Text> {
+        match self.kind {
+            PlotComponentRefKind::Text { declaration, .. } => Some(declaration),
+            _ => None,
+        }
+    }
+
+    /// Borrow the attached text-panel declaration when this is a text-panel rail component.
+    #[must_use]
+    pub fn get_text_panel(&self) -> Option<&crate::layout::TextPanel> {
+        match self.kind {
+            PlotComponentRefKind::TextPanel { declaration, .. } => Some(declaration),
+            _ => None,
+        }
+    }
+
+    /// Borrow the attached independent authored legend declaration when this is a guide rail.
+    #[must_use]
+    pub fn get_legend(&self) -> Option<&crate::guides::Legend> {
+        match self.kind {
+            PlotComponentRefKind::Guide {
+                declaration: PlotGuideDeclaration::Legend(legend),
+                ..
+            } => Some(legend),
+            _ => None,
+        }
+    }
+
+    /// Borrow the attached legend-group declaration when this is a guide rail.
+    #[must_use]
+    pub fn get_legend_group(&self) -> Option<&crate::guides::LegendGroup> {
+        match self.kind {
+            PlotComponentRefKind::Guide {
+                declaration: PlotGuideDeclaration::Group(group),
+                ..
+            } => Some(group),
+            _ => None,
+        }
+    }
+
+    /// Borrow the attached legend-entry declaration when this is a guide rail.
+    #[must_use]
+    pub fn get_legend_entry(&self) -> Option<&crate::guides::LegendEntry> {
+        match self.kind {
+            PlotComponentRefKind::Guide {
+                declaration: PlotGuideDeclaration::Entry(entry),
+                ..
+            } => Some(entry),
+            _ => None,
+        }
+    }
+
+    /// Borrow the attached legend-symbol declaration when this is a guide rail.
+    #[must_use]
+    pub fn get_legend_symbol(&self) -> Option<&crate::guides::LegendSymbol> {
+        match self.kind {
+            PlotComponentRefKind::Guide {
+                declaration: PlotGuideDeclaration::Symbol(symbol),
+                ..
+            } => Some(symbol),
+            _ => None,
         }
     }
 
@@ -380,7 +482,10 @@ impl PlotComponentRef<'_> {
     pub fn get_side(&self) -> Option<crate::coordinates::AxisSide> {
         match self.kind {
             PlotComponentRefKind::GridLines(_) => None,
-            PlotComponentRefKind::Element { side, .. } => Some(side),
+            PlotComponentRefKind::Element { side, .. }
+            | PlotComponentRefKind::Text { side, .. }
+            | PlotComponentRefKind::TextPanel { side, .. }
+            | PlotComponentRefKind::Guide { side, .. } => Some(side),
         }
     }
 
@@ -389,7 +494,10 @@ impl PlotComponentRef<'_> {
     pub fn get_gap(&self) -> f64 {
         match self.kind {
             PlotComponentRefKind::GridLines(_) => 0.0,
-            PlotComponentRefKind::Element { gap, .. } => gap,
+            PlotComponentRefKind::Element { gap, .. }
+            | PlotComponentRefKind::Text { gap, .. }
+            | PlotComponentRefKind::TextPanel { gap, .. }
+            | PlotComponentRefKind::Guide { gap, .. } => gap,
         }
     }
 }
@@ -397,8 +505,8 @@ impl PlotComponentRef<'_> {
 /// Borrowed ordered O(1) view of all Plot components in attachment order.
 ///
 /// The view retains only a borrow of the unique stored declarations and their
-/// compact declaration-order indices. It never copies element geometry or
-/// gridline configuration and never allocates a table: use [`Self::len`],
+/// compact declaration-order indices. It never copies geometry, prose, guides
+/// or gridline configuration and never allocates a table: use [`Self::len`],
 /// [`Self::is_empty`], [`Self::get`], [`Self::iter`], or `IntoIterator`.
 #[derive(Clone, Copy)]
 pub struct PlotComponents<'a> {
@@ -572,6 +680,222 @@ geometry_component!(
     crate::elements::Geometry2D,
 );
 
+impl TryFrom<crate::Text> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::Text) -> crate::Result<Self> {
+        crate::operation::check()?;
+        value.validate_content("plot text component")?;
+        Ok(Self {
+            kind: PlotComponentKind::Text {
+                declaration: value,
+                options: None,
+            },
+        })
+    }
+}
+
+impl TryFrom<&crate::Text> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::Text) -> crate::Result<Self> {
+        Self::try_from(value.clone())
+    }
+}
+
+impl TryFrom<crate::layout::TextPanel> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::layout::TextPanel) -> crate::Result<Self> {
+        crate::operation::check()?;
+        value.get_title().validate_content("text panel title")?;
+        value.get_body().validate_content("text panel body")?;
+        Ok(Self {
+            kind: PlotComponentKind::TextPanel {
+                declaration: value,
+                options: None,
+            },
+        })
+    }
+}
+
+impl TryFrom<&crate::layout::TextPanel> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::layout::TextPanel) -> crate::Result<Self> {
+        Self::try_from(value.clone())
+    }
+}
+
+const AUTHORED_GUIDE_ONLY: &str = "Plot component rails require independent authored legend declarations; native LegendRef requires an automatic legend baseline";
+
+fn validate_plot_guide_legend(legend: &crate::guides::Legend) -> crate::Result<()> {
+    use crate::guides::LegendSource;
+    crate::operation::check()?;
+    match legend.source() {
+        LegendSource::Groups(groups) => {
+            if groups.is_empty() {
+                return Err(crate::Error::Data(
+                    "Legend requires at least one group".into(),
+                ));
+            }
+            for (index, group) in groups.iter().enumerate() {
+                let prefix = format!("Plot legend group {index}");
+                group
+                    .validate()
+                    .map_err(|error| error.with_prefix(&prefix))?;
+                if group.has_native_reference() {
+                    return Err(crate::Error::Data(AUTHORED_GUIDE_ONLY.into())
+                        .with_prefix(&prefix));
+                }
+            }
+            Ok(())
+        }
+        LegendSource::Shared => Err(crate::Error::Data(
+            "cannot attach Legend::shared() as a Plot component rail: a shared legend requires its owning Canvas".into(),
+        )),
+        LegendSource::Panel(_) => Err(crate::Error::Data(
+            "cannot attach Legend::from_panel(...) as a Plot component rail: a routed legend requires its owning Canvas".into(),
+        )),
+    }
+}
+
+fn validate_plot_guide_group(group: &crate::guides::LegendGroup) -> crate::Result<()> {
+    crate::operation::check()?;
+    group.validate()?;
+    if group.has_native_reference() {
+        return Err(crate::Error::Data(AUTHORED_GUIDE_ONLY.into()));
+    }
+    Ok(())
+}
+
+fn validate_plot_guide_entry(entry: &crate::guides::LegendEntry) -> crate::Result<()> {
+    use crate::guides::LegendEntryContent;
+    crate::operation::check()?;
+    if entry.native_ref().is_some() {
+        return Err(crate::Error::Data(AUTHORED_GUIDE_ONLY.into()));
+    }
+    match &entry.content {
+        LegendEntryContent::Authored { label, symbol } => {
+            label.validate_content("legend entry label")?;
+            if symbol.0.is_empty() {
+                return Err(crate::Error::Data(
+                    "a legend symbol requires at least one part".into(),
+                ));
+            }
+            Ok(())
+        }
+        LegendEntryContent::Native(_) => Err(crate::Error::Data(AUTHORED_GUIDE_ONLY.into())),
+    }
+}
+
+fn validate_plot_guide_symbol(symbol: &crate::guides::LegendSymbol) -> crate::Result<()> {
+    crate::operation::check()?;
+    if symbol.0.is_empty() {
+        return Err(crate::Error::Data(
+            "a legend symbol requires at least one part".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_plot_guide_declaration(declaration: &PlotGuideDeclaration) -> crate::Result<()> {
+    match declaration {
+        PlotGuideDeclaration::Legend(legend) => validate_plot_guide_legend(legend),
+        PlotGuideDeclaration::Group(group) => validate_plot_guide_group(group),
+        PlotGuideDeclaration::Entry(entry) => validate_plot_guide_entry(entry),
+        PlotGuideDeclaration::Symbol(symbol) => validate_plot_guide_symbol(symbol),
+    }
+}
+
+impl TryFrom<crate::guides::Legend> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::guides::Legend) -> crate::Result<Self> {
+        validate_plot_guide_legend(&value)?;
+        Ok(Self {
+            kind: PlotComponentKind::Guide {
+                declaration: PlotGuideDeclaration::Legend(value),
+                options: None,
+            },
+        })
+    }
+}
+
+impl TryFrom<&crate::guides::Legend> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::guides::Legend) -> crate::Result<Self> {
+        Self::try_from(value.clone())
+    }
+}
+
+impl TryFrom<crate::guides::LegendGroup> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::guides::LegendGroup) -> crate::Result<Self> {
+        validate_plot_guide_group(&value)?;
+        Ok(Self {
+            kind: PlotComponentKind::Guide {
+                declaration: PlotGuideDeclaration::Group(value),
+                options: None,
+            },
+        })
+    }
+}
+
+impl TryFrom<&crate::guides::LegendGroup> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::guides::LegendGroup) -> crate::Result<Self> {
+        Self::try_from(value.clone())
+    }
+}
+
+impl TryFrom<crate::guides::LegendEntry> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::guides::LegendEntry) -> crate::Result<Self> {
+        validate_plot_guide_entry(&value)?;
+        Ok(Self {
+            kind: PlotComponentKind::Guide {
+                declaration: PlotGuideDeclaration::Entry(value),
+                options: None,
+            },
+        })
+    }
+}
+
+impl TryFrom<&crate::guides::LegendEntry> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::guides::LegendEntry) -> crate::Result<Self> {
+        Self::try_from(value.clone())
+    }
+}
+
+impl TryFrom<crate::guides::LegendSymbol> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::guides::LegendSymbol) -> crate::Result<Self> {
+        validate_plot_guide_symbol(&value)?;
+        Ok(Self {
+            kind: PlotComponentKind::Guide {
+                declaration: PlotGuideDeclaration::Symbol(value),
+                options: None,
+            },
+        })
+    }
+}
+
+impl TryFrom<&crate::guides::LegendSymbol> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::guides::LegendSymbol) -> crate::Result<Self> {
+        Self::try_from(value.clone())
+    }
+}
+
 impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
     type Error = crate::Error;
 
@@ -592,6 +916,53 @@ impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
                     },
                 })
             }
+            PlotComponentRefKind::Text {
+                declaration,
+                side,
+                gap,
+            } => {
+                crate::operation::check()?;
+                declaration.validate_content("plot text component")?;
+                let options = crate::layout::ComponentOptions::side(side).gap(gap)?;
+                Ok(Self {
+                    kind: PlotComponentKind::Text {
+                        declaration: declaration.clone(),
+                        options: Some(options),
+                    },
+                })
+            }
+            PlotComponentRefKind::TextPanel {
+                declaration,
+                side,
+                gap,
+            } => {
+                crate::operation::check()?;
+                declaration
+                    .get_title()
+                    .validate_content("text panel title")?;
+                declaration.get_body().validate_content("text panel body")?;
+                let options = crate::layout::ComponentOptions::side(side).gap(gap)?;
+                Ok(Self {
+                    kind: PlotComponentKind::TextPanel {
+                        declaration: declaration.clone(),
+                        options: Some(options),
+                    },
+                })
+            }
+            PlotComponentRefKind::Guide {
+                declaration,
+                side,
+                gap,
+            } => {
+                validate_plot_guide_declaration(declaration)?;
+                let options = crate::layout::ComponentOptions::side(side).gap(gap)?;
+                Ok(Self {
+                    kind: PlotComponentKind::Guide {
+                        declaration: declaration.clone(),
+                        options: Some(options),
+                    },
+                })
+            }
         }
     }
 }
@@ -607,6 +978,65 @@ impl TryFrom<&PlotComponentRef<'_>> for PlotComponent {
 #[derive(Clone)]
 pub(crate) struct PlotElementComponent {
     pub(crate) source: std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>,
+    pub(crate) side: crate::coordinates::AxisSide,
+    pub(crate) gap: f64,
+}
+
+#[derive(Clone)]
+pub(crate) enum PlotTextDeclaration {
+    Text(crate::Text),
+    Panel(crate::layout::TextPanel),
+}
+
+#[derive(Clone)]
+pub(crate) struct PlotTextSource {
+    pub(crate) declaration: PlotTextDeclaration,
+}
+
+impl PlotTextSource {
+    pub(crate) fn new(declaration: PlotTextDeclaration) -> Self {
+        Self { declaration }
+    }
+
+    pub(crate) fn prose(&self) -> crate::canvas::PanelProseRef<'_> {
+        match &self.declaration {
+            PlotTextDeclaration::Text(text) => crate::canvas::PanelProseRef::from_parts(None, text),
+            PlotTextDeclaration::Panel(panel) => {
+                crate::canvas::PanelProseRef::from_parts(Some(panel.get_title()), panel.get_body())
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct PlotTextComponent {
+    pub(crate) source: std::sync::Arc<PlotTextSource>,
+    pub(crate) side: crate::coordinates::AxisSide,
+    pub(crate) gap: f64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum PlotGuideDeclaration {
+    Legend(crate::guides::Legend),
+    Group(crate::guides::LegendGroup),
+    Entry(crate::guides::LegendEntry),
+    Symbol(crate::guides::LegendSymbol),
+}
+
+#[derive(Clone)]
+pub(crate) struct PlotGuideSource {
+    pub(crate) declaration: PlotGuideDeclaration,
+}
+
+impl PlotGuideSource {
+    pub(crate) fn new(declaration: PlotGuideDeclaration) -> Self {
+        Self { declaration }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct PlotGuideComponent {
+    pub(crate) source: std::sync::Arc<PlotGuideSource>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
 }
@@ -631,6 +1061,32 @@ impl SharedPayload {
                     },
                 })
             }
+            ComponentOrder::Text(index) => {
+                let component = self.text_components.get(index)?;
+                let kind = match &component.source.declaration {
+                    PlotTextDeclaration::Text(declaration) => PlotComponentRefKind::Text {
+                        declaration,
+                        side: component.side,
+                        gap: component.gap,
+                    },
+                    PlotTextDeclaration::Panel(declaration) => PlotComponentRefKind::TextPanel {
+                        declaration,
+                        side: component.side,
+                        gap: component.gap,
+                    },
+                };
+                Some(PlotComponentRef { kind })
+            }
+            ComponentOrder::Guide(index) => {
+                let component = self.guide_components.get(index)?;
+                Some(PlotComponentRef {
+                    kind: PlotComponentRefKind::Guide {
+                        declaration: &component.source.declaration,
+                        side: component.side,
+                        gap: component.gap,
+                    },
+                })
+            }
         }
     }
 }
@@ -649,6 +1105,8 @@ impl PlotElementComponent {
 pub(crate) enum ComponentOrder {
     GridLines(usize),
     Element(usize),
+    Text(usize),
+    Guide(usize),
 }
 
 #[derive(Clone, Default)]
@@ -748,6 +1206,8 @@ pub(crate) struct SharedPayload {
     pub(super) floating_axes: Vec<crate::coordinates::FloatingAxis>,
     pub(crate) grid_lines: Option<Box<PlotGridLines>>,
     pub(crate) element_components: Vec<PlotElementComponent>,
+    pub(crate) text_components: Vec<PlotTextComponent>,
+    pub(crate) guide_components: Vec<PlotGuideComponent>,
     pub(crate) component_order: Vec<ComponentOrder>,
     pub(crate) point_size: Option<PointSizeDeclaration>,
     pub(super) point_size_legend: bool,
@@ -896,6 +1356,8 @@ impl PlotDescription {
                 floating_axes: Vec::new(),
                 grid_lines: None,
                 element_components: Vec::new(),
+                text_components: Vec::new(),
+                guide_components: Vec::new(),
                 component_order: Vec::new(),
                 point_size: None,
                 point_size_legend: true,
@@ -1711,6 +2173,24 @@ impl PlotDescription {
 
     pub(crate) fn element_components_spec(&self) -> &[PlotElementComponent] {
         &self.payload.element_components
+    }
+
+    pub(crate) fn text_components_spec(&self) -> &[PlotTextComponent] {
+        &self.payload.text_components
+    }
+
+    pub(crate) fn guide_components_spec(&self) -> &[PlotGuideComponent] {
+        &self.payload.guide_components
+    }
+
+    pub(crate) fn component_order_spec(&self) -> &[ComponentOrder] {
+        &self.payload.component_order
+    }
+
+    pub(crate) fn has_rail_components(&self) -> bool {
+        !self.payload.element_components.is_empty()
+            || !self.payload.text_components.is_empty()
+            || !self.payload.guide_components.is_empty()
     }
 
     pub(crate) fn grid_lines_spec(&self) -> &[crate::coordinates::GridLines] {

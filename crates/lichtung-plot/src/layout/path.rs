@@ -23,6 +23,7 @@ pub(crate) enum PanelStep {
     Matrix(RawKey, RawKey),
     Marginal(MarginalRegion),
     Inset(usize),
+    ComponentRail(usize),
 }
 
 impl PanelStep {
@@ -36,6 +37,7 @@ impl PanelStep {
             Self::Matrix(x, y) => Self::Matrix(x.clone(), y.clone()),
             Self::Marginal(region) => Self::Marginal(*region),
             Self::Inset(slot) => Self::Inset(*slot),
+            Self::ComponentRail(rail) => Self::ComponentRail(*rail),
         })
     }
 }
@@ -99,6 +101,11 @@ impl PanelPath {
 
     pub(crate) fn free_panel(mut self, id: usize) -> Self {
         self.0.push(PanelStep::Free(id));
+        self
+    }
+
+    pub(crate) fn component_rail(mut self, index: usize) -> Self {
+        self.0.push(PanelStep::ComponentRail(index));
         self
     }
 

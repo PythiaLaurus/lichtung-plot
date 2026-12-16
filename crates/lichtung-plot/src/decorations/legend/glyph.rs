@@ -128,6 +128,14 @@ impl ImagePart {
 }
 
 impl BuildGlyph {
+    fn detached(&self) -> Self {
+        Self {
+            callback: self.callback.detached(),
+            content: Arc::clone(&self.content),
+            key: self.key.clone(),
+        }
+    }
+
     fn call(&self, metrics: &LegendMetrics, center: Point2D) -> Result<BuildCall> {
         let intrinsic = self.content.intrinsic;
         let natural = intrinsic.map(|bounds| (bounds.width(), bounds.height()));
@@ -241,6 +249,16 @@ impl PartialEq for Glyph {
 }
 
 impl Glyph {
+    pub(super) fn detached(&self) -> Self {
+        match self {
+            Self::Fill(style) => Self::Fill(style.clone()),
+            Self::Line(style) => Self::Line(style.clone()),
+            Self::Point(style) => Self::Point(style.clone()),
+            Self::Image(part) => Self::Image(part.clone()),
+            Self::Build(build) => Self::Build(build.detached()),
+        }
+    }
+
     pub(super) fn resolve(
         part: &SymbolPart,
         theme: &ResolvedTheme,
