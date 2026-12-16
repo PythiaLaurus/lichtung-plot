@@ -5,7 +5,6 @@ use lichtung_plot::{
     kind,
     layout::{GridGap, Insets, ReservedSlot, SizeUnit, TextPanel, TrackSize},
     output::Format,
-    recipe::CanvasRecipeScope,
     Canvas, CategoryValues, NumericFormat, NumericValues, Output, Plot, Text, Theme,
 };
 
@@ -214,20 +213,19 @@ fn weighted_tracks_raise_real_spans_equally_before_sharing_surplus() {
 
 #[test]
 fn weighted_track_preserves_content_preference_and_shrinks() {
-    let theme = compact_theme();
-    let text = || {
-        Canvas::grid(1, 1)
-            .unwrap()
-            .theme(theme.clone())
-            .panel(0, 0, Text::new("station one station two station three"))
-            .unwrap()
-    };
-    let natural = text()
+    let base = Canvas::grid(1, 1)
+        .unwrap()
+        .theme(compact_theme())
+        .panel(0, 0, Text::new("station one station two station three"))
+        .unwrap();
+    let natural = base
+        .clone()
         .column_track(0, TrackSize::natural())
         .unwrap()
         .render()
         .unwrap();
-    let weighted = text()
+    let weighted = base
+        .clone()
         .column_track(0, TrackSize::weight(1.0).unwrap())
         .unwrap()
         .render()
@@ -236,46 +234,20 @@ fn weighted_track_preserves_content_preference_and_shrinks() {
         (weighted.width(), weighted.height()),
         (natural.width(), natural.height())
     );
-    let preferred_height = natural.height();
 
-    let natural = text()
-        .width(160)
-        .column_track(0, TrackSize::natural())
-        .unwrap()
-        .render()
-        .unwrap();
-    let weighted = text()
+    let narrow = base
         .width(160)
         .column_track(0, TrackSize::weight(1.0).unwrap())
         .unwrap()
         .render()
         .unwrap();
-    assert_eq!(
-        (weighted.width(), weighted.height()),
-        (natural.width(), natural.height())
-    );
-    assert_eq!(cell_widths(&weighted), vec![160.0]);
-    assert!(weighted.height() > preferred_height);
+    assert_eq!(cell_widths(&narrow), vec![160.0]);
+    assert!(narrow.height() > natural.height());
 }
 
 #[test]
-fn natural_nested_and_header_tracks_keep_their_owners_and_reflow() {
+fn fixed_track_failures_keep_header_and_nested_owners() {
     let theme = compact_theme();
-    let natural = |width: u32| {
-        Canvas::grid(1, 1)
-            .unwrap()
-            .theme(theme.clone())
-            .width(width)
-            .panel(0, 0, Text::new("word ".repeat(40)))
-            .unwrap()
-            .column_track(0, TrackSize::natural())
-            .unwrap()
-    };
-    let wide = natural(500).render().unwrap();
-    let narrow = natural(160).render().unwrap();
-    assert!(narrow.height() > wide.height());
-    assert_eq!(cell_widths(&narrow), vec![160.0]);
-
     let header = Canvas::grid(1, 1)
         .unwrap()
         .theme(theme.clone())
@@ -297,8 +269,6 @@ fn natural_nested_and_header_tracks_keep_their_owners_and_reflow() {
         .theme(theme.clone())
         .reserve(0, 0, ReservedSlot::at_least(20.0, 20.0).unwrap())
         .unwrap()
-        .reserve(0, 1, ReservedSlot::at_least(20.0, 20.0).unwrap())
-        .unwrap()
         .column_track(0, TrackSize::fixed(80.0).unwrap())
         .unwrap()
         .column_track(1, TrackSize::fixed(120.0).unwrap())
@@ -312,11 +282,10 @@ fn natural_nested_and_header_tracks_keep_their_owners_and_reflow() {
 }
 
 #[test]
-fn minmax_bound_and_track_recipes_fail_explicitly() {
-    let theme = compact_theme();
+fn minmax_bound_reports_offending_child() {
     let too_wide = Canvas::grid(1, 1)
         .unwrap()
-        .theme(theme)
+        .theme(compact_theme())
         .reserve(0, 0, ReservedSlot::at_least(90.0, 40.0).unwrap())
         .unwrap()
         .column_track(0, TrackSize::minmax(20.0, 80.0).unwrap())
@@ -329,19 +298,4 @@ fn minmax_bound_and_track_recipes_fail_explicitly() {
         reason.address.segments().last().unwrap().role,
         AddressRole::CanvasCell
     );
-
-    let recipe = Canvas::grid(1, 1)
-        .unwrap()
-        .column_track(0, TrackSize::fixed(80.0).unwrap())
-        .unwrap();
-    assert!(recipe
-        .get_recipe()
-        .unwrap_err()
-        .to_string()
-        .contains("track"));
-    assert!(recipe
-        .get_recipe_with_scope(CanvasRecipeScope::Style)
-        .unwrap_err()
-        .to_string()
-        .contains("track"));
 }

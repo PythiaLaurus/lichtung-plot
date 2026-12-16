@@ -206,7 +206,8 @@ Natural dimension uses preferred/content vector, not surplus up to a bound.
 
 Canvas `row_track` and `column_track` replace an undeclared track's ordinary
 content-stretching behavior with one `TrackSize`; constructors are the only way to
-form valid declarations. `natural` keeps content hard and preferred sizes without
+form valid declarations. Declarations are sparse per axis and copy-on-write shared
+across Canvas clones, so an undeclared axis allocates no track table. `natural` keeps content hard and preferred sizes without
 absorbing surplus; `fixed(px)` holds one exact minimum/preferred/maximum;
 `minmax(min,max)` bounds a content-preferred track and caps soft demand;
 `weight(w)` is content-sized too—it keeps measured preferences and shrinks toward

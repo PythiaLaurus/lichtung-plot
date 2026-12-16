@@ -11,9 +11,7 @@ use crate::layout::kernel::{
     FreeAxisRequirement, GridRequirement, TrackSizing, TrackSpec,
 };
 use crate::layout::text::placement;
-use crate::layout::{
-    AddressRole, ComponentAddress, PixelRect, PositionComponent, TrackSize, TrackSizeKind,
-};
+use crate::layout::{AddressRole, ComponentAddress, PixelRect, PositionComponent, TrackSizeKind};
 use crate::orchestrator::registration::PlotRegistration;
 use crate::orchestrator::root::CanvasHeaderRole;
 use crate::render::backend::PlacedText;
@@ -58,34 +56,37 @@ fn check_cancellation(index: usize) -> Result<(), Error> {
 }
 
 fn base_track_specs(
-    declarations: &[Option<TrackSize>],
+    declarations: &super::TrackDeclarations,
     count: usize,
     owner: &str,
 ) -> Result<Vec<TrackSpec>, Error> {
+    let legacy = TrackSpec {
+        min: 0,
+        preferred: 0,
+        max: None,
+        flexible: false,
+        sizing: TrackSizing::Legacy,
+        weight: 0.0,
+    };
     let mut specs = Vec::new();
     fit::reserve(&mut specs, count, owner)?;
     for index in 0..count {
         check_cancellation(index)?;
-        let legacy = TrackSpec {
-            min: 0,
-            preferred: 0,
-            max: None,
-            flexible: false,
-            sizing: TrackSizing::Legacy,
-            weight: 0.0,
-        };
-        let spec = match declarations
-            .get(index)
-            .copied()
-            .flatten()
-            .map(TrackSize::kind)
-        {
-            None => legacy,
-            Some(TrackSizeKind::Natural) => TrackSpec {
+        specs.push(legacy);
+    }
+    for (position, &(index, size)) in declarations.entries().iter().enumerate() {
+        check_cancellation(position)?;
+        if index >= count {
+            return Err(Error::Render(
+                format!("{owner}: track declaration {index} lies outside the axis").into(),
+            ));
+        }
+        let spec = match size.kind() {
+            TrackSizeKind::Natural => TrackSpec {
                 sizing: TrackSizing::Natural,
                 ..legacy
             },
-            Some(TrackSizeKind::Fixed(css_px)) => {
+            TrackSizeKind::Fixed(css_px) => {
                 let size = nearest_spatial_quanta(css_px)?;
                 TrackSpec {
                     min: size,
@@ -95,12 +96,12 @@ fn base_track_specs(
                     ..legacy
                 }
             }
-            Some(TrackSizeKind::Weight(weight)) => TrackSpec {
+            TrackSizeKind::Weight(weight) => TrackSpec {
                 sizing: TrackSizing::Weight,
                 weight,
                 ..legacy
             },
-            Some(TrackSizeKind::MinMax { minimum, maximum }) => {
+            TrackSizeKind::MinMax { minimum, maximum } => {
                 let min = nearest_spatial_quanta(minimum)?;
                 let max = nearest_spatial_quanta(maximum)?;
                 if min > max {
@@ -117,7 +118,7 @@ fn base_track_specs(
                 }
             }
         };
-        specs.push(spec);
+        specs[index] = spec;
     }
     Ok(specs)
 }
@@ -2290,8 +2291,8 @@ fn measure(
         "Canvas column tracks",
     )?;
     let row_base = base_track_specs(&root.canvas().row_tracks, rows, "Canvas row tracks")?;
-    let column_require_full = root.canvas().column_tracks.iter().all(Option::is_none);
-    let row_require_full = root.canvas().row_tracks.iter().all(Option::is_none);
+    let column_require_full = root.canvas().column_tracks.is_empty();
+    let row_require_full = root.canvas().row_tracks.is_empty();
     // A single ruler may already exceed the entire available track span.
     // Keep that miss at the offending declaration; joint shortages remain
     // grid conflicts.

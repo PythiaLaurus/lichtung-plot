@@ -791,6 +791,100 @@ fn validate_header_overlap(
     Ok(())
 }
 
+/// Sparse per-axis track declarations shared across Canvas clones until edited.
+#[derive(Clone, Default)]
+pub(crate) struct TrackDeclarations {
+    entries: Option<Arc<Vec<(usize, crate::layout::TrackSize)>>>,
+}
+
+impl TrackDeclarations {
+    const fn empty() -> Self {
+        Self { entries: None }
+    }
+
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.entries.is_none()
+    }
+
+    pub(crate) fn entries(&self) -> &[(usize, crate::layout::TrackSize)] {
+        self.entries.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    fn get(&self, index: usize) -> Option<crate::layout::TrackSize> {
+        let entries = self.entries.as_deref()?;
+        let position = entries
+            .binary_search_by_key(&index, |&(entry, _)| entry)
+            .ok()?;
+        Some(entries[position].1)
+    }
+
+    fn unique(
+        &mut self,
+        owner: &str,
+    ) -> Result<&mut Vec<(usize, crate::layout::TrackSize)>, Error> {
+        let slot = self
+            .entries
+            .as_mut()
+            .ok_or_else(|| Error::Render(format!("{owner}: missing declaration storage").into()))?;
+        if Arc::strong_count(slot) != 1 {
+            let source = slot.as_ref();
+            let mut copy = Vec::new();
+            crate::layout::fit::reserve(&mut copy, source.len(), owner)?;
+            copy.extend_from_slice(source);
+            *slot = Arc::new(copy);
+        }
+        Arc::get_mut(slot)
+            .ok_or_else(|| Error::Render(format!("{owner}: shared declaration storage").into()))
+    }
+
+    fn declare(
+        &mut self,
+        index: usize,
+        size: crate::layout::TrackSize,
+        owner: &str,
+    ) -> Result<(), Error> {
+        crate::operation::check()?;
+        if self.entries.is_none() {
+            let mut entries = Vec::new();
+            crate::layout::fit::reserve(&mut entries, 1, owner)?;
+            entries.push((index, size));
+            self.entries = Some(Arc::new(entries));
+            return Ok(());
+        }
+        let entries = self.unique(owner)?;
+        match entries.binary_search_by_key(&index, |&(entry, _)| entry) {
+            Ok(position) => entries[position].1 = size,
+            Err(position) => {
+                crate::layout::fit::reserve_growth(entries, 1, owner)?;
+                entries.insert(position, (index, size));
+            }
+        }
+        Ok(())
+    }
+
+    fn clear(&mut self, index: usize, owner: &str) -> Result<(), Error> {
+        if self.get(index).is_none() {
+            return Ok(());
+        }
+        if self
+            .entries
+            .as_deref()
+            .is_some_and(|entries| entries.len() == 1)
+        {
+            self.entries = None;
+            return Ok(());
+        }
+        let entries = self.unique(owner)?;
+        if let Ok(position) = entries.binary_search_by_key(&index, |&(entry, _)| entry) {
+            entries.remove(position);
+        }
+        if entries.is_empty() {
+            self.entries = None;
+        }
+        Ok(())
+    }
+}
+
 /// A typed grid of independently configured charts rendered on one canvas.
 ///
 /// Canvas owns one root theme, which defaults to [`Theme::publication`]. Plots
@@ -804,8 +898,8 @@ pub struct Canvas {
     guide_text_layouts: [Option<crate::text::TextLayout>; 3],
     rows: usize,
     columns: usize,
-    row_tracks: Vec<Option<crate::layout::TrackSize>>,
-    column_tracks: Vec<Option<crate::layout::TrackSize>>,
+    row_tracks: TrackDeclarations,
+    column_tracks: TrackDeclarations,
     x_cuts: Vec<crate::layout::PositionComponent>,
     y_cuts: Vec<crate::layout::PositionComponent>,
     placements: Arc<placement::Placements>,
@@ -856,8 +950,8 @@ impl Canvas {
             rows: 0,
             guide_text_layouts: [None, None, None],
             columns: 0,
-            row_tracks: Vec::new(),
-            column_tracks: Vec::new(),
+            row_tracks: TrackDeclarations::empty(),
+            column_tracks: TrackDeclarations::empty(),
             x_cuts: Vec::new(),
             y_cuts: Vec::new(),
             placements: Arc::new(placement::Placements::free()),
@@ -892,25 +986,16 @@ impl Canvas {
                 "canvas grid rows and columns must both be greater than zero".into(),
             ));
         }
-        let mut row_tracks = Vec::new();
-        crate::layout::fit::reserve(&mut row_tracks, rows, "Canvas row track declarations")?;
-        row_tracks.resize(rows, None);
-        let mut column_tracks = Vec::new();
-        crate::layout::fit::reserve(
-            &mut column_tracks,
-            columns,
-            "Canvas column track declarations",
-        )?;
-        column_tracks.resize(columns, None);
+        let placements = Arc::new(placement::Placements::new(rows, columns)?);
         Ok(Self {
             rows,
             guide_text_layouts: [None, None, None],
             columns,
-            row_tracks,
-            column_tracks,
+            row_tracks: TrackDeclarations::empty(),
+            column_tracks: TrackDeclarations::empty(),
             x_cuts: Vec::new(),
             y_cuts: Vec::new(),
-            placements: Arc::new(placement::Placements::new(rows, columns)?),
+            placements,
             slot_placements: Arc::new(Vec::new()),
             theme: None,
             default_theme: Theme::captured_default(),
@@ -1027,7 +1112,8 @@ impl Canvas {
                 .into(),
             ));
         }
-        self.column_tracks[index] = Some(size);
+        self.column_tracks
+            .declare(index, size, "Canvas column track declarations")?;
         Ok(self)
     }
 
@@ -1059,25 +1145,25 @@ impl Canvas {
                 .into(),
             ));
         }
-        self.row_tracks[index] = Some(size);
+        self.row_tracks
+            .declare(index, size, "Canvas row track declarations")?;
         Ok(self)
     }
 
-    pub(crate) fn has_track_declarations(&self) -> bool {
-        self.row_tracks.iter().any(Option::is_some)
-            || self.column_tracks.iter().any(Option::is_some)
+    pub(crate) const fn has_track_declarations(&self) -> bool {
+        !self.row_tracks.is_empty() || !self.column_tracks.is_empty()
     }
 
     /// Read the declared sizing policy of one zero-based column track.
     #[must_use]
     pub fn get_column_track(&self, index: usize) -> Option<crate::layout::TrackSize> {
-        self.column_tracks.get(index).copied().flatten()
+        self.column_tracks.get(index)
     }
 
     /// Read the declared sizing policy of one zero-based row track.
     #[must_use]
     pub fn get_row_track(&self, index: usize) -> Option<crate::layout::TrackSize> {
-        self.row_tracks.get(index).copied().flatten()
+        self.row_tracks.get(index)
     }
 
     /// Clear one declared column-track policy, restoring ordinary track behavior.
@@ -1087,7 +1173,7 @@ impl Canvas {
                 "Canvas::free() has no grid columns for clear_column_track()".into(),
             ));
         }
-        let Some(track) = self.column_tracks.get_mut(index) else {
+        if index >= self.columns {
             return Err(Error::Data(
                 format!(
                     "Canvas clear_column_track index {index} out of bounds (canvas has {} columns)",
@@ -1095,8 +1181,9 @@ impl Canvas {
                 )
                 .into(),
             ));
-        };
-        *track = None;
+        }
+        self.column_tracks
+            .clear(index, "Canvas column track declarations")?;
         Ok(self)
     }
 
@@ -1107,7 +1194,7 @@ impl Canvas {
                 "Canvas::free() has no grid rows for clear_row_track()".into(),
             ));
         }
-        let Some(track) = self.row_tracks.get_mut(index) else {
+        if index >= self.rows {
             return Err(Error::Data(
                 format!(
                     "Canvas clear_row_track index {index} out of bounds (canvas has {} rows)",
@@ -1115,8 +1202,9 @@ impl Canvas {
                 )
                 .into(),
             ));
-        };
-        *track = None;
+        }
+        self.row_tracks
+            .clear(index, "Canvas row track declarations")?;
         Ok(self)
     }
 
@@ -2734,13 +2822,13 @@ impl Canvas {
             }
         }
         let _ = self.reconcile_all_scale_groups(&self.scale_groups)?;
-        if !self.x_cuts.is_empty() && self.column_tracks.iter().any(Option::is_some) {
+        if !self.x_cuts.is_empty() && !self.column_tracks.is_empty() {
             return Err(Error::Data(
                 "Canvas column track declarations conflict with declared x_cuts; split cut positions are fixed"
                     .into(),
             ));
         }
-        if !self.y_cuts.is_empty() && self.row_tracks.iter().any(Option::is_some) {
+        if !self.y_cuts.is_empty() && !self.row_tracks.is_empty() {
             return Err(Error::Data(
                 "Canvas row track declarations conflict with declared y_cuts; split cut positions are fixed"
                     .into(),
