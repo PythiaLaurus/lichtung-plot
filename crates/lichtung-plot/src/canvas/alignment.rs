@@ -197,29 +197,42 @@ impl Canvas {
     /// consuming this Canvas on error.
     pub fn clear_alignment_in_place(&mut self, axis: &AxisRef) -> Result<(), Error> {
         alignment_axis_index(axis)?;
-        let Some(store) = self.alignments.as_ref() else {
+        let Some(store) = self.alignments.as_mut() else {
             return Ok(());
         };
-        if !store.iter().any(|group| &group.axis == axis) {
+        let len = store.len();
+        let remove = store.iter().filter(|group| &group.axis == axis).count();
+        if remove == 0 {
             return Ok(());
         }
-        if store.iter().all(|group| &group.axis == axis) {
+        if remove == len {
             self.alignments = None;
             return Ok(());
         }
-        let store = self.alignments.as_mut().expect("alignment store");
-        let groups = Arc::make_mut(store);
-        groups.retain(|group| &group.axis != axis);
+        if let Some(groups) = Arc::get_mut(store) {
+            groups.retain(|group| &group.axis != axis);
+            return Ok(());
+        }
+        let remaining = len - remove;
+        let mut groups = Vec::new();
+        crate::layout::fit::reserve(&mut groups, remaining, "Canvas alignment declarations")?;
+        for group in store.iter() {
+            crate::operation::check()?;
+            if &group.axis != axis {
+                groups.push(group.clone());
+            }
+        }
+        *store = Arc::new(groups);
         Ok(())
     }
 
-    /// Remove all declared Canvas axis-alignment groups for `axis`.
-    #[must_use]
-    pub fn clear_alignment(mut self, axis: &AxisRef) -> Self {
-        if self.clear_alignment_in_place(axis).is_err() {
-            return self;
-        }
-        self
+    /// Remove all declared Canvas axis-alignment groups for a primary `axis`.
+    ///
+    /// Secondary and floating axes return a data error without changing this
+    /// Canvas.
+    pub fn clear_alignment(mut self, axis: &AxisRef) -> Result<Self, Error> {
+        self.clear_alignment_in_place(axis)?;
+        Ok(self)
     }
 
     pub(crate) fn validate_alignments(&self) -> Result<(), Error> {

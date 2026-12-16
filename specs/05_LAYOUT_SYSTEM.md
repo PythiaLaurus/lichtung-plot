@@ -2737,7 +2737,8 @@ replacing an aligned free or grid member rejects before commit like
 `range_group` dependencies; editing independent non-members remains allowed.
 `alignments()` borrows the declared `AlignmentGroup` values (`axis()` and
 canonical direct `panels()`) in declaration order; `clear_alignments()` clears
-all declarations and `clear_alignment(axis)` clears the matching primary axis.
+all declarations and `clear_alignment(axis)` clears the matching primary axis,
+returning an error for secondary or floating axes.
 Alignment changes geometry only: members retain their complete scientific domains, ticks,
 directions, transforms and labels. X aligns both left and right actual
 plot-area edges; Y aligns both top and bottom edges. Grid cells, spanning
