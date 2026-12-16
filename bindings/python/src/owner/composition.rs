@@ -81,6 +81,21 @@ fn native_content(
     if let Ok(panel) = value.extract::<PyRef<'_, crate::values::text_owners::PyTextPanel>>() {
         return Ok(Some((CompositionSource::from(&panel.native), Vec::new())));
     }
+    if let Ok(axis) = value.cast::<crate::values::numeric::PyAxis>() {
+        let (native, roots) = axis.get().composition_snapshot(py)?;
+        let source = CompositionSource::try_from(native).map_err(crate::native_error)?;
+        return Ok(Some((source, roots)));
+    }
+    if let Ok(ticks) = value.cast::<crate::values::numeric::PyTicks>() {
+        let (native, roots) = ticks.try_borrow()?.composition_snapshot(py)?;
+        let source = CompositionSource::try_from(native).map_err(crate::native_error)?;
+        return Ok(Some((source, roots)));
+    }
+    if value.is_instance_of::<crate::values::numeric::PyGridLines>() {
+        return Err(crate::data_error(
+            "GridLines placement is not yet supported; attach it to a Plot with Plot.component",
+        ));
+    }
     Ok(None)
 }
 

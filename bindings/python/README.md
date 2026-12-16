@@ -632,6 +632,14 @@ the anchor and retiring them when replaced. Marks and bands, including hidden
 label variants, expose the same `axis_tick` hits through
 `Canvas.render_for_picking()`.
 
+Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
+`compose(...)` and `Placement` directly, including `at`, `box` and reserved
+`slot` targets. They keep structured exact labels, snapshot and pin callback
+roots during work, preserve original exceptions, and release locator/formatter
+roots after freezing so readback and exports do not rerun callbacks. Borrowed
+`Axis.from_panel(...)`, `GridLines` and standalone axis placement recipes are
+rejected in composition.
+
 `Axis.from_panel(path, axis)` borrows one placed Plot's primary numeric,
 categorical or temporal axis (`"x"`, `"y"`, `AxisRef.x()`, `AxisRef.y()`) or a
 numeric or temporal secondary axis (`AxisRef.secondary(side, index)`) using a

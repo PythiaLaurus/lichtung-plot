@@ -3905,11 +3905,17 @@ accounts for the actual fixed-label overhangs and internal label spacing;
 explicit constraints use the real target span and return the axis `Tick` fit
 miss when hard requirements cannot fit, while explicit `fit` freezes the
 natural plan and scales it once as fixed content. Placements inherit the actual
-parent Canvas theme or Publication. Borrowed `Axis::from_panel` / `Ticks`
-placements and `projection_from` are explicitly rejected pending their
-supplier contract, and portable independent-axis placement recipes explicitly
-reject pending the unified 36a declaration codec; `GridLines` placement and
-Python bindings are outside this standalone path.
+parent Canvas theme or Publication. Python `coordinates.Axis` and `Ticks`
+bindings supply the same standalone declarations to `compose(base, ...)`,
+receiver compose, `Placement` and editable Canvas reserved-slot placements.
+Capture snapshots authored structured exact labels and callback roots; working
+operations pin that snapshot, original exceptions propagate unchanged, and
+frozen outputs release locator/formatter roots and replay readback and exports
+without re-running callbacks. Borrowed `Axis::from_panel` / `Ticks` (including
+Python `Axis.from_panel`) placements and `projection_from` are explicitly
+rejected by Rust pending their supplier contract, `GridLines` placement is
+explicitly rejected by Rust, and portable independent-axis placement recipes
+are explicitly rejected by Rust pending the unified 36a declaration codec.
 
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its

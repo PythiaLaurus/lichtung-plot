@@ -137,6 +137,14 @@ with original-type `.window` readback, and `SecondaryAxis.ticks(...)` accepts
 `(position, str | Text)` pairs with numeric or exact temporal positions (Full
 recipes still explicitly reject non-literal rich secondary ticks; floating axes
 are unchanged).
+Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
+`compose(...)` and `Placement` directly, including `at`, `box` and reserved
+`slot` targets. They retain structured exact labels, snapshot and pin callback
+roots during work, propagate original exceptions unchanged, and release
+locator/formatter roots after freezing so readback and exports do not rerun
+callbacks. Borrowed `Axis.from_panel(...)`, `GridLines` and standalone axis
+placement recipes are explicitly rejected in composition (see
+`specs/05_LAYOUT_SYSTEM.md`).
 `coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture plot
 gridlines from independent or borrowed axes (`get_axis()` returns the original
 declaration with the same generic type and `is_minor` is read-only). Attach one
