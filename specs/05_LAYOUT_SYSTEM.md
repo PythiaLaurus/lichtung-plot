@@ -2907,8 +2907,9 @@ scientific window, including the union of automatic mark-ink feedback
 expansions across all mounted members while preserving each panel's projection
 and layout. `Ticks` additionally shares generated major and minor positions
 and formatting: each actual mounted group, axis and assigned view generates one
-shared automatic tick plan with a shared numeric owner at the tightest
-available span, and each panel consumes that plan in its own layout. Same local
+shared automatic tick plan with a shared numeric owner at the tightest actual
+plot-area span (including data aspect), and each panel consumes that plan in
+its own layout. Same local
 names/indices across subgrids and repeated mounts remain independent, and
 parent-level groups are unchanged. Cross-level `PanelPath` members are not
 admitted.

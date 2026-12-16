@@ -565,7 +565,8 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                     self.base.source.temporal.as_ref(),
                 );
                 let operation = binding.operation;
-                let (plan, values) = group.resolve_major(
+                let (plan, values) = group.major.resolve(
+                    &group.owner,
                     view,
                     |owner| -> std::result::Result<
                         (

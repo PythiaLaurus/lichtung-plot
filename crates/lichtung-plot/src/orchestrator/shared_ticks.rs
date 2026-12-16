@@ -1,12 +1,15 @@
 //! One operation-local shared tick view per actual Canvas group and axis.
 
-use std::sync::{Arc, Mutex};
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::coordinates::time::{PreparedTemporalAxis, TemporalKind};
-use crate::coordinates::AxisRef;
+use crate::coordinates::{AxisRef, AxisValue};
 use crate::layout::fit::PlanError;
-use crate::layout::{NumericTickPlan, RangeProvenance};
+use crate::layout::{NumericTickPlan, RangeProvenance, TickSource};
 use crate::numeric::context::OwnerInfo;
+use crate::numeric::operand::Operand;
+use crate::numeric::set::FormattedSet;
 use crate::orchestrator::registration::{PlotOccurrenceId, PlotRegistrationBuild};
 use crate::{Error, Result};
 
@@ -88,7 +91,7 @@ impl SharedMinorView {
 pub(crate) struct SharedMinorPlan {
     pub(crate) positions: Vec<f64>,
     pub(crate) labels: Vec<String>,
-    pub(crate) numeric: Option<Arc<crate::numeric::set::FormattedSet>>,
+    pub(crate) numeric: Option<Arc<FormattedSet>>,
     pub(crate) source_indices: Option<Vec<usize>>,
 }
 
@@ -96,63 +99,189 @@ pub(crate) struct SharedMinorPlan {
 pub(crate) struct SecondaryTickPlan {
     pub(crate) positions: Vec<f64>,
     pub(crate) labels: Vec<String>,
-    pub(crate) numeric: Option<Arc<crate::numeric::set::FormattedSet>>,
-    pub(crate) operands: Vec<crate::numeric::operand::Operand>,
+    pub(crate) numeric: Option<Arc<FormattedSet>>,
+    pub(crate) operands: Vec<Operand>,
     pub(crate) source_indices: Vec<usize>,
-    pub(crate) source: crate::layout::TickSource,
+    pub(crate) source: TickSource,
+}
+
+impl SecondaryTickPlan {
+    pub(crate) fn try_copy(&self) -> Result<Self> {
+        Ok(Self {
+            positions: crate::data::source::collect_source(self.positions.iter().copied().map(Ok))?,
+            labels: crate::data::source::collect_source(
+                self.labels
+                    .iter()
+                    .map(|label| crate::data::source::copy_source_string(label)),
+            )?,
+            numeric: self.numeric.clone(),
+            operands: crate::data::source::collect_source(self.operands.iter().cloned().map(Ok))?,
+            source_indices: crate::data::source::collect_source(
+                self.source_indices.iter().copied().map(Ok),
+            )?,
+            source: self.source,
+        })
+    }
 }
 
 impl SharedMinorPlan {
-    pub(crate) fn from_records(records: crate::layout::panel::MinorRecords) -> Self {
-        let positions = records.ticks.iter().map(|tick| tick.position).collect();
-        let labels = records.ticks.into_iter().map(|tick| tick.label).collect();
-        Self {
+    pub(crate) fn from_records(records: crate::layout::panel::MinorRecords) -> Result<Self> {
+        let positions = crate::data::source::collect_source(
+            records.ticks.iter().map(|tick| Ok(tick.position)),
+        )?;
+        let labels = crate::data::source::collect_source(
+            records.ticks.into_iter().map(|tick| Ok(tick.label)),
+        )?;
+        Ok(Self {
             positions,
             labels,
             numeric: records.numeric,
             source_indices: records.source_indices,
-        }
+        })
     }
 
-    pub(crate) fn into_records(self) -> crate::layout::panel::MinorRecords {
-        let ticks = self
-            .positions
-            .into_iter()
-            .zip(self.labels)
-            .map(|(position, label)| crate::layout::AxisTick::new(position, label))
-            .collect();
-        crate::layout::panel::MinorRecords {
+    pub(crate) fn try_copy(&self) -> Result<Self> {
+        Ok(Self {
+            positions: crate::data::source::collect_source(self.positions.iter().copied().map(Ok))?,
+            labels: crate::data::source::collect_source(
+                self.labels
+                    .iter()
+                    .map(|label| crate::data::source::copy_source_string(label)),
+            )?,
+            numeric: self.numeric.clone(),
+            source_indices: self
+                .source_indices
+                .as_ref()
+                .map(|indices| crate::data::source::collect_source(indices.iter().copied().map(Ok)))
+                .transpose()?,
+        })
+    }
+
+    pub(crate) fn into_records(self) -> Result<crate::layout::panel::MinorRecords> {
+        let ticks = crate::data::source::collect_source(
+            self.positions
+                .into_iter()
+                .zip(self.labels)
+                .map(|(position, label)| Ok(crate::layout::AxisTick::new(position, label))),
+        )?;
+        Ok(crate::layout::panel::MinorRecords {
             ticks,
             numeric: self.numeric,
             source_indices: self.source_indices,
-        }
+        })
+    }
+}
+
+pub(crate) trait SharedCacheValue: Sized {
+    fn try_copy(&self) -> Result<Self>;
+}
+
+impl SharedCacheValue for (NumericTickPlan, Vec<AxisValue>) {
+    fn try_copy(&self) -> Result<Self> {
+        Ok((
+            self.0.try_copy()?,
+            crate::data::source::collect_source(self.1.iter().cloned().map(Ok))?,
+        ))
+    }
+}
+
+impl SharedCacheValue for SharedMinorPlan {
+    fn try_copy(&self) -> Result<Self> {
+        SharedMinorPlan::try_copy(self)
+    }
+}
+
+impl SharedCacheValue for SecondaryTickPlan {
+    fn try_copy(&self) -> Result<Self> {
+        SecondaryTickPlan::try_copy(self)
     }
 }
 
 #[derive(Debug)]
-struct MajorEntry {
-    view: SharedTickView,
-    ticks: NumericTickPlan,
-    temporal_values: Vec<crate::coordinates::AxisValue>,
+pub(crate) struct SharedTickCache<K, V> {
+    entries: Mutex<Vec<(K, V)>>,
 }
 
-#[derive(Debug)]
-struct MinorEntry {
-    view: SharedMinorView,
-    plan: SharedMinorPlan,
+impl<K, V> SharedTickCache<K, V> {
+    fn new() -> Self {
+        Self {
+            entries: Mutex::new(Vec::new()),
+        }
+    }
 }
 
-#[derive(Debug)]
-struct SecondaryEntry {
-    view: SharedTickView,
-    plan: SecondaryTickPlan,
+fn cache_lock<T>(
+    entries: &Mutex<Vec<T>>,
+) -> std::result::Result<MutexGuard<'_, Vec<T>>, PlanError> {
+    entries.lock().map_err(|_| {
+        PlanError::Fatal(Error::Render(
+            "shared tick cache synchronization failed".into(),
+        ))
+    })
 }
 
-#[derive(Debug, Default)]
-struct SharedTickCache {
-    major: Vec<MajorEntry>,
-    minor: Vec<MinorEntry>,
-    secondary: Vec<SecondaryEntry>,
+impl<K: Copy + PartialEq, V: SharedCacheValue> SharedTickCache<K, V> {
+    pub(crate) fn resolve(
+        &self,
+        owner: &OwnerInfo,
+        view: K,
+        generate: impl FnOnce(&OwnerInfo) -> std::result::Result<V, PlanError>,
+    ) -> std::result::Result<V, PlanError> {
+        {
+            let entries = cache_lock(&self.entries)?;
+            if let Some((_, cached)) = entries.iter().find(|(cached, _)| *cached == view) {
+                return cached.try_copy().map_err(PlanError::Fatal);
+            }
+        }
+        crate::operation::check().map_err(PlanError::Fatal)?;
+        let generated = generate(owner)?;
+        let mut entries = cache_lock(&self.entries)?;
+        if let Some((_, cached)) = entries.iter().find(|(cached, _)| *cached == view) {
+            return cached.try_copy().map_err(PlanError::Fatal);
+        }
+        let stored = generated.try_copy().map_err(PlanError::Fatal)?;
+        crate::data::source::reserve_source(&mut entries, 1).map_err(PlanError::Fatal)?;
+        entries.push((view, stored));
+        Ok(generated)
+    }
+}
+
+struct ScopeText {
+    value: String,
+    error: Option<Error>,
+}
+
+impl std::fmt::Write for ScopeText {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        if let Err(error) = crate::data::source::reserve_source_string(&mut self.value, text.len())
+        {
+            self.error = Some(error);
+            return Err(std::fmt::Error);
+        }
+        self.value.push_str(text);
+        Ok(())
+    }
+}
+
+fn shared_owner_scope(
+    axis: &AxisRef,
+    prefix_address: &crate::layout::ComponentAddress,
+    ordinal: usize,
+) -> Result<String> {
+    let mut text = ScopeText {
+        value: String::new(),
+        error: None,
+    };
+    write!(
+        text,
+        "shared canvas {axis:?} ticks at {prefix_address:?} group {ordinal}"
+    )
+    .map_err(|_| {
+        text.error
+            .take()
+            .unwrap_or_else(|| Error::Render("shared Canvas tick scope formatting failed".into()))
+    })?;
+    Ok(text.value)
 }
 
 #[derive(Debug)]
@@ -160,7 +289,9 @@ pub(crate) struct CanvasSharedTickGroup {
     pub(crate) axis: AxisRef,
     pub(crate) members: Vec<PlotOccurrenceId>,
     pub(crate) owner: OwnerInfo,
-    cache: Mutex<SharedTickCache>,
+    pub(crate) major: SharedTickCache<SharedTickView, (NumericTickPlan, Vec<AxisValue>)>,
+    pub(crate) minor: SharedTickCache<SharedMinorView, SharedMinorPlan>,
+    pub(crate) secondary: SharedTickCache<SharedTickView, SecondaryTickPlan>,
 }
 
 impl CanvasSharedTickGroup {
@@ -181,11 +312,7 @@ impl CanvasSharedTickGroup {
                 break;
             }
         }
-        let mut scope = String::new();
-        let text = format!("shared canvas {axis:?} ticks at {prefix_address:?} group {ordinal}");
-        crate::data::source::reserve_source_string(&mut scope, text.len())?;
-        scope.push_str(&text);
-        let scope = crate::data::source::copy_source_string(&scope)?;
+        let scope = shared_owner_scope(&axis, prefix_address, ordinal)?;
         let owner = OwnerInfo {
             kind,
             layer_slot: crate::elements::LayerSlot::Primary,
@@ -202,104 +329,9 @@ impl CanvasSharedTickGroup {
             axis,
             members,
             owner,
-            cache: Mutex::default(),
+            major: SharedTickCache::new(),
+            minor: SharedTickCache::new(),
+            secondary: SharedTickCache::new(),
         }))
-    }
-
-    pub(crate) fn contains(&self, id: &PlotOccurrenceId) -> bool {
-        self.members.contains(id)
-    }
-
-    pub(crate) fn resolve_major(
-        &self,
-        view: SharedTickView,
-        generate: impl FnOnce(
-            &OwnerInfo,
-        ) -> std::result::Result<
-            (NumericTickPlan, Vec<crate::coordinates::AxisValue>),
-            PlanError,
-        >,
-    ) -> std::result::Result<(NumericTickPlan, Vec<crate::coordinates::AxisValue>), PlanError> {
-        {
-            let cache = self
-                .cache
-                .lock()
-                .map_err(|_| Error::Render("shared tick cache synchronization failed".into()))?;
-            if let Some(entry) = cache.major.iter().find(|entry| entry.view == view) {
-                return Ok((entry.ticks.clone(), entry.temporal_values.clone()));
-            }
-        }
-        let generated = generate(&self.owner)?;
-        let mut cache = self
-            .cache
-            .lock()
-            .map_err(|_| Error::Render("shared tick cache synchronization failed".into()))?;
-        if let Some(entry) = cache.major.iter().find(|entry| entry.view == view) {
-            return Ok((entry.ticks.clone(), entry.temporal_values.clone()));
-        }
-        cache.major.push(MajorEntry {
-            view,
-            ticks: generated.0.clone(),
-            temporal_values: generated.1.clone(),
-        });
-        Ok(generated)
-    }
-
-    pub(crate) fn resolve_secondary(
-        &self,
-        view: SharedTickView,
-        generate: impl FnOnce(&OwnerInfo) -> std::result::Result<SecondaryTickPlan, PlanError>,
-    ) -> std::result::Result<SecondaryTickPlan, PlanError> {
-        {
-            let cache = self
-                .cache
-                .lock()
-                .map_err(|_| Error::Render("shared tick cache synchronization failed".into()))?;
-            if let Some(entry) = cache.secondary.iter().find(|entry| entry.view == view) {
-                return Ok(entry.plan.clone());
-            }
-        }
-        let plan = generate(&self.owner)?;
-        let mut cache = self
-            .cache
-            .lock()
-            .map_err(|_| Error::Render("shared tick cache synchronization failed".into()))?;
-        if let Some(entry) = cache.secondary.iter().find(|entry| entry.view == view) {
-            return Ok(entry.plan.clone());
-        }
-        cache.secondary.push(SecondaryEntry {
-            view,
-            plan: plan.clone(),
-        });
-        Ok(plan)
-    }
-
-    pub(crate) fn resolve_minor(
-        &self,
-        view: SharedMinorView,
-        generate: impl FnOnce(&OwnerInfo) -> std::result::Result<SharedMinorPlan, PlanError>,
-    ) -> std::result::Result<SharedMinorPlan, PlanError> {
-        {
-            let cache = self
-                .cache
-                .lock()
-                .map_err(|_| Error::Render("shared tick cache synchronization failed".into()))?;
-            if let Some(entry) = cache.minor.iter().find(|entry| entry.view == view) {
-                return Ok(entry.plan.clone());
-            }
-        }
-        let plan = generate(&self.owner)?;
-        let mut cache = self
-            .cache
-            .lock()
-            .map_err(|_| Error::Render("shared tick cache synchronization failed".into()))?;
-        if let Some(entry) = cache.minor.iter().find(|entry| entry.view == view) {
-            return Ok(entry.plan.clone());
-        }
-        cache.minor.push(MinorEntry {
-            view,
-            plan: plan.clone(),
-        });
-        Ok(plan)
     }
 }

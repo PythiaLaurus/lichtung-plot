@@ -320,6 +320,43 @@ pub(crate) fn terminal_parallel_minimum(
     crate::layout::kernel::required_length(parallel + 2.0 * crate::layout::panel::LABEL_CLEARANCE)
 }
 
+pub(crate) fn projection_for_panel(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    panel: crate::layout::PixelRect,
+    ranges: [(f64, f64); 2],
+    categories: [Option<usize>; 2],
+) -> Result<Projection, crate::Error> {
+    let source = registered.source;
+    let panel_path = registered.scope.panel_path();
+    let orig_facet = registered.scope.numeric_owner.original_facet.as_ref();
+    let (horiz, _, _, _) = source.effective_primary_axis_spec(0, orig_facet, &panel_path);
+    let (vert, _, _, _) = source.effective_primary_axis_spec(1, orig_facet, &panel_path);
+    let forest_log10 = source.kind() == crate::plots::PlotKind::Forest
+        && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10;
+    let x_scale = if forest_log10 {
+        crate::coordinates::AxisScale::Linear
+    } else {
+        horiz.scale
+    };
+    let y_scale = vert.scale;
+    let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
+        panel.as_tuple(),
+        registered,
+    );
+    Projection::new(ranges[0], ranges[1], inset_box)
+        .with_categories(categories)
+        .with_axis_transforms(
+            x_scale,
+            y_scale,
+            horiz.reversed,
+            vert.reversed,
+            horiz.breaks,
+            vert.breaks,
+            source.aspect_spec(),
+        )?
+        .with_coordinates(source.coordinates_spec())
+}
+
 impl InteriorRoute {
     #[expect(
         clippy::too_many_lines,
@@ -414,33 +451,13 @@ impl InteriorRoute {
         let eff_specs = [horiz_spec, vert_spec];
         let eff_visible = [horiz_visible, vert_visible];
         let eff_touched = [horiz_touched, vert_touched];
-        let forest_log10 = source.kind() == crate::plots::PlotKind::Forest
-            && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10;
-        let x_scale = if forest_log10 {
-            crate::coordinates::AxisScale::Linear
-        } else {
-            eff_specs[0].scale.clone()
-        };
-        let y_scale = eff_specs[1].scale.clone();
-        let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
-            panel.as_tuple(),
+        let projection = projection_for_panel(
             context.registered,
-        );
-        let projection = Projection::new(x_range?, y_range?, inset_box)
-            .with_categories(
-                [inputs.categories(0), inputs.categories(1)]
-                    .map(|categories| categories.map(|categories| categories.raw.len())),
-            )
-            .with_axis_transforms(
-                x_scale,
-                y_scale,
-                eff_specs[0].reversed,
-                eff_specs[1].reversed,
-                eff_specs[0].breaks.clone(),
-                eff_specs[1].breaks.clone(),
-                source.aspect_spec(),
-            )?
-            .with_coordinates(source.coordinates_spec())?;
+            panel,
+            [x_range?, y_range?],
+            [inputs.categories(0), inputs.categories(1)]
+                .map(|categories| categories.map(|categories| categories.raw.len())),
+        )?;
 
         let mut keys = [None, None];
         let domains = [inputs.categories(0), inputs.categories(1)].map(|categories| {
@@ -519,7 +536,9 @@ impl InteriorRoute {
                         );
                         let operation = context.operation;
                         group
-                            .resolve_major(
+                            .major
+                            .resolve(
+                                &group.owner,
                                 view,
                                 |owner| -> std::result::Result<
                                     (
@@ -620,14 +639,14 @@ impl InteriorRoute {
                         );
                         let show_minor_labels =
                             tick_labels_visible && authored.minor_ticks.labels_visible();
-                        let minor_view =
-                            crate::orchestrator::shared_ticks::SharedMinorView::new(
-                                major_view,
-                                minor_enabled,
-                                show_minor_labels,
-                            );
+                        let minor_view = crate::orchestrator::shared_ticks::SharedMinorView::new(
+                            major_view,
+                            minor_enabled,
+                            show_minor_labels,
+                        );
                         let operation = context.operation;
-                        let plan = group.resolve_minor(
+                        let plan = group.minor.resolve(
+                            &group.owner,
                             minor_view,
                             |owner| -> std::result::Result<
                                 crate::orchestrator::shared_ticks::SharedMinorPlan,
@@ -650,11 +669,10 @@ impl InteriorRoute {
                                     request,
                                     || Ok(binding),
                                 )?;
-                                Ok(
-                                    crate::orchestrator::shared_ticks::SharedMinorPlan::from_records(
-                                        records,
-                                    ),
+                                crate::orchestrator::shared_ticks::SharedMinorPlan::from_records(
+                                    records,
                                 )
+                                .map_err(PlanError::Fatal)
                             },
                         )?;
                         if show_minor_labels {
@@ -665,7 +683,7 @@ impl InteriorRoute {
                                 )?;
                             }
                         }
-                        plan.into_records()
+                        plan.into_records()?
                     } else {
                         Axis::minor_records(
                             authored,
