@@ -129,10 +129,13 @@ With a 320×240 image and a 320×180 frame, contain shows the complete
 fill, none and scale-down. Set `image_rendering="crisp-edges"` for nearest
 neighbor PNG sampling.
 
-A frozen Output retains its existing viewport and text geometry. Placing it
-does not expose its original internal axes as new Canvas scientific layers.
-SVG can preserve its text; PNG and outlined SVG use the same frozen glyphs.
-For external SVG text, read actual host substitutions from
+A frozen Output retains its existing viewport and text geometry. Placing it as
+fixed content, including inside a nested Canvas, does not expose its original
+internal axes or projections as new Canvas scientific layers. Fixed images and
+frozen content inside nested Canvases use the same frame sizing, clipping and
+picking contract; see `specs/05_LAYOUT_SYSTEM.md` for the shared nested-Canvas
+contract. SVG can preserve its text; PNG and outlined SVG use the same frozen
+glyphs. For external SVG text, read actual host substitutions from
 `out.image_font_substitutions()`. Unsupported device-specific color or effect
 conversion is reported when that output is requested.
 

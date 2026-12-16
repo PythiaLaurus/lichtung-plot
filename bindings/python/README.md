@@ -145,9 +145,14 @@ projection roots. Use complete prefixed `PanelPath` values for nested
 `RectRef.slot(row, column, *, owner=None)` (`PanelPath | tuple[int, int] | str`,
 defaulting to root) to bind nested reserved/vacant slot anchors across
 `layout_report().rect(...)`, `Placement(..., slot=/box=)`,
-`Canvas.panel(Placement)` and `Output.compose`; native nested-Canvas
-restrictions (including unsupported child content, embedded child
-`slot_placements`, recipes and nested element access) remain explicit errors.
+`Canvas.panel(Placement)` and `Output.compose`. Nested Canvas levels support
+standalone axes, borrowed axes, Plot `GridLines`, fixed images and frozen
+content through the same native pipeline. Single-step borrowed names resolve
+only within their declaring level (use a multi-step `PanelPath` to borrow
+downward), and nested fixed images or frozen content keep their own frame
+without exposing the old image's internal axes or projections. See
+`specs/05_LAYOUT_SYSTEM.md` for the shared nested-Canvas contract and remaining
+explicit restrictions.
 
 `Element.group(children).layout(layout)` attaches a responsive layout to a
 standalone local `Canvas` group (grid, split or free panel) using built-in

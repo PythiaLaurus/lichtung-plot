@@ -107,8 +107,10 @@ cover 配合 bottom 保持 320×240，只裁去顶部 60 像素。
 其余装框方式是 fill、none、scale-down。
 `image_rendering="crisp-edges"` 使直接 PNG 采样使用最近邻。
 
-已有定稿 Output 保留其真实视口及文字几何；作为内容放置时不把原图内部轴
-变成新 Canvas 的科学层。SVG 可以保留文字，轮廓 SVG 和 PNG 共用冻结字形。
+已有定稿 Output 保留其真实视口及文字几何；作为固定内容放置时（包括位于嵌套
+Canvas 内），不把旧图内部轴或投影变成新 Canvas 的科学层。嵌套固定图像与
+冻结内容沿用同一装框、裁剪与拾取契约；共享嵌套 Canvas 契约见
+`specs/05_LAYOUT_SYSTEM.md`。SVG 可以保留文字，轮廓 SVG 和 PNG 共用冻结字形。
 外来 SVG 文字实际选用的替代字体可通过
 `out.image_font_substitutions()` 读回。某一设备确实不能忠实转换的色彩或效果，
 在请求该输出时报告。

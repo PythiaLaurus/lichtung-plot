@@ -74,9 +74,11 @@ Canvas。有名与无名自由板可与 grid／split 同画面使用；`Output.l
 绑定所属子网格（默认根网格，支持 `PanelPath`、`(row, column)` 或面板名，
 含规范自由板路径），并可直接传入 `LayoutReport.rect`、
 `Placement(..., slot=/box=)`、`Canvas.panel(Placement)` 与 `Output.compose`。
-原生嵌套限制保持不变：独立／借用轴、自绘或共享图例、表头／行标题、跨面板
-range／scale group、固定／冻结面板、子画布自带 `slot_placements`、
-Matrix／Marginal／分面图、图表 `GridLines`、配方捕获及嵌套元素访问均显式拒绝。
+嵌套 Canvas 各级支持独立轴、借用轴、Plot `GridLines`、固定图像与冻结内容，
+沿用同一原生管线。单步借用名称只在声明所在层级解析，绝不回退到外层
+Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与冻结内容保留
+自身画框，不把旧图内部轴或投影变成外层 Canvas 的图层。共享嵌套 Canvas
+契约与其余明确拒绝项见 `specs/05_LAYOUT_SYSTEM.md`。
 
 `Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
 上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。非组元素、嵌套响应组、`PathText`、嵌套文字、Plot 图层／叠加、`LegendSymbol.build` 与配方均显式拒绝响应组。

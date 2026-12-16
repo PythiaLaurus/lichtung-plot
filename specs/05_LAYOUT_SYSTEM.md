@@ -2910,14 +2910,13 @@ Frozen projection lookup and inverse projection reuse the accepted global
 projection without re-running shared or projection callbacks.
 
 Nested Canvases intentionally reject unsupported structures at addition or
-preparation time instead of dropping them: floating reserved-slot placements,
-authored legend panels, shared Canvas legends, column/row headers and row
-titles, cross-panel range or scale groups,
-embedded child `slot_placements`, and Matrix/Marginal/faceted plots. Canvas
-recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject nested
-Canvas content explicitly; element access/editing through a nested Canvas path
-is not yet exposed and rejects explicitly. Existing root-only paths, plots,
-picking, fonts and free-panel behavior are unchanged.
+preparation time instead of dropping them: authored legend panels, shared
+Canvas legends, column/row headers and row titles, cross-panel range or scale
+groups, embedded child `slot_placements`, and Matrix/Marginal/faceted plots.
+Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject
+nested Canvas content explicitly; element access/editing through a nested
+Canvas path is not yet exposed and rejects explicitly. Existing root-only
+paths, plots, picking, fonts and free-panel behavior are unchanged.
 
 Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
 row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`

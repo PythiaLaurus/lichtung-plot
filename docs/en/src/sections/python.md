@@ -94,10 +94,14 @@ nested reserved or vacant slot anchors with
 accepting `PanelPath`, `(row, column)` or panel name, including canonical
 free-panel paths) and pass them directly to `LayoutReport.rect`,
 `Placement(..., slot=/box=)`, `Canvas.panel(Placement)` and `Output.compose`.
-Native nested-Canvas restrictions remain unchanged: standalone/borrowed axes,
-authored or shared legends, headers/row titles, range/scale groups, fixed or
-frozen panels, embedded child `slot_placements`, Matrix/Marginal/faceted plots,
-chart `GridLines`, recipes and nested element access reject explicitly.
+Nested Canvas levels support standalone axes, borrowed axes, Plot `GridLines`,
+fixed images and frozen content through the same native pipeline. A single-step
+borrowed name resolves only within its declaring level and never falls back to
+an outer Canvas; use a multi-step `PanelPath` to borrow downward. Nested fixed
+images and frozen content keep their own frame and do not expose the frozen
+image's internal axes or projections as layers of the enclosing Canvas. See
+`specs/05_LAYOUT_SYSTEM.md` for the shared nested Canvas contract and remaining
+unsupported boundaries.
 
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel). Pass the
