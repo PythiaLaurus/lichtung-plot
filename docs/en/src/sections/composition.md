@@ -228,6 +228,26 @@ unused external roots. Fixed images, text, plots, canvases and frozen fragments
 reject `projection_from`; recipe capture currently rejects an external supplier
 explicitly instead of dropping it.
 
+`Placement(..., x_axis=..., y_axis=...)` — and the same options on module
+`compose`, receiver `compose` on `Output`, `Composite`, `Plot`, `Canvas` and
+`ImageAsset`, direct `Canvas.panel(Placement)`, and `CompositionPlan.then`
+placements — selects the frozen content provider's actual horizontal and
+vertical scientific axes independently of target `PlacePoint.project`.
+`x_axis`/`y_axis` accept `"x"`/`"y"` or an `AxisRef` such as
+`AxisRef.secondary("top", 0)`; floating axes, wrong orientations, non-scientific
+content and responsive groups reject statically. External
+`projection_from=(out, path)` validates the selected provider axes while
+building the placement; local path providers validate during composition.
+Primary, independent and converted secondary axes reuse the frozen range,
+scale, direction, breaks, temporal/category mapping and conversion callbacks for
+authored `Element`/`Layer` content and `read_element` `Primary` layers, while
+explicit authored axis bindings remain supported. Only callback roots needed by
+the selected axes and explicit content bindings stay pinned until frozen;
+unselected supplier secondary branches are released, original Python callback
+exceptions retain identity across retries and reentrant composition, and frozen
+outputs do not rerun callbacks during export. Portable recipes explicitly reject
+selected content-provider axes instead of dropping them.
+
 Independent authored `coordinates.Axis` and `Ticks` values can be placed
 directly without a wrapper Canvas, including as the base of `compose(axis, ...)`
 and in recipient `compose` forms. They reuse native axis measurement, tick and

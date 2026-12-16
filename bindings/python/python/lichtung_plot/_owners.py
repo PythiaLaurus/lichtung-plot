@@ -142,7 +142,7 @@ def _is_set(value: object) -> bool:
     return value is not _UNSET
 
 if TYPE_CHECKING:
-    from .composition import _CompositionInput, _ProjectionFrom
+    from .composition import _AxisInput, _CompositionInput, _ProjectionFrom
     from typing import Any
     from .text import TextSyntax
 
@@ -1031,6 +1031,7 @@ class Plot(_Handle):
         anchor: _AnchorInput | None = None, width: float | None = None,
         height: float | None = None, boundary: BoundaryRef | None = None,
         projection_from: _ProjectionFrom | None = None,
+        x_axis: _AxisInput | None = None, y_axis: _AxisInput | None = None,
         image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
         cancel: CancelToken | None = None,
     ) -> Composite:
@@ -1038,7 +1039,8 @@ class Plot(_Handle):
         return _compose(
             self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
             anchor=anchor, width=width, height=height, boundary=boundary,
-            projection_from=projection_from, image_rendering=image_rendering,
+            projection_from=projection_from, x_axis=x_axis, y_axis=y_axis,
+            image_rendering=image_rendering,
             expand_canvas=expand_canvas, cancel=cancel,
         )
     def render(self, *, cancel: CancelToken | None = None) -> Output:
@@ -4482,6 +4484,7 @@ class Canvas:
         anchor: _AnchorInput | None = None, width: float | None = None,
         height: float | None = None, boundary: BoundaryRef | None = None,
         projection_from: _ProjectionFrom | None = None,
+        x_axis: _AxisInput | None = None, y_axis: _AxisInput | None = None,
         image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
         cancel: CancelToken | None = None,
     ) -> Composite:
@@ -4489,7 +4492,8 @@ class Canvas:
         return _compose(
             self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
             anchor=anchor, width=width, height=height, boundary=boundary,
-            projection_from=projection_from, image_rendering=image_rendering,
+            projection_from=projection_from, x_axis=x_axis, y_axis=y_axis,
+            image_rendering=image_rendering,
             expand_canvas=expand_canvas, cancel=cancel,
         )
     def render(self, *, cancel: CancelToken | None = None) -> Output:

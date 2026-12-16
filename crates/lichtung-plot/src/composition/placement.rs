@@ -498,6 +498,18 @@ macro_rules! local_source {
 local_source!(&str, String, &Path, PathBuf, &PathBuf);
 
 impl CompositionSource {
+    /// Axis bindings declared directly by native Element/Layer content.
+    ///
+    /// Bindings use these to retain only frozen-supplier callback roots that
+    /// the content can actually evaluate through its own explicit axes.
+    #[must_use]
+    pub fn explicit_projection_axes(&self) -> Vec<crate::coordinates::AxisRef> {
+        match &self.0 {
+            Source::Element(snapshot) => snapshot.explicit_projection_axes(),
+            _ => Vec::new(),
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one source prepare keeps the complete native/fixed branch table explicit"

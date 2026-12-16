@@ -192,6 +192,19 @@ Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
 Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和冻结片段拒绝
 `projection_from`；现阶段配方捕获显式拒绝外源供方，不丢弃该供方。
 
+`Placement(..., x_axis=..., y_axis=...)`（以及模块 `compose`、`Output`／`Composite`／
+`Plot`／`Canvas`／`ImageAsset` 接收者 `compose`、直接 `Canvas.panel(Placement)` 与
+`CompositionPlan.then` 中的放置）选择冻结内容供方的实际横纵科学轴，与目标
+`PlacePoint.project` 的轴选择互相独立。`x_axis`／`y_axis` 接受 `"x"`／`"y"` 或
+`AxisRef`（如 `AxisRef.secondary("top", 0)`）；浮轴、方向不符、非科学内容及响应式
+组合静态拒绝。外部 `projection_from=(out, path)` 在构造放置时校验所选供方轴，本地
+路径供方在组合时校验。主轴、独立次轴与转换次轴复用供方冻结范围、尺度、方向、断区、
+时间／类别映射与转换回调，适用于 authored `Element`／`Layer` 和
+`read_element` `Primary` 层，并保留内容显式声明的轴绑定。放置及其持有者仅保留
+所选轴与显式内容绑定需要的回调根；未选外部供方次轴分支正常释放，回调异常跨重试与
+重入组合保持原对象，冻结输出导出不会重跑回调。可移植配方显式拒绝所选内容供方轴，
+不静默丢弃。
+
 独立的 `coordinates.Axis` 与 `Ticks` 也可直接放置，无需内部包装 Canvas；
 `compose(axis, ...)` 可直接以轴为基图，接收者 `compose` 也接受它们。它们复用
 原生轴测量、刻度与文字规划、独立布局反馈以及冻结后的文字／度量读回；精确刻度
