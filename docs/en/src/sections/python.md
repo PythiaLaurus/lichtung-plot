@@ -116,10 +116,18 @@ Plot layers/overlays, `LegendSymbol.build` and recipes reject responsive groups.
 `coordinates.Ticks.major(axis)` and `Ticks.minor(axis)` capture standalone
 major/minor tick bands (with `show_labels(bool)`) for Canvas panels.
 `coordinates.Axis.from_panel(path, axis)` borrows a placed Plot's primary
-numeric axis using an anchor name, `(row, column)` or `PanelPath` and an
-`AxisRef` or `"x"`/`"y"`; `get_source()` reads back that exact pair (`None` for
+numeric, categorical or temporal axis or a numeric or temporal secondary axis
+(`AxisRef.secondary(side, index)`) using an anchor name, `(row, column)` or
+`PanelPath` and an `AxisRef` or `"x"`/`"y"` (temporal axes have no minor bands
+or minor gridlines); `get_source()` reads back that exact pair (`None` for
 standalone axes), while Canvas resolves it on every layout so supplier
 callbacks stay at their original anchor and frozen outputs remain unchanged.
+`coordinates.SecondaryAxis.independent(side, limits=...)` accepts matching
+numeric or `date`/`Timestamp`/aware `datetime`/`Duration`/`timedelta` limits
+with original-type `.window` readback, and `SecondaryAxis.ticks(...)` accepts
+`(position, str | Text)` pairs with numeric or exact temporal positions (Full
+recipes still explicitly reject non-literal rich secondary ticks; floating axes
+are unchanged).
 `coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture plot
 gridlines from independent or borrowed axes (`get_axis()` returns the original
 declaration with the same generic type and `is_minor` is read-only). Attach one

@@ -389,9 +389,15 @@ directly to `panel`, `text_annotation`, `heatmap_null_row_annotation` and
 
 Use `label=` with a string or `Text` for `SecondaryAxis.independent`,
 `SecondaryAxis.converted` and `plot.floating_axis`. Read `axis.label` as
-`Text | None` on a secondary axis. The separate tick lists on these axes
-and `axis_in` still take literal strings. See “Axis text roles” in
-`specs/09_DATA_ADAPTERS.md` for Style matching.
+`Text | None` on a secondary axis. `SecondaryAxis.independent(side, limits=...)`
+accepts matching `date`, `Timestamp`/aware `datetime` or `Duration`/`timedelta`
+limits in addition to finite numeric pairs, with `axis.window` returning the
+original typed endpoints (`float`, `date`, `Timestamp`, `Duration`) or `None`.
+`SecondaryAxis.ticks(...)` accepts `(position, str | Text)` pairs (math, `alt`,
+empty gaps, local style/layout) with numeric or temporal positions; Full
+recipes still explicitly reject non-literal rich secondary ticks, and
+`plot.floating_axis` / `axis_in` tick lists still take literal strings. See
+“Axis text roles” in `specs/09_DATA_ADAPTERS.md` for Style matching.
 
 `Plot.labels(...)` and `Canvas.labels(...)` replace the native presentation policy.
 `Labels.copy_with(aliases=None)` clears aliases; aliases require a sequence of
@@ -609,12 +615,14 @@ the anchor and retiring them when replaced. Marks and bands, including hidden
 label variants, expose the same `axis_tick` hits through
 `Canvas.render_for_picking()`.
 
-`Axis.from_panel(path, axis)` borrows one placed Plot's primary numeric axis
-using a panel name, `(row, column)` or `PanelPath`, and `"x"`, `"y"` or an
-`AxisRef`. It binds no supplier arrays or callbacks; `get_source()` returns the
-exact `(PanelPath, AxisRef)` pair, or `None` for a standalone axis. Canvas
-resolves the source on each layout, keeping supplier callbacks alive only at
-the original Plot anchor and leaving previously rendered outputs frozen.
+`Axis.from_panel(path, axis)` borrows one placed Plot's primary numeric,
+categorical or temporal axis (`"x"`, `"y"`, `AxisRef.x()`, `AxisRef.y()`) or a
+numeric or temporal secondary axis (`AxisRef.secondary(side, index)`) using a
+panel name, `(row, column)` or `PanelPath`. Temporal axes have no minor bands
+or minor gridlines. It binds no supplier arrays or callbacks; `get_source()`
+returns the exact `(PanelPath, AxisRef)` pair, or `None` for a standalone axis.
+Canvas resolves the source on each layout, keeping supplier callbacks alive
+only at the original Plot anchor and leaving previously rendered outputs frozen.
 
 `coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture native
 plot gridline components from independent or borrowed axes; `get_axis()` returns
