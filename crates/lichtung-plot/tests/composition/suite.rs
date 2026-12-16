@@ -5,6 +5,7 @@ mod support;
 
 use support::{assert_unique_svg_ids, render_canvas};
 
+mod alignments;
 mod assets;
 mod axes;
 mod canvases;
