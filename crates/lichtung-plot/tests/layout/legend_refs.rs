@@ -178,7 +178,8 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
         .panel(0, 1, heat([5., 9.], &format)?)?;
     let valid = LegendRef::group(LegendGroupKind::Colorbar)
         .field("temperature")
-        .channel(ScaleChannel::FillColor);
+        .channel(ScaleChannel::FillColor)
+        .domain(1., 9.)?;
     let out = page
         .clone()
         .legend_content(LegendContent::replace([valid.clone()])?)
@@ -194,6 +195,10 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
         .is_some());
 
     calls.store(0, Ordering::SeqCst);
+    let one_ulp = valid.clone().domain(1., 9.0_f64.next_up())?;
+    let miss_ulp = LegendContent::replace([one_ulp])?;
+    assert!(page.clone().legend_content(miss_ulp).render().is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     let missing = LegendRef::group(LegendGroupKind::Colorbar).field("missing");
     let error = page
         .legend_content(LegendContent::replace([valid, missing])?)
@@ -355,5 +360,70 @@ fn native_refs_reject_missing_targets_with_owner_and_keep_hidden_structural() ->
         .unwrap_err()
         .to_string()
         .contains("exactly two"));
+    Ok(())
+}
+
+#[test]
+fn shared_alpha_unit_target_and_domain_disambiguate_before_formatting() -> Result<()> {
+    use lichtung_plot::plots::{BarInput, HistogramGeometry, HistogramInput};
+    use lichtung_plot::scales::{AlphaTarget, AlphaUnitKind};
+    use lichtung_plot::{data::Bounds, formatting::NumericLabels, stats::HistogramStat};
+    use std::sync::{atomic::AtomicUsize, atomic::Ordering::SeqCst, Arc};
+
+    let fmt = |c: &Arc<AtomicUsize>| {
+        let c = c.clone();
+        lichtung_plot::NumericFormat::default().set_function(move |ctx| {
+            c.fetch_add(1, SeqCst);
+            Ok(NumericLabels::new(
+                (0..ctx.values().len()).map(|i| format!("x{i}")).collect(),
+            ))
+        })
+    };
+    let (bin_n, agg_n) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let score = || AlphaValues::linear(NumericValues::new("score", [2., 8.]), (0., 10.), (0.2, 1.));
+    let lo = NumericValues::new("lo", [0., 5.]);
+    let hi = NumericValues::new("hi", [5., 10.]);
+    let bins = HistogramGeometry::bins(
+        lo.clone(),
+        hi.clone(),
+        NumericValues::new("n", [3., 7.]),
+        HistogramStat::Count,
+    );
+    let hist = Plot::histogram(HistogramInput::geometry(bins))
+        .fill_alpha(AlphaEncoding::bins(Bounds::new(lo, hi), [], score()?)?)?
+        .fill_alpha_label_format(fmt(&bin_n));
+    let cat = CategoryValues::new("cat", ["A", "B"])?;
+    let bar = Plot::bar(
+        cat.clone(),
+        BarInput::estimates(NumericValues::new("v", [4., 6.])),
+    )
+    .fill_alpha(AlphaEncoding::keyed([cat], score()?)?)?
+    .fill_alpha_label_format(fmt(&agg_n));
+    let page = Canvas::grid(1, 2)?
+        .size(1100, 480)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, hist)?
+        .panel(0, 1, bar)?;
+    let base = || LegendRef::group(LegendGroupKind::Alpha).field("score");
+    let run = |r| {
+        page.clone()
+            .legend_content(LegendContent::replace([r])?)
+            .render()
+    };
+    let err = run(base().channel(ScaleChannel::FillAlpha))
+        .unwrap_err()
+        .to_string();
+    assert_eq!((bin_n.load(SeqCst), agg_n.load(SeqCst)), (0, 0));
+    assert!(err.contains("target fill unit bin domain [0, 10]"), "{err}");
+    assert!(
+        err.contains("target fill unit aggregate domain [0, 10]"),
+        "{err}"
+    );
+    let exact = base()
+        .target(AlphaTarget::Fill)
+        .unit(AlphaUnitKind::Bin)
+        .domain(0., 10.)?;
+    run(exact)?;
+    assert_eq!((bin_n.load(SeqCst), agg_n.load(SeqCst)), (1, 0));
     Ok(())
 }

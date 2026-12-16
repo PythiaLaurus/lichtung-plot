@@ -1402,7 +1402,7 @@ impl ElementKind {
 }
 
 /// An authorable, immutable-when-shared native vector element (`01` / `03` / `03a` / `04`).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Element {
     pub(crate) id: InstanceId,
     pub(crate) name: Option<String>,
@@ -1429,6 +1429,145 @@ pub struct Element {
     pub(crate) range_effect: Option<GuideRangeEffect>,
     pub(crate) component_layout: Option<SharedComponentLayout>,
     pub(crate) closed_env: Option<Arc<ClosedElementEnv>>,
+}
+
+enum ElementCloneFrame<'a> {
+    Group {
+        el: &'a Element,
+        children: &'a [Element],
+        next: usize,
+        built: Vec<Element>,
+    },
+    Markers {
+        el: &'a Element,
+        x: AxisValues,
+        y: AxisValues,
+        source_rows: Option<SourceRows>,
+    },
+}
+
+impl Clone for Element {
+    fn clone(&self) -> Self {
+        if !matches!(
+            self.kind,
+            ElementKind::Group { .. } | ElementKind::Markers { .. }
+        ) {
+            return self.clone_shallow(self.kind.clone());
+        }
+        let mut stack: Vec<ElementCloneFrame<'_>> = Vec::new();
+        let mut current = Some(self);
+        let mut finished: Option<Element> = None;
+        loop {
+            if let Some(el) = current.take() {
+                match &el.kind {
+                    ElementKind::Group { children } if !children.is_empty() => {
+                        stack.push(ElementCloneFrame::Group {
+                            el,
+                            children,
+                            next: 0,
+                            built: Vec::with_capacity(children.len()),
+                        });
+                        continue;
+                    }
+                    ElementKind::Group { .. } => {
+                        finished = Some(el.clone_shallow(ElementKind::Group {
+                            children: Vec::new(),
+                        }));
+                    }
+                    ElementKind::Markers {
+                        x,
+                        y,
+                        source_rows,
+                        symbol,
+                    } => {
+                        stack.push(ElementCloneFrame::Markers {
+                            el,
+                            x: x.clone(),
+                            y: y.clone(),
+                            source_rows: source_rows.clone(),
+                        });
+                        current = Some(symbol);
+                        continue;
+                    }
+                    _ => {
+                        finished = Some(el.clone_shallow(el.kind.clone()));
+                    }
+                }
+            }
+            if let Some(done) = finished.take() {
+                let Some(top) = stack.last_mut() else {
+                    return done;
+                };
+                match top {
+                    ElementCloneFrame::Group { built, .. } => built.push(done),
+                    ElementCloneFrame::Markers { .. } => {
+                        let Some(ElementCloneFrame::Markers {
+                            el,
+                            x,
+                            y,
+                            source_rows,
+                        }) = stack.pop()
+                        else {
+                            unreachable!();
+                        };
+                        finished = Some(el.clone_shallow(ElementKind::Markers {
+                            x,
+                            y,
+                            source_rows,
+                            symbol: Box::new(done),
+                        }));
+                        continue;
+                    }
+                }
+            }
+            match stack.last_mut() {
+                Some(ElementCloneFrame::Group { children, next, .. }) if *next < children.len() => {
+                    let child = &children[*next];
+                    *next += 1;
+                    current = Some(child);
+                }
+                Some(ElementCloneFrame::Group { .. }) => {
+                    let Some(ElementCloneFrame::Group { el, built, .. }) = stack.pop() else {
+                        unreachable!();
+                    };
+                    finished = Some(el.clone_shallow(ElementKind::Group { children: built }));
+                }
+                Some(ElementCloneFrame::Markers { .. }) | None => unreachable!(),
+            }
+        }
+    }
+}
+
+impl Drop for ElementKind {
+    fn drop(&mut self) {
+        let needs_iterative_drop = |kind: &ElementKind| match kind {
+            ElementKind::Group { children } => !children.is_empty(),
+            ElementKind::Markers { symbol, .. } => {
+                !matches!(&symbol.kind, ElementKind::Group { children } if children.is_empty())
+            }
+            _ => false,
+        };
+        if !needs_iterative_drop(self) {
+            return;
+        }
+        let mut work = Vec::new();
+        let take_children = |kind: &mut ElementKind, work: &mut Vec<Element>| match kind {
+            ElementKind::Group { children } => work.extend(std::mem::take(children)),
+            ElementKind::Markers { symbol, .. } => {
+                let dummy = Element::new(ElementKind::Group {
+                    children: Vec::new(),
+                });
+                work.push(std::mem::replace(symbol.as_mut(), dummy));
+            }
+            _ => {}
+        };
+        take_children(self, &mut work);
+        while let Some(mut el) = work.pop() {
+            if needs_iterative_drop(&el.kind) {
+                take_children(&mut el.kind, &mut work);
+            }
+        }
+    }
 }
 
 impl Element {
@@ -1469,12 +1608,51 @@ impl Element {
         self
     }
 
+    fn clone_shallow(&self, kind: ElementKind) -> Self {
+        Self {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            kind,
+            visible: self.visible,
+            transform: self.transform.clone(),
+            anchor: self.anchor,
+            at: self.at.clone(),
+            offset: self.offset,
+            clip: self.clip.clone(),
+            opacity: self.opacity,
+            blend: self.blend,
+            isolation: self.isolation,
+            path_effects: self.path_effects.clone(),
+            fill: self.fill.clone(),
+            fill_rule: self.fill_rule,
+            stroke: self.stroke.clone(),
+            point_shape: self.point_shape.clone(),
+            point_radius: self.point_radius,
+            point_outline: self.point_outline.clone(),
+            arrow: self.arrow,
+            rotation: self.rotation,
+            viewport: self.viewport,
+            range_effect: self.range_effect,
+            component_layout: self.component_layout.clone(),
+            closed_env: self.closed_env.clone(),
+        }
+    }
+
     fn refresh_identity(&mut self, record: &mut impl FnMut(InstanceId, InstanceId)) {
         let old = std::mem::replace(&mut self.id, InstanceId::new());
         record(old, self.id.clone());
-        if let ElementKind::Group { children } = &mut self.kind {
-            for child in children {
-                child.refresh_identity(record);
+        let ElementKind::Group { children } = &mut self.kind else {
+            return;
+        };
+        if children.is_empty() {
+            return;
+        }
+        let mut stack: Vec<&mut Element> = children.iter_mut().rev().collect();
+        while let Some(el) = stack.pop() {
+            let old = std::mem::replace(&mut el.id, InstanceId::new());
+            record(old, el.id.clone());
+            if let ElementKind::Group { children } = &mut el.kind {
+                stack.extend(children.iter_mut().rev());
             }
         }
     }
@@ -1765,15 +1943,34 @@ impl Element {
         visit: &mut impl FnMut(&Text, &str) -> Result<()>,
     ) -> Result<()> {
         match &self.kind {
-            ElementKind::PathText { text, .. } => visit(text, "path text element")?,
-            ElementKind::Text { text } => visit(text, "text element")?,
-            ElementKind::Group { children } => {
-                for child in children {
-                    child.visit_text(visit)?;
+            ElementKind::PathText { text, .. } => return visit(text, "path text element"),
+            ElementKind::Text { text } => return visit(text, "text element"),
+            ElementKind::Group { children } if !children.is_empty() => {}
+            ElementKind::Markers { .. } => {}
+            _ => return Ok(()),
+        }
+        let mut stack = Vec::new();
+        crate::layout::fit::reserve_growth(&mut stack, 1, "element text traversal")?;
+        stack.push(self);
+        while let Some(el) = stack.pop() {
+            crate::operation::check()?;
+            match &el.kind {
+                ElementKind::PathText { text, .. } => visit(text, "path text element")?,
+                ElementKind::Text { text } => visit(text, "text element")?,
+                ElementKind::Group { children } => {
+                    crate::layout::fit::reserve_growth(
+                        &mut stack,
+                        children.len(),
+                        "element text traversal",
+                    )?;
+                    stack.extend(children.iter().rev());
                 }
+                ElementKind::Markers { symbol, .. } => {
+                    crate::layout::fit::reserve_growth(&mut stack, 1, "element text traversal")?;
+                    stack.push(symbol);
+                }
+                _ => {}
             }
-            ElementKind::Markers { symbol, .. } => symbol.visit_text(visit)?,
-            _ => {}
         }
         Ok(())
     }
@@ -1839,14 +2036,26 @@ impl Element {
     }
 
     pub(crate) fn has_component_layout_in_tree(&self) -> bool {
-        self.component_layout.is_some()
-            || match &self.kind {
-                ElementKind::Group { children } => {
-                    children.iter().any(Self::has_component_layout_in_tree)
-                }
-                ElementKind::Markers { symbol, .. } => symbol.has_component_layout_in_tree(),
-                _ => false,
+        if self.component_layout.is_some() {
+            return true;
+        }
+        match &self.kind {
+            ElementKind::Group { children } if !children.is_empty() => {}
+            ElementKind::Markers { .. } => {}
+            _ => return false,
+        }
+        let mut stack = vec![self];
+        while let Some(el) = stack.pop() {
+            if el.component_layout.is_some() {
+                return true;
             }
+            match &el.kind {
+                ElementKind::Group { children } => stack.extend(children),
+                ElementKind::Markers { symbol, .. } => stack.push(symbol),
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Stamp a local prototype `symbol` at every valid `(x[i], y[i])` observation (`01`).
@@ -2375,50 +2584,72 @@ impl Element {
     /// (`ElementKind::Custom`, callback-backed `PixelData` normalization, or callback-backed tile paint).
     #[must_use]
     pub fn has_custom_callback(&self) -> bool {
-        let kind_cb = match &self.kind {
-            ElementKind::Custom { .. } => true,
-            ElementKind::Group { children } => children.iter().any(Self::has_custom_callback),
-            ElementKind::Markers { symbol, .. } => symbol.has_custom_callback(),
-            ElementKind::PixelImage { pixels } => !pixels.is_portable(),
-            _ => false,
-        };
-        if kind_cb {
-            return true;
-        }
-        if let StyleOverride::Set(p) = &self.fill {
-            if p.has_custom_callback() {
+        fn has_own_callback(el: &Element) -> bool {
+            let kind_cb = match &el.kind {
+                ElementKind::Custom { .. } => true,
+                ElementKind::PixelImage { pixels } => !pixels.is_portable(),
+                _ => false,
+            };
+            if kind_cb {
                 return true;
             }
-        }
-        if let StyleOverride::Set(s) = &self.stroke {
-            if s.has_custom_callback() {
-                return true;
+            if let StyleOverride::Set(p) = &el.fill {
+                if p.has_custom_callback() {
+                    return true;
+                }
             }
-        }
-        if let StyleOverride::Set(s) = &self.point_outline {
-            if s.has_custom_callback() {
-                return true;
+            if let StyleOverride::Set(s) = &el.stroke {
+                if s.has_custom_callback() {
+                    return true;
+                }
             }
-        }
-        for fx in &self.path_effects {
-            match fx {
-                PathEffect::Stroke { stroke, .. } if stroke.has_custom_callback() => return true,
-                PathEffect::Paint { fill, stroke, .. }
-                    if fill.as_ref().is_some_and(Paint::has_custom_callback)
-                        || stroke.as_ref().is_some_and(Stroke::has_custom_callback) =>
+            if let StyleOverride::Set(s) = &el.point_outline {
+                if s.has_custom_callback() {
+                    return true;
+                }
+            }
+            for fx in &el.path_effects {
+                match fx {
+                    PathEffect::Stroke { stroke, .. } if stroke.has_custom_callback() => {
+                        return true;
+                    }
+                    PathEffect::Paint { fill, stroke, .. }
+                        if fill.as_ref().is_some_and(Paint::has_custom_callback)
+                            || stroke.as_ref().is_some_and(Stroke::has_custom_callback) =>
+                    {
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(env) = &el.closed_env {
+                if env
+                    .authored_layer
+                    .as_ref()
+                    .is_some_and(AuthoredLayer::has_custom_callback)
                 {
                     return true;
                 }
-                _ => {}
             }
+            false
         }
-        if let Some(env) = &self.closed_env {
-            if env
-                .authored_layer
-                .as_ref()
-                .is_some_and(AuthoredLayer::has_custom_callback)
-            {
+        if has_own_callback(self) {
+            return true;
+        }
+        match &self.kind {
+            ElementKind::Group { children } if !children.is_empty() => {}
+            ElementKind::Markers { .. } => {}
+            _ => return false,
+        }
+        let mut stack = vec![self];
+        while let Some(el) = stack.pop() {
+            if has_own_callback(el) {
                 return true;
+            }
+            match &el.kind {
+                ElementKind::Group { children } => stack.extend(children),
+                ElementKind::Markers { symbol, .. } => stack.push(symbol),
+                _ => {}
             }
         }
         false

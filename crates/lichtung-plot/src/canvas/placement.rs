@@ -631,6 +631,36 @@ impl Placements {
         }
     }
 
+    pub fn owner_label_prefixed(&self, prefix: &PanelPath, index: usize) -> String {
+        let local = self.owner_label(index);
+        if prefix.is_root() {
+            return local;
+        }
+        let mut out = String::new();
+        for (idx, step) in prefix.steps().iter().enumerate() {
+            if idx > 0 {
+                out.push_str(" / ");
+            }
+            match step {
+                PanelStep::Cell(row, column) => {
+                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("({row}, {column})"));
+                }
+                PanelStep::Free(id) => {
+                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("free panel #{id}"));
+                }
+                PanelStep::Named(name) => {
+                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{name:?}"));
+                }
+                other => {
+                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{other:?}"));
+                }
+            }
+        }
+        out.push_str(" / ");
+        out.push_str(&local);
+        out
+    }
+
     pub fn owner_address_prefixed(
         &self,
         prefix: &ComponentAddress,

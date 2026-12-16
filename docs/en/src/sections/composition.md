@@ -91,8 +91,10 @@ notes_box = report.rect(RectRef.panel("notes"))
 
 The report uses CSS pixels from the top-left of the output. `grid_cells`
 distinguishes ordinary empty cells, reservations, vacant template slots,
-content anchors and covered cells. `RectRef.slot(row, column)` selects the
-complete footprint of an unfilled reservation or vacant slot.
+content anchors and covered cells. `RectRef.slot(row, column, *, owner=None)` selects the
+complete footprint of an unfilled reservation or vacant slot (defaulting to the
+root grid, or bound to a nested grid owner via `PanelPath`, `(row, column)` or
+panel name; Rust uses `RectRef::slot(row, column).slot_owner(owner)?`).
 `paint_order` and `boundaries` describe the real closed
 native drawing batches and their stable adjacent gaps. Rust exposes the same
 values through `out.layout_report()?.rect(&RectRef::plot_area("overview"))?`.
@@ -127,10 +129,13 @@ With a 320×240 image and a 320×180 frame, contain shows the complete
 fill, none and scale-down. Set `image_rendering="crisp-edges"` for nearest
 neighbor PNG sampling.
 
-A frozen Output retains its existing viewport and text geometry. Placing it
-does not expose its original internal axes as new Canvas scientific layers.
-SVG can preserve its text; PNG and outlined SVG use the same frozen glyphs.
-For external SVG text, read actual host substitutions from
+A frozen Output retains its existing viewport and text geometry. Placing it as
+fixed content, including inside a nested Canvas, does not expose its original
+internal axes or projections as new Canvas scientific layers. Fixed images and
+frozen content inside nested Canvases use the same frame sizing, clipping and
+picking contract; see `specs/05_LAYOUT_SYSTEM.md` for the shared nested-Canvas
+contract. SVG can preserve its text; PNG and outlined SVG use the same frozen
+glyphs. For external SVG text, read actual host substitutions from
 `out.image_font_substitutions()`. Unsupported device-specific color or effect
 conversion is reported when that output is requested.
 
@@ -166,12 +171,31 @@ axes—finite numbers, `str` categories, `date`, `Timestamp`/timezone-aware
 `datetime` (preserving nanoseconds and `fold`), `Duration`/`timedelta`, or
 explicit `DataCoordinate` (`key` for Boolean/integer/float/tuple raw keys and
 `key_series`/`category_series` for positioned series)—through the frozen base's
-winning scientific panel projection before `.offset(dx, dy)`. Ambiguous bare
-values (Booleans, tuples, naive `datetime`/`LocalTimestamp`, `timedelta64`)
-raise `TypeError` instead of being guessed; `projected_target` and
-`get_offset()` read back the declaration. `BoxTarget.corners` uses the same
-resolution for both corners, and recipe capture preserves fixed CSS-pixel
-scalars, pure fixed `xy` points, and typed projected declarations.
+winning scientific panel projection before `.offset(dx, dy)`. It also accepts a
+`TextPosition` mixing `TextCoordinate.data`, `data_area_fraction`, and
+`figure_fraction`, forwarded to native projection; `TextPosition.corner` is
+rejected. Ambiguous bare values (Booleans, tuples, naive
+`datetime`/`LocalTimestamp`, `timedelta64`) raise `TypeError` instead of being
+guessed. `projected_target` returns `(TextPosition | DataPosition, PanelPath |
+None)` or `None`, and `get_offset()` reads `(dx, dy)`. `BoxTarget.corners` uses
+the same resolution for both corners, and recipe capture preserves fixed CSS-pixel
+scalars, pure fixed `xy` points, and typed projected declarations
+(`project = [x, y]` or `project = { x = ..., y = ... }`).
+
+```python
+from lichtung_plot.coordinates import DataCoordinate
+from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.text import TextCoordinate, TextPosition
+
+mixed = PlacePoint.project(
+    TextPosition.coordinates(
+        x=TextCoordinate.data(DataCoordinate.numeric(10.0)),
+        y=TextCoordinate.figure_fraction(0.25),  # fractions: positive y is up
+    ),
+    panel=PanelPath.root().panel("overview"),
+).offset(6.0, -4.0)
+target, panel = mixed.projected_target  # TextPosition and same PanelPath
+```
 
 Rust uses `out.compose([Placement::in_slot(&photo,0,1)?])?` or
 `composition::compose(&out, items)?`. A single Python placement may also
@@ -429,9 +453,12 @@ assert top.label == marked("s") and top.window == (0, 10)
 On each primary axis, all nonempty exact labels must share one appearance
 on the source, and each receiving label must have the requested fragment.
 The style keeps the target’s positions, order, reversal and major tick policy.
-The separate tick lists on secondary, floating and local axes take literal
-strings only. Their titles accept strings or `Text`; `SecondaryAxis.label`
-returns `Text` or `None`.
+The separate tick lists on floating and local axes take literal
+strings only; `SecondaryAxis.ticks` accepts strings or `Text` (with Full
+recipes still rejecting non-literal rich secondary ticks), and
+`SecondaryAxis.independent` accepts matching numeric or temporal `limits` with
+typed `.window` readback. Axis titles accept strings or `Text`;
+`SecondaryAxis.label` returns `Text` or `None`.
 
 Match a secondary axis by side, index on that side and mode (independent
 or converted), a floating axis by `name`, and an `axis_in` edit by its original

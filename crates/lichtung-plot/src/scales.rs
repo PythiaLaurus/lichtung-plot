@@ -28,7 +28,9 @@ pub(crate) mod channels;
 pub(crate) mod components;
 pub(crate) mod resolve;
 
-pub use crate::alpha::{AlphaEncoding, AlphaMapping, AlphaSemantics, AlphaValues};
+pub use crate::alpha::{
+    AlphaEncoding, AlphaMapping, AlphaSemantics, AlphaTarget, AlphaUnitKind, AlphaValues,
+};
 pub use crate::spec::CategoricalColorMap;
 pub use crate::theme::color_spaces::{
     ColorSpace, CubehelixOptions, DivergingHueOptions, GamutPolicy, HueDirection, PaletteHueOptions,

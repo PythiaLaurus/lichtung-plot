@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::data::RawKey;
-use crate::scales::ScaleChannel;
+use crate::scales::{AlphaTarget, AlphaUnitKind, ScaleChannel};
 use crate::{Error, Result};
 
 /// Finite kinds of native legend groups addressable by a [`LegendRef`].
@@ -86,6 +86,49 @@ fn bound_value(bits: Option<u64>) -> Option<f64> {
     bits.map(f64::from_bits)
 }
 
+pub(crate) fn canonical_domain_bits(value: f64) -> u64 {
+    if value == 0.0 {
+        0.0_f64.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
+fn validate_domain_bounds(kind: LegendGroupKind, min: f64, max: f64) -> Result<[u64; 2]> {
+    if !min.is_finite() || !max.is_finite() {
+        return Err(Error::Data(
+            format!("LegendRef domain bounds must be finite; got [{min}, {max}]").into(),
+        ));
+    }
+    match kind {
+        LegendGroupKind::Colorbar => {
+            if min > max {
+                return Err(Error::Data(
+                    format!("LegendRef colorbar domain requires min <= max; got [{min}, {max}]")
+                        .into(),
+                ));
+            }
+        }
+        LegendGroupKind::Alpha => {
+            if min >= max {
+                return Err(Error::Data(
+                    format!("LegendRef alpha domain requires min < max; got [{min}, {max}]").into(),
+                ));
+            }
+        }
+        LegendGroupKind::Entries | LegendGroupKind::Swatches => {
+            return Err(Error::Data(
+                format!(
+                    "LegendRef domain requires group kind colorbar or alpha; got {}",
+                    kind.as_str()
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok([canonical_domain_bits(min), canonical_domain_bits(max)])
+}
+
 fn validate_raw_key(key: &RawKey, context: &str) -> Result<()> {
     match key {
         RawKey::Float(value) if !value.is_finite() => Err(Error::Data(
@@ -141,6 +184,9 @@ pub struct LegendRef {
     pub(crate) field: Option<RawKey>,
     pub(crate) fields: Option<Arc<[RawKey]>>,
     pub(crate) channel: Option<ScaleChannel>,
+    pub(crate) target: Option<AlphaTarget>,
+    pub(crate) unit: Option<AlphaUnitKind>,
+    pub(crate) domain: Option<[u64; 2]>,
     pub(crate) selector: Option<LegendRefSelector>,
 }
 
@@ -153,6 +199,9 @@ impl LegendRef {
             field: None,
             fields: None,
             channel: None,
+            target: None,
+            unit: None,
+            domain: None,
             selector: None,
         }
     }
@@ -193,6 +242,38 @@ impl LegendRef {
     pub const fn channel(mut self, channel: ScaleChannel) -> Self {
         self.channel = Some(channel);
         self
+    }
+
+    /// Restrict an automatic alpha group to an exact paint target
+    /// (`Point`, `Line` or `Fill`).
+    ///
+    /// Valid only for [`LegendGroupKind::Alpha`].
+    #[must_use]
+    pub const fn target(mut self, target: AlphaTarget) -> Self {
+        self.target = Some(target);
+        self
+    }
+
+    /// Restrict an automatic alpha group to an exact scientific unit granularity
+    /// (`Observation`, `Series`, `Aggregate`, `Bin` or `Single`).
+    ///
+    /// Valid only for [`LegendGroupKind::Alpha`].
+    #[must_use]
+    pub const fn unit(mut self, unit: AlphaUnitKind) -> Self {
+        self.unit = Some(unit);
+        self
+    }
+
+    /// Restrict a native colorbar to its exact final semantic domain or a
+    /// continuous alpha section to its exact declared domain.
+    ///
+    /// Endpoints must be finite and ordered (`min <= max` for colorbars,
+    /// including constant single-value domains; `min < max` for continuous
+    /// alpha). Zero is canonicalized (`-0.0 == 0.0`) and matching uses exact
+    /// binary64 equality with no tolerance.
+    pub fn domain(mut self, min: f64, max: f64) -> Result<Self> {
+        self.domain = Some(validate_domain_bounds(self.kind, min, max)?);
+        Ok(self)
     }
 
     /// Select one discrete category entry by its original raw key.
@@ -266,6 +347,29 @@ impl LegendRef {
         self.channel
     }
 
+    /// Alpha paint target restriction, if declared.
+    #[must_use]
+    pub const fn target_value(&self) -> Option<AlphaTarget> {
+        self.target
+    }
+
+    /// Scientific alpha unit restriction, if declared.
+    #[must_use]
+    pub const fn unit_value(&self) -> Option<AlphaUnitKind> {
+        self.unit
+    }
+
+    /// Semantic domain restriction `(min, max)`, if declared.
+    #[must_use]
+    pub fn domain_bounds(&self) -> Option<(f64, f64)> {
+        self.domain
+            .map(|[min, max]| (f64::from_bits(min), f64::from_bits(max)))
+    }
+
+    pub(crate) const fn domain_bits(&self) -> Option<[u64; 2]> {
+        self.domain
+    }
+
     /// Selected raw category key, if this is an `entry` reference.
     #[must_use]
     pub fn entry_value(&self) -> Option<&RawKey> {
@@ -310,6 +414,11 @@ impl LegendRef {
 
     /// Validate only the declarative structure; no baseline target is inspected.
     pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_limiters()?;
+        self.validate_selector()
+    }
+
+    fn validate_limiters(&self) -> Result<()> {
         if self.field.is_some() && self.fields.is_some() {
             return Err(Error::Data(
                 "LegendRef field and fields are mutually exclusive; use one raw field or an ordered field sequence"
@@ -329,56 +438,88 @@ impl LegendRef {
                 validate_raw_key(field, "field")?;
             }
         }
-        if let Some(selector) = &self.selector {
-            match selector {
-                LegendRefSelector::Entry(value) => validate_raw_key(value, "entry")?,
-                LegendRefSelector::EntryPair(pairs) => {
-                    if pairs.len() != 2 {
-                        return Err(Error::Data(
-                            format!(
-                                "LegendRef entry_pair requires exactly two ordered (field, key) pairs; got {}",
-                                pairs.len()
-                            )
-                            .into(),
-                        ));
-                    }
-                    for (field, value) in pairs.iter() {
-                        validate_raw_key(field, "entry_pair field")?;
-                        validate_raw_key(value, "entry_pair")?;
-                    }
-                }
-                LegendRefSelector::AlphaSample(raw) => validate_raw_key(raw, "alpha_sample")?,
-                LegendRefSelector::AlphaInterval { .. } => {}
-            }
-            match (self.kind, selector) {
-                (LegendGroupKind::Colorbar | LegendGroupKind::Swatches, _) => {
-                    return Err(Error::Data(format!(
-                        "LegendRef {} group selects a complete section; ticks and swatches are not selectable members",
-                        self.kind.as_str()
-                    )
-                    .into()));
-                }
-                (
-                    LegendGroupKind::Entries,
-                    LegendRefSelector::AlphaSample(_) | LegendRefSelector::AlphaInterval { .. },
-                ) => {
-                    return Err(Error::Data(
-                        "LegendRef alpha_sample and alpha_interval require group kind alpha".into(),
-                    ));
-                }
-                (
-                    LegendGroupKind::Alpha,
-                    LegendRefSelector::Entry(_) | LegendRefSelector::EntryPair(_),
-                ) => {
-                    return Err(Error::Data(
-                        "LegendRef entry and entry_pair require group kind entries; select an alpha member with alpha_sample or alpha_interval"
-                            .into(),
-                    ));
-                }
-                _ => {}
+        if self.target.is_some() && self.kind != LegendGroupKind::Alpha {
+            return Err(Error::Data(
+                format!(
+                    "LegendRef target requires group kind alpha; got {}",
+                    self.kind.as_str()
+                )
+                .into(),
+            ));
+        }
+        if self.unit.is_some() && self.kind != LegendGroupKind::Alpha {
+            return Err(Error::Data(
+                format!(
+                    "LegendRef unit requires group kind alpha; got {}",
+                    self.kind.as_str()
+                )
+                .into(),
+            ));
+        }
+        if let Some([min, max]) = self.domain {
+            validate_domain_bounds(self.kind, f64::from_bits(min), f64::from_bits(max))?;
+            if matches!(self.selector, Some(LegendRefSelector::AlphaInterval { .. })) {
+                return Err(Error::Data(
+                    "LegendRef domain applies only to continuous alpha mappings and cannot be combined with alpha_interval"
+                        .into(),
+                ));
             }
         }
-        if let Some(LegendRefSelector::AlphaInterval { lower, upper }) = &self.selector {
+        Ok(())
+    }
+
+    fn validate_selector(&self) -> Result<()> {
+        let Some(selector) = &self.selector else {
+            return Ok(());
+        };
+        match selector {
+            LegendRefSelector::Entry(value) => validate_raw_key(value, "entry")?,
+            LegendRefSelector::EntryPair(pairs) => {
+                if pairs.len() != 2 {
+                    return Err(Error::Data(
+                        format!(
+                            "LegendRef entry_pair requires exactly two ordered (field, key) pairs; got {}",
+                            pairs.len()
+                        )
+                        .into(),
+                    ));
+                }
+                for (field, value) in pairs.iter() {
+                    validate_raw_key(field, "entry_pair field")?;
+                    validate_raw_key(value, "entry_pair")?;
+                }
+            }
+            LegendRefSelector::AlphaSample(raw) => validate_raw_key(raw, "alpha_sample")?,
+            LegendRefSelector::AlphaInterval { .. } => {}
+        }
+        match (self.kind, selector) {
+            (LegendGroupKind::Colorbar | LegendGroupKind::Swatches, _) => {
+                return Err(Error::Data(format!(
+                    "LegendRef {} group selects a complete section; ticks and swatches are not selectable members",
+                    self.kind.as_str()
+                )
+                .into()));
+            }
+            (
+                LegendGroupKind::Entries,
+                LegendRefSelector::AlphaSample(_) | LegendRefSelector::AlphaInterval { .. },
+            ) => {
+                return Err(Error::Data(
+                    "LegendRef alpha_sample and alpha_interval require group kind alpha".into(),
+                ));
+            }
+            (
+                LegendGroupKind::Alpha,
+                LegendRefSelector::Entry(_) | LegendRefSelector::EntryPair(_),
+            ) => {
+                return Err(Error::Data(
+                    "LegendRef entry and entry_pair require group kind entries; select an alpha member with alpha_sample or alpha_interval"
+                        .into(),
+                ));
+            }
+            _ => {}
+        }
+        if let LegendRefSelector::AlphaInterval { lower, upper } = selector {
             let lower_value = bound_value(*lower);
             let upper_value = bound_value(*upper);
             if lower_value.is_some_and(|value| !value.is_finite())
@@ -393,8 +534,8 @@ impl LegendRef {
                 if lower >= upper {
                     return Err(Error::Data(
                         format!(
-                        "LegendRef alpha_interval requires lower < upper; got [{lower}, {upper})"
-                    )
+                            "LegendRef alpha_interval requires lower < upper; got [{lower}, {upper})"
+                        )
                         .into(),
                     ));
                 }

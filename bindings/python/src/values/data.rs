@@ -1027,38 +1027,50 @@ pub(crate) fn capture_axis_window(window: &Bound<'_, PyTuple>) -> PyResult<(Axis
     ))
 }
 
+pub(crate) fn is_temporal_like(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(value.is_instance_of::<PyTimestamp>()
+        || value.is_instance_of::<PyDuration>()
+        || crate::input::instance(value, "datetime", "date")?
+        || crate::input::instance(value, "datetime", "timedelta")?
+        || crate::input::instance(value, "pandas", "Timestamp")?
+        || crate::input::instance(value, "pandas", "Timedelta")?)
+}
+
 pub(crate) fn capture_axis_value(value: &Bound<'_, PyAny>) -> PyResult<AxisValue> {
-    if value.is_instance_of::<PyBool>() {
+    if value.is_instance_of::<PyBool>() || crate::input::instance(value, "numpy", "bool_")? {
         return Err(PyTypeError::new_err(
             "boolean values are not valid axis coordinates",
         ));
     }
-    if value.is_instance_of::<PyInt>()
-        || value.is_instance_of::<PyFloat>()
-        || crate::input::instance(value, "numpy", "floating")?
-    {
-        return Ok(AxisValue::Numeric(value.extract::<f64>()?));
-    }
-    if crate::input::instance(value, "numpy", "integer")? {
-        // A timedelta64[ns] scalar is an integer subclass and can convert to float.
-        if crate::input::instance(value, "numpy", "timedelta64")? {
-            return Err(PyTypeError::new_err(
-                "use timedelta or Duration for an elapsed axis coordinate",
-            ));
-        }
-        return Ok(AxisValue::Numeric(value.extract::<f64>()?));
-    }
-    match capture_key(value)? {
-        RawKey::Date(date) => Ok(AxisValue::Date(date)),
-        RawKey::Instant(ts) => Ok(AxisValue::Instant(ts)),
-        RawKey::Duration(dur) => Ok(AxisValue::Duration(dur)),
-        RawKey::LocalTimestamp(_) => Err(PyTypeError::new_err(
+    if value.is_instance_of::<PyLocalTimestamp>() {
+        return Err(PyTypeError::new_err(
             "naive datetime without timezone is not a valid instant coordinate; attach a timezone or use Timestamp",
-        )),
-        _ => Err(PyTypeError::new_err(
-            "expected a finite number, datetime.date, timezone-aware datetime/Timestamp, or timedelta/Duration",
-        )),
+        ));
     }
+    if crate::input::instance(value, "numpy", "timedelta64")? {
+        return Err(PyTypeError::new_err(
+            "use timedelta or Duration for an elapsed axis coordinate",
+        ));
+    }
+    if crate::input::instance(value, "numpy", "datetime64")? {
+        return Err(PyTypeError::new_err(
+            "expected a finite number, datetime.date, timezone-aware datetime/Timestamp, or timedelta/Duration",
+        ));
+    }
+    if is_temporal_like(value)? {
+        return match capture_key(value)? {
+            RawKey::Date(date) => Ok(AxisValue::Date(date)),
+            RawKey::Instant(ts) => Ok(AxisValue::Instant(ts)),
+            RawKey::Duration(dur) => Ok(AxisValue::Duration(dur)),
+            RawKey::LocalTimestamp(_) => Err(PyTypeError::new_err(
+                "naive datetime without timezone is not a valid instant coordinate; attach a timezone or use Timestamp",
+            )),
+            _ => Err(PyTypeError::new_err(
+                "expected a finite number, datetime.date, timezone-aware datetime/Timestamp, or timedelta/Duration",
+            )),
+        };
+    }
+    Ok(AxisValue::Numeric(crate::input::numeric_argument(value)?))
 }
 
 pub(crate) fn axis_value_object(py: Python<'_>, value: &AxisValue) -> PyResult<Py<PyAny>> {

@@ -122,7 +122,7 @@ impl ScopeTable {
         }
         let mut table = Self::default();
         for (index, op) in ops.iter().enumerate() {
-            if index % 128 == 0 {
+            if index.is_multiple_of(128) {
                 crate::operation::checkpoint()?;
             }
             crate::operation::check()?;

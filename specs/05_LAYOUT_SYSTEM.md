@@ -2573,10 +2573,23 @@ baseline, viewport/clip scopes and the frozen text command follow the measured
 plan. Width-dependent text height participates in Canvas sizing, and the
 accepted text plan is replayed without re-measuring during capture,
 publication or picking. A responsive group keeps its declared transforms,
-clips, opacity, child order and child identities. Declarations are immutable
-and unchanged by measurement. Plot layers, overlays, markers and other old
-paths, portable recipes, `PathText` children, text inside nested groups, and
-nested responsive groups reject this declaration explicitly rather than
+clips, opacity, child order and child identities; ancestor transforms, clips
+and opacity apply once along the group chain. A responsive
+`Element::group(...).layout(...)` may appear as a direct child of another
+responsive group without an arbitrary nesting-depth cap, recursively reusing
+the same `ComponentLayout`, text/local geometry/viewport measurement,
+independent per-occurrence host identity and constraint caching, placement,
+capture, picking and freeze pipeline; non-callback tree stages run iteratively
+and synchronous recursive layout callbacks check actual remaining thread stack
+space, failing cleanly on insufficient stack instead of aborting. Cross-level
+`ctx.child` exposes the nested group's real `Requirements`, `ctx.measure_child`
+forwards actual constraints while preserving logical size, baseline, ink,
+clips, origin and full descendant `ComponentChild` miss addresses, and
+returning a direct child group plan without `ctx.finish` remains rejected.
+Declarations are immutable and unchanged by measurement. Plot layers, overlays,
+markers and other old paths, marginal tracks, portable recipes, `PathText`
+children, responsive groups inside ordinary non-layout groups, and text inside
+ordinary non-layout groups reject this declaration explicitly rather than
 treating it as an ordinary group.
 
 Python exposes the same native responsive component protocol through
@@ -2833,8 +2846,10 @@ row_span, column_span, child)?`, `Canvas::subgrid(row, column, child)?`,
 `&Canvas`. The child's current declarations are captured at addition, with no
 live alias to the source value. A nested Canvas is a native composition owner:
 it keeps its own grid/split/free topology, names, reservations, free panels,
-theme, padding, grid gaps, local cuts, text, local elements and plots, and
-paints through the same backend without pre-rendering, embedding `Output`,
+theme, padding, grid gaps, local cuts, text, local elements, fixed/frozen
+panels (`PanelImage`, local image paths/`ImageAsset`, frozen `Output`,
+`Composite`, and placeable `DrawnElement`), and plots, and paints through the
+same backend without pre-rendering the nested Canvas into an `Output`,
 encoding SVG/PNG, re-entering public render/preflight, or opening a second
 engine. A Canvas without nested children retains the existing direct path and
 does not allocate nested plans or layers.
@@ -2848,17 +2863,36 @@ out inside the parent-assigned content box in global output coordinates. Its
 standalone publication size is not a hard floor for the parent; under natural
 or constrained parent sizes the child reflows in the assigned box. Fractional
 free-panel children contribute their preferred width through the declared
-fraction, while fixed free boxes still enforce the child's hard minimum.
+fraction, while fixed free boxes still enforce the child's hard minimum and do
+not demand intrinsic natural dimensions from nested fixed content when the
+enclosing width or pixel box already fixes them.
 Padding, gaps and cuts apply once per Canvas level in their real parent chain;
 root outer padding is never repeated on each leaf. Child paint is clipped by
 its assigned box and all ancestor clips, and nested free panels retain their
 own declaration order, surfaces, clips and true stacking above their level's
-grid content.
+grid content. Fixed images and frozen content inside nested Canvases reuse the
+native fixed-content sizing, `ObjectFit`/`ObjectPosition`/`ImageRendering`,
+frame clipping, report (`ImagePanel`/`FrozenPanel` and `ObjectFrame`), paint
+batching, and picking-occlusion pipeline in global output coordinates without
+re-rendering or re-shaping sealed assets, impersonating scientific sub-panels
+of the new root, or introducing old internal hits.
 
 A `PanelPath` retains the complete ancestor prefix: each Canvas level resolves
 `PanelStep::Cell`, `PanelStep::Free` and per-level `Named` steps in its own
 namespace (names may repeat in different subgrids), and covered nonanchor cells
-are not selectable. Nested slot/report nodes, content panels and `plot_area`
+are not selectable. Nested Canvas levels support standalone independent axes,
+`Ticks::major`/`Ticks::minor` bands, `Axis::from_panel` borrowed axes (primary
+and secondary), and Plot-attached `GridLines` across `Canvas::grid`,
+`Canvas::split` and free-panel placements in the same single preparation,
+census, layout, freeze and picking pipeline, using each level's actual assigned
+box and physical span without flattening, pre-rendering, or re-running supplier
+callbacks. Single-step borrowed paths resolve strictly within the declaring
+level (repeated mounts of the same child Canvas each resolve their own local
+sources and distinct numeric-owner scopes, never falling back to an outer
+level); multi-step `PanelPath`s drill downward through nested Canvas levels
+(such as `PanelPath::from("results").panel_named("source")`), rejecting covered
+cells at any step, non-Canvas intermediate steps, non-Plot leaves and subpaths
+into non-Canvas panels. Nested slot/report nodes, content panels and `plot_area`
 selectors remain distinct in the frozen `LayoutReport`, including reserved or
 vacant child slots. `RectRef::slot(row, column)` and
 `Placement::in_slot(item, row, column)?` continue to address the root grid by
@@ -2898,10 +2932,9 @@ as the root. Frozen projection lookup and inverse projection reuse the accepted
 global projection without re-running shared or projection callbacks.
 
 Nested Canvases intentionally reject unsupported structures at addition or
-preparation time instead of dropping them: standalone or borrowed axes,
-authored legend panels, shared Canvas legends, cross-panel range or scale
-groups, fixed/frozen panel content, embedded child `slot_placements`,
-Matrix/Marginal/faceted plots, and chart `GridLines`. Canvas recipe capture
+preparation time instead of dropping them: authored legend panels, shared
+Canvas legends, cross-panel range or scale groups, embedded child
+`slot_placements`, and Matrix/Marginal/faceted plots. Canvas recipe capture
 (`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas content
 explicitly; element access/editing through a nested Canvas path is not yet
 exposed and rejects explicitly. Existing root-only paths, plots, picking, fonts
@@ -2919,9 +2952,16 @@ GC-collectable, re-entrant parent edits and unsupported native structures fail
 atomically, and frozen outputs (including direct publication terminals) retain
 only effective custom projection roots. Full prefixed `PanelPath` selectors
 distinguish repeated local names across `LayoutReport.rect`,
-`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Native
-unsupported nested-Canvas boundaries (including recipes and nested element
-access) remain unchanged.
+`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Nested
+reserved and vacant slot anchors bind through
+`RectRef.slot(row, column, *, owner=None)` (accepting
+`PanelPath | tuple[int, int] | str`, defaulting to root, reusing
+`panel_selector` and native `RectRef::slot(...).slot_owner(...)` with no
+duplicate Python lookup/validation) and retain their owner across
+`LayoutReport.rect`, `Placement(..., slot=/box=)`, `Canvas.panel(Placement)`,
+`compose`/`Output.compose`, `PlacePoint`/`BoxTarget` and `ExportRegion`.
+Native unsupported nested-Canvas boundaries (including embedded child
+`slot_placements`, recipes and nested element access) remain unchanged.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 
@@ -3050,17 +3090,22 @@ uses the bottom orientation and `AxisRef::Y` uses the left orientation.
 
 The source path is resolved at Canvas preparation on each layout, supporting
 forward placement before the supplier Plot is inserted, panel names, spanning
-anchors, and re-resolution after panel replacement without affecting previously
-frozen `Output`s. Resolution rejects root or multi-step subpaths, dangling
-anchors, covered cells of spanning panels, non-Plot targets, and unsupported
-sources with explicit errors rather than silent degradation or placeholders.
+anchors, nested Canvas levels (single-step paths resolve strictly within the
+declaring level's namespace with no outer fallback; multi-step paths drill
+downward through nested Canvases, such as
+`PanelPath::from("results").panel_named("source")`), and re-resolution after
+panel replacement without affecting previously frozen `Output`s. Resolution
+rejects root, non-Canvas intermediate steps, subpaths into non-Canvas panels
+(facets, matrix cells or marginal regions), dangling anchors, covered cells of
+spanning panels at any level, non-Plot targets, and unsupported sources with
+explicit prefixed errors rather than silent degradation or placeholders.
 
 Borrowed panel axes support primary continuous numeric, temporal and
 categorical axes (`AxisRef::X` or `AxisRef::Y`) plus ordinary numeric and
 temporal secondary axes (`AxisRef::secondary(side, index)`) on single-panel
-ordinary Cartesian coordinate `Plot`s inside `Canvas::grid`, `Canvas::split`,
-or free-panel placements, including categorical `Bar` suppliers without a
-direct numeric X column.
+ordinary Cartesian coordinate `Plot`s inside root or nested `Canvas::grid`,
+`Canvas::split`, or free-panel placements, including categorical `Bar`
+suppliers without a direct numeric X column.
 Numeric axes retain automatic ticks, explicit/rich `exact` ticks, function and
 multiplicative locators, major and minor tick bands, logarithmic and custom
 scales, reversed direction, axis breaks, numeric units and explanations, and
@@ -3160,27 +3205,28 @@ Supported sources are standalone continuous numeric `Axis` declarations and
 borrowed primary continuous numeric, temporal or categorical panel axes
 (`Axis::from_panel(path, AxisRef::X | AxisRef::Y)`) plus ordinary numeric and
 temporal secondary panel axes (`AxisRef::secondary(side, index)`, converted or
-independent, including inherited rich exact ticks), on both standalone `Plot`s
-and `Plot`s inside `Canvas::grid`, `Canvas::split`, or free-panel placements.
-Secondary gridlines reuse the supplier's frozen scaled range, direction, breaks
-and original major/minor or temporal tick coordinates with no transform, scale,
-locator or formatter re-execution.
+independent, including inherited rich exact ticks), on standalone `Plot`s and
+`Plot`s inside root or nested `Canvas::grid`, `Canvas::split`, or free-panel
+placements. Secondary gridlines reuse the supplier's frozen scaled range,
+direction, breaks and original major/minor or temporal tick coordinates with no
+transform, scale, locator or formatter re-execution.
 Categorical gridlines reuse the supplier's complete ordered native band centers
 and projected directed page-origin positions, including ticks whose labels are
 omitted by category label selection. Same-panel self-reference accepts
-`PanelPath::root()` (standalone or inside `Canvas`) as well as the panel's own
-`(row, col)`, panel name, or free-panel path inside `Canvas`, reusing that
-panel's accepted major or minor ticks directly.
+`PanelPath::root()` (standalone or inside any `Canvas` level) as well as the
+panel's own `(row, col)`, panel name, or free-panel path within its declaring
+`Canvas`, reusing that panel's accepted major or minor ticks directly.
 Cross-panel references inside `Canvas` support named grid and free panels,
-`(row, col)`, free-panel paths, spanning anchors, and forward placement order,
-consuming the supplier Plot's already-measured domain, scale evaluations,
-direction, breaks, and major/minor, temporal or categorical ticks from the same
-layout round and re-projecting onto the target `plot_area`'s physical span
-(coinciding with source tick marks under matching span, direction, and
-transform, and re-projecting proportionally under different spans rather than
-copying pixels).
-Free-panel targets and sources retain canonical free-panel owners and fit-miss
-addresses rather than synthetic grid cells.
+`(row, col)`, free-panel paths, spanning anchors, forward placement order,
+same-level shorthand within nested Canvases (never falling back to an outer
+level), and downward multi-step drill-down into nested Canvases, consuming the
+supplier Plot's already-measured domain, scale evaluations, direction, breaks,
+and major/minor, temporal or categorical ticks from the same layout round and
+re-projecting onto the target `plot_area`'s physical span (coinciding with
+source tick marks under matching span, direction, and transform, and
+re-projecting proportionally under different spans rather than copying pixels).
+Nested and free-panel targets and sources retain full canonical prefixed owners
+and fit-miss addresses rather than synthetic grid cells.
 
 Gridline resolution never invokes major or minor tick formatters and never
 re-runs transform, scale or locator callbacks for the same source axis in the
@@ -3189,14 +3235,15 @@ same context (including combining `GridLines::major(&axis)` and
 panel axes). Hidden source axes (`AxisOptions::visible(false)`) still validate
 scientific and path contracts and suppress default major gridlines when
 declared as major, while drawing nothing and invoking no callbacks. Explicit
-diagnostics reject temporal or categorical `GridLines::minor` (primary or
-secondary), `GridLines::minor` without enabled numeric `MinorTicks` (even when
-hidden), temporal options on non-temporal secondary axes, numeric exact ticks
-or nonlinear numeric scales on temporal secondary axes, floating axes, faceted
-or non-Cartesian target Plots, specialized grid families (`Heatmap`, `Matrix`,
-`Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath` on a
-standalone `Plot`, multi-step subpaths, covered cells, dangling anchors, and
-non-Plot targets.
+prefixed diagnostics reject temporal or categorical `GridLines::minor` (primary
+or secondary), `GridLines::minor` without enabled numeric `MinorTicks` (even
+when hidden), temporal options on non-temporal secondary axes, numeric exact
+ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
+faceted or non-Cartesian target Plots, specialized grid families (`Heatmap`,
+`Matrix`, `Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath`
+on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
+panels (facets, matrix cells or marginal regions), covered cells at any level,
+dangling anchors, and non-Plot targets.
 
 ##### Python axis windows
 
@@ -3260,19 +3307,38 @@ by the real Plot and Canvas owners, plot/canvas copies and readback wrappers
 
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
-selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`, and the
+selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`
+(covering primary numeric, categorical and temporal axes plus numeric and
+temporal secondary axes through `AxisRef.secondary(side, index)`), and the
 returned declaration is typed `Axis[None, float, TickGeneration]`.
 `get_source()` returns the exact `(PanelPath, AxisRef)` pair, or `None` for a
 standalone axis. The declaration binds no supplier arrays or callbacks and does
 not guess a Plot type; `get_values()` remains `None`, while `get_options()`,
 the part switches, `Ticks.major` / `Ticks.minor`, `GridLines.major` /
 `GridLines.minor` and `get_axis()` preserve the source declaration and generic
-type. Canvas preparation and failure follow the
+type (temporal primary or secondary sources reject minor bands and minor
+gridlines). Canvas preparation and failure follow the
 shared borrowed-panel contract above with no separate Python path: supplier
 callbacks are kept alive only by the original Plot anchor, rejected panel
 placement leaves the previous owner and its callbacks intact, replacing the
 supplier panel re-resolves the borrowed axis on the next render, and previously
 frozen `Output` values remain unchanged.
+
+Python `SecondaryAxis.independent(side, *, limits=...)` accepts matching
+`datetime.date`, `Timestamp`/timezone-aware `datetime` (preserving exact
+nanoseconds, timezone, offset and `fold`), or `Duration`/`datetime.timedelta`
+limits in addition to finite numeric pairs (honoring Python's numeric protocol
+while rejecting bare Booleans, `numpy.timedelta64`, naive `datetime`/
+`LocalTimestamp` and `datetime`/`timedelta` subclasses); `SecondaryAxis.window`
+reads back `(float, float)`, `(date, date)`, `(Timestamp, Timestamp)`,
+`(Duration, Duration)` or `None`. `SecondaryAxis.ticks(...)` accepts ordered
+`(position, str | Text)` pairs (including math, `alt`, empty gaps and local
+style/layout) with numeric or exact temporal positions through shared
+`AxisOptions::major(MajorTicks)`, retaining non-empty and homogeneous-kind
+declaration validation and keeping plain literal numeric ticks on the literal
+path. Floating axes remain unchanged; Full recipe capture continues to
+explicitly reject non-literal rich secondary ticks rather than degrading them
+to literal strings.
 
 ##### Axis panel layout
 
@@ -3441,31 +3507,51 @@ must resolve against the same frozen base report, after which one signed
 CSS-pixel offset is applied to the combined point. Two fixed axes normalize to
 `xy`.
 
-`PlacePoint::project(point)` accepts `IntoDataPosition` (the original numeric
-`(f64, f64)` call is unchanged) and resolves a complete typed primary-axis
-point through the same frozen native base's captured winning scientific panel
+`PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
+scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
+leaving the original numeric `(f64, f64)` call unchanged), independently
+qualified 04 `TextPosition::new(x, y)` mixed positions, or inspectable
+`ProjectedPosition::{Data(DataPosition), Text(TextPosition)}` directly — and
+exposes exact readback through `PlacePoint::projected_target() ->
+Option<(&ProjectedPosition, Option<&PanelPath>)>`. Scientific coordinates
+resolve through the same frozen native base's captured winning scientific panel
 projection — honoring its actual panel, axis directions, scales (including
 nonlinear and custom transforms), axis breaks, and joint 2D coordinates without
 retraining, linear plot-area inversion, or secondary rendering — and then
-applies one signed CSS-pixel `offset`. Numeric axes use their actual scale and
-break projection; temporal axes accept exact `Date`, `Timestamp` (retaining
+apply one signed CSS-pixel `offset` last. Numeric axes use their actual scale
+and break projection; temporal axes accept exact `Date`, `Timestamp` (retaining
 nanoseconds and original timezone/fold metadata) and `Duration` values relative
 to the captured exact integer origin; categorical axes resolve exact original
 `RawKey` identities (including boolean, integer, string and tuple keys and the
 `category_series`/`key_series` paired identities) in original order through
 captured category centers and positioned-series geometry, never by reconstructing
-keys from display labels. The same captured panel metadata serves
-`PickFrame::project`/`project_in` for typed coordinates; projection never builds
-a pick index, reruns callbacks or source data, or retains source tables.
+keys from display labels. For `TextPosition::new(x, y)`, `TextCoordinate::data`
+uses that same winning panel projection, `TextCoordinate::data_area_fraction`
+uses the target panel's actual `plot_area` rectangle with positive y upward,
+and `TextCoordinate::figure_fraction` uses the first frozen base's original
+viewport rectangle with positive y upward (never an expanded composition
+viewport across `expand_canvas` or chained `compose`). Joint non-separable 2D
+coordinate projections accept complete `(data, data)` points and pure
+panel/figure fractions, rejecting a single scientific component mixed with
+fractions without fabricating the missing scientific coordinate; projecting one
+scientific axis on a separable Cartesian panel never invokes the perpendicular
+axis's scale callback. `TextPosition::corner` is a text-annotation inset
+shorthand and is rejected explicitly by `PlacePoint::project`. The same
+captured panel metadata serves `PickFrame::project`/`project_in`, which still
+accept only complete scientific `IntoDataPosition` points; projection never
+builds a pick index, reruns callbacks or source data, or retains source tables.
 Omitting `panel` succeeds only when the base contains a unique real scientific
-panel; an explicit `PanelPath` resolves canonically through the base layout
-report, including Canvas panel names, spanning anchors, and supported real
-scientific subregions (facets, `Marginal`, and `Matrix` cells). Unknown paths,
-covered non-anchor cells, non-scientific slots (text, image, frozen, axis, ticks,
-legend, reserved, vacant, empty, or blank unprojected drawings), multi-panel
-ambiguity, mismatched coordinate kinds, absent keys or series, invalid domains
-or callback errors, open axis-break interiors, and flat PNG/SVG bases are
-rejected explicitly. Legally off-window coordinates (including temporal and
+panel — except pure `(figure_fraction, figure_fraction)` on a native base,
+which needs no panel selection when `panel` is omitted; an explicit `PanelPath`
+always resolves canonically through the base layout report and validates as a
+real scientific panel, including Canvas panel names, nested Canvas paths,
+spanning anchors, and supported real scientific subregions (facets, `Marginal`,
+and `Matrix` cells). Unknown paths, covered non-anchor cells, non-scientific
+slots (text, image, frozen, axis, ticks, legend, reserved, vacant, empty, or
+blank unprojected drawings), multi-panel ambiguity, mismatched coordinate kinds,
+absent keys or series, invalid domains or callback errors, open axis-break
+interiors, `TextPosition::corner`, and flat PNG/SVG bases are rejected
+explicitly. Legally off-window coordinates and fractions (including temporal and
 positioned categorical values) project without clamping and follow normal
 composition clipping. `PlacePoint::project`'s target
 panel is separate from `Placement::projection_from`, which selects the source
@@ -3474,31 +3560,38 @@ corners (including mixed projected and layout/fixed corners) and absolute
 CSS-pixel insets; invalid inner boxes are rejected through the same resolution
 path.
 
-Python `PlacePoint.project(point, *, panel=None)` accepts a `DataPosition` or a
+Python `PlacePoint.project(point, *, panel=None)` accepts a `DataPosition`, a
 2-tuple `(x, y)` of typed coordinates on both dimensions (`DataCoordinate`,
 finite numeric scalar preserving the legacy numeric pair form, `str` category,
 `datetime.date`, `Timestamp`/timezone-aware `datetime`, or
-`Duration`/`datetime.timedelta`) and routes directly through native typed
-resolution, `BoxTarget.corners`, `.offset(dx, dy)`, and recipe round-trips.
-Ambiguous bare values are never guessed: bare Booleans (`bool`/`numpy.bool_`),
-bare tuples, naive `datetime`/`LocalTimestamp`, `numpy.timedelta64`, and other
+`Duration`/`datetime.timedelta`), or a `TextPosition` mixing
+`TextCoordinate.data`, `data_area_fraction`, and `figure_fraction` (forwarded
+to the native mixed projection; `TextPosition.corner` is rejected), and routes
+directly through native typed resolution, `BoxTarget.corners`, `.offset(dx, dy)`,
+and recipe round-trips. Ambiguous bare values are never guessed: bare Booleans
+(`bool`/`numpy.bool_`), bare tuples, naive
+`datetime`/`LocalTimestamp`, `numpy.timedelta64`, and other
 unrecognized objects raise `TypeError`; callers wrap non-string raw keys
 (Boolean, integer, float, tuple, or other `RawKey` values) in
 `DataCoordinate.key(...)` and positioned series in
 `DataCoordinate.key_series(...)` or `DataCoordinate.category_series(...)`.
-Read-only `PlacePoint.projected_target` returns `(DataPosition, PanelPath | None)`
-for projected targets (`None` otherwise), and `PlacePoint.get_offset()` returns
+Read-only `PlacePoint.projected_target` returns `(TextPosition | DataPosition,
+PanelPath | None)` for projected targets (`None` otherwise), preserving the
+declared kind and raw coordinate values, and `PlacePoint.get_offset()` returns
 the accumulated `(dx, dy)` CSS-pixel offset.
 
 Recipe capture preserves the existing rectangle-component field table, encodes a
 fixed component as a finite CSS-pixel scalar, and stores `PlacePoint::project`
-with its declared typed coordinates through the shared `DataCoordinate` codec
-(numeric `project = [x, y]` arrays keep their original readable form), optional
-panel path, and optional offset without pre-evaluating to a computed coordinate;
-rebuilding or running the recipe re-resolves it against the bound base's frozen
-projection. Pure fixed axis points use the canonical `xy` representation, while
-layout codec and schema remain projected from one native declaration source and
-round-trip with the same placement geometry.
+in the `{ project = ..., panel = ..., offset = ... }` form without
+pre-evaluating to a computed coordinate: `ProjectedPosition::Data` keeps the
+existing `project = [x, y]` array through the shared `DataCoordinate` codec,
+while `ProjectedPosition::Text` encodes `project = { x = ..., y = ... }`
+directly through the `TextPosition` coordinate codec (preserving exact raw
+types and rejecting `DataAreaCorner` strings); rebuilding or running the recipe
+re-resolves it against the bound base's frozen projection. Pure fixed axis
+points use the canonical `xy` representation, while layout codec and schema
+remain projected from one native declaration source and round-trip with the same
+placement geometry.
 
 At-placement dimensions constrain newly prepared native content; fixed
 content uses its intrinsic ratio to infer an omitted dimension. The anchor

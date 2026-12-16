@@ -689,7 +689,7 @@ pub(crate) fn display_ticks(value: &Bound<'_, PyAny>) -> PyResult<Vec<(AxisValue
     })
 }
 
-/// Secondary, floating and local axis options still require literal labels.
+/// Floating and local axis options still require literal labels.
 pub(crate) fn ticks(value: &Bound<'_, PyAny>) -> PyResult<Vec<AxisTick<AxisValue>>> {
     tick_entries(value, |position, label| {
         Ok(AxisTick::new(position, label.extract::<String>()?))

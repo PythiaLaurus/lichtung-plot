@@ -1204,6 +1204,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "simplecss",
+ "stacker",
  "statrs",
  "svgtypes",
  "tempfile",
