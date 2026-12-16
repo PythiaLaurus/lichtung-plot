@@ -404,7 +404,7 @@ fn prepare_free_requirements(
                         };
                     }
                 }
-                let pref_gutters = if content.is_some_and(|value| value.natural_width) {
+                let pref_gutters = if content.is_some_and(|value| value.width.is_natural()) {
                     let (left, right) =
                         crate::layout::interior::sizing::horizontal_gutter_preference(
                             registered.source,
@@ -451,7 +451,7 @@ fn prepare_free_requirements(
             )?;
             (
                 hard,
-                if content.is_some_and(|c| c.natural_width) {
+                if content.is_some_and(|c| c.width.is_natural()) {
                     intrinsic.preferred_width.max(hard.0)
                 } else {
                     hard.0
@@ -471,18 +471,20 @@ fn prepare_free_requirements(
             (
                 image.minimum(),
                 image.preferred_width(
-                    content.is_some_and(|value| value.natural_width)
+                    content.is_some_and(|value| value.width.requires_fixed_width())
                         && free_owner.rect.is_fraction(),
                 )?,
             )
         } else if let Some(child_scope) = root.child_scope(index) {
             let child_round = round.expect("Canvas nested free panel round");
             let hard = super::sizing::nested_minimum(child_scope, child_round)?;
-            let preferred = if let Some(content) = content {
+            let preferred = if let Some(content) = content.filter(|_| free_owner.rect.is_fraction())
+            {
                 super::sizing::nested_preferred_width(
                     child_scope,
                     content.round,
                     content.measurements,
+                    content.width.requires_fixed_width(),
                 )?
             } else {
                 hard.0
@@ -684,7 +686,7 @@ fn free_y_requirements<'a>(
                 0.0
             }
         } else if let Some(child_scope) = root.child_scope(index) {
-            if let Some(content) = content {
+            if let Some(content) = content.filter(|_| free_owner.rect.is_fraction()) {
                 super::sizing::nested_preferred_height(
                     child_scope,
                     width,
@@ -1037,6 +1039,23 @@ impl DeclaredTracks {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WidthSizing {
+    Assigned,
+    Natural,
+    NaturalRelaxedFixed,
+}
+
+impl WidthSizing {
+    pub(super) const fn is_natural(self) -> bool {
+        !matches!(self, Self::Assigned)
+    }
+
+    pub(super) const fn requires_fixed_width(self) -> bool {
+        matches!(self, Self::Natural)
+    }
+}
+
 pub(super) struct ContentSizing<'a, 'src> {
     pub source: &'a super::Canvas,
     pub root: CanvasScope<'a, 'src>,
@@ -1045,7 +1064,7 @@ pub(super) struct ContentSizing<'a, 'src> {
     pub round: &'a crate::layout::kernel::FeedbackRound,
     pub measurements: Option<&'a super::sizing::HeightMeasurements>,
     pub shared_allocation: Option<GuideAllocation>,
-    pub natural_width: bool,
+    pub width: WidthSizing,
     pub natural_height: bool,
 }
 
@@ -1109,7 +1128,7 @@ pub(super) fn natural_width(
     scope: &FitScope,
     content: &ContentSizing<'_, '_>,
 ) -> Result<FitOutcome<(f64, Option<f64>)>, Error> {
-    if !content.natural_width {
+    if !content.width.is_natural() {
         return Err(Error::Render(
             "natural columns require a natural-width assignment".into(),
         ));
@@ -1176,7 +1195,7 @@ fn measure_free_only(
     let prepared = prepare_free_requirements(placements, root, round, request, content)?;
     let column_reqs = free_x_requirements(placements, &prepared)?;
     let content_left_q = nearest_spatial_quanta(outer.x0)?;
-    let natural_width = content.is_some_and(|value| value.natural_width);
+    let natural_width = content.is_some_and(|value| value.width.is_natural());
     let total_x = if natural_width {
         None
     } else {
@@ -1383,7 +1402,7 @@ fn measure(
     }
     let header_outer = outer;
     let outer = PixelRect::new(outer.x0 + row_header_width, outer.x1, outer.y0, outer.y1);
-    if outer.width() <= 0.0 && !content.is_some_and(|value| value.natural_width) {
+    if outer.width() <= 0.0 && !content.is_some_and(|value| value.width.is_natural()) {
         return Ok(FitOutcome::Miss(scope.failure(
             FitKind::TrackOrResidual,
             "Canvas row headers leave no width for cell tracks",
@@ -1395,7 +1414,7 @@ fn measure(
     crate::layout::fit::reserve(&mut row_insets, rows, "Canvas row gutters")?;
     column_insets.resize(columns, [0_i64; 2]);
     row_insets.resize(rows, [0_i64; 2]);
-    if content.is_some_and(|value| value.natural_width) {
+    if content.is_some_and(|value| value.width.is_natural()) {
         // Natural selection uses the same external gutter columns as assigned
         // layout. Header/body requirements remain inner-track requirements.
         for index in 0..count {
@@ -1614,6 +1633,7 @@ fn measure(
                     child_scope,
                     content.round,
                     content.measurements,
+                    content.width.requires_fixed_width(),
                 )?
             } else {
                 hard.0
@@ -1626,7 +1646,7 @@ fn measure(
             let hard = axis.minimum(*intrinsic, address, round.expect("Canvas axis round"))?;
             Some((
                 hard,
-                if content.is_some_and(|c| c.natural_width) {
+                if content.is_some_and(|c| c.width.is_natural()) {
                     intrinsic.preferred_width
                 } else {
                     hard.0
@@ -1646,7 +1666,9 @@ fn measure(
         } else if let Some(image) = placements.fixed(index) {
             Some((
                 image.minimum(),
-                image.preferred_width(content.is_some_and(|value| value.natural_width))?,
+                image.preferred_width(
+                    content.is_some_and(|value| value.width.requires_fixed_width()),
+                )?,
             ))
         } else {
             match empty_canvas_owner(placements, root, index)? {
@@ -1908,7 +1930,7 @@ fn measure(
         .sum::<i128>();
     let width = i128::from(x1) - i128::from(x0) - horizontal_gutters;
     let height = i128::from(y1) - i128::from(y0) - vertical_gutters;
-    if (cuts.0.is_empty() && width <= 0 && !content.is_some_and(|value| value.natural_width))
+    if (cuts.0.is_empty() && width <= 0 && !content.is_some_and(|value| value.width.is_natural()))
         || (cuts.1.is_empty()
             && phase == Phase::Complete
             && height <= 0
@@ -1989,7 +2011,7 @@ fn measure(
         let columns = match allocate_grid_axis(
             &column_base,
             &widths,
-            if content.is_some_and(|value| value.natural_width) {
+            if content.is_some_and(|value| value.width.is_natural()) {
                 None
             } else {
                 Some(checked(width)?)
@@ -2024,7 +2046,7 @@ fn measure(
             CutAxisKind::Columns,
             cuts.0,
             x0,
-            if content.is_some_and(|value| value.natural_width) {
+            if content.is_some_and(|value| value.width.is_natural()) {
                 None
             } else {
                 Some(checked(i128::from(x1) - i128::from(x0))?)
@@ -2058,7 +2080,7 @@ fn measure(
     let (prepared_free, free_x_alloc, grid_width, x_upper_max) = if placements.has_free_panels() {
         let prepared = prepare_free_requirements(placements, root, round, request, content)?;
         let column_reqs = free_x_requirements(placements, &prepared)?;
-        let natural_width = content.is_some_and(|value| value.natural_width);
+        let natural_width = content.is_some_and(|value| value.width.is_natural());
         let total_x = if natural_width {
             None
         } else {

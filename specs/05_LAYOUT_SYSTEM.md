@@ -2833,8 +2833,10 @@ row_span, column_span, child)?`, `Canvas::subgrid(row, column, child)?`,
 `&Canvas`. The child's current declarations are captured at addition, with no
 live alias to the source value. A nested Canvas is a native composition owner:
 it keeps its own grid/split/free topology, names, reservations, free panels,
-theme, padding, grid gaps, local cuts, text, local elements and plots, and
-paints through the same backend without pre-rendering, embedding `Output`,
+theme, padding, grid gaps, local cuts, text, local elements, fixed/frozen
+panels (`PanelImage`, local image paths/`ImageAsset`, frozen `Output`,
+`Composite`, and placeable `DrawnElement`), and plots, and paints through the
+same backend without pre-rendering the nested Canvas into an `Output`,
 encoding SVG/PNG, re-entering public render/preflight, or opening a second
 engine. A Canvas without nested children retains the existing direct path and
 does not allocate nested plans or layers.
@@ -2848,12 +2850,19 @@ out inside the parent-assigned content box in global output coordinates. Its
 standalone publication size is not a hard floor for the parent; under natural
 or constrained parent sizes the child reflows in the assigned box. Fractional
 free-panel children contribute their preferred width through the declared
-fraction, while fixed free boxes still enforce the child's hard minimum.
+fraction, while fixed free boxes still enforce the child's hard minimum and do
+not demand intrinsic natural dimensions from nested fixed content when the
+enclosing width or pixel box already fixes them.
 Padding, gaps and cuts apply once per Canvas level in their real parent chain;
 root outer padding is never repeated on each leaf. Child paint is clipped by
 its assigned box and all ancestor clips, and nested free panels retain their
 own declaration order, surfaces, clips and true stacking above their level's
-grid content.
+grid content. Fixed images and frozen content inside nested Canvases reuse the
+native fixed-content sizing, `ObjectFit`/`ObjectPosition`/`ImageRendering`,
+frame clipping, report (`ImagePanel`/`FrozenPanel` and `ObjectFrame`), paint
+batching, and picking-occlusion pipeline in global output coordinates without
+re-rendering or re-shaping sealed assets, impersonating scientific sub-panels
+of the new root, or introducing old internal hits.
 
 A `PanelPath` retains the complete ancestor prefix: each Canvas level resolves
 `PanelStep::Cell`, `PanelStep::Free` and per-level `Named` steps in its own
@@ -2891,7 +2900,7 @@ projection without re-running shared or projection callbacks.
 Nested Canvases intentionally reject unsupported structures at addition or
 preparation time instead of dropping them: standalone or borrowed axes,
 authored legend panels, shared Canvas legends, column/row headers and row
-titles, cross-panel range or scale groups, fixed/frozen panel content,
+titles, cross-panel range or scale groups,
 embedded child `slot_placements`, Matrix/Marginal/faceted plots, and chart
 `GridLines`. Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe
 parsing reject nested Canvas content explicitly; element access/editing through
