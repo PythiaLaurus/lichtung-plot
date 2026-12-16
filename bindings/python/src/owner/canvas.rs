@@ -15,7 +15,7 @@ use lichtung_plot::{
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyString, PyTuple};
+use pyo3::types::{PyList, PyString, PyTuple, PyType};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
@@ -362,6 +362,25 @@ fn free_panel_path_selector(value: &Bound<'_, PyAny>) -> PyResult<PanelPath> {
     ))
 }
 
+fn type_has_len(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let py = value.py();
+    let type_type = py.get_type::<PyType>();
+    // Use `type`'s own MRO/dict accessors so a metaclass override cannot hide or
+    // invent the real special-method slot on the instance type.
+    let getattribute = type_type.getattr("__getattribute__")?;
+    let mro = getattribute
+        .call1((value.get_type(), "__mro__"))?
+        .cast_into::<PyTuple>()?;
+    let len_name = PyString::new(py, "__len__");
+    for base in mro.iter() {
+        let dict = getattribute.call1((&base, "__dict__"))?;
+        if dict.contains(len_name.as_any())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn free_panel_targets(value: &Bound<'_, PyAny>) -> PyResult<Vec<PanelPath>> {
     if let Ok(path) = value.extract::<PyRef<'_, values::data::access::PyPanelPath>>() {
         return Ok(vec![path.native.clone()]);
@@ -375,7 +394,7 @@ fn free_panel_targets(value: &Bound<'_, PyAny>) -> PyResult<Vec<PanelPath>> {
         targets
             .try_reserve(length)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-    } else if value.get_type().hasattr("__len__")? {
+    } else if type_has_len(value)? {
         // Preserve Python length exceptions and reentrant side effects without
         // trusting a non-builtin type's length hint for allocation.
         let _ = value.len()?;
