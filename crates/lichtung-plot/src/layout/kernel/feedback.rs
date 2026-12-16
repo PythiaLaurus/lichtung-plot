@@ -701,6 +701,14 @@ impl FeedbackRound {
         Self::read_insets(&self.state.consumed, target, kind)
     }
 
+    pub(crate) fn next_insets_quanta(
+        &self,
+        target: &ComponentAddress,
+        kind: FeedbackKind,
+    ) -> [i64; 4] {
+        Self::read_insets(&self.state.next, target, kind)
+    }
+
     #[expect(
         clippy::cast_precision_loss,
         reason = "legacy pixel adapters consume exact-root-bounded layout quanta"
@@ -735,6 +743,10 @@ impl FeedbackRound {
 
     pub(crate) fn assigned_axis_gutters_quanta(&self, target: &ComponentAddress) -> [i64; 4] {
         Self::axis_allocation(&self.state.consumed, target)
+    }
+
+    pub(crate) fn next_axis_gutters_quanta(&self, target: &ComponentAddress) -> [i64; 4] {
+        Self::axis_allocation(&self.state.next, target)
     }
 
     #[expect(

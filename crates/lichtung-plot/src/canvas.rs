@@ -40,12 +40,14 @@ use crate::{
     Output, Theme,
 };
 
+mod alignment;
 mod axis;
 mod data_access;
 mod dependencies;
 pub(crate) mod element_panel;
 pub(crate) mod guide_panel;
 mod placement;
+pub use alignment::AlignmentGroup;
 pub(crate) use placement::Placements;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
@@ -861,6 +863,7 @@ pub struct Canvas {
     extra_range_groups: Vec<(AxisRef, crate::scales::RangeShare, Vec<usize>)>,
     x_range_shares: Vec<crate::scales::RangeShare>,
     scale_groups: Vec<crate::scales::ScaleGroup>,
+    alignments: Vec<AlignmentGroup>,
 }
 
 impl Canvas {
@@ -910,6 +913,7 @@ impl Canvas {
             extra_range_groups: Vec::new(),
             x_range_shares: Vec::new(),
             scale_groups: Vec::new(),
+            alignments: Vec::new(),
         }
     }
 
@@ -948,6 +952,7 @@ impl Canvas {
             extra_range_groups: Vec::new(),
             x_range_shares: Vec::new(),
             scale_groups: Vec::new(),
+            alignments: Vec::new(),
         })
     }
 
@@ -2457,6 +2462,7 @@ impl Canvas {
     pub(crate) fn validate_embedded(&self) -> Result<(), Error> {
         let mut stack = vec![self];
         while let Some(canvas) = stack.pop() {
+            canvas.validate_alignments()?;
             if !canvas.slot_placements.is_empty() {
                 return Err(Error::Data(
                     "nested Canvas does not support floating reserved-slot placements".into(),
@@ -2543,6 +2549,7 @@ impl Canvas {
         self.validate_canvas_text(false).map_err(|error| {
             Self::prefer_text_diagnostic(error, self.placements.plots().flatten())
         })?;
+        self.validate_alignments()?;
         let bands = if self.category_labels == CanvasCategoryLabels::FirstColumnPerRow {
             if !self.placements.is_grid() {
                 return Err(Error::Data(
@@ -3298,6 +3305,7 @@ impl Canvas {
             producers,
             range_groups,
             y_range_groups: Vec::new(),
+            alignment_groups: Default::default(),
             x_tick_groups: Vec::new(),
             y_tick_groups: Vec::new(),
             secondary_tick_groups: Vec::new(),
@@ -3757,6 +3765,7 @@ impl Canvas {
         topology.y_tick_groups = y_tick_groups_out;
         topology.secondary_tick_groups = secondary_tick_groups_out;
         topology.secondary_ranges = secondary_ranges_out;
+        topology.alignment_groups = self.prepared_alignment_groups(&topology.slots)?;
         Ok((topology, borrowed_axes, grid_plots))
     }
 
@@ -4689,10 +4698,11 @@ impl Canvas {
             let cell_idx = reg.scope.canvas_slot?;
             let rect = cells.get(cell_idx).copied().flatten()?;
             let [left, right, bottom, top] = round.assigned_axis_gutters(&reg.scope.address);
+            let shared = round.insets(&reg.scope.address, FeedbackKind::SharedAlignment);
             let raw = if horizontal {
-                rect.width() - left - right
+                rect.width() - left - right - shared[0] - shared[1]
             } else {
-                rect.height() - bottom - top
+                rect.height() - bottom - top - shared[2] - shared[3]
             };
             (raw.is_finite() && raw > 0.0).then_some(raw.max(1.0))
         };
@@ -5748,6 +5758,27 @@ impl Canvas {
                     )?;
                 }
             }
+        }
+
+        if root
+            .canvas_topology()
+            .alignment_groups
+            .iter()
+            .any(|groups| !groups.is_empty())
+        {
+            let mut plans: Vec<Option<&crate::decorations::plan::MeasuredPlotPlan>> = Vec::new();
+            fit::reserve(
+                &mut plans,
+                self.placements.len(),
+                "Canvas alignment measured plans",
+            )?;
+            plans.resize(self.placements.len(), None);
+            for (index, plan, _) in &measured {
+                if *index < plans.len() {
+                    plans[*index] = Some(plan.as_ref());
+                }
+            }
+            self.apply_alignment_feedback(root, &plans, round)?;
         }
 
         debug_assert!(measured
