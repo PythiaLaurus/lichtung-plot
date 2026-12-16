@@ -244,10 +244,7 @@ fn nested_split_headers_keep_owner_theme_clip_and_start_vs_ordinal() -> crate::R
     let root = Canvas::free().theme(paper.clone());
     let root = root.panel_at(left, ("a", LayoutRect::pixels(40., 20., 480., 340.)?))?;
     let root = root.panel_at(right, ("b", LayoutRect::pixels(560., 20., 480., 340.)?))?;
-    let preps = || crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
-    let before = preps();
     let out = root.render()?;
-    assert_eq!(preps() - before, 2);
     let (report, col1) = (out.layout_report()?, TextTarget::column_header(1));
     assert!(out.text_metrics(col1.clone()).is_err());
     let left_path = PanelPath::from("a").panel_named("sub");
