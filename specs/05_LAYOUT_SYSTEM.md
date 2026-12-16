@@ -2743,7 +2743,8 @@ replacing an aligned free or grid member rejects before commit like
 `range_group` dependencies; editing independent non-members remains allowed.
 `alignments()` borrows the declared `AlignmentGroup` values (`axis()` and
 canonical direct `panels()`) in declaration order; `clear_alignments()` clears
-all declarations and `clear_alignment(axis)` clears the matching primary axis.
+all declarations and `clear_alignment(axis)` clears the matching primary axis,
+returning an error for secondary or floating axes.
 Alignment changes geometry only: members retain their complete scientific domains, ticks,
 directions, transforms and labels. X aligns both left and right actual
 plot-area edges; Y aligns both top and bottom edges. Grid cells, spanning
@@ -2769,6 +2770,17 @@ feedback rounds without adding a convergence loop, rerendering trial widths or
 invoking extra callbacks, and absent alignments leave default geometry
 unchanged. `Full` and `Layout` recipe capture explicitly reject nonempty
 alignment declarations instead of dropping them.
+
+Python exposes `Canvas.align(axis, panels, *, box="plot_area", edges="both")`,
+`alignments()`, `clear_alignments()` and `clear_alignment(axis)`. `axis` accepts
+`"x"`/`"y"` or primary `AxisRef`; `panels` accepts an iterable of panel names,
+`(row, column)` anchors and canonical `PanelPath` selectors. `box` and `edges`
+admit only the currently native `"plot_area"` and `"both"` values. Calls return
+the same `Canvas` on success, reject invalid options or selections without
+changing it, and `alignments()` returns `(axis, tuple[PanelPath, ...])` pairs in
+declaration order. Python performs all selector conversion before borrowing the
+native owner, preserving re-entrant edits and committing no failed batch; it does
+not reserve storage from untrusted length hints.
 
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
@@ -3404,18 +3416,25 @@ evaluations, direction, breaks, title, units, major/minor ticks, frozen
 re-projecting and re-measuring on the destination panel's own physical span
 (including unequal widths or heights). Neither the first nor any subsequent
 borrowed axis re-runs supplier locators, formatters, or `AxisScale::function`
-callbacks, adds extra layout feedback rounds, or allocates supplier capture
-state when no borrowed axis references that channel. Ordinary `render()` builds
-no pick index and does not capture borrowed-axis pick tick values; those metadata
-are copied only for `render_for_picking()`, which emits
+callbacks, adds extra layout feedback rounds, or allocates live borrow/picking
+capture state when no live borrowed axis references that channel. Ordinary
+`render()` builds no pick index and does not capture borrowed-axis pick tick
+values; those metadata are copied only for `render_for_picking()`, which emits
 `GuideHit::AxisTick(AxisTickHit)`
 at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, exact temporal `AxisValue`s
 (including original nanoseconds and timezone metadata), or original category
 `RawKey`s, and original pre-filter major/minor source slots. Independently of
-pick indexing, the captured winning panel projection retains only the compact
-prepared temporal bounds and ordered category/series metadata needed by typed
-`PlacePoint::project` resolution, without retaining source tables.
+pick indexing, every captured winning ordinary coordinate panel retains compact
+frozen primary-axis state for later finalized composition (title, selected
+major/minor ticks and rich labels, source kind, explanation and temporal
+context text, category count and label eligibility, frozen mapping and
+pre-evaluated scaled tick coordinates for nonlinear scales). That frozen
+primary snapshot retains no supplier `AxisScale` or other callbacks, picking
+slots or source tables, and capturing it adds no supplier callback execution;
+alongside it the projection metadata retains only the compact prepared
+temporal bounds and ordered category/series metadata needed by typed
+`PlacePoint::project` resolution.
 
 ##### Plot gridlines (Rust)
 
@@ -3559,6 +3578,34 @@ picking attribution that neither overrides nor aliases same-board original
 element hits/text, text targets, report allocation and operation cancellation;
 the selected plan is measured once in the existing feedback lifecycle and
 replayed without callbacks during freeze or publication.
+
+Bare `Text` and two-row `TextPanel` declarations also attach through the same
+side/gap options and borrowed `PlotComponents` view (`get_text()` and
+`get_text_panel()`). Bare `Text` keeps TextPanel body-only padding without an
+empty title row, while `TextPanel` retains both rows. Both reuse native
+TextPanel intrinsics, census, rich/math shaping, quantized allocation,
+width-dependent wrapping and relayout, feedback, report nodes, text targets and
+failure addresses; each rail owns a distinct rail `PanelPath`, so repeated
+attachments do not alias layout text or paint batches. Layout-text queries resolve
+only the exact owner path rather than scanning for descendant rail owners. Plot
+text component rails remain unsupported in portable recipes and on faceted
+plots.
+
+Independent authored `Legend::groups` (including colorbar groups),
+`LegendGroup`, `LegendEntry` and `LegendSymbol` declarations also attach
+through the same side/gap options and borrowed component view
+(`get_legend()`, `get_legend_group()`, `get_legend_entry()` and
+`get_legend_symbol()`). They reuse native authored guide preparation,
+`GuidePanel` intrinsics, measurement, census, paint and report under the
+actual host Plot theme, labels and owner; clone-stable
+`LegendSymbol::build` callbacks evaluate once per declaration per operation
+through the shared legend build cache. Numeric guide owners retain the actual
+rail index and owning Plot occurrence in addition to mounted Canvas occurrence,
+so different rails and repeated mounts format their own labels independently.
+`Legend::shared()`, `Legend::from_panel(...)` and native `LegendRef`
+declarations are rejected as rail components rather than routed. Each guide rail
+retains its own rail owner path, report allocation and guide hit ownership;
+automatic legend moving and routing remain unsupported.
 
 ##### Python axis windows
 
@@ -3898,9 +3945,25 @@ Canvas reservation; frozen composition never supplies the base's theme. Box or
 slot placement without explicit `fit` relayouts the guide under target
 constraints and fails on hard fit misses, while explicit `fit` lays out the
 natural guide viewport first and then applies object-fit scaling.
-`projection_from` rejects guide sources. Owner-dependent routes
-`Legend::shared()` and `Legend::from_panel(...)` are rejected rather than
-copied, and portable recipes explicitly reject authored guide placements.
+`projection_from` rejects guide sources. On a frozen native `Output` base,
+Rust final composition also copies accepted owner-dependent effective legends
+without retaining or rerunning formatter, edit or build callbacks.
+`Legend::shared()` copies only the root Canvas effective Shared legend;
+nested-Canvas Shared legends stay local and are not exposed.
+`Legend::from_panel(path)` resolves the canonical owner path across nested
+Canvas grids and free or named panels, including downward cross-level PerPlot
+route sources and repeated mounts, a standalone single-Plot root, actual inset
+child paths, and actual Marginal Joint, Top or Right subregions; non-Plot
+owners, forged or missing subregions, hidden or absent PerPlot legends, and
+bases without an effective root Shared legend fail explicitly. The copied
+legend uses native `GuidePanel` measurement, text census, box/fit reflow and
+frozen drawing without changing the base output. Editable Canvas
+`panel_placement` still rejects these routes (use Canvas panel routing), and
+portable recipes explicitly reject authored guide placements. Python final
+composition mirrors this frozen-Output copy through `Placement`, `compose`,
+`Output.compose` and `Composite.compose`, including chained copies that
+accumulate effective occurrences without rerunning callbacks; flat image bases
+and editable Canvas reserved-slot placements still reject automatic routes.
 
 `CompositionSource`, `Placement`, `compose` and receiver compose also accept
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,
@@ -4139,11 +4202,24 @@ receiver compose, `Placement` and editable Canvas reserved-slot placements.
 Capture snapshots authored structured exact labels and callback roots; working
 operations pin that snapshot, original exceptions propagate unchanged, and
 frozen outputs release locator/formatter roots and replay readback and exports
-without re-running callbacks. Borrowed `Axis::from_panel` / `Ticks` (including
-Python `Axis.from_panel`) placements and `projection_from` are explicitly
-rejected by Rust pending their supplier contract, `GridLines` placement is
-explicitly rejected by Rust, and portable independent-axis placement recipes
-are explicitly rejected by Rust pending the unified 36a declaration codec.
+without re-running callbacks.
+
+Finalized `compose` / `Placement` accepts
+borrowed primary `Axis::from_panel(path, AxisRef::X | AxisRef::Y)` and
+`Ticks::major`/`Ticks::minor` copies resolved against the first frozen base
+Output's canonical `LayoutReport` and captured winning panel; the original
+supplier output and its own axis remain unchanged. Copies re-project and
+re-measure on the destination span from the captured frozen ticks, rich labels,
+title, category/temporal identity, direction, breaks, nonlinear pre-evaluated
+coordinates, explanations and temporal context without re-running supplier
+callbacks, and preserve the title override, independent part switches and band
+presentation rules (including hidden minor validation and omitted label/
+explanation/context semantics) on finalized outputs and repeated compositions.
+Secondary, floating and `projection_from`-qualified standalone axis placements,
+flat image bases, unknown/covered/non-Plot/non-ordinary/faceted/non-Cartesian
+sources and specialized grids are rejected with explicit errors, and portable
+independent-axis placement recipes explicitly reject pending the unified 36a
+declaration codec. `GridLines` remains a Plot component.
 
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its

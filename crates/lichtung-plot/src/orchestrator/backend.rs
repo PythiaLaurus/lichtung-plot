@@ -26,6 +26,8 @@ pub(crate) struct TextReplayPlan {
     calls: Vec<PlannedCall>,
     storage: RefCell<PreparedReplayStorage>,
     pub(crate) layout_report: Option<crate::layout::LayoutReport>,
+    pub(crate) captured_legends:
+        Option<std::sync::Arc<crate::decorations::legend::CapturedLegends>>,
 }
 
 impl std::fmt::Debug for TextReplayPlan {
@@ -462,6 +464,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         size: crate::layout::RootSize,
         mut report: Option<crate::layout::LayoutReport>,
         retained_fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
+        captured_legends: Option<std::sync::Arc<crate::decorations::legend::CapturedLegends>>,
     ) -> Result<TextReplayPlan, Error> {
         if self.active_paint.is_some() {
             return Err(Error::Render("native paint capture is not closed".into()));
@@ -547,6 +550,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
                 null: Some(null),
             }),
             layout_report: report,
+            captured_legends,
         })
     }
 
@@ -580,19 +584,25 @@ pub(crate) fn capture_calls(
     verifier: &SealedTextVerifier<'_>,
     final_stage: &mut crate::layout::kernel::FinalStage<'_>,
     retained_fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
-    capture: Option<(crate::layout::LayoutReport, LayoutTexts)>,
+    capture: Option<(
+        crate::layout::LayoutReport,
+        LayoutTexts,
+        Option<std::sync::Arc<crate::decorations::legend::CapturedLegends>>,
+    )>,
     draw: impl FnOnce(&mut dyn Backend) -> Result<(), Error>,
 ) -> Result<TextReplayPlan, Error> {
     let (_, height) = size
         .layout_dimensions()
         .map_err(|_| Error::Render("prepared scene dimensions must be positive".into()))?;
     let mut backend = TextPlanningBackend::new(verifier, final_stage, height);
-    let report = capture.map(|(report, texts)| {
+    let mut captured_legends = None;
+    let report = capture.map(|(report, texts, legends)| {
         backend.layout_texts = texts;
+        captured_legends = legends;
         report
     });
     draw(&mut backend)?;
-    backend.into_plan(size, report, retained_fonts)
+    backend.into_plan(size, report, retained_fonts, captured_legends)
 }
 
 impl Backend for TextPlanningBackend<'_, '_, '_, '_> {

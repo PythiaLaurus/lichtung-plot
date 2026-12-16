@@ -10,6 +10,7 @@ use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{self, FitKind, FitScope, PlanError};
 use crate::layout::{PhysicalTextAlignment, ResolvedTextPlan};
 use crate::render::backend::{Backend, LineStyle, PlannedTextPlacement, Point2D, TextAnchor};
+use crate::text::TextRequestContext;
 use crate::theme::spacing::ExactLength;
 use crate::theme::AxisLengths;
 
@@ -215,6 +216,52 @@ impl FramePlan {
                 0.0
             }
         })
+    }
+}
+
+pub(super) fn minor_label_plan(
+    theme: &TextRequestContext<'_, '_>,
+    standard: &super::CoordinateLayoutInputs,
+    side: AxisSide,
+    label: &str,
+    max_width: f64,
+    scope: &FitScope,
+) -> Result<ResolvedTextPlan, PlanError> {
+    let mut minor_style = standard.tick_label.clone();
+    minor_style.font_size = (minor_style.font_size * 0.8).max(6.0);
+    let align = match side {
+        AxisSide::Bottom => crate::text::TextAlignment::Center,
+        AxisSide::Left => crate::text::TextAlignment::End,
+    };
+    fit::measured(fit::text(
+        theme,
+        label,
+        &minor_style,
+        max_width,
+        align.into(),
+        "minor axis tick label",
+        scope,
+    ))
+}
+
+pub(super) fn minor_label_placement(
+    plan: &ResolvedTextPlan,
+    side: AxisSide,
+    parallel: f64,
+    anchor: f64,
+    minor_len: f64,
+) -> PlannedTextPlacement {
+    match side {
+        AxisSide::Bottom => PlannedTextPlacement::middle(
+            Point2D::new(parallel, anchor - minor_len - 2.0 - plan.height() / 2.0),
+            TextAnchor::Middle,
+            0.0,
+        ),
+        AxisSide::Left => PlannedTextPlacement::middle(
+            Point2D::new(anchor - minor_len - 2.0, parallel),
+            TextAnchor::End,
+            0.0,
+        ),
     }
 }
 
@@ -1147,37 +1194,23 @@ impl Axis {
                     }
                 };
                 let label = if !minor.label.is_empty() && self.tick_labels_visible {
-                    let mut minor_style = standard.tick_label.clone();
-                    minor_style.font_size = (minor_style.font_size * 0.8).max(6.0);
-                    let align = match side {
-                        AxisSide::Bottom => crate::text::TextAlignment::Center,
-                        AxisSide::Left => crate::text::TextAlignment::End,
-                    };
                     let max_minor_width = match side {
                         AxisSide::Bottom => (x1 - x0).max(200.0),
                         AxisSide::Left => (y1 - y0).max(200.0),
                     };
-                    let plan = fit::measured(fit::text(
+                    let plan = minor_label_plan(
                         theme,
+                        standard,
+                        side,
                         &minor.label,
-                        &minor_style,
                         max_minor_width,
-                        align.into(),
-                        "minor axis tick label",
                         scope,
-                    ))?;
-                    let placement = match side {
-                        AxisSide::Bottom => PlannedTextPlacement::middle(
-                            Point2D::new(px, y0 - minor_len - 2.0 - plan.height() / 2.0),
-                            TextAnchor::Middle,
-                            0.0,
-                        ),
-                        AxisSide::Left => PlannedTextPlacement::middle(
-                            Point2D::new(x0 - minor_len - 2.0, py),
-                            TextAnchor::End,
-                            0.0,
-                        ),
+                    )?;
+                    let (parallel, anchor) = match side {
+                        AxisSide::Bottom => (px, y0),
+                        AxisSide::Left => (py, x0),
                     };
+                    let placement = minor_label_placement(&plan, side, parallel, anchor, minor_len);
                     Some((plan, placement))
                 } else {
                     None
