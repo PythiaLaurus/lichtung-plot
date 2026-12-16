@@ -3533,6 +3533,23 @@ must resolve against the same frozen base report, after which one signed
 CSS-pixel offset is applied to the combined point. Two fixed axes normalize to
 `xy`.
 
+`CompositionSource`, `Placement`, `compose` and receiver compose also accept
+`Text`/`&Text` as body-only prose and `TextPanel`/`&TextPanel` with both
+authored rows; `Text` never creates an empty title, and strings and paths
+remain images. Standalone prose reuses PanelProse body/text-panel roles,
+measurement, font shaping and formula resources. A directly placed single
+`Text` keeps the TextPanel body's own padding, but does not borrow Canvas outer
+`root_padding`; standalone prose has no wrapper Canvas paper or
+construction-context theme. Standalone sources use Publication, a borrowed
+editable Canvas reservation uses its actual parent theme, and frozen composition
+never supplies the base's theme. Its natural
+viewport is the logical prose layout box while exact ink remains actual
+glyph/formula ink. At placement measures naturally or under explicit
+dimensions; box or slot placement without explicit `fit` relayouts under target
+constraints and fails on hard requirements, while explicit `fit` lays out the
+natural viewport first and then object-fit scales it. `projection_from` rejects
+text sources.
+
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
 leaving the original numeric `(f64, f64)` call unchanged), independently

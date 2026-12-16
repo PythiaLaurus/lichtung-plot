@@ -670,6 +670,20 @@ content_inputs!(
     crate::Layer,
     crate::elements::ElementSnapshot
 );
+impl BindingInput for &crate::Text {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::content(
+            crate::composition::CompositionSource::try_from(*self)?,
+        ))
+    }
+}
+impl BindingInput for crate::Text {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::content(
+            crate::composition::CompositionSource::try_from(self)?,
+        ))
+    }
+}
 
 impl<K: crate::kind::Marker> BindingInput for &crate::Plot<K> {
     fn binding_object(&self) -> Result<BindingObject<'_>> {

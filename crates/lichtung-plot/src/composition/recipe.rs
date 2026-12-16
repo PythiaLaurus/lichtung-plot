@@ -562,10 +562,7 @@ impl CompositionSource {
         match &self.0 {
             Source::Plot(plot) => crate::orchestrator::layout_report(RootSource::Plot(plot)),
             Source::Canvas(canvas) => canvas.layout_report_inner(),
-            Source::Text(text) => crate::Canvas::grid(1, 1)?
-                .default_theme(None)
-                .panel(0, 0, text.clone())?
-                .layout_report_inner(),
+            Source::Text(text) => super::text::layout_report(text, None),
             Source::Fixed(_) | Source::Drawn(_) | Source::DrawnRef(_) | Source::Element(_) => {
                 Err(invalid("layout action requires an editable native base"))
             }
