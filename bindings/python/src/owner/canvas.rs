@@ -32,10 +32,60 @@ enum PanelAnchor {
     Free(PanelPath),
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct ElementRootKey {
     panel: PanelPath,
     slot: ElementRootSlot,
+}
+
+struct RootKeys {
+    ordered: Vec<ElementRootKey>,
+    lookup: std::collections::HashSet<ElementRootKey>,
+}
+
+impl RootKeys {
+    fn new(capacity: usize) -> PyResult<Self> {
+        let mut ordered = Vec::new();
+        ordered
+            .try_reserve(capacity)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let mut lookup = std::collections::HashSet::new();
+        lookup
+            .try_reserve(capacity)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        Ok(Self { ordered, lookup })
+    }
+
+    fn insert(&mut self, key: ElementRootKey) {
+        if self.lookup.insert(key.clone()) {
+            self.ordered.push(key);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ordered.is_empty()
+    }
+
+    fn first(&self) -> Option<&ElementRootKey> {
+        self.ordered.first()
+    }
+
+    fn contains(&self, key: &ElementRootKey) -> bool {
+        self.lookup.contains(key)
+    }
+}
+
+fn layer_root_matches(key: &ElementRootKey, panel: &PanelPath, slot: LayerSlot) -> bool {
+    key.panel == *panel
+        && match (&key.slot, slot) {
+            (ElementRootSlot::PointColor(owner) | ElementRootSlot::Extra(owner), slot) => {
+                *owner == slot
+            }
+            (ElementRootSlot::LayerExtra(slot_id), LayerSlot::Added(expected)) => {
+                *slot_id == expected
+            }
+            _ => false,
+        }
 }
 
 struct PanelRoots {
@@ -59,25 +109,26 @@ fn element_root_key(reference: &ElementRef, slot: ElementRootSlot) -> ElementRoo
     }
 }
 
-fn point_color_root_keys(refs: &[ElementRef]) -> Vec<ElementRootKey> {
-    let mut keys = Vec::new();
+fn point_color_root_keys(refs: &[ElementRef]) -> PyResult<RootKeys> {
+    let mut keys = RootKeys::new(refs.len())?;
     for reference in refs {
         if reference.selection().is_some() || reference.is_occurrence_restricted() {
             continue;
         }
-        let key = element_root_key(
+        keys.insert(element_root_key(
             reference,
             ElementRootSlot::PointColor(reference.layer_slot()),
-        );
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
+        ));
     }
-    keys
+    Ok(keys)
 }
 
-fn removal_root_keys(refs: &[ElementRef]) -> Vec<ElementRootKey> {
-    let mut keys = Vec::new();
+fn removal_root_keys(refs: &[ElementRef]) -> PyResult<RootKeys> {
+    let capacity = refs
+        .len()
+        .checked_mul(3)
+        .ok_or_else(|| PyMemoryError::new_err("callback root key count overflow"))?;
+    let mut keys = RootKeys::new(capacity)?;
     for reference in refs {
         if reference.role() != ElementRole::Layer {
             continue;
@@ -85,13 +136,10 @@ fn removal_root_keys(refs: &[ElementRef]) -> Vec<ElementRootKey> {
         let slot = reference.layer_slot();
         let panel = reference.declaration().panel().clone();
         let mut push = |slot| {
-            let key = ElementRootKey {
+            keys.insert(ElementRootKey {
                 panel: panel.clone(),
                 slot,
-            };
-            if !keys.contains(&key) {
-                keys.push(key);
-            }
+            });
         };
         push(ElementRootSlot::PointColor(slot));
         push(ElementRootSlot::Extra(slot));
@@ -99,12 +147,42 @@ fn removal_root_keys(refs: &[ElementRef]) -> Vec<ElementRootKey> {
             push(ElementRootSlot::LayerExtra(slot_id));
         }
     }
-    keys
+    Ok(keys)
+}
+
+fn matching_keyed_roots(
+    py: Python<'_>,
+    panels: &[PanelRoots],
+    mut matches: impl FnMut(&ElementRootKey) -> bool,
+) -> PyResult<CallbackRoots> {
+    let count = panels
+        .iter()
+        .filter_map(|panel| panel.key.as_ref().map(|key| (key, panel.roots.len())))
+        .try_fold(0usize, |count, (key, roots)| {
+            if matches(key) {
+                count
+                    .checked_add(roots)
+                    .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
+            } else {
+                Ok(count)
+            }
+        })?;
+    let mut pins = Vec::new();
+    pins.try_reserve(count)
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for panel in panels {
+        if let Some(key) = &panel.key {
+            if matches(key) {
+                pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
+            }
+        }
+    }
+    Ok(pins)
 }
 
 fn remove_root_entries(
     roots: &mut Vec<PanelRoots>,
-    keys: &[ElementRootKey],
+    keys: &RootKeys,
     retired: &mut Vec<PanelRoots>,
 ) {
     if keys.is_empty() {
@@ -1359,16 +1437,10 @@ impl PyCanvasOwner {
             props.point_color(),
             Ok(Some(lichtung_plot::scales::ColorChannel::Components { .. }))
         ) {
-            let mut pins = Vec::new();
-            for panel in &self.roots {
-                for r in &panel.roots {
-                    pins.push(r.clone_ref(py));
-                }
-            }
-            for r in &self.slot_roots {
-                pins.push(r.clone_ref(py));
-            }
-            pins
+            let declaration = reference.native.declaration();
+            let panel = declaration.panel().clone();
+            let slot = reference.native.layer_slot();
+            matching_keyed_roots(py, &self.roots, |key| layer_root_matches(key, &panel, slot))?
         } else {
             Vec::new()
         };
@@ -1386,15 +1458,18 @@ impl PyCanvasOwner {
         let snap = native
             .read_element(&reference.native)
             .map_err(crate::native_error)?;
-        let mut pins = Vec::new();
-        for panel in &self.roots {
-            for r in &panel.roots {
-                pins.push(r.clone_ref(py));
+        let declaration = reference.native.declaration();
+        let panel = declaration.panel().clone();
+        let slot = reference.native.layer_slot();
+        let whole_plot =
+            reference.native.role() == ElementRole::Layer && slot == LayerSlot::Primary;
+        let pins = matching_keyed_roots(py, &self.roots, |key| {
+            if whole_plot {
+                key.panel == panel
+            } else {
+                layer_root_matches(key, &panel, slot)
             }
-        }
-        for r in &self.slot_roots {
-            pins.push(r.clone_ref(py));
-        }
+        })?;
         values::object_model::snapshot_to_py_with_roots(py, snap, pins)
     }
 
@@ -1414,9 +1489,9 @@ impl PyCanvasOwner {
             .iter()
             .any(|edit| edit.field() == ElementEditField::PointColor)
         {
-            point_color_root_keys(&refs)
+            point_color_root_keys(&refs)?
         } else {
-            Vec::new()
+            RootKeys::new(0)?
         };
         let candidate = Arc::new(
             expected
@@ -1497,35 +1572,25 @@ impl PyCanvasOwner {
             panel: target_panel.clone(),
             slot,
         };
-        let (retire_keys, store_key, append) = match target_slot {
-            LayerSlot::Primary if is_root => (
-                vec![key(ElementRootSlot::PointColor(LayerSlot::Primary))],
-                key(ElementRootSlot::PointColor(LayerSlot::Primary)),
-                false,
-            ),
-            LayerSlot::Primary => (
-                Vec::new(),
-                key(ElementRootSlot::Extra(LayerSlot::Primary)),
-                true,
-            ),
-            LayerSlot::Added(slot_id) if is_root => (
-                vec![
-                    key(ElementRootSlot::PointColor(LayerSlot::Added(slot_id))),
-                    key(ElementRootSlot::Extra(LayerSlot::Added(slot_id))),
-                    key(ElementRootSlot::LayerExtra(slot_id)),
-                ],
-                key(ElementRootSlot::LayerExtra(slot_id)),
-                false,
-            ),
-            LayerSlot::Added(slot_id) => {
-                (Vec::new(), key(ElementRootSlot::LayerExtra(slot_id)), true)
+        let mut retire_keys = RootKeys::new(3)?;
+        let (store_key, append) = match target_slot {
+            LayerSlot::Primary if is_root => {
+                retire_keys.insert(key(ElementRootSlot::PointColor(LayerSlot::Primary)));
+                (key(ElementRootSlot::PointColor(LayerSlot::Primary)), false)
             }
-            _ if is_root => (
-                vec![key(ElementRootSlot::PointColor(target_slot))],
-                key(ElementRootSlot::PointColor(target_slot)),
-                false,
-            ),
-            _ => (Vec::new(), key(ElementRootSlot::Extra(target_slot)), true),
+            LayerSlot::Primary => (key(ElementRootSlot::Extra(LayerSlot::Primary)), true),
+            LayerSlot::Added(slot_id) if is_root => {
+                retire_keys.insert(key(ElementRootSlot::PointColor(LayerSlot::Added(slot_id))));
+                retire_keys.insert(key(ElementRootSlot::Extra(LayerSlot::Added(slot_id))));
+                retire_keys.insert(key(ElementRootSlot::LayerExtra(slot_id)));
+                (key(ElementRootSlot::LayerExtra(slot_id)), false)
+            }
+            LayerSlot::Added(slot_id) => (key(ElementRootSlot::LayerExtra(slot_id)), true),
+            _ if is_root => {
+                retire_keys.insert(key(ElementRootSlot::PointColor(target_slot)));
+                (key(ElementRootSlot::PointColor(target_slot)), false)
+            }
+            _ => (key(ElementRootSlot::Extra(target_slot)), true),
         };
         let (snap, roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
         let candidate = Arc::new(
@@ -1617,7 +1682,7 @@ impl PyCanvasOwner {
 
     fn remove_elements(slf: &Bound<'_, Self>, targets: &Bound<'_, PyAny>) -> PyResult<()> {
         let refs = values::object_model::extract_target_refs(targets)?;
-        let keys = removal_root_keys(&refs);
+        let keys = removal_root_keys(&refs)?;
         let expected = {
             let owner = slf.try_borrow()?;
             native_snapshot(owner.native.as_ref())?

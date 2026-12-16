@@ -6,6 +6,7 @@ import weakref
 
 import pytest
 
+import lichtung_plot as lp
 from lichtung_plot import Canvas, DataError, Text, scatter
 from lichtung_plot.composition import ImageAsset
 from lichtung_plot.coordinates import AxisScale
@@ -82,31 +83,56 @@ def test_nested_mapped_edit_callback_root_and_overwrite_identity():
         )
         return ColorChannel.components([[0.0, 1.0], [1.0, 0.0]], scale), weakref.ref(fwd)
 
-    child = Canvas.grid(1, 1).panel(0, 0, scatter(x=[0.0, 1.0], y=[1.0, 2.0])).name_panel(0, 0, "leaf")
-    parent = Canvas.grid(1, 2).size(420, 260).subgrid(0, 0, child, column_span=2).name_panel(0, 0, "sub")
-    path = PanelPath.root().panel("sub").panel("leaf")
-    pts = parent.element_ref(parent=parent.element_ref(LayerSlot.PRIMARY, panel=path), role=ElementRole.POINT)
+    child = (
+        Canvas.grid(1, 2)
+        .panel(0, 0, scatter(x=[0.0, 1.0], y=[1.0, 2.0]))
+        .panel(0, 1, scatter(x=[0.0, 1.0], y=[1.0, 2.0]))
+    )
+    parent = Canvas.grid(1, 1).size(420, 260).panel(0, 0, child).name_panel(0, 0, "sub")
+    layers = [
+        parent.element_ref(LayerSlot.PRIMARY, panel=PanelPath.root().panel("sub").panel(0, col))
+        for col in range(2)
+    ]
+    points = [parent.element_ref(parent=layer, role=ElementRole.POINT) for layer in layers]
 
     color, cleared = channel()
-    parent.edit_elements([pts], point_color=color)
+    parent.edit_elements([points[0]], point_color=color)
     del color
     gc.collect()
     assert cleared() is not None
-    parent.edit_elements([pts], point_color=None)
+    parent.edit_elements([points[0]], point_color=None)
     gc.collect()
     assert cleared() is None
 
-    color, retained = channel()
-    parent.edit_elements([pts], point_color=color)
-    del color
+    left_color, left_ref = channel()
+    parent.edit_elements([points[0]], point_color=left_color)
+    del left_color
+    right_color, right_ref = channel()
+    parent.edit_elements([points[1]], point_color=right_color)
+    del right_color
     gc.collect()
-    assert retained() is not None and parent.render().width > 0
-    parent.panel(0, 1, Text("evict"), overwrite=True)
+    assert left_ref() is not None and right_ref() is not None
+    props_readback = parent.element_properties(points[0]).point_color
+    layer_readback = parent.read_element(layers[0])
+    assert props_readback is not None and isinstance(layer_readback, lp.Layer)
+
+    replacement, replacement_ref = channel()
+    parent.edit_elements([points[1]], point_color=replacement)
+    del replacement
     gc.collect()
-    assert retained() is None
-    parent.panel(0, 0, child, overwrite=True)
+    assert right_ref() is None and replacement_ref() is not None and left_ref() is not None
+    parent.edit_elements([points[0]], point_color=None)
+    gc.collect()
+    assert left_ref() is not None
+    del props_readback, layer_readback
+    gc.collect()
+    assert left_ref() is None and replacement_ref() is not None
+
+    parent.panel(0, 0, Text("evict"), overwrite=True)
+    gc.collect()
+    assert replacement_ref() is None
     with pytest.raises(DataError):
-        parent.element_info(pts)
+        parent.element_info(points[0])
 
 
 def test_rect_ref_slot_owner_forwarding_and_rejection():
