@@ -796,7 +796,7 @@ impl AuthoredElementsSnapshot {
                     "prepared standalone responsive text census",
                 )?)
             };
-            Ok(PreparedStandaloneResponsive {
+            Ok(PreparedStandaloneContent {
                 operation,
                 text,
                 census,
@@ -832,27 +832,7 @@ impl AuthoredElementsSnapshot {
 
         crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
         prepared.operation.seal_fonts().map_err(Error::from)?;
-        let sealed_fonts = if prepared.census.is_some() {
-            let verifier = crate::font::canonical::SealedTextVerifier::new(
-                prepared.text.prepared_font_environment()?,
-            );
-            for op in &ops {
-                if let DrawOp::Text {
-                    placed,
-                    fonts: None,
-                    ..
-                } = op
-                {
-                    verifier
-                        .validate_measured(&placed.plan)
-                        .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
-                }
-            }
-            Some(verifier.retain_fonts().map_err(Error::from)?)
-        } else {
-            None
-        };
-        let _ = &prepared.census;
+        let sealed_fonts = prepared.validate_and_retain_fonts(&ops)?;
         if !(size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0) {
             return Ok(FixedSource::Empty);
         }
@@ -2141,16 +2121,37 @@ enum StandaloneViewport {
     TightInk,
 }
 
-struct PreparedStandaloneLayer {
+struct PreparedStandaloneContent {
     operation: crate::font::canonical::OperationContext,
     text: crate::text::TextService,
     census: Option<crate::layout::PreparedTextCensus>,
 }
 
-struct PreparedStandaloneResponsive {
-    operation: crate::font::canonical::OperationContext,
-    text: crate::text::TextService,
-    census: Option<crate::layout::PreparedTextCensus>,
+impl PreparedStandaloneContent {
+    fn validate_and_retain_fonts(&self, ops: &[DrawOp]) -> Result<Option<Arc<FrozenFontRegistry>>> {
+        if self.census.is_none() {
+            return Ok(None);
+        }
+        let verifier =
+            crate::font::canonical::SealedTextVerifier::new(self.text.prepared_font_environment()?);
+        for (index, op) in ops.iter().enumerate() {
+            if index.is_multiple_of(64) {
+                crate::operation::check()?;
+            }
+            if let DrawOp::Text {
+                placed,
+                fonts: None,
+                ..
+            } = op
+            {
+                verifier
+                    .validate_measured(&placed.plan)
+                    .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
+            }
+        }
+        crate::operation::check()?;
+        Ok(Some(verifier.retain_fonts().map_err(Error::from)?))
+    }
 }
 
 #[expect(
@@ -2218,7 +2219,7 @@ fn prepare_standalone_authored_layer(
                     "prepared standalone text census",
                 )?)
             };
-            Ok(PreparedStandaloneLayer {
+            Ok(PreparedStandaloneContent {
                 operation,
                 text,
                 census,
@@ -2244,28 +2245,8 @@ fn prepare_standalone_authored_layer(
             Ok(crate::layout::MeasuredLayout::new(size, ops))
         },
         |prepared, size, ops, _final_stage| {
-            let _ = &prepared.census;
             size.dimensions()?;
-            let sealed_fonts = if prepared.census.is_some() {
-                let verifier = crate::font::canonical::SealedTextVerifier::new(
-                    prepared.text.prepared_font_environment()?,
-                );
-                for op in &ops {
-                    if let DrawOp::Text {
-                        placed,
-                        fonts: None,
-                        ..
-                    } = op
-                    {
-                        verifier.validate_measured(&placed.plan).map_err(|error| {
-                            Error::from(error).with_prefix("frozen text capture")
-                        })?;
-                    }
-                }
-                Some(verifier.retain_fonts().map_err(Error::from)?)
-            } else {
-                None
-            };
+            let sealed_fonts = prepared.validate_and_retain_fonts(&ops)?;
             let (origin_css, out_size) = match viewport {
                 StandaloneViewport::BorrowedPanel(clip) => {
                     if crate::elements::drawn::compute_clipped_ink_bounds(

@@ -175,14 +175,8 @@ impl CompositionSource {
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
-        let canonical_projection_from = || {
-            projection_from
-                .map(|path| {
-                    base_report
-                        .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
-                })
-                .transpose()
-        };
+        let canonical_projection_from =
+            || Self::canonical_projection_from(projection_from, base_report);
         match self.0 {
             Source::Fixed(source) => {
                 if projection_from.is_some() {
@@ -219,7 +213,7 @@ impl CompositionSource {
                 })
             }
             Source::Element(snapshot) => Self::prepare_element(
-                snapshot,
+                *snapshot,
                 projection_from,
                 base_report,
                 base_registry,
@@ -276,56 +270,80 @@ impl CompositionSource {
         }
     }
 
+    fn canonical_projection_from(
+        projection_from: Option<&crate::layout::PanelPath>,
+        base_report: Option<&crate::layout::LayoutReport>,
+    ) -> Result<Option<crate::layout::PanelPath>> {
+        projection_from
+            .map(|path| {
+                base_report.map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
+            })
+            .transpose()
+    }
+
     fn prepare_element(
-        snapshot: Box<crate::elements::ElementSnapshot>,
+        snapshot: crate::elements::ElementSnapshot,
         projection_from: Option<&crate::layout::PanelPath>,
         base_report: Option<&crate::layout::LayoutReport>,
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<FixedSource> {
-        if let crate::elements::ElementSnapshot::Element(el) = snapshot.as_ref() {
-            if el.has_component_layout_in_tree() {
+        match snapshot {
+            crate::elements::ElementSnapshot::Element(el) if el.has_component_layout() => {
                 if projection_from.is_some() {
                     return Err(Error::Data(
                         "projection_from cannot be applied to a responsive Element group layout"
                             .into(),
                     ));
                 }
-                return crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_responsive_element(
-                    el.clone(),
+                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_responsive_element(
+                    el,
                     constraint,
                     parent_theme,
-                );
+                )
             }
-        } else if let crate::elements::ElementSnapshot::Layer(layer) = snapshot.as_ref() {
-            let hosts_layout = matches!(
-                &layer.declaration,
-                crate::elements::LayerDeclaration::Authored(authored)
-                    if authored
-                        .elements
-                        .iter()
-                        .any(crate::Element::has_component_layout_in_tree)
-            );
-            if hosts_layout {
-                return Err(Error::Data(
-                    "responsive Element group layout is only supported on standalone local Element panels, not authored layers"
-                        .into(),
-                ));
+            crate::elements::ElementSnapshot::Element(el) => {
+                if el.has_component_layout_in_tree() {
+                    return Err(Error::Data(
+                        "responsive Element group layout must be the root standalone local Element group"
+                            .into(),
+                    ));
+                }
+                let canonical = Self::canonical_projection_from(projection_from, base_report)?;
+                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+                    crate::elements::ElementSnapshot::Element(el),
+                    canonical.as_ref(),
+                    base_registry,
+                    constraint,
+                    parent_theme,
+                )
+            }
+            crate::elements::ElementSnapshot::Layer(layer) => {
+                let hosts_layout = matches!(
+                    &layer.declaration,
+                    crate::elements::LayerDeclaration::Authored(authored)
+                        if authored
+                            .elements
+                            .iter()
+                            .any(crate::Element::has_component_layout_in_tree)
+                );
+                if hosts_layout {
+                    return Err(Error::Data(
+                        "responsive Element group layout is only supported on standalone local Element panels, not authored layers"
+                            .into(),
+                    ));
+                }
+                let canonical = Self::canonical_projection_from(projection_from, base_report)?;
+                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+                    crate::elements::ElementSnapshot::Layer(layer),
+                    canonical.as_ref(),
+                    base_registry,
+                    constraint,
+                    parent_theme,
+                )
             }
         }
-        let canonical = projection_from
-            .map(|path| {
-                base_report.map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
-            })
-            .transpose()?;
-        crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
-            *snapshot,
-            canonical.as_ref(),
-            base_registry,
-            constraint,
-            parent_theme,
-        )
     }
 
     fn is_fixed(&self) -> bool {
@@ -360,7 +378,7 @@ impl CompositionSource {
                 if matches!(
                     snapshot.as_ref(),
                     crate::elements::ElementSnapshot::Element(el)
-                        if el.has_component_layout_in_tree()
+                        if el.has_component_layout()
                 )
         )
     }
@@ -586,13 +604,8 @@ impl Placement {
                                 if matches!(layer.declaration, crate::elements::LayerDeclaration::Primary(_))
                         )
                 );
-                let request = if responsive {
-                    (!fixed && self.fit.is_none())
-                        .then(|| RootRequest::size(frame.width(), frame.height()))
-                } else {
-                    (!fixed && !is_bare_element && self.fit.is_none())
-                        .then(|| RootRequest::size(frame.width(), frame.height()))
-                };
+                let request = (!fixed && (responsive || !is_bare_element) && self.fit.is_none())
+                    .then(|| RootRequest::size(frame.width(), frame.height()));
                 let source = self.source.prepare(
                     request,
                     parent_theme,

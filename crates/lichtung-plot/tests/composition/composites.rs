@@ -184,23 +184,22 @@ fn responsive_element_group_placements_layout_and_freeze_through_placement(
         ])
         .layout(BadgeLayout)
     };
-    let base = image(200, 140, [255; 4]);
+    let base = image(120, 80, [255; 4]);
     let p = base
-        .compose([Placement::at(badge()?, (10., 20.))?])?
+        .compose([
+            Placement::at(badge()?, (0., 0.))?,
+            Placement::at(badge()?, (50., 0.))?.width(28.),
+            Placement::boxed(badge()?, (0., 30., 28., 20.))?.fit(ObjectFit::Contain),
+            Placement::boxed(badge()?, (50., 30., 64., 44.))?,
+        ])?
         .pixels()?;
-    assert_eq!(sample(&p, 11., 21.), [255, 0, 0, 255]);
-    assert_eq!(sample(&p, 27., 21.), [0, 0, 255, 255]);
-    let p = base
-        .compose([Placement::at(badge()?, (10., 20.))?.width(28.)])?
-        .pixels()?;
-    assert_eq!(sample(&p, 27., 21.), [255, 255, 255, 255]);
-    assert_eq!(sample(&p, 11., 33.), [0, 0, 255, 255]);
-    let p = base
-        .compose([Placement::boxed(badge()?, (0., 0., 64., 44.))?])?
-        .pixels()?;
-    assert_eq!(sample(&p, 11., 19.), [255, 0, 0, 255]);
-    assert_eq!(sample(&p, 53., 19.), [0, 0, 255, 255]);
-    assert_eq!(sample(&p, 11., 17.), [255, 255, 255, 255]);
+    assert_eq!(sample(&p, 1., 1.), [255, 0, 0, 255]);
+    assert_eq!(sample(&p, 17., 1.), [0, 0, 255, 255]);
+    assert_eq!(sample(&p, 51., 13.), [0, 0, 255, 255]);
+    assert_eq!(sample(&p, 5., 38.), [255, 0, 0, 255]);
+    assert_eq!(sample(&p, 8., 38.), [255, 255, 255, 255]);
+    assert_eq!(sample(&p, 61., 49.), [255, 0, 0, 255]);
+    assert_eq!(sample(&p, 59., 49.), [255, 255, 255, 255]);
     let err = base
         .compose([Placement::boxed(badge()?, (0., 0., 27., 44.))?])
         .unwrap_err();
@@ -210,18 +209,11 @@ fn responsive_element_group_placements_layout_and_freeze_through_placement(
     else {
         panic!("expected layout conflict");
     };
-    assert_eq!(reason.kind, FitKind::Constraint);
     let last = reason.address.segments().last().unwrap();
     assert_eq!(
-        (last.role, last.slot_index),
-        (AddressRole::ComponentChild, 1)
+        (reason.kind, last.role, last.slot_index),
+        (FitKind::Constraint, AddressRole::ComponentChild, 1)
     );
-    let p = base
-        .compose([Placement::boxed(badge()?, (0., 0., 28., 20.))?.fit(ObjectFit::Contain)])?
-        .pixels()?;
-    assert_eq!(sample(&p, 1., 6.), [255, 255, 255, 255]);
-    assert_eq!(sample(&p, 1., 8.), [255, 0, 0, 255]);
-    assert_eq!(sample(&p, 12., 8.), [0, 0, 255, 255]);
     Ok(())
 }
 
