@@ -149,33 +149,33 @@ pub(crate) fn local_element_layer(el: Element) -> AuthoredLayer {
 pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
     el.visit_text(&mut crate::Text::validate_content)?;
     validate_component_declaration(el)?;
-    validate_local_rail_kind(el, true)
-}
-
-fn validate_local_rail_kind(el: &Element, root: bool) -> Result<()> {
-    match &el.kind {
-        ElementKind::Text { .. } if root => {
-            return Err(Error::Data(
-                "bare Element::text cannot be attached as a Plot component rail; wrap text in Element::group".into(),
-            ));
-        }
-        ElementKind::PathText { .. }
-        | ElementKind::ImageAsset { .. }
-        | ElementKind::PixelImage { .. }
-        | ElementKind::Markers { .. }
-        | ElementKind::Custom { .. }
-        | ElementKind::Frozen { .. } => {
-            return Err(Error::Data(
-                "Plot component rails support only local group, text, and static geometry elements"
-                    .into(),
-            ));
-        }
-        ElementKind::Group { children } => {
-            for child in children {
-                validate_local_rail_kind(child, false)?;
+    let mut stack = Vec::new();
+    fit::reserve_growth(&mut stack, 1, "Plot component rail validation stack")?;
+    stack.push(el);
+    while let Some(current) = stack.pop() {
+        crate::operation::check()?;
+        match &current.kind {
+            ElementKind::PathText { .. }
+            | ElementKind::ImageAsset { .. }
+            | ElementKind::PixelImage { .. }
+            | ElementKind::Markers { .. }
+            | ElementKind::Custom { .. }
+            | ElementKind::Frozen { .. } => {
+                return Err(Error::Data(
+                    "Plot component rails support only local group, text, and static geometry elements"
+                        .into(),
+                ));
             }
+            ElementKind::Group { children } => {
+                fit::reserve_growth(
+                    &mut stack,
+                    children.len(),
+                    "Plot component rail validation stack",
+                )?;
+                stack.extend(children.iter().rev());
+            }
+            _ => {}
         }
-        _ => {}
     }
     Ok(())
 }

@@ -3291,24 +3291,35 @@ Polars adapters forward `component_with` and `get_components`.
 `GridLines`; passing `ComponentOptions` with `GridLines` explicitly rejects
 the side option, while passing an `Element` without an explicit side rejects
 with a diagnostic directing the caller to `component_with`. Supported rail
-elements are local static geometry, text inside a group, groups, and
-`Element::group.layout` responsive groups. Bare top-level text, images,
-markers, path text, custom callbacks, frozen fragments, faceted plots and
-nested canvases are rejected explicitly. Portable recipe capture (Full,
-Style, and Canvas Layout scopes) rejects Plot elements as unsupported.
+elements are local static geometry, real `Element::text` declarations
+(including top-level text, distinct from the bare `Text` type), groups, and
+recursive `Element::group.layout` responsive groups at any nesting depth;
+validation is iterative rather than call-stack recursive. Images, markers,
+path text, custom callbacks, frozen fragments and faceted target plots are
+rejected explicitly. Nested scientific Canvas boards (including ordinary
+nested plot panels, not faceted plots) are supported without an added rail
+depth limit. Portable recipe capture (Full, Style, and Canvas Layout scopes)
+rejects Plot elements as unsupported.
 
 A Plot parent allocates one track per declared rail from its complete body
-cell in declaration order, outside axes, titles, captions and guides. Side
-tracks consume exact element hard/preferred sizes plus declared gap; cross
-dimensions and natural/width/max_width/exact-size selection include rail
-requirements, hard minima fail honestly, and a rail that cannot fit its
-track or parent fails rather than overlapping plot content. Scientific
-domains are unaffected. Without rails, layout is unchanged. Rails reuse the
-native `canvas::element_panel` source, intrinsic, measurement and frozen plan
-for negative origins, responsive wrapping, text/ink clipping, host theme,
-picking attribution, text targets, report allocation and operation
-cancellation; the selected plan is measured once in the existing feedback
-lifecycle and replayed without callbacks during freeze or publication.
+cell in declaration order, outside axes, titles, captions and guides. The
+single quantized allocator uses checked finite CSS-quanta arithmetic, cancels
+with the operation, makes left/right width allocation yield the horizontal
+hard minima of top/bottom rails and makes top/bottom height allocation yield
+the vertical hard minima of left/right rails; it never scales hard minima
+below their constraints and returns a typed miss at the specific rail address
+when capacity is insufficient. Side tracks consume element hard/preferred
+sizes plus declared gap; cross dimensions and
+natural/width/max_width/exact-size selection include rail requirements, and
+a rail that cannot fit its track or parent fails rather than overlapping plot
+content. Scientific domains are unaffected. Without rails, layout is
+unchanged. Rails reuse the native `canvas::element_panel` source, intrinsic,
+measurement and frozen plan for negative origins, responsive wrapping,
+text/ink clipping, host theme, distinct rail element/text identity and
+picking attribution that neither overrides nor aliases same-board original
+element hits/text, text targets, report allocation and operation cancellation;
+the selected plan is measured once in the existing feedback lifecycle and
+replayed without callbacks during freeze or publication.
 
 ##### Python axis windows
 
