@@ -489,6 +489,25 @@ pub(crate) struct SharedPayload {
     )>,
 }
 
+impl Drop for SharedPayload {
+    fn drop(&mut self) {
+        if self.insets.is_empty() {
+            return;
+        }
+        let mut work = Vec::new();
+        for inset in std::mem::take(&mut self.insets) {
+            work.push(inset.child.payload);
+        }
+        while let Some(payload) = work.pop() {
+            if let Ok(mut nested) = Arc::try_unwrap(payload) {
+                for inset in std::mem::take(&mut nested.insets) {
+                    work.push(inset.child.payload);
+                }
+            }
+        }
+    }
+}
+
 impl PlotDescription {
     pub(crate) const fn legend_composition_spec(&self) -> crate::guides::LegendComposition {
         self.legend_composition
