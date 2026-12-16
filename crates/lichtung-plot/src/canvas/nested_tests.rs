@@ -6,7 +6,9 @@ use crate::layout::{
     TextPanel,
 };
 use crate::style::Stroke;
-use crate::{CategoryValues, Color, Element, NumericValues, Plot, TextTarget, Theme};
+use crate::{
+    CategoryValues, Color, Element, NumericFormat, NumericValues, Plot, TextTarget, Theme,
+};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -630,5 +632,117 @@ fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<
     let left_mid = level(&path(1, 0, 0), &path(1, 0, 1));
     let right_mid = level(&path(1, 1, 0), &path(1, 1, 1));
     assert_eq!([left_mid, right_mid], [root_mid; 2]);
+    Ok(())
+}
+
+fn shared_heat(lo: f64, hi: f64, fmt: &NumericFormat) -> Plot<crate::kind::Heatmap> {
+    Plot::heatmap(
+        CategoryValues::new("x", ["A", "B"]).unwrap(),
+        CategoryValues::new("y", ["run", "run"]).unwrap(),
+        NumericValues::new("mass", [lo, hi]),
+    )
+    .color_label_format(fmt.clone())
+}
+
+#[test]
+fn nested_shared_guides_keep_local_domains_routes_and_callbacks() -> crate::Result<()> {
+    use crate::guides::{CanvasLegendPolicy, Legend};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let fmt = NumericFormat::default().set_function(move |ctx| {
+        assert!(ctx.owner().is_shared());
+        let domain = ctx.domain().and_then(|d| d.data_limits());
+        assert!([Some((-10., -5.)), Some((20., 30.)), Some((120., 130.))].contains(&domain));
+        seen.fetch_add(1, Ordering::SeqCst);
+        ctx.format_builtin()
+    });
+    let a = Canvas::grid(1, 3)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, Legend::shared())?
+        .panel(0, 1, shared_heat(20., 25., &fmt))?
+        .panel(0, 2, shared_heat(25., 30., &fmt))?;
+    let b = Canvas::grid(1, 2)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, shared_heat(120., 125., &fmt))?
+        .panel(0, 1, shared_heat(125., 130., &fmt))?;
+    let out = Canvas::grid(1, 3)?
+        .size(1800, 620)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, shared_heat(-10., -5., &fmt))?
+        .subgrid(0, 1, a)?
+        .subgrid(0, 2, b)?
+        .render()?;
+    let target = || TextTarget::guide_number(0, 0);
+    let prefix = PanelPath::root().panel(0, 1);
+    let a_ink = out.text_metrics_in(&prefix, target())?.page_ink_bounds();
+    assert_eq!(
+        a_ink,
+        out.text_metrics_in(&prefix.clone().panel(0, 0), target())?
+            .page_ink_bounds()
+    );
+    let b_ink = out
+        .text_metrics_in(&PanelPath::root().panel(0, 2), target())?
+        .page_ink_bounds();
+    let root_ink = out
+        .text_metrics_in(&PanelPath::root(), target())?
+        .page_ink_bounds();
+    assert!(root_ink.is_some() && a_ink.is_some() && b_ink.is_some());
+    assert!(root_ink != a_ink && a_ink != b_ink);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    let duplicate = Canvas::grid(1, 2)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, Legend::shared())?
+        .panel(0, 1, Legend::shared())?;
+    let bad = Canvas::grid(1, 2)?
+        .size(1200, 500)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, shared_heat(-10., -5., &fmt))?
+        .subgrid(0, 1, duplicate)?;
+    assert!(matches!(bad.render(), Err(crate::Error::Data(_))));
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    Ok(())
+}
+
+#[test]
+fn nested_shared_middle_keeps_cross_level_borrowed_source_measured() -> crate::Result<()> {
+    use crate::coordinates::{Axis, AxisRef, GridLines};
+    use crate::guides::CanvasLegendPolicy;
+    let inner = Canvas::grid(1, 1)?
+        .panel(0, 0, scatter())?
+        .name_panel(0, 0, "src")?;
+    let middle = Canvas::free()
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel_at(inner, ("inner", LayoutRect::fraction(0.0, 0.0, 0.5, 1.0)?))?
+        .panel_at(
+            shared_heat(0.0, 1.0, &NumericFormat::default()),
+            ("map", LayoutRect::fraction(0.5, 0.0, 0.5, 1.0)?),
+        )?;
+    let donor = PanelPath::from("middle")
+        .panel_named("inner")
+        .panel_named("src");
+    let source_axis = Axis::from_panel(&donor, AxisRef::X);
+    let grid_plot = scatter().component(GridLines::major(&source_axis))?;
+    let root = Canvas::free()
+        .size(1200, 600)
+        .panel_at(
+            middle,
+            ("middle", LayoutRect::fraction(0.0, 0.0, 0.65, 1.0)?),
+        )?
+        .panel_at(
+            grid_plot,
+            ("dst", LayoutRect::fraction(0.7, 0.0, 0.25, 1.0)?),
+        )?;
+    let frame = root.render_for_picking()?;
+    let output = frame.output();
+    let report = output.layout_report()?;
+    assert!(output
+        .text_metrics_in(&donor, TextTarget::tick_label(AxisRef::X, 0))?
+        .page_ink_bounds()
+        .is_some());
+    assert!(report
+        .paint_order()
+        .iter()
+        .any(|batch| batch.role() == crate::layout::PaintRole::Grid
+            && batch.owner() == &PanelPath::root().free_panel(1)));
     Ok(())
 }

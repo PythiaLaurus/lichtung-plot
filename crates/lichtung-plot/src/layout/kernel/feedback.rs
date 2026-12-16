@@ -345,6 +345,19 @@ impl FeedbackRound {
         }
         0
     }
+    pub(crate) fn guide_trial_budget_available(
+        &self,
+        owner: &ComponentAddress,
+        maximum: u8,
+    ) -> bool {
+        for (address, used, _) in &self.guide_trials {
+            if address == owner {
+                return *used < maximum;
+            }
+        }
+        true
+    }
+
     pub(crate) fn claim_guide_trial(
         &mut self,
         owner: &ComponentAddress,

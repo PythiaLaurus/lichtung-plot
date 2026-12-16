@@ -117,21 +117,124 @@ struct LocalCanvasAttempt {
     child_owners: Vec<(usize, PixelRect)>,
 }
 
+#[derive(Clone, Copy)]
+struct SharedTrialMarks {
+    measured: usize,
+    child_plans: u64,
+    height: u64,
+}
+
+struct ActiveSharedTrial {
+    checkpoint: crate::layout::kernel::TrialCheckpoint,
+    choice: (crate::guides::LegendPosition, bool),
+    marks: SharedTrialMarks,
+}
+
+struct PendingSharedLayout {
+    owner: crate::layout::ComponentAddress,
+    edge_index: usize,
+    compact: bool,
+    compact_changes: bool,
+    first_miss: Option<FitFailure>,
+    active: Option<ActiveSharedTrial>,
+}
+
+impl PendingSharedLayout {
+    fn new(owner: crate::layout::ComponentAddress) -> Self {
+        Self {
+            owner,
+            edge_index: 0,
+            compact: false,
+            compact_changes: true,
+            first_miss: None,
+            active: None,
+        }
+    }
+}
+
 struct PendingCanvasLayout<'a, 'src> {
     scope: CanvasScope<'a, 'src>,
     measurement: RootAssignment,
     initial_frame: Box<RootFramePlan>,
     body_probes: Vec<Option<Arc<crate::spec::PlotRenderResult>>>,
     content_sizing: bool,
-    guide_trial: Option<(crate::guides::LegendPosition, bool)>,
     embedded: Option<EmbeddedCanvas>,
+    entry_measured_mark: usize,
+    entry_child_plans_mark: u64,
+    entry_height_mark: u64,
     started: bool,
     attempt: Option<CanvasAttempt>,
     dimensions: Option<PlotMeasureDimensions>,
     child_owners: Vec<(usize, PixelRect)>,
     next_child: usize,
     nested: Vec<Option<NestedCanvasPlan>>,
-    compact: bool,
+    shared: Option<PendingSharedLayout>,
+}
+
+impl<'a, 'src> PendingCanvasLayout<'a, 'src> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one iterative Canvas level retains its layout assignment, initial frame and rollback marks"
+    )]
+    fn new(
+        scope: CanvasScope<'a, 'src>,
+        measurement: RootAssignment,
+        initial_frame: &RootFramePlan,
+        body_probes: Vec<Option<Arc<crate::spec::PlotRenderResult>>>,
+        content_sizing: bool,
+        embedded: Option<EmbeddedCanvas>,
+        entry_measured_mark: usize,
+        entry_child_plans_mark: u64,
+        entry_height_mark: u64,
+    ) -> Self {
+        let shared = scope
+            .canvas_topology()
+            .shared_guide
+            .as_ref()
+            .map(|slot| PendingSharedLayout::new(slot.owner.clone()));
+        Self {
+            scope,
+            measurement,
+            initial_frame: Box::new(initial_frame.clone()),
+            body_probes,
+            content_sizing,
+            embedded,
+            entry_measured_mark,
+            entry_child_plans_mark,
+            entry_height_mark,
+            started: false,
+            attempt: None,
+            dimensions: None,
+            child_owners: Vec::new(),
+            next_child: 0,
+            nested: Vec::new(),
+            shared,
+        }
+    }
+
+    fn reset_attempt(&mut self) {
+        self.started = false;
+        self.attempt = None;
+        self.dimensions = None;
+        self.child_owners.clear();
+        self.next_child = 0;
+        self.nested.clear();
+    }
+}
+
+type SharedContextKey = (crate::layout::ComponentAddress, [u64; 4], bool);
+
+fn shared_context_key(
+    owner: &crate::layout::ComponentAddress,
+    frame: &RootFramePlan,
+    content_sizing: bool,
+) -> SharedContextKey {
+    let panel = frame.panel_box;
+    (
+        owner.clone(),
+        [panel.x0, panel.x1, panel.y0, panel.y1].map(f64::to_bits),
+        content_sizing,
+    )
 }
 
 impl OwnedCanvasPlan {
@@ -2462,11 +2565,6 @@ impl Canvas {
                     "nested Canvas does not support floating reserved-slot placements".into(),
                 ));
             }
-            if canvas.legend_policy == CanvasLegendPolicy::Shared {
-                return Err(Error::Data(
-                    "nested Canvas does not support a shared Canvas legend".into(),
-                ));
-            }
             if !canvas.x_range_groups.is_empty() || !canvas.extra_range_groups.is_empty() {
                 return Err(Error::Data(
                     "nested Canvas does not support cross-panel range groups".into(),
@@ -2664,24 +2762,20 @@ impl Canvas {
         Ok(())
     }
 
-    fn prepare_continuous_shared_guide(
+    fn continuous_shared_contributors<'v>(
         &self,
-        registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
+        registry: &'v crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
-        operation: &crate::font::canonical::OperationContext,
-    ) -> Result<Option<crate::decorations::legend::descriptor::ContinuousDescriptor>, Error> {
-        if self.legend_policy != CanvasLegendPolicy::Shared {
-            return Ok(None);
-        }
-        let Some(_) = self.placements.plots().flatten().next() else {
-            return Ok(None);
-        };
-
+        operation: &'v crate::font::canonical::OperationContext,
+    ) -> Result<Vec<crate::decorations::legend::descriptor::ContinuousContributor<'v>>, Error> {
         let mut contributors = Vec::new();
         crate::data::source::reserve_source(&mut contributors, self.placements.len())?;
         for (index, plot) in self.placements.plots().enumerate() {
+            crate::operation::check()?;
             let Some(plot) = plot else { continue };
-            if plot.color_dimension_key().is_none() {
+            if plot.color_dimension_key().is_none()
+                || plot.legend_policy_spec() == crate::guides::LegendPolicy::Hidden
+            {
                 continue;
             }
             let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
@@ -2704,6 +2798,44 @@ impl Canvas {
                 })?;
             contributors.push(contributor);
         }
+        Ok(contributors)
+    }
+
+    fn validate_continuous_shared_guide(
+        &self,
+        registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
+        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<(), Error> {
+        if self.legend_policy != CanvasLegendPolicy::Shared
+            || self.placements.plots().flatten().next().is_none()
+        {
+            return Ok(());
+        }
+        let contributors = self.continuous_shared_contributors(registry, slots, operation)?;
+        let _ = crate::decorations::legend::descriptor::merge_continuous(
+            &operation.root_identity(),
+            operation,
+            contributors,
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed,
+        )?;
+        Ok(())
+    }
+
+    fn prepare_continuous_shared_guide(
+        &self,
+        registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
+        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Option<crate::decorations::legend::descriptor::ContinuousDescriptor>, Error> {
+        if self.legend_policy != CanvasLegendPolicy::Shared {
+            return Ok(None);
+        }
+        if self.placements.plots().flatten().next().is_none() {
+            return Ok(None);
+        }
+
+        let contributors = self.continuous_shared_contributors(registry, slots, operation)?;
         let ticks_mode = if self.legend_content.is_replace() {
             if self.legend_content.has_native_refs() {
                 crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
@@ -2731,7 +2863,9 @@ impl Canvas {
     ) -> Result<(), Error> {
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(plot) = plot else { continue };
-            if plot.color_dimension_key().is_none() {
+            if plot.color_dimension_key().is_none()
+                || plot.legend_policy_spec() == crate::guides::LegendPolicy::Hidden
+            {
                 continue;
             }
             let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
@@ -3028,7 +3162,6 @@ impl Canvas {
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'src>,
-        root: &ResolvedTheme,
         appearances: Vec<Option<ResolvedTheme>>,
         prefix_path: &crate::layout::PanelPath,
         prefix_address: &crate::layout::ComponentAddress,
@@ -3072,32 +3205,11 @@ impl Canvas {
                         }
                     }
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),
-                    Some(placement::Payload::Legend(legend)) => match legend.source() {
-                        crate::guides::LegendSource::Groups(groups) => Some(CanvasAnchor::Guide(
-                            Box::new(guide_panel::GuidePanel::authored(
-                                self.placements
-                                    .owner_container_address_prefixed(prefix_address, index)?,
-                                self.placements.owner_origin(index),
-                                groups,
-                                root,
-                                self.labels.as_ref(),
-                                &resources,
-                            )?),
-                        )),
-                        crate::guides::LegendSource::Shared
-                        | crate::guides::LegendSource::Panel(_) => {
-                            Some(CanvasAnchor::DormantLegend)
-                        }
-                    },
-                    Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(
-                        Box::new(guide_panel::GuidePanel::symbol(
-                            self.placements
-                                .owner_container_address_prefixed(prefix_address, index)?,
-                            symbol,
-                            root,
-                            &resources,
-                        )?),
-                    )),
+                    Some(placement::Payload::Legend(_) | placement::Payload::Symbol(_)) => {
+                        // Authored guide panels materialize after all levels pass
+                        // Shared compatibility validation, before font census.
+                        Some(CanvasAnchor::DormantLegend)
+                    }
                     Some(placement::Payload::Element(_)) => Some(CanvasAnchor::Element),
                     Some(placement::Payload::Fixed(_)) => Some(CanvasAnchor::Fixed),
                     _ => None,
@@ -3797,6 +3909,66 @@ impl Canvas {
         )
     }
 
+    fn prepare_authored_guides(
+        &self,
+        slots: &mut [Option<CanvasAnchor>],
+        theme: &ResolvedTheme,
+        prefix_address: &crate::layout::ComponentAddress,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<(), Error> {
+        for (index, slot) in slots.iter_mut().enumerate() {
+            crate::operation::check()?;
+            let anchor = match self.placements.payload(index) {
+                Some(placement::Payload::Legend(legend)) => match legend.source() {
+                    crate::guides::LegendSource::Groups(groups) => Some(CanvasAnchor::Guide(
+                        Box::new(guide_panel::GuidePanel::authored(
+                            self.placements
+                                .owner_container_address_prefixed(prefix_address, index)?,
+                            self.placements.owner_origin(index),
+                            groups,
+                            theme,
+                            self.labels.as_ref(),
+                            operation,
+                        )?),
+                    )),
+                    crate::guides::LegendSource::Shared | crate::guides::LegendSource::Panel(_) => {
+                        None
+                    }
+                },
+                Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(Box::new(
+                    guide_panel::GuidePanel::symbol(
+                        self.placements
+                            .owner_container_address_prefixed(prefix_address, index)?,
+                        symbol,
+                        theme,
+                        operation,
+                    )?,
+                ))),
+                _ => None,
+            };
+            if let Some(anchor) = anchor {
+                *slot = Some(anchor);
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_level_guides(
+        &self,
+        registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
+        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        root: &ResolvedTheme,
+        prefix_path: &crate::layout::PanelPath,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Option<Arc<PreparedGuide>>, Error> {
+        self.prepare_color_domains(registry, slots)?;
+        let continuous = self.prepare_continuous_shared_guide(registry, slots, operation)?;
+        if let Some(descriptor) = &continuous {
+            self.install_shared_continuous_domain(registry, slots, descriptor)?;
+        }
+        self.prepare_discrete_guides(registry, slots, root, prefix_path, operation)
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "nested Canvas registration receives the shared registry and full ancestor prefix"
@@ -3816,7 +3988,6 @@ impl Canvas {
         let (mut topology, borrowed_axes, grid_plots) = self.prepare_interiors(
             stage,
             registry,
-            root,
             appearances,
             prefix_path,
             prefix_address,
@@ -3825,16 +3996,11 @@ impl Canvas {
             level,
         )?;
         topology.headers = self.prepared_headers()?;
-        let slots = &topology.slots;
-        self.prepare_color_domains(registry, slots)?;
         let operation = stage.operation();
-        let continuous = self.prepare_continuous_shared_guide(registry, slots, &operation)?;
-        if let Some(descriptor) = &continuous {
-            self.install_shared_continuous_domain(registry, slots, descriptor)?;
-        }
-        if let Some(descriptor) =
-            self.prepare_discrete_guides(registry, slots, root, prefix_path, &operation)?
-        {
+        self.prepare_authored_guides(&mut topology.slots, root, prefix_address, &operation)?;
+        let descriptor =
+            self.prepare_level_guides(registry, &topology.slots, root, prefix_path, &operation)?;
+        if let Some(descriptor) = descriptor {
             topology.shared_guide = Some(GuideSlot {
                 descriptor,
                 owner: prefix_address.child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
@@ -3932,10 +4098,9 @@ impl Canvas {
         crate::layout::fit::reserve(&mut pending_refs, nodes.len(), "Canvas borrowed references")?;
         for (index, node) in nodes.iter().enumerate() {
             let child_appearances = std::mem::take(&mut appearances[index]);
-            let (topology, borrowed_axes, grid_plots) = node.canvas.prepare_registrations(
+            let (mut topology, borrowed_axes, grid_plots) = node.canvas.prepare_interiors(
                 stage,
                 &mut registry,
-                &themes[index],
                 child_appearances,
                 &node.prefix_path,
                 &node.prefix_address,
@@ -3943,10 +4108,47 @@ impl Canvas {
                 &node.ancestors,
                 index,
             )?;
+            topology.headers = node.canvas.prepared_headers()?;
             topologies.push(topology);
             pending_refs.push((borrowed_axes, grid_plots));
         }
         let operation = stage.operation();
+        for (index, node) in nodes.iter().enumerate() {
+            crate::operation::check()?;
+            node.canvas.validate_continuous_shared_guide(
+                &registry,
+                &topologies[index].slots,
+                &operation,
+            )?;
+        }
+        for (index, node) in nodes.iter().enumerate() {
+            crate::operation::check()?;
+            let topology = &mut topologies[index];
+            let descriptor = node.canvas.prepare_level_guides(
+                &mut registry,
+                &topology.slots,
+                &themes[index],
+                &node.prefix_path,
+                &operation,
+            )?;
+            if let Some(descriptor) = descriptor {
+                topology.shared_guide = Some(GuideSlot {
+                    descriptor,
+                    owner: node
+                        .prefix_address
+                        .child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
+                });
+            }
+        }
+        for (index, node) in nodes.iter().enumerate() {
+            crate::operation::check()?;
+            node.canvas.prepare_authored_guides(
+                &mut topologies[index].slots,
+                &themes[index],
+                &node.prefix_address,
+                &operation,
+            )?;
+        }
         let mut plots = registry.finish()?;
         axis::resolve_all_borrowed_references(&nodes, &mut plots, &mut topologies, &pending_refs)?;
         let scientific_results =
@@ -3960,11 +4162,6 @@ impl Canvas {
         let mut requirements = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
             let topology = &topologies[index];
-            if index > 0 && topology.shared_guide.is_some() {
-                return Err(Error::Data(
-                    "nested Canvas does not support a shared Canvas legend".into(),
-                ));
-            }
             let request = crate::text::TextRequestContext::new(&themes[index], &text);
             node.canvas.foundational_text_requirements(
                 &request,
@@ -4483,106 +4680,24 @@ impl Canvas {
         round: &mut crate::layout::kernel::FeedbackRound,
         children: &mut crate::decorations::plan::children::ChildPlans,
         content_sizing: bool,
-        mut measurements: Option<&mut sizing::HeightMeasurements>,
+        measurements: Option<&mut sizing::HeightMeasurements>,
     ) -> Result<MeasuredOwnedPlan, Error> {
         use crate::layout::fit::FitOutcome;
-        use crate::layout::kernel::TrialOutcome;
         let assigned = measurement.measurement_size;
         let canvas_layout = self.prepare_canvas_frame(root, assigned, round)?;
-        let mut compact_changes = true;
-        let Some(outside) = &root.canvas_topology().shared_guide else {
-            return match self.build_canvas_attempt(
-                root,
-                measurement.clone(),
-                &canvas_layout,
-                &[],
-                content_sizing,
-                round,
-                None,
-                &mut compact_changes,
-                children,
-                measurements.as_deref_mut(),
-                None,
-            )? {
-                FitOutcome::Measured(attempt) => Self::wrap_canvas_attempt(measurement, attempt),
-                FitOutcome::Miss(reason) => Err(reason.into_error()),
-            };
-        };
-        let body_probes = self.preflight_shared_legend(
+        let outcome = self.build_canvas_attempt(
             root,
-            &measurement,
-            canvas_layout.panel_box,
-            children,
+            measurement.clone(),
+            &canvas_layout,
+            content_sizing,
             round,
+            children,
+            measurements,
         )?;
-        let owner = &outside.owner;
-        let mut first_miss = None;
-        for (edge_index, edge) in [
-            crate::guides::LegendPosition::OutsideRight,
-            crate::guides::LegendPosition::OutsideTop,
-            crate::guides::LegendPosition::OutsideBottom,
-            crate::guides::LegendPosition::OutsideLeft,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            compact_changes = true;
-            for compact in [false, true] {
-                if compact && !compact_changes {
-                    continue;
-                }
-                round.claim_guide_trial(
-                    owner,
-                    8,
-                    u32::try_from(edge_index * 2 + usize::from(compact))
-                        .map_err(|_| Error::Render("Canvas guide ordinal overflowed".into()))?,
-                )?;
-                let checkpoint = round.begin_trial()?;
-                round.observe_count(edge as usize)?;
-                round.observe_count(usize::from(compact))?;
-                let outcome = self.build_canvas_attempt(
-                    root,
-                    RootAssignment {
-                        candidate: measurement.candidate.clone(),
-                        request: measurement.request,
-                        measurement_size: measurement.measurement_size,
-                    },
-                    &canvas_layout,
-                    &body_probes,
-                    content_sizing,
-                    round,
-                    Some((edge, compact)),
-                    &mut compact_changes,
-                    children,
-                    measurements.as_deref_mut(),
-                    None,
-                )?;
-                match outcome {
-                    FitOutcome::Measured(attempt) => match round.finish_trial(checkpoint) {
-                        _outcome @ (TrialOutcome::Fit | TrialOutcome::Provisional) => {
-                            return Self::wrap_canvas_attempt(measurement, attempt);
-                        }
-                        TrialOutcome::Miss(reason) => {
-                            FitFailure::retain_least(&mut first_miss, reason);
-                        }
-                    },
-                    FitOutcome::Miss(reason) => {
-                        round.record_failure(reason)?;
-                        if let TrialOutcome::Miss(reason) = round.finish_trial(checkpoint) {
-                            FitFailure::retain_least(&mut first_miss, reason);
-                        }
-                    }
-                }
-            }
+        match outcome {
+            FitOutcome::Measured(attempt) => Self::wrap_canvas_attempt(measurement, attempt),
+            FitOutcome::Miss(reason) => Err(reason.into_error()),
         }
-        Err(first_miss
-            .unwrap_or_else(|| {
-                FitScope::new(owner, 0).failure(
-                    FitKind::LegendOrGuide,
-                    "shared guide cannot fit its containing Canvas frame",
-                )
-            })
-            .into_error())
     }
 
     fn prepare_canvas_frame(
@@ -4816,26 +4931,145 @@ impl Canvas {
         Ok(FitOutcome::Measured(()))
     }
 
+    fn rollback_canvas_measurements(
+        measured_plots: &mut [Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>],
+        measured_log: &mut Vec<(
+            usize,
+            Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>,
+        )>,
+        mark: usize,
+    ) {
+        while measured_log.len() > mark {
+            if let Some((slot, previous)) = measured_log.pop() {
+                measured_plots[slot] = previous;
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "retiring one failed embedded Shared trial restores its feedback, plan caches and measured plot marks"
+    )]
+    fn retire_shared_canvas_trial(
+        shared: &mut PendingSharedLayout,
+        marks: SharedTrialMarks,
+        reason: FitFailure,
+        checkpoint: Option<crate::layout::kernel::TrialCheckpoint>,
+        round: &mut crate::layout::kernel::FeedbackRound,
+        children: &mut crate::decorations::plan::children::ChildPlans,
+        measurements: Option<&mut sizing::HeightMeasurements>,
+        measured_plots: &mut [Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>],
+        measured_log: &mut Vec<(
+            usize,
+            Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>,
+        )>,
+    ) -> Result<(), Error> {
+        use crate::layout::kernel::TrialOutcome;
+        let outcome = if let Some(checkpoint) = checkpoint {
+            round.record_failure(reason.clone())?;
+            round.finish_trial(checkpoint)
+        } else {
+            TrialOutcome::Miss(reason.clone())
+        };
+        Self::rollback_canvas_measurements(measured_plots, measured_log, marks.measured);
+        children.rollback(marks.child_plans);
+        if let Some(measurements) = measurements {
+            measurements.rollback(marks.height);
+        }
+        let miss = match outcome {
+            TrialOutcome::Miss(miss) => miss,
+            TrialOutcome::Fit | TrialOutcome::Provisional => reason,
+        };
+        FitFailure::retain_least(&mut shared.first_miss, miss);
+        shared.active = None;
+        if shared.compact {
+            shared.edge_index += 1;
+            shared.compact = false;
+            shared.compact_changes = true;
+        } else {
+            shared.compact = true;
+        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one failed Canvas frame restores its active trial or discards its partial attempt and cache entries"
+    )]
+    fn fail_canvas_attempt_frame(
+        frame: &mut PendingCanvasLayout<'_, '_>,
+        reason: FitFailure,
+        finished_marks: Option<SharedTrialMarks>,
+        round: &mut crate::layout::kernel::FeedbackRound,
+        children: &mut crate::decorations::plan::children::ChildPlans,
+        mut measurements: Option<&mut sizing::HeightMeasurements>,
+        measured_plots: &mut [Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>],
+        measured_log: &mut Vec<(
+            usize,
+            Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>,
+        )>,
+    ) -> Result<Option<FitFailure>, Error> {
+        if let Some(shared) = frame.shared.as_mut() {
+            let active = if let Some(marks) = finished_marks {
+                Some((marks, None))
+            } else if let Some(active) = shared.active.take() {
+                let ActiveSharedTrial {
+                    checkpoint,
+                    choice: _,
+                    marks,
+                } = active;
+                Some((marks, Some(checkpoint)))
+            } else {
+                None
+            };
+            if let Some((marks, checkpoint)) = active {
+                Self::retire_shared_canvas_trial(
+                    shared,
+                    marks,
+                    reason,
+                    checkpoint,
+                    round,
+                    children,
+                    measurements.as_deref_mut(),
+                    measured_plots,
+                    measured_log,
+                )?;
+                frame.reset_attempt();
+                return Ok(None);
+            }
+        }
+        Self::rollback_canvas_measurements(measured_plots, measured_log, frame.entry_measured_mark);
+        children.rollback(frame.entry_child_plans_mark);
+        if let Some(measurements) = measurements {
+            measurements.rollback(frame.entry_height_mark);
+        }
+        frame.reset_attempt();
+        Ok(Some(reason))
+    }
+
     #[expect(
         clippy::too_many_lines,
         clippy::too_many_arguments,
-        clippy::unused_self,
-        reason = "one iterative Canvas layout driver measures declared tracks and affected children without recursive stack growth"
+        reason = "one iterative Canvas layout driver owns every level's layout and shared-guide trials without recursive stack growth"
     )]
     fn build_canvas_attempt<'a, 'src>(
         &self,
         root: CanvasScope<'a, 'src>,
         measurement: RootAssignment,
         initial_frame: &RootFramePlan,
-        body_probes: &[Option<Arc<crate::spec::PlotRenderResult>>],
         content_sizing: bool,
         round: &mut crate::layout::kernel::FeedbackRound,
-        guide_trial: Option<(crate::guides::LegendPosition, bool)>,
-        compact_changes: &mut bool,
         children: &mut crate::decorations::plan::children::ChildPlans,
         mut measurements: Option<&mut sizing::HeightMeasurements>,
-        embedded: Option<EmbeddedCanvas>,
     ) -> Result<crate::layout::fit::FitOutcome<CanvasAttempt>, Error> {
+        use crate::layout::fit::FitOutcome;
+        use crate::layout::kernel::TrialOutcome;
+        const LEGEND_EDGES: [crate::guides::LegendPosition; 4] = [
+            crate::guides::LegendPosition::OutsideRight,
+            crate::guides::LegendPosition::OutsideTop,
+            crate::guides::LegendPosition::OutsideBottom,
+            crate::guides::LegendPosition::OutsideLeft,
+        ];
         let mut stack: Vec<PendingCanvasLayout<'a, 'src>> = Vec::new();
         crate::layout::fit::reserve(&mut stack, 4, "Canvas layout levels")?;
         let track_plots = root.has_children()
@@ -4854,86 +5088,265 @@ impl Canvas {
             )?;
             measured_plots.resize_with(root.plots.len(), || None);
         }
-        stack.push(PendingCanvasLayout {
-            scope: root,
+        let mut measured_log: Vec<(
+            usize,
+            Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>,
+        )> = Vec::new();
+        let mut exhausted_shared: std::collections::HashMap<SharedContextKey, FitFailure> =
+            std::collections::HashMap::new();
+        let mut owner_misses: std::collections::HashMap<
+            crate::layout::ComponentAddress,
+            FitFailure,
+        > = std::collections::HashMap::new();
+        let entry_child_plans_mark = children.checkpoint();
+        let entry_height_mark = measurements.as_ref().map_or(0, |value| value.checkpoint());
+        let body_probes = if root.canvas_topology().shared_guide.is_some() {
+            self.preflight_shared_legend(
+                root,
+                &measurement,
+                initial_frame.panel_box,
+                children,
+                round,
+            )?
+        } else {
+            Vec::new()
+        };
+        stack.push(PendingCanvasLayout::new(
+            root,
             measurement,
-            initial_frame: Box::new(initial_frame.clone()),
-            body_probes: body_probes.to_vec(),
+            initial_frame,
+            body_probes,
             content_sizing,
-            guide_trial,
-            embedded,
-            started: false,
-            attempt: None,
-            dimensions: None,
-            child_owners: Vec::new(),
-            next_child: 0,
-            nested: Vec::new(),
-            compact: true,
-        });
-        loop {
-            let mut frame = stack
-                .pop()
-                .ok_or_else(|| Error::Render("Canvas layout stack ended unexpectedly".into()))?;
-            if !frame.started {
-                let scope = frame.scope;
-                let canvas = scope.canvas();
-                let local_compact = if frame.embedded.is_none() {
-                    &mut *compact_changes
-                } else {
-                    &mut frame.compact
-                };
-                let outcome = canvas.build_canvas_attempt_local(
-                    scope,
-                    frame.measurement.clone(),
+            None,
+            0,
+            entry_child_plans_mark,
+            entry_height_mark,
+        ));
+        let mut pending_failure: Option<FitFailure> = None;
+        let result = 'layout: loop {
+            crate::operation::check()?;
+            if let Some(mut failure) = pending_failure.take() {
+                loop {
+                    let Some(mut frame) = stack.pop() else {
+                        break 'layout FitOutcome::Miss(failure);
+                    };
+                    match Self::fail_canvas_attempt_frame(
+                        &mut frame,
+                        failure,
+                        None,
+                        round,
+                        children,
+                        measurements.as_deref_mut(),
+                        &mut measured_plots,
+                        &mut measured_log,
+                    )? {
+                        None => {
+                            stack.push(frame);
+                            break;
+                        }
+                        Some(propagated) => failure = propagated,
+                    }
+                }
+                continue 'layout;
+            }
+            let Some(mut frame) = stack.pop() else {
+                return Err(Error::Render(
+                    "Canvas layout stack ended unexpectedly".into(),
+                ));
+            };
+            let shared_context = frame.shared.as_ref().map(|shared| {
+                shared_context_key(
+                    &shared.owner,
                     frame.initial_frame.as_ref(),
-                    &frame.body_probes,
                     frame.content_sizing,
-                    round,
-                    frame.guide_trial,
-                    local_compact,
-                    children,
-                    measurements.as_deref_mut(),
-                    frame.embedded,
-                )?;
-                let local = match outcome {
-                    crate::layout::fit::FitOutcome::Measured(local) => local,
-                    crate::layout::fit::FitOutcome::Miss(reason) => {
-                        return Ok(crate::layout::fit::FitOutcome::Miss(reason));
+                )
+            });
+            if let Some(shared) = frame.shared.as_mut() {
+                if shared.active.is_none() {
+                    if shared.first_miss.is_none() && shared.edge_index == 0 && !shared.compact {
+                        if let Some(cached) = shared_context
+                            .as_ref()
+                            .and_then(|key| exhausted_shared.get(key))
+                            .cloned()
+                        {
+                            Self::rollback_canvas_measurements(
+                                &mut measured_plots,
+                                &mut measured_log,
+                                frame.entry_measured_mark,
+                            );
+                            children.rollback(frame.entry_child_plans_mark);
+                            if let Some(measurements) = measurements.as_deref_mut() {
+                                measurements.rollback(frame.entry_height_mark);
+                            }
+                            frame.reset_attempt();
+                            pending_failure = Some(cached);
+                            continue 'layout;
+                        }
                     }
+                    let mut exhausted = false;
+                    loop {
+                        if shared.edge_index >= LEGEND_EDGES.len() {
+                            exhausted = true;
+                            break;
+                        }
+                        if shared.compact && !shared.compact_changes {
+                            shared.edge_index += 1;
+                            shared.compact = false;
+                            shared.compact_changes = true;
+                            continue;
+                        }
+                        if !round.guide_trial_budget_available(&shared.owner, 8) {
+                            exhausted = true;
+                            break;
+                        }
+                        break;
+                    }
+                    if exhausted {
+                        let owner = shared.owner.clone();
+                        let final_miss = shared
+                            .first_miss
+                            .take()
+                            .or_else(|| owner_misses.get(&shared.owner).cloned())
+                            .unwrap_or_else(|| {
+                                FitScope::new(&shared.owner, 0).failure(
+                                    FitKind::LegendOrGuide,
+                                    "shared guide cannot fit its containing Canvas frame",
+                                )
+                            });
+                        if !frame.scope.is_root_level() {
+                            if let Some(key) = shared_context {
+                                exhausted_shared.insert(key, final_miss.clone());
+                            }
+                            owner_misses
+                                .entry(owner)
+                                .or_insert_with(|| final_miss.clone());
+                        }
+                        Self::rollback_canvas_measurements(
+                            &mut measured_plots,
+                            &mut measured_log,
+                            frame.entry_measured_mark,
+                        );
+                        children.rollback(frame.entry_child_plans_mark);
+                        if let Some(measurements) = measurements.as_deref_mut() {
+                            measurements.rollback(frame.entry_height_mark);
+                        }
+                        frame.reset_attempt();
+                        pending_failure = Some(final_miss);
+                        continue 'layout;
+                    }
+                    let edge_index = shared.edge_index;
+                    let edge = LEGEND_EDGES[edge_index];
+                    let compact = shared.compact;
+                    let ordinal = u32::try_from(edge_index * 2 + usize::from(compact))
+                        .map_err(|_| Error::Render("Canvas guide ordinal overflowed".into()))?;
+                    crate::operation::check()?;
+                    round.claim_guide_trial(&shared.owner, 8, ordinal)?;
+                    let checkpoint = round.begin_trial()?;
+                    round.observe_count(edge as usize)?;
+                    round.observe_count(usize::from(compact))?;
+                    let height_mark = measurements.as_ref().map_or(0, |value| value.checkpoint());
+                    shared.active = Some(ActiveSharedTrial {
+                        checkpoint,
+                        choice: (edge, compact),
+                        marks: SharedTrialMarks {
+                            measured: measured_log.len(),
+                            child_plans: children.checkpoint(),
+                            height: height_mark,
+                        },
+                    });
+                }
+            }
+            if !frame.started {
+                let outcome = {
+                    let PendingCanvasLayout {
+                        scope,
+                        measurement,
+                        initial_frame,
+                        body_probes,
+                        content_sizing,
+                        embedded,
+                        shared,
+                        ..
+                    } = &mut frame;
+                    let guide_trial = shared
+                        .as_ref()
+                        .and_then(|value| value.active.as_ref().map(|active| active.choice));
+                    let mut no_compact = true;
+                    let compact_changes = match shared.as_mut() {
+                        Some(value) if value.active.is_some() => &mut value.compact_changes,
+                        _ => &mut no_compact,
+                    };
+                    scope.canvas().build_canvas_attempt_local(
+                        *scope,
+                        measurement.clone(),
+                        initial_frame.as_ref(),
+                        body_probes.as_slice(),
+                        *content_sizing,
+                        round,
+                        guide_trial,
+                        compact_changes,
+                        children,
+                        measurements.as_deref_mut(),
+                        *embedded,
+                    )?
                 };
-                let LocalCanvasAttempt {
-                    attempt,
-                    dimensions,
-                    child_owners,
-                } = local;
-                if track_plots {
-                    for panel in &attempt.content.plots {
-                        measured_plots[panel.plot.plot_id.slot] = Some(Arc::clone(&panel.plot));
+                match outcome {
+                    FitOutcome::Measured(local) => {
+                        let LocalCanvasAttempt {
+                            attempt,
+                            dimensions,
+                            child_owners,
+                        } = local;
+                        if track_plots {
+                            crate::layout::fit::reserve_growth(
+                                &mut measured_log,
+                                attempt.content.plots.len(),
+                                "Canvas measured plot rollback",
+                            )?;
+                            for panel in &attempt.content.plots {
+                                let slot = panel.plot.plot_id.slot;
+                                let previous =
+                                    measured_plots[slot].replace(Arc::clone(&panel.plot));
+                                measured_log.push((slot, previous));
+                            }
+                        }
+                        if !child_owners.is_empty() {
+                            let placements = frame.scope.canvas().placements.len();
+                            crate::layout::fit::reserve(
+                                &mut frame.nested,
+                                placements,
+                                "Canvas nested plans",
+                            )?;
+                            frame.nested.resize_with(placements, || None);
+                        }
+                        frame.attempt = Some(attempt);
+                        frame.dimensions = Some(dimensions);
+                        frame.child_owners = child_owners;
+                        frame.started = true;
+                    }
+                    FitOutcome::Miss(reason) => {
+                        match Self::fail_canvas_attempt_frame(
+                            &mut frame,
+                            reason,
+                            None,
+                            round,
+                            children,
+                            measurements.as_deref_mut(),
+                            &mut measured_plots,
+                            &mut measured_log,
+                        )? {
+                            None => stack.push(frame),
+                            Some(failure) => pending_failure = Some(failure),
+                        }
+                        continue 'layout;
                     }
                 }
-                if !child_owners.is_empty() {
-                    crate::layout::fit::reserve(
-                        &mut frame.nested,
-                        scope.canvas().placements.len(),
-                        "Canvas nested plans",
-                    )?;
-                    frame
-                        .nested
-                        .resize_with(scope.canvas().placements.len(), || None);
-                }
-                frame.attempt = Some(attempt);
-                frame.dimensions = Some(dimensions);
-                frame.child_owners = child_owners;
-                frame.started = true;
             }
             if frame.next_child < frame.child_owners.len() {
                 let (index, cell) = frame.child_owners[frame.next_child];
                 let child_scope = frame.scope.child_scope(index).ok_or_else(|| {
                     Error::Render("nested Canvas owner has no prepared level".into())
                 })?;
-                let child_canvas = child_scope.canvas();
-                let child_frame =
-                    Box::new(child_canvas.prepare_canvas_frame_at(child_scope, cell, round)?);
                 let dimensions = frame
                     .dimensions
                     .ok_or_else(|| Error::Render("Canvas level dimensions missing".into()))?;
@@ -4942,31 +5355,75 @@ impl Canvas {
                     request: frame.measurement.request,
                     measurement_size: frame.measurement.measurement_size,
                 };
+                let child_canvas = child_scope.canvas();
+                let child_frame =
+                    Box::new(child_canvas.prepare_canvas_frame_at(child_scope, cell, round)?);
+                let child_shared_owner = child_scope
+                    .canvas_topology()
+                    .shared_guide
+                    .as_ref()
+                    .map(|slot| slot.owner.clone());
+                if let Some(owner) = child_shared_owner.as_ref() {
+                    let key = shared_context_key(owner, child_frame.as_ref(), false);
+                    let cached = exhausted_shared.get(&key).cloned().or_else(|| {
+                        if round.guide_trial_budget_available(owner, 8) {
+                            None
+                        } else {
+                            owner_misses.get(owner).cloned()
+                        }
+                    });
+                    if let Some(failure) = cached {
+                        match Self::fail_canvas_attempt_frame(
+                            &mut frame,
+                            failure,
+                            None,
+                            round,
+                            children,
+                            measurements.as_deref_mut(),
+                            &mut measured_plots,
+                            &mut measured_log,
+                        )? {
+                            None => stack.push(frame),
+                            Some(propagated) => pending_failure = Some(propagated),
+                        }
+                        continue 'layout;
+                    }
+                }
+                let child_entry_measured_mark = measured_log.len();
+                let child_entry_child_plans_mark = children.checkpoint();
+                let child_entry_height_mark =
+                    measurements.as_ref().map_or(0, |value| value.checkpoint());
+                let child_body_probes = if child_shared_owner.is_some() {
+                    self.preflight_shared_legend(
+                        child_scope,
+                        &child_measurement,
+                        child_frame.panel_box,
+                        children,
+                        round,
+                    )?
+                } else {
+                    Vec::new()
+                };
                 stack.push(frame);
-                stack.push(PendingCanvasLayout {
-                    scope: child_scope,
-                    measurement: child_measurement,
-                    initial_frame: child_frame,
-                    body_probes: Vec::new(),
-                    content_sizing: false,
-                    guide_trial: None,
-                    embedded: Some(EmbeddedCanvas { dimensions }),
-                    started: false,
-                    attempt: None,
-                    dimensions: None,
-                    child_owners: Vec::new(),
-                    next_child: 0,
-                    nested: Vec::new(),
-                    compact: true,
-                });
-                continue;
+                stack.push(PendingCanvasLayout::new(
+                    child_scope,
+                    child_measurement,
+                    child_frame.as_ref(),
+                    child_body_probes,
+                    false,
+                    Some(EmbeddedCanvas { dimensions }),
+                    child_entry_measured_mark,
+                    child_entry_child_plans_mark,
+                    child_entry_height_mark,
+                ));
+                continue 'layout;
             }
             let mut attempt = frame
                 .attempt
                 .take()
                 .ok_or_else(|| Error::Render("Canvas level attempt missing".into()))?;
             if !frame.nested.is_empty() {
-                attempt.content.nested = frame.nested;
+                attempt.content.nested = std::mem::take(&mut frame.nested);
             }
             if frame.scope.canvas_topology().cross_level_borrows {
                 let all_cells = attempt.content.grid.all_owners()?;
@@ -4984,7 +5441,22 @@ impl Canvas {
                     frame.content_sizing,
                 )? {
                     FitOutcome::Measured(plans) => plans,
-                    FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+                    FitOutcome::Miss(reason) => {
+                        match Self::fail_canvas_attempt_frame(
+                            &mut frame,
+                            reason,
+                            None,
+                            round,
+                            children,
+                            measurements.as_deref_mut(),
+                            &mut measured_plots,
+                            &mut measured_log,
+                        )? {
+                            None => stack.push(frame),
+                            Some(failure) => pending_failure = Some(failure),
+                        }
+                        continue 'layout;
+                    }
                 };
                 if !frame.scope.canvas_topology().plot_grid_lines.is_empty() {
                     let extra_grids = match frame
@@ -4993,7 +5465,22 @@ impl Canvas {
                         .measure_plot_grid_lines(frame.scope, lookup)?
                     {
                         FitOutcome::Measured(plans) => plans,
-                        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+                        FitOutcome::Miss(reason) => {
+                            match Self::fail_canvas_attempt_frame(
+                                &mut frame,
+                                reason,
+                                None,
+                                round,
+                                children,
+                                measurements.as_deref_mut(),
+                                &mut measured_plots,
+                                &mut measured_log,
+                            )? {
+                                None => stack.push(frame),
+                                Some(failure) => pending_failure = Some(failure),
+                            }
+                            continue 'layout;
+                        }
                     };
                     for (dest_index, grid) in extra_grids {
                         let pos = attempt
@@ -5011,6 +5498,34 @@ impl Canvas {
                 }
             }
             Self::observe_arranged(&attempt.content, round)?;
+            let finished = if let Some(shared) = frame.shared.as_mut() {
+                shared.active.take().map(|active| {
+                    let ActiveSharedTrial {
+                        checkpoint,
+                        choice: _,
+                        marks,
+                    } = active;
+                    (marks, round.finish_trial(checkpoint))
+                })
+            } else {
+                None
+            };
+            if let Some((marks, TrialOutcome::Miss(reason))) = finished {
+                match Self::fail_canvas_attempt_frame(
+                    &mut frame,
+                    reason,
+                    Some(marks),
+                    round,
+                    children,
+                    measurements.as_deref_mut(),
+                    &mut measured_plots,
+                    &mut measured_log,
+                )? {
+                    None => stack.push(frame),
+                    Some(failure) => pending_failure = Some(failure),
+                }
+                continue 'layout;
+            }
             if let Some(parent) = stack.last_mut() {
                 let (index, cell) = parent.child_owners[parent.next_child];
                 parent.nested[index] = Some(NestedCanvasPlan {
@@ -5020,12 +5535,12 @@ impl Canvas {
                     content: Box::new(attempt.content),
                 });
                 parent.next_child += 1;
-                continue;
+                continue 'layout;
             }
-            return Ok(crate::layout::fit::FitOutcome::Measured(attempt));
-        }
+            break 'layout FitOutcome::Measured(attempt);
+        };
+        Ok(result)
     }
-
     #[expect(
         clippy::too_many_lines,
         clippy::too_many_arguments,
@@ -5101,11 +5616,6 @@ impl Canvas {
         };
         let mut outer = full_outer;
         let mut y_upper_clamped = false;
-        if embedded.is_some() && root.canvas_topology().shared_guide.is_some() {
-            return Err(Error::Data(
-                "nested Canvas does not support a shared Canvas legend".into(),
-            ));
-        }
         let shared_legend = if let Some(slot) = &root.canvas_topology().shared_guide {
             let descriptor = &slot.descriptor;
             let (edge, compact) = guide_trial.expect("shared guide has an owned trial");
@@ -6078,11 +6588,6 @@ impl Canvas {
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
-        if nested.content.shared_guide.is_some() {
-            return Err(Error::Data(
-                "nested Canvas does not support a shared Canvas legend".into(),
-            ));
-        }
         let mut clipped = FreePanelBackend::new(backend, nested.outer);
         let owner = scope.prefix_path();
         with_paint(
@@ -6099,6 +6604,16 @@ impl Canvas {
             },
         )?;
         self.render_canvas_body(scope, &nested.content, &mut clipped, picking)?;
+        if let Some(legend) = &nested.content.shared_guide {
+            let layer = format!("canvas-{}-shared-legend", scope.level_id());
+            with_paint(
+                &mut clipped,
+                &owner,
+                PaintRole::SharedLegend,
+                None,
+                |backend| with_layer(backend, &layer, |backend| legend.draw(backend)),
+            )?;
+        }
         with_paint(
             &mut clipped,
             &owner,
