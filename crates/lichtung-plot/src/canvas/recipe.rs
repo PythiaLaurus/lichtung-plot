@@ -766,6 +766,22 @@ impl Canvas {
                         .into(),
                     ));
                 }
+                if !plot.text_components_spec().is_empty() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "{panel_path}: Plot Text components cannot be exported in a portable recipe"
+                        )
+                        .into(),
+                    ));
+                }
+                if !plot.guide_components_spec().is_empty() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "{panel_path}: Plot guide components cannot be exported in a portable recipe"
+                        )
+                        .into(),
+                    ));
+                }
             }
             let mut panel = capture_slot(&slot);
             if let Some((width, height)) = slot.reservation() {
@@ -812,6 +828,11 @@ impl Canvas {
         path: &str,
         layout: bool,
     ) -> Result<InlineTable> {
+        if self.has_alignments() {
+            return Err(invalid(format!(
+                "{path}.alignments: Canvas alignment declarations are not supported in recipes"
+            )));
+        }
         let mut fields = InlineTable::new();
         fields.insert("rows", self.rows.encode());
         fields.insert("columns", self.columns.encode());

@@ -2511,8 +2511,16 @@ An explicit top or bottom outside track keeps horizontal flow; other
 placements, including native right tracks, use vertical flow. The source
 retains its scientific contribution but consumes no local guide for
 preferred width, height feedback, inside clearance or final paint. Release
-the entire old track and its gap. An empty or dormant route retains the
-declared panel without guide demand, text, child or batch.
+the entire old track and its gap. A single-step path resolves only the
+declaring Canvas level. A multi-step path drills downward through nested
+Canvas owners to a direct descendant Plot, resolving named, grid-cell and
+canonical Free steps in each level's own namespace and isolating repeated
+mounts. Descendant Shared content cannot surrender any part, and a route to
+a descendant under Shared stays dormant. A source with no effective legend or
+a Hidden source stays dormant. Claims for one source across ancestor and
+descendant destinations fail atomically before callbacks with both
+destination addresses. An empty or dormant route retains the declared panel
+without guide demand, text, child or batch.
 
 Rust `Canvas` panels (including spans, splits, named fills, replacements and
 free-panel placements) also size unhosted standalone local `Element`
@@ -2713,6 +2721,49 @@ continuous horizontal domain and aligned gutters of its actual scientific
 members. Each member keeps its own formatting and tick policy. Explicit
 windows, categorical or incompatible scales and non-scientific content are
 inadmissible. Declared vacant slots are excluded until filled.
+
+##### Canvas align
+
+`Canvas::align(AxisRef, panels)` aligns both edges of the actual scientific
+plot areas of direct sibling Plots on one Canvas level. Only primary
+`AxisRef::X` and `AxisRef::Y` are accepted; secondary or floating axes,
+non-Plot members, covered or vacant cells, non-direct paths, and Matrix or
+Marginal Plots reject statically. Direct anchors resolve by coordinate,
+canonical path or unique name; duplicate addresses or aliases to one panel
+reject, and at least two members are required. Members are retained by
+canonical level-local direct address (grid cell or stable free-panel identity):
+reordering free panels preserves alignment identity, while removing or
+replacing an aligned free or grid member rejects before commit like
+`range_group` dependencies; editing independent non-members remains allowed.
+`alignments()` borrows the declared `AlignmentGroup` values (`axis()` and
+canonical direct `panels()`) in declaration order; `clear_alignments()` clears
+all declarations and `clear_alignment(axis)` clears the matching primary axis.
+Alignment changes geometry only: members retain their complete scientific domains, ticks,
+directions, transforms and labels. X aligns both left and right actual
+plot-area edges; Y aligns both top and bottom edges. Grid cells, spanning
+owners and free panels participate; each nested Canvas level resolves its own
+local declarations, and repeated mounts or equal local names remain isolated.
+
+Overlapping declarations on one axis merge into deterministic equivalence
+classes before layout. A class computes the intersection of its members'
+actual plot-area intervals adjusted by current-round pending axis-gutter and
+owned-ink feedback, so class results are independent of declaration order.
+Members receive only nonnegative alignment reserves through
+`SharedAlignment` feedback at their direct plot owner; X and Y declarations
+compose and existing `range_group` scientific domain and gutter behavior is
+unchanged. If the intersection is empty or narrower than a member's hard body
+requirement after its actual body-to-area slack, layout returns a `Render`
+failure naming the participating panels and axis; hard minima are never
+compressed and root widths are never searched. Plot-area border equality is
+checked in canonical 1/1024 CSS-pixel layout quanta, and aspect-constrained
+plot areas retain their exact `Aspect::Equal`/`Aspect::Ratio` scaling inside
+aligned bodies; component rails keep their hard edge-track allocation outside
+the aligned plot area within the panel's real allocated span. Alignment uses the existing
+feedback rounds without adding a convergence loop, rerendering trial widths or
+invoking extra callbacks, and absent alignments leave default geometry
+unchanged. `Full` and `Layout` recipe capture explicitly reject nonempty
+alignment declarations instead of dropping them.
+
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
 
@@ -2835,7 +2886,7 @@ rectangle, current order and untouched siblings, but assigns a new mount
 identity so references to the old content fail while frozen outputs remain
 unchanged. Removing or replacing a free panel that still backs an explicit
 borrowed axis or `GridLines` source, routed or shared legend reference, range
-group, scale group, floating reserved-slot placement (including its live
+group, plot-area alignment group, scale group, floating reserved-slot placement (including its live
 `ElementRef` source or `projection_from` panel path), or another panel's live
 reference rejects before commit without redrawing or invoking user callbacks;
 frozen `DrawnElement` sources and references rooted in another declaration do
@@ -3043,25 +3094,38 @@ Child-only floating placements validate and prepare through `preflight`,
 `layout_report`, `render_for_picking`, and `render` without re-rendering the
 subtree, rerunning on failure, or bypassing ancestor clipping.
 
+Plot-area `align` declarations remain level-local: each nested Canvas
+level resolves and validates its own direct member addresses and merges
+overlapping classes during preparation, while sibling levels and repeated
+mounts stay isolated.
 Authored legend panels (entries, multi-group sections, colorbars, image and
-callback-built keys), same-level `CanvasLegendPolicy::PerPlot`
-`Legend::from_panel` routes, and local `CanvasLegendPolicy::Shared` guides
-with automatic outside placement or a same-level `Legend::shared()` route
-participate in the same native preparation, materialization, font census,
-measurement, feedback, freezing, paint batches, report and text ownership, and
-picking at every nested Grid, Split and Free level. Authored guides keep the
-level's effective theme (including inherited parent theme); callback-built keys
-evaluate once per declaration identity per operation. Per-level Shared
-contributions, domains, formatters and `LegendContent` edits/`LegendRef`
-owners include only that level's direct participating (non-Hidden) plots;
-parent/child levels, same-name sibling levels and repeated mounts of one subtree
-retain separate contributions, domains, automatic placement, destinations and
-text paths. Route names, cells and canonical Free paths resolve only in their
-own Canvas level. Absent or Hidden legends and Shared requests under PerPlot
-remain dormant; Hidden plots contribute no Shared guide, formatter or font.
-Invalid sources, incompatible Shared domains and duplicate claims at any level
-fail atomically before callbacks. Cross-level `Legend::from_panel` and
-cross-level Shared combination remain unsupported and are explicitly rejected.
+callback-built keys), same-level and downward multi-step
+`CanvasLegendPolicy::PerPlot` `Legend::from_panel` routes, and local
+`CanvasLegendPolicy::Shared` guides with automatic outside placement or a
+same-level `Legend::shared()` route participate in the same native preparation,
+materialization, font census, measurement, feedback, freezing, paint batches,
+report and text ownership, and picking at every nested Grid, Split and Free
+level. Authored guides keep the level's effective theme (including inherited
+parent theme); callback-built keys evaluate once per declaration identity per
+operation. Per-level Shared contributions, domains, formatters and
+`LegendContent` edits/`LegendRef` owners include only that level's direct
+participating (non-Hidden) plots; parent/child levels, same-name sibling levels
+and repeated mounts of one subtree retain separate contributions, domains,
+automatic placement, destinations and text paths. Single-step route names,
+cells and canonical Free paths resolve only in their own Canvas level; a
+multi-step route drills downward one Canvas level per step to a direct
+PerPlot Plot occurrence, using each level's own grid, named and canonical Free
+namespace without rescanning unrelated levels. The source level releases its
+local guide slot, the destination uses the source Plot's resolved theme and
+terminal edits, and full source and destination text and pick paths remain
+distinct. Each source guide formats once without domain retraining. Descendant
+Shared content cannot be split or routed in part; a descendant under Shared
+stays dormant. Absent or Hidden legends/plots remain dormant; Hidden plots
+contribute no Shared guide, formatter or font. Invalid sources, incompatible
+Shared domains and duplicate claims at any level fail atomically before
+callbacks; a source claimed by ancestor and descendant destinations reports
+both addresses. Cross-level Shared combination remains unsupported and is
+explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
 preparation time instead of dropping them: cross-panel range groups and
@@ -3499,14 +3563,44 @@ source origin), so visible content, clipping and placement are preserved.
 Fixed preparation never retrains domains, re-shapes or re-lays-out native
 content, replays user callbacks, or inserts supplier panels, element
 registries, hits or internal projections into the host; its content remains an
-opaque fixed source. Rails paint in declaration order after the plot body and
-legend with the existing `ImagePanel` / `FrozenPanel` paint roles and native
-clips/occlusion, never adopting the host plot theme. Fixed rails contribute
+opaque fixed source. Each fixed rail owns its exact `ComponentRail(index)`
+`PanelPath` for the `ComponentRail` report node and `ImagePanel` /
+`FrozenPanel` paint batch, with report ink and clips derived from that batch.
+Rails paint in declaration order after the plot body and
+legend with native clips/occlusion, never adopting the host plot theme. Fixed rails contribute
 their natural viewport through the shared rail envelope (preferred sizes grow
 the plot geometry and nested allocation; the fixed hard minimum and all track
 failure paths match existing fixed panels), while storage growth is fallible.
 Portable recipe capture explicitly rejects Plot fixed rails in Full, Style and
 Canvas Layout scopes rather than dropping them.
+
+Bare `Text` and two-row `TextPanel` declarations also attach through the same
+side/gap options and borrowed `PlotComponents` view (`get_text()` and
+`get_text_panel()`). Bare `Text` keeps TextPanel body-only padding without an
+empty title row, while `TextPanel` retains both rows. Both reuse native
+TextPanel intrinsics, census, rich/math shaping, quantized allocation,
+width-dependent wrapping and relayout, feedback, report nodes, text targets and
+failure addresses; each rail owns a distinct rail `PanelPath`, so repeated
+attachments do not alias layout text or paint batches. Layout-text queries resolve
+only the exact owner path rather than scanning for descendant rail owners. Plot
+text component rails remain unsupported in portable recipes and on faceted
+plots.
+
+Independent authored `Legend::groups` (including colorbar groups),
+`LegendGroup`, `LegendEntry` and `LegendSymbol` declarations also attach
+through the same side/gap options and borrowed component view
+(`get_legend()`, `get_legend_group()`, `get_legend_entry()` and
+`get_legend_symbol()`). They reuse native authored guide preparation,
+`GuidePanel` intrinsics, measurement, census, paint and report under the
+actual host Plot theme, labels and owner; clone-stable
+`LegendSymbol::build` callbacks evaluate once per declaration per operation
+through the shared legend build cache. Numeric guide owners retain the actual
+rail index and owning Plot occurrence in addition to mounted Canvas occurrence,
+so different rails and repeated mounts format their own labels independently.
+`Legend::shared()`, `Legend::from_panel(...)` and native `LegendRef`
+declarations are rejected as rail components rather than routed. Each guide rail
+retains its own rail owner path, report allocation and guide hit ownership;
+automatic legend moving and routing remain unsupported.
 
 ##### Python axis windows
 

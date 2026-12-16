@@ -437,6 +437,9 @@ fn format_panel_path(path: &PanelPath) -> String {
             PanelStep::Inset(index) => {
                 write!(out, "inset({index})").expect("string write");
             }
+            PanelStep::ComponentRail(index) => {
+                write!(out, "component-rail({index})").expect("string write");
+            }
         }
     }
     out

@@ -1,6 +1,6 @@
 //! Parent-owned track allocation for Plot-attached local Element rails.
 
-use crate::canvas::element_panel::PlotRailSet;
+use crate::canvas::plot_rail::PlotRailSet;
 use crate::coordinates::AxisSide;
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
@@ -118,7 +118,8 @@ fn metrics(set: &PlotRailSet) -> Result<Vec<RailReq>> {
     for rail in &set.rails {
         crate::operation::check()?;
         let ((hard_w, hard_h), (pref_w, pref_h)) = rail
-            .hard_and_preferred()?
+            .intrinsic
+            .hard_and_preferred()
             .unwrap_or(((0.0, 0.0), (0.0, 0.0)));
         let hard_w = required_quanta(hard_w, "hard width")?;
         let hard_h = required_quanta(hard_h, "hard height")?;
@@ -180,7 +181,7 @@ fn build_envelope(
         crate::operation::check()?;
         let req = requirements[index];
         let mut pref_h = req.pref_h;
-        if rail.width_dependent() {
+        if rail.intrinsic.width_dependent() {
             if let Some(measure) = &measure {
                 let width = if rail.side.is_horizontal() {
                     measure.content_width
@@ -192,10 +193,14 @@ fn build_envelope(
                 };
                 let address = rail_address(measure.plot_address, index)?;
                 let scope = FitScope::new(&address, 0);
-                let measured = match rail.natural_height(css(width), &scope, measure.request)? {
-                    FitOutcome::Measured(height) => height,
-                    FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-                };
+                let measured =
+                    match rail
+                        .intrinsic
+                        .natural_height(css(width), &scope, measure.request)?
+                    {
+                        FitOutcome::Measured(height) => height,
+                        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                    };
                 pref_h = required_quanta(measured, "measured height")?.max(req.hard_h);
             }
         }
@@ -573,14 +578,17 @@ pub(crate) fn allocate_tracks(
         crate::operation::check()?;
         let rail = &rails.rails[index];
         let req = requirements[index];
-        let desired = if rail.width_dependent() {
+        let desired = if rail.intrinsic.width_dependent() {
             let address = rail_address(plot_address, index)?;
             let scope = FitScope::new(&address, 0);
-            let measured =
-                match rail.natural_height(css(horizontal.content_width), &scope, request)? {
-                    FitOutcome::Measured(height) => height,
-                    FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-                };
+            let measured = match rail.intrinsic.natural_height(
+                css(horizontal.content_width),
+                &scope,
+                request,
+            )? {
+                FitOutcome::Measured(height) => height,
+                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            };
             required_quanta(measured, "measured height")?.max(req.hard_h)
         } else {
             req.pref_h

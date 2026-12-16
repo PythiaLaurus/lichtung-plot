@@ -100,6 +100,8 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) headers: Vec<CanvasHeaderSource>,
     pub(crate) range_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) y_range_groups: Vec<Vec<PlotOccurrenceId>>,
+    /// Merged direct-panel alignment equivalence classes, indexed by primary axis (X, Y).
+    pub(crate) alignment_groups: [Vec<Vec<usize>>; 2],
     pub(crate) x_tick_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) y_tick_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) secondary_tick_groups: Vec<(crate::coordinates::AxisRef, Vec<PlotOccurrenceId>)>,
@@ -309,7 +311,7 @@ pub(crate) enum CanvasAnchor {
 #[derive(Debug)]
 pub(crate) struct PlotIntrinsics {
     kind: PlotIntrinsicKind,
-    rails: std::sync::OnceLock<crate::canvas::element_panel::PlotRailSet>,
+    rails: std::sync::OnceLock<crate::canvas::plot_rail::PlotRailSet>,
 }
 
 #[derive(Debug)]
@@ -344,8 +346,17 @@ impl PlotIntrinsics {
         &self.kind
     }
 
-    pub(crate) fn rail_set(&self) -> Option<&crate::canvas::element_panel::PlotRailSet> {
+    pub(crate) fn rail_set(&self) -> Option<&crate::canvas::plot_rail::PlotRailSet> {
         self.rails.get()
+    }
+
+    pub(crate) fn set_rails(
+        &self,
+        rails: crate::canvas::plot_rail::PlotRailSet,
+    ) -> Result<(), Error> {
+        self.rails.set(rails).map_err(|_| {
+            crate::Error::Render("Plot component rail intrinsics were already prepared".into())
+        })
     }
 }
 
@@ -368,17 +379,10 @@ pub(crate) fn prepare_plot_rail_intrinsics(
     slot: &PlotIntrinsics,
     input: &PlotIntrinsicInputs<'_, '_>,
 ) -> Result<(), crate::Error> {
-    if slot.rails.get().is_none() {
-        let rails = crate::canvas::element_panel::prepare_plot_rails(
-            input.registered.source,
-            &input.request,
-            input.operation,
-        )?;
-        slot.rails.set(rails).map_err(|_| {
-            crate::Error::Render("Plot component rail intrinsics were already prepared".into())
-        })?;
-    }
-    Ok(())
+    let rails = slot.rail_set().ok_or_else(|| {
+        crate::Error::Render("Plot component rail declarations were not prepared".into())
+    })?;
+    rails.prepare_intrinsics(&input.request, input.operation)
 }
 
 pub(crate) fn prepare_plot_intrinsics(

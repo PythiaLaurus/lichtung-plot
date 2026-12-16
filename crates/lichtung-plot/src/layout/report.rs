@@ -483,7 +483,15 @@ impl LayoutNode {
                 batch.owner() == &self.owner && batch.role() == PaintRole::TextPanel
             }
             LayoutRole::ComponentRail => {
-                batch.owner() == &self.owner && batch.role() == PaintRole::Annotation
+                batch.owner() == &self.owner
+                    && matches!(
+                        batch.role(),
+                        PaintRole::Annotation
+                            | PaintRole::TextPanel
+                            | PaintRole::Legend
+                            | PaintRole::ImagePanel
+                            | PaintRole::FrozenPanel
+                    )
             }
             LayoutRole::ImagePanel => {
                 batch.owner() == &self.owner && batch.role() == PaintRole::ImagePanel
@@ -621,13 +629,9 @@ impl LayoutNode {
                 .push(guide.report_node(&owner, root_height, false)?);
         }
         for rail in &plot.rails {
-            let mut child = Self::new(
-                owner.clone(),
-                LayoutRole::ComponentRail,
-                Rect::from_panel(rail.track, root_height)?,
-                None,
-            );
-            child.measured = Some((rail.track.width(), rail.track.height()));
+            let child = rail
+                .panel
+                .report_node(&rail.owner, rail.track, root_height)?;
             node.children.push(child);
         }
         Ok(node)

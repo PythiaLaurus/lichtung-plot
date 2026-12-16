@@ -247,6 +247,7 @@ impl Codec for PanelPath {
                     record_value("matrix", fields.into())
                 }
                 PanelStep::Marginal(region) => record_value("marginal", region.encode()),
+                PanelStep::ComponentRail(index) => record_value("component_rail", index.encode()),
                 PanelStep::Inset(index) => record_value("inset", index.encode()),
             })
             .collect();

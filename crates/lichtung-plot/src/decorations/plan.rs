@@ -197,43 +197,10 @@ impl ResolvedLegend {
     }
 }
 
-pub(crate) enum MeasuredPlotRailContent {
-    Element(crate::canvas::element_panel::ElementPanelPlan),
-    Fixed(crate::composition::PlacedContent),
-}
-
-impl MeasuredPlotRailContent {
-    pub(crate) fn observe_geometry(&self, geometry: &mut GeometrySnapshot) -> Result<(), Error> {
-        match self {
-            Self::Element(plan) => plan.observe_geometry(geometry),
-            Self::Fixed(_) => Ok(()),
-        }
-    }
-
-    pub(crate) fn paint(
-        &self,
-        backend: &mut dyn crate::render::backend::Backend,
-        owner: &crate::layout::PanelPath,
-    ) -> Result<(), Error> {
-        match self {
-            Self::Element(plan) => plan.paint(backend, owner),
-            Self::Fixed(content) => {
-                let role = if content.is_frozen() {
-                    crate::layout::PaintRole::FrozenPanel
-                } else {
-                    crate::layout::PaintRole::ImagePanel
-                };
-                crate::render::backend::with_paint(backend, owner, role, None, |backend| {
-                    backend.draw_fixed_content(content)
-                })
-            }
-        }
-    }
-}
-
 pub(crate) struct MeasuredPlotRail {
     pub(crate) track: PixelRect,
-    pub(crate) content: MeasuredPlotRailContent,
+    pub(crate) owner: crate::layout::PanelPath,
+    pub(crate) panel: crate::canvas::plot_rail::PlotRailPlan,
 }
 
 pub(crate) struct MeasuredPlotPlan {
@@ -243,6 +210,7 @@ pub(crate) struct MeasuredPlotPlan {
     pub(crate) preference:
         Option<std::sync::Arc<crate::orchestrator::assignment::PlotFrameHeightPreference>>,
     pub(crate) panel_box: PixelRect,
+    pub(crate) minimum_body: (f64, f64),
     pub(crate) result: PlotRenderResult,
     pub(crate) legend: Option<ResolvedLegend>,
     pub(crate) layers: Option<PlotLayerNames>,
@@ -397,9 +365,10 @@ pub(crate) fn plan_plot(
     {
         let gutters = round.assigned_axis_gutters(address);
         let ink = round.insets(address, FeedbackKind::OwnedInk);
+        let shared = round.insets(address, FeedbackKind::SharedAlignment);
         let minimum_for_rails = (
-            minimum.0 + gutters[0] + gutters[1] + ink[0] + ink[1],
-            minimum.1 + gutters[2] + gutters[3] + ink[2] + ink[3],
+            minimum.0 + gutters[0] + gutters[1] + ink[0] + ink[1] + shared[0] + shared[1],
+            minimum.1 + gutters[2] + gutters[3] + ink[2] + ink[3] + shared[2] + shared[3],
         );
         match crate::layout::rail::allocate_tracks(
             entry.frame,
@@ -541,22 +510,15 @@ pub(crate) fn plan_plot(
                 &discrete_guide.expect("contributing panel guide").owner,
                 scope.ordinal,
             );
-            let gutters = round.assigned_axis_gutters(address);
-            let ink = round.insets(address, FeedbackKind::OwnedInk);
+            let assigned_gutters =
+                crate::orchestrator::assignment::ParentInsets::consumed(round, address)
+                    .assigned_gutters();
             let gap = Legend::outside_gap(
                 &discrete_guide.expect("contributing panel guide").descriptor,
                 &request,
             )?;
             let frame = AssignedGuideFrame::new(edge, minimum, gap);
-            let available = frame.available(
-                entry.frame,
-                [
-                    gutters[0] + ink[0],
-                    gutters[1] + ink[1],
-                    gutters[2] + ink[2],
-                    gutters[3] + ink[3],
-                ],
-            );
+            let available = frame.available(entry.frame, assigned_gutters);
             #[cfg(test)]
             OUTER_GUIDE_MEASUREMENTS.with(|calls| calls.set(calls.get() + 1));
             let guide = match Legend::measure_assigned(
@@ -592,10 +554,6 @@ pub(crate) fn plan_plot(
             } else {
                 (entry.frame, entry.content_preference)
             };
-            let mut assigned_gutters = gutters;
-            for (gutter, reserve) in assigned_gutters.iter_mut().zip(ink) {
-                *gutter += reserve;
-            }
             let panel =
                 match frame.assign_fit(trial_frame.0, Some(size), assigned_gutters, &scope)? {
                     FitOutcome::Measured(panel) => panel,
@@ -673,13 +631,8 @@ fn content_frame(
 ) -> Result<(PixelRect, f64), Error> {
     let plot = factory.registered.source;
     let ranges = factory.content_ranges(entry, round);
-    let mut insets = round.assigned_axis_gutters(address);
-    for (inset, ink) in insets
-        .iter_mut()
-        .zip(round.insets(address, FeedbackKind::OwnedInk))
-    {
-        *inset += ink;
-    }
+    let insets =
+        crate::orchestrator::assignment::ParentInsets::consumed(round, address).assigned_gutters();
     let hard = crate::layout::interior::intrinsic_body_minimum_for_ranges(
         factory.registered,
         factory.intrinsic,
@@ -922,13 +875,8 @@ fn plan_plot_attempt(
                 .map_or(range, |base| (base.0.min(range.0), base.1.max(range.1)))
         });
     let discovery_panel = if let Some(guide) = &assigned_guide {
-        let mut gutters = round.assigned_axis_gutters(address);
-        for (gutter, ink) in gutters
-            .iter_mut()
-            .zip(round.insets(address, FeedbackKind::OwnedInk))
-        {
-            *gutter += ink;
-        }
+        let gutters = crate::orchestrator::assignment::ParentInsets::consumed(round, address)
+            .assigned_gutters();
         let frame = AssignedGuideFrame::new(position, minimum, guide.metrics.outside_gap);
         match frame.assign_fit(
             cell,
@@ -960,10 +908,9 @@ fn plan_plot_attempt(
         (result, geometry)
     } else {
         let width = if assigned_guide.is_some() {
-            let gutters = round.assigned_axis_gutters(address);
-            let ink = round.insets(address, FeedbackKind::OwnedInk);
-            (discovery_panel.width() + gutters[0] + gutters[1] + ink[0] + ink[1] - minimum.0)
-                .max(0.0)
+            let gutters = crate::orchestrator::assignment::ParentInsets::consumed(round, address)
+                .assigned_gutters();
+            (discovery_panel.width() + gutters[0] + gutters[1] - minimum.0).max(0.0)
         } else {
             selected.axis_label_width
         };
@@ -1417,9 +1364,13 @@ fn plan_plot_attempt(
         // the residual overflow belongs to the containing-frame ink reserve.
         let next_axis_gutters = round.next_axis_gutters(address);
         let current_axis_gutters = round.assigned_axis_gutters(address);
+        let next_shared_alignment = round.next_insets(address, FeedbackKind::SharedAlignment);
+        let current_shared_alignment = round.insets(address, FeedbackKind::SharedAlignment);
         for (index, extra) in overflow.iter_mut().enumerate() {
-            *extra = (*extra - (next_axis_gutters[index] - current_axis_gutters[index]).max(0.0))
-                .max(0.0);
+            let pending_axis = (next_axis_gutters[index] - current_axis_gutters[index]).max(0.0);
+            let pending_shared =
+                (next_shared_alignment[index] - current_shared_alignment[index]).max(0.0);
+            *extra = (*extra - pending_axis - pending_shared).max(0.0);
         }
         if matches!(
             factory.registered.policy.gutter_owner,
@@ -1443,13 +1394,7 @@ fn plan_plot_attempt(
         }
         chrome.observe_feedback(round)?;
     }
-    let mut next_gutters = round.next_axis_gutters(address);
-    for (gutter, ink) in next_gutters
-        .iter_mut()
-        .zip(round.next_insets(address, FeedbackKind::OwnedInk))
-    {
-        *gutter += ink;
-    }
+    let next_gutters = crate::orchestrator::assignment::next_assigned_gutters(round, address);
     let next_frame = match frame.assign_fit(
         cell,
         resolved.as_ref().map(|guide| {
@@ -1764,14 +1709,15 @@ fn plan_plot_attempt(
             for track in &split.tracks {
                 let rail = &set.rails[track.index];
                 let (hard, pref) = rail
-                    .hard_and_preferred()?
+                    .intrinsic
+                    .hard_and_preferred()
                     .unwrap_or(((0.0, 0.0), (0.0, 0.0)));
                 if track.side.is_horizontal() {
                     top_bottom += track.track.height() + track.gap;
                     continue;
                 }
                 let mut height = pref.1.max(hard.1);
-                if rail.width_dependent() {
+                if rail.intrinsic.width_dependent() {
                     let rail_address = address.child(
                         AddressRole::ComponentRail,
                         u32::try_from(track.index).map_err(|_| {
@@ -1779,11 +1725,14 @@ fn plan_plot_attempt(
                         })?,
                     )?;
                     let rail_scope = FitScope::new(&rail_address, scope.ordinal);
-                    height =
-                        match rail.natural_height(track.track.width(), &rail_scope, &request)? {
-                            FitOutcome::Measured(value) => value.max(hard.1),
-                            FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-                        };
+                    height = match rail.intrinsic.natural_height(
+                        track.track.width(),
+                        &rail_scope,
+                        &request,
+                    )? {
+                        FitOutcome::Measured(value) => value.max(hard.1),
+                        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                    };
                 }
                 left_right = left_right.max(height);
             }
@@ -1836,57 +1785,42 @@ fn plan_plot_attempt(
                 u32::try_from(track.index)
                     .map_err(|_| Error::Render("component rail address overflowed".into()))?,
             )?;
-            let content = match &rail.kind {
-                crate::canvas::element_panel::PreparedPlotRailKind::Element {
-                    source,
-                    intrinsic,
-                } => {
-                    let rail_scope = FitScope::new(&rail_address, scope_ordinal);
-                    let layer_name = match crate::orchestrator::registration::render_name(Some(
-                        factory.registered,
-                    )) {
-                        Some(name) => format!("{name}-component-{}", track.index),
-                        None => format!("component-{}", track.index),
-                    };
-                    let plan = match crate::canvas::element_panel::ElementPanelPlan::select_rail(
-                        source.as_ref(),
-                        intrinsic,
-                        track.track,
-                        (root_w, root_h),
-                        &root_id,
-                        &ancestors,
-                        &placement_id,
-                        &panel_path,
-                        &declaring_panel,
-                        layer_name,
-                        &request,
-                        factory.operation,
-                        &rail_scope,
-                        &rail_address,
-                        round,
-                        automatic_height,
-                    )? {
-                        FitOutcome::Measured(plan) => plan,
-                        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-                    };
-                    MeasuredPlotRailContent::Element(plan)
-                }
-                crate::canvas::element_panel::PreparedPlotRailKind::Fixed(panel) => {
-                    let allocation = crate::layout::Rect::from_panel(track.track, root_h)?;
-                    let fixed = panel.place(allocation).map_err(|error| {
-                        error.with_prefix(&format!("Plot component rail {}", track.index))
-                    })?;
-                    MeasuredPlotRailContent::Fixed(fixed)
-                }
+            let rail_scope = FitScope::new(&rail_address, scope_ordinal);
+            let layer_name =
+                match crate::orchestrator::registration::render_name(Some(factory.registered)) {
+                    Some(name) => format!("{name}-component-{}", track.index),
+                    None => format!("component-{}", track.index),
+                };
+            let owner = rail.owner_panel(&panel_path);
+            let plan = match crate::canvas::plot_rail::select_plot_rail(
+                rail,
+                track.track,
+                (root_w, root_h),
+                &root_id,
+                &ancestors,
+                &placement_id,
+                &panel_path,
+                &declaring_panel,
+                layer_name,
+                &request,
+                factory.operation,
+                &rail_scope,
+                &rail_address,
+                round,
+                automatic_height,
+            )? {
+                FitOutcome::Measured(plan) => plan,
+                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
             };
             rails.push(MeasuredPlotRail {
                 track: track.track,
-                content,
+                owner,
+                panel: plan,
             });
         }
         let mut rail_geometry = GeometrySnapshot::new();
         for rail in &rails {
-            rail.content.observe_geometry(&mut rail_geometry)?;
+            rail.panel.observe_geometry(&mut rail_geometry)?;
         }
         rail_geometry.observe_feedback(round)?;
     }
@@ -1897,6 +1831,7 @@ fn plan_plot_attempt(
             selected,
             preference,
             panel_box,
+            minimum_body: minimum,
             result,
             legend: resolved,
             layers: Some(layers),
