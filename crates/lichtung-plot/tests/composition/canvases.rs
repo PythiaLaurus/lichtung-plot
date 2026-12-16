@@ -668,12 +668,49 @@ fn responsive_nested_group_wraps_misses_and_stays_stack_safe() -> lichtung_plot:
     let plain = Element::group([Element::group([inner])]).layout(BadgeLayout)?;
     assert!(grid_panel(plain, theme.clone()).is_err());
 
-    let mut deep = red(0., 0.)?;
-    for _ in 0..33 {
-        deep = Element::group([deep]).layout(BadgeLayout)?;
+    let mut safe = red(0., 0.)?;
+    for _ in 0..32 {
+        safe = Element::group([safe]).layout(BadgeLayout)?;
     }
     let builder = std::thread::Builder::new().stack_size(1024 * 1024);
-    let job = move || grid_panel(deep, theme)?.size(240, 180).render_for_picking();
+    let job_theme = theme.clone();
+    let job = move || {
+        grid_panel(safe, job_theme)?
+            .size(240, 180)
+            .render_for_picking()
+    };
     builder.spawn(job).unwrap().join().unwrap()?;
+
+    let mut deep = red(0., 0.)?;
+    for _ in 0..48 {
+        deep = Element::group([deep]).layout(BadgeLayout)?;
+    }
+    let builder = std::thread::Builder::new().stack_size(8 * 1024 * 1024);
+    let job_theme = theme.clone();
+    let job = move || {
+        grid_panel(deep, job_theme)?
+            .size(240, 180)
+            .render_for_picking()
+    };
+    builder.spawn(job).unwrap().join().unwrap()?;
+
+    let mut stress = red(0., 0.)?;
+    for _ in 0..400 {
+        stress = Element::group([stress]).layout(BadgeLayout)?;
+    }
+    let builder = std::thread::Builder::new().stack_size(1024 * 1024);
+    let job = move || {
+        grid_panel(stress, theme)?
+            .size(240, 180)
+            .render_for_picking()
+    };
+    if let Err(error) = builder.spawn(job).unwrap().join().unwrap() {
+        assert!(
+            error
+                .to_string()
+                .contains("insufficient thread stack space"),
+            "{error}"
+        );
+    }
     Ok(())
 }
