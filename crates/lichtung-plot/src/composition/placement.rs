@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use super::fixed::FixedSource;
 use super::{ImageAsset, ImageRendering, ObjectFit, ObjectPosition, PlacedContent};
 use crate::builder::PlotDescription;
+use crate::decorations::legend::build::SharedLegendBuilds;
 use crate::layout::{
     Anchor, BoundaryRef, BoxTarget, PlacePoint, Rect, RectRef, RootRequest, TextPanel,
 };
@@ -97,6 +98,7 @@ pub(crate) enum Source {
     Plot(Box<PlotDescription>),
     Canvas(Box<Canvas>),
     Text(crate::canvas::PanelProse),
+    Guide(super::guide::Source),
     Fixed(FixedSource),
     /// Native `Element` / `Layer` / geometry declaration prepared fresh (`01a`).
     Element(Box<crate::elements::ElementSnapshot>),
@@ -104,6 +106,138 @@ pub(crate) enum Source {
     Drawn(crate::elements::DrawnElement),
     /// Shorthand reference resolved strictly against the base [`Output`] (`01a`).
     DrawnRef(crate::elements::ElementRef),
+}
+
+/// Root-level base view shared by final composition and editable Canvas placements.
+pub(crate) struct FullPlacementBase<'a> {
+    pub(super) report: Option<&'a crate::layout::LayoutReport>,
+    pub(super) registry: Option<&'a crate::elements::drawn::DrawnRegistry>,
+    pub(super) viewport: crate::layout::Rect,
+}
+
+impl<'a> FullPlacementBase<'a> {
+    fn for_output(output: &'a Output) -> Result<Self> {
+        let report = output.layout_report().map_err(|_| {
+            Error::Data("external projection_from source output has no native panel layout".into())
+        })?;
+        let registry = output.scene().drawn_registry().ok_or_else(|| {
+            Error::Data(
+                "external projection_from requires a native Output source with captured panel projections"
+                    .into(),
+            )
+        })?;
+        Ok(Self {
+            report: Some(report),
+            registry: Some(registry),
+            viewport: Rect::new(0., 0., output.width(), output.height())?,
+        })
+    }
+}
+
+impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
+    fn canonical_panel(
+        &self,
+        panel: &crate::layout::PanelPath,
+    ) -> Result<crate::layout::PanelPath> {
+        self.report
+            .map_or_else(|| Ok(panel.clone()), |report| report.canonical_panel(panel))
+    }
+
+    fn project_point(
+        &self,
+        point: &crate::layout::ProjectedPosition,
+        panel: Option<&crate::layout::PanelPath>,
+        x_axis: Option<&crate::coordinates::AxisRef>,
+        y_axis: Option<&crate::coordinates::AxisRef>,
+    ) -> Result<(f64, f64)> {
+        crate::operation::checkpoint()?;
+        let registry = self.registry.ok_or_else(|| {
+            Error::Data(
+                "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images"
+                    .into(),
+            )
+        })?;
+        let resolve_panel = |panel: Option<&crate::layout::PanelPath>| -> Result<&crate::elements::drawn::CapturedPanelProjection> {
+            let canonical = panel
+                .map(|path| self.canonical_panel(path))
+                .transpose()?;
+            registry.scientific_panel_projection(canonical.as_ref())
+        };
+        let css = match point {
+            crate::layout::ProjectedPosition::Data(position) => {
+                resolve_panel(panel)?.project_position_css(position, x_axis, y_axis)?
+            }
+            crate::layout::ProjectedPosition::Text(position) => {
+                let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                    return Err(Error::Data(
+                        "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
+                            .into(),
+                    ));
+                };
+                if let (
+                    None,
+                    crate::text::position::Coordinate::Figure(fx),
+                    crate::text::position::Coordinate::Figure(fy),
+                ) = (panel, &x.0, &y.0)
+                {
+                    let css_x = self.viewport.left() + fx.get() * self.viewport.width();
+                    let css_y = self.viewport.top() + (1.0 - fy.get()) * self.viewport.height();
+                    if !css_x.is_finite() || !css_y.is_finite() {
+                        return Err(Error::Data(
+                            "projected placement coordinates are not finite".into(),
+                        ));
+                    }
+                    (css_x, css_y)
+                } else {
+                    resolve_panel(panel)?.project_text_coordinates_css(
+                        x,
+                        y,
+                        self.viewport,
+                        x_axis,
+                        y_axis,
+                    )?
+                }
+            }
+        };
+        crate::operation::checkpoint()?;
+        Ok(css)
+    }
+
+    fn panel_projection(
+        &self,
+        path: &crate::layout::PanelPath,
+    ) -> Result<&crate::elements::drawn::CapturedPanelProjection> {
+        let registry = self.registry.ok_or_else(|| {
+            Error::Data(
+                "projection_from requires a native Output base with captured panel projections"
+                    .into(),
+            )
+        })?;
+        registry.panel_projection(path)
+    }
+
+    fn unique_panel(&self) -> Option<&crate::elements::drawn::CapturedPanelProjection> {
+        self.registry.and_then(|registry| registry.unique_panel())
+    }
+
+    fn panel_count(&self) -> usize {
+        self.registry.map_or(0, |registry| registry.panels().len())
+    }
+
+    fn drawn_element(
+        &self,
+        reference: &crate::elements::ElementRef,
+        panel: Option<&crate::layout::PanelPath>,
+    ) -> Result<crate::elements::DrawnElement> {
+        self.registry
+            .ok_or_else(|| {
+                Error::Data(
+                    "composing an ElementRef shorthand requires a native Output base with drawn captures"
+                        .into(),
+                )
+            })?
+            .get(reference, panel)
+    }
 }
 
 impl<K: crate::kind::Marker> From<Plot<K>> for CompositionSource {
@@ -149,6 +283,76 @@ impl TryFrom<&crate::Text> for CompositionSource {
     type Error = Error;
     fn try_from(text: &crate::Text) -> Result<Self> {
         Self::try_from(text.clone())
+    }
+}
+impl TryFrom<crate::guides::Legend> for CompositionSource {
+    type Error = Error;
+    fn try_from(legend: crate::guides::Legend) -> Result<Self> {
+        match legend.source() {
+            crate::guides::LegendSource::Groups(_) => Ok(Self(
+                Source::Guide(super::guide::Source::Legend(legend)),
+                None,
+            )),
+            crate::guides::LegendSource::Shared => Err(Error::Data(
+                "cannot compose Legend::shared(): an automatic shared legend requires its owning Canvas"
+                    .into(),
+            )),
+            crate::guides::LegendSource::Panel(_) => Err(Error::Data(
+                "cannot compose Legend::from_panel(...): a routed Plot legend requires its owning Canvas"
+                    .into(),
+            )),
+        }
+    }
+}
+impl TryFrom<&crate::guides::Legend> for CompositionSource {
+    type Error = Error;
+    fn try_from(legend: &crate::guides::Legend) -> Result<Self> {
+        Self::try_from(legend.clone())
+    }
+}
+impl TryFrom<crate::guides::LegendGroup> for CompositionSource {
+    type Error = Error;
+    fn try_from(group: crate::guides::LegendGroup) -> Result<Self> {
+        Self::try_from(crate::guides::Legend::groups([group])?)
+    }
+}
+impl TryFrom<&crate::guides::LegendGroup> for CompositionSource {
+    type Error = Error;
+    fn try_from(group: &crate::guides::LegendGroup) -> Result<Self> {
+        Self::try_from(group.clone())
+    }
+}
+impl TryFrom<crate::guides::LegendEntry> for CompositionSource {
+    type Error = Error;
+    fn try_from(entry: crate::guides::LegendEntry) -> Result<Self> {
+        Self::try_from(crate::guides::LegendGroup::entries([entry])?)
+    }
+}
+impl TryFrom<&crate::guides::LegendEntry> for CompositionSource {
+    type Error = Error;
+    fn try_from(entry: &crate::guides::LegendEntry) -> Result<Self> {
+        Self::try_from(entry.clone())
+    }
+}
+impl TryFrom<crate::guides::LegendSymbol> for CompositionSource {
+    type Error = Error;
+    fn try_from(symbol: crate::guides::LegendSymbol) -> Result<Self> {
+        crate::operation::check()?;
+        if symbol.0.is_empty() {
+            return Err(Error::Data(
+                "a legend symbol requires at least one part".into(),
+            ));
+        }
+        Ok(Self(
+            Source::Guide(super::guide::Source::Symbol(symbol)),
+            None,
+        ))
+    }
+}
+impl TryFrom<&crate::guides::LegendSymbol> for CompositionSource {
+    type Error = Error;
+    fn try_from(symbol: &crate::guides::LegendSymbol) -> Result<Self> {
+        Self::try_from(symbol.clone())
     }
 }
 impl From<Output> for CompositionSource {
@@ -255,15 +459,27 @@ macro_rules! local_source {
 local_source!(&str, String, &Path, PathBuf, &PathBuf);
 
 impl CompositionSource {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one source prepare keeps the complete native/fixed branch table explicit"
+    )]
     pub(super) fn prepare(
         self,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
         projection_from: Option<&ProjectionFrom>,
-        base_report: Option<&crate::layout::LayoutReport>,
-        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
+        builds: &SharedLegendBuilds,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
+        let canonical_projection_from = || {
+            projection_from
+                .map(|projection| match base {
+                    Some(base) => base.canonical_panel(projection.panel()),
+                    None => Ok(projection.panel().clone()),
+                })
+                .transpose()
+        };
         match self.0 {
             Source::Fixed(source) => {
                 if projection_from.is_some() {
@@ -286,38 +502,28 @@ impl CompositionSource {
                 })
             }
             Source::DrawnRef(reference) => {
-                let canonical = match projection_from {
-                    None => None,
-                    Some(projection) if !projection.is_external() => Some(
-                        Self::canonical_base_projection(projection.panel(), base_report)?,
-                    ),
-                    Some(_) => {
-                        return Err(Error::Data(
-                            "external projection_from cannot be applied to a frozen ElementRef shorthand"
-                                .into(),
-                        ))
-                    }
-                };
-                let registry = base_registry.ok_or_else(|| {
+                if projection_from.is_some_and(ProjectionFrom::is_external) {
+                    return Err(Error::Data(
+                        "external projection_from cannot be applied to a frozen ElementRef shorthand"
+                            .into(),
+                    ));
+                }
+                let base = base.ok_or_else(|| {
                     Error::Data(
                         "composing an ElementRef shorthand requires a native Output base with drawn captures"
                             .into(),
                     )
                 })?;
-                let piece = registry.get(&reference, canonical.as_ref())?;
+                let canonical = canonical_projection_from()?;
+                let piece = base.drawn_element(&reference, canonical.as_ref())?;
                 Ok(match piece.to_output()? {
                     Some(out) => FixedSource::frozen(out),
                     None => FixedSource::Empty,
                 })
             }
-            Source::Element(snapshot) => Self::prepare_element(
-                *snapshot,
-                projection_from,
-                base_report,
-                base_registry,
-                constraint,
-                parent_theme,
-            ),
+            Source::Element(snapshot) => {
+                Self::prepare_element(*snapshot, projection_from, base, constraint, parent_theme)
+            }
             Source::Plot(plot) => {
                 if projection_from.is_some() {
                     return Err(Error::Data(
@@ -332,7 +538,7 @@ impl CompositionSource {
                     plot.inherit_composition_theme(parent);
                 }
                 Ok(FixedSource::frozen(Output::new(
-                    crate::orchestrator::render_scene(RootSource::Plot(&plot))?,
+                    crate::orchestrator::render_scene_with_builds(RootSource::Plot(&plot), builds)?,
                 )))
             }
             Source::Canvas(canvas) => {
@@ -351,7 +557,10 @@ impl CompositionSource {
                     }
                 }
                 Ok(FixedSource::frozen(Output::new(
-                    crate::orchestrator::render_scene(RootSource::Canvas(&canvas))?,
+                    crate::orchestrator::render_scene_with_builds(
+                        RootSource::Canvas(&canvas),
+                        builds,
+                    )?,
                 )))
             }
             Source::Text(text) => {
@@ -360,59 +569,57 @@ impl CompositionSource {
                         "projection_from applies only to native Element/Layer declarations or ElementRef, not Text/TextPanel sources".into(),
                     ));
                 }
-                super::text::prepare(text, constraint, parent_theme).map(FixedSource::frozen)
+                super::text::prepare(text, constraint, parent_theme, builds)
+                    .map(FixedSource::frozen)
+            }
+            Source::Guide(guide) => {
+                if projection_from.is_some() {
+                    return Err(Error::Data(
+                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Legend/LegendGroup/LegendEntry/LegendSymbol sources".into(),
+                    ));
+                }
+                super::guide::prepare(guide, constraint, parent_theme, builds)
+                    .map(FixedSource::frozen)
             }
         }
     }
 
-    fn canonical_base_projection(
-        panel: &crate::layout::PanelPath,
-        base_report: Option<&crate::layout::LayoutReport>,
-    ) -> Result<crate::layout::PanelPath> {
-        base_report.map_or_else(|| Ok(panel.clone()), |report| report.canonical_panel(panel))
-    }
-
-    fn resolve_projection_parts<'a>(
-        projection_from: Option<&'a ProjectionFrom>,
-        base_report: Option<&crate::layout::LayoutReport>,
-        base_registry: Option<&'a crate::elements::drawn::DrawnRegistry>,
-    ) -> Result<(
-        Option<crate::layout::PanelPath>,
-        Option<&'a crate::elements::drawn::DrawnRegistry>,
-    )> {
-        match projection_from {
-            None => Ok((None, base_registry)),
-            Some(projection) if !projection.is_external() => Ok((
-                Some(Self::canonical_base_projection(
-                    projection.panel(),
-                    base_report,
-                )?),
-                base_registry,
-            )),
-            Some(projection) => {
-                let output = projection.output().expect("external supplier output");
-                let registry = output.scene().drawn_registry().ok_or_else(|| {
-                    Error::Data(
-                        "external projection_from requires a native Output source with captured panel projections"
-                            .into(),
-                    )
-                })?;
-                let report = output.layout_report().map_err(|_| {
-                    Error::Data(
-                        "external projection_from source output has no native panel layout".into(),
-                    )
-                })?;
-                let canonical = report.canonical_panel(projection.panel())?;
-                Ok((Some(canonical), Some(registry)))
-            }
-        }
+    fn prepare_authored_snapshot(
+        snapshot: crate::elements::ElementSnapshot,
+        projection_from: Option<&ProjectionFrom>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
+        constraint: Option<RootRequest>,
+        parent_theme: Option<&crate::Theme>,
+    ) -> Result<FixedSource> {
+        let supplier_base = match projection_from {
+            Some(projection) if projection.is_external() => Some(FullPlacementBase::for_output(
+                projection.output().expect("external supplier output"),
+            )?),
+            _ => None,
+        };
+        let content_base = match supplier_base.as_ref() {
+            Some(base) => Some(base as &dyn crate::elements::drawn::PlacementBase),
+            None => base,
+        };
+        let canonical = projection_from
+            .map(|projection| match content_base {
+                Some(base) => base.canonical_panel(projection.panel()),
+                None => Ok(projection.panel().clone()),
+            })
+            .transpose()?;
+        crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+            snapshot,
+            canonical.as_ref(),
+            content_base,
+            constraint,
+            parent_theme,
+        )
     }
 
     fn prepare_element(
         snapshot: crate::elements::ElementSnapshot,
         projection_from: Option<&ProjectionFrom>,
-        base_report: Option<&crate::layout::LayoutReport>,
-        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<FixedSource> {
@@ -437,12 +644,10 @@ impl CompositionSource {
                             .into(),
                     ));
                 }
-                let (projection, registry) =
-                    Self::resolve_projection_parts(projection_from, base_report, base_registry)?;
-                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+                Self::prepare_authored_snapshot(
                     crate::elements::ElementSnapshot::Element(el),
-                    projection.as_ref(),
-                    registry,
+                    projection_from,
+                    base,
                     constraint,
                     parent_theme,
                 )
@@ -472,12 +677,10 @@ impl CompositionSource {
                             .into(),
                     ));
                 }
-                let (projection, registry) =
-                    Self::resolve_projection_parts(projection_from, base_report, base_registry)?;
-                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+                Self::prepare_authored_snapshot(
                     crate::elements::ElementSnapshot::Layer(layer),
-                    projection.as_ref(),
-                    registry,
+                    projection_from,
+                    base,
                     constraint,
                     parent_theme,
                 )
@@ -508,6 +711,10 @@ impl CompositionSource {
 
     fn is_image(&self) -> bool {
         matches!(self.0, Source::Fixed(FixedSource::Image(_)))
+    }
+
+    pub(crate) fn needs_drawn_entries(&self) -> bool {
+        matches!(self.0, Source::DrawnRef(_))
     }
 
     fn is_responsive_element(&self) -> bool {
@@ -663,6 +870,10 @@ impl Placement {
         self.boundary.as_ref()
     }
 
+    pub(crate) fn needs_drawn_entries(&self) -> bool {
+        self.source.needs_drawn_entries()
+    }
+
     /// Validate this placement's authored options without resolving a base.
     pub fn validate(&self) -> Result<()> {
         if self
@@ -722,21 +933,29 @@ impl Placement {
     pub(crate) fn prepare(
         self,
         resolve: impl Fn(&RectRef) -> Result<Rect>,
-        project: impl Fn(
-            &crate::layout::ProjectedPosition,
-            Option<&crate::layout::PanelPath>,
-            Option<&crate::coordinates::AxisRef>,
-            Option<&crate::coordinates::AxisRef>,
-        ) -> Result<(f64, f64)>,
         parent_theme: Option<&crate::Theme>,
-        base_report: Option<&crate::layout::LayoutReport>,
-        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
+        builds: &SharedLegendBuilds,
     ) -> Result<PlacedContent> {
         self.validate()?;
         let fixed = self.source.is_fixed() || self.source.has_explicit_viewport();
         let responsive = self.source.is_responsive_element();
         let rendering = self.rendering.unwrap_or_default();
         let proj_from = self.projection_from.as_ref();
+        let project = |point: &crate::layout::ProjectedPosition,
+                       panel: Option<&crate::layout::PanelPath>,
+                       x_axis: Option<&crate::coordinates::AxisRef>,
+                       y_axis: Option<&crate::coordinates::AxisRef>| {
+            base.map_or_else(
+                || {
+                    Err(Error::Data(
+                        "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images"
+                            .into(),
+                    ))
+                },
+                |base| base.project_point(point, panel, x_axis, y_axis),
+            )
+        };
         let placed = match self.target {
             Target::Box(target) => {
                 let frame = target.resolve(&resolve, &project)?;
@@ -751,13 +970,9 @@ impl Placement {
                 );
                 let request = (!fixed && (responsive || !is_bare_element) && self.fit.is_none())
                     .then(|| RootRequest::size(frame.width(), frame.height()));
-                let source = self.source.prepare(
-                    request,
-                    parent_theme,
-                    proj_from,
-                    base_report,
-                    base_registry,
-                )?;
+                let source = self
+                    .source
+                    .prepare(request, parent_theme, proj_from, base, builds)?;
                 let fit = if responsive && !fixed {
                     self.fit.unwrap_or(ObjectFit::None)
                 } else if request.is_some() {
@@ -789,13 +1004,9 @@ impl Placement {
                 } else {
                     (request, [None, None])
                 };
-                let source = self.source.prepare(
-                    request,
-                    parent_theme,
-                    proj_from,
-                    base_report,
-                    base_registry,
-                )?;
+                let source = self
+                    .source
+                    .prepare(request, parent_theme, proj_from, base, builds)?;
                 PlacedContent::at(
                     source,
                     point,

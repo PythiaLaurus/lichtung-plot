@@ -6884,6 +6884,7 @@ class CancelToken:
 
 _ComposeSource: TypeAlias = (
     _Canvas | _Plot | ImageAsset | Output | Composite | Text | TextPanel
+    | Legend | LegendGroup | LegendEntry | LegendSymbol
     | Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | ElementRef
     | str | PathLike[str] | PathLike[bytes]
 )

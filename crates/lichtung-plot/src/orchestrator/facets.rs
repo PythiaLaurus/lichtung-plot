@@ -1155,6 +1155,7 @@ mod feedback_tests {
                             &verifier,
                             stage,
                             None,
+                            None,
                             |backend| {
                                 content.render(
                                     source.description(),

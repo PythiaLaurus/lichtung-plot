@@ -136,6 +136,9 @@ symbol=None)` 与 `.replace(target, item)` 沿用同一原生声明与验证，�
 增量添加均拒绝原生引用，隐藏或休眠拥有者只做结构校验而不解析目标。
 `Canvas.panel` 也可直接接受单个 `guides.LegendEntry` 或裸 `guides.LegendSymbol`，
 沿原生单条目／无标签符号指南面板放置，不构造伪组或隐式标签，并拒绝图片选项。
+`composition.Placement` 与 `compose` 同样直接接受独立手写的 `Legend`、
+`LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，支持 Canvas 预留槽放置；
+自动路由与配方明确拒绝，不复制或丢弃依赖原拥有者的配置。
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center",
 key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图也不隐式读取路径。
 `fit` 与 `position` 沿用固定图片的 `ObjectFit`／`PositionInput` 规则；`key_size`

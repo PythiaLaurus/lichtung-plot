@@ -13,6 +13,7 @@ use super::{
     CompositionSource, ImageAsset, ImageRendering, ObjectFit, ObjectPosition, PlacedContent,
     Placement,
 };
+use crate::decorations::legend::build::SharedLegendBuilds;
 
 /// Options for one final composition.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -118,68 +119,6 @@ impl FrozenComposition {
             .rect(reference)
     }
 
-    pub(crate) fn project_point(
-        &self,
-        point: &crate::layout::ProjectedPosition,
-        panel: Option<&crate::layout::PanelPath>,
-        x_axis: Option<&crate::coordinates::AxisRef>,
-        y_axis: Option<&crate::coordinates::AxisRef>,
-    ) -> Result<(f64, f64)> {
-        operation::checkpoint()?;
-        let registry = self.base_drawn_registry().ok_or_else(|| {
-            Error::Data(
-                "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images".into(),
-            )
-        })?;
-        let resolve_panel = |panel: Option<&crate::layout::PanelPath>| -> Result<&crate::elements::drawn::CapturedPanelProjection> {
-            let canonical = panel
-                .map(|path| {
-                    self.report()
-                        .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
-                })
-                .transpose()?;
-            registry.scientific_panel_projection(canonical.as_ref())
-        };
-        let css = match point {
-            crate::layout::ProjectedPosition::Data(position) => {
-                resolve_panel(panel)?.project_position_css(position, x_axis, y_axis)?
-            }
-            crate::layout::ProjectedPosition::Text(position) => {
-                let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
-                    return Err(Error::Data(
-                        "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
-                            .into(),
-                    ));
-                };
-                if let (
-                    None,
-                    crate::text::position::Coordinate::Figure(fx),
-                    crate::text::position::Coordinate::Figure(fy),
-                ) = (panel, &x.0, &y.0)
-                {
-                    let css_x = self.original.left() + fx.get() * self.original.width();
-                    let css_y = self.original.top() + (1.0 - fy.get()) * self.original.height();
-                    if !css_x.is_finite() || !css_y.is_finite() {
-                        return Err(Error::Data(
-                            "projected placement coordinates are not finite".into(),
-                        ));
-                    }
-                    (css_x, css_y)
-                } else {
-                    resolve_panel(panel)?.project_text_coordinates_css(
-                        x,
-                        y,
-                        self.original,
-                        x_axis,
-                        y_axis,
-                    )?
-                }
-            }
-        };
-        operation::checkpoint()?;
-        Ok(css)
-    }
-
     fn boundary(&self, boundary: &BoundaryRef) -> Result<PaintCut> {
         let report = self
             .report()
@@ -216,6 +155,7 @@ impl FrozenComposition {
         &mut self,
         items: impl IntoIterator<Item = (Placement, Option<&'a crate::Theme>)>,
         expand: bool,
+        builds: &SharedLegendBuilds,
     ) -> Result<()> {
         let first = self.placements.len();
         let mut extent = self.extent;
@@ -227,12 +167,16 @@ impl FrozenComposition {
                     .boundary()
                     .map(|boundary| self.boundary(boundary))
                     .transpose()?;
+                let base = super::placement::FullPlacementBase {
+                    report: self.report(),
+                    registry: self.base_drawn_registry(),
+                    viewport: self.original,
+                };
                 let content = item.prepare(
                     |reference| self.rect(reference),
-                    |point, panel, x_axis, y_axis| self.project_point(point, panel, x_axis, y_axis),
                     parent_theme,
-                    self.report(),
-                    self.base_drawn_registry(),
+                    Some(&base),
+                    builds,
                 )?;
                 if expand && !content.is_empty() {
                     if let Some(possible) = content.object.intersection(content.frame) {
@@ -413,12 +357,24 @@ impl Composite {
         options: ComposeOptions,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<Self> {
-        let base = base.prepare(None, None, None, None, None)?;
+        let builds = SharedLegendBuilds::default();
+        Self::prepare_with_builds(base, items, options, parent_theme, &builds)
+    }
+
+    pub(crate) fn prepare_with_builds(
+        base: CompositionSource,
+        items: impl IntoIterator<Item = Placement>,
+        options: ComposeOptions,
+        parent_theme: Option<&crate::Theme>,
+        builds: &SharedLegendBuilds,
+    ) -> Result<Self> {
+        let base = base.prepare(None, None, None, None, builds)?;
         Ok(Self {
             output: Output::new(prepare_scene(
                 base,
                 items.into_iter().map(|item| (item, parent_theme)),
                 options,
+                builds,
             )?),
         })
     }
@@ -564,10 +520,11 @@ fn prepare_scene<'a>(
     base: FixedSource,
     items: impl IntoIterator<Item = (Placement, Option<&'a crate::Theme>)>,
     options: ComposeOptions,
+    builds: &SharedLegendBuilds,
 ) -> Result<crate::scene::RenderedScene> {
     operation::phase(crate::errors::OperationPhase::Prepare)?;
     let mut plan = FrozenComposition::new(base)?;
-    plan.add(items, options.expand_canvas)?;
+    plan.add(items, options.expand_canvas, builds)?;
     let size = plan.size();
     let report = plan.report().cloned();
     operation::phase(crate::errors::OperationPhase::Freeze)?;
@@ -583,11 +540,13 @@ fn prepare_scene<'a>(
 pub(crate) fn append_slot_placements<'a>(
     base: Output,
     items: impl IntoIterator<Item = (Placement, &'a crate::Theme)>,
+    builds: &SharedLegendBuilds,
 ) -> Result<crate::scene::RenderedScene> {
     prepare_scene(
         FixedSource::frozen(base),
         items.into_iter().map(|(item, parent)| (item, Some(parent))),
         ComposeOptions::default(),
+        builds,
     )
 }
 

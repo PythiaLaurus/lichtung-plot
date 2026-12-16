@@ -54,14 +54,44 @@ impl Captured {
     }
 }
 
-fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
+fn native_content(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<(CompositionSource, CallbackRoots)>> {
+    let py = value.py();
+    macro_rules! snapshot_guide {
+        ($ty:ty) => {
+            if let Ok(item) = value.extract::<PyRef<'_, $ty>>() {
+                let (native, roots) = item.snapshot(py)?;
+                return Ok(Some((
+                    CompositionSource::try_from(native).map_err(crate::native_error)?,
+                    roots,
+                )));
+            }
+        };
+    }
+    snapshot_guide!(crate::values::PyLegend);
+    snapshot_guide!(crate::values::PyLegendGroup);
+    snapshot_guide!(crate::values::PyLegendEntry);
+    snapshot_guide!(crate::values::PyLegendSymbol);
     if let Ok(text) = value.extract::<PyRef<'_, crate::values::PyText>>() {
         let source =
             CompositionSource::try_from(text.native.clone()).map_err(crate::native_error)?;
-        return Ok(Captured::native(source));
+        return Ok(Some((source, Vec::new())));
     }
     if let Ok(panel) = value.extract::<PyRef<'_, crate::values::text_owners::PyTextPanel>>() {
-        return Ok(Captured::native(&panel.native));
+        return Ok(Some((CompositionSource::from(&panel.native), Vec::new())));
+    }
+    Ok(None)
+}
+
+fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
+    if let Some((source, roots)) = native_content(value)? {
+        return Ok(Captured {
+            input: Input::Native(source),
+            roots,
+            projection_roots: Vec::new(),
+            owner: None,
+        });
     }
     if let Ok(asset) = value.extract::<PyRef<'_, PyImageAsset>>() {
         return Ok(Captured::native(&asset.native));
@@ -158,6 +188,9 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
 pub(crate) fn recipe_binding_split_pins(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<(CallbackRoots, CallbackRoots)> {
+    if let Some((_, roots)) = native_content(value)? {
+        return Ok((roots, Vec::new()));
+    }
     let py = value.py();
     if let Ok(output) = value.extract::<PyRef<'_, PyOutput>>() {
         return Ok((Vec::new(), callbacks::clone_roots(py, &output.roots)?));
@@ -188,14 +221,10 @@ pub(crate) fn recipe_binding_split_pins(
 pub(crate) fn recipe_binding_content(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<Option<CompositionSource>> {
-    if let Ok(text) = value.extract::<PyRef<'_, crate::values::PyText>>() {
-        return CompositionSource::try_from(text.native.clone())
-            .map(Some)
-            .map_err(crate::native_error);
+    if let Some((source, _)) = native_content(value)? {
+        return Ok(Some(source));
     }
-    if let Ok(panel) = value.extract::<PyRef<'_, crate::values::text_owners::PyTextPanel>>() {
-        return Ok(Some(CompositionSource::from(&panel.native)));
-    }
+    let py = value.py();
     if let Ok(asset) = value.extract::<PyRef<'_, PyImageAsset>>() {
         return Ok(Some((&asset.native).into()));
     }
@@ -208,7 +237,6 @@ pub(crate) fn recipe_binding_content(
     if let Ok(drawn) = value.extract::<PyRef<'_, crate::values::object_model::PyDrawnElement>>() {
         return Ok(Some((&drawn.native).into()));
     }
-    let py = value.py();
     if let Ok(layer) = value.extract::<PyRef<'_, crate::values::data::access::PyLayer>>() {
         let (native, _pins) = layer.snapshot_parts(py)?;
         return Ok(Some(CompositionSource::from(native)));

@@ -202,6 +202,19 @@ impl<'a> AuthoredGuideOwner<'a> {
         }
     }
 
+    pub(crate) const fn detached() -> Self {
+        Self {
+            kind: None,
+            canvas: None,
+            free_panel: None,
+            facet: None,
+            original_facet: None,
+            shared: false,
+            plot_id: None,
+            scope_prefix: "standalone",
+        }
+    }
+
     pub(crate) fn for_panel(scope: &'a crate::orchestrator::registration::Scope) -> Self {
         Self {
             kind: scope.numeric_owner.kind,
@@ -319,7 +332,7 @@ impl<'a> AuthoredGuideOwner<'a> {
                 "plot legend owner (slot {}, cell {:?})",
                 id.slot, self.canvas
             ),
-            (None, None) => "plot legend owner".into(),
+            (None, None) => "standalone legend owner".into(),
         }
     }
 }
@@ -619,6 +632,37 @@ impl PreparedGuide {
         labels: Option<&crate::formatting::Labels>,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Arc<Self>> {
+        Self::authored_with_owner(
+            groups,
+            AuthoredGuideOwner::standalone(origin),
+            theme,
+            labels,
+            operation,
+        )
+    }
+
+    pub(crate) fn authored_detached(
+        groups: &[crate::guides::LegendGroup],
+        theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Arc<Self>> {
+        Self::authored_with_owner(
+            groups,
+            AuthoredGuideOwner::detached(),
+            theme,
+            labels,
+            operation,
+        )
+    }
+
+    fn authored_with_owner(
+        groups: &[crate::guides::LegendGroup],
+        owner: AuthoredGuideOwner<'_>,
+        theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Arc<Self>> {
         if groups.is_empty() {
             return Err(Error::Render(
                 "authored guide requires at least one group".into(),
@@ -627,7 +671,7 @@ impl PreparedGuide {
         Self::authored_sections(
             groups,
             LegendComposition::Separate,
-            AuthoredGuideOwner::standalone(origin),
+            owner,
             theme,
             labels,
             operation,

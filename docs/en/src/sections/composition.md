@@ -201,6 +201,32 @@ unused external roots. Fixed images, text, plots, canvases and frozen fragments
 reject `projection_from`; recipe capture currently rejects an external supplier
 explicitly instead of dropping it.
 
+Independent authored `Legend::groups`, `LegendGroup` (including colorbars),
+`LegendEntry` and `LegendSymbol` values can be placed directly without a
+wrapper Canvas too. They reuse native guide preparation, `GuidePanel`
+measurement, the guide font census, key boxes and transparent standalone paper
+with no Canvas outer padding or fabricated title. Direct sources use Publication;
+an editable Canvas reserved-slot placement inherits its actual parent theme.
+Box or slot placement without explicit `fit` relayouts the guide under the
+target constraints; explicit `fit` lays out the natural guide viewport first
+and then scales it. Automatic routes (`Legend.shared()` and
+`Legend::from_panel(...)`) remain owned by their Canvas and are rejected in
+composition; recipes reject authored guide placements.
+
+```python
+from lichtung_plot import Color
+from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
+
+keys = LegendGroup.entries([
+    LegendEntry("Control", LegendSymbol.fill(Color.hex("#3B6FB6"))),
+    LegendEntry("Treatment", LegendSymbol.line(Color.hex("#D08042"))),
+], title="Groups")
+plate = out.compose([
+    Placement(keys, at=(24, 16)),
+    Placement(Legend.groups([keys]), box=(24, 96, 160, 80)),
+])
+```
+
 `PlacePoint.axes(x, y)` accepts independent axis components: an actual
 rectangle coordinate from `rect.x(f)`/`rect.y(f)`, or a finite CSS-pixel
 number. Mixed axes resolve against the same frozen base report before one

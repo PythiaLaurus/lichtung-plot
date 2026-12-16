@@ -545,7 +545,7 @@ impl AuthoredElementsSnapshot {
     pub(crate) fn prepare_standalone_snapshot(
         snapshot: crate::elements::ElementSnapshot,
         projection_from: Option<&crate::layout::PanelPath>,
-        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<crate::layout::RootRequest>,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<crate::composition::FixedSource> {
@@ -562,18 +562,18 @@ impl AuthoredElementsSnapshot {
                     }
                 }
                 let resolved_panel = if let Some(path) = projection_from {
-                    let reg = base_registry.ok_or_else(|| {
+                    let base = base.ok_or_else(|| {
                         Error::Data(
                             "projection_from requires a native Output base with captured panel projections"
                                 .into(),
                         )
                     })?;
-                    Some(reg.panel_projection(path)?)
+                    Some(base.panel_projection(path)?)
                 } else if constraint.is_none() {
-                    if let Some(reg) = base_registry {
-                        if let Some(unique) = reg.unique_panel() {
+                    if let Some(base) = base {
+                        if let Some(unique) = base.unique_panel() {
                             Some(unique)
-                        } else if reg.panels().len() > 1 {
+                        } else if base.panel_count() > 1 {
                             return Err(Error::Data(
                                 "read_element primary layer needs explicit projection_from on a multi-panel Output base"
                                     .into(),
@@ -684,18 +684,18 @@ impl AuthoredElementsSnapshot {
 
         // Resolve requested source projection if explicitly specified or inherited from unique base panel.
         let resolved_panel = if let Some(path) = projection_from {
-            let reg = base_registry.ok_or_else(|| {
+            let base = base.ok_or_else(|| {
                 Error::Data(
                     "projection_from requires a native Output base with captured panel projections"
                         .into(),
                 )
             })?;
-            Some(reg.panel_projection(path)?)
+            Some(base.panel_projection(path)?)
         } else if is_read_elem || (has_data_bindings && constraint.is_none()) {
-            if let Some(reg) = base_registry {
-                if let Some(unique) = reg.unique_panel() {
+            if let Some(base) = base {
+                if let Some(unique) = base.unique_panel() {
                     Some(unique)
-                } else if is_read_elem && reg.panels().len() > 1 {
+                } else if is_read_elem && base.panel_count() > 1 {
                     return Err(Error::Data(
                         "read_element declaration needs explicit projection_from on a multi-panel Output base".into(),
                     ));
@@ -7242,7 +7242,7 @@ struct AuthoredLayerScaleContext<'a> {
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
     shared_component_domains: Vec<Option<(f64, f64)>>,
-    shared_categorical_order: Option<Vec<RawKey>>,
+    shared_categorical_order: Option<std::sync::Arc<Vec<RawKey>>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
 }
@@ -7324,9 +7324,16 @@ impl<'a> AuthoredLayerScaleContext<'a> {
             .collect();
         let shared_categorical_order = scope_scales
             .and_then(|s| {
-                s.categorical_order(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+                s.categorical_order_arc(layer_slot, crate::scales::ScaleChannel::PointColor, None)
             })
-            .map(<[RawKey]>::to_vec);
+            .cloned();
+        let categorical_color_scale = scope_scales
+            .and_then(|s| {
+                s.categorical_scale(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+            })
+            .cloned()
+            .or_else(|| layer.categorical_color_scale.clone())
+            .or_else(|| source.categorical_color_scale_spec().cloned());
         Self {
             shared_size_domain,
             shared_color_domain,
@@ -7337,10 +7344,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 .continuous_color_scale
                 .clone()
                 .or_else(|| source.continuous_color_scale_spec().cloned()),
-            categorical_color_scale: layer
-                .categorical_color_scale
-                .clone()
-                .or_else(|| source.categorical_color_scale_spec().cloned()),
+            categorical_color_scale,
             source,
             owner,
             lines,
@@ -7483,7 +7487,9 @@ impl PreparedRowColors {
                     return Ok(Self::PerRow(categorical_colors(
                         cats,
                         scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                        scales.and_then(|s| s.shared_categorical_order.as_deref()),
+                        scales
+                            .and_then(|s| s.shared_categorical_order.as_ref())
+                            .map(|order| order.as_slice()),
                         theme,
                     )));
                 }
@@ -7551,7 +7557,9 @@ impl PreparedRowColors {
             return Ok(Self::PerRow(categorical_colors(
                 hue,
                 scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                scales.and_then(|s| s.shared_categorical_order.as_deref()),
+                scales
+                    .and_then(|s| s.shared_categorical_order.as_ref())
+                    .map(|order| order.as_slice()),
                 theme,
             )));
         }

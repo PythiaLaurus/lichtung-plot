@@ -170,6 +170,29 @@ authored 数据轴绑定在准备前按供方冻结的数值、具体时间或�
 Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和冻结片段拒绝
 `projection_from`；现阶段配方捕获显式拒绝外源供方，不丢弃该供方。
 
+独立的 `Legend::groups`、`LegendGroup`（含色条）、`LegendEntry` 和
+`LegendSymbol` 也可直接放置，无需内部包装 Canvas。它们复用原生指南准备、
+`GuidePanel` 测量、指南字体普查、真实键框，以及不带 Canvas 外层留白或伪标题的
+透明独立底图。独立源使用 Publication；可编辑 Canvas 预留槽放置继承实际父主题。
+`box` 或槽位放置未显式给 `fit` 时按目标约束重排指南；显式 `fit` 先按自然
+指南视口布局，再整体缩放。自动路由（`Legend.shared()` 与
+`Legend::from_panel(...)`）仍归原 Canvas 所有，在合成中明确拒绝；配方明确
+拒绝手写指南放置。
+
+```python
+from lichtung_plot import Color
+from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
+
+keys = LegendGroup.entries([
+    LegendEntry("对照", LegendSymbol.fill(Color.hex("#3B6FB6"))),
+    LegendEntry("处理", LegendSymbol.line(Color.hex("#D08042"))),
+], title="分组")
+plate = out.compose([
+    Placement(keys, at=(24, 16)),
+    Placement(Legend.groups([keys]), box=(24, 96, 160, 80)),
+])
+```
+
 `PlacePoint.axes(x, y)` 的两个分量可各自取自实际矩形坐标
 `rect.x(f)`／`rect.y(f)` 或有限 CSS px 数值。混合分量在同一冻结基图报告上
 解析后统一加一次有符号 CSS px 偏移；双固定数值等价于 `PlacePoint.xy`。

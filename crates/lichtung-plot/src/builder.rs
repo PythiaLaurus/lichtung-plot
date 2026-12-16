@@ -464,7 +464,7 @@ pub struct Plot<K: crate::kind::Marker = crate::kind::Any> {
 
 pub(crate) mod data_access;
 pub(crate) mod description;
-pub use description::PlotComponent;
+pub use description::{PlotComponent, PlotComponentIter, PlotComponentRef, PlotComponents};
 pub(crate) mod recipe;
 pub(crate) use description::{
     AddedLayerContent, AddedLayerEntry, PlotDescription, ScientificLayer,
