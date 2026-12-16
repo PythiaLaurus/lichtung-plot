@@ -308,6 +308,7 @@ impl CapturedPanelProjection {
 pub(crate) struct PanelProjectionMetadata {
     pub(crate) temporal: [Option<PreparedTemporalAxis>; 2],
     pub(crate) categories: [Option<CategoryProjectionMetadata>; 2],
+    pub(crate) primary: [Option<crate::layout::panel::FrozenPrimaryAxis>; 2],
     pub(crate) secondary: Arc<Vec<CapturedSecondaryAxis>>,
 }
 
@@ -345,6 +346,47 @@ fn reserve_map<K: Eq + std::hash::Hash, V>(
         .map_err(|error| Error::Render(format!("{what} storage: {error}").into()))
 }
 
+fn capture_frozen_primary_axis(
+    registered: &PlotRegistration<'_>,
+    layout: &Layout,
+    axes_owner: &crate::orchestrator::registration::PreparedAxesOwner,
+    side: usize,
+    scaled: Option<&crate::layout::panel::CapturedAxisScaled>,
+) -> Result<crate::layout::panel::FrozenPrimaryAxis> {
+    crate::operation::checkpoint()?;
+    let axis_side = if side == 0 {
+        crate::layout::AxisSide::Bottom
+    } else {
+        crate::layout::AxisSide::Left
+    };
+    let nonlinear = !layout.projection.axis_mapping(axis_side).scale.is_linear();
+    let major_scaled = scaled
+        .filter(|_| nonlinear)
+        .and_then(|capture| capture.major.clone());
+    let minor_scaled = scaled
+        .filter(|_| nonlinear)
+        .and_then(|capture| capture.minor.clone());
+    let source_axis = if side == 0 {
+        &layout.x_axis
+    } else {
+        &layout.y_axis
+    };
+    let source = &axes_owner.sources()[side];
+    let (spec, _) = registered.effective_ticks(side);
+    Ok(crate::layout::panel::FrozenPrimaryAxis {
+        mapping: layout.projection.borrowed_mapping(axis_side),
+        category_count: layout.projection.category_counts()[side],
+        nonlinear,
+        minor_supported: source.temporal.is_none()
+            && source.categories.is_none()
+            && spec.minor_ticks.is_enabled(),
+        minor_has_format: spec.minor_ticks.get_format().is_some(),
+        axis: source_axis.frozen_copy()?,
+        major_scaled,
+        minor_scaled,
+    })
+}
+
 impl PanelProjectionMetadata {
     /// Shared metadata for panels without temporal or categorical primary axes.
     pub(crate) fn empty() -> Arc<Self> {
@@ -352,11 +394,13 @@ impl PanelProjectionMetadata {
         Arc::clone(EMPTY.get_or_init(|| Arc::new(Self::default())))
     }
 
-    /// Capture the panel's actual temporal, categorical and secondary axis metadata once.
+    /// Capture the panel's actual primary, temporal, categorical and secondary
+    /// axis metadata once without retaining supplier callbacks or picking data.
     pub(crate) fn capture(
         registered: &PlotRegistration<'_>,
         layout: &Layout,
         secondary: Option<Arc<Vec<CapturedSecondaryAxis>>>,
+        primary_scaled: &[Option<crate::layout::panel::CapturedAxisScaled>; 2],
     ) -> Result<Arc<Self>> {
         crate::operation::checkpoint()?;
         let mut metadata = Self {
@@ -370,11 +414,28 @@ impl PanelProjectionMetadata {
                 source_arc(metadata)
             };
         };
+        let capture_primary = !registered.source.has_facets()
+            && registered.source.coordinates_spec().is_cartesian()
+            && crate::layout::interior::InteriorRoute::classify(registered.source.kind())
+                .is_coordinate()
+            && !layout.projection.has_custom_coordinates();
+        if capture_primary {
+            for (side, scaled) in primary_scaled.iter().enumerate() {
+                metadata.primary[side] = Some(capture_frozen_primary_axis(
+                    registered,
+                    layout,
+                    axes_owner,
+                    side,
+                    scaled.as_ref(),
+                )?);
+            }
+        }
         let sources = axes_owner.sources();
         if sources
             .iter()
             .all(|source| source.temporal.is_none() && source.categories.is_none())
             && metadata.secondary.is_empty()
+            && metadata.primary.iter().all(Option::is_none)
         {
             crate::operation::checkpoint()?;
             return Ok(Self::empty());
@@ -424,6 +485,14 @@ impl PanelProjectionMetadata {
             });
         }
         source_arc(metadata)
+    }
+
+    /// Borrow one frozen primary axis captured for finalized `Axis::from_panel`.
+    pub(crate) fn primary_axis(
+        &self,
+        side: usize,
+    ) -> Option<&crate::layout::panel::FrozenPrimaryAxis> {
+        self.primary.get(side).and_then(Option::as_ref)
     }
 
     /// Lazily yield custom transform identities referenced by selected secondary axes.

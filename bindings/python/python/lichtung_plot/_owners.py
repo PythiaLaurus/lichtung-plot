@@ -375,6 +375,23 @@ class Plot(_Handle):
     def copy(self: _P) -> _P:
         return type(self)._from_owner(self._owner.copy())
 
+    def inset(
+        self: _P,
+        child: Plot,
+        *,
+        rect: LayoutRect | tuple[float, float, float, float],
+    ) -> _P:
+        """Place a snapshotted child Plot inside this plot's scientific plot area.
+
+        A four-tuple is a fraction of this parent's final plotting area; use
+        ``LayoutRect.pixels(...)`` for fixed CSS pixels. The child configuration
+        and callback roots are captured at attach time. Returns this parent.
+        """
+        if not isinstance(child, Plot):
+            raise TypeError("inset() expects a Plot instance")
+        self._owner.inset(child._owner, rect=rect)
+        return self
+
     @overload
     def numeric_format(
         self: _P, format: NumericFormat | None, *, target: _FixedNumericTarget,
@@ -4376,6 +4393,32 @@ class Canvas:
         self, policy: Literal["every_plot", "first_column_per_row"]
     ) -> Canvas:
         self._owner.category_labels(policy)
+        return self
+
+    def align(
+        self,
+        axis: Literal["x", "y"] | AxisRef,
+        panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
+        *,
+        box: Literal["plot_area"] = "plot_area",
+        edges: Literal["both"] = "both",
+    ) -> Canvas:
+        """Align both actual plot-area edges of direct sibling Plots on this level."""
+        self._owner.align(axis, panels, box=box, edges=edges)
+        return self
+
+    def alignments(self) -> tuple[tuple[Literal["x", "y"], tuple[PanelPath, ...]], ...]:
+        """Read declared plot-area alignment groups in declaration order."""
+        return tuple((axis, tuple(panels)) for axis, panels in self._owner.alignments())
+
+    def clear_alignments(self) -> Canvas:
+        """Remove all declared plot-area alignment groups."""
+        self._owner.clear_alignments()
+        return self
+
+    def clear_alignment(self, axis: Literal["x", "y"] | AxisRef) -> Canvas:
+        """Remove declared plot-area alignment groups for a primary axis."""
+        self._owner.clear_alignment(axis)
         return self
 
     def range_group(

@@ -129,6 +129,19 @@ Track setters and clears return the same Canvas, remain isolated across `.copy()
 and nested snapshots, and reject invalid values, indices, booleans and split cut
 conflicts through the native error protocol.
 
+`Canvas.align(axis, panels, *, box="plot_area", edges="both")` aligns both edges
+of the actual plot areas of direct sibling Plots on that Canvas level and returns
+the same Canvas; `panels` accepts an iterable of names, `(row, column)` anchors
+or canonical `PanelPath` selectors. `alignments()` returns
+`(axis, tuple[PanelPath, ...])` pairs in declaration order, and
+`clear_alignments()` / `clear_alignment(axis)` return the same Canvas. Only the
+native `plot_area` and `both` option values are exposed currently; invalid
+selectors, duplicate addresses, fewer than two members and non-Plot or
+cross-level targets reject without changing the configuration. Alignment changes
+geometry only, leaving domains, ticks and labels independent; Python performs
+argument conversion before borrowing the owner so re-entrant edits are retained
+and failed batches commit nothing.
+
 `Canvas.free()` creates a gridless canvas; place panels with
 `panel(item, *, rect, name=None)` using a bare fractional
 `(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
@@ -173,6 +186,23 @@ downward), and nested fixed images or frozen content keep their own frame
 without exposing the old image's internal axes or projections. See
 `specs/05_LAYOUT_SYSTEM.md` for the shared nested-Canvas contract and remaining
 explicit restrictions.
+
+`plot.inset(child, *, rect)` snapshots another exact-family `Plot` into
+this plot's final scientific plotting area and returns the same parent `Plot`.
+A bare `(left, top, width, height)` tuple is a fraction of the parent's final
+plotting area; `layout.LayoutRect.pixels(...)` is explicit CSS pixels (and
+`LayoutRect.fraction(...)` is explicit fractions). The child lives at
+`PanelPath.root().inset(index)` with recursively nested `.inset(...)` steps in
+declaration order, and `PanelPath.inset(index)` accepts `SupportsIndex` under
+the existing nonnegative logical-index protocol. Child text metrics/outlines,
+elements and edits, projections, picking, nested insets and repeated Canvas
+mounts resolve through that actual `PanelPath`. Attachment snapshots child
+configuration and callback/projection roots without keeping the external child
+Plot alive; later child edits, copies, GC and re-entrant input conversion stay
+isolated and atomic, original Python exceptions propagate, and frozen outputs
+retain only effective custom projection roots. Faceted, Matrix and Marginal
+parents or children and recipe export reject insets; source windows, connectors
+and facet/target inset options are not exposed.
 
 `Element.group(children).layout(layout)` attaches a responsive layout to a
 standalone local `Canvas` group (grid, split or free panel) or a root `Element`
@@ -650,8 +680,10 @@ Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
 `slot` targets. They keep structured exact labels, snapshot and pin callback
 roots during work, preserve original exceptions, and release locator/formatter
 roots after freezing so readback and exports do not rerun callbacks. Borrowed
-`Axis.from_panel(...)`, `GridLines` and standalone axis placement recipes are
-rejected in composition.
+primary `Axis.from_panel(...)` and its `Ticks.major` / `Ticks.minor` copies
+also enter `compose` and re-measure against the first frozen base output
+without replaying supplier callbacks; `GridLines` and standalone axis
+placement recipes remain rejected in composition.
 
 `Axis.from_panel(path, axis)` borrows one placed Plot's primary numeric,
 categorical or temporal axis (`"x"`, `"y"`, `AxisRef.x()`, `AxisRef.y()`) or a
@@ -726,6 +758,13 @@ The default `"per_plot"` policy uses `from_panel`; `"shared"` uses only
 Place each legend once. Replacing a source updates the next render;
 replacing a route restores the usual placement. Previously rendered
 outputs keep their original legends.
+
+On a frozen native `Output`, `Placement(Legend.from_panel(...), ...)` /
+`Placement(Legend.shared(), ...)`, `compose`, `output.compose` and
+`composite.compose` copy the effective legend into the new output without
+rerunning callbacks; chained copies accumulate occurrences (for example
+2→3→4). Flat `ImageAsset` bases and editable `Canvas.panel(Placement(...))`
+reserved slots still reject automatic routes; use Canvas panel routing there.
 
 ## Independent legend panels
 

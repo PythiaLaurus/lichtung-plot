@@ -1645,53 +1645,6 @@ impl ElementPanelIntrinsics {
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct PreparedPlotRail {
-    pub(crate) side: crate::coordinates::AxisSide,
-    pub(crate) gap: f64,
-    pub(crate) source: std::sync::Arc<ElementPanelSource>,
-    pub(crate) intrinsic: ElementPanelIntrinsics,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct PlotRailSet {
-    pub(crate) rails: Vec<PreparedPlotRail>,
-}
-
-impl std::fmt::Debug for PlotRailSet {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("PlotRailSet")
-            .field("rails", &self.rails.len())
-            .finish()
-    }
-}
-
-pub(crate) fn prepare_plot_rails(
-    declarations: &[crate::builder::description::PlotElementComponent],
-    request: &TextRequestContext<'_, '_>,
-    operation: &OperationContext,
-) -> Result<PlotRailSet> {
-    let mut rails = Vec::new();
-    fit::reserve(
-        &mut rails,
-        declarations.len(),
-        "prepared Plot component rails",
-    )?;
-    for declaration in declarations {
-        crate::operation::check()?;
-        let source = std::sync::Arc::clone(&declaration.source);
-        let intrinsic = ElementPanelIntrinsics::prepare(source.as_ref(), request, operation)?;
-        rails.push(PreparedPlotRail {
-            side: declaration.side,
-            gap: declaration.gap,
-            source,
-            intrinsic,
-        });
-    }
-    Ok(PlotRailSet { rails })
-}
-
 #[expect(
     clippy::too_many_arguments,
     reason = "captures one measured responsive Element component through the shared local layer emission path"

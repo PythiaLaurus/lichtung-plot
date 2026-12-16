@@ -15,6 +15,21 @@ use crate::{
     BooleanValues, CategoryValues, NumericFormat, NumericValues,
 };
 
+fn reserve_rail_components<T>(
+    components: &mut Vec<T>,
+    order: &mut Vec<super::description::ComponentOrder>,
+) -> crate::Result<()> {
+    if components.len() == components.capacity() {
+        let additional = components.capacity().max(4);
+        crate::data::source::reserve_source(components, additional)?;
+    }
+    if order.len() == order.capacity() {
+        let additional = order.capacity().max(4);
+        crate::data::source::reserve_source(order, additional)?;
+    }
+    Ok(())
+}
+
 impl<K: crate::kind::Marker> Plot<K> {
     /// Active numeric layer slot IDs owned by attached authored and scientific layers.
     #[doc(hidden)]
@@ -1513,12 +1528,15 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Attach a plot component to its default destination.
     ///
     /// [`crate::coordinates::GridLines`] attach to the data area. Local
-    /// [`crate::Element`] rails and owned or borrowed `Path2D`, `Polygon`,
-    /// `MultiPolygon`, or `Geometry2D` declarations converted to the same
-    /// real Element rail require a physical side: bare rails are rejected here
-    /// with a guiding error through [`Self::component_with`], while a view
-    /// obtained from [`Self::get_components`] carries its original side and
-    /// gap and may be reattached directly.
+    /// [`crate::Element`] rails, including owned or borrowed `Path2D`,
+    /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
+    /// the same real Element rail, fixed `ImageAsset`, `Output`, `Composite`,
+    /// or `DrawnElement` rails, [`crate::Text`],
+    /// [`crate::layout::TextPanel`] and authored guide rails require a
+    /// physical side: bare declarations are rejected here with a guiding error
+    /// through [`Self::component_with`], while a view obtained from
+    /// [`Self::get_components`] carries its original side and gap and may be
+    /// reattached directly.
     pub fn component(
         mut self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1571,6 +1589,52 @@ impl<K: crate::kind::Marker> Plot<K> {
                 "Element components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
                     .into(),
             )),
+            super::description::PlotComponentKind::Fixed {
+                declaration,
+                options: Some(options),
+            } => self.attach_fixed_rail(*declaration, options),
+            super::description::PlotComponentKind::Fixed {
+                options: None, ..
+            } => Err(crate::Error::Data(
+                "Fixed components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
+                    .into(),
+            )),
+            super::description::PlotComponentKind::Text {
+                declaration,
+                options: Some(options),
+            } => self.attach_text_rail(
+                super::description::PlotTextDeclaration::Text(declaration),
+                options,
+            ),
+            super::description::PlotComponentKind::Text {
+                options: None, ..
+            } => Err(crate::Error::Data(
+                "Text components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
+                    .into(),
+            )),
+            super::description::PlotComponentKind::TextPanel {
+                declaration,
+                options: Some(options),
+            } => self.attach_text_rail(
+                super::description::PlotTextDeclaration::Panel(declaration),
+                options,
+            ),
+            super::description::PlotComponentKind::TextPanel {
+                options: None, ..
+            } => Err(crate::Error::Data(
+                "TextPanel components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
+                    .into(),
+            )),
+            super::description::PlotComponentKind::Guide {
+                declaration,
+                options: Some(options),
+            } => self.attach_guide_rail(declaration, options),
+            super::description::PlotComponentKind::Guide {
+                options: None, ..
+            } => Err(crate::Error::Data(
+                "Legend components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
+                    .into(),
+            )),
         }
     }
 
@@ -1578,10 +1642,15 @@ impl<K: crate::kind::Marker> Plot<K> {
     ///
     /// Local [`crate::Element`] rails, including owned or borrowed `Path2D`,
     /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
-    /// real Element declarations, accept one of the four physical sides and an
-    /// exact CSS-pixel gap. Explicit options override any side or gap carried
-    /// by a reattached view. Gridlines have no side option and keep their
-    /// default data-area behavior through [`Self::component`].
+    /// the same real Element declarations, fixed `ImageAsset`, `Output`,
+    /// `Composite`, or `DrawnElement` rails, [`crate::Text`],
+    /// [`crate::layout::TextPanel`] and independent authored
+    /// [`crate::guides::Legend`], [`crate::guides::LegendGroup`],
+    /// [`crate::guides::LegendEntry`] and [`crate::guides::LegendSymbol`]
+    /// rails accept one of the four physical sides and an exact CSS-pixel gap.
+    /// Explicit options override any side or gap carried by a reattached view.
+    /// Gridlines have no side option and keep their default data-area behavior
+    /// through [`Self::component`].
     pub fn component_with(
         self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1596,6 +1665,22 @@ impl<K: crate::kind::Marker> Plot<K> {
             super::description::PlotComponentKind::Element { declaration, .. } => {
                 self.attach_element_rail(*declaration, options)
             }
+            super::description::PlotComponentKind::Fixed { declaration, .. } => {
+                self.attach_fixed_rail(*declaration, options)
+            }
+            super::description::PlotComponentKind::Text { declaration, .. } => self
+                .attach_text_rail(
+                    super::description::PlotTextDeclaration::Text(declaration),
+                    options,
+                ),
+            super::description::PlotComponentKind::TextPanel { declaration, .. } => self
+                .attach_text_rail(
+                    super::description::PlotTextDeclaration::Panel(declaration),
+                    options,
+                ),
+            super::description::PlotComponentKind::Guide { declaration, .. } => {
+                self.attach_guide_rail(declaration, options)
+            }
         }
     }
 
@@ -1608,14 +1693,10 @@ impl<K: crate::kind::Marker> Plot<K> {
             crate::canvas::element_panel::ElementPanelSource::from_attached_rail(declaration),
         )?;
         let payload = self.description.payload_mut();
-        if payload.element_components.len() == payload.element_components.capacity() {
-            let additional = payload.element_components.capacity().max(4);
-            crate::data::source::reserve_source(&mut payload.element_components, additional)?;
-        }
-        if payload.component_order.len() == payload.component_order.capacity() {
-            let additional = payload.component_order.capacity().max(4);
-            crate::data::source::reserve_source(&mut payload.component_order, additional)?;
-        }
+        reserve_rail_components(
+            &mut payload.element_components,
+            &mut payload.component_order,
+        )?;
         let index = payload.element_components.len();
         payload
             .element_components
@@ -1629,6 +1710,73 @@ impl<K: crate::kind::Marker> Plot<K> {
             .push(super::description::ComponentOrder::Element(index));
         Ok(self)
     }
+
+    fn attach_fixed_rail(
+        mut self,
+        declaration: crate::composition::PlotFixedSource,
+        options: crate::layout::ComponentOptions,
+    ) -> crate::Result<Self> {
+        let payload = self.description.payload_mut();
+        reserve_rail_components(&mut payload.fixed_components, &mut payload.component_order)?;
+        let index = payload.fixed_components.len();
+        payload
+            .fixed_components
+            .push(super::description::PlotFixedComponent {
+                source: declaration,
+                side: options.get_side(),
+                gap: options.get_gap(),
+            });
+        payload
+            .component_order
+            .push(super::description::ComponentOrder::Fixed(index));
+        Ok(self)
+    }
+
+    fn attach_text_rail(
+        mut self,
+        declaration: super::description::PlotTextDeclaration,
+        options: crate::layout::ComponentOptions,
+    ) -> crate::Result<Self> {
+        let source =
+            crate::data::source::source_arc(super::description::PlotTextSource::new(declaration))?;
+        let payload = self.description.payload_mut();
+        reserve_rail_components(&mut payload.text_components, &mut payload.component_order)?;
+        let index = payload.text_components.len();
+        payload
+            .text_components
+            .push(super::description::PlotTextComponent {
+                source,
+                side: options.get_side(),
+                gap: options.get_gap(),
+            });
+        payload
+            .component_order
+            .push(super::description::ComponentOrder::Text(index));
+        Ok(self)
+    }
+    fn attach_guide_rail(
+        mut self,
+        declaration: super::description::PlotGuideDeclaration,
+        options: crate::layout::ComponentOptions,
+    ) -> crate::Result<Self> {
+        let source =
+            crate::data::source::source_arc(super::description::PlotGuideSource::new(declaration))?;
+        let payload = self.description.payload_mut();
+        reserve_rail_components(&mut payload.guide_components, &mut payload.component_order)?;
+        let index = payload.guide_components.len();
+        payload
+            .guide_components
+            .push(super::description::PlotGuideComponent {
+                source,
+                side: options.get_side(),
+                gap: options.get_gap(),
+            });
+        payload
+            .component_order
+            .push(super::description::ComponentOrder::Guide(index));
+        Ok(self)
+    }
+
     /// Borrow attached [`crate::coordinates::GridLines`] components in declaration order.
     #[must_use]
     pub fn get_grid_lines(&self) -> &[crate::coordinates::GridLines] {
