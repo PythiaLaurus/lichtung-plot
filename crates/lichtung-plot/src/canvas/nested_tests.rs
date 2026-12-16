@@ -221,3 +221,53 @@ fn nested_reserved_slot_ownership_theme_and_non_coverage() -> crate::Result<()> 
     assert!(editable.place_panel_placement(bnd).is_err());
     Ok(())
 }
+
+#[test]
+fn nested_split_headers_keep_owner_theme_clip_and_start_vs_ordinal() -> crate::Result<()> {
+    use crate::layout::{PaintRole, PositionComponent as Pc};
+    use crate::{output::Format, Text};
+    let frac = Pc::fraction;
+    let child = |alt: &str, title: &str| -> crate::Result<Canvas> {
+        let col = Text::math(r"\frac{1}{2}").alt_text(alt);
+        let split = Canvas::split([frac(0.3)?, frac(0.65)?], [frac(0.5)?])?;
+        let split = split.panel(0, 0, scatter())?.panel(1, 1, Text::new("c"))?;
+        let split = split.column_header(1, 2, col)?.row_header(0, 2, "RH")?;
+        split.row_title(1, title)
+    };
+    let wrap = |c| -> crate::Result<Canvas> {
+        let grid = Canvas::grid(1, 1)?;
+        grid.subgrid(0, 0, c)?.name_panel(0, 0, "sub")
+    };
+    let (paper, science) = (Theme::publication(), Theme::science());
+    let left = wrap(child("l-alt", "L1")?.default_theme(Theme::nature()))?;
+    let right = wrap(child("r-alt", "R1")?.theme(science.clone()))?;
+    let root = Canvas::free().theme(paper.clone());
+    let root = root.panel_at(left, ("a", LayoutRect::pixels(40., 20., 480., 340.)?))?;
+    let root = root.panel_at(right, ("b", LayoutRect::pixels(560., 20., 480., 340.)?))?;
+    let preps = || crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
+    let before = preps();
+    let out = root.render()?;
+    assert_eq!(preps() - before, 2);
+    let (report, col1) = (out.layout_report()?, TextTarget::column_header(1));
+    assert!(out.text_metrics(col1.clone()).is_err());
+    let left_path = PanelPath::from("a").panel_named("sub");
+    let lm = out.text_metrics_in(&left_path, col1.clone())?;
+    let rm = out.text_metrics_in(&PanelPath::from("b").panel_named("sub"), col1.clone())?;
+    let size = |t: &Theme| t.typography.composition.composition_header.get_font_size();
+    assert_eq!(lm.font_size().to_bits(), size(&paper).to_bits());
+    assert_eq!(rm.font_size().to_bits(), size(&science).to_bits());
+    let vb = |m: &crate::TextMetrics| m.visible_bounds().unwrap();
+    assert!(vb(&lm).left() > 40. && vb(&rm).left() > 560.);
+    let missing = TextTarget::column_header(0);
+    assert!(out.text_metrics_in(&left_path, missing).is_err());
+    assert!(!out.text_outline_in(&left_path, col1.clone())?.is_empty());
+    let dec = |role| report.rect(&RectRef::decoration(&left_path, role, 0));
+    assert!(dec(LayoutRole::ColumnHeader)?.left() > 40.);
+    let canon = report.canonical_panel(&left_path)?;
+    let mut headers = report.paint_order().iter().filter(|p| p.owner() == &canon);
+    assert!(headers.any(|p| p.role() == PaintRole::Headers && !p.clips().is_empty()));
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains("aria-label=\"l-alt\"") && text.contains("aria-label=\"r-alt\""));
+    Ok(())
+}

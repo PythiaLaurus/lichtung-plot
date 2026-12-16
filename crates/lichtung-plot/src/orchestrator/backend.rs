@@ -310,6 +310,7 @@ pub(super) struct TextPlanningBackend<'v, 'env, 'a, 'b> {
     verifier: &'v SealedTextVerifier<'env>,
     calls: Vec<PlannedCall>,
     layout_texts: LayoutTexts,
+    scopes: crate::elements::drawn_store::ScopeTable,
     paint_captures: Vec<paint::PaintCapture>,
     active_paint: Option<paint::PaintCapture>,
     final_stage: &'a mut crate::layout::kernel::FinalStage<'b>,
@@ -326,6 +327,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             verifier,
             calls: Vec::new(),
             layout_texts: LayoutTexts::default(),
+            scopes: crate::elements::drawn_store::ScopeTable::default(),
             paint_captures: Vec::new(),
             active_paint: None,
             final_stage,
@@ -341,8 +343,12 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             .active_paint
             .as_ref()
             .ok_or_else(|| Error::Render("layout text has no active paint owner".into()))?;
-        self.layout_texts
-            .record(batch.reference.owner(), slot, selected)
+        self.layout_texts.record(
+            batch.reference.owner(),
+            slot,
+            selected,
+            self.scopes.current(),
+        )
     }
 
     fn capture_text(
@@ -434,8 +440,10 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             "final Null scopes",
         )?;
         null.recorder.fixed = true;
+        let mut layout_texts = self.layout_texts;
+        layout_texts.set_scopes(self.scopes.into_arc());
         Ok(TextReplayPlan {
-            layout_texts: std::sync::Arc::new(self.layout_texts),
+            layout_texts: std::sync::Arc::new(layout_texts),
             calls,
             storage: RefCell::new(PreparedReplayStorage {
                 svg: Some(svg),
@@ -526,11 +534,13 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
             blend,
             isolation,
         });
+        self.scopes.push_group(opacity, blend, isolation);
         Ok(())
     }
     fn end_composite_group(&mut self) -> Result<(), Error> {
         self.reserve_call()?;
         self.calls.push(PlannedCall::EndCompositeGroup);
+        self.scopes.pop();
         Ok(())
     }
     fn begin_path_clip(
@@ -540,6 +550,7 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
     ) -> Result<(), Error> {
         self.reserve_call()?;
         let svg_d = self.copy_string(svg_d, "path clip definition")?;
+        self.scopes.push_path_clip(&svg_d, fill_rule);
         self.calls
             .push(PlannedCall::BeginPathClip { svg_d, fill_rule });
         Ok(())
@@ -614,15 +625,17 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
 
     fn begin_clip(&mut self, region: PixelRect) -> Result<(), Error> {
         self.reserve_call()?;
-        let region =
+        let canonical =
             CanonicalBox::from_bottom_up(backend::validate_clip_region(region)?, self.height)?;
-        self.calls.push(PlannedCall::BeginClip(region));
+        self.calls.push(PlannedCall::BeginClip(canonical));
+        self.scopes.push_rect_clip(region);
         Ok(())
     }
 
     fn end_clip(&mut self) -> Result<(), Error> {
         self.reserve_call()?;
         self.calls.push(PlannedCall::EndClip);
+        self.scopes.pop();
         Ok(())
     }
 

@@ -2882,21 +2882,30 @@ invalid owners, and frozen paint boundaries). In `36a` recipes,
 `PanelStep::Free` paths alongside grid/named segments, and round-trips preserve
 non-root owners); Canvas recipes still reject nested Canvas bodies, free
 panels, and non-root floating slot owners without falling back to the root
-grid. Reports, text owners, pick records, paint batches, local
-transforms, global projections and fit failures use the full prefixed path or
-component address; a child's local `(0, 0)` is never treated as the root.
-Frozen projection lookup and inverse projection reuse the accepted global
-projection without re-running shared or projection callbacks.
+grid. Nested grid and split Canvases (including under free-panel ancestors)
+also own local `column_header`, `row_header`, and `row_title` declarations
+inside their assigned content box without hoisting them to the root or
+occupying outer tracks: they share root registration, font census, intrinsic
+sizing, track allocation, feedback, rendering, freezing, and `LayoutReport`,
+retaining full prefixed paths, same-name sibling isolation, ancestor
+offset/clipping, effective theme inheritance, spanning tracks, math/rich text
+`alt_text`, full prefixed fit-failure addresses, declaration-ordinal report
+decorations, and zero-based start-track `Output::text_metrics_in` /
+`Output::text_outline_in` queries. Reports, text owners, pick records, paint
+batches, local transforms, global projections and fit failures use the full
+prefixed path or component address; a child's local `(0, 0)` is never treated
+as the root. Frozen projection lookup and inverse projection reuse the accepted
+global projection without re-running shared or projection callbacks.
 
 Nested Canvases intentionally reject unsupported structures at addition or
 preparation time instead of dropping them: standalone or borrowed axes,
-authored legend panels, shared Canvas legends, column/row headers and row
-titles, cross-panel range or scale groups, fixed/frozen panel content,
-embedded child `slot_placements`, Matrix/Marginal/faceted plots, and chart
-`GridLines`. Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe
-parsing reject nested Canvas content explicitly; element access/editing through
-a nested Canvas path is not yet exposed and rejects explicitly. Existing
-root-only paths, plots, picking, fonts and free-panel behavior are unchanged.
+authored legend panels, shared Canvas legends, cross-panel range or scale
+groups, fixed/frozen panel content, embedded child `slot_placements`,
+Matrix/Marginal/faceted plots, and chart `GridLines`. Canvas recipe capture
+(`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas content
+explicitly; element access/editing through a nested Canvas path is not yet
+exposed and rejects explicitly. Existing root-only paths, plots, picking, fonts
+and free-panel behavior are unchanged.
 
 Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
 row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`

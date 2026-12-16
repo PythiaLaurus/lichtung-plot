@@ -208,9 +208,19 @@ pub(crate) fn authored_widths(
     appearance: crate::text::TextAppearance<'_>,
     owner: &str,
 ) -> Result<(f64, f64), Error> {
+    let (hard, preferred, _) = authored_intrinsics(theme, source, appearance, owner)?;
+    Ok((hard, preferred))
+}
+
+pub(crate) fn authored_intrinsics(
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    source: &crate::Text,
+    appearance: crate::text::TextAppearance<'_>,
+    owner: &str,
+) -> Result<(f64, f64, f64), Error> {
     let authored = theme.authored(source, appearance)?;
     let (request, display) = authored.bind(theme);
-    intrinsic_widths(&request, display, appearance, owner)
+    intrinsic_extents(&request, display, appearance, owner)
 }
 
 /// Independent authored slots accept All/Hidden; reduction programs require a real label group.
@@ -258,19 +268,30 @@ pub(crate) fn collect<T>(
     }
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "intrinsic quantum widths are compared with root-bounded pixel assignments"
-)]
 pub(crate) fn intrinsic_widths<'a>(
     theme: &crate::text::TextRequestContext<'_, '_>,
     source: &str,
     appearance: impl Into<crate::text::TextAppearance<'a>>,
     owner: &str,
 ) -> Result<(f64, f64), Error> {
+    let (hard, natural, _) = intrinsic_extents(theme, source, appearance, owner)?;
+    Ok((hard, natural))
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::too_many_lines,
+    reason = "intrinsic quantum widths and minimum height share one unwrapped analysis pass"
+)]
+fn intrinsic_extents<'a>(
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    source: &str,
+    appearance: impl Into<crate::text::TextAppearance<'a>>,
+    owner: &str,
+) -> Result<(f64, f64, f64), Error> {
     let appearance = appearance.into();
     if appearance.hidden() {
-        return Ok((0.0, 0.0));
+        return Ok((0.0, 0.0, 0.0));
     }
     let instructions = appearance.layout.map(crate::text::TextLayout::instructions);
     // Analyze prepared paragraphs with the same bidi direction as their
@@ -307,14 +328,14 @@ pub(crate) fn intrinsic_widths<'a>(
                 .and_then(|(minimum, _)| appearance.theme.clone().font_size(minimum))
         })
         .transpose()?;
-    let floor_requirements = if let Some(style) = &floor_appearance {
-        analyze(style)?
-            .intrinsic_from_analysis(1)
+    let floor_plan = floor_appearance.as_ref().map(analyze).transpose()?;
+    let floor_requirements = if let Some(plan) = &floor_plan {
+        plan.intrinsic_from_analysis(1)
             .map_err(|error| Error::from(error).with_prefix(owner))?
     } else {
         requirements
     };
-    let hard = if instructions.is_some_and(|request| {
+    let reduces = instructions.is_some_and(|request| {
         request
             .visibility
             .as_ref()
@@ -322,7 +343,19 @@ pub(crate) fn intrinsic_widths<'a>(
             || request.overflow.as_ref().is_some_and(|overflow| {
                 overflow.failure != crate::text::TextFailure::Error || overflow.ellipsis.is_some()
             })
-    }) {
+    });
+    let min_height = if reduces
+        || instructions.is_some_and(|request| {
+            request
+                .bounds
+                .is_some_and(|bounds| bounds.height.is_some() || bounds.lines.is_some())
+                || request.orientation.is_some()
+        }) {
+        0.0
+    } else {
+        floor_plan.as_ref().unwrap_or(&unwrapped).occupied_size().1
+    };
+    let hard = if reduces {
         0.0
     } else if instructions.and_then(|i| i.wrapping) == Some(crate::text::TextWrapping::NoSoftWrap) {
         floor_requirements.natural_width_quanta as f64 / 1024.0
@@ -343,6 +376,7 @@ pub(crate) fn intrinsic_widths<'a>(
             (
                 hard * cosine.abs() + unwrapped.height() * sine.abs(),
                 natural * cosine.abs() + unwrapped.height() * sine.abs(),
+                min_height,
             )
         };
         return match &orientation.0 {
@@ -350,15 +384,15 @@ pub(crate) fn intrinsic_widths<'a>(
             crate::text::orientation::Orientation::Automatic(angles) => Ok(angles
                 .iter()
                 .map(|&angle| project(angle))
-                .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
-                .unwrap_or((0.0, natural))),
+                .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), min_height))
+                .unwrap_or((0.0, natural, min_height))),
             crate::text::orientation::Orientation::Data(from, to) => theme
                 .reference
                 .as_ref()
-                .map_or(Ok((0.0, natural)), |frame| {
+                .map_or(Ok((0.0, natural, min_height)), |frame| {
                     frame.rotation(from, to, theme).map(project)
                 }),
         };
     }
-    Ok((hard, natural))
+    Ok((hard, natural, min_height))
 }

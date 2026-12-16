@@ -104,6 +104,229 @@ fn plot_minimum(
     Ok(hard)
 }
 
+type MeasuredRowHeaders = (
+    Vec<(
+        crate::layout::ResolvedTextPlan,
+        crate::layout::ResolvedInsets,
+    )>,
+    f64,
+);
+
+fn measure_row_headers(
+    root: CanvasScope<'_, '_>,
+    rows: usize,
+    row_headers: &[CanvasHeader],
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<MeasuredRowHeaders, Error> {
+    let header_role = theme.typography.get_composition().get_composition_header();
+    let mut plans = Vec::new();
+    fit::reserve(&mut plans, row_headers.len(), "Canvas row-header plans")?;
+    let mut width = 0.0_f64;
+    for header in declared_headers(root, CanvasHeaderRole::Row, row_headers) {
+        if header.span == 0
+            || header
+                .start
+                .checked_add(header.span)
+                .is_none_or(|end| end > rows)
+        {
+            return Err(Error::Render(
+                "Canvas row header span is outside declared Grid tracks".into(),
+            ));
+        }
+        let appearance = header.text.appearance(header_role).require_single()?;
+        let authored = theme.authored(&header.text, appearance)?;
+        let (request, display) = authored.bind(theme);
+        let plan = placement::reserve_rotation(
+            request.measure_appearance_text(
+                display,
+                appearance,
+                header
+                    .text
+                    .resolved_alignment(crate::text::TextAlignment::Center)
+                    .into(),
+                "Canvas row header intrinsic",
+            )?,
+        )?;
+        let padding = theme.header_lengths(plan.style.font_size)?.row_header;
+        width = width.max(crate::theme::composition::hard(
+            &padding.horizontal().add_pixels(plan.occupied_size().0)?,
+        )?);
+        plans.push((plan, padding));
+    }
+    Ok((plans, width))
+}
+
+#[derive(Default)]
+struct MinimumHeaderSummary {
+    row_header_width: f64,
+    column_header_height: f64,
+    row_title_insets: Vec<[i64; 2]>,
+    column_owners: Vec<ComponentAddress>,
+    row_owners: Vec<ComponentAddress>,
+    title_owners: Vec<ComponentAddress>,
+    column_hard: Vec<(usize, usize, i64)>,
+    row_hard: Vec<(usize, usize, i64)>,
+    title_hard: Vec<i64>,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "collects exact header and row-title hard minima for both grid axes in one pass"
+)]
+fn minimum_headers(
+    root: CanvasScope<'_, '_>,
+    rows: usize,
+    columns: usize,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<MinimumHeaderSummary, Error> {
+    let source = root.canvas();
+    let column_headers = &source.column_headers;
+    let row_headers = &source.row_headers;
+    let row_titles = &source.row_titles;
+    if column_headers.is_empty() && row_headers.is_empty() && row_titles.is_empty() {
+        return Ok(MinimumHeaderSummary::default());
+    }
+    let header_role = theme.typography.get_composition().get_composition_header();
+    let (row_plans, row_header_width) = measure_row_headers(root, rows, row_headers, theme)?;
+    let mut summary = MinimumHeaderSummary {
+        row_header_width,
+        ..MinimumHeaderSummary::default()
+    };
+    fit::reserve(
+        &mut summary.row_owners,
+        row_headers.len(),
+        "Canvas row-header minimum owners",
+    )?;
+    fit::reserve(
+        &mut summary.row_hard,
+        row_headers.len(),
+        "Canvas row-header minimum heights",
+    )?;
+    for (index, (header, (plan, padding))) in
+        declared_headers(root, CanvasHeaderRole::Row, row_headers)
+            .zip(&row_plans)
+            .enumerate()
+    {
+        let ordinal = column_headers
+            .len()
+            .checked_add(index)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| Error::Render("Canvas row-header address overflowed".into()))?;
+        summary.row_owners.push(
+            root.prefix_address()
+                .child(AddressRole::CanvasHeader, ordinal)?,
+        );
+        let height = required(crate::theme::composition::hard(
+            &padding.vertical().add_pixels(plan.occupied_size().1)?,
+        )?)?;
+        summary.row_hard.push((header.start, header.span, height));
+    }
+    fit::reserve(
+        &mut summary.column_owners,
+        column_headers.len(),
+        "Canvas column-header minimum owners",
+    )?;
+    fit::reserve(
+        &mut summary.column_hard,
+        column_headers.len(),
+        "Canvas column-header minimum widths",
+    )?;
+    for (index, header) in
+        declared_headers(root, CanvasHeaderRole::Column, column_headers).enumerate()
+    {
+        if header.span == 0
+            || header
+                .start
+                .checked_add(header.span)
+                .is_none_or(|end| end > columns)
+        {
+            return Err(Error::Render(
+                "Canvas column header span is outside declared Grid tracks".into(),
+            ));
+        }
+        summary.column_owners.push(
+            root.prefix_address().child(
+                AddressRole::CanvasHeader,
+                u32::try_from(index)
+                    .map_err(|_| Error::Render("Canvas header address overflowed".into()))?,
+            )?,
+        );
+        let appearance = header.text.appearance(header_role);
+        let minimum = super::minimum_text_size(appearance)?;
+        let padding = theme.header_lengths(minimum)?.column_header;
+        let (hard, _, min_height) = fit::authored_intrinsics(
+            theme,
+            &header.text,
+            appearance,
+            "Canvas column header intrinsic",
+        )?;
+        let hard_q = required(crate::theme::composition::hard(
+            &padding.horizontal().add_pixels(hard)?,
+        )?)?;
+        summary
+            .column_hard
+            .push((header.start, header.span, hard_q));
+        summary.column_header_height =
+            summary
+                .column_header_height
+                .max(crate::theme::composition::hard(
+                    &padding.vertical().add_pixels(min_height)?,
+                )?);
+    }
+    if !row_titles.is_empty() {
+        fit::reserve(
+            &mut summary.row_title_insets,
+            rows,
+            "Canvas row-title minimum insets",
+        )?;
+        summary.row_title_insets.resize(rows, [0_i64; 2]);
+        fit::reserve(
+            &mut summary.title_owners,
+            row_titles.len(),
+            "Canvas row-title minimum owners",
+        )?;
+        fit::reserve(
+            &mut summary.title_hard,
+            row_titles.len(),
+            "Canvas row-title minimum widths",
+        )?;
+        for (index, title) in
+            declared_headers(root, CanvasHeaderRole::RowTitle, row_titles).enumerate()
+        {
+            if title.span != 1 || title.start >= rows {
+                return Err(Error::Render(
+                    "Canvas row title lies outside declared Grid tracks".into(),
+                ));
+            }
+            summary.title_owners.push(
+                root.prefix_address().child(
+                    AddressRole::CanvasRowTitle,
+                    u32::try_from(index)
+                        .map_err(|_| Error::Render("Canvas row-title address overflowed".into()))?,
+                )?,
+            );
+            let appearance = title.text.appearance(header_role);
+            let minimum = super::minimum_text_size(appearance)?;
+            let padding = theme.header_lengths(minimum)?.row_title;
+            let (hard, _, min_height) = fit::authored_intrinsics(
+                theme,
+                &title.text,
+                appearance,
+                "Canvas row title intrinsic",
+            )?;
+            let hard_q = required(crate::theme::composition::hard(
+                &padding.horizontal().add_pixels(hard)?,
+            )?)?;
+            summary.title_hard.push(hard_q);
+            let reserve = required(crate::theme::composition::hard(
+                &padding.vertical().add_pixels(min_height)?,
+            )?)?;
+            summary.row_title_insets[title.start][0] = reserve;
+        }
+    }
+    Ok(summary)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "resolving one axis minimum shares ordinary track and cut-axis inputs"
@@ -114,14 +337,20 @@ fn minimum_axis_span(
     axis_cuts: &[PositionComponent],
     kind: CutAxisKind,
     origin_q: i64,
+    insets: Option<&[[i64; 2]]>,
     requirements: &[GridRequirement<'_>],
     cut_requirements: &[CutRequirement<'_>],
     scope: &FitScope,
 ) -> Result<FitOutcome<f64>, Error> {
     if !axis_cuts.is_empty() {
-        let mut zero_insets = Vec::new();
-        fit::reserve(&mut zero_insets, count, "Canvas cut minimum insets")?;
-        zero_insets.resize(count, [0_i64; 2]);
+        let mut owned_insets = Vec::new();
+        let active_insets = if let Some(insets) = insets {
+            insets
+        } else {
+            fit::reserve(&mut owned_insets, count, "Canvas cut minimum insets")?;
+            owned_insets.resize(count, [0_i64; 2]);
+            &owned_insets
+        };
         return Ok(
             match allocate_cut_axis(
                 kind,
@@ -129,7 +358,7 @@ fn minimum_axis_span(
                 origin_q,
                 None,
                 gap,
-                &zero_insets,
+                active_insets,
                 cut_requirements,
                 None,
                 &[],
@@ -161,11 +390,18 @@ fn minimum_axis_span(
             scope,
         )? {
             FitOutcome::Measured(assignment) => {
+                let inset_sum = insets.map_or(0_i128, |edges| {
+                    edges
+                        .iter()
+                        .map(|&[leading, trailing]| i128::from(leading) + i128::from(trailing))
+                        .sum::<i128>()
+                });
                 let sum = assignment
                     .sizes
                     .iter()
                     .map(|&value| i128::from(value))
                     .sum::<i128>()
+                    + inset_sum
                     + i128::from(gap)
                         * i128::try_from(count.saturating_sub(1))
                             .map_err(|_| Error::Render("Canvas minimum gap overflow".into()))?;
@@ -818,13 +1054,107 @@ pub(super) fn minimum(
                 });
             }
         }
+        let header_min = minimum_headers(root, rows, columns, request)?;
+        let header_x_count = header_min
+            .column_hard
+            .len()
+            .checked_add(header_min.title_hard.len())
+            .ok_or_else(|| Error::Render("Canvas header minimum count overflowed".into()))?;
+        if header_x_count > 0 {
+            fit::reserve(
+                &mut requirements[0],
+                header_x_count,
+                "Canvas header minimum widths",
+            )?;
+            fit::reserve(
+                &mut cut_requirements[0],
+                header_x_count,
+                "Canvas header cut minimum widths",
+            )?;
+            for (&(start, span, hard), address) in
+                header_min.column_hard.iter().zip(&header_min.column_owners)
+            {
+                requirements[0].push(GridRequirement {
+                    start,
+                    span,
+                    hard,
+                    preferred: hard,
+                    fill: false,
+                    address,
+                });
+                cut_requirements[0].push(CutRequirement {
+                    start,
+                    span,
+                    hard,
+                    preferred: hard,
+                    kind: FitKind::TrackOrResidual,
+                    address,
+                });
+            }
+            for (&hard, address) in header_min.title_hard.iter().zip(&header_min.title_owners) {
+                requirements[0].push(GridRequirement {
+                    start: 0,
+                    span: columns,
+                    hard,
+                    preferred: hard,
+                    fill: false,
+                    address,
+                });
+                cut_requirements[0].push(CutRequirement {
+                    start: 0,
+                    span: columns,
+                    hard,
+                    preferred: hard,
+                    kind: FitKind::TrackOrResidual,
+                    address,
+                });
+            }
+        }
+        if !header_min.row_hard.is_empty() {
+            fit::reserve(
+                &mut requirements[1],
+                header_min.row_hard.len(),
+                "Canvas row-header minimum heights",
+            )?;
+            fit::reserve(
+                &mut cut_requirements[1],
+                header_min.row_hard.len(),
+                "Canvas row-header cut minimum heights",
+            )?;
+            for (&(start, span, hard), address) in
+                header_min.row_hard.iter().zip(&header_min.row_owners)
+            {
+                requirements[1].push(GridRequirement {
+                    start,
+                    span,
+                    hard,
+                    preferred: hard,
+                    fill: false,
+                    address,
+                });
+                cut_requirements[1].push(CutRequirement {
+                    start,
+                    span,
+                    hard,
+                    preferred: hard,
+                    kind: FitKind::TrackOrResidual,
+                    address,
+                });
+            }
+        }
+        let row_header_q = required(header_min.row_header_width)?;
+        let col_header_q = required(header_min.column_header_height)?;
+        let col_origin = checked(i128::from(origin.0) + i128::from(row_header_q))?;
+        let row_origin = checked(i128::from(origin.1) + i128::from(col_header_q))?;
+        let row_insets = (!header_min.row_title_insets.is_empty())
+            .then_some(header_min.row_title_insets.as_slice());
         let gaps = request.canvas_gaps()?;
-        for (axis, ((count, axis_cuts), (kind, origin_q))) in [columns, rows]
+        for (axis, ((count, axis_cuts), (kind, origin_q, extra_q, insets))) in [columns, rows]
             .into_iter()
             .zip([cuts.0, cuts.1])
             .zip([
-                (CutAxisKind::Columns, origin.0),
-                (CutAxisKind::Rows, origin.1),
+                (CutAxisKind::Columns, col_origin, row_header_q, None),
+                (CutAxisKind::Rows, row_origin, col_header_q, row_insets),
             ])
             .enumerate()
         {
@@ -835,11 +1165,18 @@ pub(super) fn minimum(
                 axis_cuts,
                 kind,
                 origin_q,
+                insets,
                 &requirements[axis],
                 &cut_requirements[axis],
                 scope,
             )? {
-                FitOutcome::Measured(span) => result[axis] = span,
+                FitOutcome::Measured(span) => {
+                    result[axis] = if extra_q > 0 {
+                        pixels(checked(i128::from(extra_q) + i128::from(required(span)?))?)
+                    } else {
+                        span
+                    };
+                }
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
             }
         }
@@ -1343,44 +1680,7 @@ fn measure(
             .get_font_size(),
     )?;
     let header_role = theme.typography.get_composition().get_composition_header();
-    let mut row_header_plans = Vec::new();
-    crate::layout::fit::reserve(
-        &mut row_header_plans,
-        row_headers.len(),
-        "Canvas row-header plans",
-    )?;
-    let mut row_header_width = 0.0_f64;
-    for header in declared_headers(root, CanvasHeaderRole::Row, row_headers) {
-        if header.span == 0
-            || header
-                .start
-                .checked_add(header.span)
-                .is_none_or(|end| end > rows)
-        {
-            return Err(Error::Render(
-                "Canvas row header span is outside declared Grid tracks".into(),
-            ));
-        }
-        let appearance = header.text.appearance(header_role).require_single()?;
-        let authored = theme.authored(&header.text, appearance)?;
-        let (request, display) = authored.bind(theme);
-        let plan = placement::reserve_rotation(
-            request.measure_appearance_text(
-                display,
-                appearance,
-                header
-                    .text
-                    .resolved_alignment(crate::text::TextAlignment::Center)
-                    .into(),
-                "Canvas row header intrinsic",
-            )?,
-        )?;
-        let padding = theme.header_lengths(plan.style.font_size)?.row_header;
-        row_header_width = row_header_width.max(crate::theme::composition::hard(
-            &padding.horizontal().add_pixels(plan.occupied_size().0)?,
-        )?);
-        row_header_plans.push((plan, padding));
-    }
+    let (row_header_plans, row_header_width) = measure_row_headers(root, rows, row_headers, theme)?;
     let header_outer = outer;
     let outer = PixelRect::new(outer.x0 + row_header_width, outer.x1, outer.y0, outer.y1);
     if outer.width() <= 0.0 && !content.is_some_and(|value| value.natural_width) {

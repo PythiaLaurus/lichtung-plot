@@ -356,7 +356,8 @@ pub(crate) enum AxisText {
 
 #[derive(Default)]
 pub(crate) struct LayoutTexts {
-    entries: std::collections::HashMap<(PanelPath, LayoutTextSlot), SelectedText>,
+    entries: std::collections::HashMap<(PanelPath, LayoutTextSlot), (SelectedText, Option<u32>)>,
+    scopes: std::sync::Arc<[crate::elements::drawn_store::ScopeNode]>,
     guide_destinations: std::collections::HashMap<PanelPath, PanelPath>,
 }
 
@@ -368,6 +369,13 @@ impl LayoutTexts {
         }
     }
 
+    pub(crate) fn set_scopes(
+        &mut self,
+        scopes: std::sync::Arc<[crate::elements::drawn_store::ScopeNode]>,
+    ) {
+        self.scopes = scopes;
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -377,13 +385,14 @@ impl LayoutTexts {
         owner: &PanelPath,
         slot: LayoutTextSlot,
         text: SelectedText,
+        scope: Option<u32>,
     ) -> Result<()> {
         self.entries
             .try_reserve(1)
             .map_err(|error| Error::Render(format!("layout text reservation: {error}").into()))?;
         match self.entries.entry((owner.clone(), slot)) {
             std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(text);
+                entry.insert((text, scope));
                 Ok(())
             }
             std::collections::hash_map::Entry::Occupied(entry) => Err(Error::Render(
@@ -407,12 +416,15 @@ impl LayoutTexts {
             owner
         };
         let key = (owner, slot);
-        self.entries
-            .get(&key)
-            .cloned()
-            .map(TextOccurrence::new)
-            .ok_or_else(|| {
-                Error::Data(format!("layout text {:?} not found at {:?}", key.1, key.0).into())
-            })
+        let (selected, mut head) = self.entries.get(&key).cloned().ok_or_else(|| {
+            Error::Data(format!("layout text {:?} not found at {:?}", key.1, key.0).into())
+        })?;
+        let mut occurrence = TextOccurrence::new(selected);
+        while let Some(id) = head {
+            let node = &self.scopes[id as usize];
+            occurrence.scopes.push(&node.kind);
+            head = node.parent;
+        }
+        Ok(occurrence)
     }
 }

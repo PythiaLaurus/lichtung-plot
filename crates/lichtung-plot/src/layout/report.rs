@@ -423,11 +423,13 @@ impl LayoutNode {
                 }
                 !rest.is_empty()
             }
-            LayoutRole::Panel if batch.role() == SharedLegend => !batch.owner().is_root(),
-            LayoutRole::Panel => !matches!(
-                batch.role(),
-                RootSurface | RootProse | SharedAxes | Headers | RowTitles
-            ),
+            LayoutRole::Panel => match batch.role() {
+                RootSurface => false,
+                RootProse | SharedAxes | Headers | RowTitles | SharedLegend => {
+                    !batch.owner().is_root()
+                }
+                _ => true,
+            },
             LayoutRole::PlotArea => {
                 batch.owner() == &self.owner
                     && matches!(
