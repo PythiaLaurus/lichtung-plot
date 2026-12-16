@@ -192,6 +192,24 @@ Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
 Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和冻结片段拒绝
 `projection_from`；现阶段配方捕获显式拒绝外源供方，不丢弃该供方。
 
+独立的 `coordinates.Axis` 与 `Ticks` 也可直接放置，无需内部包装 Canvas；
+`compose(axis, ...)` 可直接以轴为基图，接收者 `compose` 也接受它们。它们复用
+原生轴测量、刻度与文字规划、独立布局反馈以及冻结后的文字／度量读回；精确刻度
+标签保留结构化 `Text`（含数学与 `alt`）。`at`、`box` 与预留 `slot` 放置支持
+显式尺寸和 `fit`。捕获时快照声明及回调根：工作中保活回调，原异常原样传播；
+冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。合成中明确拒绝借用
+`Axis.from_panel(...)`、`GridLines`，以及独立轴放置的配方。
+
+```python
+from lichtung_plot.coordinates import Axis, Ticks
+
+axis = Axis.bottom(window=(0, 13), title="时长", major=[(0, "起点"), (2, "中段"), (13, "终点")])
+plate = out.compose([
+    Placement(axis, at=(15, 16), width=794),
+    Placement(Ticks.major(axis), box=(40, 176, 620, 100)),
+])
+```
+
 独立的 `Legend::groups`、`LegendGroup`（含色条）、`LegendEntry` 和
 `LegendSymbol` 也可直接放置，无需内部包装 Canvas。它们复用原生指南准备、
 `GuidePanel` 测量、指南字体普查、真实键框，以及不带 Canvas 外层留白或伪标题的

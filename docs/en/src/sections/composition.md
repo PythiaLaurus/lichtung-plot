@@ -228,6 +228,28 @@ unused external roots. Fixed images, text, plots, canvases and frozen fragments
 reject `projection_from`; recipe capture currently rejects an external supplier
 explicitly instead of dropping it.
 
+Independent authored `coordinates.Axis` and `Ticks` values can be placed
+directly without a wrapper Canvas, including as the base of `compose(axis, ...)`
+and in recipient `compose` forms. They reuse native axis measurement, tick and
+text planning, independent layout feedback and frozen text/metrics readback;
+exact tick labels retain structured `Text` (including math and `alt`). `at`,
+`box` and reserved `slot` placements support explicit sizing and `fit`. Capture
+snapshots the declaration and its callback roots: callbacks stay pinned during
+working operations, original exceptions propagate unchanged, and frozen
+compositions release locator/formatter roots and replay exports and readback
+without re-running callbacks. Borrowed `Axis.from_panel(...)`, `GridLines` and
+standalone axis placement recipes are rejected in composition.
+
+```python
+from lichtung_plot.coordinates import Axis, Ticks
+
+axis = Axis.bottom(window=(0, 13), title="duration", major=[(0, "start"), (2, "mid"), (13, "end")])
+plate = out.compose([
+    Placement(axis, at=(15, 16), width=794),
+    Placement(Ticks.major(axis), box=(40, 176, 620, 100)),
+])
+```
+
 Independent authored `Legend::groups`, `LegendGroup` (including colorbars),
 `LegendEntry` and `LegendSymbol` values can be placed directly without a
 wrapper Canvas too. They reuse native guide preparation, `GuidePanel`
