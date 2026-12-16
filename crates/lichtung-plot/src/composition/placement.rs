@@ -277,7 +277,7 @@ impl CompositionSource {
                         "projection_from applies only to native Element/Layer declarations or ElementRef, not Text/TextPanel sources".into(),
                     ));
                 }
-                super::text::prepare(text, constraint, parent_theme).map(FixedSource::Frozen)
+                super::text::prepare(text, constraint, parent_theme).map(FixedSource::frozen)
             }
         }
     }
