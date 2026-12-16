@@ -744,6 +744,11 @@ impl PlotDescription {
                 "Plot Text components cannot be exported in a portable style recipe".into(),
             ));
         }
+        if !self.payload.guide_components.is_empty() {
+            return Err(crate::Error::Data(
+                "Plot guide components cannot be exported in a portable style recipe".into(),
+            ));
+        }
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
         fields.insert("kind", self.kind().name().into());

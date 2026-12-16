@@ -149,7 +149,8 @@ impl PlotDescription {
                 ));
             }
             return Err(Error::Data(
-                "Plot Text/TextPanel component rails are not yet supported on faceted plots".into(),
+                "Plot Text, TextPanel and guide component rails are not yet supported on faceted plots"
+                    .into(),
             ));
         }
         if !self.grid_lines_spec().is_empty() {

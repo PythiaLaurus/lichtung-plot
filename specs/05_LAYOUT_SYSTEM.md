@@ -3445,8 +3445,26 @@ empty title row, while `TextPanel` retains both rows. Both reuse native
 TextPanel intrinsics, census, rich/math shaping, quantized allocation,
 width-dependent wrapping and relayout, feedback, report nodes, text targets and
 failure addresses; each rail owns a distinct rail `PanelPath`, so repeated
-attachments do not alias layout text or paint batches. Plot text component rails
-remain unsupported in portable recipes and on faceted plots.
+attachments do not alias layout text or paint batches. Layout-text queries resolve
+only the exact owner path rather than scanning for descendant rail owners. Plot
+text component rails remain unsupported in portable recipes and on faceted
+plots.
+
+Independent authored `Legend::groups` (including colorbar groups),
+`LegendGroup`, `LegendEntry` and `LegendSymbol` declarations also attach
+through the same side/gap options and borrowed component view
+(`get_legend()`, `get_legend_group()`, `get_legend_entry()` and
+`get_legend_symbol()`). They reuse native authored guide preparation,
+`GuidePanel` intrinsics, measurement, census, paint and report under the
+actual host Plot theme, labels and owner; clone-stable
+`LegendSymbol::build` callbacks evaluate once per declaration per operation
+through the shared legend build cache. Numeric guide owners retain the actual
+rail index and owning Plot occurrence in addition to mounted Canvas occurrence,
+so different rails and repeated mounts format their own labels independently.
+`Legend::shared()`, `Legend::from_panel(...)` and native `LegendRef`
+declarations are rejected as rail components rather than routed. Each guide rail
+retains its own rail owner path, report allocation and guide hit ownership;
+automatic legend moving and routing remain unsupported.
 
 ##### Python axis windows
 

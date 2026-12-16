@@ -185,6 +185,8 @@ pub(crate) struct AuthoredGuideOwner<'a> {
     original_facet: Option<&'a crate::layout::FacetCell>,
     shared: bool,
     canvas_occurrence: Option<usize>,
+    component_rail: Option<u32>,
+    plot_occurrence: Option<usize>,
     plot_id: Option<&'a crate::orchestrator::registration::PlotOccurrenceId>,
     scope_prefix: &'static str,
 }
@@ -199,6 +201,8 @@ impl<'a> AuthoredGuideOwner<'a> {
             original_facet: None,
             shared: false,
             canvas_occurrence: None,
+            component_rail: None,
+            plot_occurrence: None,
             plot_id: None,
             scope_prefix: "standalone",
         }
@@ -213,6 +217,8 @@ impl<'a> AuthoredGuideOwner<'a> {
             original_facet: None,
             shared: false,
             canvas_occurrence: None,
+            component_rail: None,
+            plot_occurrence: None,
             plot_id: None,
             scope_prefix: "standalone",
         }
@@ -232,9 +238,24 @@ impl<'a> AuthoredGuideOwner<'a> {
             original_facet: scope.numeric_owner.original_facet.as_ref(),
             shared: false,
             canvas_occurrence: scope.numeric_owner.canvas_occurrence,
+            component_rail: None,
+            plot_occurrence: None,
             plot_id: Some(&scope.id),
             scope_prefix: "legend",
         }
+    }
+
+    pub(crate) fn for_rail(
+        scope: &'a crate::orchestrator::registration::Scope,
+        rail: usize,
+    ) -> Result<Self> {
+        let mut owner = Self::for_panel(scope);
+        owner.component_rail =
+            Some(u32::try_from(rail).map_err(|_| {
+                Error::Render("component rail numeric owner index overflowed".into())
+            })?);
+        owner.plot_occurrence = Some(scope.id.slot);
+        Ok(owner)
     }
 
     pub(crate) const fn faceted_plot(kind: crate::plots::PlotKind) -> Self {
@@ -246,6 +267,8 @@ impl<'a> AuthoredGuideOwner<'a> {
             original_facet: None,
             shared: true,
             canvas_occurrence: None,
+            component_rail: None,
+            plot_occurrence: None,
             plot_id: None,
             scope_prefix: "legend",
         }
@@ -260,6 +283,8 @@ impl<'a> AuthoredGuideOwner<'a> {
             original_facet: None,
             shared: true,
             canvas_occurrence,
+            component_rail: None,
+            plot_occurrence: None,
             plot_id: None,
             scope_prefix: "shared legend",
         }
@@ -286,6 +311,9 @@ impl<'a> AuthoredGuideOwner<'a> {
             self.scope_prefix
         )
         .expect("admitted authored guide numeric scope");
+        if let Some(rail) = self.component_rail {
+            write!(scope, " rail {rail}").expect("admitted authored guide numeric scope");
+        }
         Ok(crate::numeric::context::OwnerInfo {
             kind: self.kind,
             layer_slot: crate::elements::LayerSlot::Primary,
@@ -301,6 +329,8 @@ impl<'a> AuthoredGuideOwner<'a> {
                 .transpose()?,
             shared: self.shared,
             canvas_occurrence: self.canvas_occurrence,
+            component_rail: self.component_rail,
+            plot_occurrence: self.plot_occurrence,
             scope: Some(scope),
             alpha_guide: None,
             matrix_variable: None,
@@ -667,6 +697,62 @@ impl PreparedGuide {
             labels,
             operation,
         )
+    }
+
+    pub(crate) fn authored_for_rail(
+        groups: &[crate::guides::LegendGroup],
+        scope: &crate::orchestrator::registration::Scope,
+        rail: usize,
+        theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Arc<Self>> {
+        Self::authored_with_owner(
+            groups,
+            AuthoredGuideOwner::for_rail(scope, rail)?,
+            theme,
+            labels,
+            operation,
+        )
+    }
+
+    pub(crate) fn authored_entry_for_rail(
+        entry: &crate::guides::LegendEntry,
+        theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Arc<Self>> {
+        use crate::guides::LegendEntryContent;
+        crate::operation::check()?;
+        let LegendEntryContent::Authored { label, symbol } = &entry.content else {
+            return Err(Error::Data(
+                "Plot component rails require independent authored legend declarations; native LegendRef requires an automatic legend baseline"
+                    .into(),
+            ));
+        };
+        let mut counts = GuideCounts::default();
+        let ordered = Self::resolve_symbol_parts(symbol, theme, &mut counts, operation)?;
+        let prepared = PreparedGuideEntry {
+            identity: GuideEntryIdentity::Authored(0),
+            display_label: Arc::clone(label),
+            key: ResolvedGuideKey {
+                ordered,
+                ..ResolvedGuideKey::default()
+            },
+            sources: Arc::default(),
+        };
+        let section = PreparedGuideSection {
+            identity: GuideSectionIdentity::Authored(0),
+            display_title: None,
+            orientation: None,
+            body: GuideSectionBody::Symbols(shared_slice(vec![prepared])?),
+        };
+        add(&mut counts.sections, 1)?;
+        add(&mut counts.entries, 1)?;
+        crate::data::source::source_arc(Self {
+            composition: LegendComposition::Separate,
+            counts,
+            sections: shared_slice(vec![section])?,
+        })
     }
 
     fn authored_with_owner(

@@ -166,6 +166,9 @@ pub(crate) struct OwnerInfo {
     // Operation-local mounted Canvas level occurrence; stable across rounds and
     // independent of display names or ancestor path strings.
     pub(crate) canvas_occurrence: Option<usize>,
+    // Actual component rail index and owning Plot occurrence for rail guides.
+    pub(crate) component_rail: Option<u32>,
+    pub(crate) plot_occurrence: Option<usize>,
     pub(crate) scope: Option<String>,
     pub(crate) alpha_guide: Option<crate::decorations::legend::alpha::AlphaSectionIdentity>,
     pub(crate) matrix_variable: Option<crate::data::RawKey>,
