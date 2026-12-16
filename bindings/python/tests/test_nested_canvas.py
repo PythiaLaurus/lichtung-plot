@@ -166,8 +166,10 @@ def test_canvas_primary_read_keeps_plot_callbacks_and_isolates_siblings():
     gc.collect()
     assert left_scale() is not None and left_tick() is not None
     assert right_tick() is None
-    target = PlacePoint.project((2.0, 2.0), panel=PanelPath.root().panel("charts").panel(0, 0))
+    target = PlacePoint.project((2.0, 2.0), panel=PanelPath.root().panel("charts").panel(0, 1))
+    assert right_scale() is not None
     assert base.compose(paper, at=target)
+    assert right_scale() is not None
     del base
     gc.collect()
     assert right_scale() is None
