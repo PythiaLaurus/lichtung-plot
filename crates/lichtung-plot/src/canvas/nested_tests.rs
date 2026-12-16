@@ -262,3 +262,51 @@ fn nested_canvas_fixed_and_frozen_keep_prefix_sizing_and_isolation() -> crate::R
     Canvas::free().panel_at(leaf, px)?.preflight()?;
     Ok(())
 }
+
+#[test]
+fn nested_shared_ticks_generate_once_with_a_shared_owner_and_minor_labels() -> crate::Result<()> {
+    use crate::coordinates::{AxisRef, MinorTicks, TickGeneration};
+    use crate::formatting::NumericLabels;
+    use crate::scales::RangeShare;
+    use crate::NumericFormat;
+    use std::sync::{Arc, Mutex};
+    let major = Arc::new(Mutex::new(Vec::new()));
+    let minor = Arc::new(Mutex::new(0usize));
+    let (maj, min) = (major.clone(), minor.clone());
+    let locator = TickGeneration::function(move |ctx| {
+        assert!(ctx.owner().is_shared() && ctx.owner().canvas_cell().is_none());
+        maj.lock().unwrap().push(ctx.span().to_bits());
+        let l = ctx.domain().data_limits().unwrap();
+        Ok(vec![l.0, f64::midpoint(l.0, l.1), l.1].into())
+    });
+    let format = NumericFormat::default().set_function(move |ctx| {
+        assert!(ctx.owner().is_shared() && ctx.owner().canvas_cell().is_none());
+        *min.lock().unwrap() += 1;
+        Ok(NumericLabels::new(
+            (0..ctx.values().len()).map(|i| format!("m{i}")).collect(),
+        ))
+    });
+    let ticks = MinorTicks::positions([25., 75.])?
+        .show_labels(true)
+        .format(Some(format));
+    let (x, y) = (
+        NumericValues::new("x", [0., 100.]),
+        NumericValues::new("y", [0., 1.]),
+    );
+    let plot = Plot::scatter(x, y)
+        .x_tick_generation(locator)
+        .x_minor_ticks(ticks);
+    let child = Canvas::grid(2, 1)?
+        .panel(0, 0, &plot)?
+        .panel(1, 0, &plot)?
+        .range_group_with(AxisRef::X, RangeShare::Ticks, [(0, 0), (1, 0)])?;
+    Canvas::grid(1, 2)?
+        .size(900, 700)
+        .panel(0, 1, child)?
+        .render_for_picking()?;
+    let mut spans = major.lock().unwrap();
+    spans.sort_unstable();
+    assert!(!spans.is_empty() && spans.windows(2).all(|pair| pair[0] != pair[1]));
+    assert_eq!(*minor.lock().unwrap(), 1);
+    Ok(())
+}

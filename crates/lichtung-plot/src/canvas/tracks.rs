@@ -632,7 +632,7 @@ fn free_y_requirements<'a>(
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             }
         } else if let (Some(content), Some(registered)) = (content, root.canvas_plot(index)) {
-            let dependencies = content.source.consumed_guide_dependencies(
+            let dependencies = root.consumed_guide_dependencies(
                 index,
                 width,
                 content.shared_allocation,
@@ -2266,7 +2266,7 @@ fn measure(
                     FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
                 }
             } else if let (Some(content), Some(registered)) = (content, root.canvas_plot(index)) {
-                let dependencies = content.source.consumed_guide_dependencies(
+                let dependencies = root.consumed_guide_dependencies(
                     index,
                     width,
                     content.shared_allocation,

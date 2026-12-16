@@ -76,7 +76,7 @@ pub(crate) struct UnlabelledOperands {
     pub(crate) source_indices: Option<Vec<usize>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct NumericTickPlan {
     pub(crate) ticks: Vec<DisplayTick>,
     pub(crate) source: TickSource,

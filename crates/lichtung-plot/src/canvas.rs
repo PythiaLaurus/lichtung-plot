@@ -42,7 +42,6 @@ use crate::{
 
 mod axis;
 mod data_access;
-mod dependencies;
 pub(crate) mod element_panel;
 pub(crate) mod guide_panel;
 mod placement;
@@ -2446,12 +2445,9 @@ impl Canvas {
                     "nested Canvas does not support headers or row titles".into(),
                 ));
             }
-            if !canvas.x_range_groups.is_empty()
-                || !canvas.extra_range_groups.is_empty()
-                || !canvas.scale_groups.is_empty()
-            {
+            if !canvas.scale_groups.is_empty() {
                 return Err(Error::Data(
-                    "nested Canvas does not support cross-panel range or scale groups".into(),
+                    "nested Canvas does not support cross-panel scale groups".into(),
                 ));
             }
             for index in 0..canvas.placements.len() {
@@ -3003,6 +2999,7 @@ impl Canvas {
         level: usize,
     ) -> Result<(PreparedCanvasTopology, Vec<usize>, Vec<usize>), Error> {
         let resources = stage.operation();
+        let first_panel = registry.panels.len();
         stage.reserve_prepared(
             &mut registry.panels,
             self.placements.len(),
@@ -3225,7 +3222,7 @@ impl Canvas {
             panel.family = Some(family);
         }
         crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
-            &mut registry.panels,
+            &mut registry.panels[first_panel..],
         );
         let producers = crate::data::source::collect_source(
             slots
@@ -3366,15 +3363,18 @@ impl Canvas {
         // Reconcile shared Y / Secondary range groups on prepared panel axes.
         let mut y_range_groups_out: Vec<Vec<crate::orchestrator::registration::PlotOccurrenceId>> =
             Vec::new();
-        let mut y_tick_groups_out: Vec<Vec<crate::orchestrator::registration::PlotOccurrenceId>> =
-            Vec::new();
+        let mut y_tick_groups_out: Vec<(
+            usize,
+            Vec<crate::orchestrator::registration::PlotOccurrenceId>,
+        )> = Vec::new();
         let mut secondary_tick_groups_out: Vec<(
+            usize,
             AxisRef,
             Vec<crate::orchestrator::registration::PlotOccurrenceId>,
         )> = Vec::new();
         let mut secondary_ranges_out: std::collections::HashMap<(usize, AxisRef), (f64, f64)> =
             std::collections::HashMap::new();
-        for (axis, share, group) in &self.extra_range_groups {
+        for (extra_index, (axis, share, group)) in self.extra_range_groups.iter().enumerate() {
             if *axis == AxisRef::Y {
                 let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> =
                     Vec::new();
@@ -3532,7 +3532,7 @@ impl Canvas {
                 }
                 if !member_ids.is_empty() {
                     if *share == crate::scales::RangeShare::Ticks {
-                        y_tick_groups_out.push(member_ids.clone());
+                        y_tick_groups_out.push((extra_index, member_ids.clone()));
                     }
                     y_range_groups_out.push(member_ids);
                 }
@@ -3653,16 +3653,23 @@ impl Canvas {
                     }
                 }
                 if *share == crate::scales::RangeShare::Ticks && !member_ids.is_empty() {
-                    secondary_tick_groups_out.push((axis.clone(), member_ids));
+                    secondary_tick_groups_out.push((extra_index, axis.clone(), member_ids));
                 }
             }
         }
         // Validate X range groups with RangeShare::Ticks require full tick compatibility
         // (scale, breaks, reversed, exact_ticks, temporal_exact_ticks, generation, time_generation,
         // format, minor_ticks, and temporal effective_zone).
-        let mut x_tick_groups_out: Vec<Vec<crate::orchestrator::registration::PlotOccurrenceId>> =
-            Vec::new();
-        for (group, &share) in self.x_range_groups.iter().zip(&self.x_range_shares) {
+        let mut x_tick_groups_out: Vec<(
+            usize,
+            Vec<crate::orchestrator::registration::PlotOccurrenceId>,
+        )> = Vec::new();
+        for (group_index, (group, &share)) in self
+            .x_range_groups
+            .iter()
+            .zip(&self.x_range_shares)
+            .enumerate()
+        {
             if share != crate::scales::RangeShare::Ticks {
                 continue;
             }
@@ -3704,13 +3711,52 @@ impl Canvas {
                 }
             }
             if !member_ids.is_empty() {
-                x_tick_groups_out.push(member_ids);
+                x_tick_groups_out.push((group_index, member_ids));
             }
         }
+        let groups = |list: Vec<(
+            Vec<crate::orchestrator::registration::PlotOccurrenceId>,
+            AxisRef,
+            usize,
+        )>|
+         -> Result<
+            Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+            Error,
+        > {
+            let mut out = Vec::new();
+            crate::data::source::reserve_source(&mut out, list.len())?;
+            for (members, axis, ordinal) in list {
+                out.push(
+                    crate::orchestrator::shared_ticks::CanvasSharedTickGroup::new(
+                        axis,
+                        members,
+                        prefix_address,
+                        ordinal,
+                        &registry.panels,
+                    )?,
+                );
+            }
+            Ok(out)
+        };
         topology.y_range_groups = y_range_groups_out;
-        topology.x_tick_groups = x_tick_groups_out;
-        topology.y_tick_groups = y_tick_groups_out;
-        topology.secondary_tick_groups = secondary_tick_groups_out;
+        topology.x_tick_groups = groups(
+            x_tick_groups_out
+                .into_iter()
+                .map(|(ordinal, members)| (members, AxisRef::X, ordinal))
+                .collect(),
+        )?;
+        topology.y_tick_groups = groups(
+            y_tick_groups_out
+                .into_iter()
+                .map(|(ordinal, members)| (members, AxisRef::Y, ordinal))
+                .collect(),
+        )?;
+        topology.secondary_tick_groups = groups(
+            secondary_tick_groups_out
+                .into_iter()
+                .map(|(ordinal, axis, members)| (members, axis, ordinal))
+                .collect(),
+        )?;
         topology.secondary_ranges = secondary_ranges_out;
         Ok((topology, borrowed_axes, grid_plots))
     }
@@ -4651,22 +4697,24 @@ impl Canvas {
             spans.clear();
             for group in &topology.x_tick_groups {
                 if let Some(min_w) = group
+                    .members
                     .iter()
                     .filter_map(|id| avail_span(id.slot, true))
                     .reduce(f64::min)
                 {
-                    for id in group {
+                    for id in &group.members {
                         spans.insert((id.slot, 0), min_w);
                     }
                 }
             }
             for group in &topology.y_tick_groups {
                 if let Some(min_h) = group
+                    .members
                     .iter()
                     .filter_map(|id| avail_span(id.slot, false))
                     .reduce(f64::min)
                 {
-                    for id in group {
+                    for id in &group.members {
                         spans.insert((id.slot, 1), min_h);
                     }
                 }
@@ -4674,18 +4722,19 @@ impl Canvas {
         }
         if let Ok(mut sec_spans) = topology.secondary_tick_spans.lock() {
             sec_spans.clear();
-            for (axis, group) in &topology.secondary_tick_groups {
+            for group in &topology.secondary_tick_groups {
                 let horiz = matches!(
-                    axis,
+                    group.axis,
                     AxisRef::Secondary { side, .. } if side.is_horizontal()
                 );
                 if let Some(min_s) = group
+                    .members
                     .iter()
                     .filter_map(|id| avail_span(id.slot, horiz))
                     .reduce(f64::min)
                 {
-                    for id in group {
-                        sec_spans.insert((id.slot, axis.clone()), min_s);
+                    for id in &group.members {
+                        sec_spans.insert((id.slot, group.axis.clone()), min_s);
                     }
                 }
             }

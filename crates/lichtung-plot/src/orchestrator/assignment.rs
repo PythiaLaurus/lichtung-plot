@@ -21,6 +21,16 @@ pub(crate) struct AxisDomainAssignment {
     pub(crate) extent: DisplayExtent,
     pub(crate) provenance: crate::layout::RangeProvenance,
     pub(crate) shared_tick_span: Option<f64>,
+    pub(crate) shared_tick_group:
+        Option<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SharedSecondaryRange {
+    pub(crate) range: (f64, f64),
+    pub(crate) tick_span: Option<f64>,
+    pub(crate) tick_group:
+        Option<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
 }
 
 #[derive(Clone, Copy)]
@@ -90,7 +100,7 @@ pub(crate) struct PlotMeasureAssignment {
     pub(crate) domains: AxisDomainAssignments,
     pub(crate) guide: GuideTrialAssignment,
     pub(crate) shared_secondary_ranges:
-        std::collections::HashMap<crate::coordinates::AxisRef, ((f64, f64), Option<f64>)>,
+        std::collections::HashMap<crate::coordinates::AxisRef, SharedSecondaryRange>,
 }
 
 impl PlotMeasureAssignment {
@@ -289,7 +299,8 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         consumed: &FeedbackRound,
         measurement_phase: Option<MeasurementPhase>,
     ) -> Result<PlotMeasureAssignment, Error> {
-        let domains = self.entry_domains(consumed, measurement_phase)?;
+        let mut domains = self.entry_domains(consumed, measurement_phase)?;
+        self.attach_shared_tick_groups(&mut domains);
         let shared_secondary_ranges = self.collect_shared_secondary_ranges();
         Ok(PlotMeasureAssignment {
             plot_id: self.registered.scope.id.clone(),
@@ -723,9 +734,29 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         Ok(())
     }
 
+    fn attach_shared_tick_groups(&self, domains: &mut AxisDomainAssignments) {
+        let PreparedComposition::Canvas(topology) = self.composition else {
+            return;
+        };
+        let AxisDomainAssignments::Pair(pair) = domains else {
+            return;
+        };
+        let id = &self.registered.scope.id;
+        pair[0].shared_tick_group = topology
+            .x_tick_groups
+            .iter()
+            .find(|group| group.contains(id))
+            .cloned();
+        pair[1].shared_tick_group = topology
+            .y_tick_groups
+            .iter()
+            .find(|group| group.contains(id))
+            .cloned();
+    }
+
     fn collect_shared_secondary_ranges(
         &self,
-    ) -> std::collections::HashMap<crate::coordinates::AxisRef, ((f64, f64), Option<f64>)> {
+    ) -> std::collections::HashMap<crate::coordinates::AxisRef, SharedSecondaryRange> {
         let mut out = std::collections::HashMap::new();
         if let PreparedComposition::Canvas(topology) = self.composition {
             let slot = self.registered.scope.id.slot;
@@ -735,7 +766,21 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                     let span = spans
                         .as_ref()
                         .and_then(|map| map.get(&(slot, axis.clone())).copied());
-                    out.insert(axis.clone(), (range, span));
+                    let tick_group = topology
+                        .secondary_tick_groups
+                        .iter()
+                        .find(|group| {
+                            group.axis == *axis && group.contains(&self.registered.scope.id)
+                        })
+                        .cloned();
+                    out.insert(
+                        axis.clone(),
+                        SharedSecondaryRange {
+                            range,
+                            tick_span: span,
+                            tick_group,
+                        },
+                    );
                 }
             }
         }
@@ -864,6 +909,7 @@ pub(crate) fn seed_domain(
         extent: source.base_seed.expect("prepared axis display seed"),
         provenance: source.base_provenance,
         shared_tick_span: None,
+        shared_tick_group: None,
     }
 }
 

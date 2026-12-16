@@ -98,9 +98,12 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) headers: Vec<CanvasHeaderSource>,
     pub(crate) range_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) y_range_groups: Vec<Vec<PlotOccurrenceId>>,
-    pub(crate) x_tick_groups: Vec<Vec<PlotOccurrenceId>>,
-    pub(crate) y_tick_groups: Vec<Vec<PlotOccurrenceId>>,
-    pub(crate) secondary_tick_groups: Vec<(crate::coordinates::AxisRef, Vec<PlotOccurrenceId>)>,
+    pub(crate) x_tick_groups:
+        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+    pub(crate) y_tick_groups:
+        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+    pub(crate) secondary_tick_groups:
+        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
     pub(crate) secondary_ranges:
         std::collections::HashMap<(usize, crate::coordinates::AxisRef), (f64, f64)>,
     /// Shortest available CSS pixel span per `(panel_slot, side)` (`0=X, 1=Y`) for `RangeShare::Ticks`.

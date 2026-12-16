@@ -2897,10 +2897,24 @@ component address; a child's local `(0, 0)` is never treated as the root.
 Frozen projection lookup and inverse projection reuse the accepted global
 projection without re-running shared or projection callbacks.
 
+Each nested Canvas level owns its local `range_group` and
+`range_group_with` declarations on direct anchors of that level (Grid,
+Split, Free, names and spanning anchors). Supported X, Y and actual independent
+secondary axes with `Domain`/`Ticks` and temporal sources use that level's
+real scientific declarations, same-round tracks/feedback, applicable gutter
+alignment, and full prefixed addresses and report paths. `Ticks` shares
+generated major and minor positions and formatting: each actual mounted group,
+axis and assigned view generates one shared automatic tick plan with a shared
+numeric owner at the tightest available span, and each panel consumes that plan
+in its own layout. Same local
+names/indices across subgrids and repeated mounts remain independent, and
+parent-level groups are unchanged. Cross-level `PanelPath` members are not
+admitted.
+
 Nested Canvases intentionally reject unsupported structures at addition or
 preparation time instead of dropping them: standalone or borrowed axes,
 authored legend panels, shared Canvas legends, column/row headers and row
-titles, cross-panel range or scale groups,
+titles, cross-level range-group references or nested Canvas scale groups,
 embedded child `slot_placements`, Matrix/Marginal/faceted plots, and chart
 `GridLines`. Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe
 parsing reject nested Canvas content explicitly; element access/editing through
