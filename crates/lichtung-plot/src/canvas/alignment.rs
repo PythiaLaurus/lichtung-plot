@@ -6,6 +6,7 @@ use crate::decorations::plan::MeasuredPlotPlan;
 use crate::layout::kernel::{FeedbackKind, FitKind, LayoutScalar, SpatialRounding};
 use crate::layout::PanelPath;
 use crate::Error;
+use std::sync::Arc;
 
 /// One explicit axis-alignment declaration on a Canvas level.
 ///
@@ -13,7 +14,7 @@ use crate::Error;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AlignmentGroup {
     axis: AxisRef,
-    panels: Vec<PanelPath>,
+    panels: Arc<Vec<PanelPath>>,
 }
 
 impl AlignmentGroup {
@@ -26,7 +27,7 @@ impl AlignmentGroup {
     /// The direct sibling panels participating in this declaration.
     #[must_use]
     pub fn panels(&self) -> &[PanelPath] {
-        &self.panels
+        self.panels.as_slice()
     }
 }
 
@@ -123,36 +124,78 @@ impl Canvas {
             crate::operation::check()?;
             canonical.push(self.placements.owner_path(index));
         }
-        crate::data::source::reserve_source(&mut self.alignments, 1)?;
-        self.alignments.push(AlignmentGroup {
+        let group = AlignmentGroup {
             axis,
-            panels: canonical,
-        });
+            panels: Arc::new(canonical),
+        };
+        if let Some(mut store) = self.alignments.take() {
+            if let Some(groups) = Arc::get_mut(&mut store) {
+                crate::layout::fit::reserve_growth(groups, 1, "Canvas alignment declarations")?;
+                groups.push(group);
+                self.alignments = Some(store);
+            } else {
+                let capacity = store.len().checked_add(store.len().max(1)).ok_or_else(|| {
+                    Error::Render("Canvas alignment declaration capacity overflowed".into())
+                })?;
+                let mut groups = Vec::new();
+                crate::layout::fit::reserve(
+                    &mut groups,
+                    capacity,
+                    "Canvas alignment declarations",
+                )?;
+                groups.extend(store.iter().cloned());
+                groups.push(group);
+                self.alignments = Some(Arc::new(groups));
+            }
+        } else {
+            let mut groups = Vec::new();
+            crate::layout::fit::reserve_growth(&mut groups, 1, "Canvas alignment declarations")?;
+            groups.push(group);
+            self.alignments = Some(Arc::new(groups));
+        }
         Ok(self)
     }
 
     /// Borrow the declared Canvas axis-alignment groups in declaration order.
     #[must_use]
     pub fn alignments(&self) -> &[AlignmentGroup] {
-        &self.alignments
+        self.alignments.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn has_alignments(&self) -> bool {
+        self.alignments
+            .as_ref()
+            .is_some_and(|groups| !groups.is_empty())
     }
 
     /// Remove all declared Canvas axis-alignment groups.
     #[must_use]
     pub fn clear_alignments(mut self) -> Self {
-        self.alignments.clear();
+        self.alignments = None;
         self
     }
 
     /// Remove all declared Canvas axis-alignment groups for `axis`.
     #[must_use]
     pub fn clear_alignment(mut self, axis: &AxisRef) -> Self {
-        self.alignments.retain(|group| &group.axis != axis);
+        let Some(store) = self.alignments.as_ref() else {
+            return self;
+        };
+        if !store.iter().any(|group| &group.axis == axis) {
+            return self;
+        }
+        if store.iter().all(|group| &group.axis == axis) {
+            self.alignments = None;
+            return self;
+        }
+        let store = self.alignments.as_mut().expect("alignment store");
+        let groups = Arc::make_mut(store);
+        groups.retain(|group| &group.axis != axis);
         self
     }
 
     pub(crate) fn validate_alignments(&self) -> Result<(), Error> {
-        for group in &self.alignments {
+        for group in self.alignments() {
             match group.axis {
                 AxisRef::X | AxisRef::Y => {}
                 _ => {
@@ -166,7 +209,7 @@ impl Canvas {
                     "Canvas alignment requires at least two panels".into(),
                 ));
             }
-            for panel in &group.panels {
+            for panel in group.panels() {
                 crate::operation::check()?;
                 let index = self.resolve_alignment_panel(panel)?;
                 self.validate_alignment_plot(index)?;
@@ -184,7 +227,7 @@ impl Canvas {
         row_span: usize,
         column_span: usize,
     ) -> Result<(), Error> {
-        if self.alignments.is_empty() {
+        if !self.has_alignments() {
             return Ok(());
         }
         let (rows, columns) = self.placements.shape();
@@ -197,9 +240,9 @@ impl Canvas {
             return Ok(());
         }
         let grid_len = self.placements.grid_len();
-        for (group_index, group) in self.alignments.iter().enumerate() {
+        for (group_index, group) in self.alignments().iter().enumerate() {
             crate::operation::check()?;
-            for panel in &group.panels {
+            for panel in group.panels() {
                 crate::operation::check()?;
                 let index = self.resolve_alignment_panel(panel)?;
                 if index >= grid_len {
@@ -237,11 +280,11 @@ impl Canvas {
         &self,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
     ) -> Result<[Vec<Vec<usize>>; 2], Error> {
-        if self.alignments.is_empty() {
+        if !self.has_alignments() {
             return Ok(Default::default());
         }
         let mut raw: [Vec<Vec<usize>>; 2] = Default::default();
-        for group in &self.alignments {
+        for group in self.alignments() {
             let axis = match group.axis {
                 AxisRef::X => 0,
                 AxisRef::Y => 1,
@@ -257,7 +300,7 @@ impl Canvas {
                 group.panels.len(),
                 "Canvas alignment group",
             )?;
-            for panel in &group.panels {
+            for panel in group.panels() {
                 crate::operation::check()?;
                 let index = self.resolve_alignment_panel(panel)?;
                 if !matches!(

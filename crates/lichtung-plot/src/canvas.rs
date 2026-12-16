@@ -1311,7 +1311,7 @@ pub struct Canvas {
     extra_range_groups: Vec<(AxisRef, crate::scales::RangeShare, Vec<usize>)>,
     x_range_shares: Vec<crate::scales::RangeShare>,
     scale_groups: Vec<crate::scales::ScaleGroup>,
-    alignments: Vec<AlignmentGroup>,
+    alignments: Option<Arc<Vec<AlignmentGroup>>>,
 }
 
 impl Canvas {
@@ -1363,7 +1363,7 @@ impl Canvas {
             extra_range_groups: Vec::new(),
             x_range_shares: Vec::new(),
             scale_groups: Vec::new(),
-            alignments: Vec::new(),
+            alignments: None,
         }
     }
 
@@ -1405,7 +1405,7 @@ impl Canvas {
             extra_range_groups: Vec::new(),
             x_range_shares: Vec::new(),
             scale_groups: Vec::new(),
-            alignments: Vec::new(),
+            alignments: None,
         })
     }
 
@@ -2045,7 +2045,7 @@ impl Canvas {
                 }
             }
         }
-        for (group_index, group) in self.alignments.iter().enumerate() {
+        for (group_index, group) in self.alignments().iter().enumerate() {
             crate::operation::check()?;
             for panel in group.panels() {
                 crate::operation::check()?;
