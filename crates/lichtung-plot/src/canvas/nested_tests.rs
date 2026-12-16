@@ -419,6 +419,52 @@ fn counting_key(calls: &Arc<AtomicUsize>) -> LegendSymbol {
 }
 
 #[test]
+fn nested_placement_targets_use_each_mount_content_box() -> crate::Result<()> {
+    use crate::composition::{ObjectFit, Placement};
+    use crate::layout::Length;
+    let child_padding = Insets::zero().left(Length::px(18.)?).top(Length::px(9.)?);
+    let child_comp = Theme::publication()
+        .composition()
+        .clone()
+        .root_padding(child_padding)?;
+    let child_theme = Theme::publication()
+        .customize()
+        .composition(child_comp)
+        .build()?;
+    let parent_comp = Theme::publication()
+        .composition()
+        .clone()
+        .root_padding(Insets::zero())?;
+    let parent_theme = Theme::publication()
+        .customize()
+        .composition(parent_comp)
+        .build()?;
+    let red = color_box("#ff0000")?;
+    let child = Canvas::grid(1, 1)?
+        .theme(child_theme)
+        .panel(0, 0, scatter())?
+        .panel_placement(Placement::boxed(&red, (7., 5., 10., 10.))?.fit(ObjectFit::Fill))?;
+    let parent = Canvas::free()
+        .size(760, 300)
+        .theme(parent_theme)
+        .panel_at(&child, LayoutRect::pixels(30., 20., 260., 190.)?)?
+        .panel_at(&child, LayoutRect::pixels(400., 20., 260., 190.)?)?;
+    let out = parent.render()?;
+    let pixels = out.pixels()?;
+    for left in [30., 400.] {
+        assert_eq!(
+            pixel(&pixels, left + 18. + 7. + 2., 20. + 9. + 5. + 2.),
+            [255, 0, 0, 255]
+        );
+    }
+    assert_ne!(
+        pixel(&pixels, 30. + 7. + 2., 20. + 5. + 2.),
+        [255, 0, 0, 255]
+    );
+    Ok(())
+}
+
+#[test]
 fn nested_authored_guides_evaluate_callbacks_once() -> crate::Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));
     let group = LegendGroup::entries([LegendEntry::new("nested key", counting_key(&calls))])?;

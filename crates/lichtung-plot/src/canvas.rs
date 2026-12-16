@@ -83,6 +83,7 @@ use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
 
 pub(crate) struct OwnedCanvasPlan {
     level_id: usize,
+    content_box: PixelRect,
     grid: tracks::CanvasGridAssignment,
     axes: Vec<axis::AxisPanel>,
     plots: Vec<OwnedCanvasPlot>,
@@ -1696,8 +1697,9 @@ impl Canvas {
         &mut self,
         placement: crate::composition::Placement,
     ) -> Result<(), Error> {
-        let (owner, row, column) = placement.slot_borrow()?;
-        self.resolve_reserved_slot(owner, row, column)?;
+        if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+            self.resolve_reserved_slot(owner, row, column)?;
+        }
         let items = Arc::make_mut(&mut self.slot_placements);
         crate::data::source::reserve_source(items, 1)?;
         items.push(placement);
@@ -1781,9 +1783,12 @@ impl Canvas {
         &self,
         placement: &crate::composition::Placement,
     ) -> Result<Option<&Theme>, Error> {
-        let (owner, row, column) = placement.slot_borrow()?;
-        self.resolve_reserved_slot(owner, row, column)
-            .map(|(_, theme)| theme)
+        if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+            self.resolve_reserved_slot(owner, row, column)
+                .map(|(_, theme)| theme)
+        } else {
+            Ok(self.get_theme().or(self.get_default_theme()))
+        }
     }
 
     pub(crate) fn slot_placements(&self) -> &[crate::composition::Placement] {
@@ -2732,8 +2737,9 @@ impl Canvas {
 
     fn validate_slot_placements(&self) -> Result<(), Error> {
         for placement in self.slot_placements.iter() {
-            let (owner, row, column) = placement.slot_borrow()?;
-            self.resolve_reserved_slot(owner, row, column)?;
+            if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+                self.resolve_reserved_slot(owner, row, column)?;
+            }
         }
         Ok(())
     }
@@ -4177,11 +4183,19 @@ impl Canvas {
             RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
         };
         let builds = scope.root.operation.legend_builds.clone();
+        let content_box = context.report.canvas_content_box(&prefix)?;
+        let raw_origin = (content_box.left(), content_box.top());
         for (index, placement) in self.slot_placements.iter().enumerate() {
             crate::operation::checkpoint()?;
-            let (local_owner, row, column) = placement.slot_borrow()?;
-            let full_owner = prefix.prefixed(local_owner);
-            let (_, theme) = root_canvas.resolve_reserved_slot(&full_owner, row, column)?;
+            let slot = placement.editable_target_borrow()?;
+            let full_owner = slot.map(|(owner, _, _)| prefix.prefixed(owner));
+            let theme = if let (Some(full_owner), Some((_, row, column))) = (&full_owner, slot) {
+                root_canvas
+                    .resolve_reserved_slot(full_owner, row, column)?
+                    .1
+            } else {
+                root_canvas.resolve_canvas_owner_with_theme(&prefix)?.1
+            };
             let fallback;
             let parent_theme = if let Some(theme) = theme {
                 theme
@@ -4193,20 +4207,10 @@ impl Canvas {
                 placement
                     .clone()
                     .prepare(
-                        |reference| {
-                            let (owner, row, column) = reference.reservation_slot().ok_or_else(|| {
-                                Error::Data(
-                                    "an editable Canvas placement must borrow a reserved slot"
-                                        .into(),
-                                )
-                            })?;
-                            let owner = prefix.prefixed(owner);
-                            let target = crate::layout::RectRef::slot(row, column)
-                                .slot_owner(owner)?;
-                            context.report.rect(&target)
-                        },
+                        |reference| context.report.rect(&reference.prefixed(&prefix)),
                         Some(parent_theme),
                         Some(base as &dyn crate::elements::drawn::PlacementBase),
+                        raw_origin,
                         &builds,
                     )
                     .map_err(|error| {
@@ -4248,10 +4252,14 @@ impl Canvas {
             if placed_content.is_empty() {
                 continue;
             }
-            let owner = context
-                .report
-                .canonical_panel(&full_owner)?
-                .panel(row, column);
+            let owner = if let (Some(full_owner), Some((_, row, column))) = (&full_owner, slot) {
+                context
+                    .report
+                    .canonical_panel(full_owner)?
+                    .panel(row, column)
+            } else {
+                prefix.clone()
+            };
             let role = if placed_content.is_frozen() {
                 PaintRole::FrozenPanel
             } else {
@@ -4317,9 +4325,12 @@ impl Canvas {
         }
         let mut fallback = None;
         for placement in self.slot_placements.iter() {
-            let (owner, row, column) = placement.slot_borrow()?;
-            let (_, effective) = self.resolve_reserved_slot(owner, row, column)?;
-            let parent = match effective {
+            let theme = if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+                self.resolve_reserved_slot(owner, row, column)?.1
+            } else {
+                self.get_theme().or(self.get_default_theme())
+            };
+            let parent = match theme {
                 Some(theme) => theme,
                 None => fallback.get_or_insert_with(Theme::publication),
             };
@@ -6411,6 +6422,7 @@ impl Canvas {
         drop(all_cells);
         let content = OwnedCanvasPlan {
             level_id: root.level_id(),
+            content_box: outer,
             grid,
             axes,
             plots: panels,
