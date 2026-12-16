@@ -106,6 +106,29 @@ impl PyLayoutRect {
     }
 }
 
+pub(crate) fn parse_inset_rect(value: &Bound<'_, PyAny>) -> PyResult<LayoutRect> {
+    if let Ok(rect) = value.extract::<PyRef<'_, PyLayoutRect>>() {
+        return Ok(rect.native);
+    }
+    let tuple = value.cast::<PyTuple>().map_err(|_| {
+        PyTypeError::new_err(
+            "inset rect requires a LayoutRect or a (left, top, width, height) tuple",
+        )
+    })?;
+    if tuple.len() != 4 {
+        return Err(PyTypeError::new_err(
+            "inset rect requires (left, top, width, height)",
+        ));
+    }
+    LayoutRect::fraction(
+        crate::input::numeric_argument(&tuple.get_item(0)?)?,
+        crate::input::numeric_argument(&tuple.get_item(1)?)?,
+        crate::input::numeric_argument(&tuple.get_item(2)?)?,
+        crate::input::numeric_argument(&tuple.get_item(3)?)?,
+    )
+    .map_err(crate::native_error)
+}
+
 pub(crate) fn parse_layout_rect(value: &Bound<'_, PyAny>) -> PyResult<LayoutRect> {
     if let Ok(rect) = value.extract::<PyRef<'_, PyLayoutRect>>() {
         return Ok(rect.native);
