@@ -56,6 +56,18 @@ its family and ends lookup without rendering or scientific preparation. Direct
 inputs may expire after binding; retained sources may be edited/dropped after
 handoff, subject to other live borrows. Frozen Output never reopens a source.
 
+Each adapter forwards `PlotAdapter::inset(child, rect) -> Result<Self>` to the
+same native `Plot::inset` snapshot, preserving the parent adapter's family,
+source lookup and binding metadata. For every exact adapter family, owned
+`From<PlotAdapter<K>> for Plot<kind::Any>` erases and moves the native plot,
+ending lookup and discarding metadata like the existing exact conversion or
+`erase()`, while borrowed `From<&PlotAdapter<K>> for Plot<kind::Any>` clones the
+native configuration without consuming the adapter or ending its lookup. Native
+`Plot::inset(child, rect)` and parent adapter `inset` therefore accept owned or
+borrowed exact-family adapter children directly, alongside native plots, without
+manual `erase()` or `into_parts()` calls. Core inset validation, snapshots,
+original row identities, element editing and prefixed paths remain unchanged.
+
 Each adapter also exports its own opaque `BindingMetadata<K>`.
 `into_parts()` moves out the exact-family `(Plot<K>, BindingMetadata<K>)` pair
 and releases lookup while preserving existing alignment, expansion/grid origins
