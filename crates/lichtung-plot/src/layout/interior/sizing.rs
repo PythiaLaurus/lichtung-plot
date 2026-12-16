@@ -281,6 +281,55 @@ pub(crate) fn body_preference(
     ))
 }
 
+/// Hard minimum of the plot body cell including its outside local component rails.
+pub(crate) fn combined_body_minimum(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    intrinsic: &crate::orchestrator::root::PlotIntrinsics,
+    operation: &crate::font::canonical::OperationContext,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    ranges: Option<[(f64, f64); 2]>,
+) -> Result<(f64, f64), Error> {
+    let body =
+        super::intrinsic_body_minimum_for_ranges(registered, intrinsic, operation, theme, ranges)?;
+    let envelope = crate::layout::rail::envelope(intrinsic.rail_set())?;
+    Ok(envelope.hard(body))
+}
+
+/// Preferred dimensions of the plot body cell including its outside component rails.
+#[expect(
+    clippy::type_complexity,
+    reason = "paired hard and preferred CSS dimensions are explicit layout operands"
+)]
+pub(crate) fn combined_body_preference(
+    plot: &PlotDescription,
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    intrinsic: &crate::orchestrator::root::PlotIntrinsics,
+    operation: &crate::font::canonical::OperationContext,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    ranges: Option<[(f64, f64); 2]>,
+) -> Result<((f64, f64), (f64, f64)), Error> {
+    let body_hard =
+        super::intrinsic_body_minimum_for_ranges(registered, intrinsic, operation, theme, ranges)?;
+    let body_pref = body_preference(
+        plot,
+        Some(registered),
+        intrinsic,
+        operation,
+        theme,
+        body_hard,
+    )?;
+    let envelope = crate::layout::rail::envelope(intrinsic.rail_set())?;
+    let hard = envelope.hard(body_hard);
+    let preferred = envelope.preferred(body_pref);
+    Ok((
+        hard,
+        (
+            preferred.0.max(hard.0).max(body_pref.0),
+            preferred.1.max(hard.1).max(body_pref.1),
+        ),
+    ))
+}
+
 /// The unwrapped rich box sets the initial perpendicular preference.
 /// A data direction can only be resolved later against the assigned panel.
 fn axis_title_preference(
@@ -608,8 +657,10 @@ pub(crate) fn plot_size(
 
     let plot = occurrence.source;
     let registered = Some(occurrence);
-    let hard = plot.intrinsic_body_minimum(registered, intrinsic, operation, theme, None)?;
-    let preference = body_preference(plot, registered, intrinsic, operation, theme, hard)?;
+    let content_hard =
+        plot.intrinsic_body_minimum(registered, intrinsic, operation, theme, None)?;
+    let rails = crate::layout::rail::envelope(intrinsic.rail_set())?;
+    let preference = body_preference(plot, registered, intrinsic, operation, theme, content_hard)?;
     let (title_size, title_extent) = axis_title_preference(registered, theme, 0)?;
     let lengths = theme
         .axes
@@ -646,14 +697,40 @@ pub(crate) fn plot_size(
     let width = requested.select_width(if requested_width.is_none() {
         let preferred_frame = preference.0 + initial_left + initial_right;
         let hard_frame =
-            exact_tick_frame_width(occurrence, theme, preference, hard.0, initial_right)?;
-        outer_width(
-            plot,
-            theme,
-            preferred_frame.max(hard_frame),
-            guide_width,
-            horizontal,
-        )?
+            exact_tick_frame_width(occurrence, theme, preference, content_hard.0, initial_right)?;
+        let frame_min = preferred_frame.max(hard_frame);
+        let has_rails = intrinsic
+            .rail_set()
+            .is_some_and(|set| !set.rails.is_empty());
+        let mut width = if has_rails {
+            let content_pref = if horizontal {
+                frame_min.max(guide_width)
+            } else {
+                frame_min + guide_width
+            };
+            let total_pref = rails.left_right_pref_w + content_pref.max(rails.top_bottom_pref_w);
+            theme.root_outer_width(
+                total_pref.max(rails.left_right_hard_w + rails.top_bottom_hard_w),
+            )?
+        } else {
+            let mut width =
+                theme.root_outer_width(frame_min + if horizontal { 0.0 } else { guide_width })?;
+            if horizontal {
+                width = width.max(theme.root_outer_width(guide_width)?);
+            }
+            width
+        };
+        for (source, role) in plot.prose().into_iter().zip(
+            crate::decorations::title_block::plan::RootTitleBlockPlan::appearances(
+                theme,
+                plot.prose(),
+            ),
+        ) {
+            if let Some(source) = source {
+                width = width.max(theme.root_outer_width(text_width(theme, source, role)?)?);
+            }
+        }
+        width
     } else {
         0.0
     })?;
@@ -675,7 +752,18 @@ pub(crate) fn plot_size(
     };
     // This initial content proposal is not a guide placement. The owning panel
     // trial derives its height from the selected guide edge at this fixed width.
-    let body_width = (theme.root_inner_width(width)? - left - right - ink[0] - ink[1]).max(hard.0);
+    let plot_cell_width = theme.root_inner_width(width)?;
+    let (vertical_rails, content_cell_width) = match crate::layout::rail::envelope_for_width(
+        intrinsic.rail_set(),
+        plot_cell_width,
+        content_hard.0 + left + right + ink[0] + ink[1],
+        theme,
+        &occurrence.scope.address,
+    )? {
+        fit::FitOutcome::Measured(value) => value,
+        fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
+    };
+    let body_width = (content_cell_width - left - right - ink[0] - ink[1]).max(content_hard.0);
     let body_height = plot.natural_body_height(
         registered,
         intrinsic,
@@ -720,31 +808,11 @@ pub(crate) fn plot_size(
             .add_length(&panel_edge.bottom),
         )?
     };
-    let height = root_dimension(theme.root_outer_height(&prose.height_with_body(
-        body_height.max(guide_height) + bottom + gutters[3] + ink[2] + ink[3],
-    )?)?)?;
+    let content_height = body_height.max(guide_height) + bottom + gutters[3] + ink[2] + ink[3];
+    let total_height =
+        content_height.max(vertical_rails.left_right_pref_h) + vertical_rails.top_bottom_pref_h;
+    let height = root_dimension(theme.root_outer_height(&prose.height_with_body(total_height)?)?)?;
     Ok(RootSize::new(width, height))
-}
-
-fn outer_width(
-    plot: &PlotDescription,
-    theme: &crate::text::TextRequestContext<'_, '_>,
-    frame: f64,
-    guide: f64,
-    horizontal: bool,
-) -> Result<f64, Error> {
-    let mut width = theme.root_outer_width(frame + if horizontal { 0.0 } else { guide })?;
-    if horizontal {
-        width = width.max(theme.root_outer_width(guide)?);
-    }
-    for (source, role) in plot.prose().into_iter().zip(
-        crate::decorations::title_block::plan::RootTitleBlockPlan::appearances(theme, plot.prose()),
-    ) {
-        if let Some(source) = source {
-            width = width.max(theme.root_outer_width(text_width(theme, source, role)?)?);
-        }
-    }
-    Ok(width)
 }
 
 impl PlotDescription {

@@ -277,6 +277,8 @@ pub enum AddressRole {
     Glyph,
     /// Direct child of one responsive component group.
     ComponentChild,
+    /// One outside local component rail attached to a Plot.
+    ComponentRail,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

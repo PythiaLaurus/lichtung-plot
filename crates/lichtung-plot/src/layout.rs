@@ -4,8 +4,8 @@ pub(crate) mod canvas;
 mod component;
 pub use component::{
     BadgeLayout, ComponentFitMiss, ComponentIntrinsicContext, ComponentLayout,
-    ComponentMeasureContext, ComponentOutcome, ComponentPlacement, ComponentPlan, Constraints,
-    Requirements,
+    ComponentMeasureContext, ComponentOptions, ComponentOutcome, ComponentPlacement, ComponentPlan,
+    Constraints, Requirements,
 };
 pub(crate) use component::{
     ChildMeasureResult, ComponentMeasureBackend, ComponentPlanToken, ConstraintKey, GroupChildPlan,
@@ -18,6 +18,7 @@ pub(crate) mod kernel;
 mod layout_rect;
 mod length;
 mod paint;
+pub(crate) mod rail;
 pub use layout_rect::{FreePanel, FreePanelTarget, LayoutRect};
 pub(crate) use length::TrackSizeKind;
 pub use length::{GridGap, Insets, Length, LengthUnit, TrackSize};
@@ -37,7 +38,7 @@ pub use facet_binding::FacetBinding;
 pub use position::PositionComponent;
 mod root_geometry;
 pub(crate) use path::PanelStep;
-pub use path::{MarginalRegion, PanelPath};
+pub use path::{MarginalRegion, PanelOrder, PanelPath};
 pub(crate) use report::{append_inset_report_children, FrozenCanvasLevelInfo};
 pub use report::{
     GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutReport, LayoutRole, Rect, RectRef,
@@ -76,7 +77,7 @@ pub(crate) use text::{
     TextSourceSpan, CSS_PIXEL_QUANTA,
 };
 
-pub use crate::builder::PlotComponent;
+pub use crate::builder::{PlotComponent, PlotComponentIter, PlotComponentRef, PlotComponents};
 pub use crate::canvas::{CanvasCategoryLabels, PanelContent, PanelSlot, ReservedSlot, TextPanel};
 pub use crate::significance::FacetCell;
 pub use crate::spec::{FacetScales, FacetSpec};

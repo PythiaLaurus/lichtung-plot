@@ -42,6 +42,25 @@ fn reserve_growth<T>(values: &mut Vec<T>, additional: usize, owner: &str) -> Res
 }
 
 impl Canvas {
+    pub(super) fn unique_plot_panel_path(&self) -> Result<Option<PanelPath>> {
+        let mut unique = None;
+        self.walk_plots_in_tree(|plot, _, _, declaring_steps| {
+            crate::operation::check()?;
+            let special = plot.has_facets()
+                || matches!(
+                    plot.kind(),
+                    crate::plots::PlotKind::Matrix | crate::plots::PlotKind::Marginal
+                );
+            if special || unique.is_some() {
+                unique = None;
+                return Ok(false);
+            }
+            unique = Some(PanelPath::from_steps(declaring_steps));
+            Ok(true)
+        })?;
+        Ok(unique)
+    }
+
     pub(super) fn panel_index(&self, panel: &PanelPath) -> Result<usize> {
         let index = match panel.steps().first() {
             Some(step) => self.placements.resolve_step(step)?,

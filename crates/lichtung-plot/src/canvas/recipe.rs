@@ -411,6 +411,7 @@ impl Blueprint {
                         panel.path
                     )))
                 }
+                DeclaredContent::Axis(_) => return Err(unsupported_axis(&panel.path)),
             };
             let placements = Arc::make_mut(&mut canvas.placements);
             placements.insert(panel.footprint, payload)?;
@@ -748,6 +749,14 @@ impl Canvas {
             if let placement::Payload::Plot(plot) = payload {
                 if !plot.grid_lines_spec().is_empty() {
                     return Err(unsupported_grid_lines(&panel_path));
+                }
+                if !plot.element_components_spec().is_empty() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "{panel_path}: Plot Element components cannot be exported in a portable recipe"
+                        )
+                        .into(),
+                    ));
                 }
             }
             let mut panel = capture_slot(&slot);

@@ -12,6 +12,7 @@ from typing import (
     Mapping,
     NoReturn,
     Sequence,
+    SupportsIndex,
     TypeAlias,
     TypedDict,
     TypeVar,
@@ -43,7 +44,7 @@ from .elements import (
 )
 from .formatting import NumericTarget, _FixedNumericTarget
 from .guides import LegendContent, LegendEdit, LegendGroup, LegendRef
-from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PositionComponent
+from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PositionComponent, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -4115,6 +4116,34 @@ class Canvas:
             row, column, min_width=min_width, min_height=min_height,
             row_span=row_span, column_span=column_span,
         )
+        return self
+
+    def get_column_track(self, index: SupportsIndex) -> TrackSize | None:
+        """Read one declared column track, or None when ordinary allocation applies."""
+        return self._owner.get_column_track(index)
+
+    def column_track(self, index: SupportsIndex, size: TrackSize) -> Canvas:
+        """Declare one zero-based column track's sizing policy."""
+        self._owner.column_track(index, size)
+        return self
+
+    def clear_column_track(self, index: SupportsIndex) -> Canvas:
+        """Clear one column track declaration, restoring ordinary allocation."""
+        self._owner.clear_column_track(index)
+        return self
+
+    def get_row_track(self, index: SupportsIndex) -> TrackSize | None:
+        """Read one declared row track, or None when ordinary allocation applies."""
+        return self._owner.get_row_track(index)
+
+    def row_track(self, index: SupportsIndex, size: TrackSize) -> Canvas:
+        """Declare one zero-based row track's sizing policy."""
+        self._owner.row_track(index, size)
+        return self
+
+    def clear_row_track(self, index: SupportsIndex) -> Canvas:
+        """Clear one row track declaration, restoring ordinary allocation."""
+        self._owner.clear_row_track(index)
         return self
 
     def get_title(self) -> Text | None:

@@ -264,7 +264,7 @@ pub(crate) fn capture_selected(
                 .canvas
                 .slot_placements()
                 .iter()
-                .any(crate::composition::Placement::needs_drawn_entries)
+                .any(|placement| placement.live_element_ref().is_some())
         });
     let retained_fonts = if needs_drawn_entries {
         Some(verifier.retain_fonts().map_err(Error::from)?)
@@ -764,22 +764,21 @@ pub(super) fn complete_plot_root<'src>(
     // parent width has been allocated when these summaries are retained.
     crate::layout::interior::InteriorRoute::classify(source.kind()).validate(source)?;
     for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
+        let inputs = super::root::PlotIntrinsicInputs {
+            registered,
+            request: TextRequestContext {
+                theme: &registered.appearance,
+                ..request
+            },
+            operation: &prepared_stage.operation(),
+            diagnostic_scope: registered.scope.render_name.as_deref(),
+            y_visible: registered.policy.axis_text.tick_labels[1],
+        };
+        super::root::prepare_plot_rail_intrinsics(intrinsic, &inputs)?;
         if registered.axes.coordinate().is_none() {
             continue;
         }
-        super::root::prepare_plot_intrinsics(
-            intrinsic,
-            &super::root::PlotIntrinsicInputs {
-                registered,
-                request: TextRequestContext {
-                    theme: &registered.appearance,
-                    ..request
-                },
-                operation: &prepared_stage.operation(),
-                diagnostic_scope: registered.scope.render_name.as_deref(),
-                y_visible: registered.policy.axis_text.tick_labels[1],
-            },
-        )?;
+        super::root::prepare_plot_intrinsics(intrinsic, &inputs)?;
     }
     let root_text = crate::decorations::title_block::plan::RootTitleBlockPlan::intrinsic_widths(
         &request,
@@ -1347,6 +1346,9 @@ pub(crate) fn render_single_plot_owned(
             }
         }
         DecorationMode::SelfManaged => {}
+    }
+    for rail in &plot.rails {
+        rail.panel.paint(backend, &plot.panel_path)?;
     }
     with_paint(
         backend,

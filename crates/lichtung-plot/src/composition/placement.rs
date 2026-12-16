@@ -32,6 +32,8 @@ pub(crate) enum Source {
     Drawn(crate::elements::DrawnElement),
     /// Shorthand reference resolved strictly against the base [`Output`] (`01a`).
     DrawnRef(crate::elements::ElementRef),
+    /// Admitted standalone independent `Axis` or `Ticks` declaration.
+    Axis(Box<crate::coordinates::AxisSource>),
 }
 
 /// Root-level base view shared by final composition and editable Canvas placements.
@@ -352,6 +354,30 @@ impl From<&crate::elements::ElementRef> for CompositionSource {
         Self::from(reference.clone())
     }
 }
+impl TryFrom<crate::coordinates::Axis> for CompositionSource {
+    type Error = Error;
+    fn try_from(axis: crate::coordinates::Axis) -> Result<Self> {
+        Ok(Self(Source::Axis(Box::new(axis.admit()?)), None))
+    }
+}
+impl TryFrom<&crate::coordinates::Axis> for CompositionSource {
+    type Error = Error;
+    fn try_from(axis: &crate::coordinates::Axis) -> Result<Self> {
+        Self::try_from(axis.clone())
+    }
+}
+impl TryFrom<crate::coordinates::Ticks> for CompositionSource {
+    type Error = Error;
+    fn try_from(ticks: crate::coordinates::Ticks) -> Result<Self> {
+        Ok(Self(Source::Axis(Box::new(ticks.admit()?)), None))
+    }
+}
+impl TryFrom<&crate::coordinates::Ticks> for CompositionSource {
+    type Error = Error;
+    fn try_from(ticks: &crate::coordinates::Ticks) -> Result<Self> {
+        Self::try_from(ticks.clone())
+    }
+}
 
 macro_rules! local_source {
     ($($ty:ty),+ $(,)?) => {$(
@@ -482,7 +508,24 @@ impl CompositionSource {
                 super::guide::prepare(guide, constraint, parent_theme, builds)
                     .map(FixedSource::frozen)
             }
+            Source::Axis(axis) => {
+                Self::prepare_axis(axis.as_ref(), projection_from, constraint, parent_theme)
+            }
         }
+    }
+
+    fn prepare_axis(
+        axis: &crate::coordinates::AxisSource,
+        projection_from: Option<&crate::layout::PanelPath>,
+        constraint: Option<RootRequest>,
+        parent_theme: Option<&crate::Theme>,
+    ) -> Result<FixedSource> {
+        if projection_from.is_some() {
+            return Err(Error::Data(
+                "projection_from cannot be applied to a standalone axis or tick band".into(),
+            ));
+        }
+        crate::canvas::standalone_axis::prepare_standalone_axis(axis, constraint, parent_theme)
     }
 
     fn prepare_element(
@@ -564,6 +607,25 @@ impl CompositionSource {
         )
     }
 
+    fn is_projected_primary_layer(
+        &self,
+        projection_from: Option<&crate::layout::PanelPath>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
+    ) -> bool {
+        let Source::Element(snapshot) = &self.0 else {
+            return false;
+        };
+        let primary = matches!(
+            snapshot.as_ref(),
+            crate::elements::ElementSnapshot::Layer(layer)
+                if matches!(
+                    layer.declaration,
+                    crate::elements::LayerDeclaration::Primary(_)
+                )
+        );
+        primary && (projection_from.is_some() || base.is_some_and(|base| base.panel_count() > 0))
+    }
+
     fn has_explicit_viewport(&self) -> bool {
         match &self.0 {
             Source::Element(snap) => match snap.as_ref() {
@@ -582,10 +644,6 @@ impl CompositionSource {
         matches!(self.0, Source::Fixed(FixedSource::Image(_)))
     }
 
-    pub(crate) fn needs_drawn_entries(&self) -> bool {
-        matches!(self.0, Source::DrawnRef(_))
-    }
-
     fn is_responsive_element(&self) -> bool {
         matches!(
             &self.0,
@@ -596,6 +654,14 @@ impl CompositionSource {
                         if el.has_component_layout()
                 )
         )
+    }
+
+    fn is_standalone_axis(&self) -> bool {
+        matches!(self.0, Source::Axis(_))
+    }
+
+    fn is_borrowed_axis(&self) -> bool {
+        matches!(&self.0, Source::Axis(axis) if axis.is_borrowed())
     }
 }
 
@@ -735,8 +801,48 @@ impl Placement {
         self.boundary.as_ref()
     }
 
-    pub(crate) fn needs_drawn_entries(&self) -> bool {
-        self.source.needs_drawn_entries()
+    pub(crate) fn projection_from_path(&self) -> Option<&crate::layout::PanelPath> {
+        self.projection_from.as_ref()
+    }
+
+    pub(crate) fn live_element_ref(&self) -> Option<&crate::elements::ElementRef> {
+        match &self.source.0 {
+            Source::DrawnRef(reference) => Some(reference),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn borrows_unique_base_projection(&self) -> bool {
+        if self.projection_from.is_some() {
+            return false;
+        }
+        let Source::Element(snapshot) = &self.source.0 else {
+            return false;
+        };
+        match snapshot.as_ref() {
+            crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
+                crate::elements::LayerDeclaration::Primary(desc) => desc.primary_visible_spec(),
+                crate::elements::LayerDeclaration::Points(_) => true,
+                crate::elements::LayerDeclaration::BarPoints(_) => false,
+                crate::elements::LayerDeclaration::Authored(authored) => {
+                    !authored
+                        .elements
+                        .iter()
+                        .any(crate::Element::has_component_layout_in_tree)
+                        && (authored.from_read_element
+                            || crate::orchestrator::elements_draw::layer_uses_data_bindings(
+                                authored,
+                            ))
+                }
+            },
+            crate::elements::ElementSnapshot::Element(el) => {
+                !el.has_component_layout()
+                    && !el.has_component_layout_in_tree()
+                    && (el.closed_env.is_some()
+                        || el.has_custom_callback()
+                        || crate::orchestrator::elements_draw::element_uses_data_space(el))
+            }
+        }
     }
 
     /// Validate this placement's authored options without resolving a base.
@@ -776,6 +882,17 @@ impl Placement {
                 "projection_from cannot be applied to a responsive Element group layout".into(),
             ));
         }
+        if self.projection_from.is_some() && self.source.is_standalone_axis() {
+            return Err(Error::Data(
+                "projection_from cannot be applied to a standalone axis or tick band".into(),
+            ));
+        }
+        if self.source.is_borrowed_axis() {
+            return Err(Error::Data(
+                "borrowed Axis/Ticks placement requires a Canvas supplier and is not yet supported"
+                    .into(),
+            ));
+        }
         Ok(())
     }
 
@@ -803,8 +920,12 @@ impl Placement {
         builds: &SharedLegendBuilds,
     ) -> Result<PlacedContent> {
         self.validate()?;
-        let fixed = self.source.is_fixed() || self.source.has_explicit_viewport();
-        let responsive = self.source.is_responsive_element();
+        let fixed = self.source.is_fixed()
+            || self.source.has_explicit_viewport()
+            || self
+                .source
+                .is_projected_primary_layer(self.projection_from.as_ref(), base);
+        let responsive = self.source.is_responsive_element() || self.source.is_standalone_axis();
         let rendering = self.rendering.unwrap_or_default();
         let proj_from = self.projection_from.as_ref();
         let project = |point: &crate::layout::ProjectedPosition,

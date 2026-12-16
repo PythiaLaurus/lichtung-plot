@@ -214,6 +214,10 @@ impl LabelCell {
     clippy::too_many_arguments,
     reason = "label eligibility is independent of full tick geometry and assigned tracks"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "axis cell assignment keeps exact projection, neighbor bounds and clearance in one pass"
+)]
 pub(super) fn assign(
     ticks: &[DisplayTick],
     source: TickSource,
@@ -224,6 +228,7 @@ pub(super) fn assign(
     projection: &Projection,
     side: AxisSide,
     scope: &FitScope,
+    endpoint_overhang: bool,
     mut record_scaled: Option<&mut Vec<f64>>,
 ) -> Result<Vec<LabelCell>, PlanError> {
     let categorical = source == TickSource::SUPPLIED;
@@ -319,6 +324,7 @@ pub(super) fn assign(
             selection,
             labels_visible,
             selected,
+            endpoint_overhang,
             scope,
         )?;
     }
@@ -433,6 +439,10 @@ pub(super) fn project_major_center(
     Ok(center as f64 / 1024.0)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "neighbor bounds carry the tick source, selection, visibility and endpoint overhang policy"
+)]
 fn neighbor_boundaries(
     cells: &mut [LabelCell],
     ticks: &[DisplayTick],
@@ -440,6 +450,7 @@ fn neighbor_boundaries(
     selection: &crate::coordinates::CategoryLabelSelection,
     labels_visible: bool,
     selected: Option<&[usize]>,
+    endpoint_overhang: bool,
     scope: &FitScope,
 ) -> Result<(), PlanError> {
     let categorical = source == TickSource::SUPPLIED;
@@ -500,7 +511,7 @@ fn neighbor_boundaries(
             // A generated temporal endpoint can use the other half of
             // its neighbor interval outside the panel. The frozen axis
             // reports the actual overhang to the parent, not this allowance.
-            if source.is_temporal() {
+            if source.is_temporal() || endpoint_overhang {
                 if ordinal == 0 && end < order.len() {
                     cell.start = cell.start.min(center - (end_bound - center));
                 } else if ordinal > 0 && end == order.len() {
@@ -511,11 +522,13 @@ fn neighbor_boundaries(
                 // An automatic endpoint stays on its tick whenever its cell
                 // permits. Clamping to the panel would couple its overhang
                 // to the next midpoint and hence to the selected density.
-                cell.inward = Some(if source == TickSource::temporal(true) {
-                    (cell.start, cell.end)
-                } else {
-                    panel
-                });
+                cell.inward = Some(
+                    if source == TickSource::temporal(true) || endpoint_overhang {
+                        (cell.start, cell.end)
+                    } else {
+                        panel
+                    },
+                );
             }
         }
         previous = Some(center);

@@ -569,6 +569,20 @@ impl LegendGroup {
         }
     }
 
+    pub(crate) fn visit_native_refs(&self, visit: &mut impl FnMut(&LegendRef)) {
+        match &self.body {
+            LegendBody::Native(reference) => visit(reference),
+            LegendBody::Entries(entries) => {
+                for entry in entries.iter() {
+                    if let Some(reference) = entry.native_ref() {
+                        visit(reference);
+                    }
+                }
+            }
+            LegendBody::Swatches(_) | LegendBody::Colorbar(_) | LegendBody::Alpha(_) => {}
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         crate::operation::check()?;
         if let Some(title) = &self.title {
@@ -715,6 +729,20 @@ pub struct LegendContent {
 }
 
 impl LegendContent {
+    pub(crate) fn visit_native_refs(&self, visit: &mut impl FnMut(&LegendRef)) {
+        for group in self
+            .prepend_groups()
+            .iter()
+            .chain(self.append_groups())
+            .chain(self.replace_groups().unwrap_or(&[]))
+        {
+            group.visit_native_refs(visit);
+        }
+        for edit in self.edits() {
+            edit.visit_native_refs(visit);
+        }
+    }
+
     /// Prepend a single authored [`LegendGroup`] before the automatic baseline.
     pub fn prepend(group: LegendGroup) -> Result<Self> {
         Self::extend([group], [])
@@ -964,6 +992,45 @@ impl LegendContent {
                     Error::Data("LegendContent group count exceeds supported section limit".into())
                 })?;
                 Ok(())
+            }
+        }
+    }
+}
+
+impl LegendEdit {
+    pub(crate) fn visit_native_refs(&self, visit: &mut impl FnMut(&LegendRef)) {
+        if let Some((anchor, items)) = self.insert_spec() {
+            visit(anchor.reference());
+            for item in items {
+                match item {
+                    LegendEditItem::Group(group) => group.visit_native_refs(visit),
+                    LegendEditItem::Entry(entry) => {
+                        if let Some(reference) = entry.native_ref() {
+                            visit(reference);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(target) = self.remove_target() {
+            visit(target);
+        }
+        if let Some((target, anchor)) = self.move_spec() {
+            visit(target);
+            visit(anchor.reference());
+        }
+        if let Some((target, _, _)) = self.update_spec() {
+            visit(target);
+        }
+        if let Some((target, item)) = self.replace_spec() {
+            visit(target);
+            match item {
+                LegendEditItem::Group(group) => group.visit_native_refs(visit),
+                LegendEditItem::Entry(entry) => {
+                    if let Some(reference) = entry.native_ref() {
+                        visit(reference);
+                    }
+                }
             }
         }
     }

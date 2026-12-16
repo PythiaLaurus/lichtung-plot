@@ -557,6 +557,11 @@ pub(crate) fn capture_content(
             validate_element_snapshot_portability(snapshot, &format!("{path}.native"))?;
             fields.insert("native", context.independent("native"));
         }
+        Source::Axis(_) => {
+            return Err(invalid(format!(
+                "{path}: standalone Axis and Ticks placement recipes are unsupported"
+            )));
+        }
     }
     Ok(())
 }
@@ -569,9 +574,11 @@ impl CompositionSource {
             Source::Canvas(canvas) => canvas.layout_report_inner(),
             Source::Text(text) => super::text::layout_report(text, None),
             Source::Guide(guide) => super::guide::layout_report(guide, None),
-            Source::Fixed(_) | Source::Drawn(_) | Source::DrawnRef(_) | Source::Element(_) => {
-                Err(invalid("layout action requires an editable native base"))
-            }
+            Source::Fixed(_)
+            | Source::Drawn(_)
+            | Source::DrawnRef(_)
+            | Source::Element(_)
+            | Source::Axis(_) => Err(invalid("layout action requires an editable native base")),
         }
     }
 
@@ -601,6 +608,11 @@ impl CompositionSource {
                 return Err(invalid(
                     "Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
                 ))
+            }
+            Source::Axis(_) => {
+                return Err(invalid(
+                    "standalone Axis and Ticks placement recipes are unsupported",
+                ));
             }
             _ => return Ok(()),
         };
@@ -908,6 +920,15 @@ impl CompositionSource {
                     canvas = canvas.theme(theme.clone());
                 }
                 canvas.check_recipe_science()
+            }
+            Source::Axis(axis) => {
+                if axis.is_borrowed() {
+                    return Err(invalid(
+                        "borrowed Axis/Ticks placement requires a Canvas supplier and is not yet supported",
+                    ));
+                }
+                axis.category_ticks(None)?;
+                Ok(())
             }
             _ => Ok(()),
         }

@@ -132,3 +132,34 @@ impl From<&PanelPath> for PanelPath {
         path.clone()
     }
 }
+
+/// Relative paint-order target for same-level free Canvas panels.
+///
+/// The first painted panel is at the bottom; the last painted panel is on top.
+/// Anchors address current-level free panels by canonical path or unique name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum PanelOrder {
+    /// Place at the top (last painted) of the free-panel order.
+    #[default]
+    Above,
+    /// Place at the bottom (first painted) of the free-panel order.
+    Below,
+    /// Place immediately behind (before) the anchored free panel.
+    Before(PanelPath),
+    /// Place immediately in front of (after) the anchored free panel.
+    After(PanelPath),
+}
+
+impl PanelOrder {
+    /// Place immediately behind `anchor` in paint order.
+    #[must_use]
+    pub fn before(anchor: impl Into<PanelPath>) -> Self {
+        Self::Before(anchor.into())
+    }
+
+    /// Place immediately in front of `anchor` in paint order.
+    #[must_use]
+    pub fn after(anchor: impl Into<PanelPath>) -> Self {
+        Self::After(anchor.into())
+    }
+}

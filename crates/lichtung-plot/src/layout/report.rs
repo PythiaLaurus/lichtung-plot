@@ -250,6 +250,8 @@ pub enum LayoutRole {
     RowTitle,
     /// A measured facet header text box.
     FacetStrip,
+    /// One allocated outside local component rail.
+    ComponentRail,
 }
 
 /// Whether reliable painted bounds are available for a node.
@@ -457,6 +459,9 @@ impl LayoutNode {
             LayoutRole::TextPanel => {
                 batch.owner() == &self.owner && batch.role() == PaintRole::TextPanel
             }
+            LayoutRole::ComponentRail => {
+                batch.owner() == &self.owner && batch.role() == PaintRole::Annotation
+            }
             LayoutRole::ImagePanel => {
                 batch.owner() == &self.owner && batch.role() == PaintRole::ImagePanel
             }
@@ -591,6 +596,16 @@ impl LayoutNode {
         if let Some(guide) = guide {
             node.children
                 .push(guide.report_node(&owner, root_height, false)?);
+        }
+        for rail in &plot.rails {
+            let mut child = Self::new(
+                owner.clone(),
+                LayoutRole::ComponentRail,
+                Rect::from_panel(rail.track, root_height)?,
+                None,
+            );
+            child.measured = Some((rail.track.width(), rail.track.height()));
+            node.children.push(child);
         }
         Ok(node)
     }
