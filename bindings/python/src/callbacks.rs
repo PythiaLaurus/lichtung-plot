@@ -1,10 +1,11 @@
 //! Python references live at GC-visible holders, never inside native closures.
 
-use std::sync::Weak;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
 
 use lichtung_plot as core;
 use pyo3::conversion::FromPyObjectOwned;
-use pyo3::exceptions::{PyMemoryError, PyTypeError};
+use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString};
 
@@ -101,10 +102,15 @@ pub(crate) fn retain_projection_roots(
         return Ok(roots);
     }
     let mut wanted_set = std::collections::HashSet::new();
-    wanted_set
-        .try_reserve(roots.len())
-        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
     for identity in wanted {
+        if wanted_set.contains(&identity) {
+            continue;
+        }
+        if wanted_set.len() == wanted_set.capacity() {
+            wanted_set
+                .try_reserve(1)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        }
         wanted_set.insert(identity);
     }
     let mut kept = Vec::new();
@@ -122,6 +128,131 @@ pub(crate) fn retain_projection_roots(
         }
     }
     Ok(kept)
+}
+
+struct ProjectionRootIndex {
+    by_identity: HashMap<core::coordinates::ProjectionTransformId, Vec<usize>>,
+}
+
+impl ProjectionRootIndex {
+    fn build(py: Python<'_>, roots: &[Py<CallbackHolder>]) -> PyResult<Self> {
+        let mut by_identity: HashMap<core::coordinates::ProjectionTransformId, Vec<usize>> =
+            HashMap::new();
+        for (root_index, root) in roots.iter().enumerate() {
+            let identity = {
+                let holder = root.try_borrow(py)?;
+                holder.projection_identity()
+            };
+            let Some(identity) = identity else {
+                continue;
+            };
+            if let Some(indices) = by_identity.get_mut(&identity) {
+                indices
+                    .try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                indices.push(root_index);
+            } else {
+                if by_identity.len() == by_identity.capacity() {
+                    by_identity
+                        .try_reserve(1)
+                        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                }
+                let mut indices = Vec::new();
+                indices
+                    .try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                indices.push(root_index);
+                by_identity.insert(identity, indices);
+            }
+        }
+        Ok(Self { by_identity })
+    }
+}
+
+/// Lazy sparse index from custom projection identities to output root indices.
+///
+/// The cache owns only identity keys and integer positions into the output's
+/// existing callback roots; it adds no Python ownership and is not traversed by GC.
+#[derive(Default)]
+pub(crate) struct ProjectionRootCache {
+    index: Mutex<Option<Arc<ProjectionRootIndex>>>,
+}
+
+impl ProjectionRootCache {
+    fn index(
+        &self,
+        py: Python<'_>,
+        roots: &[Py<CallbackHolder>],
+    ) -> PyResult<Arc<ProjectionRootIndex>> {
+        {
+            let guard = self
+                .index
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(index) = guard.as_ref() {
+                return Ok(Arc::clone(index));
+            }
+        }
+        let built = Arc::new(ProjectionRootIndex::build(py, roots)?);
+        let mut guard = self
+            .index
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(index) = guard.as_ref() {
+            return Ok(Arc::clone(index));
+        }
+        *guard = Some(Arc::clone(&built));
+        Ok(built)
+    }
+
+    pub(crate) fn retain<'a>(
+        &self,
+        py: Python<'_>,
+        roots: &[Py<CallbackHolder>],
+        wanted: impl IntoIterator<Item = &'a core::coordinates::ProjectionTransformId>,
+    ) -> PyResult<CallbackRoots> {
+        if roots.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut wanted = wanted.into_iter();
+        let Some(first) = wanted.next() else {
+            return Ok(Vec::new());
+        };
+        let index = self.index(py, roots)?;
+        let mut selected = Vec::new();
+        for identity in std::iter::once(first).chain(wanted) {
+            let Some(indices) = index.by_identity.get(identity) else {
+                continue;
+            };
+            selected
+                .try_reserve(indices.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            selected.extend_from_slice(indices);
+        }
+        selected.sort_unstable();
+        selected.dedup();
+        let mut kept = Vec::new();
+        kept.try_reserve(selected.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for root_index in selected {
+            let Some(root) = roots.get(root_index) else {
+                return Err(PyRuntimeError::new_err(
+                    "projection root index does not match retained output roots",
+                ));
+            };
+            kept.push(root.clone_ref(py));
+        }
+        Ok(kept)
+    }
+
+    pub(crate) fn clear(&mut self) {
+        let retired = self
+            .index
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        drop(retired);
+    }
 }
 
 /// Callback result conversion must not suppress a sequence's Python length
