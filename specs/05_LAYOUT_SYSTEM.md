@@ -2959,14 +2959,41 @@ global projection without replaying preparation, shared training or source
 data; projecting a new requested point evaluates only the necessary frozen
 transforms once.
 
-Each nested Canvas level resolves and prepares its own `scale_group`
-declarations against that level's direct panels in the same operation,
-preserving the existing `Full`/`Domain`, intra-Plot transitivity, continuous
-and component domains, categorical order and mapping, alias/conflict
-validation, named/span/free-panel, replace and clear contracts. Sibling
-subtrees and the parent retain independent local panel indices, group ordinals
-and effective scale overrides, so repeated local names or `#0` groups never
-cross-contaminate another level.
+`scale_group`, `scale_group_channel_with`, `scale_group_with(ScaleRef)` and
+`get_scale` resolve `PanelPath`s relative to the declaring Canvas level:
+single-step paths address a direct plot at that level, while multi-step paths
+drill through nested Canvas owners (normalizing `Cell`/`Named`/`Free` panel
+aliases) and pass the remaining plot-local subpath to the actual descendant
+Plot. When a declared group crosses Canvas levels, one tree-level
+reconciliation combines all ancestor, descendant and Plot-owned groups over
+registered plot occurrences (multiple mounts of the same child Canvas remain
+distinct occurrences); otherwise the existing per-level fast path remains.
+Transitive `Full`/`Domain` sharing preserves each group's identity, numeric
+domains, categorical order and mapping, guides, and `Full` deduplication, while
+`get_scale`, replace, `clear_scale_groups` and `clear_scale_group` recompute
+from the current declaration tree without mutating captured child Canvas
+values or unrelated sibling mounts. Wrong-level paths, non-anchor cells,
+duplicate resolved aliases, and explicit-domain or mapping conflicts reject
+atomically.
+
+An embedded child Canvas may carry its own `slot_placements`. Each declaration
+addresses its owning Grid through a complete `PanelPath` relative to that
+Canvas level, including multi-step and free-panel owners; embedding prefixes it
+by the actual mount path and revalidates the reserved anchor's occupancy and
+full spanned allocation at addition and preparation while keeping same-name
+mounts independent. Only an actual reserved Rect target with no inset is
+borrowed. The item is independently prepared once in the same render under the
+target Grid's actual parent theme chain (explicit theme > parent effective theme
+including implicit `Publication` > default theme), without changing scientific
+domains, reservations, spans, `is_filled`, or root sizing. Explicit
+`projection_from` and implicit unique-panel resolution read only the declaring
+Canvas mount's complete subtree of frozen current projections and drawn
+references, never the host or siblings. The item paints above its own subtree's
+actual paint layers and below later-drawn sibling free panels; root floating
+placements remain topmost, and occlusion and picking follow the same order.
+Child-only floating placements validate and prepare through `preflight`,
+`layout_report`, `render_for_picking`, and `render` without re-rendering the
+subtree, rerunning on failure, or bypassing ancestor clipping.
 
 Authored legend panels (entries, multi-group sections, colorbars, image and
 callback-built keys) and same-level `CanvasLegendPolicy::PerPlot`
@@ -2985,8 +3012,8 @@ unsupported and are explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
 preparation time instead of dropping them: shared Canvas legends,
-cross-panel range groups, embedded child
-`slot_placements`, and Matrix/Marginal/faceted plots. Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject
+cross-panel range groups, and Matrix/Marginal/faceted plots. Canvas recipe
+capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly. Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and
 `data_roles`/`data` access support full prefixed `PanelPath` selectors across

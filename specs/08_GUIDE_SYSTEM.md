@@ -1334,6 +1334,10 @@ Panel-side channel blocks have their own actual `ScaleRef` addresses. Use
 section remains a legend section. Channel blocks consume no legend ordinals.
 For `ScaleShare::Full`, only the first emitting slot owns a deduplicated block;
 distinct titles, mappings, domains or formats may retain separate blocks.
+Cross-level Canvas `scale_group` declarations resolve through the actual
+descendant `ScaleRef` addresses, so final domains, categorical orders and
+`Full` guide identities reach each leaf while unrelated sibling Canvas mounts
+retain independent identities.
 
 Index categorical entries in resolved raw-key order, numeric labels in the
 formatter's representative order and components in original scale order,
