@@ -861,6 +861,172 @@ fn plot_component_rail_reflows_nested_responsive_group_in_nested_canvas(
     );
     Ok(())
 }
+fn component_rails(
+    report: &lichtung_plot::layout::LayoutReport,
+) -> Vec<&lichtung_plot::layout::LayoutNode> {
+    fn visit<'a>(
+        node: &'a lichtung_plot::layout::LayoutNode,
+        out: &mut Vec<&'a lichtung_plot::layout::LayoutNode>,
+    ) {
+        if node.role() == lichtung_plot::layout::LayoutRole::ComponentRail {
+            out.push(node);
+        }
+        for child in node.children() {
+            visit(child, out);
+        }
+    }
+    let mut rails = Vec::new();
+    for node in report.nodes() {
+        visit(node, &mut rails);
+    }
+    rails
+}
+
+#[test]
+fn plot_component_text_rails_keep_labels_and_width_feedback() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisSide,
+        layout::{ComponentOptions, LayoutRole, PanelPath, RectRef, TextPanel},
+        output::Format,
+        NumericValues, Plot, Text, TextTarget,
+    };
+    let theme = flat_theme()?;
+    let chart = || {
+        Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [0.0, 1.0]),
+        )
+        .theme(theme.clone())
+    };
+    let panel = TextPanel::new(
+        Text::new("Panel title"),
+        Text::new("Panel body wraps over several words at the assigned width"),
+    )?;
+    let output = chart()
+        .component_with(
+            Text::new("Side marker"),
+            ComponentOptions::side(AxisSide::Right),
+        )?
+        .component_with(panel.clone(), ComponentOptions::side(AxisSide::Bottom))?
+        .size(520, 360)
+        .render()?;
+    let report = output.layout_report()?;
+    let rails = component_rails(report);
+    assert_eq!(rails.len(), 2);
+    let svg = output.encode(Format::svg().preserve_text(true))?;
+    let svg = String::from_utf8_lossy(&svg);
+    assert_eq!(svg.matches("Side marker").count(), 1);
+    assert_eq!(svg.matches("Panel title").count(), 1);
+    for (rail, target) in [
+        (rails[0], TextTarget::text_panel_body()),
+        (rails[1], TextTarget::text_panel_title()),
+        (rails[1], TextTarget::text_panel_body()),
+    ] {
+        let bounds = report.rect(&RectRef::panel(rail.owner().clone()))?;
+        let ink = output
+            .text_metrics_in(rail.owner(), target)?
+            .page_ink_bounds()
+            .unwrap();
+        assert!(ink.left() >= bounds.left() - 0.01 && ink.top() >= bounds.top() - 0.01);
+        assert!(
+            ink.left() + ink.width() <= bounds.left() + bounds.width() + 0.01
+                && ink.top() + ink.height() <= bounds.top() + bounds.height() + 0.01
+        );
+    }
+    assert!(output
+        .text_metrics_in(&PanelPath::root(), TextTarget::text_panel_body())
+        .is_err());
+    let rail_height = |width: u32| -> lichtung_plot::Result<f64> {
+        let output = chart()
+            .component_with(panel.clone(), ComponentOptions::side(AxisSide::Bottom))?
+            .size(width, 400)
+            .render()?;
+        let report = output.layout_report()?;
+        Ok(report.nodes()[0].children()[0]
+            .children()
+            .iter()
+            .find(|node| node.role() == LayoutRole::ComponentRail)
+            .expect("bottom rail")
+            .allocated()
+            .height())
+    };
+    assert!(rail_height(340)? > rail_height(720)?);
+    Ok(())
+}
+
+#[test]
+fn plot_component_guide_rails_key_owners_by_rail_and_plot_occurrence() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        coordinates::AxisSide,
+        formatting::NumericLabels,
+        guides::{LegendGroup, LegendSymbol},
+        layout::{ComponentOptions, RectRef},
+        output::Format,
+        scales::AlphaMapping,
+        Canvas, Color, NumericFormat, NumericValues, Plot, TextTarget,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let format = NumericFormat::default().set_function(move |_| {
+        let call = seen.fetch_add(1, Ordering::SeqCst);
+        Ok(NumericLabels::new(vec![
+            format!("low{call}"),
+            format!("high{call}"),
+        ]))
+    });
+    let group = LegendGroup::alpha(
+        AlphaMapping::Linear {
+            domain: [1.0, 9.0],
+            range: [0.1, 1.0],
+        },
+        LegendSymbol::line(Color::rgb(130, 0, 60)),
+    )?
+    .examples([1.0, 9.0])?
+    .format(format);
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [2.0, 3.0]),
+    )
+    .component_with(&group, ComponentOptions::side(AxisSide::Right).gap(6.0)?)?
+    .component_with(&group, ComponentOptions::side(AxisSide::Left).gap(7.0)?)?;
+    let first = Canvas::grid(1, 1)?
+        .panel(0, 0, &plot)?
+        .name_panel(0, 0, "chart")?;
+    let frame = Canvas::grid(2, 1)?
+        .size(1200, 1010)
+        .panel(0, 0, &first)?
+        .panel(1, 0, &first)?
+        .render_for_picking()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    let output = frame.output();
+    let svg = output.encode(Format::svg().preserve_text(true))?;
+    let svg = String::from_utf8_lossy(&svg);
+    for index in 0..4 {
+        assert_eq!(svg.matches(&format!("high{index}")).count(), 1);
+    }
+    let report = output.layout_report()?;
+    let rails = component_rails(report);
+    assert_eq!(rails.len(), 4);
+    for rail in rails {
+        let bounds = report.rect(&RectRef::panel(rail.owner().clone()))?;
+        let ink = output
+            .text_metrics_in(rail.owner(), TextTarget::guide_entry(0, 1))?
+            .page_ink_bounds()
+            .unwrap();
+        assert!(ink.left() >= bounds.left() - 0.01 && ink.top() >= bounds.top() - 0.01);
+        assert!(
+            ink.left() + ink.width() <= bounds.left() + bounds.width() + 0.01
+                && ink.top() + ink.height() <= bounds.top() + bounds.height() + 0.01
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn responsive_nested_group_wraps_and_reports_real_miss_chain() -> lichtung_plot::Result<()> {
     use super::assets::sample;

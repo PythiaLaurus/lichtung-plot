@@ -288,9 +288,16 @@ pub(crate) fn capture_selected(
         |backend| {
             let (width, height) = plan.size.layout_dimensions()?;
             match root.source {
-                RootSource::Plot(source) => {
-                    render_plot_scene(root, source, source.kind(), width, height, &plan, backend)
-                }
+                RootSource::Plot(source) => render_plot_scene(
+                    root,
+                    source,
+                    source.kind(),
+                    width,
+                    height,
+                    &plan,
+                    backend,
+                    root.operation.pick_collector.as_deref(),
+                ),
                 RootSource::Canvas(source) => source.render_planned_canvas(
                     root,
                     &plan,
@@ -730,6 +737,21 @@ pub(super) fn complete_plot_root<'src>(
             super::root::PlotIntrinsics::for_kind(plot.source.kind()),
         ))
     }))?;
+    {
+        let operation = prepared_stage.operation();
+        for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
+            crate::operation::check()?;
+            let rails = crate::canvas::plot_rail::PlotRailSet::prepare(
+                registered.source,
+                registered,
+                &operation,
+            )?;
+            intrinsic.set_rails(rails)?;
+        }
+    }
+    let rails = plot_intrinsics
+        .first()
+        .and_then(|(_, intrinsic)| intrinsic.rail_set());
     let mut requirements = crate::layout::foundational_plot_requirements(
         Some(&plots[..parent_count]),
         root_guide.as_ref(),
@@ -741,6 +763,7 @@ pub(super) fn complete_plot_root<'src>(
         true,
         true,
         Some(prepared_stage),
+        rails,
     )?;
     crate::layout::PreparedTextRequirement::append_preference_metrics(
         &mut requirements,
@@ -751,6 +774,7 @@ pub(super) fn complete_plot_root<'src>(
     super::insets::append_text_requirements(
         &insets,
         &plots,
+        &plot_intrinsics,
         &text,
         &mut requirements,
         prepared_stage,
@@ -1084,6 +1108,10 @@ impl PlotPlan {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "standalone scene rendering keeps root occurrence, picked inset ownership and frozen layout explicit"
+)]
 fn render_plot_scene(
     root: &Root<'_>,
     source: &PlotDescription,
@@ -1092,6 +1120,7 @@ fn render_plot_scene(
     height: f64,
     layout: &MeasuredOwnedPlan,
     backend: &mut dyn Backend,
+    picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
     crate::decorations::apply::root_surface(
         backend,
@@ -1108,6 +1137,7 @@ fn render_plot_scene(
                 &layout.frame,
                 &PanelPath::root(),
                 backend,
+                picking,
             )?;
             super::insets::render_parent_insets(
                 root,
@@ -1115,6 +1145,7 @@ fn render_plot_scene(
                 &plot.plot_id,
                 plot.result.layout.projection.panel_box(),
                 backend,
+                picking,
             )
         }
         MeasuredRootContent::Facets(plan) => plan.render(source, kind, &layout.frame, backend),
@@ -1303,6 +1334,10 @@ pub(crate) fn complete_single(
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "owned single-plot rendering keeps prose owner, picking and frozen plot inputs explicit"
+)]
 pub(crate) fn render_single_plot_owned(
     source: &PlotDescription,
     kind: PlotKind,
@@ -1311,6 +1346,7 @@ pub(crate) fn render_single_plot_owned(
     frame: &crate::layout::RootFramePlan,
     prose_owner: &PanelPath,
     backend: &mut dyn Backend,
+    picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
     crate::decorations::apply::panel_surface(plot, backend)?;
     if plot.result.decoration_mode == DecorationMode::Standard {
@@ -1348,7 +1384,7 @@ pub(crate) fn render_single_plot_owned(
         DecorationMode::SelfManaged => {}
     }
     for rail in &plot.rails {
-        rail.panel.paint(backend, &plot.panel_path)?;
+        rail.panel.paint(backend, &rail.owner, picking)?;
     }
     with_paint(
         backend,

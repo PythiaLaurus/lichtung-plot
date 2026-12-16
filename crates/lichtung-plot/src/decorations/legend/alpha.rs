@@ -616,6 +616,8 @@ impl PreparedAlphaSection {
             original_facet: None,
             shared: true,
             canvas_occurrence,
+            component_rail: None,
+            plot_occurrence: None,
             scope: None,
             alpha_guide: None,
             matrix_variable: None,

@@ -47,6 +47,7 @@ mod dependencies;
 pub(crate) mod element_panel;
 pub(crate) mod guide_panel;
 mod placement;
+pub(crate) mod plot_rail;
 pub(crate) mod standalone_axis;
 pub use alignment::AlignmentGroup;
 pub(crate) use placement::Placements;
@@ -1057,17 +1058,25 @@ struct CanvasHeader {
 }
 
 pub(crate) struct TextPanelPlan {
-    anchor: usize,
-    layer: String,
-    cell: PixelRect,
-    title: Option<PlacedRow>,
-    body: PlacedRow,
+    pub(crate) anchor: usize,
+    pub(crate) layer: String,
+    pub(crate) cell: PixelRect,
+    pub(crate) title: Option<PlacedRow>,
+    pub(crate) body: PlacedRow,
 }
 
-type PlacedRow = (
+pub(crate) type PlacedRow = (
     crate::layout::TextBlock,
     crate::render::backend::PlannedTextPlacement,
 );
+
+/// Borrowed authored Canvas prose roles. Even an explicitly empty title owns
+/// its own row; bare text has no title row.
+#[derive(Clone, Copy)]
+pub(crate) struct PanelProseRef<'a> {
+    pub(crate) title: Option<&'a crate::Text>,
+    pub(crate) body: &'a crate::Text,
+}
 
 /// Authored Canvas roles. Even an explicitly empty title owns its own row.
 #[derive(Clone)]
@@ -1091,11 +1100,24 @@ impl PanelProse {
         Ok(Self { title: None, body })
     }
 
+    pub(crate) fn as_ref(&self) -> PanelProseRef<'_> {
+        PanelProseRef {
+            title: self.title.as_ref(),
+            body: &self.body,
+        }
+    }
+
     pub(crate) fn validate_recipe_text(&self) -> crate::Result<()> {
         if let Some(title) = &self.title {
             title.validate_recipe_text("text panel title")?;
         }
         self.body.validate_recipe_text("text panel body")
+    }
+}
+
+impl<'a> PanelProseRef<'a> {
+    pub(crate) fn from_parts(title: Option<&'a crate::Text>, body: &'a crate::Text) -> Self {
+        Self { title, body }
     }
 }
 
@@ -5113,6 +5135,15 @@ impl Canvas {
                 crate::orchestrator::root::PlotIntrinsics::for_kind(plot.kind()),
             ))
         }))?;
+        for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
+            crate::operation::check()?;
+            let rails = crate::canvas::plot_rail::PlotRailSet::prepare(
+                registered.source,
+                registered,
+                &operation,
+            )?;
+            intrinsic.set_rails(rails)?;
+        }
         let mut requirements = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
             let topology = &topologies[index];
@@ -5120,6 +5151,7 @@ impl Canvas {
             node.canvas.foundational_text_requirements(
                 &request,
                 &plots,
+                &plot_intrinsics,
                 &topology.slots,
                 topology.shared_guide.as_ref(),
                 &node.prefix_address,
@@ -5130,6 +5162,7 @@ impl Canvas {
         crate::orchestrator::insets::append_text_requirements(
             &insets,
             &plots,
+            &plot_intrinsics,
             &text,
             &mut requirements,
             stage,
@@ -5368,7 +5401,7 @@ impl Canvas {
                 Some(PanelIntrinsics::Axis(intrinsic))
             } else if let Some(panel) = self.placements.text(index) {
                 Some(PanelIntrinsics::Text(
-                    text_panel::TextPanelIntrinsics::prepare(panel, request)?,
+                    text_panel::TextPanelIntrinsics::prepare(panel.as_ref(), request)?,
                 ))
             } else if let Some(element) = self.placements.element(index) {
                 Some(PanelIntrinsics::Element(
@@ -5417,6 +5450,10 @@ impl Canvas {
         &self,
         request: &crate::text::TextRequestContext<'_, '_>,
         plots: &[crate::orchestrator::registration::PlotRegistration<'_>],
+        plot_intrinsics: &[(
+            crate::orchestrator::registration::PlotOccurrenceId,
+            crate::orchestrator::root::PlotIntrinsics,
+        )],
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
         shared_guide: Option<&GuideSlot>,
         prefix_address: &crate::layout::ComponentAddress,
@@ -5563,7 +5600,7 @@ impl Canvas {
                 )?;
             }
             let Some(panel) = panel else { continue };
-            panel.append_census_requirements(
+            panel.as_ref().append_census_requirements(
                 request,
                 &root,
                 index,
@@ -5583,6 +5620,10 @@ impl Canvas {
                 .x_range_groups
                 .iter()
                 .any(|group| group.contains(&index));
+            let rails = plot_intrinsics
+                .iter()
+                .find(|(id, _)| id == &registered.scope.id)
+                .and_then(|(_, intrinsic)| intrinsic.rail_set());
             crate::layout::PreparedTextRequirement::append_plot(
                 Some(std::slice::from_ref(registered)),
                 registered.guide.descriptor.as_ref(),
@@ -5595,6 +5636,7 @@ impl Canvas {
                 filter_point_label_x_to_limits,
                 true,
                 Some(prepared_stage),
+                rails,
             )?;
         }
         crate::layout::PreparedTextRequirement::append_preference_metrics(
@@ -7358,7 +7400,7 @@ impl Canvas {
                 unreachable!("configured TextPanel retains prepared intrinsics");
             };
             match fit::outcome(TextPanelPlan::measure(
-                text_panel,
+                text_panel.as_ref(),
                 index,
                 cells[index].expect("configured TextPanel assignment"),
                 request,
@@ -7758,7 +7800,7 @@ impl Canvas {
                 .iter()
                 .filter(|panel| panel.anchor.0 < grid_len)
             {
-                self.render_plot_content(panel, prepared_root, measured, backend)?;
+                self.render_plot_content(panel, prepared_root, measured, backend, picking)?;
             }
             for panel in content.axes.iter().filter(|panel| panel.anchor < grid_len) {
                 if let Some(plan) = &panel.plan {
@@ -7911,7 +7953,13 @@ impl Canvas {
                         panel.extra_grid.as_ref(),
                         &mut clipped,
                     )?;
-                    self.render_plot_content(panel, prepared_root, measured, &mut clipped)?;
+                    self.render_plot_content(
+                        panel,
+                        prepared_root,
+                        measured,
+                        &mut clipped,
+                        picking,
+                    )?;
                 } else if let Some(panel) = free_axes.next_if(|panel| panel.anchor == index) {
                     if let Some(plan) = &panel.plan {
                         with_paint(&mut clipped, &owner, PaintRole::Axes, None, |backend| {
@@ -7969,6 +8017,7 @@ impl Canvas {
         root: &Root<'_>,
         measured: &MeasuredOwnedPlan,
         backend: &mut dyn Backend,
+        picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
         use crate::decorations::apply;
         let plot = self.placements.plot(panel.anchor.0).ok_or_else(|| {
@@ -7989,7 +8038,7 @@ impl Canvas {
             })?;
         }
         for rail in &panel.plot.rails {
-            rail.panel.paint(backend, owner)?;
+            rail.panel.paint(backend, &rail.owner, picking)?;
         }
         with_paint(backend, owner, PaintRole::Prose, None, |backend| {
             with_layer(backend, &panel.prose_layer, |backend| {
@@ -8002,6 +8051,7 @@ impl Canvas {
             &panel.plot.plot_id,
             panel.plot.result.layout.projection.panel_box(),
             backend,
+            picking,
         )
     }
 

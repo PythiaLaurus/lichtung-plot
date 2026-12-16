@@ -139,6 +139,8 @@ impl OwnerInfo {
                 .transpose()?,
             shared: self.shared,
             canvas_occurrence: self.canvas_occurrence,
+            component_rail: self.component_rail,
+            plot_occurrence: self.plot_occurrence,
             alpha_guide: self.alpha_guide.clone(),
             matrix_variable: self.matrix_variable.clone(),
             scope: self
@@ -170,6 +172,8 @@ impl OwnerInfo {
                 .transpose()?,
             shared: false,
             canvas_occurrence: None,
+            component_rail: None,
+            plot_occurrence: None,
             alpha_guide: None,
             matrix_variable: None,
             scope: None,

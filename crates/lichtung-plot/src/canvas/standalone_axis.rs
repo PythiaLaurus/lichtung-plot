@@ -68,6 +68,8 @@ fn standalone_owner() -> OwnerInfo {
         original_facet: None,
         shared: false,
         canvas_occurrence: None,
+        component_rail: None,
+        plot_occurrence: None,
         scope: None,
         alpha_guide: None,
         matrix_variable: None,
