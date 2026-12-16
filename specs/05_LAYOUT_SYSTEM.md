@@ -2984,11 +2984,11 @@ anchors, covered cells of spanning panels, non-Plot targets, and unsupported
 sources with explicit errors rather than silent degradation or placeholders.
 
 Borrowed panel axes support primary continuous numeric, temporal and
-categorical axes (`AxisRef::X` or `AxisRef::Y`) plus ordinary numeric
-secondary axes (`AxisRef::secondary(side, index)`) on single-panel ordinary
-Cartesian coordinate `Plot`s inside `Canvas::grid`, `Canvas::split`, or
-free-panel placements, including categorical `Bar` suppliers without a direct
-numeric X column.
+categorical axes (`AxisRef::X` or `AxisRef::Y`) plus ordinary numeric and
+temporal secondary axes (`AxisRef::secondary(side, index)`) on single-panel
+ordinary Cartesian coordinate `Plot`s inside `Canvas::grid`, `Canvas::split`,
+or free-panel placements, including categorical `Bar` suppliers without a
+direct numeric X column.
 Numeric axes retain automatic ticks, explicit/rich `exact` ticks, function and
 multiplicative locators, major and minor tick bands, logarithmic and custom
 scales, reversed direction, axis breaks, numeric units and explanations, and
@@ -3002,24 +3002,30 @@ boolean, integer, string and tuple keys), final category order, aliases,
 category label selection eligibility, every tick mark, native ordered band
 centers and directed page-origin projection without treating categories as
 numeric values.
-Numeric secondary axes support both `Converted` unit transforms (including
-decreasing affine mappings, reciprocal mappings, and application transform
-functions) and `Independent` numeric axes with reversed direction, nonlinear
-scales and open breaks as supported by the supplier. Side-relative zero-based
-indices preserve multiple declarations on one side, including hidden
+Secondary axes support `Converted` unit transforms (including decreasing
+affine mappings, reciprocal mappings when the primary domain admits them, and
+application transform functions, on either numeric or temporal continuous
+primaries), `Independent` numeric axes (with reversed direction, nonlinear
+scales, open breaks, and inherited rich `Text` exact ticks), and `Independent`
+temporal axes (`Date`, `Timestamp` with exact nanoseconds, timezone, offset and
+DST fold, and `Duration`, with reversed direction, generated or exact rich
+ticks, and temporal context notes as supported by the supplier). Side-relative
+zero-based indices preserve multiple declarations on one side, including hidden
 declarations, and reject missing indices. Borrowing reuses the supplier's
-effective same-round title, major/minor labels, explanations and units,
-original operands and source slots, visibility and part rules, source tick
-kind, and frozen mapping (scaled range, direction and break map), then
+effective same-round title, major/minor labels (retaining rich `Text` trees and
+empty-label gaps), explanations, units, temporal context note, original
+operands/temporal values and source slots, visibility and part rules, source
+tick kind, and frozen mapping (scaled range, direction and break map), then
 re-projects and re-measures on the destination panel span without re-running
 transform, scale, locator or formatter callbacks or deriving positions from
 supplier pixels. Converted secondary labels and picked values remain in the
 secondary axis's own quantity rather than the transformed primary quantity.
 The destination axis and `Ticks::major`/`Ticks::minor` bands retain the original
-`AxisRef::secondary(side, index)` for text targets, tick-band faces and
-`GuideHit::AxisTick` hits; title-override and independent part switches follow
-the ordinary borrowed-axis rules. Temporal secondary axes (including inherited
-temporal primary sources), secondary inherited rich exact ticks, converted
+`AxisRef::secondary(side, index)` for text targets, tick-band faces, temporal
+context ownership and `GuideHit::AxisTick` hits; title-override and independent
+part switches follow the ordinary borrowed-axis rules. Temporal options on
+non-temporal secondary axes, numeric exact ticks or nonlinear numeric scales on
+temporal secondary axes, minor bands on temporal secondary axes, converted
 secondary axes on categorical primaries, floating axes, `Matrix`, `Marginal`,
 faceted plots, non-Cartesian coordinate systems, and specialized grid families
 are rejected with explicit errors.
@@ -3080,12 +3086,13 @@ retained and emitted in declaration order without merging.
 
 Supported sources are standalone continuous numeric `Axis` declarations and
 borrowed primary continuous numeric, temporal or categorical panel axes
-(`Axis::from_panel(path, AxisRef::X | AxisRef::Y)`) plus ordinary numeric
-secondary panel axes (`AxisRef::secondary(side, index)`, converted or
-independent), on both standalone `Plot`s and `Plot`s inside `Canvas::grid`,
-`Canvas::split`, or free-panel placements. Secondary gridlines reuse the
-supplier's frozen scaled range, direction, breaks and original major/minor
-tick coordinates with no transform, scale, locator or formatter re-execution.
+(`Axis::from_panel(path, AxisRef::X | AxisRef::Y)`) plus ordinary numeric and
+temporal secondary panel axes (`AxisRef::secondary(side, index)`, converted or
+independent, including inherited rich exact ticks), on both standalone `Plot`s
+and `Plot`s inside `Canvas::grid`, `Canvas::split`, or free-panel placements.
+Secondary gridlines reuse the supplier's frozen scaled range, direction, breaks
+and original major/minor or temporal tick coordinates with no transform, scale,
+locator or formatter re-execution.
 Categorical gridlines reuse the supplier's complete ordered native band centers
 and projected directed page-origin positions, including ticks whose labels are
 omitted by category label selection. Same-panel self-reference accepts
@@ -3110,12 +3117,14 @@ same context (including combining `GridLines::major(&axis)` and
 panel axes). Hidden source axes (`AxisOptions::visible(false)`) still validate
 scientific and path contracts and suppress default major gridlines when
 declared as major, while drawing nothing and invoking no callbacks. Explicit
-diagnostics reject temporal or categorical `GridLines::minor`,
-`GridLines::minor` without enabled numeric `MinorTicks` (even when hidden),
-temporal secondary or floating axes, faceted or non-Cartesian target Plots,
-specialized grid families (`Heatmap`, `Matrix`, `Marginal`, `Beeswarm`,
-`Waterfall`, `Drawing`), non-root `PanelPath` on a standalone `Plot`, multi-step
-subpaths, covered cells, dangling anchors, and non-Plot targets.
+diagnostics reject temporal or categorical `GridLines::minor` (primary or
+secondary), `GridLines::minor` without enabled numeric `MinorTicks` (even when
+hidden), temporal options on non-temporal secondary axes, numeric exact ticks
+or nonlinear numeric scales on temporal secondary axes, floating axes, faceted
+or non-Cartesian target Plots, specialized grid families (`Heatmap`, `Matrix`,
+`Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath` on a
+standalone `Plot`, multi-step subpaths, covered cells, dangling anchors, and
+non-Plot targets.
 
 ##### Python axis windows
 
