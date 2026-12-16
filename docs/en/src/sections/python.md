@@ -79,6 +79,21 @@ unnamed free panels work alongside grid/split panels; `RectRef.panel(path)` in
 rectangle. Existing grid panel calls, named templates and image options remain,
 while mixed or invalid forms fail explicitly.
 
+`canvas.subgrid(row, column, child, *, row_span=1, column_span=1)` places a
+nested `Canvas` at a grid anchor and returns the same canvas; `canvas.panel`
+also accepts a child `Canvas` in the same grid, spanning, named/overwrite and
+free-`rect` forms as `Plot` (rejecting image options). Insertion captures a
+snapshot of the child's current declarations, callback roots and projection
+roots without a live alias; copies, overwrites and failed or re-entrant edits
+stay independent and atomic, and frozen outputs keep only effective custom
+projection roots. Address nested panels with full prefixed `PanelPath` values
+(so sibling subgrids may reuse local names) in `LayoutReport.rect`,
+`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Native
+nested-Canvas restrictions remain unchanged: standalone/borrowed axes,
+authored or shared legends, headers/row titles, range/scale groups, fixed or
+frozen panels, Matrix/Marginal/faceted plots, chart `GridLines`, recipes and
+nested element access reject explicitly.
+
 `coordinates.Ticks.major(axis)` and `Ticks.minor(axis)` capture standalone
 major/minor tick bands (with `show_labels(bool)`) for Canvas panels.
 `coordinates.Axis.from_panel(path, axis)` borrows a placed Plot's primary

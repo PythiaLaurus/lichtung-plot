@@ -410,6 +410,20 @@ def owner_contract(destination: str) -> None:
     assert_type(PanelPath.root().panel("overview"), PanelPath)
     assert_type(canvas.range_group("x", ["overview", (0, 1)]), Canvas)
     assert_type(canvas.panel("overview", plot, overwrite=True), Canvas)
+    child = Canvas.grid(1, 2)
+    assert_type(canvas.subgrid(0, 0, child), Canvas)
+    assert_type(canvas.subgrid(0, 0, child, row_span=1, column_span=2), Canvas)
+    assert_type(canvas.panel(0, 0, child, row_span=1, column_span=2, overwrite=True), Canvas)
+    assert_type(canvas.panel("overview", child, overwrite=True), Canvas)
+    assert_type(canvas.panel("overview", plot=child, overwrite=True), Canvas)
+    assert_type(free.panel(child, rect=fraction, name="sub"), Canvas)
+    assert_type(free.panel(child, rect=(0.0, 0.0, 0.5, 0.5)), Canvas)
+    assert_type(PanelPath.root().panel("overview").panel("inner"), PanelPath)
+    canvas.subgrid(0, 0, plot)  # type: ignore[arg-type]
+    canvas.subgrid(0, 0, child, overwrite=True)  # type: ignore[call-arg]
+    canvas.panel(0, 0, child, fit="contain")  # type: ignore[call-overload]
+    free.panel(child, rect=fraction, overwrite=True)  # type: ignore[call-overload]
+    free.panel(child, rect=fraction, width=20.0)  # type: ignore[call-overload]
     assert_type(canvas.panel(0, 1, title="Notes", body="Text"), Canvas)
     assert_type(canvas.reserve(0, 1, min_width=160., min_height=96.), Canvas)
     with Theme.context(Theme.nature()):

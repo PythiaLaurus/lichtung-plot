@@ -63,6 +63,17 @@ Canvas。有名与无名自由板可与 grid／split 同画面使用；`Output.l
 `RectRef.panel(path)` 给出冻结实测的 `Rect`，区别于作者声明的矩形。原网格面板调用、
 具名模板和图片选项保持不变，混用或非法输入会明确报错。
 
+`canvas.subgrid(row, column, child, *, row_span=1, column_span=1)` 在网格锚点
+放入嵌套 `Canvas` 并返回原画布；`canvas.panel` 也以与 `Plot` 相同的网格、跨度、
+按名覆盖和自由 `rect` 形式接受子 `Canvas`（拒绝图片选项）。插入时捕获子画布
+当时的真实声明、回调根与 projection roots，不保留活别名；复制、覆盖释放、GC、
+重入与失败均保持独立与原子性，冻结输出只保留生效的自定义 projection roots。
+在 `LayoutReport.rect`、`Output.text_metrics`、`PickFrame.project`／
+`unproject` 与拾取命中中使用完整带前缀的 `PanelPath`，同级子网格可复用相同
+局部名称。原生嵌套限制保持不变：独立／借用轴、自绘或共享图例、表头／行标题、
+跨面板 range／scale group、固定／冻结面板、Matrix／Marginal／分面图、图表
+`GridLines`、配方捕获及嵌套元素访问均显式拒绝。
+
 `coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
 面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）。
 `coordinates.Axis.from_panel(path, axis)` 借用已放置 Plot 的主数值轴，路径可为锚点名、

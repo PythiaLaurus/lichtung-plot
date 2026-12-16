@@ -133,6 +133,18 @@ distinct from the authored rectangle. Existing grid panel forms, named templates
 and image options remain; mixed keywords and invalid rects, names, shapes,
 booleans, non-finite/non-positive values and unknown set paths fail explicitly.
 
+`canvas.subgrid(row, column, child, *, row_span=1, column_span=1)` nests a
+child `Canvas` at a grid anchor and returns the same Canvas; `canvas.panel`
+accepts a child `Canvas` in the same grid, spanning, named/overwrite and
+free-`rect` forms as `Plot` while rejecting image options. Insertion snapshots
+the child's current declarations, callback roots and projection roots without
+a live alias; copies, overwrites, GC, re-entrant edits and failures stay
+independent and atomic, and frozen outputs retain only effective custom
+projection roots. Use complete prefixed `PanelPath` values for nested
+`layout_report`, `text_metrics`, picking and `project`/`unproject`; native
+nested-Canvas restrictions (including unsupported child content, recipes and
+nested element access) remain explicit errors.
+
 `with Theme.context(theme): ...` sets the default for new figures in that
 Python context. Plot and Canvas expose separate `theme` and `default_theme`
 slots with matching getters; either can be cleared using `None`. A child

@@ -1,4 +1,4 @@
-//! Canvas captures native configurations, never external Python Plot objects.
+//! Canvas captures native configurations, never external Python Plot or Canvas objects.
 
 use std::sync::Arc;
 
@@ -262,6 +262,15 @@ impl PyCanvasOwner {
     fn current_native(slf: &Bound<'_, Self>) -> PyResult<Arc<Canvas>> {
         let owner = slf.try_borrow()?;
         native_snapshot(owner.native.as_ref())
+    }
+
+    fn capture_nested_canvas(
+        py: Python<'_>,
+        canvas: &Bound<'_, Self>,
+    ) -> PyResult<(PanelContent, CallbackRoots, CallbackRoots)> {
+        let (child, roots, proj) = canvas.try_borrow()?.snapshot_split(py)?;
+        let content = PanelContent::try_from(child.as_ref()).map_err(crate::native_error)?;
+        Ok((content, roots, proj))
     }
 
     fn panel_anchor(canvas: &Canvas, panel: &PanelPath) -> Option<PanelAnchor> {
@@ -681,6 +690,23 @@ impl PyCanvasOwner {
         Self::place_content(slf, expected, target, content, roots, proj, overwrite)
     }
 
+    #[pyo3(signature = (target, canvas, *, row_span, column_span, overwrite=false))]
+    fn panel_canvas(
+        slf: &Bound<'_, Self>,
+        target: &Bound<'_, PyAny>,
+        canvas: &Bound<'_, Self>,
+        row_span: &Bound<'_, PyAny>,
+        column_span: &Bound<'_, PyAny>,
+        overwrite: bool,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let row_span = crate::input::numeric_argument(row_span)?;
+        let column_span = crate::input::numeric_argument(column_span)?;
+        let target = PanelTarget::parse(target, row_span, column_span)?;
+        let (content, roots, proj) = Self::capture_nested_canvas(slf.py(), canvas)?;
+        Self::place_content(slf, expected, target, content, roots, proj, overwrite)
+    }
+
     #[pyo3(signature = (target, title, body, unset, *, row_span=1, column_span=1, overwrite=false))]
     #[expect(
         clippy::too_many_arguments,
@@ -787,6 +813,27 @@ impl PyCanvasOwner {
         let target = PanelTarget::free(rect, name)?;
         let (plot, roots, projection_roots) = plot.try_borrow()?.snapshot_split(slf.py())?;
         let content = all_families!(call_configs, plot.as_ref(), config => PanelContent::from(&config.native));
+        Self::place_content(
+            slf,
+            expected,
+            target,
+            content,
+            roots,
+            projection_roots,
+            false,
+        )
+    }
+
+    #[pyo3(signature=(canvas, rect, name=None))]
+    fn panel_free_canvas(
+        slf: &Bound<'_, Self>,
+        canvas: &Bound<'_, Self>,
+        rect: &Bound<'_, PyAny>,
+        name: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let target = PanelTarget::free(rect, name)?;
+        let (content, roots, projection_roots) = Self::capture_nested_canvas(slf.py(), canvas)?;
         Self::place_content(
             slf,
             expected,

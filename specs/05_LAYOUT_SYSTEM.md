@@ -2799,7 +2799,7 @@ callbacks remain only with declarations/preparation; copies, failed edits and
 previously frozen outputs keep their independent snapshots. Nested facets are
 not exposed by this Python free-panel entry point.
 
-#### Nested Canvas and subgrid panels (Rust)
+#### Nested Canvas and subgrid panels
 
 `Canvas::panel(row, column, child)?`, `Canvas::panel_span(row, column,
 row_span, column_span, child)?`, `Canvas::subgrid(row, column, child)?`,
@@ -2850,6 +2850,22 @@ Matrix/Marginal/faceted plots, and chart `GridLines`. Canvas recipe capture
 content explicitly; element access/editing through a nested Canvas path is not
 yet exposed and rejects explicitly. Existing root-only paths, plots, picking,
 fonts and free-panel behavior are unchanged.
+
+Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
+row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`
+with the same grid, spanning, named/overwrite and free-rect forms as `Plot`.
+Insertion snapshots the child Canvas's current native declarations, callback
+roots and projection roots with no live alias (rejecting non-`Canvas` in
+`subgrid` and image options or mixed keywords in `panel`). Copies keep
+independent root references, grid overwrites retire evicted nested anchors
+(including covered spans) without affecting free panels, cyclic callbacks stay
+GC-collectable, re-entrant parent edits and unsupported native structures fail
+atomically, and frozen outputs (including direct publication terminals) retain
+only effective custom projection roots. Full prefixed `PanelPath` selectors
+distinguish repeated local names across `LayoutReport.rect`,
+`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Native
+unsupported nested-Canvas boundaries (including recipes and nested element
+access) remain unchanged.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 
