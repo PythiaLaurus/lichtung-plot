@@ -5620,10 +5620,14 @@ impl Canvas {
                 .x_range_groups
                 .iter()
                 .any(|group| group.contains(&index));
-            let rails = plot_intrinsics
-                .iter()
-                .find(|(id, _)| id == &registered.scope.id)
-                .and_then(|(_, intrinsic)| intrinsic.rail_set());
+            let intrinsic = plot_intrinsics
+                .get(registered.scope.id.slot)
+                .filter(|(id, _)| id == &registered.scope.id)
+                .map(|(_, intrinsic)| intrinsic)
+                .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
+            let rails = intrinsic.rail_set().ok_or_else(|| {
+                Error::Render("Plot component rail declarations were not prepared".into())
+            })?;
             crate::layout::PreparedTextRequirement::append_plot(
                 Some(std::slice::from_ref(registered)),
                 registered.guide.descriptor.as_ref(),
@@ -5636,7 +5640,7 @@ impl Canvas {
                 filter_point_label_x_to_limits,
                 true,
                 Some(prepared_stage),
-                rails,
+                Some(rails),
             )?;
         }
         crate::layout::PreparedTextRequirement::append_preference_metrics(

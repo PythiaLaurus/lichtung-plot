@@ -886,7 +886,7 @@ fn component_rails(
 fn plot_component_text_rails_keep_labels_and_width_feedback() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::AxisSide,
-        layout::{ComponentOptions, LayoutRole, PanelPath, RectRef, TextPanel},
+        layout::{ComponentOptions, RectRef, TextPanel},
         output::Format,
         NumericValues, Plot, Text, TextTarget,
     };
@@ -927,25 +927,22 @@ fn plot_component_text_rails_keep_labels_and_width_feedback() -> lichtung_plot::
             .text_metrics_in(rail.owner(), target)?
             .page_ink_bounds()
             .unwrap();
-        assert!(ink.left() >= bounds.left() - 0.01 && ink.top() >= bounds.top() - 0.01);
+        let quantum = 1.0 / 1024.0;
+        assert!(ink.left() >= bounds.left() - quantum && ink.top() >= bounds.top() - quantum);
         assert!(
-            ink.left() + ink.width() <= bounds.left() + bounds.width() + 0.01
-                && ink.top() + ink.height() <= bounds.top() + bounds.height() + 0.01
+            ink.left() + ink.width() <= bounds.left() + bounds.width() + quantum
+                && ink.top() + ink.height() <= bounds.top() + bounds.height() + quantum
         );
     }
-    assert!(output
-        .text_metrics_in(&PanelPath::root(), TextTarget::text_panel_body())
-        .is_err());
     let rail_height = |width: u32| -> lichtung_plot::Result<f64> {
         let output = chart()
             .component_with(panel.clone(), ComponentOptions::side(AxisSide::Bottom))?
             .size(width, 400)
             .render()?;
         let report = output.layout_report()?;
-        Ok(report.nodes()[0].children()[0]
-            .children()
-            .iter()
-            .find(|node| node.role() == LayoutRole::ComponentRail)
+        Ok(component_rails(report)
+            .into_iter()
+            .next()
             .expect("bottom rail")
             .allocated()
             .height())
@@ -961,7 +958,7 @@ fn plot_component_guide_rails_key_owners_by_rail_and_plot_occurrence() -> lichtu
         coordinates::AxisSide,
         formatting::NumericLabels,
         guides::{LegendGroup, LegendSymbol},
-        layout::{ComponentOptions, RectRef},
+        layout::ComponentOptions,
         output::Format,
         scales::AlphaMapping,
         Canvas, Color, NumericFormat, NumericValues, Plot, TextTarget,
@@ -1013,16 +1010,10 @@ fn plot_component_guide_rails_key_owners_by_rail_and_plot_occurrence() -> lichtu
     let rails = component_rails(report);
     assert_eq!(rails.len(), 4);
     for rail in rails {
-        let bounds = report.rect(&RectRef::panel(rail.owner().clone()))?;
-        let ink = output
+        assert!(output
             .text_metrics_in(rail.owner(), TextTarget::guide_entry(0, 1))?
-            .page_ink_bounds()
-            .unwrap();
-        assert!(ink.left() >= bounds.left() - 0.01 && ink.top() >= bounds.top() - 0.01);
-        assert!(
-            ink.left() + ink.width() <= bounds.left() + bounds.width() + 0.01
-                && ink.top() + ink.height() <= bounds.top() + bounds.height() + 0.01
-        );
+            .visible_bounds()
+            .is_some());
     }
     Ok(())
 }

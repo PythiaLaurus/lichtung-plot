@@ -343,11 +343,14 @@ pub(crate) fn append_text_requirements(
             .get(slot)
             .filter(|plot| plot.scope.id == level.plot_id)
             .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?;
-        let rails = plot_intrinsics
+        let intrinsic = plot_intrinsics
             .get(slot)
             .filter(|(id, _)| id == &level.plot_id)
-            .and_then(|(_, intrinsic)| intrinsic.rail_set())
-            .ok_or_else(|| Error::Render("prepared inset plot intrinsic scope missing".into()))?;
+            .map(|(_, intrinsic)| intrinsic)
+            .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
+        let rails = intrinsic.rail_set().ok_or_else(|| {
+            Error::Render("Plot component rail declarations were not prepared".into())
+        })?;
         let request = TextRequestContext::new(&registered.appearance, text);
         let slice = std::slice::from_ref(registered);
         crate::layout::PreparedTextRequirement::append_plot(

@@ -749,9 +749,19 @@ pub(super) fn complete_plot_root<'src>(
             intrinsic.set_rails(rails)?;
         }
     }
-    let rails = plot_intrinsics
-        .first()
-        .and_then(|(_, intrinsic)| intrinsic.rail_set());
+    let rails = match &composition {
+        PreparedComposition::Single { plot_id } => {
+            let intrinsic = plot_intrinsics
+                .get(plot_id.slot)
+                .filter(|(id, _)| id == plot_id)
+                .map(|(_, intrinsic)| intrinsic)
+                .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
+            Some(intrinsic.rail_set().ok_or_else(|| {
+                Error::Render("Plot component rail declarations were not prepared".into())
+            })?)
+        }
+        PreparedComposition::Facets(_) | PreparedComposition::Canvas(_) => None,
+    };
     let mut requirements = crate::layout::foundational_plot_requirements(
         Some(&plots[..parent_count]),
         root_guide.as_ref(),
