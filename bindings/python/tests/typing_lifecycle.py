@@ -277,19 +277,32 @@ def guide_panel_contract(guide: GuideHit) -> None:
         "entries", field=True, channel=ScaleChannel.POINT_COLOR,
     ).entry((True, 1))
     assert_type(reference, LegendRef)
-    assert_type(LegendRef.group("alpha", fields=("site", True)).alpha_sample(1), LegendRef)
+    assert_type(
+        LegendRef.group(
+            "alpha", fields=("site", True), target="fill", unit="bin", domain=(0.0, 10.0),
+        ).alpha_sample(1),
+        LegendRef,
+    )
+    assert_type(LegendRef.group("colorbar", domain=(0, 1)), LegendRef)
     assert_type(LegendRef.group("alpha").alpha_interval(None, 2.5), LegendRef)
     assert_type(LegendRef.group("entries").entry_pair([(True, 1), ("site", "A")]), LegendRef)
     assert_type(reference.kind, Literal["entries", "swatches", "colorbar", "alpha"])
     assert_type(reference.field_key, RawKey | None)
     assert_type(reference.fields_keys, tuple[RawKey, ...] | None)
     assert_type(reference.channel_value, ScaleChannel | None)
+    assert_type(reference.target_value, Literal["point", "line", "fill"] | None)
+    assert_type(reference.unit_value, Literal["observation", "series", "aggregate", "bin", "single"] | None)
+    assert_type(reference.domain_bounds, tuple[float, float] | None)
     assert_type(reference.entry_value, RawKey | None)
     assert_type(reference.entry_pairs, tuple[tuple[RawKey, RawKey], ...] | None)
     assert_type(reference.alpha_sample_value, RawKey | None)
     assert_type(reference.alpha_interval_bounds, tuple[float | None, float | None] | None)
     LegendRef.group("bad")  # type: ignore[arg-type]
     LegendRef.group("entries", channel="point_color")  # type: ignore[arg-type]
+    LegendRef.group("alpha", target="bad")  # type: ignore[arg-type]
+    LegendRef.group("alpha", unit="bad")  # type: ignore[arg-type]
+    LegendRef.group("colorbar", domain=[0.0, 1.0])  # type: ignore[arg-type]
+    LegendRef.group("colorbar", domain=(0.0,))  # type: ignore[arg-type]
     assert_type(LegendGroup.entries([entry, reference]), LegendGroup)
     page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2)
     assert_type(page.name_panel(0, 0, "key").panel("key", keys, overwrite=True), Canvas)
