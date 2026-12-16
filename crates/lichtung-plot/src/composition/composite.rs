@@ -59,7 +59,7 @@ pub(crate) struct FrozenComposition {
 impl FrozenComposition {
     fn new(source: FixedSource) -> Result<Self> {
         let (base, original) = match source {
-            FixedSource::Frozen(output) => {
+            FixedSource::Frozen { output, .. } => {
                 if let Some(composition) = output.scene().composition() {
                     return Ok(composition.clone());
                 }
@@ -122,6 +122,8 @@ impl FrozenComposition {
         &self,
         point: &crate::layout::ProjectedPosition,
         panel: Option<&crate::layout::PanelPath>,
+        x_axis: Option<&crate::coordinates::AxisRef>,
+        y_axis: Option<&crate::coordinates::AxisRef>,
     ) -> Result<(f64, f64)> {
         operation::checkpoint()?;
         let registry = self.base_drawn_registry().ok_or_else(|| {
@@ -140,7 +142,7 @@ impl FrozenComposition {
         };
         let css = match point {
             crate::layout::ProjectedPosition::Data(position) => {
-                resolve_panel(panel)?.project_position_css(position)?
+                resolve_panel(panel)?.project_position_css(position, x_axis, y_axis)?
             }
             crate::layout::ProjectedPosition::Text(position) => {
                 let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
@@ -164,7 +166,13 @@ impl FrozenComposition {
                     }
                     (css_x, css_y)
                 } else {
-                    resolve_panel(panel)?.project_text_coordinates_css(x, y, self.original)?
+                    resolve_panel(panel)?.project_text_coordinates_css(
+                        x,
+                        y,
+                        self.original,
+                        x_axis,
+                        y_axis,
+                    )?
                 }
             }
         };
@@ -221,7 +229,7 @@ impl FrozenComposition {
                     .transpose()?;
                 let content = item.prepare(
                     |reference| self.rect(reference),
-                    |point, panel| self.project_point(point, panel),
+                    |point, panel, x_axis, y_axis| self.project_point(point, panel, x_axis, y_axis),
                     parent_theme,
                     self.report(),
                     self.base_drawn_registry(),
@@ -577,7 +585,7 @@ pub(crate) fn append_slot_placements<'a>(
     items: impl IntoIterator<Item = (Placement, &'a crate::Theme)>,
 ) -> Result<crate::scene::RenderedScene> {
     prepare_scene(
-        FixedSource::Frozen(base),
+        FixedSource::frozen(base),
         items.into_iter().map(|(item, parent)| (item, Some(parent))),
         ComposeOptions::default(),
     )

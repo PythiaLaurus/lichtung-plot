@@ -97,12 +97,14 @@ pub(crate) struct AuthoredElementsSnapshot {
 }
 
 /// Owned reference-identity context used when emitting exact `PickFrame` entries.
-pub(crate) type PickRefContext<'a> = (
-    &'a crate::data::InstanceId,
-    &'a crate::data::InstanceId,
-    &'a crate::layout::PanelPath,
-    &'a crate::layout::PanelPath,
-);
+#[derive(Clone, Copy)]
+pub(crate) struct PickRefContext<'a> {
+    pub(crate) root: &'a crate::data::InstanceId,
+    pub(crate) ancestors: &'a crate::elements::AncestorChain,
+    pub(crate) placement: &'a crate::data::InstanceId,
+    pub(crate) declaring_panel: &'a crate::layout::PanelPath,
+    pub(crate) active_panel: &'a crate::layout::PanelPath,
+}
 
 impl AuthoredElementsSnapshot {
     /// Measure and freeze all attached authored layers on `source` in current `layer_draw_order`.
@@ -129,13 +131,13 @@ impl AuthoredElementsSnapshot {
         geometry: &mut GeometrySnapshot,
     ) -> Result<Option<Self>> {
         let added = source.added_layers_spec();
-        if let (Some(op), Some((_, _, _, panel_path))) = (operation, pick_ref) {
+        if let (Some(op), Some(ctx)) = (operation, pick_ref) {
             if let Ok(mut guard) = op.drawn_collector.lock() {
-                guard.reset_panel_authored(panel_path);
+                guard.reset_panel_authored(ctx.active_panel);
             }
             if let Some(pick_arc) = &op.pick_collector {
                 if let Ok(mut guard) = pick_arc.lock() {
-                    guard.reset_panel_authored(panel_path);
+                    guard.reset_panel_authored(ctx.active_panel);
                 }
             }
         }
@@ -143,12 +145,20 @@ impl AuthoredElementsSnapshot {
             return Ok(None);
         }
         let default_panel_path = crate::layout::PanelPath::root();
-        let (root, placement, declaring_panel, active_panel) = pick_ref.unwrap_or((
-            &source.identity,
-            &source.identity,
-            &default_panel_path,
-            &default_panel_path,
-        ));
+        let ctx = pick_ref.unwrap_or(PickRefContext {
+            root: &source.identity,
+            ancestors: &crate::elements::AncestorChain::EMPTY,
+            placement: &source.identity,
+            declaring_panel: &default_panel_path,
+            active_panel: &default_panel_path,
+        });
+        let (root, ancestors, placement, declaring_panel, active_panel) = (
+            ctx.root,
+            ctx.ancestors,
+            ctx.placement,
+            ctx.declaring_panel,
+            ctx.active_panel,
+        );
         let resolved = std::cell::RefCell::new(std::collections::HashMap::new());
         let sec_mapper = |axis: &AxisRef, horiz: bool| -> Result<Rc<SecondaryProjection>> {
             let AxisRef::Secondary { side, index } = axis else {
@@ -258,6 +268,7 @@ impl AuthoredElementsSnapshot {
         let capturing_drawn = operation.is_some() && pick_ref.is_some();
         let owner = label_ops::Scope {
             root,
+            ancestors,
             placement,
             declaring_panel,
         };
@@ -619,6 +630,7 @@ impl AuthoredElementsSnapshot {
                     if let Ok(mut refs) = crate::elements::ops::query_elements(
                         &owned,
                         &owned.identity,
+                        &crate::elements::AncestorChain::EMPTY,
                         &owned.identity,
                         &crate::layout::PanelPath::root(),
                         &crate::layout::PanelPath::root(),
@@ -628,13 +640,13 @@ impl AuthoredElementsSnapshot {
                         if let Some(primary_ref) = refs.pop() {
                             if let Ok(drawn) = rendered.drawn_element(&primary_ref) {
                                 return Ok(match drawn.to_output()? {
-                                    Some(out) => FixedSource::Frozen(out),
+                                    Some(out) => FixedSource::frozen(out),
                                     None => FixedSource::Empty,
                                 });
                             }
                         }
                     }
-                    return Ok(FixedSource::Frozen(rendered));
+                    return Ok(FixedSource::frozen(rendered));
                 }
                 if let Some(req) = constraint {
                     owned.set_sizing_request(req);
@@ -642,7 +654,7 @@ impl AuthoredElementsSnapshot {
                 let scene = crate::orchestrator::render_scene(
                     crate::orchestrator::root::RootSource::Plot(&owned),
                 )?;
-                return Ok(FixedSource::Frozen(crate::Output::new(scene)));
+                return Ok(FixedSource::frozen(crate::Output::new(scene)));
             }
         }
         let is_read_elem = match &snapshot {
@@ -711,7 +723,7 @@ impl AuthoredElementsSnapshot {
             let scene = crate::orchestrator::render_scene(
                 crate::orchestrator::root::RootSource::Plot(&desc),
             )?;
-            return Ok(FixedSource::Frozen(crate::Output::new(scene)));
+            return Ok(FixedSource::frozen(crate::Output::new(scene)));
         }
 
         let resolved_theme = match parent_theme {
@@ -753,6 +765,100 @@ impl AuthoredElementsSnapshot {
         prepare_standalone_authored_layer(&layer, &frame, panel_clip, &resolved_theme, viewport)
     }
 
+    /// Prepare one standalone local responsive `Element` group through the same
+    /// local component intrinsics, measurement, capture, font sealing and frozen
+    /// output path used by Canvas local Element panels.
+    pub(crate) fn prepare_standalone_responsive_element(
+        element: Element,
+        constraint: Option<crate::layout::RootRequest>,
+        parent_theme: Option<&crate::Theme>,
+    ) -> Result<crate::composition::FixedSource> {
+        use crate::composition::FixedSource;
+        if !element_is_standalone_local(&element) {
+            return Err(Error::Data(
+                "responsive Element group layout requires an unhosted standalone local Element group"
+                    .into(),
+            ));
+        }
+        let source = crate::canvas::element_panel::ElementPanelSource::new(element)?;
+        let resolved_theme = match parent_theme {
+            Some(theme) => theme.resolve()?,
+            None => crate::Theme::publication().resolve()?,
+        };
+
+        let prepared = crate::layout::kernel::prepare_only(|prepared_stage| {
+            let text = crate::text::TextService::default();
+            let operation = prepared_stage.operation();
+            let mut requirements = Vec::new();
+            let body_address = crate::layout::ComponentAddress::root()
+                .child(crate::layout::AddressRole::SpecializedInterior, 0)?;
+            collect_local_authored_layer_text_requirements(
+                &source.layer,
+                &resolved_theme,
+                &body_address,
+                &mut requirements,
+                prepared_stage,
+            )?;
+            let census = if requirements.is_empty() {
+                None
+            } else {
+                Some(text.prepare_font_environment_from_requirements(
+                    requirements,
+                    prepared_stage,
+                    "prepared standalone responsive text census",
+                )?)
+            };
+            Ok(PreparedStandaloneContent {
+                operation,
+                text,
+                census,
+            })
+        })?;
+
+        crate::operation::phase(crate::errors::OperationPhase::Layout)?;
+        let request = TextRequestContext::new(&resolved_theme, &prepared.text);
+        let intrinsic = crate::canvas::element_panel::ElementPanelIntrinsics::prepare(
+            &source,
+            &request,
+            &prepared.operation,
+        )?;
+        if !intrinsic.is_responsive() {
+            return Ok(FixedSource::Empty);
+        }
+        let viewport = intrinsic.responsive_viewport();
+        let local_origin = viewport.map_or((0.0, 0.0), |vp| (vp.left(), vp.top()));
+        let constraints = standalone_responsive_constraints(constraint, viewport)?;
+        let scope = fit::FitScope::root();
+        let plan = match intrinsic.measure_plan(constraints, &scope, &request)? {
+            fit::FitOutcome::Measured(plan) => plan,
+            fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
+        };
+        let mut ops = Vec::new();
+        let size = intrinsic.emit_standalone(
+            &source,
+            &plan,
+            &scope,
+            &request,
+            &prepared.operation,
+            &mut ops,
+        )?;
+
+        crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
+        prepared.operation.seal_fonts().map_err(Error::from)?;
+        let sealed_fonts = prepared.validate_and_retain_fonts(&ops)?;
+        if !(size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0) {
+            return Ok(FixedSource::Empty);
+        }
+        let output = crate::elements::drawn::render_ops_to_output(
+            &ops,
+            (0.0, 0.0),
+            size,
+            size.1,
+            sealed_fonts.as_ref(),
+        )?;
+        Ok(FixedSource::frozen_with_local_origin(output, local_origin))
+    }
+
     /// Replay added layers ordered behind `LayerSlot::Primary`.
     pub(crate) fn draw_before(&self, backend: &mut dyn Backend) -> Result<()> {
         replay_added_ops(&self.before_primary, backend)
@@ -762,6 +868,32 @@ impl AuthoredElementsSnapshot {
     pub(crate) fn draw_after(&self, backend: &mut dyn Backend) -> Result<()> {
         replay_added_ops(&self.after_primary, backend)
     }
+}
+
+fn standalone_responsive_constraints(
+    constraint: Option<crate::layout::RootRequest>,
+    viewport: Option<crate::layout::Rect>,
+) -> Result<crate::layout::Constraints> {
+    use crate::layout::RootRequest;
+    let mut max_width = None;
+    let mut max_height = None;
+    match constraint {
+        None | Some(RootRequest::Natural) => {}
+        Some(RootRequest::MaxWidth(maximum)) => max_width = Some(f64::from(maximum)),
+        Some(RootRequest::ExactWidth(width)) => max_width = Some(f64::from_bits(width)),
+        Some(RootRequest::ExactHeight(height)) => max_height = Some(f64::from_bits(height)),
+        Some(RootRequest::ExactSize(size)) => {
+            let (width, height) = size.dimensions()?;
+            max_width = Some(width);
+            max_height = Some(height);
+        }
+    }
+    if let Some(viewport) = viewport {
+        max_width = Some(max_width.map_or(viewport.width(), |width| width.min(viewport.width())));
+        max_height =
+            Some(max_height.map_or(viewport.height(), |height| height.min(viewport.height())));
+    }
+    crate::layout::Constraints::new(0.0, max_width, 0.0, max_height)
 }
 
 fn paint_uses_data_space(paint: &Paint) -> bool {
@@ -2002,10 +2134,37 @@ enum StandaloneViewport {
     TightInk,
 }
 
-struct PreparedStandaloneLayer {
+struct PreparedStandaloneContent {
     operation: crate::font::canonical::OperationContext,
     text: crate::text::TextService,
     census: Option<crate::layout::PreparedTextCensus>,
+}
+
+impl PreparedStandaloneContent {
+    fn validate_and_retain_fonts(&self, ops: &[DrawOp]) -> Result<Option<Arc<FrozenFontRegistry>>> {
+        if self.census.is_none() {
+            return Ok(None);
+        }
+        let verifier =
+            crate::font::canonical::SealedTextVerifier::new(self.text.prepared_font_environment()?);
+        for (index, op) in ops.iter().enumerate() {
+            if index.is_multiple_of(64) {
+                crate::operation::check()?;
+            }
+            if let DrawOp::Text {
+                placed,
+                fonts: None,
+                ..
+            } = op
+            {
+                verifier
+                    .validate_measured(&placed.plan)
+                    .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
+            }
+        }
+        crate::operation::check()?;
+        Ok(Some(verifier.retain_fonts().map_err(Error::from)?))
+    }
 }
 
 #[expect(
@@ -2073,7 +2232,7 @@ fn prepare_standalone_authored_layer(
                     "prepared standalone text census",
                 )?)
             };
-            Ok(PreparedStandaloneLayer {
+            Ok(PreparedStandaloneContent {
                 operation,
                 text,
                 census,
@@ -2099,29 +2258,9 @@ fn prepare_standalone_authored_layer(
             Ok(crate::layout::MeasuredLayout::new(size, ops))
         },
         |prepared, size, ops, _final_stage| {
-            let _ = &prepared.census;
             size.dimensions()?;
-            let sealed_fonts = if prepared.census.is_some() {
-                let verifier = crate::font::canonical::SealedTextVerifier::new(
-                    prepared.text.prepared_font_environment()?,
-                );
-                for op in &ops {
-                    if let DrawOp::Text {
-                        placed,
-                        fonts: None,
-                        ..
-                    } = op
-                    {
-                        verifier.validate_measured(&placed.plan).map_err(|error| {
-                            Error::from(error).with_prefix("frozen text capture")
-                        })?;
-                    }
-                }
-                Some(verifier.retain_fonts().map_err(Error::from)?)
-            } else {
-                None
-            };
-            let (origin_css, out_size) = match viewport {
+            let sealed_fonts = prepared.validate_and_retain_fonts(&ops)?;
+            let (origin_css, out_size, local_origin) = match viewport {
                 StandaloneViewport::BorrowedPanel(clip) => {
                     if crate::elements::drawn::compute_clipped_ink_bounds(
                         &ops,
@@ -2136,10 +2275,12 @@ fn prepare_standalone_authored_layer(
                     (
                         (clip.x0, frame.figure_height - clip.y1),
                         (clip.x1 - clip.x0, clip.y1 - clip.y0),
+                        (0.0, 0.0),
                     )
                 }
                 StandaloneViewport::Explicit(vp) => {
-                    ((vp.left(), vp.top()), (vp.width(), vp.height()))
+                    let origin = (vp.left(), vp.top());
+                    (origin, (vp.width(), vp.height()), origin)
                 }
                 StandaloneViewport::TightInk => {
                     let Some(bounds) = crate::elements::drawn::compute_clipped_ink_bounds(
@@ -2151,10 +2292,8 @@ fn prepare_standalone_authored_layer(
                     else {
                         return Ok(FixedSource::Empty);
                     };
-                    (
-                        (bounds.left(), bounds.top()),
-                        (bounds.width(), bounds.height()),
-                    )
+                    let origin = (bounds.left(), bounds.top());
+                    (origin, (bounds.width(), bounds.height()), origin)
                 }
             };
             let out = crate::elements::drawn::render_ops_to_output(
@@ -2164,7 +2303,7 @@ fn prepare_standalone_authored_layer(
                 frame.figure_height,
                 sealed_fonts.as_ref(),
             )?;
-            Ok(FixedSource::Frozen(out))
+            Ok(FixedSource::frozen_with_local_origin(out, local_origin))
         },
     )?;
     Ok(frozen.plan().clone())
@@ -2744,12 +2883,19 @@ fn record_authored_layer_drawn(
     layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     root_h: f64,
     op: &crate::font::canonical::OperationContext,
-    (root_id, placement_id, decl_panel, panel_path): PickRefContext<'_>,
+    pick: PickRefContext<'_>,
     capturing_picks: bool,
     layer_start: usize,
     ops: &[DrawOp],
     drawn_entries: Vec<crate::elements::drawn::DrawnEntry>,
 ) -> Result<()> {
+    let PickRefContext {
+        root: root_id,
+        ancestors,
+        placement: placement_id,
+        declaring_panel: decl_panel,
+        active_panel: panel_path,
+    } = pick;
     let layer_ops: Arc<[DrawOp]> = strip_pick_ops(&ops[layer_start..], capturing_picks).into();
     let layer_len = u32::try_from(layer_ops.len())
         .map_err(|_| Error::Render("authored layer draw operation count overflow".into()))?;
@@ -2769,6 +2915,7 @@ fn record_authored_layer_drawn(
     ));
     let layer_ref = crate::elements::ElementRef::layer(
         root_id,
+        ancestors,
         placement_id,
         &layer.id,
         crate::elements::LayerSlot::Added(slot),
@@ -2913,7 +3060,8 @@ fn captured_group_ops(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "initializes one iterative captured-group frame with shared transform, clip, and scope state"
+    clippy::too_many_lines,
+    reason = "initializes one iterative captured-group frame with shared transform, clip, scope, and identity state"
 )]
 fn enter_captured_group<'a>(
     el: &'a Element,
@@ -2974,9 +3122,17 @@ fn enter_captured_group<'a>(
         children.len(),
         "captured group child spans",
     )?;
-    let entry_slot = if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
+    let entry_slot = if let Some(PickRefContext {
+        root: root_id,
+        ancestors,
+        placement: placement_id,
+        declaring_panel: decl_panel,
+        active_panel: panel_path,
+    }) = pick_ref
+    {
         let group_ref = crate::elements::ElementRef::child(
             root_id,
+            ancestors,
             placement_id,
             parent_id,
             &el.id,
@@ -3405,9 +3561,17 @@ fn emit_leaf_captured(
         ops,
     )?;
     let end = ops.len();
-    if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
+    if let Some(PickRefContext {
+        root: root_id,
+        ancestors,
+        placement: placement_id,
+        declaring_panel: decl_panel,
+        active_panel: panel_path,
+    }) = pick_ref
+    {
         let decl_ref = crate::elements::ElementRef::child(
             root_id,
+            ancestors,
             placement_id,
             parent_id,
             &el.id,

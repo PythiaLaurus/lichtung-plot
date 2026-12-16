@@ -19,10 +19,33 @@ pub enum LayerSlot {
     Added(usize),
 }
 
+/// Attachment `owner_identity` chain from outermost nested `Canvas` container down
+/// to the immediate parent container of a placed plot. Empty (`None`) for standalone
+/// plots and direct top-level `Canvas` placements.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub(crate) struct AncestorChain(Option<std::sync::Arc<[InstanceId]>>);
+
+impl AncestorChain {
+    pub(crate) const EMPTY: Self = Self(None);
+
+    pub(crate) fn from_slice(ids: &[InstanceId]) -> Self {
+        if ids.is_empty() {
+            Self(None)
+        } else {
+            Self(Some(std::sync::Arc::from(ids)))
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[InstanceId] {
+        self.0.as_deref().unwrap_or(&[])
+    }
+}
+
 /// An opaque reference to one actual declaration (or member selection) in its owning panel.
 #[derive(Debug, Clone)]
 pub struct ElementRef {
     root: InstanceId,
+    ancestors: AncestorChain,
     placement: InstanceId,
     parent: Option<InstanceId>,
     instance: InstanceId,
@@ -43,6 +66,7 @@ pub struct ElementRef {
 impl PartialEq for ElementRef {
     fn eq(&self, other: &Self) -> bool {
         self.root == other.root
+            && self.ancestors == other.ancestors
             && self.placement == other.placement
             && self.parent == other.parent
             && self.instance == other.instance
@@ -63,6 +87,7 @@ impl Eq for ElementRef {}
 impl std::hash::Hash for ElementRef {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.root.hash(state);
+        self.ancestors.hash(state);
         self.placement.hash(state);
         self.parent.hash(state);
         self.instance.hash(state);
@@ -85,6 +110,7 @@ impl std::hash::Hash for ElementRef {
 impl ElementRef {
     pub(crate) fn layer(
         root: &InstanceId,
+        ancestors: &AncestorChain,
         placement: &InstanceId,
         instance: &InstanceId,
         slot: LayerSlot,
@@ -93,6 +119,7 @@ impl ElementRef {
     ) -> Self {
         Self {
             root: root.clone(),
+            ancestors: ancestors.clone(),
             placement: placement.clone(),
             parent: None,
             instance: instance.clone(),
@@ -114,6 +141,7 @@ impl ElementRef {
     )]
     pub(crate) fn child(
         root: &InstanceId,
+        ancestors: &AncestorChain,
         placement: &InstanceId,
         parent: &InstanceId,
         instance: &InstanceId,
@@ -126,6 +154,7 @@ impl ElementRef {
     ) -> Self {
         Self {
             root: root.clone(),
+            ancestors: ancestors.clone(),
             placement: placement.clone(),
             parent: Some(parent.clone()),
             instance: instance.clone(),
@@ -263,6 +292,10 @@ impl ElementRef {
         &self.root
     }
 
+    pub(crate) fn ancestors(&self) -> &AncestorChain {
+        &self.ancestors
+    }
+
     pub(crate) fn placement_id(&self) -> &InstanceId {
         &self.placement
     }
@@ -286,6 +319,7 @@ impl ElementRef {
     /// True if this ref shares the same owning declaration identity (ignoring selection, panel occurrence, and domain revision).
     pub(crate) fn same_declaration(&self, other: &Self) -> bool {
         self.root == other.root
+            && self.ancestors == other.ancestors
             && self.placement == other.placement
             && self.parent == other.parent
             && self.instance == other.instance
@@ -434,7 +468,15 @@ impl Layer {
         let panel = PanelPath::root();
         Self {
             declaration: LayerDeclaration::Authored(Box::new(authored)),
-            reference: ElementRef::layer(&root, &root, &id, LayerSlot::Added(0), &panel, &panel),
+            reference: ElementRef::layer(
+                &root,
+                &AncestorChain::EMPTY,
+                &root,
+                &id,
+                LayerSlot::Added(0),
+                &panel,
+                &panel,
+            ),
         }
     }
 
@@ -744,6 +786,7 @@ impl Layer {
             declaration: LayerDeclaration::Authored(Box::new(layer)),
             reference: ElementRef::layer(
                 &id,
+                &AncestorChain::EMPTY,
                 &id,
                 &id,
                 LayerSlot::Added(0),

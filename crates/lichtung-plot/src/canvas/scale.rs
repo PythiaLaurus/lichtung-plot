@@ -578,6 +578,46 @@ pub(super) fn replacement_affects_scale_groups(
     Ok(false)
 }
 
+pub(super) fn validate_edited_scale_groups<'a>(
+    canvas: &Canvas,
+    plot_paths: impl IntoIterator<Item = &'a Vec<usize>>,
+) -> Result<(), Error> {
+    let mut has_groups = false;
+    for path in plot_paths {
+        crate::operation::check()?;
+        let Some((&plot_index, owner_path)) = path.split_last() else {
+            return Err(Error::Render("edited Canvas plot path is empty".into()));
+        };
+        let mut current = canvas;
+        if !current.scale_groups.is_empty() {
+            has_groups = true;
+        }
+        for &index in owner_path {
+            current = current
+                .placements
+                .canvas(index)
+                .ok_or_else(|| Error::Render("edited Canvas scale owner path is missing".into()))?;
+            if !current.scale_groups.is_empty() {
+                has_groups = true;
+            }
+        }
+        let plot = current
+            .placements
+            .plot(plot_index)
+            .ok_or_else(|| Error::Render("edited Plot placement is missing".into()))?;
+        if !plot.scale_groups_spec().is_empty() {
+            has_groups = true;
+        }
+    }
+    if !has_groups {
+        return Ok(());
+    }
+    let topology = LightScaleTopology::collect(canvas)?;
+    let bases = node_bases(&topology)?;
+    let _ = reconcile_tree_scale_groups(&topology, &bases, None)?;
+    Ok(())
+}
+
 pub(super) fn validate_staged_scale_groups(
     canvas: &Canvas,
     groups: &[ScaleGroup],

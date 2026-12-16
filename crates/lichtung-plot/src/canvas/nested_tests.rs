@@ -1,4 +1,5 @@
 use super::*;
+use crate::elements::{ElementEdit, ElementQuery, ElementRole, LayerSlot};
 use crate::guides::{Legend, LegendEntry, LegendGroup, LegendSymbol};
 use crate::layout::{
     GridGap, Insets, LayoutNode, LayoutRect, LayoutRole, PanelPath, RectRef, ReservedSlot,
@@ -167,6 +168,126 @@ fn nested_canvas_prepares_each_registered_plot_once() -> crate::Result<()> {
 }
 
 #[test]
+fn nested_canvas_plot_access_edits_and_ancestor_identity() -> crate::Result<()> {
+    let tagged = |x0: f64| {
+        Plot::scatter(
+            NumericValues::new("x", [x0, x0 + 1.]),
+            NumericValues::new("y", [0.5, 1.5]),
+        )
+    };
+    let over = ("over", LayoutRect::fraction(0.2, 0.2, 0.6, 0.6)?);
+    let child = Canvas::grid(1, 2)?
+        .panel_span(0, 0, 1, 2, tagged(10.))?
+        .name_panel(0, 0, "dup")?
+        .panel_at(tagged(20.), over)?;
+    let parent = Canvas::grid(1, 2)?
+        .size(760, 400)
+        .subgrid(0, 0, child.clone())?
+        .name_panel(0, 0, "dup")?
+        .subgrid(0, 1, child.clone())?
+        .name_panel(0, 1, "right")?;
+
+    let p_l = PanelPath::from("dup").panel_named("dup");
+    let p_o = PanelPath::from("dup").panel_named("over");
+    let p_r = PanelPath::from("right").panel_named("dup");
+    let prim = |c: &Canvas, p: &PanelPath| {
+        c.element_ref(
+            ElementQuery::root()
+                .slot(LayerSlot::Primary)
+                .panel(p.clone()),
+        )
+    };
+    let (r_l, r_o, r_r) = (
+        prim(&parent, &p_l)?,
+        prim(&parent, &p_o)?,
+        prim(&parent, &p_r)?,
+    );
+    let all = parent.elements(ElementQuery::root().slot(LayerSlot::Primary))?;
+    assert_eq!(
+        (all.len(), &all[..3]),
+        (4, &[r_l.clone(), r_o, r_r.clone()][..])
+    );
+    assert!(parent
+        .elements(ElementQuery::root().panel("dup".into()))
+        .is_err());
+    assert!(prim(&parent, &PanelPath::from("dup").panel(0, 1)).is_err());
+
+    let left_pts = parent.element_ref(ElementQuery::children(&r_l).role(ElementRole::Point))?;
+    let right_pts = parent.element_ref(ElementQuery::children(&r_r).role(ElementRole::Point))?;
+    let edited = parent.clone().edit_elements(
+        [left_pts.clone(), right_pts],
+        [ElementEdit::point_size(8.)?],
+    )?;
+    assert_eq!(
+        edited.element_properties(&left_pts)?.point_size()?,
+        Some(8.)
+    );
+    assert_ne!(
+        parent.element_properties(&left_pts)?.point_size()?,
+        Some(8.)
+    );
+
+    let frozen = parent.render_for_picking()?;
+    let point = frozen.project_in(&p_l, (11., 1.5))?.expect("projected");
+    assert!(frozen
+        .hit_test_with_radius(point, 8.)?
+        .iter()
+        .any(|hit| hit.element().and_then(|e| e.declaration()) == Some(&left_pts)));
+    assert!(frozen
+        .output()
+        .drawn_element_in(&p_l, &left_pts)?
+        .ink_bounds()
+        .is_some());
+
+    let replaced = parent.clone().set_panel(0, 0, child)?;
+    assert_ne!(
+        prim(&replaced, &PanelPath::root().panel(0, 0).panel(0, 0))?,
+        r_l
+    );
+    assert!(replaced.element_info(&r_l).is_err());
+    assert!(replaced.render()?.drawn_element(&left_pts).is_err());
+    assert!(replaced.element_info(&r_r).is_ok());
+    assert!(frozen
+        .output()
+        .drawn_element(&left_pts)?
+        .ink_bounds()
+        .is_some());
+    Ok(())
+}
+
+#[test]
+fn nested_local_element_refs_do_not_cross_replaced_or_fresh_parents() -> crate::Result<()> {
+    let child = Canvas::grid(1, 2)?
+        .panel(0, 0, Element::text("station"))?
+        .panel(
+            0,
+            1,
+            Element::group([Element::text("signal")]).layout(crate::layout::BadgeLayout)?,
+        )?;
+    let mount = || Canvas::grid(1, 1)?.size(640, 240).panel(0, 0, &child);
+    let page = mount()?;
+    let original = page.render_for_picking()?;
+    let replaced = page.clone().set_panel(0, 0, &child)?.render_for_picking()?;
+    let fresh = mount()?.render_for_picking()?;
+    for column in 0..2 {
+        let panel = PanelPath::from((0, 0)).panel(0, column);
+        let old = original
+            .elements()
+            .iter()
+            .filter_map(|hit| hit.reference())
+            .find(|r| r.panel() == &panel && original.output().text_metrics(*r).is_ok())
+            .cloned()
+            .expect("local element reference");
+        assert!(!original.output().drawn_element(&old)?.is_empty());
+        assert!(replaced.output().text_metrics(&old).is_err());
+        assert!(replaced.output().drawn_element(&old).is_err());
+        assert!(fresh.output().text_metrics(&old).is_err());
+        assert!(fresh.output().drawn_element(&old).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn nested_canvas_borrows_isolate_same_name_mounts_and_drill_down() -> crate::Result<()> {
     use crate::coordinates::{Axis, AxisOptions, AxisRef, AxisValue, GridLines};
     use crate::guides::GuideHit::AxisTick as TickHit;
@@ -314,18 +435,19 @@ fn nested_authored_guides_evaluate_callbacks_once() -> crate::Result<()> {
 fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Result<()> {
     let heat = || {
         Plot::heatmap(
-            CategoryValues::new("x", ["A", "B"]).unwrap(),
-            CategoryValues::new("y", ["run", "run"]).unwrap(),
-            NumericValues::new("mass", [12., 19.]),
+            CategoryValues::new("site", ["A", "B"]).unwrap(),
+            CategoryValues::new("run", ["i", "i"]).unwrap(),
+            NumericValues::new("temp", [20., 30.]),
         )
     };
     let child = Canvas::grid(1, 2)?
         .panel(0, 0, Legend::from_panel((0, 1)))?
         .panel(0, 1, heat())?;
+    // Natural width keeps the routed source cell narrow enough to exercise
+    // its gutter probe rather than masking it with spare fixed-width space.
     let out = Canvas::grid(1, 2)?
         .subgrid(0, 0, &child)?
         .subgrid(0, 1, child)?
-        .size(900, 380)
         .render()?;
     let bounds = |path: &PanelPath| {
         Ok::<_, crate::Error>(
@@ -545,6 +667,20 @@ fn nested_canvas_scale_groups_merge_across_levels_without_mount_leak() -> crate:
         assert_eq!(domain(&grouped, outer, inner), Some((0.0, 140.0)));
     }
     assert_eq!(domain(&grouped, "C", "west"), Some((40.0, 140.0)));
+    let decl = grouped.element_ref(
+        ElementQuery::root()
+            .slot(LayerSlot::Primary)
+            .panel(path("A", "west")),
+    )?;
+    let point = grouped.element_ref(ElementQuery::children(&decl).role(ElementRole::Point))?;
+    assert!(grouped
+        .clone()
+        .edit_elements(
+            [point],
+            [ElementEdit::point_color_fixed(Color::rgb(1, 2, 3))],
+        )
+        .is_err());
+    assert_eq!(domain(&grouped, "A", "west"), Some((0.0, 140.0)));
     let wrong = Canvas::grid(1, 1)?
         .panel(0, 0, plot([0.0, 1.0, 0.0]))?
         .name_panel(0, 0, "wrong")?;

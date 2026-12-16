@@ -10,7 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyList, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
-use super::{native_snapshot, policy, CallbackSlot, NativePlot, PlotRoots};
+use super::{native_snapshot, policy, CallbackSlot, NativePlot, PlotRoots, RootCapture};
 use crate::callbacks::{self, CallbackRoots};
 use crate::input::{
     self, AlphaBinsArgs, AlphaInputArgs, AlphaMapArgs, AlphaRequestArgs, AlphaSourceArgs,
@@ -692,6 +692,14 @@ impl PyPlotOwner {
             self.roots.non_projection_pins(py)?,
             self.roots.projection_pins(py)?,
         ))
+    }
+
+    pub(super) fn snapshot_embed(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Arc<NativePlot>, RootCapture)> {
+        let capture = self.roots.capture_for_canvas(py)?;
+        Ok((native_snapshot(self.native.as_ref())?, capture))
     }
 
     pub(super) fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {

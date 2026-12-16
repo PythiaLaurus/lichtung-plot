@@ -324,30 +324,28 @@ impl TryFrom<&crate::Layer> for PanelContent {
         panel_content_from_snapshot(crate::elements::ElementSnapshot::Layer(value.clone()))
     }
 }
-impl TryFrom<crate::elements::Path2D> for PanelContent {
-    type Error = Error;
-    fn try_from(value: crate::elements::Path2D) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
-    }
+macro_rules! geometry_content {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl TryFrom<$ty> for PanelContent {
+            type Error = Error;
+            fn try_from(value: $ty) -> crate::Result<Self> {
+                panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
+            }
+        }
+        impl TryFrom<&$ty> for PanelContent {
+            type Error = Error;
+            fn try_from(value: &$ty) -> crate::Result<Self> {
+                value.clone().try_into()
+            }
+        }
+    )+};
 }
-impl TryFrom<crate::elements::Polygon> for PanelContent {
-    type Error = Error;
-    fn try_from(value: crate::elements::Polygon) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
-    }
-}
-impl TryFrom<crate::elements::MultiPolygon> for PanelContent {
-    type Error = Error;
-    fn try_from(value: crate::elements::MultiPolygon) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
-    }
-}
-impl TryFrom<crate::elements::Geometry2D> for PanelContent {
-    type Error = Error;
-    fn try_from(value: crate::elements::Geometry2D) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
-    }
-}
+geometry_content!(
+    crate::elements::Path2D,
+    crate::elements::Polygon,
+    crate::elements::MultiPolygon,
+    crate::elements::Geometry2D,
+);
 
 /// A deliberate empty slot with a minimum allocated size in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -776,6 +774,12 @@ impl Placements {
             _ => None,
         }
     }
+    pub fn canvas_mut(&mut self, index: usize) -> Option<&mut Canvas> {
+        match self.payload_mut(index)? {
+            Payload::Canvas(canvas) => Some(Arc::make_mut(canvas)),
+            _ => None,
+        }
+    }
     pub(super) fn payload(&self, index: usize) -> Option<&Payload> {
         if let Some(owner) = self.owners.get(index) {
             return owner.as_ref().map(|owner| &owner.payload);
@@ -1161,6 +1165,7 @@ impl Placements {
                 plot,
                 crate::elements::ops::path_text::Scope {
                     root: &self.root_id,
+                    ancestors: &crate::elements::AncestorChain::EMPTY,
                     placement: &identity,
                     declaring_panel: &panel,
                 },
@@ -1349,6 +1354,7 @@ impl Placements {
                 plot,
                 crate::elements::ops::path_text::Scope {
                     root: &self.root_id,
+                    ancestors: &crate::elements::AncestorChain::EMPTY,
                     placement: &identity,
                     declaring_panel: &panel,
                 },

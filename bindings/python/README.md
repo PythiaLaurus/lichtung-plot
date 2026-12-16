@@ -1010,20 +1010,25 @@ prose. `composition.Placement` can add these resources to an existing frozen
 picture using its actual `layout_report()`. `PlacePoint.axes(x, y)` accepts
 independent actual rectangle coordinates (`rect.x(f)`/`rect.y(f)`) or finite
 CSS-pixel numbers; mixed axes resolve on one base report before one offset and
-pure fixed points normalize to `xy`. `PlacePoint.project(point, *, panel=None)`
-accepts a `DataPosition`, a `TextPosition` mixing `TextCoordinate.data`,
-`data_area_fraction`, and `figure_fraction` (with `TextPosition.corner`
-rejected), or a typed `(x, y)` 2-tuple on both axes
+pure fixed points normalize to `xy`. `PlacePoint.project(point, *, panel=None,
+x_axis=None, y_axis=None)` accepts a `DataPosition`, a `TextPosition` mixing
+`TextCoordinate.data`, `data_area_fraction`, and `figure_fraction` (with
+`TextPosition.corner` rejected), or a typed `(x, y)` 2-tuple on both axes
 (`DataCoordinate`, finite numeric scalars, `str` categories, `datetime.date`,
 `Timestamp`/timezone-aware `datetime` preserving nanoseconds and `fold`, or
 `Duration`/`timedelta`), resolves through the frozen base's actual scientific
 panel projection, and supports `BoxTarget.corners`, `.offset(dx, dy)`, and
-recipe round-trips. Bare Booleans, bare tuples, naive `datetime`/`LocalTimestamp`,
-and `numpy.timedelta64` raise `TypeError` rather than being guessed; use
-`DataCoordinate.key(...)` for Boolean, integer, float, or tuple raw keys and
-`DataCoordinate.key_series(...)`/`category_series(...)` for positioned series.
-`projected_target` reads back `(TextPosition | DataPosition, PanelPath | None)`
-(`None` for non-projected points) and `get_offset()` reads `(dx, dy)`. `save_with`, `encode`, `write_to`,
+recipe round-trips. `x_axis`/`y_axis` optionally choose a non-default
+scientific axis with `"x"`/`"y"` or an `AxisRef` such as
+`AxisRef.secondary("top", 0)`; read-only `.x_axis`/`.y_axis` return the explicit
+`AxisRef` or `None`, and the frozen output retains only the transform callbacks
+needed for its actual panel projections. Bare Booleans, bare tuples, naive
+`datetime`/`LocalTimestamp`, and `numpy.timedelta64` raise `TypeError` rather
+than being guessed; use `DataCoordinate.key(...)` for Boolean, integer, float,
+or tuple raw keys and `DataCoordinate.key_series(...)`/`category_series(...)`
+for positioned series. `projected_target` reads back `(TextPosition |
+DataPosition, PanelPath | None)` (`None` for non-projected points) and
+`get_offset()` reads `(dx, dy)`. `save_with`, `encode`, `write_to`,
 `pixels` and `pixels_into` use one publication contract. See the shared
 [specifications](https://github.com/PythiaLaurus/lichtung-plot/tree/main/specs)
 and the [English](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/en/src)

@@ -11,6 +11,7 @@ use pyo3::{
 };
 
 use super::layout_report::{PyRect, PyRectRef};
+use super::numeric::coords::{extract_axis_ref, PyAxisRef};
 
 #[pyclass(
     frozen,
@@ -161,10 +162,12 @@ impl PyPlacePoint {
     }
 
     #[staticmethod]
-    #[pyo3(signature=(point, *, panel=None))]
+    #[pyo3(signature=(point, *, panel=None, x_axis=None, y_axis=None))]
     fn project(
         point: &Bound<'_, PyAny>,
         panel: Option<&super::data::access::PyPanelPath>,
+        x_axis: Option<&Bound<'_, PyAny>>,
+        y_axis: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let position = if let Ok(pos) = point.extract::<PyRef<'_, super::text::PyDataPosition>>() {
             ProjectedPosition::Data(pos.native.clone())
@@ -187,7 +190,33 @@ impl PyPlacePoint {
         if let Some(panel) = panel {
             p = p.panel(panel.native.clone()).map_err(crate::native_error)?;
         }
+        if let Some(axis) = x_axis {
+            p = p
+                .x_axis(extract_axis_ref(axis)?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(axis) = y_axis {
+            p = p
+                .y_axis(extract_axis_ref(axis)?)
+                .map_err(crate::native_error)?;
+        }
         Ok(Self { native: p })
+    }
+
+    #[getter]
+    fn x_axis(&self) -> Option<PyAxisRef> {
+        self.native
+            .get_x_axis()
+            .cloned()
+            .map(|native| PyAxisRef { native })
+    }
+
+    #[getter]
+    fn y_axis(&self) -> Option<PyAxisRef> {
+        self.native
+            .get_y_axis()
+            .cloned()
+            .map(|native| PyAxisRef { native })
     }
 
     #[getter]
