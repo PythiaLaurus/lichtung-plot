@@ -1422,6 +1422,12 @@ impl PlotDescription {
         path: &str,
         key_from_overlay: bool,
     ) -> Result<Value> {
+        if !self.insets_spec().is_empty() {
+            return Err(crate::Error::Data(
+                format!("{path}: Plot inset children cannot be exported in a portable recipe")
+                    .into(),
+            ));
+        }
         crate::recipe::boxes::capture(context, |context| {
             self.capture_fields(context, path, key_from_overlay)
         })

@@ -10,6 +10,7 @@ use crate::layout::{MeasuredLayout, RootRequest};
 use crate::orchestrator::assignment::{
     AssignmentFactory, PlotMeasureAssignmentFactory, RootAssignment,
 };
+use crate::orchestrator::insets::PreparedInsets;
 use crate::orchestrator::registration::{PlotOccurrenceId, PlotRegistration, RootIdentity};
 use crate::text::TextService;
 use crate::theme::ResolvedTheme;
@@ -54,6 +55,7 @@ pub(crate) struct Root<'src> {
     pub(crate) text: TextService,
     pub(crate) plot_intrinsics: Vec<(PlotOccurrenceId, PlotIntrinsics)>,
     pub(crate) composition_intrinsics: CompositionIntrinsics,
+    pub(crate) insets: PreparedInsets,
     pub(crate) nested_canvases: Vec<crate::canvas::PreparedCanvasLevel<'src>>,
     pub(crate) canvas_children: Vec<Option<usize>>,
     pub(crate) caches: RefCell<RootLayoutCaches>,
@@ -197,6 +199,21 @@ impl<'src> Root<'src> {
         }
     }
 
+    pub(crate) fn inset_roots(&self, id: &PlotOccurrenceId) -> &[usize] {
+        self.insets
+            .roots
+            .iter()
+            .find_map(|(parent, roots)| (parent == id).then_some(roots.as_slice()))
+            .unwrap_or(&[])
+    }
+
+    pub(crate) fn inset_level(
+        &self,
+        index: usize,
+    ) -> &crate::orchestrator::insets::PreparedInsetLevel {
+        &self.insets.levels[index]
+    }
+
     pub(crate) fn plot(&self, id: &PlotOccurrenceId) -> Result<&PlotRegistration<'src>, Error> {
         self.plots
             .get(id.slot)
@@ -252,7 +269,7 @@ impl<'src> Root<'src> {
             heights,
             frames,
         } = &mut *caches;
-        let plan = match self.source {
+        let mut plan = match self.source {
             RootSource::Plot(source) => super::lifecycle::measure_plot_root(
                 self, source, assigned, round, children, frames,
             )?,
@@ -260,6 +277,7 @@ impl<'src> Root<'src> {
                 source.measure_root(self, assigned, round, children, heights)?
             }
         };
+        super::insets::measure_plan_insets(self, &mut plan, round)?;
         children.finish_round(round);
         Ok(MeasuredLayout::new(plan.size, plan))
     }

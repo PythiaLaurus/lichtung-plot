@@ -37,7 +37,7 @@ pub use position::PositionComponent;
 mod root_geometry;
 pub(crate) use path::PanelStep;
 pub use path::{MarginalRegion, PanelPath};
-pub(crate) use report::FrozenCanvasLevelInfo;
+pub(crate) use report::{append_inset_report_children, FrozenCanvasLevelInfo};
 pub use report::{
     GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutReport, LayoutRole, Rect, RectRef,
 };

@@ -729,6 +729,11 @@ impl PlotStyle {
 
 impl PlotDescription {
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
+        if !self.insets_spec().is_empty() {
+            return Err(crate::Error::Data(
+                "Plot inset children cannot be exported in a portable style recipe".into(),
+            ));
+        }
         if self.payload.grid_lines.is_some() {
             return Err(crate::Error::Data(
                 "Plot GridLines components cannot be exported in a portable style recipe".into(),

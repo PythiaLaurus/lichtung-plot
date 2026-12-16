@@ -222,7 +222,7 @@ pub(crate) fn capture_selected(
         let (width, height) = plan.size.layout_dimensions()?;
         match root.source {
             RootSource::Plot(source) => {
-                render_plot_scene(source, source.kind(), width, height, &plan, backend)
+                render_plot_scene(root, source, source.kind(), width, height, &plan, backend)
             }
             RootSource::Canvas(source) => source.render_planned_canvas(
                 root,
@@ -236,6 +236,10 @@ pub(crate) fn capture_selected(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one winning-pass capture emits parent and recursive inset panel projections"
+)]
 fn capture_winning_panel_projections(
     root: &Root<'_>,
     plan: &MeasuredOwnedPlan,
@@ -317,15 +321,31 @@ fn capture_winning_panel_projections(
         }
         Ok(())
     };
+    let mut emit_plot = |plot: &MeasuredPlotPlan| -> Result<(), Error> {
+        push_plot(plot)?;
+        let roots = plan.inset_roots_for(&plot.plot_id);
+        if roots.is_empty() {
+            return Ok(());
+        }
+        let mut stack: Vec<usize> = roots.iter().rev().copied().collect();
+        while let Some(index) = stack.pop() {
+            let node = plan.inset_plan(index);
+            push_plot(&node.plot)?;
+            for &child in node.children.iter().rev() {
+                stack.push(child);
+            }
+        }
+        Ok(())
+    };
     match &plan.content {
-        MeasuredRootContent::Single { plot, .. } => push_plot(plot)?,
+        MeasuredRootContent::Single { plot, .. } => emit_plot(plot)?,
         MeasuredRootContent::Facets(facets) => {
             for plot in facets.plots() {
-                push_plot(plot)?;
+                emit_plot(plot)?;
             }
         }
         MeasuredRootContent::Canvas(canvas) => {
-            canvas.visit_plots(&mut push_plot)?;
+            canvas.visit_plots(&mut emit_plot)?;
         }
     }
     Ok(panels)
@@ -522,8 +542,37 @@ pub(super) fn complete_plot_root<'src>(
             })
             .transpose()?;
     }
+    let parent_count = registry.panels.len();
+    let mut insets = super::insets::PreparedInsets::default();
+    if let PreparedComposition::Single { plot_id } = &composition {
+        if !source.insets_spec().is_empty() {
+            let plot_id = plot_id.clone();
+            let (parent_path, parent_address, parent_appearance, render_name) = {
+                let registered = &registry.panels[plot_id.slot];
+                (
+                    registered.scope.panel_path(),
+                    registered.scope.address.clone(),
+                    registered.appearance.clone(),
+                    registered.scope.render_name.clone(),
+                )
+            };
+            let operation = prepared_stage.operation();
+            super::insets::prepare_children(
+                &plot_id,
+                source,
+                &parent_path,
+                &parent_address,
+                &parent_appearance,
+                render_name.as_deref(),
+                &mut registry,
+                &operation,
+                &mut insets,
+            )?;
+        }
+    }
     let mut plots = registry.finish()?;
-    crate::layout::panel::validate_standalone_plot_grid_lines(source, &mut plots)?;
+    crate::layout::panel::validate_standalone_plot_grid_lines(source, &mut plots[..parent_count])?;
+    super::insets::validate_standalone_inset_grid_lines(&insets, &mut plots)?;
     let scientific_results = super::science::collect(
         RootSource::Plot(source),
         &plots,
@@ -536,7 +585,7 @@ pub(super) fn complete_plot_root<'src>(
         ))
     }))?;
     let mut requirements = crate::layout::foundational_plot_requirements(
-        Some(&plots),
+        Some(&plots[..parent_count]),
         root_guide.as_ref(),
         source,
         source.kind(),
@@ -551,6 +600,13 @@ pub(super) fn complete_plot_root<'src>(
         &mut requirements,
         &request,
         &crate::layout::ComponentAddress::root(),
+        prepared_stage,
+    )?;
+    super::insets::append_text_requirements(
+        &insets,
+        &plots,
+        &text,
+        &mut requirements,
         prepared_stage,
     )?;
     let census = text.prepare_font_environment_from_requirements(
@@ -584,6 +640,7 @@ pub(super) fn complete_plot_root<'src>(
         source.prose(),
         None,
     )?;
+    super::insets::prepare_root_text_intrinsics(&mut insets, &plots, &text)?;
     Ok(Root {
         source: RootSource::Plot(source),
         identity: prepared_stage.operation().root_identity(),
@@ -598,6 +655,7 @@ pub(super) fn complete_plot_root<'src>(
         } else {
             CompositionIntrinsics::Single
         },
+        insets,
         nested_canvases: Vec::new(),
         canvas_children: Vec::new(),
         root_appearance: theme,
@@ -882,6 +940,7 @@ impl PlotPlan {
 }
 
 fn render_plot_scene(
+    root: &Root<'_>,
     source: &PlotDescription,
     kind: PlotKind,
     width: f64,
@@ -896,7 +955,22 @@ fn render_plot_scene(
     )?;
     match &layout.content {
         MeasuredRootContent::Single { plot, legend } => {
-            render_single_plot(source, kind, plot, legend.as_ref(), &layout.frame, backend)
+            render_single_plot_owned(
+                source,
+                kind,
+                plot,
+                legend.as_ref(),
+                &layout.frame,
+                &PanelPath::root(),
+                backend,
+            )?;
+            super::insets::render_parent_insets(
+                root,
+                layout,
+                &plot.plot_id,
+                plot.result.layout.projection.panel_box(),
+                backend,
+            )
         }
         MeasuredRootContent::Facets(plan) => plan.render(source, kind, &layout.frame, backend),
         MeasuredRootContent::Canvas(_) => unreachable!("standalone measured content"),
@@ -1079,15 +1153,18 @@ pub(crate) fn complete_single(
             plot: panel_plan,
             legend,
         },
+        inset_levels: Vec::new(),
+        inset_roots: Vec::new(),
     })
 }
 
-fn render_single_plot(
+pub(crate) fn render_single_plot_owned(
     source: &PlotDescription,
     kind: PlotKind,
     plot: &MeasuredPlotPlan,
     legend: Option<&(String, crate::decorations::legend::LegendDrawPlan)>,
     frame: &crate::layout::RootFramePlan,
+    prose_owner: &PanelPath,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
     crate::decorations::apply::panel_surface(plot, backend)?;
@@ -1127,7 +1204,7 @@ fn render_single_plot(
     }
     with_paint(
         backend,
-        &PanelPath::root(),
+        prose_owner,
         PaintRole::RootProse,
         None,
         |backend| frame.root_text.draw(source.prose(), backend),

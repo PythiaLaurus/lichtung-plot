@@ -18,7 +18,34 @@ use super::{
     root::RootSource,
 };
 
-fn primary(source: RootSource<'_>, panel: &PanelPath) -> Result<ElementRef> {
+fn has_inset_step(panel: &PanelPath) -> bool {
+    panel
+        .steps()
+        .iter()
+        .any(|step| matches!(step, PanelStep::Inset(_)))
+}
+
+fn primary_reference(source: &PlotDescription, panel: &PanelPath) -> Option<ElementRef> {
+    source
+        .layer_refs(
+            &source.identity,
+            &source.identity,
+            &PanelPath::root(),
+            panel,
+            Some(LayerSlot::Primary),
+        )
+        .pop()
+}
+
+fn primary(
+    source: RootSource<'_>,
+    plot_source: &PlotDescription,
+    panel: &PanelPath,
+) -> Result<ElementRef> {
+    if has_inset_step(panel) {
+        return primary_reference(plot_source, panel)
+            .ok_or_else(|| Error::Render("inset primary layer reference missing".into()));
+    }
     match source {
         RootSource::Plot(source) => {
             source.check_panel(panel.steps())?;
@@ -62,7 +89,8 @@ pub(crate) fn collect(
                 .into_iter()
                 .enumerate()
                 {
-                    let layer = primary(source, &panel.clone().marginal(region))?;
+                    let layer =
+                        primary(source, registered.source, &panel.clone().marginal(region))?;
                     for value in marks.scientific_results(registered.source, &layer, side)? {
                         let group = value.domains()[0].reference().group_key().cloned();
                         push_result(
@@ -85,6 +113,7 @@ pub(crate) fn collect(
                 {
                     let layer = primary(
                         source,
+                        registered.source,
                         &panel
                             .clone()
                             .matrix(variable.key.clone(), variable.key.clone()),
@@ -104,7 +133,7 @@ pub(crate) fn collect(
                 if registered.source.primary_present_spec()
                     && family_produces_result(&registered.family)
                 {
-                    let layer = primary(source, &panel)?;
+                    let layer = primary(source, registered.source, &panel)?;
                     collect_family_results(registered, &layer, operation, &mut results)?;
                 }
             }
@@ -291,7 +320,12 @@ pub(crate) fn with_scope<T>(
         crate::operation::phase(OperationPhase::Prepare)?;
         source.validate_value_alignment()?;
         source.validate_channel_configuration(source.kind())?;
-        let layer = primary(RootSource::Plot(source), panel)?;
+        let layer = if has_inset_step(panel) {
+            primary_reference(source, panel)
+                .ok_or_else(|| Error::Render("inset primary layer reference missing".into()))?
+        } else {
+            primary(RootSource::Plot(source), source, panel)?
+        };
         let (rows, facet) = if source.has_facets() {
             let [PanelStep::Facet(cell)] = panel.steps() else {
                 return Err(Error::Data(

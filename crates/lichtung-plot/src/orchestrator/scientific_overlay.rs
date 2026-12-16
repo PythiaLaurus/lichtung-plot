@@ -1819,7 +1819,7 @@ pub(crate) fn collect_scientific_overlay_results(
                 continue;
             };
             for target_panel in &ov.target_panels {
-                let layer_ref = added_layer_ref(source, target_panel, ov.slot)?;
+                let layer_ref = added_layer_ref(source, registered, target_panel, ov.slot)?;
                 super::science::collect_family_results(
                     &ov.registration,
                     &layer_ref,
@@ -1832,10 +1832,37 @@ pub(crate) fn collect_scientific_overlay_results(
     Ok(())
 }
 
-fn added_layer_ref(source: RootSource<'_>, panel: &PanelPath, slot: usize) -> Result<ElementRef> {
+fn added_layer_ref(
+    source: RootSource<'_>,
+    panel_registered: &PlotRegistration<'_>,
+    panel: &PanelPath,
+    slot: usize,
+) -> Result<ElementRef> {
     let query = ElementQuery::root()
         .slot(LayerSlot::Added(slot))
         .panel(panel.clone());
+    if panel
+        .steps()
+        .iter()
+        .any(|step| matches!(step, crate::layout::PanelStep::Inset(_)))
+    {
+        let desc = panel_registered.source;
+        let mut found = crate::elements::ops::query_elements(
+            desc,
+            &desc.identity,
+            &desc.identity,
+            &PanelPath::root(),
+            panel,
+            &query,
+        )?;
+        return if found.len() == 1 {
+            Ok(found.remove(0))
+        } else {
+            Err(Error::Render(
+                format!("expected unique ElementRef for added layer slot {slot}").into(),
+            ))
+        };
+    }
     match source {
         RootSource::Plot(desc) => {
             let mut found = crate::elements::ops::query_elements(

@@ -366,6 +366,13 @@ pub(crate) struct PlotDescription {
     pub(crate) payload: Arc<SharedPayload>,
 }
 
+/// One snapshotted child plot placed inside its parent's scientific plot area.
+#[derive(Clone)]
+pub(crate) struct PlotInset {
+    pub(crate) rect: crate::layout::LayoutRect,
+    pub(crate) child: PlotDescription,
+}
+
 #[derive(Clone)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -382,6 +389,8 @@ pub(crate) struct SharedPayload {
     pub(super) matrix_tick_formats:
         std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
     pub(crate) source_rows: Option<SourceRows>,
+    /// Inset children in original declaration order, snapshotted at attach time.
+    pub(crate) insets: Vec<PlotInset>,
     /// A split already consumed by selecting an enclosing overlay's source
     /// facet. Indexed by original input slot, independent of the new host.
     pub(crate) overlay_row_mask: Option<Arc<[bool]>>,
@@ -510,6 +519,7 @@ impl PlotDescription {
                 alpha_label_formats: [None, None, None],
                 matrix_tick_formats: std::collections::HashMap::new(),
                 source_rows: None,
+                insets: Vec::new(),
                 overlay_row_mask: None,
                 series: None,
                 hue: None,
@@ -604,6 +614,21 @@ impl PlotDescription {
 
     pub(crate) fn payload_mut(&mut self) -> &mut SharedPayload {
         Arc::make_mut(&mut self.payload)
+    }
+
+    pub(crate) fn insets_spec(&self) -> &[PlotInset] {
+        &self.payload.insets
+    }
+
+    pub(crate) fn push_inset(
+        &mut self,
+        child: PlotDescription,
+        rect: crate::layout::LayoutRect,
+    ) -> Result<(), crate::Error> {
+        let payload = self.payload_mut();
+        crate::data::source::reserve_source(&mut payload.insets, 1)?;
+        payload.insets.push(PlotInset { rect, child });
+        Ok(())
     }
 
     pub(crate) fn added_layers_spec(&self) -> &[AddedLayerEntry] {

@@ -22,6 +22,7 @@ pub(crate) enum PanelStep {
     Facet(FacetCell),
     Matrix(RawKey, RawKey),
     Marginal(MarginalRegion),
+    Inset(usize),
 }
 
 /// A typed path through the actual plotting and composition regions.
@@ -71,6 +72,13 @@ impl PanelPath {
     #[must_use]
     pub fn marginal(mut self, region: MarginalRegion) -> Self {
         self.0.push(PanelStep::Marginal(region));
+        self
+    }
+
+    /// Select one original inset child by its zero-based declaration slot.
+    #[must_use]
+    pub fn inset(mut self, index: usize) -> Self {
+        self.0.push(PanelStep::Inset(index));
         self
     }
 

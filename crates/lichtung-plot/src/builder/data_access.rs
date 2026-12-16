@@ -32,6 +32,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn check_panel(&self, steps: &[PanelStep]) -> Result<()> {
+        if steps.iter().any(|step| matches!(step, PanelStep::Inset(_))) {
+            return Err(Error::Data(
+                "inset panel element access and editing are not yet supported".into(),
+            ));
+        }
         let valid = match steps {
             [] => true,
             [PanelStep::Facet(cell)] => self.facet_spec().is_some_and(|facet| {

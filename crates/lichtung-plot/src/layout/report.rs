@@ -398,6 +398,15 @@ impl LayoutNode {
         Ok(())
     }
 
+    fn owns_nested_inset_paint(&self, batch: &PaintBatch) -> bool {
+        let owner = self.owner.steps();
+        let batch_owner = batch.owner().steps();
+        batch_owner.starts_with(owner)
+            && batch_owner[owner.len()..]
+                .iter()
+                .any(|step| matches!(step, PanelStep::Inset(_)))
+    }
+
     fn owns_paint(&self, batch: &PaintBatch) -> bool {
         use PaintRole::{
             Annotation, Body, Grid, Headers, Overlay, PanelSurface, Primary, RootProse,
@@ -423,13 +432,18 @@ impl LayoutNode {
                 }
                 !rest.is_empty()
             }
-            LayoutRole::Panel => match batch.role() {
-                RootSurface => false,
-                RootProse | SharedAxes | Headers | RowTitles | SharedLegend => {
-                    !batch.owner().is_root()
+            LayoutRole::Panel => {
+                if self.owns_nested_inset_paint(batch) {
+                    return false;
                 }
-                _ => true,
-            },
+                match batch.role() {
+                    RootSurface => false,
+                    RootProse | SharedAxes | Headers | RowTitles | SharedLegend => {
+                        !batch.owner().is_root()
+                    }
+                    _ => true,
+                }
+            }
             LayoutRole::PlotArea => {
                 batch.owner() == &self.owner
                     && matches!(
@@ -607,6 +621,68 @@ impl LayoutNode {
     }
 }
 
+pub(crate) fn append_inset_report_children(
+    root: &crate::orchestrator::root::Root<'_>,
+    plan: &crate::orchestrator::plan::MeasuredOwnedPlan,
+    parent_id: &crate::orchestrator::registration::PlotOccurrenceId,
+    parent_node: &mut LayoutNode,
+    height: f64,
+) -> Result<()> {
+    let roots = plan.inset_roots_for(parent_id);
+    if roots.is_empty() {
+        return Ok(());
+    }
+    let mut built: std::collections::HashMap<usize, LayoutNode> = std::collections::HashMap::new();
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    crate::data::source::reserve_source(&mut stack, roots.len())?;
+    for &index in roots.iter().rev() {
+        stack.push((index, false));
+    }
+    while let Some((index, expanded)) = stack.pop() {
+        crate::operation::checkpoint()?;
+        let inset = plan.inset_plan(index);
+        if !expanded {
+            crate::data::source::reserve_source(&mut stack, 1)?;
+            stack.push((index, true));
+            for &child in inset.children.iter().rev() {
+                crate::data::source::reserve_source(&mut stack, 1)?;
+                stack.push((child, false));
+            }
+            continue;
+        }
+        let registered = root.plot(&inset.plot.plot_id)?;
+        let mut node = LayoutNode::from_plot(
+            &inset.plot,
+            registered.source,
+            Rect::from_panel(inset.outer, height)?,
+            height,
+        )?;
+        let owner = inset.plot.panel_path.clone();
+        if let Some((_, legend)) = &inset.legend {
+            node.children
+                .push(legend.report_node(&owner, height, false)?);
+        }
+        node.children
+            .extend(inset.frame.root_text.report_nodes(&owner, height)?);
+        for &child in &inset.children {
+            if let Some(child_node) = built.remove(&child) {
+                node.children.push(child_node);
+            }
+        }
+        built.try_reserve(1).map_err(|error| {
+            Error::Render(format!("inset report node reservation: {error}").into())
+        })?;
+        built.insert(index, node);
+    }
+    for &index in roots {
+        if let Some(node) = built.remove(&index) {
+            crate::data::source::reserve_source(&mut parent_node.children, 1)?;
+            parent_node.children.push(node);
+        }
+    }
+    Ok(())
+}
+
 /// Occupancy state of one declared Canvas cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -741,15 +817,16 @@ impl LayoutReport {
                             .push(guide.report_node(&plot.panel_path, height, false)?);
                     }
                 }
+                append_inset_report_children(root, plan, &plot.plot_id, &mut panel, height)?;
                 node.children.push(panel);
             }
             (MeasuredRootContent::Facets(plan), RootSource::Plot(_)) => {
                 node.children.push(plan.report_grid(root, height)?);
             }
-            (MeasuredRootContent::Canvas(plan), RootSource::Canvas(source)) => {
+            (MeasuredRootContent::Canvas(canvas_plan), RootSource::Canvas(source)) => {
                 let scope = crate::canvas::CanvasScope::root(root);
                 let (grid, free_nodes, grid_cells, levels) =
-                    source.report_layout(scope, plan, height)?;
+                    source.report_layout(scope, canvas_plan, height, plan)?;
                 if let Some(grid) = grid {
                     node.children.push(grid);
                 }

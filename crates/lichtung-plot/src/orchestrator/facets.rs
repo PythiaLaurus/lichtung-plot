@@ -873,6 +873,8 @@ impl OwnedFacetPlan {
                     frame: canvas_layout.into_shared(),
                     root_paint: theme.surfaces.canvas_root,
                     content: MeasuredRootContent::Facets(plan),
+                    inset_levels: Vec::new(),
+                    inset_roots: Vec::new(),
                 });
             }
         }
