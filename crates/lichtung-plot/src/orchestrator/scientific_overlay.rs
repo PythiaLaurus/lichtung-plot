@@ -34,7 +34,6 @@ use crate::orchestrator::registration::{
     select_rows, CategoricalBinding, DisplayExtent, ParentOrders, PlotOccurrenceId,
     PlotRegistration, PlotRegistrationBuild, PlotScopePolicy, PreparedFamily, RowSelection, Scope,
 };
-use crate::orchestrator::root::RootSource;
 use crate::plots::shared_x::prepared::{
     prepare_line_plot, prepare_pair_axes, prepare_plot_registration, prepare_reference_plot,
     prepare_scatter_plot,
@@ -294,9 +293,7 @@ fn build_overlay_scope(
         address: host_scope.address.child(AddressRole::MarkLayer, slot_u32)?,
         panel_prefix: host_scope.panel_prefix.clone(),
         canvas_slot: host_scope.canvas_slot,
-        canvas_root: host_scope.canvas_root.clone(),
-        canvas_ancestors: host_scope.canvas_ancestors.clone(),
-        canvas_placement: host_scope.canvas_placement.clone(),
+        occurrence: host_scope.occurrence.clone(),
         numeric_owner,
         axis_numeric_owner,
         rows,
@@ -2062,7 +2059,6 @@ pub(crate) fn measure_standalone_scientific_layer(
 /// Collect exact owning [`ScientificResultEntry`] readbacks for every visible overlaid/added
 /// [`ScientificLayer`] across `plots`, keyed by `LayerSlot::Added(slot)` [`ElementRef`].
 pub(crate) fn collect_scientific_overlay_results(
-    source: RootSource<'_>,
     plots: &[PlotRegistration<'_>],
     operation: &OperationContext,
     results: &mut Vec<ScientificResultEntry>,
@@ -2073,7 +2069,7 @@ pub(crate) fn collect_scientific_overlay_results(
                 continue;
             };
             for target_panel in &ov.target_panels {
-                let layer_ref = added_layer_ref(source, target_panel, ov.slot)?;
+                let layer_ref = added_layer_ref(registered, target_panel, ov.slot)?;
                 super::science::collect_family_results(
                     &ov.registration,
                     &layer_ref,
@@ -2086,30 +2082,35 @@ pub(crate) fn collect_scientific_overlay_results(
     Ok(())
 }
 
-fn added_layer_ref(source: RootSource<'_>, panel: &PanelPath, slot: usize) -> Result<ElementRef> {
+fn added_layer_ref(
+    panel_registered: &PlotRegistration<'_>,
+    panel: &PanelPath,
+    slot: usize,
+) -> Result<ElementRef> {
+    let occurrence = &panel_registered.scope.occurrence;
+    let rel = panel
+        .steps()
+        .strip_prefix(occurrence.declaring_panel.steps())
+        .ok_or_else(|| Error::Render("added layer panel lies outside its declaration".into()))?;
+    panel_registered.source.check_panel(rel)?;
     let query = ElementQuery::root()
         .slot(LayerSlot::Added(slot))
         .panel(panel.clone());
-    match source {
-        RootSource::Plot(desc) => {
-            let mut found = crate::elements::ops::query_elements(
-                desc,
-                &desc.identity,
-                &crate::elements::AncestorChain::EMPTY,
-                &desc.identity,
-                &PanelPath::root(),
-                panel,
-                &query,
-            )?;
-            if found.len() == 1 {
-                Ok(found.remove(0))
-            } else {
-                Err(Error::Render(
-                    format!("expected unique ElementRef for added layer slot {slot}").into(),
-                ))
-            }
-        }
-        RootSource::Canvas(canvas) => canvas.element_ref(query),
+    let mut found = crate::elements::ops::query_elements(
+        panel_registered.source,
+        &occurrence.root,
+        &occurrence.ancestors,
+        &occurrence.placement,
+        &occurrence.declaring_panel,
+        panel,
+        &query,
+    )?;
+    if found.len() == 1 {
+        Ok(found.remove(0))
+    } else {
+        Err(Error::Render(
+            format!("expected unique ElementRef for added layer slot {slot}").into(),
+        ))
     }
 }
 

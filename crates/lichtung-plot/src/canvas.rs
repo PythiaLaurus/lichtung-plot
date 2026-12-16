@@ -301,6 +301,13 @@ pub(crate) enum PanelIntrinsics {
     Element(element_panel::ElementPanelIntrinsics),
 }
 
+struct PreparedCanvasInteriors {
+    topology: PreparedCanvasTopology,
+    borrowed_axes: Vec<usize>,
+    grid_plots: Vec<usize>,
+    inset_parents: Vec<crate::orchestrator::registration::PlotOccurrenceId>,
+}
+
 pub(crate) struct PreparedCanvasLevel<'src> {
     pub(crate) id: usize,
     pub(crate) canvas: &'src Canvas,
@@ -2841,31 +2848,6 @@ impl Canvas {
         })
     }
 
-    pub(crate) fn panel_ref_context_for(
-        scope: &crate::orchestrator::registration::Scope,
-    ) -> Option<(
-        crate::data::InstanceId,
-        crate::elements::AncestorChain,
-        crate::data::InstanceId,
-        crate::layout::PanelPath,
-    )> {
-        let root_id = scope.canvas_root.as_ref()?;
-        let placement = scope.canvas_placement.as_ref()?;
-        let local = if let Some((row, column)) = scope.numeric_owner.canvas {
-            crate::layout::PanelPath::root().panel(row, column)
-        } else if let Some(decl_id) = scope.numeric_owner.free_panel {
-            crate::layout::PanelPath::root().free_panel(decl_id)
-        } else {
-            return None;
-        };
-        Some((
-            root_id.clone(),
-            scope.canvas_ancestors.clone(),
-            placement.clone(),
-            scope.panel_prefix.prefixed(&local),
-        ))
-    }
-
     pub(crate) fn freeze(&self) -> Result<Output, Error> {
         #[cfg(test)]
         CANVAS_SCENE_RENDER_CALLS.with(|calls| calls.set(calls.get() + 1));
@@ -3636,7 +3618,7 @@ impl Canvas {
         ancestors: &crate::elements::AncestorChain,
         level: usize,
         scale_plan: &scale::CanvasScalePlan,
-    ) -> Result<(PreparedCanvasTopology, Vec<usize>, Vec<usize>), Error> {
+    ) -> Result<PreparedCanvasInteriors, Error> {
         let resources = stage.operation();
         let panel_start = registry.panels.len();
         stage.reserve_prepared(
@@ -3648,6 +3630,7 @@ impl Canvas {
         stage.reserve_prepared(&mut slots, self.placements.len(), "Canvas plot occurrences")?;
         let mut borrowed_axes = Vec::new();
         let mut grid_plots = Vec::new();
+        let mut inset_parents = Vec::new();
         for (index, (plot, appearance)) in self.placements.plots().zip(appearances).enumerate() {
             let Some(source) = plot else {
                 slots.push(match self.placements.payload(index) {
@@ -3725,6 +3708,21 @@ impl Canvas {
                 slots.push(None);
                 continue;
             }
+            let local_panel = if let Some((row, column)) = scope.numeric_owner.canvas {
+                crate::layout::PanelPath::root().panel(row, column)
+            } else {
+                let decl_id = scope
+                    .numeric_owner
+                    .free_panel
+                    .expect("configured Canvas panel origin");
+                crate::layout::PanelPath::root().free_panel(decl_id)
+            };
+            let declaring_panel = prefix_path.prefixed(&local_panel);
+            let placement = self
+                .placements
+                .plot_identity(index)
+                .expect("configured Canvas plot placement identity")
+                .clone();
             let policy =
                 crate::orchestrator::registration::PlotScopePolicy::for_source(source, None);
             let id = registry.reserve(
@@ -3741,14 +3739,12 @@ impl Canvas {
             let panel = &mut registry.panels[id.slot];
             panel.scope.panel_prefix = prefix_path.clone();
             panel.scope.canvas_slot = Some(index);
-            panel.scope.canvas_root = Some(root_id.clone());
-            panel.scope.canvas_ancestors = ancestors.clone();
-            panel.scope.canvas_placement = Some(
-                self.placements
-                    .plot_identity(index)
-                    .expect("configured Canvas plot placement identity")
-                    .clone(),
-            );
+            panel.scope.occurrence = crate::elements::OccurrenceIdentity {
+                root: root_id.clone(),
+                ancestors: ancestors.clone(),
+                placement,
+                declaring_panel,
+            };
             if let Some(labels) = &self.labels {
                 panel.policy.labels = labels.for_captured_source(&panel.policy.labels);
             }
@@ -3794,6 +3790,10 @@ impl Canvas {
                     stage.reserve_prepared(&mut grid_plots, additional, "Canvas Plot GridLines")?;
                 }
                 grid_plots.push(index);
+            }
+            if !source.insets_spec().is_empty() {
+                crate::layout::fit::reserve_growth(&mut inset_parents, 1, "Canvas inset parents")?;
+                inset_parents.push(id.clone());
             }
             slots.push(Some(crate::orchestrator::root::CanvasAnchor::Plot(id)));
         }
@@ -4363,7 +4363,12 @@ impl Canvas {
         topology.y_tick_groups = y_tick_groups_out;
         topology.secondary_tick_groups = secondary_tick_groups_out;
         topology.secondary_ranges = secondary_ranges_out;
-        Ok((topology, borrowed_axes, grid_plots))
+        Ok(PreparedCanvasInteriors {
+            topology,
+            borrowed_axes,
+            grid_plots,
+            inset_parents,
+        })
     }
 
     fn preflight_plan(
@@ -4419,8 +4424,13 @@ impl Canvas {
         ancestors: &crate::elements::AncestorChain,
         level: usize,
         scale_plan: &scale::CanvasScalePlan,
-    ) -> Result<(PreparedCanvasTopology, Vec<usize>, Vec<usize>), Error> {
-        let (mut topology, borrowed_axes, grid_plots) = self.prepare_interiors(
+    ) -> Result<PreparedCanvasInteriors, Error> {
+        let PreparedCanvasInteriors {
+            mut topology,
+            borrowed_axes,
+            grid_plots,
+            inset_parents,
+        } = self.prepare_interiors(
             stage,
             registry,
             root,
@@ -4448,7 +4458,12 @@ impl Canvas {
                 owner: prefix_address.child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
             });
         }
-        Ok((topology, borrowed_axes, grid_plots))
+        Ok(PreparedCanvasInteriors {
+            topology,
+            borrowed_axes,
+            grid_plots,
+            inset_parents,
+        })
     }
 
     #[expect(
@@ -4589,7 +4604,12 @@ impl Canvas {
                 let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
                     stage.operation().root_identity(),
                 );
-                let (mut topology, borrowed_axes, grid_plots) = self.prepare_registrations(
+                let PreparedCanvasInteriors {
+                    mut topology,
+                    borrowed_axes,
+                    grid_plots,
+                    ..
+                } = self.prepare_registrations(
                     stage,
                     &mut registry,
                     &root,
@@ -4664,11 +4684,17 @@ impl Canvas {
         );
         let mut topologies = Vec::new();
         let mut pending_refs = Vec::new();
+        let mut inset_parents = Vec::new();
         crate::layout::fit::reserve(&mut topologies, nodes.len(), "Canvas level topologies")?;
         crate::layout::fit::reserve(&mut pending_refs, nodes.len(), "Canvas borrowed references")?;
         for (index, node) in nodes.iter().enumerate() {
             let child_appearances = std::mem::take(&mut appearances[index]);
-            let (topology, borrowed_axes, grid_plots) = node.canvas.prepare_registrations(
+            let PreparedCanvasInteriors {
+                topology,
+                borrowed_axes,
+                grid_plots,
+                inset_parents: mut node_inset_parents,
+            } = node.canvas.prepare_registrations(
                 stage,
                 &mut registry,
                 &themes[index],
@@ -4682,12 +4708,45 @@ impl Canvas {
             )?;
             topologies.push(topology);
             pending_refs.push((borrowed_axes, grid_plots));
+            if !node_inset_parents.is_empty() {
+                crate::layout::fit::reserve_growth(
+                    &mut inset_parents,
+                    node_inset_parents.len(),
+                    "Canvas inset parents",
+                )?;
+                inset_parents.append(&mut node_inset_parents);
+            }
         }
         let operation = stage.operation();
+        let mut insets = crate::orchestrator::insets::PreparedInsets::default();
+        for id in inset_parents {
+            crate::operation::checkpoint()?;
+            let source = registry.panels[id.slot].source;
+            let (parent_occurrence, parent_address, parent_appearance, render_name) = {
+                let registered = &registry.panels[id.slot];
+                (
+                    registered.scope.occurrence.clone(),
+                    registered.scope.address.clone(),
+                    registered.appearance.clone(),
+                    registered.scope.render_name.clone(),
+                )
+            };
+            crate::orchestrator::insets::prepare_children(
+                &id,
+                source,
+                &parent_occurrence,
+                &parent_address,
+                &parent_appearance,
+                render_name.as_deref(),
+                &mut registry,
+                &operation,
+                &mut insets,
+            )?;
+        }
         let mut plots = registry.finish()?;
         axis::resolve_all_borrowed_references(&nodes, &mut plots, &mut topologies, &pending_refs)?;
-        let scientific_results =
-            crate::orchestrator::science::collect(RootSource::Canvas(self), &plots, &operation)?;
+        crate::orchestrator::insets::validate_standalone_inset_grid_lines(&insets, &mut plots)?;
+        let scientific_results = crate::orchestrator::science::collect(&plots, &operation)?;
         let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
             Ok((
                 plot.scope.id.clone(),
@@ -4713,6 +4772,13 @@ impl Canvas {
                 &mut requirements,
             )?;
         }
+        crate::orchestrator::insets::append_text_requirements(
+            &insets,
+            &plots,
+            &text,
+            &mut requirements,
+            stage,
+        )?;
         let census = text.prepare_font_environment_from_requirements(
             requirements,
             stage,
@@ -4747,6 +4813,14 @@ impl Canvas {
                 sizing_request,
             )?);
         }
+        crate::orchestrator::insets::prepare_plot_intrinsics_for_insets(
+            &insets,
+            &plots,
+            &plot_intrinsics,
+            &text,
+            &operation,
+        )?;
+        crate::orchestrator::insets::prepare_root_text_intrinsics(&mut insets, &plots, &text)?;
         for (index, routes) in level_routes.into_iter().enumerate() {
             routes.install(&mut topologies[index], &plots)?;
         }
@@ -4812,6 +4886,7 @@ impl Canvas {
             text,
             plot_intrinsics,
             composition_intrinsics: CompositionIntrinsics::Canvas { panels, prose },
+            insets,
             nested_canvases,
             canvas_children,
             caches: std::cell::RefCell::new(crate::orchestrator::root::RootLayoutCaches::new(
@@ -5215,6 +5290,8 @@ impl Canvas {
             frame: std::sync::Arc::new(*attempt.frame),
             root_paint: attempt.root_paint,
             content: MeasuredRootContent::Canvas(Box::new(attempt.content)),
+            inset_levels: Vec::new(),
+            inset_roots: crate::orchestrator::insets::InsetRootIndex::default(),
         })
     }
 
@@ -6800,7 +6877,15 @@ impl Canvas {
         let MeasuredRootContent::Canvas(content) = &plan.content else {
             unreachable!("measured Canvas content")
         };
-        self.render_canvas_body(scope, content, placement_context, backend, picking)?;
+        self.render_canvas_body(
+            scope,
+            content,
+            prepared_root,
+            plan,
+            placement_context,
+            backend,
+            picking,
+        )?;
         if let Some(legend) = &content.shared_guide {
             with_paint(
                 backend,
@@ -6819,10 +6904,16 @@ impl Canvas {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "nested rendering carries the frozen plan, slot placement context, clip and picker"
+    )]
     fn render_nested_canvas(
         &self,
         scope: CanvasScope<'_, '_>,
         nested: &NestedCanvasPlan,
+        root: &Root<'_>,
+        measured: &MeasuredOwnedPlan,
         placement_context: &CapturedSlotPlacementContext<'_>,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
@@ -6850,6 +6941,8 @@ impl Canvas {
         self.render_canvas_body(
             scope,
             &nested.content,
+            root,
+            measured,
             placement_context,
             &mut clipped,
             picking,
@@ -6882,10 +6975,16 @@ impl Canvas {
         clippy::too_many_lines,
         reason = "preserves exact grid z-order and paints free panels in current order with clipping"
     )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Canvas paint preserves frozen plans, slot placement context, clip and picking"
+    )]
     fn render_canvas_body(
         &self,
         scope: CanvasScope<'_, '_>,
         content: &OwnedCanvasPlan,
+        prepared_root: &Root<'_>,
+        measured: &MeasuredOwnedPlan,
         placement_context: &CapturedSlotPlacementContext<'_>,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
@@ -6918,7 +7017,7 @@ impl Canvas {
                 .iter()
                 .filter(|panel| panel.anchor.0 < grid_len)
             {
-                self.render_plot_content(panel, backend)?;
+                self.render_plot_content(panel, prepared_root, measured, backend)?;
             }
             for panel in content.axes.iter().filter(|panel| panel.anchor < grid_len) {
                 if let Some(plan) = &panel.plan {
@@ -6977,6 +7076,8 @@ impl Canvas {
                     child_scope.canvas().render_nested_canvas(
                         child_scope,
                         nested,
+                        prepared_root,
+                        measured,
                         placement_context,
                         backend,
                         picking,
@@ -7055,6 +7156,8 @@ impl Canvas {
                     child_scope.canvas().render_nested_canvas(
                         child_scope,
                         nested,
+                        prepared_root,
+                        measured,
                         placement_context,
                         &mut clipped,
                         picking,
@@ -7067,7 +7170,7 @@ impl Canvas {
                         panel.extra_grid.as_ref(),
                         &mut clipped,
                     )?;
-                    self.render_plot_content(panel, &mut clipped)?;
+                    self.render_plot_content(panel, prepared_root, measured, &mut clipped)?;
                 } else if let Some(panel) = free_axes.next_if(|panel| panel.anchor == index) {
                     if let Some(plan) = &panel.plan {
                         with_paint(&mut clipped, &owner, PaintRole::Axes, None, |backend| {
@@ -7122,6 +7225,8 @@ impl Canvas {
     fn render_plot_content(
         &self,
         panel: &OwnedCanvasPlot,
+        root: &Root<'_>,
+        measured: &MeasuredOwnedPlan,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
         use crate::decorations::apply;
@@ -7149,7 +7254,14 @@ impl Canvas {
             with_layer(backend, &panel.prose_layer, |backend| {
                 panel.prose.draw_retained(backend)
             })
-        })
+        })?;
+        crate::orchestrator::insets::render_parent_insets(
+            root,
+            measured,
+            &panel.plot.plot_id,
+            panel.plot.result.layout.projection.panel_box(),
+            backend,
+        )
     }
 
     fn preflight_shared_legend(
@@ -7361,14 +7473,14 @@ pub(crate) fn draw_text_panel(
 
 /// Clips every semantic paint batch of one free panel to its assigned box and
 /// keeps panel surfaces and grid layers inline in current free-panel paint order.
-struct FreePanelBackend<'a> {
+pub(crate) struct FreePanelBackend<'a> {
     inner: &'a mut dyn Backend,
     clip: PixelRect,
     clip_open: bool,
 }
 
 impl<'a> FreePanelBackend<'a> {
-    fn new(inner: &'a mut dyn Backend, clip: PixelRect) -> Self {
+    pub(crate) fn new(inner: &'a mut dyn Backend, clip: PixelRect) -> Self {
         Self {
             inner,
             clip,

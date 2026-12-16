@@ -1,0 +1,818 @@
+//! Native single scientific plot-area inset preparation and measurement.
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use crate::builder::PlotDescription;
+use crate::decorations::legend::discrete::scoped::GuideConsumption;
+use crate::decorations::title_block::plan::{RootTitleBlockIntrinsics, RootTitleBlockPlan};
+use crate::layout::fit::FitScope;
+use crate::layout::kernel::{FeedbackRound, FitKind};
+use crate::layout::{
+    AddressRole, ComponentAddress, LayoutRect, PixelRect, RootFramePlan, RootSize,
+};
+use crate::orchestrator::assignment::{
+    AssignmentFactory, GuideTrialAssignment, ParentInsets, PlotAllocationInputs,
+    PlotMeasureAssignmentFactory, PlotMeasureDimensions,
+};
+use crate::orchestrator::registration::{
+    PlotOccurrenceId, PlotRegistration, PlotRegistryBuilder, RowSelection, Scope,
+};
+use crate::orchestrator::root::{PreparedComposition, Root};
+use crate::text::{TextRequestContext, TextService};
+use crate::theme::ResolvedTheme;
+use crate::Error;
+
+/// One prepared inset child level. Levels live in a flat arena so arbitrarily
+/// nested declarations are traversed without recursive ownership.
+pub(crate) struct PreparedInsetLevel {
+    pub(crate) slot: usize,
+    pub(crate) rect: LayoutRect,
+    pub(crate) plot_id: PlotOccurrenceId,
+    pub(crate) root_text: RootTitleBlockIntrinsics,
+    pub(crate) children: Vec<usize>,
+}
+
+/// Occurrence-indexed inset roots shared by prepared and measured roots.
+#[derive(Default)]
+pub(crate) struct InsetRootIndex {
+    by_slot: Vec<Option<Vec<usize>>>,
+}
+
+impl InsetRootIndex {
+    pub(crate) fn roots_for(&self, id: &PlotOccurrenceId) -> &[usize] {
+        self.by_slot
+            .get(id.slot)
+            .and_then(Option::as_deref)
+            .unwrap_or(&[])
+    }
+
+    fn insert(&mut self, id: &PlotOccurrenceId, roots: Vec<usize>) -> Result<(), Error> {
+        if roots.is_empty() {
+            return Ok(());
+        }
+        crate::operation::check()?;
+        let required = id
+            .slot
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("inset occurrence index overflowed".into()))?;
+        if required > self.by_slot.len() {
+            let additional = required - self.by_slot.len();
+            crate::layout::fit::reserve_growth(
+                &mut self.by_slot,
+                additional,
+                "inset occurrence root index",
+            )?;
+            self.by_slot.resize_with(required, || None);
+        }
+        self.by_slot[id.slot] = Some(roots);
+        Ok(())
+    }
+}
+
+/// Operation-local prepared inset forest shared by Plot and Canvas roots.
+#[derive(Default)]
+pub(crate) struct PreparedInsets {
+    pub(crate) levels: Vec<PreparedInsetLevel>,
+    roots: InsetRootIndex,
+}
+
+impl PreparedInsets {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.levels.is_empty()
+    }
+
+    pub(crate) fn roots_for(&self, id: &PlotOccurrenceId) -> &[usize] {
+        self.roots.roots_for(id)
+    }
+}
+
+/// One measured inset child root retained in the frozen root plan arena.
+pub(crate) struct MeasuredInsetPlan {
+    pub(crate) slot: usize,
+    pub(crate) outer: PixelRect,
+    pub(crate) plot: Arc<crate::decorations::plan::MeasuredPlotPlan>,
+    pub(crate) frame: Arc<RootFramePlan>,
+    pub(crate) legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
+    pub(crate) children: Vec<usize>,
+}
+
+fn child_render_name(parent: Option<&str>, slot: usize) -> Result<String, Error> {
+    let capacity = parent
+        .map_or(0, str::len)
+        .checked_add(24)
+        .ok_or_else(|| Error::Render("inset render scope length overflowed".into()))?;
+    let mut name = String::new();
+    crate::data::source::reserve_source_string(&mut name, capacity)?;
+    if let Some(parent) = parent {
+        name.push_str(parent);
+        name.push_str("-inset-");
+    } else {
+        name.push_str("inset-");
+    }
+    write!(name, "{slot}").expect("admitted inset render scope");
+    Ok(name)
+}
+
+fn child_appearance(
+    source: &PlotDescription,
+    parent: &ResolvedTheme,
+) -> Result<ResolvedTheme, Error> {
+    let mut theme = match source.theme_spec() {
+        Some(theme) => {
+            let mut resolved = theme.resolve()?;
+            resolved.canvas_surface_override = Some(
+                parent
+                    .canvas_surface_override
+                    .unwrap_or(parent.surfaces.canvas_root),
+            );
+            resolved
+        }
+        None => parent.clone(),
+    };
+    theme.text_layouts = source.text_layouts().clone();
+    theme.apply_text_defaults(source.kind());
+    Ok(theme)
+}
+
+fn prepare_inset_registration<'src>(
+    source: &'src PlotDescription,
+    occurrence: &crate::elements::OccurrenceIdentity,
+    address: ComponentAddress,
+    render_name: &str,
+    appearance: &ResolvedTheme,
+    registry: &mut PlotRegistryBuilder<'src>,
+    resources: &crate::font::canonical::OperationContext,
+) -> Result<PlotOccurrenceId, Error> {
+    crate::operation::checkpoint()?;
+    source.sizing_request().validate()?;
+    let scope = Scope::new(
+        source,
+        resources,
+        0,
+        address,
+        RowSelection::Full,
+        None,
+        Some(crate::data::source::copy_source_string(render_name)?),
+    )?;
+    let policy = crate::orchestrator::registration::PlotScopePolicy::for_source(source, None);
+    let id = registry.reserve(
+        source,
+        scope.address,
+        scope.numeric_owner,
+        scope.axis_numeric_owner,
+        scope.rows,
+        scope.render_name,
+        policy,
+        appearance.clone(),
+        resources,
+    )?;
+    registry.panels[id.slot].scope.panel_prefix = occurrence.declaring_panel.clone();
+    registry.panels[id.slot].scope.occurrence = occurrence.clone();
+    let composition = PreparedComposition::Single {
+        plot_id: id.clone(),
+    };
+    crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
+        &mut registry.panels[id.slot..=id.slot],
+        &composition,
+    )?;
+    let reconciled = if source.scale_groups_spec().is_empty() {
+        crate::scales::resolve::ReconciledScales::default()
+    } else {
+        crate::scales::resolve::reconcile_scale_groups(source.scale_groups_spec(), |sref| {
+            crate::scales::resolve::resolve_plot_scale(source, sref).map(|r| (0, r))
+        })?
+    };
+    {
+        let panel = &mut registry.panels[id.slot];
+        let local_panel = panel.scope.local_panel_path();
+        panel.scope.scales =
+            crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
+                &reconciled,
+                0,
+                &local_panel,
+                source,
+            );
+        crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
+            panel, resources,
+        )?;
+        crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
+            std::slice::from_mut(panel),
+        );
+        crate::plots::shared_x::prepare_single_plot_panel(panel, resources)?;
+    }
+    crate::layout::interior::guide::validate_categorical_scale(
+        source,
+        &registry.panels[id.slot..=id.slot],
+        appearance,
+        None,
+    )?;
+    crate::layout::interior::guide::prepare_discrete_guides(
+        source,
+        &mut registry.panels[id.slot..=id.slot],
+        resources,
+        false,
+        None,
+    )?;
+    Ok(id)
+}
+
+struct PendingInset<'a> {
+    slot: usize,
+    rect: LayoutRect,
+    source: &'a PlotDescription,
+    occurrence: crate::elements::OccurrenceIdentity,
+    parent_address: ComponentAddress,
+    parent_appearance: ResolvedTheme,
+    parent_render_name: Option<String>,
+    parent_level: Option<usize>,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "inset preparation receives the host occurrence identity, prefixes, theme and shared registry"
+)]
+pub(crate) fn prepare_children<'src>(
+    parent_id: &PlotOccurrenceId,
+    parent_source: &'src PlotDescription,
+    parent_occurrence: &crate::elements::OccurrenceIdentity,
+    parent_address: &ComponentAddress,
+    parent_appearance: &ResolvedTheme,
+    parent_render_name: Option<&str>,
+    registry: &mut PlotRegistryBuilder<'src>,
+    resources: &crate::font::canonical::OperationContext,
+    insets: &mut PreparedInsets,
+) -> Result<(), Error> {
+    let parent_insets = parent_source.insets_spec();
+    if parent_insets.is_empty() {
+        return Ok(());
+    }
+    let parent_inset_count = parent_insets.len();
+    let mut stack = Vec::new();
+    crate::data::source::reserve_source(&mut stack, parent_inset_count)?;
+    for (slot, inset) in parent_insets.iter().enumerate().rev() {
+        crate::operation::check()?;
+        stack.push(PendingInset {
+            slot,
+            rect: inset.rect,
+            source: &inset.child,
+            occurrence: parent_occurrence.inset_child(slot, &inset.identity)?,
+            parent_address: parent_address.clone(),
+            parent_appearance: parent_appearance.clone(),
+            parent_render_name: parent_render_name.map(str::to_owned),
+            parent_level: None,
+        });
+    }
+    let mut roots = Vec::new();
+    crate::data::source::reserve_source(&mut roots, parent_inset_count)?;
+    while let Some(pending) = stack.pop() {
+        crate::operation::check()?;
+        let appearance = child_appearance(pending.source, &pending.parent_appearance)?;
+        let slot_u32 = u32::try_from(pending.slot)
+            .map_err(|_| Error::Render("inset declaration slot overflowed".into()))?;
+        let address = pending.parent_address.child(AddressRole::Inset, slot_u32)?;
+        let render_name = child_render_name(pending.parent_render_name.as_deref(), pending.slot)?;
+        let id = prepare_inset_registration(
+            pending.source,
+            &pending.occurrence,
+            address.clone(),
+            &render_name,
+            &appearance,
+            registry,
+            resources,
+        )?;
+        let child_count = pending.source.insets_spec().len();
+        let mut children = Vec::new();
+        if child_count > 0 {
+            crate::data::source::reserve_source(&mut children, child_count)?;
+        }
+        let level_index = insets.levels.len();
+        crate::layout::fit::reserve_growth(&mut insets.levels, 1, "prepared inset levels")?;
+        insets.levels.push(PreparedInsetLevel {
+            slot: pending.slot,
+            rect: pending.rect,
+            plot_id: id,
+            root_text: RootTitleBlockIntrinsics::default(),
+            children,
+        });
+        if let Some(parent_level) = pending.parent_level {
+            insets.levels[parent_level].children.push(level_index);
+        } else {
+            roots.push(level_index);
+        }
+        if child_count > 0 {
+            crate::layout::fit::reserve_growth(&mut stack, child_count, "prepared inset stack")?;
+            for (slot, inset) in pending.source.insets_spec().iter().enumerate().rev() {
+                crate::operation::check()?;
+                stack.push(PendingInset {
+                    slot,
+                    rect: inset.rect,
+                    source: &inset.child,
+                    occurrence: pending.occurrence.inset_child(slot, &inset.identity)?,
+                    parent_address: address.clone(),
+                    parent_appearance: appearance.clone(),
+                    parent_render_name: Some(render_name.clone()),
+                    parent_level: Some(level_index),
+                });
+            }
+        }
+    }
+    insets.roots.insert(parent_id, roots)?;
+    Ok(())
+}
+
+pub(crate) fn append_text_requirements(
+    insets: &PreparedInsets,
+    plots: &[PlotRegistration<'_>],
+    text: &TextService,
+    requirements: &mut Vec<crate::layout::PreparedTextRequirement>,
+    stage: &mut crate::layout::kernel::PreparedStage<'_>,
+) -> Result<(), Error> {
+    for level in &insets.levels {
+        crate::operation::checkpoint()?;
+        let slot = level.plot_id.slot;
+        let registered = plots
+            .get(slot)
+            .filter(|plot| plot.scope.id == level.plot_id)
+            .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?;
+        let request = TextRequestContext::new(&registered.appearance, text);
+        let slice = std::slice::from_ref(registered);
+        crate::layout::PreparedTextRequirement::append_plot(
+            Some(slice),
+            registered.guide.descriptor.as_ref(),
+            requirements,
+            registered.source,
+            registered.kind(),
+            &request,
+            &registered.scope.address,
+            true,
+            true,
+            true,
+            Some(&mut *stage),
+        )?;
+        crate::layout::PreparedTextRequirement::append_preference_metrics(
+            requirements,
+            &request,
+            &registered.scope.address,
+            stage,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare_root_text_intrinsics(
+    insets: &mut PreparedInsets,
+    plots: &[PlotRegistration<'_>],
+    text: &TextService,
+) -> Result<(), Error> {
+    for level in &mut insets.levels {
+        let slot = level.plot_id.slot;
+        let registered = plots
+            .get(slot)
+            .filter(|plot| plot.scope.id == level.plot_id)
+            .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?;
+        let request = TextRequestContext::new(&registered.appearance, text);
+        level.root_text = RootTitleBlockPlan::intrinsic_widths(
+            &request,
+            registered.source.prose(),
+            registered.scope.render_name.as_deref(),
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare_plot_intrinsics_for_insets(
+    insets: &PreparedInsets,
+    plots: &[PlotRegistration<'_>],
+    plot_intrinsics: &[(PlotOccurrenceId, crate::orchestrator::root::PlotIntrinsics)],
+    text: &TextService,
+    operation: &crate::font::canonical::OperationContext,
+) -> Result<(), Error> {
+    for level in &insets.levels {
+        let slot = level.plot_id.slot;
+        let registered = plots
+            .get(slot)
+            .filter(|plot| plot.scope.id == level.plot_id)
+            .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?;
+        let intrinsic = plot_intrinsics
+            .get(slot)
+            .filter(|(id, _)| id == &level.plot_id)
+            .map(|(_, value)| value)
+            .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
+        let request = TextRequestContext::new(&registered.appearance, text);
+        let inputs = crate::orchestrator::root::PlotIntrinsicInputs {
+            registered,
+            request,
+            operation,
+            diagnostic_scope: registered.scope.render_name.as_deref(),
+            y_visible: registered.policy.axis_text.tick_labels[1],
+        };
+        crate::orchestrator::root::prepare_plot_rail_intrinsics(intrinsic, &inputs)?;
+        if registered.axes.coordinate().is_none() {
+            continue;
+        }
+        crate::orchestrator::root::prepare_plot_intrinsics(intrinsic, &inputs)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_standalone_inset_grid_lines(
+    insets: &PreparedInsets,
+    plots: &mut [PlotRegistration<'_>],
+) -> Result<(), Error> {
+    for level in &insets.levels {
+        crate::operation::checkpoint()?;
+        let slot = level.plot_id.slot;
+        let source = plots
+            .get(slot)
+            .filter(|plot| plot.scope.id == level.plot_id)
+            .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?
+            .source;
+        crate::layout::panel::validate_standalone_plot_grid_lines(source, &mut plots[slot..=slot])?;
+    }
+    Ok(())
+}
+
+fn inset_target_outer(parent_area: PixelRect, rect: LayoutRect) -> Result<PixelRect, Error> {
+    let (left, top, width, height) = if rect.is_fraction() {
+        (
+            rect.left() * parent_area.width(),
+            rect.top() * parent_area.height(),
+            rect.width() * parent_area.width(),
+            rect.height() * parent_area.height(),
+        )
+    } else {
+        (rect.left(), rect.top(), rect.width(), rect.height())
+    };
+    let x0 = parent_area.x0 + left;
+    let x1 = x0 + width;
+    let y1 = parent_area.y1 - top;
+    let y0 = y1 - height;
+    if ![x0, x1, y0, y1].into_iter().all(f64::is_finite)
+        || width <= 0.0
+        || height <= 0.0
+        || x0 >= x1
+        || y0 >= y1
+    {
+        return Err(Error::Data(
+            "inset rectangle produces an invalid or empty target frame".into(),
+        ));
+    }
+    let outer = PixelRect::new(x0, x1, y0, y1);
+    if clip_for_inset(outer, parent_area).is_none() {
+        return Err(Error::Data(
+            "inset rectangle lies outside its parent plotting area".into(),
+        ));
+    }
+    Ok(outer)
+}
+
+pub(crate) fn clip_for_inset(outer: PixelRect, parent_area: PixelRect) -> Option<PixelRect> {
+    let clip = PixelRect::new(
+        outer.x0.max(parent_area.x0),
+        outer.x1.min(parent_area.x1),
+        outer.y0.max(parent_area.y0),
+        outer.y1.min(parent_area.y1),
+    );
+    (clip.x0 < clip.x1 && clip.y0 < clip.y1).then_some(clip)
+}
+
+fn intersect_pixel(left: PixelRect, right: PixelRect) -> Option<PixelRect> {
+    let clip = PixelRect::new(
+        left.x0.max(right.x0),
+        left.x1.min(right.x1),
+        left.y0.max(right.y0),
+        left.y1.min(right.y1),
+    );
+    (clip.x0 < clip.x1 && clip.y0 < clip.y1).then_some(clip)
+}
+
+pub(crate) fn render_parent_insets(
+    root: &Root<'_>,
+    plan: &crate::orchestrator::plan::MeasuredOwnedPlan,
+    parent_id: &PlotOccurrenceId,
+    parent_plot_area: PixelRect,
+    backend: &mut dyn crate::render::backend::Backend,
+) -> Result<(), Error> {
+    let roots = plan.inset_roots_for(parent_id);
+    if roots.is_empty() {
+        return Ok(());
+    }
+    let mut stack: Vec<(usize, PixelRect)> = Vec::new();
+    crate::data::source::reserve_source(&mut stack, roots.len())?;
+    for &index in roots.iter().rev() {
+        crate::operation::check()?;
+        let node = plan.inset_plan(index);
+        let clip = clip_for_inset(node.outer, parent_plot_area).ok_or_else(|| {
+            Error::Render("measured inset clip lies outside its parent plotting area".into())
+        })?;
+        stack.push((index, clip));
+    }
+    while let Some((index, clip)) = stack.pop() {
+        crate::operation::checkpoint()?;
+        let node = plan.inset_plan(index);
+        let registered = root.plot(&node.plot.plot_id)?;
+        {
+            let mut clipped = crate::canvas::FreePanelBackend::new(&mut *backend, clip);
+            super::lifecycle::render_single_plot_owned(
+                registered.source,
+                registered.kind(),
+                &node.plot,
+                node.legend.as_ref(),
+                &node.frame,
+                &node.plot.panel_path,
+                &mut clipped,
+            )?;
+        }
+        if !node.children.is_empty() {
+            crate::layout::fit::reserve_growth(
+                &mut stack,
+                node.children.len(),
+                "inset render traversal stack",
+            )?;
+        }
+        let child_area = node.plot.result.layout.projection.panel_box();
+        for &child in node.children.iter().rev() {
+            crate::operation::check()?;
+            let child_node = plan.inset_plan(child);
+            let clip = clip_for_inset(child_node.outer, child_area)
+                .and_then(|local| intersect_pixel(local, clip))
+                .ok_or_else(|| {
+                    Error::Render(
+                        "measured nested inset clip lies outside its parent plotting area".into(),
+                    )
+                })?;
+            stack.push((child, clip));
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one inset root measurement preserves the full single-plot frame, guide and legend lifecycle"
+)]
+fn measure_inset_node(
+    root: &Root<'_>,
+    plot_id: &PlotOccurrenceId,
+    rect: LayoutRect,
+    root_text: RootTitleBlockIntrinsics,
+    parent_area: PixelRect,
+    full_root_size: RootSize,
+    round: &mut FeedbackRound,
+) -> Result<MeasuredInsetPlan, Error> {
+    crate::operation::checkpoint()?;
+    let registered = root.plot(plot_id)?;
+    let source = registered.source;
+    let kind = source.kind();
+    let outer = inset_target_outer(parent_area, rect)?;
+    let target_size = RootSize::new(outer.width(), outer.height());
+    target_size.dimensions()?;
+    let intrinsic = root.plot_intrinsic(plot_id)?;
+    let request = TextRequestContext::new(&registered.appearance, &root.text);
+    let fit_scope = FitScope::new(
+        &registered.scope.address,
+        round.attempt_ordinal(&registered.scope.address),
+    );
+    root_text
+        .check_width(
+            registered.appearance.root_inner_width(outer.width())?,
+            &fit_scope,
+        )
+        .map_err(crate::layout::fit::PlanError::into_error)?;
+    let minimum = crate::layout::interior::intrinsic_body_minimum(
+        registered,
+        crate::builder::RootFrameDomainInput::Prepared,
+        intrinsic,
+        &root.operation,
+        &request,
+    )?;
+    let alignments = crate::decorations::title_block::plan::RootAlignments::resolve(
+        &request,
+        source.prose_alignments(),
+        [None; 2],
+    );
+    let frame = RootFramePlan::measure_in(
+        outer,
+        &request,
+        source.prose(),
+        alignments,
+        minimum,
+        &fit_scope,
+    )
+    .map_err(crate::layout::fit::PlanError::into_error)?;
+    let issuer = AssignmentFactory {
+        identity: &root.identity,
+        next_candidate: &root.next_candidate,
+        original_request: source.sizing_request(),
+    };
+    let root_assignment = issuer.assign(full_root_size);
+    let composition = PreparedComposition::Single {
+        plot_id: plot_id.clone(),
+    };
+    let factory = PlotMeasureAssignmentFactory {
+        issuer,
+        root: &root_assignment,
+        registered,
+        text: &root.text,
+        canvas: None,
+        operation: &root.operation,
+        intrinsic,
+        registrations: &root.plots,
+        composition: &composition,
+    };
+    let cell = frame.panel_box;
+    let dimensions = PlotMeasureDimensions {
+        canvas: full_root_size,
+        output_override: Some(full_root_size),
+    };
+    let entry = factory.assign(
+        PlotAllocationInputs {
+            dimensions,
+            cell,
+            frame: cell,
+            body: cell,
+            axis_label_width: cell.width(),
+            content_height: false,
+            fill_content_height: false,
+            content_preference: None,
+            insets: ParentInsets::consumed(round, &registered.scope.address),
+            guide: GuideTrialAssignment {
+                edge: source.legend_position_spec(),
+                compact: false,
+                allocation: None,
+            },
+        },
+        round,
+        None,
+    )?;
+    crate::orchestrator::validate_interior_preparation(registered)?;
+    let discrete_guide = if kind == crate::spec::PlotKind::Matrix {
+        None
+    } else {
+        crate::orchestrator::registration::guide_descriptor(Some(registered))?
+            .map(|descriptor| {
+                crate::decorations::legend::discrete::GuideSlot::new(
+                    descriptor,
+                    &registered.scope.address,
+                    source.legend_position_spec(),
+                )
+            })
+            .transpose()?
+    };
+    let guides = GuideConsumption {
+        use_kind: crate::orchestrator::registration::discrete_guide_use(source, Some(registered)),
+        local_guide: discrete_guide.as_ref(),
+        dependencies: &[],
+    };
+    let panel_plan = match crate::decorations::plan::plan_plot(
+        &factory,
+        entry,
+        crate::decorations::plan::LegendRole::Panel,
+        guides,
+        &fit_scope,
+        round,
+    )? {
+        crate::layout::fit::FitOutcome::Measured(plan) => plan,
+        crate::layout::fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
+    };
+    round.observe_canvas(&frame)?;
+    let legend = panel_plan
+        .legend
+        .as_ref()
+        .map(|resolved| {
+            let draw = resolved.legend.select(resolved.bounds)?;
+            let mut geometry = crate::render::geometry::GeometrySnapshot::new();
+            draw.geometry(&mut geometry)?;
+            geometry.observe_feedback(round)?;
+            let role = crate::decorations::legend::address_role(source.legend_position_spec());
+            let failure_scope = FitScope::new(&registered.scope.address, 0).child(role, 0)?;
+            if geometry.bounds().iter().any(|ink| {
+                ink.left < outer.x0
+                    || ink.right > outer.x1
+                    || ink.bottom < outer.y0
+                    || ink.top > outer.y1
+            }) {
+                round.record_failure(failure_scope.failure(
+                    FitKind::LegendOrGuide,
+                    "selected inset legend ink exceeds its target frame",
+                ))?;
+            }
+            let mut layer = String::new();
+            let length = registered
+                .scope
+                .render_name
+                .as_ref()
+                .map_or(Some(6), |scope| scope.len().checked_add(7))
+                .ok_or_else(|| Error::Render("inset legend layer length overflow".into()))?;
+            crate::data::source::reserve_source_string(&mut layer, length)?;
+            if let Some(scope) = &registered.scope.render_name {
+                layer.push_str(scope);
+                layer.push('-');
+            }
+            layer.push_str("legend");
+            Ok::<_, Error>((layer, draw))
+        })
+        .transpose()?;
+    Ok(MeasuredInsetPlan {
+        slot: 0,
+        outer,
+        plot: panel_plan,
+        frame: frame.into_shared(),
+        legend,
+        children: Vec::new(),
+    })
+}
+
+pub(crate) fn measure_plan_insets(
+    root: &Root<'_>,
+    plan: &mut crate::orchestrator::plan::MeasuredOwnedPlan,
+    round: &mut FeedbackRound,
+) -> Result<(), Error> {
+    if root.insets.is_empty() {
+        return Ok(());
+    }
+    let mut parents: Vec<(PlotOccurrenceId, PixelRect)> = Vec::new();
+    match &plan.content {
+        crate::orchestrator::plan::MeasuredRootContent::Single { plot, .. } => {
+            crate::layout::fit::reserve_growth(&mut parents, 1, "measured inset parents")?;
+            parents.push((
+                plot.plot_id.clone(),
+                plot.result.layout.projection.panel_box(),
+            ));
+        }
+        crate::orchestrator::plan::MeasuredRootContent::Facets(facets) => {
+            for plot in facets.plots() {
+                crate::layout::fit::reserve_growth(&mut parents, 1, "measured inset parents")?;
+                parents.push((
+                    plot.plot_id.clone(),
+                    plot.result.layout.projection.panel_box(),
+                ));
+            }
+        }
+        crate::orchestrator::plan::MeasuredRootContent::Canvas(canvas) => {
+            canvas.visit_plots(&mut |_level, plot| {
+                crate::layout::fit::reserve_growth(&mut parents, 1, "measured inset parents")?;
+                parents.push((
+                    plot.plot_id.clone(),
+                    plot.result.layout.projection.panel_box(),
+                ));
+                Ok(())
+            })?;
+        }
+    }
+    let full_root_size = plan.size;
+    let mut levels: Vec<MeasuredInsetPlan> = Vec::new();
+    let mut roots = InsetRootIndex::default();
+    for (parent_id, parent_area) in parents {
+        let prepared_roots = root.inset_roots(&parent_id);
+        if prepared_roots.is_empty() {
+            continue;
+        }
+        let mut measured_roots = Vec::new();
+        crate::data::source::reserve_source(&mut measured_roots, prepared_roots.len())?;
+        let mut stack: Vec<(usize, PixelRect, Option<usize>)> = Vec::new();
+        crate::data::source::reserve_source(&mut stack, prepared_roots.len())?;
+        for &index in prepared_roots.iter().rev() {
+            stack.push((index, parent_area, None));
+        }
+        while let Some((prepared_index, area, parent_measured)) = stack.pop() {
+            let prepared = root.inset_level(prepared_index);
+            let slot = prepared.slot;
+            let rect = prepared.rect;
+            let root_text = prepared.root_text;
+            let plot_id = prepared.plot_id.clone();
+            let node_plan =
+                measure_inset_node(root, &plot_id, rect, root_text, area, full_root_size, round)?;
+            let child_area = node_plan.plot.result.layout.projection.panel_box();
+            let mut node = node_plan;
+            node.slot = slot;
+            if !prepared.children.is_empty() {
+                crate::data::source::reserve_source(&mut node.children, prepared.children.len())?;
+            }
+            let index = levels.len();
+            crate::layout::fit::reserve_growth(&mut levels, 1, "measured inset levels")?;
+            levels.push(node);
+            if let Some(parent_measured) = parent_measured {
+                levels[parent_measured].children.push(index);
+            } else {
+                measured_roots.push(index);
+            }
+            if !prepared.children.is_empty() {
+                crate::layout::fit::reserve_growth(
+                    &mut stack,
+                    prepared.children.len(),
+                    "measured inset traversal stack",
+                )?;
+            }
+            for &child_index in prepared.children.iter().rev() {
+                crate::operation::check()?;
+                stack.push((child_index, child_area, Some(index)));
+            }
+        }
+        roots.insert(&parent_id, measured_roots)?;
+    }
+    plan.inset_levels = levels;
+    plan.inset_roots = roots;
+    Ok(())
+}

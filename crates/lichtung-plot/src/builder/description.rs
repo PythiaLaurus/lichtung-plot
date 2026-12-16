@@ -649,6 +649,14 @@ pub(crate) struct PlotDescription {
     pub(crate) payload: Arc<SharedPayload>,
 }
 
+/// One snapshotted child plot placed inside its parent's scientific plot area.
+#[derive(Clone)]
+pub(crate) struct PlotInset {
+    pub(crate) rect: crate::layout::LayoutRect,
+    pub(crate) child: PlotDescription,
+    pub(crate) identity: crate::data::InstanceId,
+}
+
 #[derive(Clone)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -665,6 +673,8 @@ pub(crate) struct SharedPayload {
     pub(super) matrix_tick_formats:
         std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
     pub(crate) source_rows: Option<SourceRows>,
+    /// Inset children in original declaration order, snapshotted at attach time.
+    pub(crate) insets: Vec<PlotInset>,
     /// A split already consumed by selecting an enclosing overlay's source
     /// facet. Indexed by original input slot, independent of the new host.
     pub(crate) overlay_row_mask: Option<Arc<[bool]>>,
@@ -765,6 +775,25 @@ pub(crate) struct SharedPayload {
     )>,
 }
 
+impl Drop for SharedPayload {
+    fn drop(&mut self) {
+        if self.insets.is_empty() {
+            return;
+        }
+        let mut work = Vec::new();
+        for inset in std::mem::take(&mut self.insets) {
+            work.push(inset.child.payload);
+        }
+        while let Some(payload) = work.pop() {
+            if let Ok(mut nested) = Arc::try_unwrap(payload) {
+                for inset in std::mem::take(&mut nested.insets) {
+                    work.push(inset.child.payload);
+                }
+            }
+        }
+    }
+}
+
 impl PlotDescription {
     pub(crate) const fn legend_composition_spec(&self) -> crate::guides::LegendComposition {
         self.legend_composition
@@ -795,6 +824,7 @@ impl PlotDescription {
                 alpha_label_formats: [None, None, None],
                 matrix_tick_formats: std::collections::HashMap::new(),
                 source_rows: None,
+                insets: Vec::new(),
                 overlay_row_mask: None,
                 series: None,
                 hue: None,
@@ -891,6 +921,37 @@ impl PlotDescription {
 
     pub(crate) fn payload_mut(&mut self) -> &mut SharedPayload {
         Arc::make_mut(&mut self.payload)
+    }
+
+    pub(crate) fn insets_spec(&self) -> &[PlotInset] {
+        &self.payload.insets
+    }
+
+    pub(crate) fn push_inset(
+        &mut self,
+        mut child: PlotDescription,
+        rect: crate::layout::LayoutRect,
+    ) -> Result<(), crate::Error> {
+        let identity = crate::data::InstanceId::new();
+        let root = child.identity.clone();
+        let declaring = crate::layout::PanelPath::root();
+        crate::elements::ops::path_text::install(
+            &mut child,
+            crate::elements::ops::path_text::Scope {
+                root: &root,
+                ancestors: &crate::elements::AncestorChain::EMPTY,
+                placement: &identity,
+                declaring_panel: &declaring,
+            },
+        )?;
+        let payload = self.payload_mut();
+        crate::layout::fit::reserve_growth(&mut payload.insets, 1, "inset declarations")?;
+        payload.insets.push(PlotInset {
+            rect,
+            child,
+            identity,
+        });
+        Ok(())
     }
 
     pub(crate) fn added_layers_spec(&self) -> &[AddedLayerEntry] {

@@ -1,5 +1,6 @@
 mod concise_time;
 mod formula_box;
+mod inset;
 mod legend_edits;
 mod legend_refs;
 mod rich_guides;
