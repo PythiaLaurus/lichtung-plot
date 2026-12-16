@@ -198,7 +198,14 @@ impl Transform2D {
         let i = usize::from(vertical);
         // Match resolve_css_x/y: a blend child can explicitly replace
         // the binding supplied by the enclosing transform.
-        let axis = [self.get_x_axis(), self.get_y_axis()][i].or(inherited);
+        let frame_default = if vertical {
+            frame.default_y_axis
+        } else {
+            frame.default_x_axis
+        };
+        let axis = [self.get_x_axis(), self.get_y_axis()][i]
+            .or(inherited)
+            .or(frame_default);
         if let Some((x, y)) = self.blended_parts() {
             let child = [x, y][i];
             let mut c = child.component(frame, vertical, branch, axis)?;

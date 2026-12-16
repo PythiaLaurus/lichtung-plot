@@ -502,22 +502,55 @@ pub(crate) struct Placements {
     free_lookup: Option<std::collections::HashMap<usize, usize>>,
     name_index: Option<std::collections::HashMap<Arc<str>, usize>>,
 }
+fn payload_has_recursive_contents(payload: &Payload) -> bool {
+    match payload {
+        Payload::Plot(plot) => {
+            Arc::strong_count(&plot.payload) == 1 && plot.payload.has_recursive_contents()
+        }
+        Payload::Canvas(canvas) => Arc::strong_count(canvas) == 1,
+        _ => false,
+    }
+}
+
 fn take_recursive_payload(
     payload: Payload,
     pending: &mut Vec<crate::composition::release::Pending>,
 ) {
     match payload {
-        Payload::Plot(plot) => {
-            pending.push(crate::composition::release::Pending::Plot(Box::new(plot)));
+        Payload::Plot(plot)
+            if Arc::strong_count(&plot.payload) == 1 && plot.payload.has_recursive_contents() =>
+        {
+            pending.push(crate::composition::release::Pending::Plot(plot.payload));
         }
-        Payload::Canvas(canvas) => {
-            if let Ok(canvas) = Arc::try_unwrap(canvas) {
-                pending.push(crate::composition::release::Pending::Canvas(Box::new(
-                    canvas,
-                )));
-            }
+        Payload::Canvas(canvas) if Arc::strong_count(&canvas) == 1 => {
+            pending.push(crate::composition::release::Pending::CanvasArc(canvas));
         }
         _ => {}
+    }
+}
+
+impl Drop for Placements {
+    fn drop(&mut self) {
+        let recursive = self
+            .owners
+            .iter()
+            .flatten()
+            .any(|owner| payload_has_recursive_contents(&owner.payload))
+            || self
+                .free_owners
+                .iter()
+                .any(|owner| payload_has_recursive_contents(&owner.payload));
+        if !recursive {
+            return;
+        }
+        let mut pending = Vec::new();
+        for owner in self.owners.drain(..).flatten() {
+            take_recursive_payload(owner.payload, &mut pending);
+        }
+        for owner in self.free_owners.drain(..) {
+            take_recursive_payload(owner.payload, &mut pending);
+        }
+        crate::composition::release::drain(pending);
     }
 }
 

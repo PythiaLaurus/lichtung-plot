@@ -7562,7 +7562,7 @@ class _PlotOwner:
     def get_coordinates(self) -> Coordinates: ...
     def component(
         self,
-        item: GridLines | Element | PlotComponent,
+        item: GridLines | Element | Path2D | Polygon | MultiPolygon | Geometry2D | PlotComponent,
         *,
         side: AxisSide | None = None,
         gap: float | None = None,

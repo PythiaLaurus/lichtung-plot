@@ -90,6 +90,14 @@ pub(crate) struct RootTitleBlockIntrinsics {
     roles: [(f64, f64); 3],
 }
 
+impl Default for RootTitleBlockIntrinsics {
+    fn default() -> Self {
+        Self {
+            roles: [(0.0, 0.0); 3],
+        }
+    }
+}
+
 impl RootTitleBlockIntrinsics {
     pub(crate) fn widths(self) -> (f64, f64) {
         self.roles

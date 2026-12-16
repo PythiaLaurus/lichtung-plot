@@ -683,6 +683,139 @@ fn projected_scientific_layer_maps_categories_by_original_key() -> lichtung_plot
 }
 
 #[test]
+fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callback(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisSide, SecondaryAxis, Transform2D, UnitTransform},
+        Element, Layer,
+    };
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let frame = Plot::scatter(
+        NumericValues::new("x", [0., 10.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_limits(0., 10.)
+    .y_limits(0., 10.)
+    .y_scale(AxisScale::function(
+        move |value| {
+            seen.lock().unwrap().push(value);
+            Ok(value)
+        },
+        Ok,
+    ))
+    .secondary_axis(SecondaryAxis::converted(
+        AxisSide::Top,
+        UnitTransform::affine(2., 3.)?,
+    )?)?
+    .size(420, 260)
+    .render_for_picking()?;
+    let base = frame.output();
+    let area = base
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    calls.lock().unwrap().clear();
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [11.]))?
+        .y(NumericValues::new("y", [0.5]))?
+        .transform(Transform2D::blend(
+            Transform2D::data(),
+            Transform2D::panel(),
+        )?)?
+        .point_color(lichtung_plot::scales::ColorChannel::fixed(
+            lichtung_plot::Color::rgb(253, 7, 111),
+        ))?;
+    let placement = Placement::boxed(&layer, area)?
+        .projection_from(PanelPath::root())
+        .x_axis(lichtung_plot::coordinates::AxisRef::secondary(
+            AxisSide::Top,
+            0,
+        ))?;
+    let recipe_error = placement.get_recipe().unwrap_err().to_string();
+    assert!(
+        recipe_error.contains("x_axis") && recipe_error.contains("not yet supported"),
+        "{recipe_error}"
+    );
+    let pixels = base.compose([placement])?.pixels()?;
+    assert!(calls.lock().unwrap().is_empty());
+    let expected = (
+        area.left() + area.width() * 0.4,
+        area.top() + area.height() * 0.5,
+    );
+    assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
+    Ok(())
+}
+
+#[test]
+fn projected_primary_layer_runs_selected_converted_axis_once() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisSide, SecondaryAxis, UnitTransform},
+        elements::{ElementQuery, LayerSlot},
+        scales::ColorChannel,
+    };
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let frame = Plot::scatter(
+        NumericValues::new("x", [0., 10.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_limits(0., 10.)
+    .y_limits(0., 10.)
+    .y_reversed(true)
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Top)
+            .limits(1., 100.)?
+            .scale(AxisScale::Log10)?,
+    )?
+    .secondary_axis(SecondaryAxis::converted(
+        AxisSide::Right,
+        UnitTransform::function(
+            |value| Ok(3. * value + 7.),
+            move |value| {
+                seen.lock().unwrap().push(value);
+                Ok((value - 7.) / 3.)
+            },
+        ),
+    )?)?
+    .size(420, 260)
+    .render_for_picking()?;
+    let base = frame.output();
+    let area = base
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    calls.lock().unwrap().clear();
+    let mark = Plot::scatter(
+        NumericValues::new("x", [10., 100f64.sqrt().sqrt()]),
+        NumericValues::new("y", [19., 28.]),
+    )
+    .point_color(ColorChannel::fixed(lichtung_plot::Color::rgb(253, 7, 111)));
+    let layer =
+        mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    let placement = Placement::boxed(&layer, area)?
+        .projection_from(PanelPath::root())
+        .x_axis(lichtung_plot::coordinates::AxisRef::secondary(
+            AxisSide::Top,
+            0,
+        ))?
+        .y_axis(lichtung_plot::coordinates::AxisRef::secondary(
+            AxisSide::Right,
+            0,
+        ))?;
+    let pixels = base.compose([placement])?.pixels()?;
+    assert_eq!(*calls.lock().unwrap(), vec![19., 28.]);
+    for (u, v) in [(0.5, 0.4), (0.25, 0.7)] {
+        let expected = (
+            area.left() + area.width() * u,
+            area.top() + area.height() * v,
+        );
+        assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
+    }
+    Ok(())
+}
+
+#[test]
 fn typed_temporal_projection_preserves_raw_value_and_recipe() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         data::{TimeValues, TimeZone, Timestamp},

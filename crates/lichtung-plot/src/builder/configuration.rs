@@ -1517,11 +1517,12 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// [`crate::composition::Placement::at`] or
     /// [`crate::composition::Placement::boxed`] floats over the single plot's
     /// actual plot area without allocating a rail or changing the scientific
-    /// domain. Local [`crate::Element`] rails require a physical side: bare
-    /// elements are rejected here with a guiding error through
-    /// [`Self::component_with`], while a view obtained from
-    /// [`Self::get_components`] carries its original side, gap, or floating
-    /// placement and may be reattached directly.
+    /// domain. Local [`crate::Element`] rails and owned or borrowed `Path2D`,
+    /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
+    /// the same real Element rail require a physical side: bare rails are
+    /// rejected here with a guiding error through [`Self::component_with`],
+    /// while a view obtained from [`Self::get_components`] carries its
+    /// original side, gap, or floating placement and may be reattached directly.
     pub fn component(
         mut self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1616,8 +1617,10 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Attach one component with explicit placement options.
     ///
-    /// Local [`crate::Element`] rails accept one of the four physical sides and
-    /// an exact CSS-pixel gap. Explicit options override any side or gap carried
+    /// Local [`crate::Element`] rails, including owned or borrowed `Path2D`,
+    /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
+    /// real Element declarations, accept one of the four physical sides and an
+    /// exact CSS-pixel gap. Explicit options override any side or gap carried
     /// by a reattached view. Gridlines have no side option and keep their
     /// default data-area behavior through [`Self::component`]. Floating
     /// placements reject side or gap options because their target already

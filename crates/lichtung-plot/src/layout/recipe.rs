@@ -188,13 +188,21 @@ const PATH_SEGMENTS: &[grammar::Field] = &[
         grammar::record(ctx, PATH_MATRIX_FIELDS)
     }),
     grammar::optional::<MarginalRegion>("marginal"),
+    grammar::optional::<usize>("inset"),
 ];
 
 impl Codec for PanelPath {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         let segments = grammar::with(
             grammar::record(ctx, PATH_SEGMENTS),
-            grammar::exclusive(&["panel", "free_panel", "facet", "matrix", "marginal"]),
+            grammar::exclusive(&[
+                "panel",
+                "free_panel",
+                "facet",
+                "matrix",
+                "marginal",
+                "inset",
+            ]),
         );
         grammar::any_of([
             ctx.reference::<String>(),
@@ -239,6 +247,7 @@ impl Codec for PanelPath {
                     record_value("matrix", fields.into())
                 }
                 PanelStep::Marginal(region) => record_value("marginal", region.encode()),
+                PanelStep::Inset(index) => record_value("inset", index.encode()),
             })
             .collect();
         values.into()
@@ -305,6 +314,7 @@ impl Codec for PanelPath {
                     )
                 }
                 "marginal" => path.marginal(MarginalRegion::decode(value, None)?),
+                "inset" => path.inset(usize::decode(value, None)?),
                 _ => unreachable!("validated selector"),
             };
         }
