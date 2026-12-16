@@ -284,6 +284,7 @@ struct LocalCanvasAttempt {
 #[derive(Clone, Copy)]
 struct SharedTrialMarks {
     measured: usize,
+    insets: usize,
     child_plans: u64,
     height: u64,
 }
@@ -324,6 +325,7 @@ struct PendingCanvasLayout<'a, 'src> {
     content_sizing: bool,
     embedded: Option<EmbeddedCanvas>,
     entry_measured_mark: usize,
+    entry_inset_mark: usize,
     entry_child_plans_mark: u64,
     entry_height_mark: u64,
     started: bool,
@@ -349,6 +351,7 @@ impl<'a, 'src> PendingCanvasLayout<'a, 'src> {
         content_sizing: bool,
         embedded: Option<EmbeddedCanvas>,
         entry_measured_mark: usize,
+        entry_inset_mark: usize,
         entry_child_plans_mark: u64,
         entry_height_mark: u64,
     ) -> Self {
@@ -365,6 +368,7 @@ impl<'a, 'src> PendingCanvasLayout<'a, 'src> {
             content_sizing,
             embedded,
             entry_measured_mark,
+            entry_inset_mark,
             entry_child_plans_mark,
             entry_height_mark,
             started: false,
@@ -5001,9 +5005,11 @@ impl Canvas {
                     &scale_plan,
                 )?;
                 let mut plots = registry.finish()?;
+                let mut insets = crate::orchestrator::insets::PreparedInsets::default();
                 self.resolve_borrowed_references(
                     &mut plots,
                     &mut topology,
+                    &mut insets,
                     &borrowed_axes,
                     &grid_plots,
                 )?;
@@ -5157,7 +5163,13 @@ impl Canvas {
             )?;
         }
         let mut plots = registry.finish()?;
-        axis::resolve_all_borrowed_references(&nodes, &mut plots, &mut topologies, &pending_refs)?;
+        axis::resolve_all_borrowed_references(
+            &nodes,
+            &mut plots,
+            &mut topologies,
+            &mut insets,
+            &pending_refs,
+        )?;
         crate::orchestrator::insets::validate_standalone_inset_grid_lines(&insets, &mut plots)?;
         let scientific_results = crate::orchestrator::science::collect(&plots, &operation)?;
         let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
@@ -5319,6 +5331,7 @@ impl Canvas {
         round: &mut crate::layout::kernel::FeedbackRound,
         children: &mut crate::decorations::plan::children::ChildPlans,
         heights: &mut sizing::HeightMeasurements,
+        insets: &mut crate::orchestrator::insets::MeasuredInsets,
     ) -> Result<MeasuredOwnedPlan, Error> {
         let scope = CanvasScope::root(root);
         let assigned = sizing::measure(scope, requested, round, heights)?;
@@ -5339,6 +5352,7 @@ impl Canvas {
             children,
             self.root_size.automatic_height(),
             Some(heights),
+            insets,
         )?;
         #[cfg(test)]
         assert_eq!(
@@ -5717,6 +5731,10 @@ impl Canvas {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one Canvas plan owns root assignment, height caches and shared inset measurements"
+    )]
     fn build_canvas_plan(
         &self,
         root: CanvasScope<'_, '_>,
@@ -5725,6 +5743,7 @@ impl Canvas {
         children: &mut crate::decorations::plan::children::ChildPlans,
         content_sizing: bool,
         measurements: Option<&mut sizing::HeightMeasurements>,
+        insets: &mut crate::orchestrator::insets::MeasuredInsets,
     ) -> Result<MeasuredOwnedPlan, Error> {
         use crate::layout::fit::FitOutcome;
         let assigned = measurement.measurement_size;
@@ -5737,6 +5756,7 @@ impl Canvas {
             round,
             children,
             measurements,
+            insets,
         )?;
         match outcome {
             FitOutcome::Measured(attempt) => Self::wrap_canvas_attempt(measurement, attempt),
@@ -6026,6 +6046,7 @@ impl Canvas {
             usize,
             Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>,
         )>,
+        insets: &mut crate::orchestrator::insets::MeasuredInsets,
     ) -> Result<(), Error> {
         use crate::layout::kernel::TrialOutcome;
         let outcome = if let Some(checkpoint) = checkpoint {
@@ -6035,6 +6056,7 @@ impl Canvas {
             TrialOutcome::Miss(reason.clone())
         };
         Self::rollback_canvas_measurements(measured_plots, measured_log, marks.measured);
+        insets.rollback(marks.insets);
         children.rollback(marks.child_plans);
         if let Some(measurements) = measurements {
             measurements.rollback(marks.height);
@@ -6071,6 +6093,7 @@ impl Canvas {
             usize,
             Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>,
         )>,
+        insets: &mut crate::orchestrator::insets::MeasuredInsets,
     ) -> Result<Option<(FitFailure, u8)>, Error> {
         if let Some(shared) = frame.shared.as_mut() {
             let active = if let Some(marks) = finished_marks {
@@ -6096,12 +6119,14 @@ impl Canvas {
                     measurements.as_deref_mut(),
                     measured_plots,
                     measured_log,
+                    insets,
                 )?;
                 frame.reset_attempt();
                 return Ok(None);
             }
         }
         Self::rollback_canvas_measurements(measured_plots, measured_log, frame.entry_measured_mark);
+        insets.rollback(frame.entry_inset_mark);
         children.rollback(frame.entry_child_plans_mark);
         if let Some(measurements) = measurements {
             measurements.rollback(frame.entry_height_mark);
@@ -6113,6 +6138,7 @@ impl Canvas {
 
     #[expect(
         clippy::too_many_lines,
+        clippy::too_many_arguments,
         reason = "one iterative Canvas layout driver owns every level's layout and shared-guide trials without recursive stack growth"
     )]
     fn build_canvas_attempt<'a, 'src>(
@@ -6123,6 +6149,7 @@ impl Canvas {
         round: &mut crate::layout::kernel::FeedbackRound,
         children: &mut crate::decorations::plan::children::ChildPlans,
         mut measurements: Option<&mut sizing::HeightMeasurements>,
+        insets: &mut crate::orchestrator::insets::MeasuredInsets,
     ) -> Result<crate::layout::fit::FitOutcome<CanvasAttempt>, Error> {
         use crate::layout::fit::FitOutcome;
         use crate::layout::kernel::TrialOutcome;
@@ -6134,12 +6161,11 @@ impl Canvas {
         ];
         let mut stack: Vec<PendingCanvasLayout<'a, 'src>> = Vec::new();
         crate::layout::fit::reserve(&mut stack, 4, "Canvas layout levels")?;
-        let track_plots = root.has_children()
-            && (root.canvas_topology().cross_level_borrows
-                || root
-                    .nested_canvases
-                    .iter()
-                    .any(|level| level.topology().cross_level_borrows));
+        let track_plots = root.canvas_topology().cross_level_borrows
+            || root
+                .nested_canvases
+                .iter()
+                .any(|level| level.topology().cross_level_borrows);
         let mut measured_plots: Vec<Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>> =
             Vec::new();
         if track_plots {
@@ -6161,7 +6187,7 @@ impl Canvas {
         let entry_child_plans_mark = children.checkpoint();
         let entry_height_mark = measurements.as_ref().map_or(0, |value| value.checkpoint());
         let body_probes = if root.canvas_topology().shared_guide.is_some() {
-            root.canvas().preflight_shared_legend(
+            Self::preflight_shared_legend(
                 root,
                 &measurement,
                 initial_frame.panel_box,
@@ -6171,6 +6197,7 @@ impl Canvas {
         } else {
             Vec::new()
         };
+        let entry_inset_mark = insets.mark();
         Self::push_pending_canvas(
             &mut stack,
             PendingCanvasLayout::new(
@@ -6181,6 +6208,7 @@ impl Canvas {
                 content_sizing,
                 None,
                 0,
+                entry_inset_mark,
                 entry_child_plans_mark,
                 entry_height_mark,
             ),
@@ -6203,6 +6231,7 @@ impl Canvas {
                         measurements.as_deref_mut(),
                         &mut measured_plots,
                         &mut measured_log,
+                        insets,
                     )? {
                         None => {
                             Self::push_pending_canvas(&mut stack, frame)?;
@@ -6249,6 +6278,7 @@ impl Canvas {
                                 &mut measured_log,
                                 frame.entry_measured_mark,
                             );
+                            insets.rollback(frame.entry_inset_mark);
                             children.rollback(frame.entry_child_plans_mark);
                             if let Some(measurements) = measurements.as_deref_mut() {
                                 measurements.rollback(frame.entry_height_mark);
@@ -6298,6 +6328,7 @@ impl Canvas {
                             &mut measured_log,
                             frame.entry_measured_mark,
                         );
+                        insets.rollback(frame.entry_inset_mark);
                         children.rollback(frame.entry_child_plans_mark);
                         if let Some(measurements) = measurements.as_deref_mut() {
                             measurements.rollback(frame.entry_height_mark);
@@ -6322,6 +6353,7 @@ impl Canvas {
                         choice: (edge, compact),
                         marks: SharedTrialMarks {
                             measured: measured_log.len(),
+                            insets: insets.mark(),
                             child_plans: children.checkpoint(),
                             height: height_mark,
                         },
@@ -6409,6 +6441,7 @@ impl Canvas {
                             measurements.as_deref_mut(),
                             &mut measured_plots,
                             &mut measured_log,
+                            insets,
                         )? {
                             None => Self::push_pending_canvas(&mut stack, frame)?,
                             Some((failure, parity)) => pending_failure = Some((failure, parity)),
@@ -6462,6 +6495,7 @@ impl Canvas {
                             measurements.as_deref_mut(),
                             &mut measured_plots,
                             &mut measured_log,
+                            insets,
                         )? {
                             None => Self::push_pending_canvas(&mut stack, frame)?,
                             Some((propagated, parity)) => {
@@ -6472,11 +6506,12 @@ impl Canvas {
                     }
                 }
                 let child_entry_measured_mark = measured_log.len();
+                let child_entry_inset_mark = insets.mark();
                 let child_entry_child_plans_mark = children.checkpoint();
                 let child_entry_height_mark =
                     measurements.as_ref().map_or(0, |value| value.checkpoint());
                 let child_body_probes = if child_shared_owner.is_some() {
-                    child_scope.canvas().preflight_shared_legend(
+                    Self::preflight_shared_legend(
                         child_scope,
                         &child_measurement,
                         child_frame.panel_box,
@@ -6497,6 +6532,7 @@ impl Canvas {
                         false,
                         Some(EmbeddedCanvas { dimensions }),
                         child_entry_measured_mark,
+                        child_entry_inset_mark,
                         child_entry_child_plans_mark,
                         child_entry_height_mark,
                     ),
@@ -6510,18 +6546,36 @@ impl Canvas {
             if !frame.nested.is_empty() {
                 attempt.content.nested = std::mem::take(&mut frame.nested);
             }
+            let scope_root = frame.scope.root;
+            if !scope_root.insets.is_empty() {
+                let full_root_size = frame
+                    .dimensions
+                    .ok_or_else(|| Error::Render("measured Canvas dimensions missing".into()))?
+                    .canvas;
+                for panel in &attempt.content.plots {
+                    crate::operation::check()?;
+                    let parent_id = &panel.plot.plot_id;
+                    let required = scope_root
+                        .inset_roots(parent_id)
+                        .iter()
+                        .any(|&index| scope_root.inset_level(index).required);
+                    if required {
+                        insets.measure_parent(scope_root, &panel.plot, full_root_size, round)?;
+                    }
+                }
+            }
             if frame.scope.canvas_topology().cross_level_borrows {
                 let all_cells = attempt.content.grid.all_owners()?;
-                let lookup = |source_slot: usize| {
-                    measured_plots
-                        .get(source_slot)
-                        .and_then(Option::as_deref)
-                        .map(|plan| &plan.result)
-                };
                 attempt.content.axes = match frame.scope.canvas().measure_axes(
                     frame.scope,
                     all_cells.as_ref(),
-                    lookup,
+                    |source_slot: usize| {
+                        measured_plots
+                            .get(source_slot)
+                            .and_then(Option::as_deref)
+                            .map(|plan| &plan.result)
+                            .or_else(|| insets.plot_result(source_slot))
+                    },
                     round,
                     frame.content_sizing,
                 )? {
@@ -6536,6 +6590,7 @@ impl Canvas {
                             measurements.as_deref_mut(),
                             &mut measured_plots,
                             &mut measured_log,
+                            insets,
                         )? {
                             None => Self::push_pending_canvas(&mut stack, frame)?,
                             Some((failure, parity)) => pending_failure = Some((failure, parity)),
@@ -6544,11 +6599,16 @@ impl Canvas {
                     }
                 };
                 if !frame.scope.canvas_topology().plot_grid_lines.is_empty() {
-                    let extra_grids = match frame
-                        .scope
-                        .canvas()
-                        .measure_plot_grid_lines(frame.scope, lookup)?
-                    {
+                    let extra_grids = match frame.scope.canvas().measure_plot_grid_lines(
+                        frame.scope,
+                        |source_slot: usize| {
+                            measured_plots
+                                .get(source_slot)
+                                .and_then(Option::as_deref)
+                                .map(|plan| &plan.result)
+                                .or_else(|| insets.plot_result(source_slot))
+                        },
+                    )? {
                         FitOutcome::Measured(plans) => plans,
                         FitOutcome::Miss(reason) => {
                             match Self::fail_canvas_attempt_frame(
@@ -6560,6 +6620,7 @@ impl Canvas {
                                 measurements.as_deref_mut(),
                                 &mut measured_plots,
                                 &mut measured_log,
+                                insets,
                             )? {
                                 None => Self::push_pending_canvas(&mut stack, frame)?,
                                 Some((failure, parity)) => {
@@ -6607,6 +6668,7 @@ impl Canvas {
                     measurements.as_deref_mut(),
                     &mut measured_plots,
                     &mut measured_log,
+                    insets,
                 )? {
                     None => Self::push_pending_canvas(&mut stack, frame)?,
                     Some((failure, parity)) => pending_failure = Some((failure, parity)),
@@ -8092,20 +8154,16 @@ impl Canvas {
     }
 
     fn preflight_shared_legend(
-        &self,
         root: CanvasScope<'_, '_>,
         measurement: &RootAssignment,
         panel: PixelRect,
         children: &mut crate::decorations::plan::children::ChildPlans,
         round: &crate::layout::kernel::FeedbackRound,
     ) -> Result<Vec<Option<Arc<crate::spec::PlotRenderResult>>>, Error> {
+        let placement_count = root.canvas().placements.len();
         let mut probes = Vec::new();
-        crate::layout::fit::reserve(
-            &mut probes,
-            self.placements.len(),
-            "shared guide body probes",
-        )?;
-        probes.resize_with(self.placements.len(), || None);
+        crate::layout::fit::reserve(&mut probes, placement_count, "shared guide body probes")?;
+        probes.resize_with(placement_count, || None);
         for GridSlot(index) in &root.canvas_topology().producers {
             let index = *index;
             let Some(registered) = root.canvas_plot(index) else {

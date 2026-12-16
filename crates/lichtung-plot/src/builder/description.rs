@@ -1265,6 +1265,8 @@ pub(crate) struct PlotInset {
     pub(crate) rect: crate::layout::LayoutRect,
     pub(crate) child: PlotDescription,
     pub(crate) identity: crate::data::InstanceId,
+    pub(crate) source_window: Option<crate::coordinates::AxisWindow2D>,
+    pub(crate) connectors: bool,
 }
 
 #[derive(Clone)]
@@ -1547,6 +1549,7 @@ impl PlotDescription {
         &mut self,
         mut child: PlotDescription,
         rect: crate::layout::LayoutRect,
+        options: crate::InsetOptions,
     ) -> Result<(), crate::Error> {
         let identity = crate::data::InstanceId::new();
         let root = child.identity.clone();
@@ -1566,6 +1569,8 @@ impl PlotDescription {
             rect,
             child,
             identity,
+            source_window: options.source_window,
+            connectors: options.connectors,
         });
         Ok(())
     }

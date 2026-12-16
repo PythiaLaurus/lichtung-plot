@@ -383,6 +383,23 @@ class Plot(_Handle):
     def copy(self: _P) -> _P:
         return type(self)._from_owner(self._owner.copy())
 
+    def inset(
+        self: _P,
+        child: Plot,
+        *,
+        rect: LayoutRect | tuple[float, float, float, float],
+    ) -> _P:
+        """Place a snapshotted child Plot inside this plot's scientific plot area.
+
+        A four-tuple is a fraction of this parent's final plotting area; use
+        ``LayoutRect.pixels(...)`` for fixed CSS pixels. The child configuration
+        and callback roots are captured at attach time. Returns this parent.
+        """
+        if not isinstance(child, Plot):
+            raise TypeError("inset() expects a Plot instance")
+        self._owner.inset(child._owner, rect=rect)
+        return self
+
     @overload
     def numeric_format(
         self: _P, format: NumericFormat | None, *, target: _FixedNumericTarget,

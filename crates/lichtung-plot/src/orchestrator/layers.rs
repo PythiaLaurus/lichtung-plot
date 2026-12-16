@@ -881,7 +881,10 @@ pub(crate) fn clip_infinite_line(
     Ok(Some([p0, p1]))
 }
 
-fn clip_segment(endpoints: Segment, ranges: [(f64, f64); 2]) -> Result<Option<Segment>, Error> {
+pub(crate) fn clip_segment(
+    endpoints: Segment,
+    ranges: [(f64, f64); 2],
+) -> Result<Option<Segment>, Error> {
     let coordinates = [
         [endpoints[0].0, endpoints[1].0],
         [endpoints[0].1, endpoints[1].1],

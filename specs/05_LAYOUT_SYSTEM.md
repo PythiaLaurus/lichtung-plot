@@ -3183,13 +3183,86 @@ duplicate Python lookup/validation) and retain their owner across
 `compose`/`Output.compose`, `PlacePoint`/`BoxTarget` and `ExportRegion`.
 Native unsupported nested-Canvas boundaries remain unchanged.
 
-#### Single scientific plot-area insets (foundation)
+#### Single scientific plot-area insets
+`Plot::inset(child, rect)?` snapshots an owned or borrowed exact-family child into the parent
+declaration and returns a new plot with default options; `Plot::inset_with(child, rect,
+InsetOptions::default().source_window(AxisWindow2D).connectors(bool))?` supplies non-default
+source-frame and connector options. `rect` is a `LayoutRect::fraction` or `LayoutRect::pixels`
+measured from the parent final scientific plotting-area top-left (not the parent frame).
+`AxisWindow2D` carries one validated typed `AxisWindow` per axis: numeric pairs for continuous
+numeric axes, or matching date/instant/duration bounds for the corresponding temporal axis.
+Repeated attaches append declaration slots in declaration order; nested insets use further
+original slots. The public child `PanelPath` appends `PanelPath::inset(index)` to the parent
+panel path. Only single scientific plotting-area parents and children are supported: faceted,
+Matrix and Marginal parents or children are rejected explicitly at attach and configuration
+validation. Recipe capture (Plot/Canvas full, layout and style scopes, including adapters
+delegating to it) and recipe science checks reject inset declarations explicitly, including
+source-window and connector options; the `PanelPath` recipe codec retains inset steps instead of
+dropping them.
 
-`Plot::inset(child, rect)?` snapshots an owned or borrowed exact-family child into the parent declaration and returns a new plot; repeated attaches append declaration slots. `rect` is a `LayoutRect::fraction` or `LayoutRect::pixels` measured from the parent's final scientific plotting-area top-left (not the parent frame). The public child `PanelPath` appends `PanelPath::inset(index)` to the parent panel path; nested insets append further original slots in declaration order. Only single scientific plotting-area parents and children are supported: faceted, Matrix and Marginal parents or children are rejected explicitly at attach and configuration validation. Recipe capture (Plot/Canvas full, layout and style scopes, including adapters delegating to it) and recipe science checks reject inset declarations explicitly; the `PanelPath` recipe codec retains inset steps instead of dropping them. Non-default connector/source-window/options entry points are not exposed in this foundation.
+Inset source-window/connector behavior has four states: (1) neither a source window nor
+connectors adds no parent frame, connectors or annotation paint batch and requires no
+parent/child coordinate correspondence; (2) an explicit `source_window` marks that parent-data
+region with an outline in the parent actual projection, without connectors, without changing the
+child window and without expanding the parent domain; (3) `connectors(true)` without
+`source_window` infers the parent frame from the child same-operation actual final window
+(including automatic margins or explicit limits) only when both parent and child axes clearly
+correspond; (4) an explicit `source_window` with `connectors(true)` marks that parent region and
+draws four corner connectors, allowing different parent/child scientific coordinates while
+leaving the child window untouched. Explicit windows are projected on the winning parent axes
+(including reversed, temporal and built-in log/nonlinear scales), remain clipped to the parent
+plotting area and ancestor inset clips, and never retrain or expand a domain. Frame and connector
+segments are clipped exactly to the visible parent plotting area, so even a source window far
+outside the parent domain keeps precisely clipped visible edges. Open-break gaps subtract only
+their open strips from those clipped segments, preserving strokes on break-boundary endpoints;
+canvas-space gap bounds and projected window endpoints are taken from the same frozen parent
+projection so no stroke crosses a gap and boundary edges are not lost. Statically detectable
+explicit-window errors (wrong temporal kind or numeric/temporal mismatch, categorical axis,
+invalid built-in scale domain, endpoint inside an open break, parent custom function scale or
+joint custom 2D transform) fail at attachment and are checked again against the final parent
+configuration before preparation; projection-dependent errors such as a non-finite or degenerate
+projected frame fail during preparation. Parent custom function scales and joint custom 2D
+transforms always fail explicitly because projecting would rerun user callbacks or approximate
+them. Automatic inference requires the same continuous axis family and equal built-in
+`AxisScale` on each side (equal temporal kind for temporal axes), converting exact child
+temporal windows through the parent temporal origin; categorical axes, differing parent/child
+scales or axis families, custom function scales and custom 2D transforms report the missing
+explicit parent region and direct the caller to provide `source_window` or disable connectors.
+No physical-unit compatibility is inferred yet: mutable display titles and data-column names are
+never treated as scientific units, so only the actual prepared axis types, scales and temporal
+frames decide automatic correspondence. Source geometry is computed once from the same prepared
+parent and child final projections without re-running child preparation or user callbacks and
+without substituting sample extrema for actual auto windows.
 
-Each inset child is registered in the same root preparation, font census, feedback, freeze, replay and picking operation as its parent, with its own single-plot registration, axes, guides, scientific results, prefixed component address and full `PanelPath`. Child effective theme follows G24d: explicit child theme, otherwise the actual parent's effective resolved theme (including parent default or Publication), then the child's text layouts and kind text defaults; a child local default never overrides a real parent. Child root sizing ignores its standalone size request and measures the child root frame inside the exact target box derived from the parent's final plot area; the child's plot area and independent axes/domain are then measured inside that frame. Insets never resize or move the parent's plotting area or root dimensions.
+Each inset child is registered in the same root preparation, font census, feedback, freeze,
+replay and picking operation as its parent, with its own single-plot registration, axes, guides,
+scientific results, prefixed component address and full `PanelPath`. Child effective theme
+follows G24d: explicit child theme, otherwise the actual parent effective resolved theme
+(including parent default or Publication), then the child text layouts and kind text defaults; a
+child local default never overrides a real parent. Child root sizing ignores its standalone size
+request and measures the child root frame inside the exact target box derived from the parent
+final plot area; the child plot area and independent axes/domain are then measured inside that
+frame. Insets never resize or move the parent plotting area or root dimensions.
 
-Insets paint after parent content in declaration order through the same captured backend, with every child batch clipped to its target/parent plotting area while retaining child-owned paint batches, report nodes, `RectRef::panel`/`plot_area` rectangles, text metrics/outlines, guides, annotations and picked elements/projections. Nested Canvas panels and recursively nested insets keep the complete prefixed path and global coordinates; the parent panel does not claim descendant inset paint ink. Root and nested configuration remains bounded by the existing layout feedback rounds and failure addresses. Scientific element discovery, readback, metadata, atomic edits, replacement, same-panel reordering, removal, `data_roles`/`data`, text metrics/outlines, picking, scientific results and `Output::drawn_element` resolve inset occurrences by their prefixed `PanelPath` with a real root, ancestor attachment chain, fresh per-mount placement identity and declaring panel across Plot and multi-level Canvas mounts; repeated mounts of one child snapshot and native authored path-text declarations remain isolated, while stale, replaced-ancestor and foreign-root references reject explicitly. Inset structure editing, source windows, connectors, Python bindings and recipe options remain future work.
+Insets paint after parent content in declaration order through the same captured backend, with
+every child batch clipped to its target/parent plotting area while retaining child-owned paint
+batches, report nodes, `RectRef::panel`/`plot_area` rectangles, text metrics/outlines, guides,
+annotations and picked elements/projections. A source-window frame and optional connectors are a
+parent-owned `PaintRole::Annotation` batch painted after parent content and immediately before
+that child inset in declaration order, derived from the parent effective theme reference and
+connector strokes and clipped to the visible parent plotting area; nested occurrences use their
+own parent plot area and ancestor clips. Nested Canvas panels and recursively nested insets keep
+the complete prefixed path and global coordinates; the parent panel does not claim descendant
+inset paint ink. Root and nested configuration remains bounded by the existing layout feedback
+rounds and failure addresses. Scientific element discovery, readback, metadata, atomic edits,
+replacement, same-panel reordering, removal, `data_roles`/`data`, text metrics/outlines,
+picking, scientific results and `Output::drawn_element` resolve inset occurrences by their
+prefixed `PanelPath` with a real root, ancestor attachment chain, fresh per-mount placement
+identity and declaring panel across Plot and multi-level Canvas mounts; repeated mounts of one
+child snapshot and native authored path-text declarations remain isolated, while stale,
+replaced-ancestor and foreign-root references reject explicitly. Inset structure editing, facet/target options and portable recipe options remain future work.
+
+Python and the ndarray and Polars adapters expose the basic inset declaration. `Plot.inset(child, *, rect)` snapshots a child Plot into the parent and returns the same parent object; a bare four-tuple `(left, top, width, height)` is a fraction of the parent's final plotting area while `LayoutRect.pixels(...)` is explicit CSS pixels. `PanelPath.inset(index)` accepts `SupportsIndex` under the existing nonnegative logical-index protocol. The actual prefixed `PanelPath` threads child text metrics/outlines, element discovery/readback/edits/replacement/removal, projection (`PickFrame` and frozen `Output` retention), picking, nested insets and repeated Canvas mounts. Attachment isolates child configuration and callback/projection roots by selected plot and snapshot across copies, GC, and mutable child edits; user input conversion may re-enter without retaining native borrows, stale commits fail atomically, original Python exceptions propagate, and faceted, Matrix, Marginal, recipe and facet/target boundaries match the native foundation. Source-window and connector options currently require the Rust core.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 
@@ -3322,18 +3395,30 @@ anchors, nested Canvas levels (single-step paths resolve strictly within the
 declaring level's namespace with no outer fallback; multi-step paths drill
 downward through nested Canvases, such as
 `PanelPath::from("results").panel_named("source")`), and re-resolution after
-panel replacement without affecting previously frozen `Output`s. Resolution
+panel replacement without affecting previously frozen `Output`s. After a
+placed Plot, the path may continue through one or more
+`PanelStep::Inset(slot)` steps, resolving each actual prepared inset level by
+its original declaration slot through arbitrary inset chains on root or nested
+Canvas mounts (for an inset child itself or any descendant inset). Resolution
 rejects root, non-Canvas intermediate steps, subpaths into non-Canvas panels
 (facets, matrix cells or marginal regions), dangling anchors, covered cells of
-spanning panels at any level, non-Plot targets, and unsupported sources with
-explicit prefixed errors rather than silent degradation or placeholders.
+spanning panels at any level, inset steps without a preceding placed Plot,
+missing inset declaration slots, non-Plot inset parents, subpaths after an
+inset step, non-Plot targets, and unsupported sources with explicit prefixed
+errors rather than silent degradation or placeholders.
 
 Borrowed panel axes support primary continuous numeric, temporal and
 categorical axes (`AxisRef::X` or `AxisRef::Y`) plus ordinary numeric and
 temporal secondary axes (`AxisRef::secondary(side, index)`) on single-panel
 ordinary Cartesian coordinate `Plot`s inside root or nested `Canvas::grid`,
 `Canvas::split`, or free-panel placements, including categorical `Bar`
-suppliers without a direct numeric X column.
+suppliers without a direct numeric X column and placed Plot suppliers reached
+through an inset path chain. Inset suppliers are measured from their parent
+Plot's settled plotting area and reused by every borrowed axis, tick band and
+GridLines declaration from the same layout attempt without independent
+rendering, extra feedback rounds or duplicate supplier callbacks; failed Shared
+layout trials roll back their inset measurements with the rest of the trial
+so retries never reuse stale geometry.
 Numeric axes retain automatic ticks, explicit/rich `exact` ticks, function and
 multiplicative locators, major and minor tick bands, logarithmic and custom
 scales, reversed direction, axis breaks, numeric units and explanations, and
@@ -3454,10 +3539,12 @@ panel's own `(row, col)`, panel name, or free-panel path within its declaring
 Cross-panel references inside `Canvas` support named grid and free panels,
 `(row, col)`, free-panel paths, spanning anchors, forward placement order,
 same-level shorthand within nested Canvases (never falling back to an outer
-level), and downward multi-step drill-down into nested Canvases, consuming the
-supplier Plot's already-measured domain, scale evaluations, direction, breaks,
-and major/minor, temporal or categorical ticks from the same layout round and
-re-projecting onto the target `plot_area`'s physical span (coinciding with
+level), downward multi-step drill-down into nested Canvases, and inset path
+chains after a placed Plot (resolving original inset declaration slots on root
+or nested Canvas mounts), consuming the supplier Plot's already-measured domain,
+scale evaluations, direction, breaks, and major/minor, temporal or categorical
+ticks from the same layout round (including the shared inset supplier cache)
+and re-projecting onto the target `plot_area`'s physical span (coinciding with
 source tick marks under matching span, direction, and transform, and
 re-projecting proportionally under different spans rather than copying pixels).
 Nested and free-panel targets and sources retain full canonical prefixed owners
@@ -3477,8 +3564,10 @@ ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
 faceted or non-Cartesian target Plots, specialized grid families (`Heatmap`,
 `Matrix`, `Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath`
 on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
-panels (facets, matrix cells or marginal regions), covered cells at any level,
-dangling anchors, and non-Plot targets.
+panels (facets, matrix cells or marginal regions), inset steps without a
+preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
+subpaths after an inset step, covered cells at any level, dangling anchors, and
+non-Plot targets.
 
 ##### Plot local Element component rails (Rust)
 

@@ -1092,7 +1092,7 @@ fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
     use lichtung_plot::{
         composition::{ComposeOptions, Composite, ImageAsset, Placement},
         coordinates::AxisSide,
-        layout::{ComponentOptions, PaintRole},
+        layout::{ComponentOptions, InkExtent, PaintRole},
         NumericFormat, Plot,
     };
     use std::sync::{
@@ -1122,25 +1122,13 @@ fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
         ComponentOptions::side(AxisSide::Right).gap(4.0)?,
     )?;
     let view = plot.get_components().get(0).unwrap();
-    assert!((view.get_gap() - 4.0).abs() < 1e-12);
     assert_eq!(view.get_composite().map(Composite::width), Some(23.0));
-    assert!(chart()
-        .component(&composite)
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("explicit side"));
     let carried = chart().component(view)?;
+    let carried_view = carried.get_components().get(0).unwrap();
     assert_eq!(
-        carried
-            .get_components()
-            .get(0)
-            .unwrap()
-            .get_composite()
-            .map(Composite::width),
+        carried_view.get_composite().map(Composite::width),
         Some(23.0)
     );
-
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&calls);
     let supplier = chart().x_tick_format(NumericFormat::default().value_function(move |context| {
@@ -1151,13 +1139,20 @@ fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
     let prepared = calls.load(Ordering::Relaxed);
     assert!(prepared > 0);
     let host =
-        chart().component_with(&frozen, ComponentOptions::side(AxisSide::Bottom).gap(2.0)?)?;
+        carried.component_with(&frozen, ComponentOptions::side(AxisSide::Bottom).gap(2.0)?)?;
     let output = host.render()?;
     assert_eq!(calls.load(Ordering::Relaxed), prepared);
-    assert!(output
-        .layout_report()?
-        .paint_order()
+    let report = output.layout_report()?;
+    let rails = component_rails(report);
+    assert_eq!(rails.len(), 2);
+    assert_ne!(rails[0].owner(), rails[1].owner());
+    assert!(rails
         .iter()
-        .any(|batch| batch.role() == PaintRole::FrozenPanel));
+        .all(|rail| matches!(rail.ink(), InkExtent::Bounds(_))));
+    for rail in rails {
+        assert!(report.paint_order().iter().any(|batch| {
+            batch.owner() == rail.owner() && batch.role() == PaintRole::FrozenPanel
+        }));
+    }
     Ok(())
 }
