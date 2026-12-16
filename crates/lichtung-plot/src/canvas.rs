@@ -5729,7 +5729,7 @@ impl Canvas {
         use crate::layout::fit::FitOutcome;
         let assigned = measurement.measurement_size;
         let canvas_layout = self.prepare_canvas_frame(root, assigned, round)?;
-        let outcome = self.build_canvas_attempt(
+        let outcome = Self::build_canvas_attempt(
             root,
             measurement.clone(),
             &canvas_layout,
@@ -6113,11 +6113,9 @@ impl Canvas {
 
     #[expect(
         clippy::too_many_lines,
-        clippy::too_many_arguments,
         reason = "one iterative Canvas layout driver owns every level's layout and shared-guide trials without recursive stack growth"
     )]
     fn build_canvas_attempt<'a, 'src>(
-        &self,
         root: CanvasScope<'a, 'src>,
         measurement: RootAssignment,
         initial_frame: &RootFramePlan,
@@ -6163,7 +6161,7 @@ impl Canvas {
         let entry_child_plans_mark = children.checkpoint();
         let entry_height_mark = measurements.as_ref().map_or(0, |value| value.checkpoint());
         let body_probes = if root.canvas_topology().shared_guide.is_some() {
-            self.preflight_shared_legend(
+            root.canvas().preflight_shared_legend(
                 root,
                 &measurement,
                 initial_frame.panel_box,
@@ -6478,7 +6476,7 @@ impl Canvas {
                 let child_entry_height_mark =
                     measurements.as_ref().map_or(0, |value| value.checkpoint());
                 let child_body_probes = if child_shared_owner.is_some() {
-                    self.preflight_shared_legend(
+                    child_scope.canvas().preflight_shared_legend(
                         child_scope,
                         &child_measurement,
                         child_frame.panel_box,
