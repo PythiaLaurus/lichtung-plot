@@ -2492,8 +2492,9 @@ declared panel without guide demand, text, child or batch.
 Rust `Canvas` panels (including spans, splits, named fills, replacements and
 free-panel placements) also size unhosted standalone local `Element`
 declarations natively—covering
-paths, segments, points, groups, geometry with holes, and direct `Path2D`,
-`Polygon`, `MultiPolygon` and `Geometry2D` conversions—without training a
+paths, segments, points, groups, geometry with holes, and direct owned or
+borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D` arguments that
+capture their own declaration at placement—without training a
 scientific domain or adopting default `Plot::drawing()` figure dimensions.
 When an explicit positive logical `.viewport(...)` is declared on the root
 element, that viewport sets the panel's hard minimum and preferred size and
@@ -3551,6 +3552,10 @@ dimensions; box or slot placement without explicit `fit` relayouts under target
 constraints and fails on hard requirements, while explicit `fit` lays out the
 natural viewport first and then object-fit scales it. `projection_from` rejects
 text sources.
+
+`CompositionSource`, `Placement`, `compose` and receiver compose also accept
+owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,
+capturing a fresh declaration at placement without retaining the reference.
 
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
