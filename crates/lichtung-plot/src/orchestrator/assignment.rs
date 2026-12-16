@@ -674,7 +674,6 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                         lower: range.0,
                         upper: range.1,
                     };
-                    domains[1].provenance = crate::layout::RangeProvenance::Shared;
                 } else if let Some(range) = consumed.feedback_domain(
                     &self.registered.scope.address,
                     FeedbackKind::AutomaticDomainY,

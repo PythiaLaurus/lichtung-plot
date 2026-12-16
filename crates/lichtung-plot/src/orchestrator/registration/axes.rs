@@ -346,20 +346,35 @@ impl super::PlotRegistration<'_> {
             } else {
                 self.source.y_axis_spec()
             };
-            return (
-                std::borrow::Cow::Borrowed(spec),
-                self.policy.axis_text.tick_labels[side],
-            );
+            let visible = self.policy.axis_text.tick_labels[side];
+            if let Some(shared) = self.shared_primary_ticks[side].as_ref() {
+                return (
+                    std::borrow::Cow::Owned(shared.policy.apply_to_primary(spec)),
+                    visible,
+                );
+            }
+            return (std::borrow::Cow::Borrowed(spec), visible);
         }
         let (spec, _, visible, _) = self.source.effective_primary_axis_spec(
             side,
             self.scope.numeric_owner.original_facet.as_ref(),
             &self.scope.panel_path(),
         );
-        (
-            std::borrow::Cow::Owned(spec),
-            visible && self.policy.axis_text.tick_labels[side],
-        )
+        let visible = visible && self.policy.axis_text.tick_labels[side];
+        let base = if side == 0 {
+            self.source.x_axis_spec()
+        } else {
+            self.source.y_axis_spec()
+        };
+        if spec == *base {
+            if let Some(shared) = self.shared_primary_ticks[side].as_ref() {
+                return (
+                    std::borrow::Cow::Owned(shared.policy.apply_to_primary(&spec)),
+                    visible,
+                );
+            }
+        }
+        (std::borrow::Cow::Owned(spec), visible)
     }
 }
 
@@ -548,7 +563,17 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
             .filter(|s| s.is_finite() && *s > 0.0)
             .map(|span| projection.with_axis_span(side == AxisSide::Bottom, span));
         let eff_projection = shared_proj.as_ref().unwrap_or(projection);
+        let merged_authored = if authored_override.is_none() {
+            self.domain.shared_tick_group.as_ref().map(|group| {
+                group
+                    .policy
+                    .apply_to_primary(self.base.authored().expect("coordinate authored intent"))
+            })
+        } else {
+            None
+        };
         let authored = authored_override
+            .or(merged_authored.as_ref())
             .unwrap_or_else(|| self.base.authored().expect("coordinate authored intent"));
         if authored_override.is_none() {
             if let Some(group) = self.domain.shared_tick_group.as_ref() {
@@ -677,11 +702,12 @@ fn layout_ticks_direct<'v>(
             || {
                 let mapping = eff_projection.axis_mapping(side);
                 if use_actual && mapping.scale.is_linear() {
-                    return crate::numeric::source::AxisRequest::actual(
+                    return crate::numeric::source::AxisRequest::actual_authored(
                         binding,
                         assigned,
                         eff_projection,
                         side,
+                        authored,
                     );
                 }
                 let (axis_ref, span) = match side {

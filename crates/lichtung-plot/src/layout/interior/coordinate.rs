@@ -223,10 +223,20 @@ impl Intrinsics {
                 // using the same indivisible numeric formatter as tick selection.
                 let value = f64::midpoint(axes.ranges()[side].0, axes.ranges()[side].1);
                 let power = axes.logarithmic() && side == 0;
-                let label = if let Some(probe) = axis.numeric_probe(
-                    theme,
-                    input.registered.axis_numeric_binding(input.operation)?,
-                )? {
+                let label = if let Some(probe) =
+                    if let Some(shared) = input.registered.shared_primary_ticks[side].as_ref() {
+                        let binding = crate::numeric::source::NumericBinding::shared(
+                            &input.operation.root_identity(),
+                            input.operation,
+                            &shared.owner,
+                        )?;
+                        axis.numeric_probe_with(theme, binding, effective.as_ref())?
+                    } else {
+                        axis.numeric_probe(
+                            theme,
+                            input.registered.axis_numeric_binding(input.operation)?,
+                        )?
+                    } {
                     crate::data::source::copy_source_string(&probe.labels[1])?
                 } else {
                     crate::layout::panel::format_label(value, power, false, 0)?
@@ -593,7 +603,20 @@ impl InteriorRoute {
                 let authored_override = eff_touched[side]
                     .then_some(&eff_specs[side])
                     .filter(|spec| Some(*spec) != base.authored());
-                let has_exact_ticks = eff_specs[side].has_exact();
+                let merged_policy = if authored_override.is_none() {
+                    assigned
+                        .domain
+                        .shared_tick_group
+                        .as_ref()
+                        .map(|group| group.policy.apply_to_primary(&eff_specs[side]))
+                } else {
+                    None
+                };
+                let authored = merged_policy
+                    .as_ref()
+                    .or(authored_override)
+                    .unwrap_or_else(|| base.authored().expect("coordinate authored intent"));
+                let has_exact_ticks = authored.has_exact();
                 let tick_labels_visible =
                     eff_visible[side] && context.registered.policy.axis_text.tick_labels[side];
                 let capture_temporal = base.source.temporal.is_some()
@@ -689,8 +712,6 @@ impl InteriorRoute {
                         capture_temporal,
                     )?
                 };
-                let authored = authored_override
-                    .unwrap_or_else(|| base.authored().expect("coordinate authored intent"));
                 let minor_enabled = eff_visible[side]
                     && inputs.categories(side).is_none()
                     && base.source.temporal.is_none();
