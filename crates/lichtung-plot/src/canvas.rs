@@ -1995,11 +1995,27 @@ impl Canvas {
                     return Err(fail(index, "floating reserved-slot placement".into()));
                 }
             }
+            let mut target_dependency = None;
+            let mut target_path = None;
+            let target_implicit = placement.visit_target_panel_paths(&mut |path| {
+                if target_dependency.is_none() {
+                    target_dependency = self.free_reference_target(path, &targets);
+                    if target_dependency.is_some() {
+                        target_path = Some(path.clone());
+                    }
+                }
+            });
+            if let Some(index) = target_dependency {
+                return Err(fail(
+                    index,
+                    format!("floating placement target reference {target_path:?}"),
+                ));
+            }
             if let Some(path) = placement.projection_from_path() {
                 if let Some(index) = self.free_reference_target(path, &targets) {
                     return Err(fail(
                         index,
-                        format!("projection_from({path:?}) at floating reserved-slot placement"),
+                        format!("projection_from({path:?}) at floating placement"),
                     ));
                 }
             }
@@ -2007,13 +2023,11 @@ impl Canvas {
                 if let Some(index) = self.element_reference_target(reference, &targets) {
                     return Err(fail(
                         index,
-                        "ElementRef at floating reserved-slot placement".into(),
+                        "ElementRef at floating placement".into(),
                     ));
                 }
             }
-            if placement.projection_from_path().is_none()
-                && placement.borrows_unique_base_projection()
-            {
+            if target_implicit || placement.content_borrows_unique_base_projection() {
                 implicit_unique_source = true;
             }
         }

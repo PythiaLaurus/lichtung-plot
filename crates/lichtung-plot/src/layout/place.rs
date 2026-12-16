@@ -220,6 +220,11 @@ pub(super) enum AxisPosition {
 }
 
 impl RectAxisPosition {
+    pub(crate) fn visit_panel_paths(&self, visit: &mut impl FnMut(&super::PanelPath)) {
+        if let AxisPosition::Rect { reference, .. } = &self.source {
+            reference.visit_panel_paths(visit);
+        }
+    }
     pub(super) fn new(reference: RectRef, axis: AxisRef, fraction: f64) -> Result<Self> {
         finite_point((fraction, 0.))?;
         Ok(Self {
@@ -288,6 +293,24 @@ pub(super) enum PointTarget {
         x_axis: Option<AxisRef>,
         y_axis: Option<AxisRef>,
     },
+}
+
+fn projected_needs_panel(point: &ProjectedPosition) -> bool {
+    match point {
+        ProjectedPosition::Data(_) => true,
+        ProjectedPosition::Text(position) => {
+            let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                return true;
+            };
+            !matches!(
+                (&x.0, &y.0),
+                (
+                    crate::text::position::Coordinate::Figure(_),
+                    crate::text::position::Coordinate::Figure(_)
+                )
+            )
+        }
+    }
 }
 
 impl PlacePoint {
@@ -487,6 +510,31 @@ impl PlacePoint {
         Ok(self)
     }
 
+    /// Visit every panel path referenced by this point's explicit layout selectors.
+    /// Returns true when the point uses the declaring Canvas's unique scientific projection implicitly.
+    pub(crate) fn visit_panel_paths(&self, visit: &mut impl FnMut(&super::PanelPath)) -> bool {
+        match &self.target {
+            PointTarget::Absolute(_) => false,
+            PointTarget::On(reference, _) => {
+                reference.visit_panel_paths(visit);
+                false
+            }
+            PointTarget::Axes(x, y) => {
+                x.visit_panel_paths(visit);
+                y.visit_panel_paths(visit);
+                false
+            }
+            PointTarget::Project { point, panel, .. } => {
+                if let Some(path) = panel {
+                    visit(path);
+                    false
+                } else {
+                    projected_needs_panel(point)
+                }
+            }
+        }
+    }
+
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
@@ -539,6 +587,21 @@ pub(super) enum RectTarget {
 }
 
 impl BoxTarget {
+    /// Visit every panel path referenced by this box target and its corner points.
+    /// Returns true when any corner uses the declaring Canvas's unique scientific projection implicitly.
+    pub(crate) fn visit_panel_paths(&self, visit: &mut impl FnMut(&super::PanelPath)) -> bool {
+        match &self.target {
+            RectTarget::Absolute(_) => false,
+            RectTarget::Reference(reference) => {
+                reference.visit_panel_paths(visit);
+                false
+            }
+            RectTarget::Corners(points) => {
+                let implicit = points.0.visit_panel_paths(visit);
+                points.1.visit_panel_paths(visit) || implicit
+            }
+        }
+    }
     /// The positive rectangle between two actual points.
     pub fn corners(top_left: PlacePoint, bottom_right: PlacePoint) -> Self {
         Self {

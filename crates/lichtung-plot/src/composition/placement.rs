@@ -790,6 +790,15 @@ pub(super) enum Target {
     Box(BoxTarget),
 }
 
+impl Target {
+    pub(crate) fn visit_panel_paths(&self, visit: &mut impl FnMut(&crate::layout::PanelPath)) -> bool {
+        match self {
+            Self::At(point) => point.visit_panel_paths(visit),
+            Self::Box(target) => target.visit_panel_paths(visit),
+        }
+    }
+}
+
 /// An owned item and a placement in the original base scene's CSS coordinates.
 /// One placement chooses a point or a box; its optional boundary is independent
 /// of its geometric target.
@@ -923,6 +932,17 @@ impl Placement {
 
     pub(crate) fn boundary(&self) -> Option<&BoundaryRef> {
         self.boundary.as_ref()
+    }
+
+    pub(crate) fn visit_target_panel_paths(
+        &self,
+        visit: &mut impl FnMut(&crate::layout::PanelPath),
+    ) -> bool {
+        self.target.visit_panel_paths(visit)
+    }
+
+    pub(crate) fn content_borrows_unique_base_projection(&self) -> bool {
+        self.projection_from.is_none() && self.borrows_unique_base_projection()
     }
 
     pub(crate) fn projection_from_path(&self) -> Option<&crate::layout::PanelPath> {

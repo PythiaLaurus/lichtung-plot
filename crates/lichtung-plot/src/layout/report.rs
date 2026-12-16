@@ -203,6 +203,17 @@ impl RectRef {
         Self(RefKind::Decoration(path.clone(), role, index))
     }
 
+    /// Visit every panel path referenced by this rectangle selector.
+    pub(crate) fn visit_panel_paths(&self, visit: &mut impl FnMut(&PanelPath)) {
+        match &self.0 {
+            RefKind::Viewport => {}
+            RefKind::Slot { owner, .. } => visit(owner),
+            RefKind::Panel(path)
+            | RefKind::PlotArea(path)
+            | RefKind::Decoration(path, ..) => visit(path),
+        }
+    }
+
     pub(crate) fn prefixed(&self, prefix: &PanelPath) -> Self {
         if prefix.is_root() {
             return self.clone();
