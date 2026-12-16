@@ -416,46 +416,9 @@ impl LayoutTexts {
             owner
         };
         let key = (owner, slot);
-        let entry = if let Some(entry) = self.entries.get(&key).cloned() {
-            entry
-        } else if matches!(
-            key.1,
-            LayoutTextSlot::TextPanelTitle
-                | LayoutTextSlot::TextPanelBody
-                | LayoutTextSlot::Guide(..)
-        ) {
-            let mut found = None;
-            for ((entry_owner, entry_slot), value) in &self.entries {
-                if entry_slot != &key.1
-                    || entry_owner.steps().len() != key.0.steps().len().saturating_add(1)
-                    || !entry_owner.steps().starts_with(key.0.steps())
-                    || !matches!(
-                        entry_owner.steps().last(),
-                        Some(crate::layout::PanelStep::ComponentRail(_))
-                    )
-                {
-                    continue;
-                }
-                if found.is_some() {
-                    return Err(Error::Data(
-                        format!(
-                            "multiple component-rail layout text {:?} occur at {:?}; select one rail owner",
-                            key.1, key.0
-                        )
-                        .into(),
-                    ));
-                }
-                found = Some(value.clone());
-            }
-            found.ok_or_else(|| {
-                Error::Data(format!("layout text {:?} not found at {:?}", key.1, key.0).into())
-            })?
-        } else {
-            return Err(Error::Data(
-                format!("layout text {:?} not found at {:?}", key.1, key.0).into(),
-            ));
-        };
-        let (selected, mut head) = entry;
+        let (selected, mut head) = self.entries.get(&key).cloned().ok_or_else(|| {
+            Error::Data(format!("layout text {:?} not found at {:?}", key.1, key.0).into())
+        })?;
         let mut occurrence = TextOccurrence::new(selected);
         while let Some(id) = head {
             let node = self
