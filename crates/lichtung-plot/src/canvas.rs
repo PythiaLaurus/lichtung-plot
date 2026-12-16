@@ -130,17 +130,17 @@ impl<'a> CapturedSlotPlacementContext<'a> {
     }
 }
 
-struct ScopedPlacementBase<'a> {
+struct ScopedPlacementBase<'a, 'src> {
+    scope: CanvasScope<'a, 'src>,
     report: &'a crate::layout::LayoutReport,
     prefix: &'a PanelPath,
-    level_id: usize,
     panels: &'a [crate::elements::drawn::CapturedPanelProjection],
     projections: &'a crate::elements::drawn::ProjectionIndex,
     entries: Option<&'a [crate::elements::drawn::DrawnEntry]>,
     fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
 }
 
-impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_> {
+impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
     fn canonical_panel(&self, panel: &PanelPath) -> Result<PanelPath, Error> {
         self.report.canonical_panel(&self.prefix.prefixed(panel))
     }
@@ -158,7 +158,7 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_> {
             self.projections.scientific_panel_projection(
                 self.panels,
                 self.prefix,
-                self.level_id,
+                self.scope.level_id(),
                 canonical.as_ref(),
             )
         };
@@ -207,11 +207,12 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_> {
     }
 
     fn unique_panel(&self) -> Option<&crate::elements::drawn::CapturedPanelProjection> {
-        self.projections.unique_panel(self.panels, self.level_id)
+        self.projections
+            .unique_panel(self.panels, self.scope.level_id())
     }
 
     fn panel_count(&self) -> usize {
-        self.projections.subtree_count(self.level_id)
+        self.projections.subtree_count(self.scope.level_id())
     }
 
     fn drawn_element(
@@ -225,7 +226,12 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_> {
                     .into(),
             )
         })?;
-        let reference = reference.clone().with_panel_prefix(self.prefix);
+        self.scope.canvas().verify_local_element_ref(reference)?;
+        let reference = reference.clone().with_mounted_identity(
+            self.scope.canvas_root_id(),
+            self.scope.ancestors(),
+            self.prefix,
+        );
         crate::elements::drawn::DrawnView::new(self.panels, entries, self.fonts, Some(self.prefix))
             .get(&reference, panel)
     }
@@ -3989,7 +3995,6 @@ impl Canvas {
             return Ok(prepared);
         }
         let prefix = scope.prefix_path();
-        let level_id = scope.level_id();
         let projections = context.projections.ok_or_else(|| {
             Error::Render("nested Canvas slot placement projections missing".into())
         })?;
@@ -4009,7 +4014,7 @@ impl Canvas {
                 fallback = Theme::publication();
                 &fallback
             };
-            let prepare_with = |base: &ScopedPlacementBase<'_>| -> Result<crate::composition::PlacedContent, Error> {
+            let prepare_with = |base: &ScopedPlacementBase<'_, '_>| -> Result<crate::composition::PlacedContent, Error> {
                 placement
                     .clone()
                     .prepare(
@@ -4055,9 +4060,9 @@ impl Canvas {
                 None
             };
             let base = ScopedPlacementBase {
+                scope,
                 report: context.report,
                 prefix: &prefix,
-                level_id,
                 panels: context.panels,
                 projections,
                 entries,

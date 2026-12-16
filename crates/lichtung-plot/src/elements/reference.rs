@@ -39,6 +39,20 @@ impl AncestorChain {
     pub(crate) fn as_slice(&self) -> &[InstanceId] {
         self.0.as_deref().unwrap_or(&[])
     }
+
+    pub(crate) fn concat(&self, suffix: &Self) -> Self {
+        let (left, right) = (self.as_slice(), suffix.as_slice());
+        if left.is_empty() {
+            return suffix.clone();
+        }
+        if right.is_empty() {
+            return self.clone();
+        }
+        let mut ids = Vec::with_capacity(left.len() + right.len());
+        ids.extend_from_slice(left);
+        ids.extend_from_slice(right);
+        Self::from_slice(&ids)
+    }
 }
 
 /// An opaque reference to one actual declaration (or member selection) in its owning panel.
@@ -363,8 +377,15 @@ impl ElementRef {
         self.panel != self.declaring_panel
     }
 
-    /// Re-base level-local panel paths onto an actual enclosing Canvas mount.
-    pub(crate) fn with_panel_prefix(mut self, prefix: &PanelPath) -> Self {
+    /// Re-base a verified declaration reference onto its actual Canvas mount.
+    pub(crate) fn with_mounted_identity(
+        mut self,
+        root: &InstanceId,
+        mount_ancestors: &AncestorChain,
+        prefix: &PanelPath,
+    ) -> Self {
+        self.root = root.clone();
+        self.ancestors = mount_ancestors.concat(&self.ancestors);
         self.panel = prefix.prefixed(&self.panel);
         self.declaring_panel = prefix.prefixed(&self.declaring_panel);
         self
