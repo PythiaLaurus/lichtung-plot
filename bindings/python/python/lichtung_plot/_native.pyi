@@ -3,7 +3,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Seq
 from datetime import date, date as _date, datetime, timedelta
 from os import PathLike
 from pathlib import Path
-from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, TypeAlias, TypeVar, final, overload
+from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, SupportsIndex, TypeAlias, TypeVar, final, overload
 
 from ._owners import (
     _Array,
@@ -1176,7 +1176,12 @@ class RectRef:
     @staticmethod
     def viewport() -> RectRef: ...
     @staticmethod
-    def slot(row: int, column: int) -> RectRef: ...
+    def slot(
+        row: int,
+        column: int,
+        *,
+        owner: PanelPath | tuple[int, int] | str | None = None,
+    ) -> RectRef: ...
     @staticmethod
     def panel(path: PanelPath | tuple[int, int] | str) -> RectRef: ...
     @staticmethod
@@ -1209,12 +1214,12 @@ class PlacePoint:
     def axes(x: RectAxisPosition | float, y: RectAxisPosition | float) -> PlacePoint: ...
     @staticmethod
     def project(
-        point: DataPosition | tuple[_ProjectedCoordinate, _ProjectedCoordinate],
+        point: DataPosition | TextPosition | tuple[_ProjectedCoordinate, _ProjectedCoordinate],
         *,
         panel: PanelPath | None = None,
     ) -> PlacePoint: ...
     @property
-    def projected_target(self) -> tuple[DataPosition, PanelPath | None] | None: ...
+    def projected_target(self) -> tuple[TextPosition | DataPosition, PanelPath | None] | None: ...
     def get_offset(self) -> tuple[float, float]: ...
     def offset(self, dx: float, dy: float) -> PlacePoint: ...
 
@@ -4815,6 +4820,10 @@ class LegendRef:
         kind: Literal["entries", "swatches", "colorbar", "alpha"], *,
         field: RawKey | None = None, fields: Sequence[RawKey] | None = None,
         channel: ScaleChannel | None = None,
+        target: Literal["point", "line", "fill"] | None = None,
+        unit: Literal["observation", "series", "aggregate", "bin", "single"] | None = None,
+        domain: tuple[float, float] | None = None,
+        owner: PanelPath | str | tuple[SupportsIndex, SupportsIndex] | None = None,
     ) -> LegendRef: ...
     def entry(self, value: RawKey) -> LegendRef: ...
     def entry_pair(self, pairs: Sequence[tuple[RawKey, RawKey]]) -> LegendRef: ...
@@ -4828,6 +4837,14 @@ class LegendRef:
     def fields_keys(self) -> tuple[RawKey, ...] | None: ...
     @property
     def channel_value(self) -> ScaleChannel | None: ...
+    @property
+    def target_value(self) -> Literal["point", "line", "fill"] | None: ...
+    @property
+    def unit_value(self) -> Literal["observation", "series", "aggregate", "bin", "single"] | None: ...
+    @property
+    def domain_bounds(self) -> tuple[float, float] | None: ...
+    @property
+    def owner_path(self) -> PanelPath | None: ...
     @property
     def entry_value(self) -> RawKey | None: ...
     @property
@@ -6860,7 +6877,7 @@ class CancelToken:
     def is_cancelled(self) -> bool: ...
 
 _ComposeSource: TypeAlias = (
-    _Canvas | _Plot | ImageAsset | Output | Composite
+    _Canvas | _Plot | ImageAsset | Output | Composite | Text | TextPanel
     | Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | ElementRef
     | str | PathLike[str] | PathLike[bytes]
 )

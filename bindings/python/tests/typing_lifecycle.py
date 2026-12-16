@@ -23,7 +23,7 @@ from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
-    FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
+    FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
@@ -277,19 +277,42 @@ def guide_panel_contract(guide: GuideHit) -> None:
         "entries", field=True, channel=ScaleChannel.POINT_COLOR,
     ).entry((True, 1))
     assert_type(reference, LegendRef)
-    assert_type(LegendRef.group("alpha", fields=("site", True)).alpha_sample(1), LegendRef)
+    assert_type(
+        LegendRef.group(
+            "alpha", fields=("site", True), target="fill", unit="bin", domain=(0.0, 10.0),
+        ).alpha_sample(1),
+        LegendRef,
+    )
+    assert_type(LegendRef.group("colorbar", domain=(0, 1)), LegendRef)
+    class PanelIndex:
+        def __index__(self) -> int:
+            return 0
+
+    assert_type(LegendRef.group("entries", owner="panel"), LegendRef)
+    assert_type(LegendRef.group("entries", owner=(0, 1)), LegendRef)
+    assert_type(LegendRef.group("entries", owner=(PanelIndex(), PanelIndex())), LegendRef)
+    assert_type(LegendRef.group("entries", owner=PanelPath.root().panel("panel")), LegendRef)
     assert_type(LegendRef.group("alpha").alpha_interval(None, 2.5), LegendRef)
     assert_type(LegendRef.group("entries").entry_pair([(True, 1), ("site", "A")]), LegendRef)
     assert_type(reference.kind, Literal["entries", "swatches", "colorbar", "alpha"])
     assert_type(reference.field_key, RawKey | None)
     assert_type(reference.fields_keys, tuple[RawKey, ...] | None)
     assert_type(reference.channel_value, ScaleChannel | None)
+    assert_type(reference.target_value, Literal["point", "line", "fill"] | None)
+    assert_type(reference.unit_value, Literal["observation", "series", "aggregate", "bin", "single"] | None)
+    assert_type(reference.domain_bounds, tuple[float, float] | None)
+    assert_type(reference.owner_path, PanelPath | None)
     assert_type(reference.entry_value, RawKey | None)
     assert_type(reference.entry_pairs, tuple[tuple[RawKey, RawKey], ...] | None)
     assert_type(reference.alpha_sample_value, RawKey | None)
     assert_type(reference.alpha_interval_bounds, tuple[float | None, float | None] | None)
     LegendRef.group("bad")  # type: ignore[arg-type]
     LegendRef.group("entries", channel="point_color")  # type: ignore[arg-type]
+    LegendRef.group("alpha", target="bad")  # type: ignore[arg-type]
+    LegendRef.group("alpha", unit="bad")  # type: ignore[arg-type]
+    LegendRef.group("colorbar", domain=[0.0, 1.0])  # type: ignore[arg-type]
+    LegendRef.group("colorbar", domain=(0.0,))  # type: ignore[arg-type]
+    LegendRef.group("entries", owner=1)  # type: ignore[arg-type]
     assert_type(LegendGroup.entries([entry, reference]), LegendGroup)
     page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2)
     assert_type(page.name_panel(0, 0, "key").panel("key", keys, overwrite=True), Canvas)
@@ -461,6 +484,12 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.layout_report(), LayoutReport)
     assert_type(plot.layout_report(), LayoutReport)
     assert_type(canvas.layout_report().rect(RectRef.panel("overview")), Rect)
+    assert_type(RectRef.slot(0, 1, owner=None), RectRef)
+    assert_type(RectRef.slot(0, 1, owner=PanelPath.root().panel("overview")), RectRef)
+    assert_type(RectRef.slot(0, 1, owner=(0, 0)), RectRef)
+    assert_type(RectRef.slot(0, 1, owner="overview"), RectRef)
+    RectRef.slot(0, 1, "overview")  # type: ignore[misc]
+    RectRef.slot(0, 1, owner=1)  # type: ignore[arg-type]
     output = plot.render()
     assert_type(output, Output)
     assert_type(output.width, float)
@@ -483,10 +512,18 @@ def owner_contract(destination: str) -> None:
     assert_type(PlacePoint.project(DataPosition(x=DataCoordinate.key((True, 1)), y=DataCoordinate.duration(Duration(5)))), PlacePoint)
     assert_type(PlacePoint.project((date(2024, 1, 15), Timestamp.from_unix(100))), PlacePoint)
     assert_type(PlacePoint.project(("A", timedelta(seconds=1))), PlacePoint)
-    assert_type(projected.projected_target, tuple[DataPosition, PanelPath | None] | None)
+    text_position = TextPosition.coordinates(
+        x=TextCoordinate.data(DataCoordinate.numeric(10.)),
+        y=TextCoordinate.figure_fraction(0.25),
+    )
+    mixed = PlacePoint.project(text_position, panel=PanelPath.root().panel("overview"))
+    assert_type(mixed, PlacePoint)
+    assert_type(projected.projected_target, tuple[TextPosition | DataPosition, PanelPath | None] | None)
+    assert_type(mixed.projected_target, tuple[TextPosition | DataPosition, PanelPath | None] | None)
     assert_type(projected.get_offset(), tuple[float, float])
     PlacePoint.project((("A", "S"), 1.))  # type: ignore[arg-type]
     PlacePoint.project((LocalTimestamp(date(2024, 1, 1), 0, 0, 0), 1.))  # type: ignore[arg-type]
+    PlacePoint.project(TextCoordinate.figure_fraction(0.5))  # type: ignore[arg-type]
     assert_type(Placement(asset, at=axis_point), Placement)
     composite = compose(output, asset=plot, at=point)
     assert_type(composite, Composite)
@@ -494,6 +531,10 @@ def owner_contract(destination: str) -> None:
     assert_type(composite.base_origin_in_output, tuple[float, float])
     assert_type(canvas.panel(0, 1, composite), Canvas)
     assert_type(output.compose([Placement(asset, at=point)]), Composite)
+    assert_type(Placement(Text("note"), at=point), Placement)
+    assert_type(Placement(TextPanel("Heading", "Body"), box=(0., 0., 40., 20.)), Placement)
+    assert_type(output.compose(Text("single"), at=(0., 0.)), Composite)
+    assert_type(output.compose([Placement(TextPanel("Heading", "Body"), slot=(0, 1))]), Composite)
     assert_type(plot.compose(asset, at=(0., 0.)), Composite)
     assert_type(plot.encode("svg", preserve_text=True), bytes)
     assert_type(output.save_with(destination, "png", width=480), Output)

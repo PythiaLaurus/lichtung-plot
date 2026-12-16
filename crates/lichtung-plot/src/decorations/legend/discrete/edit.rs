@@ -5,7 +5,8 @@ use std::sync::Arc;
 use super::reference::{ReferenceResolver, ResolvedReference};
 use super::{
     add_section_counts, count, reserve_growth, shared_slice, AuthoredGuideOwner,
-    AuthoredResolution, GuideCounts, PreparedGuide, PreparedGuideEntry, PreparedGuideSection,
+    AuthoredResolution, GuideCounts, LegendOwnerScope, PreparedGuide, PreparedGuideEntry,
+    PreparedGuideSection,
 };
 use crate::decorations::legend::GuideEntryIdentity;
 use crate::decorations::legend::ResolvedGuideKey;
@@ -121,8 +122,8 @@ enum EntryPlacement<'a> {
 
 type EntryPlacements<'a> = Vec<Vec<(usize, EntryPlacement<'a>)>>;
 
-pub(super) struct EditPlan<'a> {
-    resolver: ReferenceResolver<'a>,
+pub(super) struct EditPlan<'a, 'src> {
+    resolver: ReferenceResolver<'a, 'src>,
     owner: AuthoredGuideOwner<'a>,
     operation: &'a crate::font::canonical::OperationContext,
     baseline_len: usize,
@@ -147,7 +148,7 @@ fn conflict(owner: &str, index: usize, action: &str, detail: &str) -> Error {
 
 fn resolve_target<'a>(
     reference: &'a LegendRef,
-    resolver: &mut ReferenceResolver<'_>,
+    resolver: &mut ReferenceResolver<'_, '_>,
 ) -> Result<ResolvedTarget<'a>> {
     Ok(ResolvedTarget {
         id: resolver.resolve(reference)?,
@@ -157,7 +158,7 @@ fn resolve_target<'a>(
 
 fn resolve_anchor<'a>(
     anchor: &'a crate::guides::LegendAnchor,
-    resolver: &mut ReferenceResolver<'_>,
+    resolver: &mut ReferenceResolver<'_, '_>,
 ) -> Result<ResolvedAnchor<'a>> {
     Ok(ResolvedAnchor {
         id: resolver.resolve(anchor.reference())?,
@@ -168,7 +169,7 @@ fn resolve_anchor<'a>(
 
 fn resolve_group_item<'a>(
     group: &'a LegendGroup,
-    resolver: &mut ReferenceResolver<'_>,
+    resolver: &mut ReferenceResolver<'_, '_>,
 ) -> Result<ResolvedGroupItem<'a>> {
     if let Some(native) = group.native_ref() {
         return match resolver.resolve(native)? {
@@ -205,7 +206,7 @@ fn resolve_group_item<'a>(
 
 fn resolve_entry_item<'a>(
     entry: &'a LegendEntry,
-    resolver: &mut ReferenceResolver<'_>,
+    resolver: &mut ReferenceResolver<'_, '_>,
 ) -> Result<ResolvedEntryItem<'a>> {
     if let Some(reference) = entry.native_ref() {
         return match resolver.resolve(reference)? {
@@ -227,7 +228,7 @@ fn resolve_entry_item<'a>(
 fn resolve_op<'a>(
     index: usize,
     edit: &'a LegendEdit,
-    resolver: &mut ReferenceResolver<'_>,
+    resolver: &mut ReferenceResolver<'_, '_>,
 ) -> Result<ResolvedOp<'a>> {
     edit.validate()
         .map_err(|error| error.with_prefix(&format!("legend edit {index}")))?;
@@ -353,7 +354,7 @@ fn resolve_op<'a>(
 fn ensure_entry_slots<'a, 's>(
     states: &'s mut [Option<Vec<EntrySlotState<'a>>>],
     section: usize,
-    resolver: &ReferenceResolver<'_>,
+    resolver: &ReferenceResolver<'_, '_>,
 ) -> Result<&'s mut Vec<EntrySlotState<'a>>> {
     if states[section].is_none() {
         let length = resolver.baseline_section(section).entries().len();
@@ -436,7 +437,7 @@ fn block_error(
     )
 }
 
-impl<'a> EditPlan<'a> {
+impl<'a, 'src> EditPlan<'a, 'src> {
     pub(super) const fn section_count(&self) -> usize {
         self.final_section_count
     }
@@ -449,10 +450,12 @@ impl<'a> EditPlan<'a> {
         baseline: Option<&'a Arc<PreparedGuide>>,
         edits: &'a [LegendEdit],
         owner: AuthoredGuideOwner<'a>,
+        owner_scope: LegendOwnerScope<'a, 'src>,
         operation: &'a crate::font::canonical::OperationContext,
     ) -> Result<Self> {
         let baseline_len = baseline.map_or(0, |guide| guide.sections.len());
-        let mut resolver = ReferenceResolver::new(baseline.map(AsRef::as_ref), owner, operation)?;
+        let mut resolver =
+            ReferenceResolver::new(baseline.map(AsRef::as_ref), owner, owner_scope, operation)?;
         let mut ops = Vec::new();
         reserve_growth(&mut ops, edits.len())?;
         for (index, edit) in edits.iter().enumerate() {
@@ -979,7 +982,7 @@ fn section_pending(section: &PreparedGuideSection) -> bool {
 }
 
 fn raw_entry(
-    resolver: &ReferenceResolver<'_>,
+    resolver: &ReferenceResolver<'_, '_>,
     section: usize,
     entry: usize,
 ) -> Result<PreparedGuideEntry> {
@@ -1016,7 +1019,7 @@ fn apply_entry_updates(
 fn prepare_entry_item(
     item: &ResolvedEntryItem<'_>,
     materialized: bool,
-    resolver: &mut ReferenceResolver<'_>,
+    resolver: &mut ReferenceResolver<'_, '_>,
     theme: &crate::theme::ResolvedTheme,
     ordinal: usize,
     operation: &crate::font::canonical::OperationContext,
@@ -1062,7 +1065,7 @@ fn prepare_entry_item(
 fn build_entries_section(
     source: usize,
     materialized: bool,
-    resolver: &mut ReferenceResolver<'_>,
+    resolver: &mut ReferenceResolver<'_, '_>,
     group_update_label: Option<&Arc<Text>>,
     entry_states: &[Option<Vec<EntrySlotState<'_>>>],
     entry_placements: &[Vec<(usize, EntryPlacement<'_>)>],
@@ -1181,7 +1184,7 @@ fn emit_baseline_section(
     source: usize,
     theme: &crate::theme::ResolvedTheme,
     operation: &crate::font::canonical::OperationContext,
-    resolver: &mut ReferenceResolver<'_>,
+    resolver: &mut ReferenceResolver<'_, '_>,
     group_states: &[GroupState<'_>],
     entry_states: &[Option<Vec<EntrySlotState<'_>>>],
     entry_placements: &[Vec<(usize, EntryPlacement<'_>)>],
@@ -1259,7 +1262,7 @@ fn emit_group_item(
     theme: &crate::theme::ResolvedTheme,
     labels: Option<&crate::formatting::Labels>,
     operation: &crate::font::canonical::OperationContext,
-    resolver: &mut ReferenceResolver<'_>,
+    resolver: &mut ReferenceResolver<'_, '_>,
     sections: &mut Vec<PreparedGuideSection>,
     counts: &mut GuideCounts,
 ) -> Result<()> {

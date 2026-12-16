@@ -22,7 +22,7 @@ pub(crate) mod schema;
 mod source;
 pub(crate) mod style;
 mod template;
-mod text;
+pub(crate) mod text;
 pub(crate) mod theme;
 
 use std::path::{Path, PathBuf};

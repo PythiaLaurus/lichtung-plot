@@ -1,7 +1,7 @@
 use lichtung_plot::{
     guides::{
-        CanvasLegendPolicy, GuideHit, Legend, LegendComposition, LegendContent, LegendEntry,
-        LegendGroup, LegendGroupKind, LegendRef, LegendSymbol,
+        CanvasLegendPolicy, GuideHit, Legend, LegendComposition, LegendContent, LegendEdit,
+        LegendEntry, LegendGroup, LegendGroupKind, LegendRef, LegendSymbol,
     },
     kind,
     layout::PanelPath,
@@ -179,7 +179,8 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
     let valid = LegendRef::group(LegendGroupKind::Colorbar)
         .field("temperature")
         .channel(ScaleChannel::FillColor)
-        .domain(1., 9.)?;
+        .domain(1., 9.)?
+        .owner((0, 0));
     let out = page
         .clone()
         .legend_content(LegendContent::replace([valid.clone()])?)
@@ -425,5 +426,64 @@ fn shared_alpha_unit_target_and_domain_disambiguate_before_formatting() -> Resul
         .domain(0., 10.)?;
     run(exact)?;
     assert_eq!((bin_n.load(SeqCst), agg_n.load(SeqCst)), (1, 0));
+    Ok(())
+}
+
+#[test]
+fn owner_filters_shared_legend_members_and_aliases() -> Result<()> {
+    let full = AlphaValues::categorical(CategoryValues::new("level", ["a", "b", "c"])?, |_| 0.5)?;
+    let plot = |levels: [&str; 4], keys: [usize; 4]| -> Result<Plot<kind::Scatter>> {
+        Plot::scatter(
+            NumericValues::new("x", [1., 2., 3., 4.]),
+            NumericValues::new("y", [2., 1., 4., 3.]),
+        )
+        .hue(CategoryValues::new("group", levels)?)
+        .point_alpha(AlphaEncoding::observations(full.select(keys)?))
+    };
+    let page = Canvas::grid(1, 2)?
+        .size(1100, 520)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, plot(["A", "A", "B", "B"], [0, 1, 0, 1])?)?
+        .panel(0, 1, plot(["B", "B", "C", "C"], [1, 2, 1, 2])?)?;
+    let entries = |owner| {
+        LegendRef::group(LegendGroupKind::Entries)
+            .field("group")
+            .owner(owner)
+    };
+    let out = page
+        .clone()
+        .legend_content(LegendContent::replace([entries((0, 0))])?)
+        .render()?;
+    assert!(out
+        .text_metrics(TextTarget::guide_entry(0, 2))?
+        .visible_bounds()
+        .is_some());
+    assert!(page
+        .clone()
+        .legend_content(LegendContent::replace([entries((0, 0)).entry("C")])?)
+        .render()
+        .is_err());
+    let error = page
+        .clone()
+        .legend_content(LegendContent::edit([
+            LegendEdit::remove(entries((0, 0)).entry("B")),
+            LegendEdit::remove(entries((0, 1)).entry("B")),
+        ])?)
+        .render()
+        .unwrap_err();
+    assert!(matches!(error, lichtung_plot::Error::Data(_)));
+    let alpha = |owner: (usize, usize), level: &str| -> LegendRef {
+        LegendRef::group(LegendGroupKind::Alpha)
+            .field("level")
+            .owner(owner)
+            .alpha_sample(level)
+    };
+    page.clone()
+        .legend_content(LegendContent::replace([alpha((0, 1), "c")])?)
+        .render()?;
+    assert!(page
+        .legend_content(LegendContent::replace([alpha((0, 0), "c")])?)
+        .render()
+        .is_err());
     Ok(())
 }

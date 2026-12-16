@@ -155,6 +155,10 @@ Switching back to PerPlot resolves current paths again. Replacing a source
 rebinds its route if the path still resolves. Replacing the destination
 releases the source to its own placement. Failed operations can be retried
 after repairing the grid; previously frozen outputs retain their own routes.
+Inside nested Canvas levels the same resolution is level-local: names, cells
+and canonical Free paths address only that level's direct panels; same-name
+siblings and repeated mounts keep distinct source and destination paths, and
+cross-level paths are rejected before callbacks.
 
 ## Placing the Shared legend
 
@@ -625,8 +629,24 @@ reusing the `scales` enums directly; and `.domain(min, max)?` restricts a
 native `Colorbar` to its exact final semantic domain (finite `min <= max`,
 including native constant single-value domains on Heatmap/Beeswarm) or a
 continuous `Alpha` group (`Linear`/`Log10`/`Continuous`) to its exact declared
-domain (finite `min < max`). Zero is canonicalized (`-0.0 == 0.0`) and domain
-matching uses exact binary64 equality with no tolerance. Limiters are never
+domain (finite `min < max`); and `.owner(panel)` (`impl Into<PanelPath>`)
+restricts a group or member to an actual scientific contributing panel using the
+current operation's canonical paths, current-scope names, grid cells, free
+panels and addressable facets (standalone unfaceted root, `PerPlot` self,
+`Shared` participating panels and observed `FacetCell` panels — never display
+titles, ordinals, Canvas root, Hidden plots or routed legend destination panels).
+Zero is canonicalized (`-0.0 == 0.0`) and domain matching uses exact binary64
+equality with no tolerance. Under `Shared`, `owner` filters the final merged
+unedited baseline rather than rebuilding a child's local subset: selecting a
+merged group via `owner(A)` keeps the complete merged group, selecting an entry
+or categorical/threshold alpha member requires that `owner` to have contributed
+that member, and referencing the same shared member through different
+contributing owners resolves to one identity so conflicting edits (such as dual
+removal) error. Combining `owner` with `channel` or other source limiters
+requires one actual contribution from that owner to satisfy all qualifiers
+together (never piecing together `owner` from one source and `channel` from
+another); discrete/combined sources, merged colorbars and alpha sections retain
+real contributor provenance without polluting merge equality. Limiters are never
 inferred from display titles, display ticks, data samples, threshold
 boundaries, category keys or output alpha bytes; omitting a limiter leaves that
 dimension unconstrained, and an absent dimension never matches an explicit
@@ -634,8 +654,8 @@ limiter. Panel-side `ScaleRef` channel blocks (such as `Scatter::point_color`
 with `ColorChannel::Numeric`) remain outside `PreparedGuide` and are never
 matched by `LegendRef::group(LegendGroupKind::Colorbar)`. Read-only
 `field_key`, `fields_keys`, `channel_value`, `target_value`, `unit_value`,
-`domain_bounds`, `entry_value`, `entry_pairs`, `alpha_sample_value` and
-`alpha_interval_bounds` mirror the declaration. `.entry(raw)` selects a
+`domain_bounds`, `owner_path`, `entry_value`, `entry_pairs`,
+`alpha_sample_value` and `alpha_interval_bounds` mirror the declaration. `.entry(raw)` selects a
 categorical member by original key; `.entry_pair(pairs)?` selects a paired
 member by its exact ordered raw field/value pairs; `.alpha_sample(raw)` selects
 an alpha sample or categorical member; and `.alpha_interval(lower, upper)`
@@ -653,30 +673,41 @@ legends; Shared child Plot replacement and child local edits remain rejected.
 Static validation checks reference and edit structure without looking up
 targets, so Hidden and dormant owners do not resolve references or run
 formatters/font census. It recursively rejects non-finite or `Unavailable` raw
-keys in `field`, ordered `fields`, `entry`, `entry_pair` and `alpha_sample`,
-requires `entry_pair` to contain exactly two ordered field/key pairs, requires
-`target` and `unit` to use `LegendGroupKind::Alpha`, requires `domain` to use
-finite ordered endpoints on `Colorbar` (`min <= max`) or `Alpha` (`min < max`)
-without `alpha_interval`, and validates these rules before any lookup. Active
+keys in `field`, ordered `fields`, `owner` facet/matrix steps, `entry`,
+`entry_pair` and `alpha_sample`, rejects empty `owner` panel names, requires
+`entry_pair` to contain exactly two ordered field/key pairs, requires `target`
+and `unit` to use `LegendGroupKind::Alpha`, requires `domain` to use finite
+ordered endpoints on `Colorbar` (`min <= max`) or `Alpha` (`min < max`) without
+`alpha_interval`, and validates these rules before any lookup. Active
 replacement and edits resolve every reference against one baseline: for
 standalone/PerPlot that Plot's automatic guide, and under Shared the merged
 Canvas automatic guide (never a child's local filtered guide). Every target,
 anchor, ambiguity and conflict is validated before any selected alpha or
 continuous colorbar formatter or `LegendSymbol::build` callback runs; missing
 or ambiguous references report the owning legend and requested raw kind,
-fields, channel, target, unit, domain or member, listing candidate fields,
-channels, targets, units and domains for disambiguation.
+fields, channel, target, unit, domain, owner or member, listing candidate
+fields, channels, targets, units, domains and contributing owners for
+disambiguation.
 
-Python `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None)`
+Python `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None, target=None, unit=None, domain=None, owner=None)`
 exposes the same four lowercase `kind` literals (`"entries"`, `"swatches"`,
 `"colorbar"`, `"alpha"`), mutually exclusive raw `field` or ordered `fields`,
-and the existing `scales.ScaleChannel`. `.entry(value)`, `.entry_pair(pairs)`,
-`.alpha_sample(raw)` and `.alpha_interval(lo, hi)` select members with the same
-structural validation and native errors. Raw keys use the existing Python
-`RawKey` protocol, preserving Boolean/integer/string/tuple identities and
-ordered field/key pairs. Read-only `kind`, `field_key`, `fields_keys`,
-`channel_value`, `entry_value`, `entry_pairs`, `alpha_sample_value` and
-`alpha_interval_bounds` mirror the native declaration. Python
+the existing `scales.ScaleChannel`, alpha `target` (`"point"`, `"line"`,
+`"fill"`) and `unit` (`"observation"`, `"series"`, `"aggregate"`, `"bin"`,
+`"single"`) literals, and a finite ordered `(min, max)` 2-tuple `domain`
+(honoring Python's numeric protocol and original exceptions while rejecting
+non-tuples, wrong arity and bare `bool`/`numpy.bool_`, delegated to native
+`LegendRef::domain` and structural validation). `.entry(value)`,
+`.entry_pair(pairs)`, `.alpha_sample(raw)` and `.alpha_interval(lo, hi)` select
+members with the same structural validation and native errors. Raw keys use the
+existing Python `RawKey` protocol, preserving Boolean/integer/string/tuple
+identities and ordered field/key pairs. Read-only `kind`, `field_key`,
+`fields_keys`, `channel_value`, `target_value`, `unit_value`, `domain_bounds`,
+`entry_value`, `entry_pairs`, `alpha_sample_value`, `owner_path` and
+`alpha_interval_bounds` mirror the native declaration (with
+`target_value`/`unit_value` returning the native lowercase `as_str`
+spellings and `domain_bounds` returning canonical `(float, float)` or
+`None`). Python
 `Plot`/`Canvas.legend_content(replace=...)` accepts `LegendRef` mixed with
 `LegendGroup`, and `LegendGroup.entries(...)` accepts `LegendEntry` mixed with
 entry `LegendRef`; readback returns actual `LegendRef` or `LegendGroup` values.
@@ -699,8 +730,12 @@ GC collection, and exposes ordered declarations through
 `get_legend_content().edits` where every extracted edit and item retains only
 its own callback roots. Independent groups, panel placement, `Legend.groups`
 and incremental `prepend`/`append` continue to reject native references without
-an automatic baseline. The deferred `target`/`unit`/`domain`/`owner` limiters
-are not exposed in Python yet.
+an automatic baseline. `owner` accepts the same panel selector as
+`Legend.from_panel`: a name, `(row, column)` pair or native `PanelPath`
+(preserving canonical free-panel and facet paths; `None` adds no limiter),
+using the existing integer protocol while rejecting Boolean values, wrong
+tuples and non-integer grids; `owner_path` reads it back, for example
+`LegendRef.group("entries", field="group", owner="left")`.
 
 Reusing a native group preserves its complete prepared section, title, glyph
 paints, sources, projection mask, numeric format scope and hit semantics;
@@ -719,9 +754,10 @@ projection identities; only selected retained or newly inserted native content
 materializes its formatter once after validation. Reference resolution never
 retrains scales, marks, domains or Shared compatibility rules. Native Rust
 exposes raw field, ordered fields, actual channel, alpha `target` and `unit`,
-continuous `domain`, raw entry keys/pairs and alpha sample/category/interval
-identity; `owner`, categorical domains, Python bindings for `target`/`unit`/
-`domain`, and recipe capture remain separate.
+continuous `domain`, raw entry keys/pairs, alpha sample/category/interval
+identity and contributing-panel `owner`; Python additionally exposes
+`target`/`unit`/`domain`/`owner`; categorical domains and recipe capture
+remain separate.
 
 When no automatic mappings exist, active `LegendContent` still produces a real
 native legend in the owner's guide track or routed `Legend::from_panel` /

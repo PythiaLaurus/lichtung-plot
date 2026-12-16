@@ -59,59 +59,92 @@ impl ScopeTable {
         self.stack.last().copied()
     }
 
-    pub(crate) fn push(&mut self, kind: ScopeKind) -> Option<u32> {
-        let id = u32::try_from(self.nodes.len()).ok()?;
+    fn reserve_push(&mut self, owner: &str) -> Result<u32> {
+        crate::layout::fit::reserve_growth(&mut self.nodes, 1, owner)?;
+        crate::layout::fit::reserve_growth(&mut self.stack, 1, owner)?;
+        u32::try_from(self.nodes.len())
+            .map_err(|_| Error::Render(format!("{owner}: scope node count overflowed u32").into()))
+    }
+
+    fn append(&mut self, id: u32, kind: ScopeKind) {
         let parent = self.current();
         self.nodes.push(ScopeNode { parent, kind });
         self.stack.push(id);
-        Some(id)
     }
 
-    pub(crate) fn push_rect_clip(&mut self, rect: PixelRect) {
-        let _ = self.push(ScopeKind::RectClip(rect));
+    pub(crate) fn push(&mut self, kind: ScopeKind) -> Result<u32> {
+        let id = self.reserve_push("scope table")?;
+        self.append(id, kind);
+        Ok(id)
     }
 
-    pub(crate) fn push_path_clip(&mut self, svg_d: &str, fill_rule: FillRule) {
-        let _ = self.push(ScopeKind::PathClip {
-            svg_d: Arc::from(svg_d),
-            fill_rule,
-        });
+    pub(crate) fn push_rect_clip(&mut self, rect: PixelRect) -> Result<u32> {
+        self.push(ScopeKind::RectClip(rect))
     }
 
-    pub(crate) fn push_group(&mut self, opacity: f64, blend: BlendMode, isolation: Isolation) {
-        let _ = self.push(ScopeKind::Group {
+    pub(crate) fn push_path_clip(&mut self, svg_d: &str, fill_rule: FillRule) -> Result<u32> {
+        let id = self.reserve_push("scope table path clip")?;
+        self.append(
+            id,
+            ScopeKind::PathClip {
+                svg_d: Arc::from(svg_d),
+                fill_rule,
+            },
+        );
+        Ok(id)
+    }
+
+    pub(crate) fn push_group(
+        &mut self,
+        opacity: f64,
+        blend: BlendMode,
+        isolation: Isolation,
+    ) -> Result<u32> {
+        self.push(ScopeKind::Group {
             opacity,
             blend,
             isolation,
-        });
+        })
     }
 
-    pub(crate) fn pop(&mut self) {
-        let _ = self.stack.pop();
+    pub(crate) fn pop(&mut self) -> Result<()> {
+        crate::operation::check()?;
+        self.stack
+            .pop()
+            .map(|_| ())
+            .ok_or_else(|| Error::Render("scope table pop without an open scope".into()))
     }
 
     /// Build a linear scope chain from a slice of balanced opening `DrawOp`s (`Begin*`).
-    pub(crate) fn from_open_ops(ops: &[DrawOp]) -> (Arc<[ScopeNode]>, Option<u32>) {
+    pub(crate) fn from_open_ops(ops: &[DrawOp]) -> Result<(Arc<[ScopeNode]>, Option<u32>)> {
         if ops.is_empty() {
-            return (Arc::from([]), None);
+            return Ok((Arc::from([]), None));
         }
         let mut table = Self::default();
-        for op in ops {
+        for (index, op) in ops.iter().enumerate() {
+            if index.is_multiple_of(128) {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::check()?;
             match op {
-                DrawOp::BeginRectClip(r) => table.push_rect_clip(*r),
+                DrawOp::BeginRectClip(r) => {
+                    table.push_rect_clip(*r)?;
+                }
                 DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                    table.push_path_clip(svg_d, *fill_rule);
+                    table.push_path_clip(svg_d, *fill_rule)?;
                 }
                 DrawOp::BeginGroup {
                     opacity,
                     blend,
                     isolation,
-                } => table.push_group(*opacity, *blend, *isolation),
+                } => {
+                    table.push_group(*opacity, *blend, *isolation)?;
+                }
                 _ => {}
             }
         }
         let top = table.current();
-        (table.into_arc(), top)
+        Ok((table.into_arc(), top))
     }
 
     pub(crate) fn into_arc(self) -> Arc<[ScopeNode]> {

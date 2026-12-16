@@ -141,9 +141,18 @@ the child's current declarations, callback roots and projection roots without
 a live alias; copies, overwrites, GC, re-entrant edits and failures stay
 independent and atomic, and frozen outputs retain only effective custom
 projection roots. Use complete prefixed `PanelPath` values for nested
-`layout_report`, `text_metrics`, picking and `project`/`unproject`; native
-nested-Canvas restrictions (including unsupported child content, recipes and
-nested element access) remain explicit errors.
+`layout_report`, `text_metrics`, picking and `project`/`unproject`, and
+`RectRef.slot(row, column, *, owner=None)` (`PanelPath | tuple[int, int] | str`,
+defaulting to root) to bind nested reserved/vacant slot anchors across
+`layout_report().rect(...)`, `Placement(..., slot=/box=)`,
+`Canvas.panel(Placement)` and `Output.compose`. Nested Canvas levels support
+standalone axes, borrowed axes, Plot `GridLines`, fixed images and frozen
+content through the same native pipeline. Single-step borrowed names resolve
+only within their declaring level (use a multi-step `PanelPath` to borrow
+downward), and nested fixed images or frozen content keep their own frame
+without exposing the old image's internal axes or projections. See
+`specs/05_LAYOUT_SYSTEM.md` for the shared nested-Canvas contract and remaining
+explicit restrictions.
 
 `Element.group(children).layout(layout)` attaches a responsive layout to a
 standalone local `Canvas` group (grid, split or free panel) using built-in
@@ -828,16 +837,24 @@ or sibling entries; direct native references return actual `LegendRef` values.
 Sequence inputs reject strings, bytes, mappings and iterator-only inputs such as
 generators and sets, and preserve errors raised by sequence protocols verbatim.
 
-`guides.LegendRef.group(kind, *, field=None, fields=None, channel=None)`
+`guides.LegendRef.group(kind, *, field=None, fields=None, channel=None, target=None, unit=None, domain=None)`
 addresses native legend groups or members in `replace=` and `edit=` plans.
 `kind` is one of `"entries"`, `"swatches"`, `"colorbar"` or `"alpha"`; raw
 `field` and ordered `fields` are mutually exclusive; `channel` is a
-`scales.ScaleChannel`. Chain `.entry(value)`, `.entry_pair(pairs)`,
-`.alpha_sample(raw)` or `.alpha_interval(lo, hi)` to select a member. Read-only
-`kind`, `field_key`, `fields_keys`, `channel_value`, `entry_value`,
-`entry_pairs`, `alpha_sample_value` and `alpha_interval_bounds` mirror the
-native declaration, preserving raw Boolean/integer/string/tuple keys and
-ordered field/key pairs. `replace=` accepts `LegendRef` mixed with
+`scales.ScaleChannel`; alpha `target` is `"point"`, `"line"` or `"fill"` and
+`unit` is `"observation"`, `"series"`, `"aggregate"`, `"bin"` or `"single"`;
+`domain` is a finite ordered `(min, max)` 2-tuple (honoring Python's numeric
+protocol while rejecting non-tuples and bare Booleans) on `"colorbar"`
+(`min <= max`) or continuous `"alpha"` (`min < max`, disallowed with
+`.alpha_interval`), for example
+`LegendRef.group("alpha", field="score", target="fill", unit="bin", domain=(0.0, 10.0))`
+or `LegendRef.group("colorbar", field="temp", domain=(1.0, 9.0))`. Chain
+`.entry(value)`, `.entry_pair(pairs)`, `.alpha_sample(raw)` or
+`.alpha_interval(lo, hi)` to select a member. Read-only `kind`, `field_key`,
+`fields_keys`, `channel_value`, `target_value`, `unit_value`, `domain_bounds`,
+`entry_value`, `entry_pairs`, `alpha_sample_value` and `alpha_interval_bounds`
+mirror the native declaration, preserving raw Boolean/integer/string/tuple keys
+and ordered field/key pairs. `replace=` accepts `LegendRef` mixed with
 `LegendGroup`, and `LegendGroup.entries(...)` accepts `LegendEntry` mixed with
 entry `LegendRef`.
 
@@ -851,7 +868,7 @@ structured `Text`) and `symbol` read back the actual declared values.
 References require the owner's automatic baseline: independent groups, panels,
 `Legend.groups` and incremental `prepend=`/`append=` reject them, while hidden
 or dormant owners keep structural validation without target lookup. The
-deferred `target`/`unit`/`domain`/`owner` limiters are not exposed yet.
+deferred `owner` limiter is not exposed yet.
 
 ### Read guide hits
 
@@ -994,7 +1011,9 @@ picture using its actual `layout_report()`. `PlacePoint.axes(x, y)` accepts
 independent actual rectangle coordinates (`rect.x(f)`/`rect.y(f)`) or finite
 CSS-pixel numbers; mixed axes resolve on one base report before one offset and
 pure fixed points normalize to `xy`. `PlacePoint.project(point, *, panel=None)`
-accepts a `DataPosition` or a typed `(x, y)` 2-tuple on both axes
+accepts a `DataPosition`, a `TextPosition` mixing `TextCoordinate.data`,
+`data_area_fraction`, and `figure_fraction` (with `TextPosition.corner`
+rejected), or a typed `(x, y)` 2-tuple on both axes
 (`DataCoordinate`, finite numeric scalars, `str` categories, `datetime.date`,
 `Timestamp`/timezone-aware `datetime` preserving nanoseconds and `fold`, or
 `Duration`/`timedelta`), resolves through the frozen base's actual scientific
@@ -1003,8 +1022,8 @@ recipe round-trips. Bare Booleans, bare tuples, naive `datetime`/`LocalTimestamp
 and `numpy.timedelta64` raise `TypeError` rather than being guessed; use
 `DataCoordinate.key(...)` for Boolean, integer, float, or tuple raw keys and
 `DataCoordinate.key_series(...)`/`category_series(...)` for positioned series.
-`projected_target` reads back `(DataPosition, PanelPath | None)` (`None` for
-non-projected points) and `get_offset()` reads `(dx, dy)`. `save_with`, `encode`, `write_to`,
+`projected_target` reads back `(TextPosition | DataPosition, PanelPath | None)`
+(`None` for non-projected points) and `get_offset()` reads `(dx, dy)`. `save_with`, `encode`, `write_to`,
 `pixels` and `pixels_into` use one publication contract. See the shared
 [specifications](https://github.com/PythiaLaurus/lichtung-plot/tree/main/specs)
 and the [English](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/en/src)

@@ -21,7 +21,7 @@ use crate::orchestrator::assignment::{
     PlotMeasureDimensions, RootAssignment,
 };
 use crate::orchestrator::plan::{MeasuredOwnedPlan, MeasuredRootContent};
-use crate::orchestrator::registration::{PlotOccurrenceId, PlotRegistration};
+use crate::orchestrator::registration::PlotOccurrenceId;
 use crate::orchestrator::root::{
     CanvasAnchor, CanvasHeaderRole, CanvasHeaderSource, CompositionIntrinsics, GridSlot,
     PreparedCanvasTopology, PreparedComposition, Root, RootSource,
@@ -46,6 +46,7 @@ mod dependencies;
 pub(crate) mod element_panel;
 pub(crate) mod guide_panel;
 mod placement;
+pub(crate) use placement::Placements;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
 pub(crate) mod recipe;
@@ -477,10 +478,6 @@ impl Root<'_> {
         topology
     }
 
-    fn canvas_plot(&self, index: usize) -> Option<&PlotRegistration<'_>> {
-        plot_at(&self.plots, &self.canvas_topology().slots, index)
-    }
-
     fn canvas_panels(&self) -> &[Option<PanelIntrinsics>] {
         let CompositionIntrinsics::Canvas { panels, .. } = &self.composition_intrinsics else {
             unreachable!("Canvas panel intrinsics")
@@ -666,7 +663,7 @@ struct CanvasHeader {
     text: crate::Text,
 }
 
-struct TextPanelPlan {
+pub(crate) struct TextPanelPlan {
     anchor: usize,
     layer: String,
     cell: PixelRect,
@@ -696,7 +693,7 @@ impl From<TextPanel> for PanelProse {
 }
 
 impl PanelProse {
-    fn body_only(body: crate::Text) -> crate::Result<Self> {
+    pub(crate) fn body_only(body: crate::Text) -> crate::Result<Self> {
         body.validate_content("text panel body")?;
         Ok(Self { title: None, body })
     }
@@ -2438,40 +2435,14 @@ impl Canvas {
                     "nested Canvas does not support a shared Canvas legend".into(),
                 ));
             }
-            if !canvas.column_headers.is_empty()
-                || !canvas.row_headers.is_empty()
-                || !canvas.row_titles.is_empty()
-            {
+            if !canvas.x_range_groups.is_empty() || !canvas.extra_range_groups.is_empty() {
                 return Err(Error::Data(
-                    "nested Canvas does not support headers or row titles".into(),
-                ));
-            }
-            if !canvas.x_range_groups.is_empty()
-                || !canvas.extra_range_groups.is_empty()
-                || !canvas.scale_groups.is_empty()
-            {
-                return Err(Error::Data(
-                    "nested Canvas does not support cross-panel range or scale groups".into(),
+                    "nested Canvas does not support cross-panel range groups".into(),
                 ));
             }
             for index in 0..canvas.placements.len() {
                 match canvas.placements.payload(index) {
                     Some(placement::Payload::Canvas(child)) => stack.push(child.as_ref()),
-                    Some(placement::Payload::Axis(_)) => {
-                        return Err(Error::Data(
-                            "nested Canvas does not support standalone or borrowed axes".into(),
-                        ));
-                    }
-                    Some(placement::Payload::Legend(_) | placement::Payload::Symbol(_)) => {
-                        return Err(Error::Data(
-                            "nested Canvas does not support authored legend panels".into(),
-                        ));
-                    }
-                    Some(placement::Payload::Fixed(_)) => {
-                        return Err(Error::Data(
-                            "nested Canvas does not support fixed or frozen panel content".into(),
-                        ));
-                    }
                     Some(placement::Payload::Plot(plot)) => {
                         if matches!(plot.kind(), PlotKind::Matrix | PlotKind::Marginal) {
                             return Err(Error::Data(
@@ -2487,20 +2458,14 @@ impl Canvas {
                                 "nested Canvas does not support faceted plots".into(),
                             ));
                         }
-                        if !plot.grid_lines_spec().is_empty() {
-                            return Err(Error::Data(
-                                "nested Canvas does not support chart GridLines".into(),
-                            ));
-                        }
-                        if !plot.element_components_spec().is_empty() {
-                            return Err(Error::Data(
-                                "nested Canvas does not support Plot Element components".into(),
-                            ));
-                        }
                     }
                     Some(
-                        placement::Payload::Text(_)
+                        placement::Payload::Axis(_)
+                        | placement::Payload::Text(_)
                         | placement::Payload::Element(_)
+                        | placement::Payload::Legend(_)
+                        | placement::Payload::Symbol(_)
+                        | placement::Payload::Fixed(_)
                         | placement::Payload::Reserved(_)
                         | placement::Payload::Vacant,
                     )
@@ -2864,6 +2829,7 @@ impl Canvas {
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
         root_theme: &ResolvedTheme,
+        prefix_path: &PanelPath,
         resources: &crate::font::canonical::OperationContext,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
         let mut contributions = Vec::new();
@@ -2883,6 +2849,7 @@ impl Canvas {
                 std::slice::from_mut(registered),
                 resources,
                 false,
+                Some((&self.placements, index)),
             )?;
             if self.legend_policy == CanvasLegendPolicy::Shared {
                 if let Some(descriptor) = &root_guide {
@@ -2894,6 +2861,12 @@ impl Canvas {
             return Ok(None);
         }
         let merged = PreparedGuide::merge(&contributions, &[], "shared canvas legend")?;
+        let owner_scope = crate::decorations::legend::discrete::LegendOwnerScope::CanvasShared {
+            placements: &self.placements,
+            slots,
+            panels: &registry.panels,
+            prefix_path,
+        };
         if self.legend_content.is_replace() {
             return PreparedGuide::compose_shared(
                 merged,
@@ -2901,11 +2874,38 @@ impl Canvas {
                 &[],
                 &[],
                 self.legend_composition,
+                owner_scope,
                 root_theme,
                 self.labels.as_ref(),
                 resources,
             );
         }
+        let (plot_prepend, plot_append) =
+            self.collect_shared_plot_legend_groups(&registry.panels, slots)?;
+        PreparedGuide::compose_shared(
+            merged,
+            &self.legend_content,
+            &plot_prepend,
+            &plot_append,
+            self.legend_composition,
+            owner_scope,
+            root_theme,
+            self.labels.as_ref(),
+            resources,
+        )
+    }
+
+    fn collect_shared_plot_legend_groups<'a>(
+        &'a self,
+        panels: &'a [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
+        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+    ) -> Result<
+        (
+            Vec<crate::decorations::legend::discrete::SharedPlotLegendGroups<'a>>,
+            Vec<crate::decorations::legend::discrete::SharedPlotLegendGroups<'a>>,
+        ),
+        Error,
+    > {
         let mut plot_prepend = Vec::new();
         let mut plot_append = Vec::new();
         for (index, plot) in self.placements.plots().enumerate() {
@@ -2924,7 +2924,7 @@ impl Canvas {
                     "Canvas shared legend contributor is missing prepared semantics".into(),
                 ));
             };
-            let registered = &registry.panels[id.slot];
+            let registered = &panels[id.slot];
             let prepend = content.prepend_groups();
             if !prepend.is_empty() {
                 crate::decorations::legend::discrete::reserve_growth(&mut plot_prepend, 1)?;
@@ -2948,16 +2948,7 @@ impl Canvas {
                 );
             }
         }
-        PreparedGuide::compose_shared(
-            merged,
-            &self.legend_content,
-            &plot_prepend,
-            &plot_append,
-            self.legend_composition,
-            root_theme,
-            self.labels.as_ref(),
-            resources,
-        )
+        Ok((plot_prepend, plot_append))
     }
 
     fn prepare_shared_x(
@@ -3012,6 +3003,7 @@ impl Canvas {
         level: usize,
     ) -> Result<(PreparedCanvasTopology, Vec<usize>, Vec<usize>), Error> {
         let resources = stage.operation();
+        let panel_start = registry.panels.len();
         stage.reserve_prepared(
             &mut registry.panels,
             self.placements.len(),
@@ -3065,7 +3057,8 @@ impl Canvas {
                     },
                     Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(
                         Box::new(guide_panel::GuidePanel::symbol(
-                            self.placements.owner_container_address(index)?,
+                            self.placements
+                                .owner_container_address_prefixed(prefix_address, index)?,
                             symbol,
                             root,
                             &resources,
@@ -3234,7 +3227,7 @@ impl Canvas {
             panel.family = Some(family);
         }
         crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
-            &mut registry.panels,
+            &mut registry.panels[panel_start..],
         );
         let producers = crate::data::source::collect_source(
             slots
@@ -3274,6 +3267,7 @@ impl Canvas {
             shared_guide: None,
             legend_routes: guide_panel::LegendRoutes::default(),
             plot_grid_lines: Vec::new(),
+            cross_level_borrows: false,
         });
         let shared_x = self.prepare_shared_x(stage, registry, &composition)?;
         let PreparedComposition::Canvas(mut topology) = composition else {
@@ -3738,6 +3732,29 @@ impl Canvas {
         self.root_size = request;
     }
 
+    fn prepared_headers(&self) -> Result<Vec<CanvasHeaderSource>, Error> {
+        crate::data::source::collect_source(
+            [
+                (CanvasHeaderRole::Column, self.column_headers.len()),
+                (CanvasHeaderRole::Row, self.row_headers.len()),
+                (CanvasHeaderRole::RowTitle, self.row_titles.len()),
+            ]
+            .into_iter()
+            .flat_map(|(role, count)| {
+                (0..count).map(move |declaration| {
+                    Ok(CanvasHeaderSource {
+                        role: match role {
+                            CanvasHeaderRole::Column => CanvasHeaderRole::Column,
+                            CanvasHeaderRole::Row => CanvasHeaderRole::Row,
+                            CanvasHeaderRole::RowTitle => CanvasHeaderRole::RowTitle,
+                        },
+                        declaration,
+                    })
+                })
+            }),
+        )
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "nested Canvas registration receives the shared registry and full ancestor prefix"
@@ -3761,6 +3778,7 @@ impl Canvas {
             prefix_address,
             level,
         )?;
+        topology.headers = self.prepared_headers()?;
         let slots = &topology.slots;
         self.prepare_color_domains(registry, slots)?;
         let operation = stage.operation();
@@ -3768,7 +3786,9 @@ impl Canvas {
         if let Some(descriptor) = &continuous {
             self.install_shared_continuous_domain(registry, slots, descriptor)?;
         }
-        if let Some(descriptor) = self.prepare_discrete_guides(registry, slots, root, &operation)? {
+        if let Some(descriptor) =
+            self.prepare_discrete_guides(registry, slots, root, prefix_path, &operation)?
+        {
             topology.shared_guide = Some(GuideSlot {
                 descriptor,
                 owner: prefix_address.child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
@@ -3849,14 +3869,19 @@ impl Canvas {
         for node in nodes.iter().skip(1) {
             node.canvas.validate_structure()?;
         }
-        let routes = self.legend_routes()?;
+        let mut level_routes = Vec::new();
+        crate::layout::fit::reserve(&mut level_routes, nodes.len(), "Canvas legend routes")?;
+        for node in &nodes {
+            crate::operation::check()?;
+            level_routes.push(node.canvas.legend_routes(&node.prefix_path)?);
+        }
         let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
             stage.operation().root_identity(),
         );
         let mut topologies = Vec::new();
+        let mut pending_refs = Vec::new();
         crate::layout::fit::reserve(&mut topologies, nodes.len(), "Canvas level topologies")?;
-        let mut root_borrowed = Vec::new();
-        let mut root_grid_plots = Vec::new();
+        crate::layout::fit::reserve(&mut pending_refs, nodes.len(), "Canvas borrowed references")?;
         for (index, node) in nodes.iter().enumerate() {
             let child_appearances = std::mem::take(&mut appearances[index]);
             let (topology, borrowed_axes, grid_plots) = node.canvas.prepare_registrations(
@@ -3868,27 +3893,12 @@ impl Canvas {
                 &node.prefix_address,
                 index,
             )?;
-            if index == 0 {
-                root_borrowed = borrowed_axes;
-                root_grid_plots = grid_plots;
-            } else if !borrowed_axes.is_empty() || !grid_plots.is_empty() {
-                return Err(Error::Data(
-                    "nested Canvas does not support borrowed axes or chart GridLines".into(),
-                ));
-            }
-            topologies.push(Some(topology));
+            topologies.push(topology);
+            pending_refs.push((borrowed_axes, grid_plots));
         }
         let operation = stage.operation();
         let mut plots = registry.finish()?;
-        {
-            let root_topology = topologies[0].as_mut().expect("root Canvas topology");
-            self.resolve_borrowed_references(
-                &mut plots,
-                root_topology,
-                &root_borrowed,
-                &root_grid_plots,
-            )?;
-        }
+        axis::resolve_all_borrowed_references(&nodes, &mut plots, &mut topologies, &pending_refs)?;
         let scientific_results =
             crate::orchestrator::science::collect(RootSource::Canvas(self), &plots, &operation)?;
         let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
@@ -3899,9 +3909,7 @@ impl Canvas {
         }))?;
         let mut requirements = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
-            let topology = topologies[index]
-                .as_ref()
-                .expect("prepared Canvas topology");
+            let topology = &topologies[index];
             if index > 0 && topology.shared_guide.is_some() {
                 return Err(Error::Data(
                     "nested Canvas does not support a shared Canvas legend".into(),
@@ -3929,41 +3937,40 @@ impl Canvas {
             nodes.len(),
             "Canvas level intrinsics",
         )?;
+        let nested_request = if self.root_size.exact_size().is_some() {
+            self.root_size
+        } else {
+            crate::layout::RootRequest::Natural
+        };
         for (index, node) in nodes.iter().enumerate() {
-            let topology = topologies[index]
-                .as_ref()
-                .expect("prepared Canvas topology");
+            let topology = &topologies[index];
             let request = crate::text::TextRequestContext::new(&themes[index], &text);
+            let sizing_request = if index == 0 {
+                self.root_size
+            } else {
+                nested_request
+            };
             intrinsics_results.push(node.canvas.prepare_intrinsics(
                 &request,
                 &plots,
                 &topology.slots,
                 &plot_intrinsics,
                 &operation,
+                index,
+                sizing_request,
             )?);
         }
-        let (root_text, panels, prose) = intrinsics_results.remove(0);
-        let mut root_topology = topologies[0].take().expect("root Canvas topology");
-        let headers = crate::data::source::collect_source(
-            [
-                (CanvasHeaderRole::Column, self.column_headers.len()),
-                (CanvasHeaderRole::Row, self.row_headers.len()),
-                (CanvasHeaderRole::RowTitle, self.row_titles.len()),
-            ]
-            .into_iter()
-            .flat_map(|(role, count)| {
-                (0..count).map(move |declaration| {
-                    Ok(CanvasHeaderSource {
-                        role: match role {
-                            CanvasHeaderRole::Column => CanvasHeaderRole::Column,
-                            CanvasHeaderRole::Row => CanvasHeaderRole::Row,
-                            CanvasHeaderRole::RowTitle => CanvasHeaderRole::RowTitle,
-                        },
-                        declaration,
-                    })
-                })
-            }),
-        )?;
+        for (index, routes) in level_routes.into_iter().enumerate() {
+            routes.install(&mut topologies[index], &plots)?;
+        }
+        let mut nodes_iter = nodes.into_iter();
+        let mut themes_iter = themes.into_iter();
+        let mut topologies_iter = topologies.into_iter();
+        let mut intrinsics_iter = intrinsics_results.into_iter();
+        let root_node = nodes_iter.next().expect("root Canvas node");
+        let root_appearance = themes_iter.next().expect("root Canvas theme");
+        let mut root_topology = topologies_iter.next().expect("root Canvas topology");
+        let (root_text, panels, prose) = intrinsics_iter.next().expect("root Canvas intrinsics");
         let ids = |groups: &[Vec<usize>]| {
             crate::data::source::collect_source(groups.iter().map(|group| {
                 crate::data::source::collect_source(group.iter().map(|&index| {
@@ -3975,41 +3982,40 @@ impl Canvas {
             }))
         };
         let category_bands = ids(&bands)?;
-        root_topology.headers = headers;
         root_topology.category_bands = category_bands;
-        routes.install(&mut root_topology, &plots)?;
         let mut nested_canvases = Vec::new();
         crate::layout::fit::reserve(
             &mut nested_canvases,
-            nodes.len().saturating_sub(1),
+            nodes_iter.len(),
             "nested Canvas levels",
         )?;
-        for index in 1..nodes.len() {
-            let node = &nodes[index];
-            let composition = PreparedComposition::Canvas(
-                topologies[index].take().expect("nested Canvas topology"),
-            );
-            let (child_root_text, child_panels, child_prose) = intrinsics_results.remove(0);
+        for (offset, (((node, theme), topology), (child_root_text, child_panels, child_prose))) in
+            nodes_iter
+                .zip(themes_iter)
+                .zip(topologies_iter)
+                .zip(intrinsics_iter)
+                .enumerate()
+        {
             nested_canvases.push(PreparedCanvasLevel {
-                id: index,
+                id: offset + 1,
                 canvas: node.canvas,
-                prefix_path: node.prefix_path.clone(),
-                prefix_address: node.prefix_address.clone(),
-                theme: themes[index].clone(),
-                composition,
+                prefix_path: node.prefix_path,
+                prefix_address: node.prefix_address,
+                theme,
+                composition: PreparedComposition::Canvas(topology),
                 children: nested_child_ids(&node.children),
                 panels: child_panels,
                 prose: child_prose,
                 root_text: child_root_text,
             });
         }
-        let canvas_children = nested_child_ids(&nodes[0].children);
+        let canvas_children = nested_child_ids(&root_node.children);
         Ok(Root {
             source: RootSource::Canvas(self),
             identity: operation.root_identity(),
             operation,
             next_candidate: std::cell::Cell::new(0),
-            root_appearance: themes[0].clone(),
+            root_appearance,
             plots,
             scientific_results,
             composition: PreparedComposition::Canvas(root_topology),
@@ -4064,6 +4070,7 @@ impl Canvas {
     }
 
     #[expect(
+        clippy::too_many_arguments,
         clippy::type_complexity,
         reason = "one prepared root and both cell-intrinsic inventories are retained before parent allocation"
     )]
@@ -4077,6 +4084,8 @@ impl Canvas {
             crate::orchestrator::root::PlotIntrinsics,
         )],
         operation: &crate::font::canonical::OperationContext,
+        level: usize,
+        sizing_request: crate::layout::RootRequest,
     ) -> Result<
         (
             crate::decorations::title_block::plan::RootTitleBlockIntrinsics,
@@ -4125,14 +4134,16 @@ impl Canvas {
                         .intrinsics(
                         request,
                         categories,
-                        self.root_size,
+                        sizing_request,
                         operation,
                         self.placements.owner_origin(index),
+                        axis::axis_numeric_scope(level, index)?,
                     )?,
                     crate::orchestrator::root::PreparedAxisAnchor::Borrowed(target) => {
-                        let supplier = plot_at(plots, slots, target.source_index)
+                        let supplier = plots
+                            .get(target.source_slot)
                             .expect("resolved borrowed axis source");
-                        axis.borrowed_intrinsics(request, supplier, target.side, self.root_size)?
+                        axis.borrowed_intrinsics(request, supplier, target.side, sizing_request)?
                     }
                 };
                 Some(PanelIntrinsics::Axis(intrinsic))
@@ -4266,12 +4277,13 @@ impl Canvas {
             )?;
         }
         for (index, header) in self.row_headers.iter().enumerate() {
-            let address = root.child(
-                crate::layout::AddressRole::CanvasHeader,
-                u32::try_from(self.column_headers.len() + index).map_err(|_| {
-                    Error::Render("canvas row-header census index overflowed".into())
-                })?,
-            )?;
+            let ordinal = self
+                .column_headers
+                .len()
+                .checked_add(index)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or_else(|| Error::Render("canvas row-header census index overflowed".into()))?;
+            let address = root.child(crate::layout::AddressRole::CanvasHeader, ordinal)?;
             crate::layout::PreparedTextRequirement::push_authored(
                 requirements,
                 address,
@@ -4310,7 +4322,8 @@ impl Canvas {
                         axis.census(&cell, request, categories, requirements, prepared_stage)?;
                     }
                     crate::orchestrator::root::PreparedAxisAnchor::Borrowed(target) => {
-                        let supplier = plot_at(plots, slots, target.source_index)
+                        let supplier = plots
+                            .get(target.source_slot)
                             .expect("resolved borrowed axis source");
                         axis.census_borrowed(
                             &cell,
@@ -4342,37 +4355,13 @@ impl Canvas {
                 )?;
             }
             let Some(panel) = panel else { continue };
-            let address = root.child(
-                crate::layout::AddressRole::TextPanelContent,
-                u32::try_from(index)
-                    .map_err(|_| Error::Render("text-panel census index overflowed".into()))?,
+            panel.append_census_requirements(
+                request,
+                &root,
+                index,
+                requirements,
+                prepared_stage,
             )?;
-            let typography = request.typography.get_composition();
-            for (slot, role, source, appearance) in [
-                (
-                    crate::layout::AddressRole::TextPanelTitle,
-                    crate::layout::PreparedTextRole::Header,
-                    panel.title.as_ref(),
-                    typography.get_text_panel_title(),
-                ),
-                (
-                    crate::layout::AddressRole::TextPanelBody,
-                    crate::layout::PreparedTextRole::Body,
-                    Some(&panel.body),
-                    typography.get_body(),
-                ),
-            ] {
-                let Some(source) = source else { continue };
-                crate::layout::PreparedTextRequirement::push_authored(
-                    requirements,
-                    address.child(slot, 0)?,
-                    role,
-                    Some(source),
-                    appearance,
-                    true,
-                    Some(prepared_stage),
-                )?;
-            }
         }
 
         for (index, plot) in self.placements.plots().enumerate() {
@@ -4754,7 +4743,7 @@ impl Canvas {
                 round,
                 Some(MeasurementPhase::Probe),
             )?;
-            let scope = FitScope::root();
+            let scope = FitScope::new(&registered.scope.address, 0);
             let context = factory.context(&entry, guides, &scope)?;
             let probe =
                 match canvas_probe(&factory, &context, children, MeasurementPhase::Probe, round)? {
@@ -4802,6 +4791,22 @@ impl Canvas {
     ) -> Result<crate::layout::fit::FitOutcome<CanvasAttempt>, Error> {
         let mut stack: Vec<PendingCanvasLayout<'a, 'src>> = Vec::new();
         crate::layout::fit::reserve(&mut stack, 4, "Canvas layout levels")?;
+        let track_plots = root.has_children()
+            && (root.canvas_topology().cross_level_borrows
+                || root
+                    .nested_canvases
+                    .iter()
+                    .any(|level| level.topology().cross_level_borrows));
+        let mut measured_plots: Vec<Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>> =
+            Vec::new();
+        if track_plots {
+            crate::layout::fit::reserve(
+                &mut measured_plots,
+                root.plots.len(),
+                "Canvas cross-level borrowed plots",
+            )?;
+            measured_plots.resize_with(root.plots.len(), || None);
+        }
         stack.push(PendingCanvasLayout {
             scope: root,
             measurement,
@@ -4854,6 +4859,11 @@ impl Canvas {
                     dimensions,
                     child_owners,
                 } = local;
+                if track_plots {
+                    for panel in &attempt.content.plots {
+                        measured_plots[panel.plot.plot_id.slot] = Some(Arc::clone(&panel.plot));
+                    }
+                }
                 if !child_owners.is_empty() {
                     crate::layout::fit::reserve(
                         &mut frame.nested,
@@ -4910,6 +4920,48 @@ impl Canvas {
                 .ok_or_else(|| Error::Render("Canvas level attempt missing".into()))?;
             if !frame.nested.is_empty() {
                 attempt.content.nested = frame.nested;
+            }
+            if frame.scope.canvas_topology().cross_level_borrows {
+                let all_cells = attempt.content.grid.all_owners()?;
+                let lookup = |source_slot: usize| {
+                    measured_plots
+                        .get(source_slot)
+                        .and_then(Option::as_deref)
+                        .map(|plan| &plan.result)
+                };
+                attempt.content.axes = match frame.scope.canvas().measure_axes(
+                    frame.scope,
+                    all_cells.as_ref(),
+                    lookup,
+                    round,
+                    frame.content_sizing,
+                )? {
+                    FitOutcome::Measured(plans) => plans,
+                    FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+                };
+                if !frame.scope.canvas_topology().plot_grid_lines.is_empty() {
+                    let extra_grids = match frame
+                        .scope
+                        .canvas()
+                        .measure_plot_grid_lines(frame.scope, lookup)?
+                    {
+                        FitOutcome::Measured(plans) => plans,
+                        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+                    };
+                    for (dest_index, grid) in extra_grids {
+                        let pos = attempt
+                            .content
+                            .plots
+                            .binary_search_by_key(&dest_index, |panel| panel.anchor.0)
+                            .map_err(|_| {
+                                Error::Render(
+                                    "Canvas GridLines target Plot missing from measured Canvas content"
+                                        .into(),
+                                )
+                            })?;
+                        attempt.content.plots[pos].extra_grid = grid;
+                    }
+                }
             }
             Self::observe_arranged(&attempt.content, round)?;
             if let Some(parent) = stack.last_mut() {
@@ -4989,7 +5041,7 @@ impl Canvas {
                     shared_allocation: shared
                         .then(|| GuideAllocation::width(grid_rect.width()))
                         .transpose()?,
-                    natural_width: false,
+                    width: tracks::WidthSizing::Assigned,
                     natural_height: true,
                 }),
             )?;
@@ -5184,7 +5236,7 @@ impl Canvas {
                         round,
                         measurements: measurements.as_deref(),
                         shared_allocation: shared_width,
-                        natural_width: false,
+                        width: tracks::WidthSizing::Assigned,
                         natural_height: false,
                     })
                     .as_ref(),
@@ -5351,7 +5403,7 @@ impl Canvas {
                     round,
                     measurements: measurements.as_deref(),
                     shared_allocation: shared_width,
-                    natural_width: false,
+                    width: tracks::WidthSizing::Assigned,
                     natural_height: false,
                 })
                 .as_ref(),
@@ -5649,34 +5701,31 @@ impl Canvas {
             }
         }
 
-        debug_assert!(measured.windows(2).all(|pair| pair[0].0 < pair[1].0));
-        let axes = match self.measure_axes(
-            root,
-            cells,
-            |source_index| {
-                measured
-                    .binary_search_by_key(&source_index, |(idx, _, _)| *idx)
-                    .ok()
-                    .map(|pos| &measured[pos].1.result)
-            },
-            round,
-            content_sizing,
-        )? {
-            FitOutcome::Measured(plans) => plans,
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        let extra_grids = if root.canvas_topology().plot_grid_lines.is_empty() {
-            Vec::new()
+        debug_assert!(measured
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0 && pair[0].1.plot_id.slot < pair[1].1.plot_id.slot));
+        let (axes, extra_grids) = if root.canvas_topology().cross_level_borrows {
+            (Vec::new(), Vec::new())
         } else {
-            match self.measure_plot_grid_lines(root, |source_index| {
+            let lookup = |source_slot: usize| {
                 measured
-                    .binary_search_by_key(&source_index, |(idx, _, _)| *idx)
+                    .binary_search_by_key(&source_slot, |(_, plan, _)| plan.plot_id.slot)
                     .ok()
                     .map(|pos| &measured[pos].1.result)
-            })? {
+            };
+            let axes = match self.measure_axes(root, cells, lookup, round, content_sizing)? {
                 FitOutcome::Measured(plans) => plans,
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-            }
+            };
+            let extra_grids = if root.canvas_topology().plot_grid_lines.is_empty() {
+                Vec::new()
+            } else {
+                match self.measure_plot_grid_lines(root, lookup)? {
+                    FitOutcome::Measured(plans) => plans,
+                    FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+                }
+            };
+            (axes, extra_grids)
         };
         let mut guide_panels = Vec::new();
         for (index, cell) in cells.iter().enumerate() {
@@ -5685,7 +5734,7 @@ impl Canvas {
             };
             let cell = cell.expect("guide panel allocation");
             fit::reserve(&mut guide_panels, 1, "Canvas guide panels")?;
-            match panel.select(index, cell, &theme, round)? {
+            match panel.select(root.level_id(), index, cell, &theme, round)? {
                 FitOutcome::Measured(plan) => guide_panels.push(plan),
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             }
@@ -6113,13 +6162,31 @@ impl Canvas {
                 }
             }
             if !content.grid.row_titles.is_empty() {
+                let mut layer = String::new();
+                let name = if scope.is_root_level() {
+                    "canvas-row-titles"
+                } else {
+                    crate::data::source::reserve_source_string(&mut layer, 48)?;
+                    write!(layer, "canvas-{}-row-titles", scope.level_id())
+                        .expect("admitted nested Canvas row-titles layer");
+                    layer.as_str()
+                };
                 with_paint(backend, &root, PaintRole::RowTitles, None, |backend| {
-                    draw_canvas_headers("canvas-row-titles", &content.grid.row_titles, backend)
+                    draw_canvas_headers(name, &content.grid.row_titles, backend)
                 })?;
             }
             if !content.grid.headers.is_empty() {
+                let mut layer = String::new();
+                let name = if scope.is_root_level() {
+                    "canvas-shared-headers"
+                } else {
+                    crate::data::source::reserve_source_string(&mut layer, 48)?;
+                    write!(layer, "canvas-{}-shared-headers", scope.level_id())
+                        .expect("admitted nested Canvas headers layer");
+                    layer.as_str()
+                };
                 with_paint(backend, &root, PaintRole::Headers, None, |backend| {
-                    draw_canvas_headers("canvas-shared-headers", &content.grid.headers, backend)
+                    draw_canvas_headers(name, &content.grid.headers, backend)
                 })?;
             }
         }
@@ -6452,7 +6519,10 @@ fn draw_canvas_headers(
     })
 }
 
-fn draw_text_panel(panel: &TextPanelPlan, backend: &mut dyn Backend) -> Result<(), Error> {
+pub(crate) fn draw_text_panel(
+    panel: &TextPanelPlan,
+    backend: &mut dyn Backend,
+) -> Result<(), Error> {
     with_layer(backend, &panel.layer, |backend| {
         if let Some((title, placement)) = &panel.title {
             backend.draw_layout_text(LayoutTextSlot::TextPanelTitle, *placement, title.plan())?;

@@ -491,7 +491,7 @@ enum Overlap {
 }
 
 #[derive(Clone)]
-pub(super) struct Placements {
+pub(crate) struct Placements {
     pub(super) root_id: crate::data::InstanceId,
     rows: usize,
     columns: usize,
@@ -569,7 +569,7 @@ impl Placements {
             .filter(|&order| order < self.free_owners.len())
     }
 
-    pub fn free_owners(&self) -> &[FreeOwner] {
+    pub(super) fn free_owners(&self) -> &[FreeOwner] {
         &self.free_owners
     }
 
@@ -631,6 +631,49 @@ impl Placements {
         }
     }
 
+    pub fn owner_name(&self, index: usize) -> Option<&str> {
+        if let Some(owner) = self.owners.get(index).and_then(Option::as_ref) {
+            owner.name.as_deref()
+        } else {
+            let order = self.free_order(index)?;
+            self.free_owners[order].name.as_deref()
+        }
+    }
+
+    pub fn has_name_index(&self) -> bool {
+        self.name_index.is_some()
+    }
+
+    pub fn owner_label_prefixed(&self, prefix: &PanelPath, index: usize) -> String {
+        let local = self.owner_label(index);
+        if prefix.is_root() {
+            return local;
+        }
+        let mut out = String::new();
+        for (idx, step) in prefix.steps().iter().enumerate() {
+            if idx > 0 {
+                out.push_str(" / ");
+            }
+            match step {
+                PanelStep::Cell(row, column) => {
+                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("({row}, {column})"));
+                }
+                PanelStep::Free(id) => {
+                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("free panel #{id}"));
+                }
+                PanelStep::Named(name) => {
+                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{name:?}"));
+                }
+                other => {
+                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{other:?}"));
+                }
+            }
+        }
+        out.push_str(" / ");
+        out.push_str(&local);
+        out
+    }
+
     pub fn owner_address_prefixed(
         &self,
         prefix: &ComponentAddress,
@@ -651,10 +694,6 @@ impl Placements {
                     .map_err(|_| Error::Render("canvas free-panel address overflowed".into()))?,
             )
         }
-    }
-
-    pub fn owner_container_address(&self, index: usize) -> Result<ComponentAddress, Error> {
-        self.owner_container_address_prefixed(&ComponentAddress::root(), index)
     }
 
     pub fn owner_container_address_prefixed(
@@ -799,7 +838,7 @@ impl Placements {
     ) -> impl ExactSizeIterator<Item = Option<&super::element_panel::ElementPanelSource>> {
         (0..self.len()).map(|index| self.element(index))
     }
-    pub fn footprint(&self, index: usize) -> Option<Footprint> {
+    pub(super) fn footprint(&self, index: usize) -> Option<Footprint> {
         self.owners
             .get(index)?
             .as_ref()
@@ -932,7 +971,7 @@ impl Placements {
         Ok(count)
     }
 
-    pub(super) fn build_name_index(&self) -> crate::Result<std::collections::HashMap<&str, usize>> {
+    pub(crate) fn build_name_index(&self) -> crate::Result<std::collections::HashMap<&str, usize>> {
         let count = self.named_owner_count()?;
         let mut index = std::collections::HashMap::new();
         if count == 0 {
@@ -1099,7 +1138,7 @@ impl Placements {
         Ok(())
     }
 
-    pub fn insert_free(
+    pub(super) fn insert_free(
         &mut self,
         name: Option<String>,
         rect: LayoutRect,
@@ -1230,11 +1269,11 @@ impl Placements {
         )
     }
 
-    pub fn insert(&mut self, footprint: Footprint, payload: Payload) -> Result<(), Error> {
+    pub(super) fn insert(&mut self, footprint: Footprint, payload: Payload) -> Result<(), Error> {
         self.place(footprint, payload, Overlap::Reject)
     }
 
-    pub fn replace(&mut self, footprint: Footprint, payload: Payload) -> Result<(), Error> {
+    pub(super) fn replace(&mut self, footprint: Footprint, payload: Payload) -> Result<(), Error> {
         self.place(footprint, payload, Overlap::Replace)
     }
 

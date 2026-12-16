@@ -8,6 +8,7 @@ use lichtung_plot::guides::{
     LegendEntry, LegendGroup, LegendGroupKind, LegendRef, LegendSource, LegendSymbol,
 };
 use lichtung_plot::layout::PanelContent;
+use lichtung_plot::scales::{AlphaTarget, AlphaUnitKind};
 use lichtung_plot::style::StyleOverride;
 use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -101,6 +102,46 @@ fn legend_ref_pairs(value: &Bound<'_, PyAny>) -> PyResult<Vec<(RawKey, RawKey)>>
     Ok(pairs)
 }
 
+fn parse_alpha_target(name: &str) -> PyResult<AlphaTarget> {
+    match name {
+        "point" => Ok(AlphaTarget::Point),
+        "line" => Ok(AlphaTarget::Line),
+        "fill" => Ok(AlphaTarget::Fill),
+        other => Err(native_error(lichtung_plot::Error::Data(
+            format!("unknown legend alpha target {other:?}; expected point, line or fill").into(),
+        ))),
+    }
+}
+
+fn parse_alpha_unit(name: &str) -> PyResult<AlphaUnitKind> {
+    match name {
+        "observation" => Ok(AlphaUnitKind::Observation),
+        "series" => Ok(AlphaUnitKind::Series),
+        "aggregate" => Ok(AlphaUnitKind::Aggregate),
+        "bin" => Ok(AlphaUnitKind::Bin),
+        "single" => Ok(AlphaUnitKind::Single),
+        other => Err(native_error(lichtung_plot::Error::Data(
+            format!(
+                "unknown legend alpha unit {other:?}; expected observation, series, aggregate, bin or single"
+            )
+            .into(),
+        ))),
+    }
+}
+
+fn legend_ref_domain(value: &Bound<'_, PyTuple>) -> PyResult<(f64, f64)> {
+    if value.len() != 2 {
+        return Err(PyTypeError::new_err(format!(
+            "LegendRef domain requires a (min, max) 2-tuple; got {} elements",
+            value.len()
+        )));
+    }
+    Ok((
+        numeric_argument::<f64>(&value.get_item(0)?)?,
+        numeric_argument::<f64>(&value.get_item(1)?)?,
+    ))
+}
+
 /// A semantic reference to automatic native legend groups or their members.
 #[pyclass(
     name = "LegendRef",
@@ -125,12 +166,20 @@ impl PyLegendRef {
 impl PyLegendRef {
     /// Start a reference to automatic groups of one canonical lowercase kind.
     #[staticmethod]
-    #[pyo3(signature = (kind, *, field=None, fields=None, channel=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "complete LegendRef.group limiters"
+    )]
+    #[pyo3(signature = (kind, *, field=None, fields=None, channel=None, target=None, unit=None, domain=None, owner=None))]
     fn group(
         kind: &str,
         field: Option<&Bound<'_, PyAny>>,
         fields: Option<&Bound<'_, PyAny>>,
         channel: Option<&Bound<'_, PyAny>>,
+        target: Option<&str>,
+        unit: Option<&str>,
+        domain: Option<&Bound<'_, PyTuple>>,
+        owner: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let kind = LegendGroupKind::parse(kind).map_err(native_error)?;
         let mut native = LegendRef::group(kind);
@@ -144,6 +193,19 @@ impl PyLegendRef {
         }
         if let Some(channel) = channel {
             native = native.channel(extract_scale_channel(channel)?);
+        }
+        if let Some(target) = target {
+            native = native.target(parse_alpha_target(target)?);
+        }
+        if let Some(unit) = unit {
+            native = native.unit(parse_alpha_unit(unit)?);
+        }
+        if let Some(domain) = domain {
+            let (min, max) = legend_ref_domain(domain)?;
+            native = native.domain(min, max).map_err(native_error)?;
+        }
+        if let Some(owner) = owner {
+            native = native.owner(super::data::access::panel_selector(owner)?);
         }
         Self::validated(native)
     }
@@ -222,6 +284,30 @@ impl PyLegendRef {
                 enum_member(py, "lichtung_plot.scales", "ScaleChannel", channel.as_str())
             })
             .transpose()
+    }
+
+    #[getter]
+    fn target_value(&self) -> Option<&'static str> {
+        self.native.target_value().map(AlphaTarget::as_str)
+    }
+
+    #[getter]
+    fn unit_value(&self) -> Option<&'static str> {
+        self.native.unit_value().map(AlphaUnitKind::as_str)
+    }
+
+    #[getter]
+    fn domain_bounds(&self) -> Option<(f64, f64)> {
+        self.native.domain_bounds()
+    }
+
+    #[getter]
+    fn owner_path(&self) -> Option<super::data::access::PyPanelPath> {
+        self.native
+            .owner_path()
+            .map(|path| super::data::access::PyPanelPath {
+                native: path.clone(),
+            })
     }
 
     #[getter]

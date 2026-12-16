@@ -62,6 +62,21 @@ impl From<&TextPanel> for CompositionSource {
         Self::from(text.clone())
     }
 }
+impl TryFrom<crate::Text> for CompositionSource {
+    type Error = Error;
+    fn try_from(text: crate::Text) -> Result<Self> {
+        Ok(Self(
+            Source::Text(crate::canvas::PanelProse::body_only(text)?),
+            None,
+        ))
+    }
+}
+impl TryFrom<&crate::Text> for CompositionSource {
+    type Error = Error;
+    fn try_from(text: &crate::Text) -> Result<Self> {
+        Self::try_from(text.clone())
+    }
+}
 impl From<Output> for CompositionSource {
     fn from(output: Output) -> Self {
         Self(Source::Fixed(FixedSource::Frozen(output)), None)
@@ -267,13 +282,10 @@ impl CompositionSource {
             Source::Text(text) => {
                 if projection_from.is_some() {
                     return Err(Error::Data(
-                        "projection_from applies only to native Element/Layer declarations or ElementRef, not TextPanel sources".into(),
+                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Text/TextPanel sources".into(),
                     ));
                 }
-                // A standalone text panel reuses the real one-panel layout.
-                // The internal wrapper has no construction-context default.
-                let canvas = Canvas::grid(1, 1)?.default_theme(None).panel(0, 0, text)?;
-                Self::from(canvas).prepare(constraint, parent_theme, None, None, None)
+                super::text::prepare(text, constraint, parent_theme).map(FixedSource::Frozen)
             }
         }
     }
@@ -495,7 +507,7 @@ impl Placement {
         self,
         resolve: impl Fn(&RectRef) -> Result<Rect>,
         project: impl Fn(
-            &crate::coordinates::DataPosition,
+            &crate::layout::ProjectedPosition,
             Option<&crate::layout::PanelPath>,
         ) -> Result<(f64, f64)>,
         parent_theme: Option<&crate::Theme>,

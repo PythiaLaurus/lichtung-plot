@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::data::RawKey;
+use crate::layout::{PanelPath, PanelStep};
 use crate::scales::{AlphaTarget, AlphaUnitKind, ScaleChannel};
 use crate::{Error, Result};
 
@@ -151,6 +152,35 @@ fn validate_raw_key(key: &RawKey, context: &str) -> Result<()> {
     }
 }
 
+fn validate_owner_path(path: &PanelPath) -> Result<()> {
+    for step in path.steps() {
+        match step {
+            PanelStep::Named(name) if name.is_empty() => {
+                return Err(Error::Data(
+                    "LegendRef owner panel name must not be empty".into(),
+                ));
+            }
+            PanelStep::Facet(cell) => {
+                if let Some(level) = cell.get_single() {
+                    validate_raw_key(level, "owner facet")?;
+                } else if let Some((row, column)) = cell.get_grid() {
+                    validate_raw_key(row, "owner facet row")?;
+                    validate_raw_key(column, "owner facet column")?;
+                }
+            }
+            PanelStep::Matrix(x, y) => {
+                validate_raw_key(x, "owner matrix")?;
+                validate_raw_key(y, "owner matrix")?;
+            }
+            PanelStep::Cell(_, _)
+            | PanelStep::Free(_)
+            | PanelStep::Named(_)
+            | PanelStep::Marginal(_) => {}
+        }
+    }
+    Ok(())
+}
+
 /// A semantic reference to an automatic legend group or one of its members.
 ///
 /// References resolve against the final owning Plot or Canvas Shared automatic
@@ -187,6 +217,7 @@ pub struct LegendRef {
     pub(crate) target: Option<AlphaTarget>,
     pub(crate) unit: Option<AlphaUnitKind>,
     pub(crate) domain: Option<[u64; 2]>,
+    pub(crate) owner: Option<PanelPath>,
     pub(crate) selector: Option<LegendRefSelector>,
 }
 
@@ -202,6 +233,7 @@ impl LegendRef {
             target: None,
             unit: None,
             domain: None,
+            owner: None,
             selector: None,
         }
     }
@@ -274,6 +306,19 @@ impl LegendRef {
     pub fn domain(mut self, min: f64, max: f64) -> Result<Self> {
         self.domain = Some(validate_domain_bounds(self.kind, min, max)?);
         Ok(self)
+    }
+
+    /// Restrict to a group or member contributed by the scientific panel at `panel`.
+    ///
+    /// Accepts a native [`PanelPath`], a Canvas `(row, column)` grid cell or a
+    /// current-scope Canvas panel name. Ownership resolves against actual
+    /// scientific contributing panels (standalone root, PerPlot self, Shared
+    /// participating panels and addressable facets), never display titles,
+    /// ordinals or routed legend destinations.
+    #[must_use]
+    pub fn owner(mut self, panel: impl Into<PanelPath>) -> Self {
+        self.owner = Some(panel.into());
+        self
     }
 
     /// Select one discrete category entry by its original raw key.
@@ -370,6 +415,12 @@ impl LegendRef {
         self.domain
     }
 
+    /// Contributing panel path restriction, if declared.
+    #[must_use]
+    pub fn owner_path(&self) -> Option<&PanelPath> {
+        self.owner.as_ref()
+    }
+
     /// Selected raw category key, if this is an `entry` reference.
     #[must_use]
     pub fn entry_value(&self) -> Option<&RawKey> {
@@ -464,6 +515,9 @@ impl LegendRef {
                         .into(),
                 ));
             }
+        }
+        if let Some(owner) = &self.owner {
+            validate_owner_path(owner)?;
         }
         Ok(())
     }

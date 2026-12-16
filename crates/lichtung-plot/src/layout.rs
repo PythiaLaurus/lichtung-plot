@@ -8,8 +8,8 @@ pub use component::{
     Constraints, Requirements,
 };
 pub(crate) use component::{
-    ChildMeasureResult, ComponentMeasureBackend, ConstraintKey, LeafChildPlan, LeafTextPlan,
-    SharedComponentLayout,
+    ChildMeasureResult, ComponentMeasureBackend, ComponentPlanToken, ConstraintKey, GroupChildPlan,
+    LeafChildPlan, LeafTextPlan, SharedComponentLayout,
 };
 mod facet_binding;
 pub(crate) mod fit;
@@ -27,7 +27,9 @@ pub(crate) mod panel;
 mod path;
 mod place;
 mod position;
-pub use place::{Anchor, BoxTarget, PlacePoint, RectAxisPosition};
+pub use place::{
+    Anchor, BoxTarget, IntoProjectedPosition, PlacePoint, ProjectedPosition, RectAxisPosition,
+};
 pub(crate) mod recipe;
 mod report;
 mod report_json;

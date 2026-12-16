@@ -745,3 +745,70 @@ fn plot_component_rail_fixed_right_track_stays_outside_plot() -> lichtung_plot::
     assert!(view[0].get_element().is_some());
     Ok(())
 }
+
+#[test]
+fn responsive_nested_group_wraps_and_reports_real_miss_chain() -> lichtung_plot::Result<()> {
+    use super::assets::sample;
+    use lichtung_plot::{
+        elements::Path2D,
+        errors::{AddressRole::ComponentChild, DiagnosticKind::LayoutConflict, FitKind},
+        layout::BadgeLayout,
+        Color,
+    };
+    let rect = |width: f64, blue: u8| -> lichtung_plot::Result<Element> {
+        let path = Path2D::rect(0., 0., width, 8.)?;
+        Ok(Element::path(path)
+            .fill_paint(Color::rgb(0, 0, blue))
+            .no_stroke())
+    };
+    let inner = Element::group([red(0., 0.)?, rect(28., 255)?]).layout(BadgeLayout)?;
+    let outer = Element::group([rect(8., 0)?, inner]).layout(BadgeLayout)?;
+    let nested = grid_panel(outer, flat_theme()?)?;
+    let frame = nested.clone().width(28).render_for_picking()?;
+    assert_px(frame.output().layout_report()?.viewport().height(), 32.0);
+    assert_eq!(sample(&frame.output().pixels()?, 1., 25.), [0, 0, 255, 255]);
+    assert_eq!(frame.hit_test((1., 25.))?.len(), 1);
+    let err = nested.width(27).render().unwrap_err();
+    let LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
+        panic!("expected miss");
+    };
+    let chain: Vec<_> = reason
+        .address
+        .segments()
+        .filter(|s| s.role == ComponentChild)
+        .map(|s| s.slot_index)
+        .collect();
+    assert_eq!((reason.kind, chain), (FitKind::Constraint, vec![1, 1]));
+    Ok(())
+}
+
+fn render_nested_on_stack(
+    depth: usize,
+    stack_bytes: usize,
+    theme: Theme,
+) -> lichtung_plot::Result<lichtung_plot::elements::PickFrame> {
+    use lichtung_plot::layout::BadgeLayout;
+    let mut element = red(0., 0.)?;
+    for _ in 0..depth {
+        element = Element::group([element]).layout(BadgeLayout)?;
+    }
+    let canvas = grid_panel(element, theme)?.size(240, 180);
+    std::thread::Builder::new()
+        .stack_size(stack_bytes)
+        .spawn(move || canvas.render_for_picking())
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn responsive_nested_group_stack_failure_is_safe() -> lichtung_plot::Result<()> {
+    use super::assets::sample;
+    let theme = flat_theme()?;
+    let frame = render_nested_on_stack(48, 8 * 1024 * 1024, theme.clone())?;
+    assert_eq!(sample(&frame.output().pixels()?, 1., 1.), [255, 0, 0, 255]);
+    if let Err(error) = render_nested_on_stack(400, 1024 * 1024, theme) {
+        assert!(matches!(error, lichtung_plot::Error::Render(_)), "{error}");
+    }
+    Ok(())
+}
