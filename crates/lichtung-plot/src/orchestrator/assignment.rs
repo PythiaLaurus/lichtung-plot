@@ -302,7 +302,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
     ) -> Result<PlotMeasureAssignment, Error> {
         let mut domains = self.entry_domains(consumed, measurement_phase)?;
         self.attach_shared_tick_groups(&mut domains);
-        let shared_secondary_ranges = self.collect_shared_secondary_ranges();
+        let shared_secondary_ranges = self.collect_shared_secondary_ranges()?;
         Ok(PlotMeasureAssignment {
             plot_id: self.registered.scope.id.clone(),
             round: consumed.ordinal(),
@@ -360,7 +360,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 compact: choice.compact,
                 allocation: entry.guide.allocation,
             },
-            shared_secondary_ranges: entry.shared_secondary_ranges.clone(),
+            shared_secondary_ranges: copy_shared_secondary_ranges(&entry.shared_secondary_ranges)?,
         };
         Ok(PlotMeasureBranch { root, entry: local })
     }
@@ -700,32 +700,44 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
 
     fn collect_shared_secondary_ranges(
         &self,
-    ) -> std::collections::HashMap<crate::coordinates::AxisRef, SharedSecondaryRange> {
+    ) -> Result<std::collections::HashMap<crate::coordinates::AxisRef, SharedSecondaryRange>, Error>
+    {
+        crate::operation::check()?;
         let mut out = std::collections::HashMap::new();
         if let PreparedComposition::Canvas(topology) = self.composition {
             let slot = self.registered.scope.id.slot;
-            let spans = topology.secondary_tick_spans.lock().ok();
-            for ((s, axis), &range) in &topology.secondary_ranges {
-                if *s == slot {
-                    let span = spans
-                        .as_ref()
-                        .and_then(|map| map.get(&(slot, axis.clone())).copied());
-                    let tick_group = topology
-                        .shared_tick_groups_by_slot
-                        .get(&(slot, axis.clone()))
-                        .cloned();
-                    out.insert(
-                        axis.clone(),
-                        SharedSecondaryRange {
-                            range,
-                            tick_span: span,
-                            tick_group,
-                        },
-                    );
-                }
+            let Some(ranges) = topology.secondary_ranges.get(&slot) else {
+                return Ok(out);
+            };
+            if ranges.is_empty() {
+                return Ok(out);
+            }
+            let spans = topology.secondary_tick_spans.lock().map_err(|_| {
+                Error::Render("Canvas secondary tick span cache synchronization failed".into())
+            })?;
+            crate::operation::check()?;
+            out.try_reserve(ranges.len()).map_err(|error| {
+                Error::Render(
+                    format!("Canvas shared secondary range cache reservation failed: {error}")
+                        .into(),
+                )
+            })?;
+            for (axis, range) in ranges {
+                crate::operation::check()?;
+                let lookup = (slot, axis.clone());
+                let span = spans.get(&lookup).copied();
+                let tick_group = topology.shared_tick_groups_by_slot.get(&lookup).cloned();
+                out.insert(
+                    axis.clone(),
+                    SharedSecondaryRange {
+                        range: *range,
+                        tick_span: span,
+                        tick_group,
+                    },
+                );
             }
         }
-        out
+        Ok(out)
     }
 
     fn registration(&self, id: &PlotOccurrenceId) -> &PlotRegistration<'src> {
@@ -841,6 +853,30 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 .unwrap_or(pair[side].extent.pair())
         }))
     }
+}
+
+fn copy_shared_secondary_ranges(
+    source: &std::collections::HashMap<crate::coordinates::AxisRef, SharedSecondaryRange>,
+) -> Result<std::collections::HashMap<crate::coordinates::AxisRef, SharedSecondaryRange>, Error> {
+    crate::operation::check()?;
+    let mut out = std::collections::HashMap::new();
+    out.try_reserve(source.len()).map_err(|error| {
+        Error::Render(
+            format!("Canvas shared secondary range copy reservation failed: {error}").into(),
+        )
+    })?;
+    for (axis, range) in source {
+        crate::operation::check()?;
+        out.insert(
+            axis.clone(),
+            SharedSecondaryRange {
+                range: range.range,
+                tick_span: range.tick_span,
+                tick_group: range.tick_group.clone(),
+            },
+        );
+    }
+    Ok(out)
 }
 
 pub(crate) fn seed_domain(

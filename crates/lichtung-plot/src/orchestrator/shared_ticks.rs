@@ -227,61 +227,82 @@ impl<K: Copy + PartialEq, V: SharedCacheValue> SharedTickCache<K, V> {
         view: K,
         generate: impl FnOnce(&OwnerInfo) -> std::result::Result<V, PlanError>,
     ) -> std::result::Result<V, PlanError> {
+        crate::operation::check().map_err(PlanError::Fatal)?;
         {
             let entries = cache_lock(&self.entries)?;
             if let Some((_, cached)) = entries.iter().find(|(cached, _)| *cached == view) {
                 return cached.try_copy().map_err(PlanError::Fatal);
             }
         }
-        crate::operation::check().map_err(PlanError::Fatal)?;
         let generated = generate(owner)?;
+        crate::operation::check().map_err(PlanError::Fatal)?;
         let mut entries = cache_lock(&self.entries)?;
         if let Some((_, cached)) = entries.iter().find(|(cached, _)| *cached == view) {
             return cached.try_copy().map_err(PlanError::Fatal);
         }
         let stored = generated.try_copy().map_err(PlanError::Fatal)?;
-        crate::data::source::reserve_source(&mut entries, 1).map_err(PlanError::Fatal)?;
+        crate::layout::fit::reserve_growth(&mut entries, 1, "shared tick cache entries")
+            .map_err(PlanError::Fatal)?;
         entries.push((view, stored));
         Ok(generated)
     }
 }
 
-struct ScopeText {
-    value: String,
-    error: Option<Error>,
-}
-
-impl std::fmt::Write for ScopeText {
-    fn write_str(&mut self, text: &str) -> std::fmt::Result {
-        if let Err(error) = crate::data::source::reserve_source_string(&mut self.value, text.len())
-        {
-            self.error = Some(error);
-            return Err(std::fmt::Error);
-        }
-        self.value.push_str(text);
-        Ok(())
+fn decimal_digits(mut value: usize) -> usize {
+    let mut digits = 1;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
     }
+    digits
 }
 
 fn shared_owner_scope(
     axis: &AxisRef,
-    prefix_address: &crate::layout::ComponentAddress,
+    occurrence: Option<usize>,
     ordinal: usize,
+    first_slot: usize,
 ) -> Result<String> {
-    let mut text = ScopeText {
-        value: String::new(),
-        error: None,
+    crate::operation::check()?;
+    let identity = occurrence.unwrap_or(first_slot);
+    let axis_len = match axis {
+        AxisRef::X | AxisRef::Y => 1,
+        AxisRef::Secondary { side, index } => {
+            "secondary-".len() + side.as_str().len() + 1 + decimal_digits(*index)
+        }
+        AxisRef::Floating(name) => "floating-".len() + name.len(),
     };
-    write!(
-        text,
-        "shared canvas {axis:?} ticks at {prefix_address:?} group {ordinal}"
-    )
-    .map_err(|_| {
-        text.error
-            .take()
-            .unwrap_or_else(|| Error::Render("shared Canvas tick scope formatting failed".into()))
-    })?;
-    Ok(text.value)
+    let prefix = "shared canvas ";
+    let axis_prefix = " axis ";
+    let group_prefix = " group ";
+    let length = prefix.len()
+        + decimal_digits(identity)
+        + axis_prefix.len()
+        + axis_len
+        + group_prefix.len()
+        + decimal_digits(ordinal);
+    let mut scope = String::new();
+    crate::data::source::reserve_source_string(&mut scope, length)?;
+    scope.push_str(prefix);
+    write!(scope, "{identity}").expect("precomputed shared tick scope length");
+    scope.push_str(axis_prefix);
+    match axis {
+        AxisRef::X => scope.push('x'),
+        AxisRef::Y => scope.push('y'),
+        AxisRef::Secondary { side, index } => {
+            scope.push_str("secondary-");
+            scope.push_str(side.as_str());
+            scope.push('-');
+            write!(scope, "{index}").expect("precomputed shared tick scope length");
+        }
+        AxisRef::Floating(name) => {
+            scope.push_str("floating-");
+            scope.push_str(name);
+        }
+    }
+    scope.push_str(group_prefix);
+    write!(scope, "{ordinal}").expect("precomputed shared tick scope length");
+    Ok(scope)
 }
 
 #[derive(Debug)]
@@ -298,22 +319,23 @@ impl CanvasSharedTickGroup {
     pub(crate) fn new(
         axis: AxisRef,
         members: Vec<PlotOccurrenceId>,
-        prefix_address: &crate::layout::ComponentAddress,
         ordinal: usize,
         registrations: &[PlotRegistrationBuild<'_>],
     ) -> Result<Arc<Self>> {
+        crate::operation::check()?;
         let first = members
             .first()
             .ok_or_else(|| Error::Render("shared Canvas tick group is empty".into()))?;
         let first_owner = &registrations[first.slot].scope.axis_numeric_owner;
         let mut kind = first_owner.kind;
         for member in &members {
+            crate::operation::check()?;
             if registrations[member.slot].scope.axis_numeric_owner.kind != kind {
                 kind = None;
                 break;
             }
         }
-        let scope = shared_owner_scope(&axis, prefix_address, ordinal)?;
+        let scope = shared_owner_scope(&axis, first_owner.canvas_occurrence, ordinal, first.slot)?;
         let owner = OwnerInfo {
             kind,
             layer_slot: crate::elements::LayerSlot::Primary,
