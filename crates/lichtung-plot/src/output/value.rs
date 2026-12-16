@@ -108,7 +108,7 @@ impl Output {
         &self,
         panel: &crate::layout::PanelPath,
     ) -> Result<impl Iterator<Item = &crate::coordinates::ProjectionTransformId> + '_, Error> {
-        let canonical = self.layout_report()?.canonical_panel(panel)?;
+        let canonical = self.layout_report()?.canonical_panel_cow(panel)?;
         let registry = self
             .scene()
             .drawn_registry()

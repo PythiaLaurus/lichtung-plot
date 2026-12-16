@@ -1139,7 +1139,8 @@ impl ProjectionIndex {
                     "panel projection level is outside the Canvas tree".into(),
                 ));
             }
-            by_path.insert(panel.panel.clone(), index);
+            let key = panel.panel.try_clone()?;
+            by_path.entry(key).or_insert(index);
             subtree_count[level] = subtree_count[level]
                 .checked_add(1)
                 .ok_or_else(|| Error::Render("panel projection subtree count overflowed".into()))?;
@@ -1197,6 +1198,28 @@ impl ProjectionIndex {
             subtree_scientific_count,
             subtree_scientific_first,
         })
+    }
+
+    pub(crate) fn flat(panels: &[CapturedPanelProjection]) -> Result<Self> {
+        crate::operation::checkpoint()?;
+        let mut panel_levels = Vec::new();
+        crate::layout::fit::reserve(
+            &mut panel_levels,
+            panels.len(),
+            "flat projection panel levels",
+        )?;
+        crate::operation::checkpoint()?;
+        panel_levels.resize(panels.len(), 0_usize);
+        Self::new(panels, &panel_levels, 1, &[])
+    }
+
+    pub(crate) fn panel_by_path<'a>(
+        &self,
+        panels: &'a [CapturedPanelProjection],
+        path: &PanelPath,
+    ) -> Option<&'a CapturedPanelProjection> {
+        let &index = self.by_path.get(path)?;
+        panels.get(index)
     }
 
     pub(crate) fn subtree_count(&self, level_id: usize) -> usize {
@@ -1416,19 +1439,44 @@ impl DrawnCollector {
             panels: self.panels,
             entries: self.entries,
             fonts,
+            lookup: Arc::default(),
         }
     }
 }
 
 /// Immutable per-scene registry of frozen panel projections and extractable native elements.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct DrawnRegistry {
     panels: Arc<[CapturedPanelProjection]>,
     entries: Vec<DrawnEntry>,
     fonts: Option<Arc<FrozenFontRegistry>>,
+    lookup: Arc<OnceLock<ProjectionIndex>>,
+}
+
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "the lazy read-only projection index is not observable registry state"
+)]
+impl std::fmt::Debug for DrawnRegistry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DrawnRegistry")
+            .field("panels", &self.panels)
+            .field("entries", &self.entries)
+            .field("fonts", &self.fonts)
+            .finish()
+    }
 }
 
 impl DrawnRegistry {
+    fn projection_index(&self) -> Result<&ProjectionIndex> {
+        if let Some(index) = self.lookup.get() {
+            return Ok(index);
+        }
+        let index = ProjectionIndex::flat(&self.panels)?;
+        Ok(self.lookup.get_or_init(|| index))
+    }
+
     /// Borrow all captured native panel projections.
     pub(crate) fn panels(&self) -> &[CapturedPanelProjection] {
         &self.panels
@@ -1436,12 +1484,10 @@ impl DrawnRegistry {
 
     /// Lookup one explicit panel's frozen projection.
     pub(crate) fn panel_projection(&self, path: &PanelPath) -> Result<&CapturedPanelProjection> {
-        self.panels
-            .iter()
-            .find(|p| &p.panel == path)
-            .ok_or_else(|| {
-                Error::Data(format!("source output has no native panel at path {path:?}").into())
-            })
+        let index = self.projection_index()?;
+        index.panel_by_path(&self.panels, path).ok_or_else(|| {
+            Error::Data(format!("source output has no native panel at path {path:?}").into())
+        })
     }
 
     /// Return the unique panel projection when the source output contains exactly one panel.
@@ -1458,16 +1504,13 @@ impl DrawnRegistry {
         &self,
         path: Option<&PanelPath>,
     ) -> Result<&CapturedPanelProjection> {
+        let index = self.projection_index()?;
         if let Some(target) = path {
-            let captured = self
-                .panels
-                .iter()
-                .find(|p| &p.panel == target)
-                .ok_or_else(|| {
-                    Error::Data(
-                        format!("target output has no scientific panel at path {target:?}").into(),
-                    )
-                })?;
+            let captured = index.panel_by_path(&self.panels, target).ok_or_else(|| {
+                Error::Data(
+                    format!("target output has no scientific panel at path {target:?}").into(),
+                )
+            })?;
             if !captured.is_scientific() {
                 return Err(Error::Data(
                     format!("panel {target:?} has no scientific projection").into(),
@@ -1475,22 +1518,7 @@ impl DrawnRegistry {
             }
             Ok(captured)
         } else {
-            let mut scientific = self.panels.iter().filter(|p| p.is_scientific());
-            let Some(first) = scientific.next() else {
-                return Err(Error::Data(
-                    "target output has no scientific panel with a projection".into(),
-                ));
-            };
-            if scientific.next().is_some() {
-                let total = 2 + scientific.count();
-                return Err(Error::Data(
-                    format!(
-                        "target output has {total} scientific panels; specify PlacePoint::panel explicitly"
-                    )
-                    .into(),
-                ));
-            }
-            Ok(first)
+            index.scientific_panel_projection(&self.panels, &PanelPath::root(), 0, None)
         }
     }
 

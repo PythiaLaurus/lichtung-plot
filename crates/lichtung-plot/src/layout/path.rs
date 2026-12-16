@@ -25,6 +25,21 @@ pub(crate) enum PanelStep {
     Inset(usize),
 }
 
+impl PanelStep {
+    pub(crate) fn try_clone(&self) -> crate::Result<Self> {
+        crate::operation::checkpoint()?;
+        Ok(match self {
+            Self::Cell(row, column) => Self::Cell(*row, *column),
+            Self::Free(id) => Self::Free(*id),
+            Self::Named(name) => Self::Named(crate::data::source::copy_source_string(name)?),
+            Self::Facet(cell) => Self::Facet(cell.try_copy()?),
+            Self::Matrix(x, y) => Self::Matrix(x.clone(), y.clone()),
+            Self::Marginal(region) => Self::Marginal(*region),
+            Self::Inset(slot) => Self::Inset(*slot),
+        })
+    }
+}
+
 /// A typed path through the actual plotting and composition regions.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct PanelPath(Vec<PanelStep>);
@@ -93,6 +108,19 @@ impl PanelPath {
 
     pub(crate) fn from_steps(steps: &[PanelStep]) -> Self {
         Self(steps.to_vec())
+    }
+
+    pub(crate) fn from_steps_owned(steps: Vec<PanelStep>) -> Self {
+        Self(steps)
+    }
+
+    pub(crate) fn try_clone(&self) -> crate::Result<Self> {
+        let mut steps = Vec::new();
+        crate::data::source::reserve_source(&mut steps, self.0.len())?;
+        for step in &self.0 {
+            steps.push(step.try_clone()?);
+        }
+        Ok(Self(steps))
     }
 
     /// Concatenate this path with a suffix.
