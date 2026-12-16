@@ -1,7 +1,7 @@
 use lichtung_plot::{
-    coordinates::{AxisRef, Inverse2D},
+    coordinates::{Axis, AxisRef, Inverse2D},
     elements::{ElementQuery, LayerSlot},
-    guides::LegendSymbol,
+    guides::{Legend, LegendSymbol},
     layout::{
         LayoutRect, LayoutRole, PanelOrder, PanelPath, PositionComponent, RectRef, TextPanel,
     },
@@ -355,5 +355,149 @@ fn free_panel_move_updates_occlusion_and_remaps_shared_groups() -> lichtung_plot
             .unwrap()
     };
     assert!(last(&b) < first(&c) && last(&c) < first(&a));
+    Ok(())
+}
+
+#[test]
+fn free_panel_delete_and_replace_keep_addresses_and_sparse_ids() -> lichtung_plot::Result<()> {
+    let rect = LayoutRect::fraction(0.0, 0.0, 0.5, 1.0)?;
+    let tail_rect = LayoutRect::fraction(0.5, 0.0, 0.5, 1.0)?;
+    let mut canvas = Canvas::free().size(640, 320);
+    let keep = canvas.place_panel_at(scatter(), ("keep", rect))?;
+    let drop = canvas.place_panel_at(scatter(), ("drop", rect))?;
+    let tail = canvas.place_panel_at(scatter(), ("tail", tail_rect))?;
+    let reference = |canvas: &Canvas, path: &PanelPath| {
+        canvas.element_ref(
+            ElementQuery::root()
+                .slot(LayerSlot::Primary)
+                .panel(path.clone()),
+        )
+    };
+    let keep_ref = reference(&canvas, &keep)?;
+    let drop_ref = reference(&canvas, &drop)?;
+    let tail_ref = reference(&canvas, &tail)?;
+    let frozen = canvas.render()?;
+    assert!(frozen.drawn_element(&keep_ref).is_ok());
+    assert!(frozen.drawn_element(&drop_ref).is_ok());
+
+    let replaced = canvas.clone().replace_free_panel("keep", scatter())?;
+    assert_eq!(
+        replaced
+            .free_panels()
+            .iter()
+            .map(|p| p.path().clone())
+            .collect::<Vec<_>>(),
+        vec![keep.clone(), drop.clone(), tail.clone()]
+    );
+    assert_eq!(replaced.get_rect("keep"), Some(rect));
+    assert!(replaced.element_info(&keep_ref).is_err());
+    let new_keep = reference(&replaced, &keep)?;
+    assert_ne!(new_keep, keep_ref);
+    assert!(replaced.element_info(&new_keep).is_ok());
+    assert!(replaced.element_info(&tail_ref).is_ok());
+    assert!(frozen.drawn_element(&keep_ref).is_ok());
+
+    let removed = replaced.clone().remove_free_panels(["drop"])?;
+    assert_eq!(
+        removed
+            .free_panels()
+            .iter()
+            .map(|p| p.path().clone())
+            .collect::<Vec<_>>(),
+        vec![keep.clone(), tail.clone()]
+    );
+    assert!(removed.get_rect("drop").is_none());
+    assert!(removed.element_info(&drop_ref).is_err());
+    assert!(removed.element_info(&new_keep).is_ok());
+    assert!(removed.element_info(&tail_ref).is_ok());
+    assert!(frozen.drawn_element(&drop_ref).is_ok());
+
+    let mut recreated = removed.clone();
+    let fresh = recreated.place_panel_at(scatter(), ("drop", rect))?;
+    assert_ne!(fresh, drop);
+    assert_eq!(
+        recreated
+            .free_panels()
+            .iter()
+            .map(|p| p.path().clone())
+            .collect::<Vec<_>>(),
+        vec![keep, tail, fresh]
+    );
+    assert!(removed
+        .clone()
+        .move_free_panels([drop], PanelOrder::Above)
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn free_panel_edits_reject_dependencies_and_invalid_reorders_atomically(
+) -> lichtung_plot::Result<()> {
+    let rect = LayoutRect::fraction(0.0, 0.0, 0.5, 0.5)?;
+    let mut canvas = Canvas::free().size(800, 480);
+    let source = canvas.place_panel_at(colored_scatter([1.0, 2.0, 3.0]), ("source", rect))?;
+    canvas.place_panel_at(colored_scatter([10.0, 20.0, 30.0]), ("other", rect))?;
+    canvas.place_panel_at(Axis::from_panel("source", AxisRef::X), ("axis", rect))?;
+    canvas.place_panel_at(Legend::from_panel("source"), ("guide", rect))?;
+    let canvas = canvas
+        .range_group(AxisRef::X, ["source", "other"])?
+        .scale_group(ScaleChannel::PointColor, ["source", "other"])?;
+    let reference = canvas.element_ref(
+        ElementQuery::root()
+            .slot(LayerSlot::Primary)
+            .panel(source.clone()),
+    )?;
+    let panel_order = |canvas: &Canvas| {
+        canvas
+            .free_panels()
+            .iter()
+            .map(|p| p.path().clone())
+            .collect::<Vec<_>>()
+    };
+    let original_order = panel_order(&canvas);
+    let original = canvas.clone();
+    assert!(canvas.clone().remove_free_panels(["source"]).is_err());
+    assert!(canvas
+        .clone()
+        .replace_free_panel("source", colored_scatter([4.0, 5.0, 6.0]))
+        .is_err());
+    assert!(canvas
+        .clone()
+        .remove_free_panels(["source", "axis", "guide"])
+        .is_err());
+    assert!(canvas
+        .clone()
+        .move_free_panels(
+            vec![PanelPath::from("source"), source.clone()],
+            PanelOrder::Above
+        )
+        .is_err());
+    assert!(canvas
+        .clone()
+        .move_free_panels(["other"], PanelOrder::before("other"))
+        .is_err());
+    assert!(canvas
+        .clone()
+        .move_free_panels(["source", "other"], PanelOrder::before("source"))
+        .is_err());
+    assert!(canvas
+        .clone()
+        .move_free_panels([PanelPath::from("source").panel(0, 0)], PanelOrder::Above)
+        .is_err());
+    assert_eq!(panel_order(&original), original_order);
+    assert!(original.element_info(&reference).is_ok());
+
+    let moved = original
+        .clone()
+        .move_free_panels(["other"], PanelOrder::before("source"))?;
+    assert_eq!(
+        moved
+            .free_panels()
+            .iter()
+            .map(|p| p.name().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["other", "source", "axis", "guide"]
+    );
+    assert!(moved.element_info(&reference).is_ok());
     Ok(())
 }

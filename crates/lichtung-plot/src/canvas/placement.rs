@@ -1254,6 +1254,71 @@ impl Placements {
         Ok(mapping)
     }
 
+    pub(super) fn remove_free(&mut self, orders: &[usize]) -> crate::Result<Vec<Option<usize>>> {
+        debug_assert!(orders.windows(2).all(|pair| pair[0] < pair[1]));
+        let free_len = self.free_owners.len();
+        let mut mapping = Vec::new();
+        crate::data::source::reserve_source(&mut mapping, free_len)?;
+        let mut next = 0usize;
+        for old in 0..free_len {
+            if orders.binary_search(&old).is_ok() {
+                mapping.push(None);
+            } else {
+                mapping.push(Some(next));
+                next += 1;
+            }
+        }
+        if let Some(index) = self.name_index.as_mut() {
+            for &order in orders {
+                let owner = &self.free_owners[order];
+                if let Some(name) = &owner.name {
+                    let absolute = self.owners.len() + order;
+                    if index.get(name.as_ref()) == Some(&absolute) {
+                        index.remove(name.as_ref());
+                    }
+                }
+            }
+        }
+        let mut old = 0usize;
+        self.free_owners.retain(|_| {
+            let keep = mapping[old].is_some();
+            old += 1;
+            keep
+        });
+        self.refresh_free_name_indices();
+        Ok(mapping)
+    }
+
+    pub(super) fn replace_free_order(
+        &mut self,
+        order: usize,
+        mut payload: Payload,
+    ) -> crate::Result<()> {
+        crate::operation::check()?;
+        let Some(owner) = self.free_owners.get(order) else {
+            return Err(Error::Data("Canvas has no such free panel".into()));
+        };
+        let decl_id = owner.decl_id;
+        let panel = PanelPath::root().free_panel(decl_id);
+        let identity = crate::data::InstanceId::new();
+        if let Payload::Plot(plot) = &mut payload {
+            crate::elements::ops::path_text::install(
+                plot,
+                crate::elements::ops::path_text::Scope {
+                    root: &self.root_id,
+                    ancestors: &crate::elements::AncestorChain::EMPTY,
+                    placement: &identity,
+                    declaring_panel: &panel,
+                },
+            )?;
+        }
+        let owner = &mut self.free_owners[order];
+        owner.identity = identity;
+        owner.payload = payload;
+        owner.content_origin = None;
+        Ok(())
+    }
+
     pub(super) fn insert_free(
         &mut self,
         name: Option<String>,

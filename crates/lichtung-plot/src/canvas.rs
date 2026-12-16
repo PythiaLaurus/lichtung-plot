@@ -1288,6 +1288,55 @@ impl Canvas {
         Ok(self)
     }
 
+    /// Remove one or more same-level free panels atomically.
+    ///
+    /// Canonical `Free(id)` addresses remain unique and are never reused; removing
+    /// a panel that still backs an explicit Canvas axis, legend, range group, scale
+    /// group, or another panel's live scientific reference is rejected before commit.
+    pub fn remove_free_panels<P: Into<PanelPath>>(
+        mut self,
+        paths: impl IntoIterator<Item = P>,
+    ) -> Result<Self, Error> {
+        let paths = crate::data::source::collect_source(
+            paths
+                .into_iter()
+                .map(|path| Ok::<PanelPath, Error>(path.into())),
+        )?;
+        let mut orders = self.placements.resolve_free_batch(&paths)?;
+        if orders.is_empty() {
+            return Ok(self);
+        }
+        orders.sort_unstable();
+        self.validate_free_panel_dependents(&orders)?;
+        let placements = Arc::make_mut(&mut self.placements);
+        let mapping = placements.remove_free(&orders)?;
+        self.remap_range_groups(&mapping)?;
+        Ok(self)
+    }
+
+    /// Replace one same-level free panel's content while preserving its canonical
+    /// path, name, rectangle, order, and untouched siblings.
+    ///
+    /// The replacement receives a new mount identity, so references to the old
+    /// content do not follow the new declaration. Replacing a panel that still
+    /// backs an explicit Canvas dependency is rejected before commit.
+    pub fn replace_free_panel(
+        mut self,
+        path: impl Into<PanelPath>,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
+    ) -> Result<Self, Error> {
+        let path = path.into();
+        let order = self.placements.resolve_free_order(&path)?;
+        self.validate_free_panel_dependents(&[order])?;
+        let payload = item.try_into().map_err(Into::into)?.0;
+        if let placement::Payload::Axis(axis) = &payload {
+            axis.category_ticks(self.labels.as_ref())?;
+        }
+        let placements = Arc::make_mut(&mut self.placements);
+        placements.replace_free_order(order, payload)?;
+        Ok(self)
+    }
+
     fn remap_range_groups(&mut self, free_mapping: &[Option<usize>]) -> Result<(), Error> {
         let grid_len = self.placements.grid_len();
         let remap = |member: usize| -> Result<usize, Error> {
@@ -1310,6 +1359,144 @@ impl Canvas {
         for (_, _, group) in &mut self.extra_range_groups {
             for member in group {
                 *member = remap(*member)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn free_reference_target(&self, path: &PanelPath, targets: &[usize]) -> Option<usize> {
+        let step = path.steps().first()?;
+        let index = self.placements.resolve_step(step).ok()?;
+        targets.binary_search(&index).ok().map(|_| index)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates every live Canvas dependency declaration before a free-panel removal or replacement"
+    )]
+    fn validate_free_panel_dependents(&self, orders: &[usize]) -> Result<(), Error> {
+        let grid_len = self.placements.grid_len();
+        let mut targets = Vec::new();
+        crate::data::source::reserve_source(&mut targets, orders.len())?;
+        for &order in orders {
+            let index = grid_len
+                .checked_add(order)
+                .ok_or_else(|| Error::Render("Canvas free panel index overflowed".into()))?;
+            if index >= self.placements.len() {
+                return Err(Error::Render(
+                    "Canvas free panel dependency target is out of bounds".into(),
+                ));
+            }
+            targets.push(index);
+        }
+        let fail = |index: usize, dependency: String| {
+            Error::Data(
+                format!(
+                    "cannot remove or replace free panel {}: it is required by {dependency}",
+                    self.placements.owner_label(index)
+                )
+                .into(),
+            )
+        };
+        for (group_index, group) in self.x_range_groups.iter().enumerate() {
+            for &member in group {
+                if targets.binary_search(&member).is_ok() {
+                    return Err(fail(member, format!("Canvas x range group {group_index}")));
+                }
+            }
+        }
+        for (axis, _, group) in &self.extra_range_groups {
+            for &member in group {
+                if targets.binary_search(&member).is_ok() {
+                    return Err(fail(member, format!("Canvas {axis:?} range group")));
+                }
+            }
+        }
+        for (group_index, group) in self.scale_groups.iter().enumerate() {
+            for member in &group.members {
+                if let Some(index) = self.free_reference_target(member.panel(), &targets) {
+                    return Err(fail(index, format!("Canvas scale group {group_index}")));
+                }
+            }
+        }
+        let mut legend_dependency = None;
+        self.legend_content.visit_native_refs(&mut |reference| {
+            if legend_dependency.is_none() {
+                if let Some(path) = reference.owner_path() {
+                    legend_dependency = self.free_reference_target(path, &targets);
+                }
+            }
+        });
+        if let Some(index) = legend_dependency {
+            return Err(fail(index, "Canvas legend content native reference".into()));
+        }
+        for placement in self.slot_placements.iter() {
+            if let Ok((owner, _, _)) = placement.slot_borrow() {
+                if let Some(index) = self.free_reference_target(owner, &targets) {
+                    return Err(fail(index, "floating reserved-slot placement".into()));
+                }
+            }
+        }
+        for index in 0..self.placements.len() {
+            if targets.binary_search(&index).is_ok() {
+                continue;
+            }
+            let Some(payload) = self.placements.payload(index) else {
+                continue;
+            };
+            match payload {
+                placement::Payload::Plot(plot) => {
+                    for (grid_index, grid) in plot.grid_lines_spec().iter().enumerate() {
+                        let Some(reference) = grid.get_axis().borrowed_ref() else {
+                            continue;
+                        };
+                        if reference.path.steps().is_empty() {
+                            continue;
+                        }
+                        if let Some(target) = self.free_reference_target(&reference.path, &targets)
+                        {
+                            return Err(fail(
+                                target,
+                                format!(
+                                    "GridLines[{grid_index}] Axis::from_panel({:?}, {:?}) on Plot at {}",
+                                    reference.path,
+                                    reference.axis,
+                                    self.placements.owner_label(index)
+                                ),
+                            ));
+                        }
+                    }
+                }
+                placement::Payload::Axis(axis) => {
+                    if let Some(reference) = axis.borrowed_ref() {
+                        if let Some(target) = self.free_reference_target(&reference.path, &targets)
+                        {
+                            return Err(fail(
+                                target,
+                                format!(
+                                    "Axis::from_panel({:?}, {:?}) at {}",
+                                    reference.path,
+                                    reference.axis,
+                                    self.placements.owner_label(index)
+                                ),
+                            ));
+                        }
+                    }
+                }
+                placement::Payload::Legend(legend) => {
+                    if let crate::guides::LegendSource::Panel(path) = legend.source() {
+                        if let Some(target) = self.free_reference_target(path, &targets) {
+                            return Err(fail(
+                                target,
+                                format!(
+                                    "Legend::from_panel({path:?}) at {}",
+                                    self.placements.owner_label(index)
+                                ),
+                            ));
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         Ok(())

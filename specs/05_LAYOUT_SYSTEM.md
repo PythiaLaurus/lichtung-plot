@@ -2801,6 +2801,18 @@ configuration reusable. Reordering preserves each panel's `Free(id)`, name,
 rectangle, mount identity and all references; range-group members remap to the
 same actual panels, and painting, `LayoutReport`, `PickFrame`, element ownership,
 projection, range groups and scale groups resolve those same objects.
+`Canvas::remove_free_panels(paths) -> Result<Self>` atomically removes direct
+current-level free panels; canonical `Free(id)` values remain monotonic and are
+never reused, and old references do not redirect to a neighbor or a newly
+inserted panel. `Canvas::replace_free_panel(path, item) -> Result<Self>` replaces
+one direct free panel's content while preserving its canonical path, name,
+rectangle, current order and untouched siblings, but assigns a new mount
+identity so references to the old content fail while frozen outputs remain
+unchanged. Removing or replacing a free panel that still backs an explicit
+borrowed axis or `GridLines` source, routed or shared legend reference, range
+group, scale group, floating reserved-slot placement, or another panel's live
+reference rejects before commit without redrawing or invoking user callbacks.
+Recipes and Python do not expose these free-panel edit operations yet.
 
 Both edges of each free panel quantize with origin parity against the actual
 parent content box (after root padding, root prose, and any outside shared
