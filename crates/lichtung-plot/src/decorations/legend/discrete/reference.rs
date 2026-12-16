@@ -2,7 +2,7 @@
 //! the already prepared automatic baseline. No index is built unless a plan
 //! actually contains native references.
 
-use std::collections::{hash_map::Entry, HashMap};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -89,20 +89,20 @@ impl SourceChannel {
 struct SectionOwnerSummary {
     whole_channel: SourceChannel,
     channels_mask: u16,
+    owner_index: usize,
 }
 
 struct SectionOwnerIndex<'a> {
     by_address: HashMap<&'a ComponentAddress, SectionOwnerSummary>,
     order: Vec<&'a ComponentAddress>,
+    entry_channels: HashMap<(usize, usize), SourceChannel>,
+    alpha_source_buckets: Option<Vec<Vec<usize>>>,
 }
 
 #[derive(Clone, Copy)]
 enum OwnerResolution<'a> {
     Unconstrained,
-    Resolved {
-        address: &'a ComponentAddress,
-        slot: usize,
-    },
+    Resolved(&'a ComponentAddress),
     Missing,
 }
 
@@ -117,7 +117,7 @@ pub(super) struct ReferenceResolver<'a, 'src> {
     canvas_names: Option<HashMap<&'a str, usize>>,
     facet_index: Option<HashMap<&'a FacetCell, usize>>,
     address_labels: Option<HashMap<&'a ComponentAddress, String>>,
-    alpha_member_owners: HashMap<(usize, usize), Vec<usize>>,
+    alpha_member_owners: HashMap<(usize, usize), HashSet<usize>>,
     entry_index: Option<HashMap<EntryIndexKey, Positions>>,
     materialized: Vec<Option<Arc<PreparedGuideSection>>>,
 }
@@ -173,33 +173,37 @@ fn record_section_owner<'a>(
     index: &mut SectionOwnerIndex<'a>,
     address: &'a ComponentAddress,
     channel: SourceChannel,
-) -> Result<()> {
+) -> Result<usize> {
     let bit = channel.unique().map_or(0, channel_bit);
     if let Some(summary) = index.by_address.get_mut(address) {
         summary.whole_channel = summary.whole_channel.merge(channel);
         summary.channels_mask |= bit;
-        return Ok(());
+        return Ok(summary.owner_index);
     }
     crate::operation::check()?;
     index.by_address.try_reserve(1).map_err(|error| {
         Error::Render(format!("legend owner index reservation: {error}").into())
     })?;
     reserve_growth(&mut index.order, 1)?;
+    let owner_index = index.order.len();
     index.order.push(address);
     index.by_address.insert(
         address,
         SectionOwnerSummary {
             whole_channel: channel,
             channels_mask: bit,
+            owner_index,
         },
     );
-    Ok(())
+    Ok(owner_index)
 }
 
 fn build_section_owners(section: &PreparedGuideSection) -> Result<SectionOwnerIndex<'_>> {
     let mut index = SectionOwnerIndex {
         by_address: HashMap::new(),
         order: Vec::new(),
+        entry_channels: HashMap::new(),
+        alpha_source_buckets: None,
     };
     match &section.body {
         GuideSectionBody::ContinuousColor(color) => {
@@ -219,21 +223,46 @@ fn build_section_owners(section: &PreparedGuideSection) -> Result<SectionOwnerIn
                 }
                 _ => SourceChannel::None,
             };
-            for source in alpha.sources.iter() {
+            if matches!(
+                alpha.declaration.get_mapping(),
+                AlphaMapping::Categorical(_) | AlphaMapping::Threshold { .. }
+            ) {
+                index.alpha_source_buckets = Some(Vec::new());
+            }
+            for (source_index, source) in alpha.sources.iter().enumerate() {
                 crate::operation::check()?;
-                record_section_owner(&mut index, &source.owner, channel)?;
+                let owner_index = record_section_owner(&mut index, &source.owner, channel)?;
+                if let Some(buckets) = &mut index.alpha_source_buckets {
+                    while buckets.len() <= owner_index {
+                        reserve_growth(buckets, 1)?;
+                        buckets.push(Vec::new());
+                    }
+                    reserve_growth(&mut buckets[owner_index], 1)?;
+                    buckets[owner_index].push(source_index);
+                }
             }
         }
         GuideSectionBody::Symbols(entries) => {
-            for entry in entries.iter() {
+            for (entry_index, entry) in entries.iter().enumerate() {
                 crate::operation::check()?;
                 for source in entry.sources.iter() {
                     crate::operation::check()?;
-                    record_section_owner(
-                        &mut index,
-                        &source.contributor_address,
-                        guide_source_channel(source),
-                    )?;
+                    let channel = guide_source_channel(source);
+                    let owner_index =
+                        record_section_owner(&mut index, &source.contributor_address, channel)?;
+                    let key = (owner_index, entry_index);
+                    if let Some(existing) = index.entry_channels.get_mut(&key) {
+                        let merged = existing.merge(channel);
+                        *existing = merged;
+                    } else {
+                        crate::operation::check()?;
+                        index.entry_channels.try_reserve(1).map_err(|error| {
+                            Error::Render(
+                                format!("legend owner entry index reservation: {error}").into(),
+                            )
+                        })?;
+                        index.entry_channels.insert(key, channel);
+                    }
                 }
             }
         }
@@ -246,49 +275,55 @@ fn build_section_owners(section: &PreparedGuideSection) -> Result<SectionOwnerIn
 
 fn alpha_member_owned_by(
     alpha: &crate::decorations::legend::alpha::PreparedAlphaSection,
-    cache: &mut HashMap<(usize, usize), Vec<usize>>,
+    owners: &SectionOwnerIndex<'_>,
+    cache: &mut HashMap<(usize, usize), HashSet<usize>>,
     section_index: usize,
     entry_index: usize,
-    address: &ComponentAddress,
-    owner_slot: usize,
+    owner_index: usize,
 ) -> Result<bool> {
-    match alpha.declaration.get_mapping() {
-        AlphaMapping::Linear { .. }
-        | AlphaMapping::Log10 { .. }
-        | AlphaMapping::Continuous { .. } => {
-            return Ok(alpha.sources.iter().any(|source| source.owner == *address));
-        }
-        AlphaMapping::Categorical(_) | AlphaMapping::Threshold { .. } => {}
-        AlphaMapping::Undeclared => return Ok(false),
-    }
     let GuideEntryIdentity::AlphaMember(member) = &alpha.entries[entry_index].identity else {
         return Ok(false);
     };
     let ordinal = usize::try_from(member.ordinal)
         .map_err(|_| Error::Render("alpha member ordinal overflow".into()))?;
-    let key = (section_index, owner_slot);
+    let key = (section_index, owner_index);
     if !cache.contains_key(&key) {
-        let mut ordinals = Vec::new();
-        for source in alpha.sources.iter().filter(|s| s.owner == *address) {
-            crate::operation::check()?;
-            let values = source.input.values().ok_or_else(|| {
-                Error::Render("alpha guide source is missing declared values".into())
-            })?;
-            for glyph in source.glyphs.iter() {
-                for actual in glyph.members.iter() {
-                    crate::operation::check()?;
-                    let Some(index) = actual.value.index else {
-                        continue;
-                    };
-                    if let Some(found) = values.declaration_ordinal(index)? {
-                        reserve_growth(&mut ordinals, 1)?;
-                        ordinals.push(found);
+        let mut ordinals = HashSet::new();
+        if let Some(bucket) = owners
+            .alpha_source_buckets
+            .as_ref()
+            .and_then(|buckets| buckets.get(owner_index))
+        {
+            for &source_index in bucket {
+                crate::operation::check()?;
+                let source = alpha.sources.get(source_index).ok_or_else(|| {
+                    Error::Render("alpha owner source index is outside its sources".into())
+                })?;
+                let values = source.input.values().ok_or_else(|| {
+                    Error::Render("alpha guide source is missing declared values".into())
+                })?;
+                for glyph in source.glyphs.iter() {
+                    for actual in glyph.members.iter() {
+                        crate::operation::check()?;
+                        let Some(index) = actual.value.index else {
+                            continue;
+                        };
+                        let Some(found) = values.declaration_ordinal(index)? else {
+                            continue;
+                        };
+                        if !ordinals.contains(&found) {
+                            crate::operation::check()?;
+                            ordinals.try_reserve(1).map_err(|error| {
+                                Error::Render(
+                                    format!("alpha owner membership reservation: {error}").into(),
+                                )
+                            })?;
+                            ordinals.insert(found);
+                        }
                     }
                 }
             }
         }
-        ordinals.sort_unstable();
-        ordinals.dedup();
         cache.try_reserve(1).map_err(|error| {
             Error::Render(format!("alpha owner membership cache reservation: {error}").into())
         })?;
@@ -296,37 +331,33 @@ fn alpha_member_owned_by(
     }
     Ok(cache
         .get(&key)
-        .is_some_and(|ordinals| ordinals.binary_search(&ordinal).is_ok()))
+        .is_some_and(|ordinals| ordinals.contains(&ordinal)))
 }
 
 fn member_matches_owner(
     baseline: &PreparedGuide,
-    alpha_owners: &mut HashMap<(usize, usize), Vec<usize>>,
+    owners: &SectionOwnerIndex<'_>,
+    alpha_owners: &mut HashMap<(usize, usize), HashSet<usize>>,
     section_index: usize,
     entry_index: usize,
     address: &ComponentAddress,
-    owner_slot: usize,
     requested_channel: Option<ScaleChannel>,
 ) -> Result<bool> {
     let section = &baseline.sections[section_index];
+    let Some(summary) = owners.by_address.get(address) else {
+        return Ok(false);
+    };
     match &section.body {
-        GuideSectionBody::Symbols(entries) => {
-            let entry = &entries[entry_index];
-            let mut seen_owner = false;
-            let mut owner_channel = SourceChannel::None;
-            for source in entry.sources.iter() {
-                crate::operation::check()?;
-                if source.contributor_address == *address {
-                    seen_owner = true;
-                    owner_channel = owner_channel.merge(guide_source_channel(source));
-                }
-            }
-            if !seen_owner {
+        GuideSectionBody::Symbols(_) => {
+            let Some(channel) = owners
+                .entry_channels
+                .get(&(summary.owner_index, entry_index))
+            else {
                 return Ok(false);
-            }
+            };
             Ok(match requested_channel {
                 None => true,
-                Some(requested) => owner_channel.unique().is_some_and(|actual| {
+                Some(requested) => channel.unique().is_some_and(|actual| {
                     crate::guides::reference::legend_channel_matches(requested, actual)
                 }),
             })
@@ -343,14 +374,22 @@ fn member_matches_owner(
                     return Ok(false);
                 }
             }
-            alpha_member_owned_by(
-                alpha,
-                alpha_owners,
-                section_index,
-                entry_index,
-                address,
-                owner_slot,
-            )
+            match alpha.declaration.get_mapping() {
+                AlphaMapping::Linear { .. }
+                | AlphaMapping::Log10 { .. }
+                | AlphaMapping::Continuous { .. } => Ok(true),
+                AlphaMapping::Categorical(_) | AlphaMapping::Threshold { .. } => {
+                    alpha_member_owned_by(
+                        alpha,
+                        owners,
+                        alpha_owners,
+                        section_index,
+                        entry_index,
+                        summary.owner_index,
+                    )
+                }
+                AlphaMapping::Undeclared => Ok(false),
+            }
         }
         GuideSectionBody::ContinuousColor(_)
         | GuideSectionBody::AuthoredAlpha(_)
@@ -619,10 +658,7 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
                 .as_ref()
                 .and_then(|map| map.get(cell).copied())
             {
-                Some(slot) => OwnerResolution::Resolved {
-                    address: &panels[slot].scope.address,
-                    slot,
-                },
+                Some(slot) => OwnerResolution::Resolved(&panels[slot].scope.address),
                 None => OwnerResolution::Missing,
             },
         )
@@ -670,17 +706,14 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
         if panel.source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
             return Ok(OwnerResolution::Missing);
         }
-        Ok(OwnerResolution::Resolved {
-            address: &panel.scope.address,
-            slot: id.slot,
-        })
+        Ok(OwnerResolution::Resolved(&panel.scope.address))
     }
 
     fn resolve_owner(&mut self, path: &PanelPath) -> Result<OwnerResolution<'a>> {
         crate::operation::check()?;
         match self.owner_scope {
             LegendOwnerScope::Standalone { address } => Ok(if path.is_root() {
-                OwnerResolution::Resolved { address, slot: 0 }
+                OwnerResolution::Resolved(address)
             } else {
                 OwnerResolution::Missing
             }),
@@ -695,10 +728,7 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
                     })
                     || (!scope.panel_prefix.is_root() && *path == scope.panel_path());
                 Ok(if matches_self {
-                    OwnerResolution::Resolved {
-                        address: &scope.address,
-                        slot: 0,
-                    }
+                    OwnerResolution::Resolved(&scope.address)
                 } else {
                     OwnerResolution::Missing
                 })
@@ -892,7 +922,7 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
         }
         match resolved_owner {
             OwnerResolution::Missing => Ok(Vec::new()),
-            OwnerResolution::Resolved { address, .. } => {
+            OwnerResolution::Resolved(address) => {
                 let requested = reference.channel_value();
                 let has_selector = reference.selector().is_some();
                 let mut filtered = Vec::new();
@@ -1031,20 +1061,27 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
         let mut duplicate = false;
         let mut matched_sections: Vec<usize> = Vec::new();
         let baseline = self.baseline.expect("resolved reference has a baseline");
+        let section_owners = &self.section_owners;
+        let entry_index = self.entry_index.as_ref();
+        let alpha_owners = &mut self.alpha_member_owners;
         let requested_channel = reference.channel_value();
-        if let Some(index) = &self.entry_index {
+        if let Some(index) = entry_index {
             if let Some(positions) = index.get(&key) {
-                let alpha_owners = &mut self.alpha_member_owners;
                 let mut visit = |position: (usize, usize)| -> Result<()> {
                     if sections.binary_search(&position.0).is_ok() {
-                        if let OwnerResolution::Resolved { address, slot } = resolved_owner {
+                        if let OwnerResolution::Resolved(address) = resolved_owner {
+                            let owners = section_owners[position.0].as_ref().ok_or_else(|| {
+                                Error::Render(
+                                    "legend owner index is missing for a matching section".into(),
+                                )
+                            })?;
                             if !member_matches_owner(
                                 baseline,
+                                owners,
                                 alpha_owners,
                                 position.0,
                                 position.1,
                                 address,
-                                slot,
                                 requested_channel,
                             )? {
                                 return Ok(());

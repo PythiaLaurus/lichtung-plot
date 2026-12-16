@@ -463,16 +463,15 @@ fn owner_filters_shared_legend_members_and_aliases() -> Result<()> {
         .legend_content(LegendContent::replace([entries((0, 0)).entry("C")])?)
         .render()
         .is_err());
-    let err = page
+    let error = page
         .clone()
         .legend_content(LegendContent::edit([
             LegendEdit::remove(entries((0, 0)).entry("B")),
             LegendEdit::remove(entries((0, 1)).entry("B")),
         ])?)
         .render()
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("conflict"), "{err}");
+        .unwrap_err();
+    assert!(matches!(error, lichtung_plot::Error::Data(_)));
     let alpha = |owner: (usize, usize), level: &str| -> LegendRef {
         LegendRef::group(LegendGroupKind::Alpha)
             .field("level")
