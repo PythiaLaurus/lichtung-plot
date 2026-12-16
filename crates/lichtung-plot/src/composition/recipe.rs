@@ -19,7 +19,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     fixed::FixedSource, placement::Source, CompositionSource, FixedPanel, ImageRendering,
-    ObjectFit, ObjectPosition, PanelImage,
+    ObjectFit, ObjectPosition, PanelImage, ProjectionFrom,
 };
 mod plan;
 pub(crate) use plan::{
@@ -557,6 +557,11 @@ pub(crate) fn capture_content(
             validate_element_snapshot_portability(snapshot, &format!("{path}.native"))?;
             fields.insert("native", context.independent("native"));
         }
+        Source::Axis(_) => {
+            return Err(invalid(format!(
+                "{path}: standalone Axis and Ticks placement recipes are unsupported"
+            )));
+        }
     }
     Ok(())
 }
@@ -569,9 +574,11 @@ impl CompositionSource {
             Source::Canvas(canvas) => canvas.layout_report_inner(),
             Source::Text(text) => super::text::layout_report(text, None),
             Source::Guide(guide) => super::guide::layout_report(guide, None),
-            Source::Fixed(_) | Source::Drawn(_) | Source::DrawnRef(_) | Source::Element(_) => {
-                Err(invalid("layout action requires an editable native base"))
-            }
+            Source::Fixed(_)
+            | Source::Drawn(_)
+            | Source::DrawnRef(_)
+            | Source::Element(_)
+            | Source::Axis(_) => Err(invalid("layout action requires an editable native base")),
         }
     }
 
@@ -601,6 +608,11 @@ impl CompositionSource {
                 return Err(invalid(
                     "Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
                 ))
+            }
+            Source::Axis(_) => {
+                return Err(invalid(
+                    "standalone Axis and Ticks placement recipes are unsupported",
+                ));
             }
             _ => return Ok(()),
         };
@@ -808,7 +820,7 @@ impl SupplyPlacement {
             requested: self.requested,
             rendering: self.rendering,
             boundary: self.boundary,
-            projection_from: self.projection_from,
+            projection_from: self.projection_from.map(ProjectionFrom::from),
         };
         placement.validate()?;
         Ok(placement)
@@ -909,6 +921,15 @@ impl CompositionSource {
                 }
                 canvas.check_recipe_science()
             }
+            Source::Axis(axis) => {
+                if axis.is_borrowed() {
+                    return Err(invalid(
+                        "borrowed Axis/Ticks placement requires a Canvas supplier and is not yet supported",
+                    ));
+                }
+                axis.category_ticks(None)?;
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -916,6 +937,15 @@ impl CompositionSource {
 
 impl Placement {
     pub(crate) fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
+        if self
+            .projection_from
+            .as_ref()
+            .is_some_and(ProjectionFrom::is_external)
+        {
+            return Err(invalid(
+                "external projection_from suppliers are not yet supported in composition recipes",
+            ));
+        }
         self.source.check_recipe_science(parent)
     }
 
@@ -950,7 +980,12 @@ impl Placement {
         if let Some(boundary) = &self.boundary {
             fields.insert("boundary", boundary.encode());
         }
-        if let Some(panel) = &self.projection_from {
+        if let Some(projection) = &self.projection_from {
+            let Some(panel) = projection.base_panel() else {
+                return Err(invalid(
+                    "external projection_from suppliers are not yet supported in composition recipes",
+                ));
+            };
             fields.insert("projection_from", panel.encode());
         }
         Ok(fields.into())

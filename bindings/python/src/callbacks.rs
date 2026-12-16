@@ -88,12 +88,24 @@ pub(crate) fn retain_frozen_projection_roots(
     if roots.is_empty() {
         return Ok(roots);
     }
-    let mut wanted = std::collections::HashSet::new();
-    wanted
+    retain_projection_roots(py, roots, output.projection_transform_ids().cloned())
+}
+
+/// Retain only roots whose custom projection identity is in `wanted`.
+pub(crate) fn retain_projection_roots(
+    py: Python<'_>,
+    roots: CallbackRoots,
+    wanted: impl IntoIterator<Item = core::coordinates::ProjectionTransformId>,
+) -> PyResult<CallbackRoots> {
+    if roots.is_empty() {
+        return Ok(roots);
+    }
+    let mut wanted_set = std::collections::HashSet::new();
+    wanted_set
         .try_reserve(roots.len())
         .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-    for identity in output.projection_transform_ids() {
-        wanted.insert(identity.clone());
+    for identity in wanted {
+        wanted_set.insert(identity);
     }
     let mut kept = Vec::new();
     kept.try_reserve(roots.len())
@@ -103,7 +115,7 @@ pub(crate) fn retain_frozen_projection_roots(
             let holder = root.try_borrow(py)?;
             holder
                 .projection_identity()
-                .is_some_and(|identity| wanted.contains(&identity))
+                .is_some_and(|identity| wanted_set.contains(&identity))
         };
         if keep {
             kept.push(root);

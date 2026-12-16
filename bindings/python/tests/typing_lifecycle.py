@@ -547,6 +547,10 @@ def owner_contract(destination: str) -> None:
     PlacePoint.project((LocalTimestamp(date(2024, 1, 1), 0, 0, 0), 1.))  # type: ignore[arg-type]
     PlacePoint.project(TextCoordinate.figure_fraction(0.5))  # type: ignore[arg-type]
     assert_type(Placement(asset, at=axis_point), Placement)
+    external_projection = (output, PanelPath.root())
+    assert_type(Placement(asset, at=axis_point, projection_from=external_projection), Placement)
+    assert_type(output.compose(asset, box=(0., 0., 20., 20.), projection_from=external_projection), Composite)
+    assert_type(plot.compose(asset, at=(0., 0.), projection_from=external_projection), Composite)
     composite = compose(output, asset=plot, at=point)
     assert_type(composite, Composite)
     assert_type(composite.output, Output)

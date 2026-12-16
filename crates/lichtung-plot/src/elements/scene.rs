@@ -3566,7 +3566,7 @@ impl AuthoredLayer {
 
     // LayerXY borrows the bindings, not their ordinary range contribution.
     // A sibling that actually draws from the same column still trains it.
-    fn training_coordinate(&self, horizontal: bool) -> Option<&AxisValues> {
+    pub(crate) fn training_coordinate(&self, horizontal: bool) -> Option<&AxisValues> {
         let column = if horizontal {
             self.x.as_ref()
         } else {

@@ -38,7 +38,7 @@ pub use facet_binding::FacetBinding;
 pub use position::PositionComponent;
 mod root_geometry;
 pub(crate) use path::PanelStep;
-pub use path::{MarginalRegion, PanelPath};
+pub use path::{MarginalRegion, PanelOrder, PanelPath};
 pub(crate) use report::FrozenCanvasLevelInfo;
 pub use report::{
     GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutReport, LayoutRole, Rect, RectRef,

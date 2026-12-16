@@ -692,7 +692,7 @@ pub(crate) enum AxisDomainKind {
 }
 
 impl AxisDomainKind {
-    fn from_axis_values(values: &AxisValues) -> Self {
+    pub(crate) fn from_axis_values(values: &AxisValues) -> Self {
         match values {
             AxisValues::Numeric(_) => Self::Numeric,
             AxisValues::Category(_) | AxisValues::Keys(_) => Self::Categorical { reversed: false },
