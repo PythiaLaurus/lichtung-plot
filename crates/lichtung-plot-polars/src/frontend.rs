@@ -128,10 +128,15 @@ pub struct PlotAdapter<'source, K: kind::Marker> {
     bindings: BindingMetadata<K>,
 }
 
+// Local coherence marker: keep the generic exact-family conversion and allow
+// direct owned conversion to Plot<kind::Any> for every concrete adapter family.
+trait AdapterExactFamily: kind::ExactFamily {}
+
 macro_rules! families {
     ($($family:ident),+ $(,)?) => {$ (
         #[doc = concat!("Polars plotting frontend for the native ", stringify!($family), " family.")]
         pub type $family<'source> = PlotAdapter<'source, kind::$family>;
+        impl AdapterExactFamily for kind::$family {}
     )+
         #[cfg(test)]
         const _: fn() = || {
@@ -167,6 +172,7 @@ families!(
     Beeswarm,
     Waterfall
 );
+impl AdapterExactFamily for kind::Drawing {}
 
 impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     fn bound(
@@ -408,6 +414,18 @@ impl<K: kind::ExactFamily> PlotAdapter<'_, K> {
 impl<K: kind::Marker> From<PlotAdapter<'_, K>> for Plot<K> {
     fn from(adapter: PlotAdapter<'_, K>) -> Self {
         adapter.plot
+    }
+}
+
+impl<K: AdapterExactFamily> From<PlotAdapter<'_, K>> for Plot<kind::Any> {
+    fn from(adapter: PlotAdapter<'_, K>) -> Self {
+        adapter.plot.erase()
+    }
+}
+
+impl<K: kind::ExactFamily> From<&PlotAdapter<'_, K>> for Plot<kind::Any> {
+    fn from(adapter: &PlotAdapter<'_, K>) -> Self {
+        (&adapter.plot).into()
     }
 }
 
