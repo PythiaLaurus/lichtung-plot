@@ -97,12 +97,14 @@ pub(crate) struct AuthoredElementsSnapshot {
 }
 
 /// Owned reference-identity context used when emitting exact `PickFrame` entries.
-pub(crate) type PickRefContext<'a> = (
-    &'a crate::data::InstanceId,
-    &'a crate::data::InstanceId,
-    &'a crate::layout::PanelPath,
-    &'a crate::layout::PanelPath,
-);
+#[derive(Clone, Copy)]
+pub(crate) struct PickRefContext<'a> {
+    pub(crate) root: &'a crate::data::InstanceId,
+    pub(crate) ancestors: &'a crate::elements::AncestorChain,
+    pub(crate) placement: &'a crate::data::InstanceId,
+    pub(crate) declaring_panel: &'a crate::layout::PanelPath,
+    pub(crate) active_panel: &'a crate::layout::PanelPath,
+}
 
 impl AuthoredElementsSnapshot {
     /// Measure and freeze all attached authored layers on `source` in current `layer_draw_order`.
@@ -129,13 +131,13 @@ impl AuthoredElementsSnapshot {
         geometry: &mut GeometrySnapshot,
     ) -> Result<Option<Self>> {
         let added = source.added_layers_spec();
-        if let (Some(op), Some((_, _, _, panel_path))) = (operation, pick_ref) {
+        if let (Some(op), Some(ctx)) = (operation, pick_ref) {
             if let Ok(mut guard) = op.drawn_collector.lock() {
-                guard.reset_panel_authored(panel_path);
+                guard.reset_panel_authored(ctx.active_panel);
             }
             if let Some(pick_arc) = &op.pick_collector {
                 if let Ok(mut guard) = pick_arc.lock() {
-                    guard.reset_panel_authored(panel_path);
+                    guard.reset_panel_authored(ctx.active_panel);
                 }
             }
         }
@@ -143,12 +145,20 @@ impl AuthoredElementsSnapshot {
             return Ok(None);
         }
         let default_panel_path = crate::layout::PanelPath::root();
-        let (root, placement, declaring_panel, active_panel) = pick_ref.unwrap_or((
-            &source.identity,
-            &source.identity,
-            &default_panel_path,
-            &default_panel_path,
-        ));
+        let ctx = pick_ref.unwrap_or(PickRefContext {
+            root: &source.identity,
+            ancestors: &crate::elements::AncestorChain::EMPTY,
+            placement: &source.identity,
+            declaring_panel: &default_panel_path,
+            active_panel: &default_panel_path,
+        });
+        let (root, ancestors, placement, declaring_panel, active_panel) = (
+            ctx.root,
+            ctx.ancestors,
+            ctx.placement,
+            ctx.declaring_panel,
+            ctx.active_panel,
+        );
         let resolved = std::cell::RefCell::new(std::collections::HashMap::new());
         let sec_mapper = |axis: &AxisRef, horiz: bool| -> Result<Rc<SecondaryProjection>> {
             let AxisRef::Secondary { side, index } = axis else {
@@ -258,6 +268,7 @@ impl AuthoredElementsSnapshot {
         let capturing_drawn = operation.is_some() && pick_ref.is_some();
         let owner = label_ops::Scope {
             root,
+            ancestors,
             placement,
             declaring_panel,
         };
@@ -619,6 +630,7 @@ impl AuthoredElementsSnapshot {
                     if let Ok(mut refs) = crate::elements::ops::query_elements(
                         &owned,
                         &owned.identity,
+                        &crate::elements::AncestorChain::EMPTY,
                         &owned.identity,
                         &crate::layout::PanelPath::root(),
                         &crate::layout::PanelPath::root(),
@@ -2871,12 +2883,19 @@ fn record_authored_layer_drawn(
     layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     root_h: f64,
     op: &crate::font::canonical::OperationContext,
-    (root_id, placement_id, decl_panel, panel_path): PickRefContext<'_>,
+    pick: PickRefContext<'_>,
     capturing_picks: bool,
     layer_start: usize,
     ops: &[DrawOp],
     drawn_entries: Vec<crate::elements::drawn::DrawnEntry>,
 ) -> Result<()> {
+    let PickRefContext {
+        root: root_id,
+        ancestors,
+        placement: placement_id,
+        declaring_panel: decl_panel,
+        active_panel: panel_path,
+    } = pick;
     let layer_ops: Arc<[DrawOp]> = strip_pick_ops(&ops[layer_start..], capturing_picks).into();
     let layer_len = u32::try_from(layer_ops.len())
         .map_err(|_| Error::Render("authored layer draw operation count overflow".into()))?;
@@ -2896,6 +2915,7 @@ fn record_authored_layer_drawn(
     ));
     let layer_ref = crate::elements::ElementRef::layer(
         root_id,
+        ancestors,
         placement_id,
         &layer.id,
         crate::elements::LayerSlot::Added(slot),
@@ -3040,7 +3060,8 @@ fn captured_group_ops(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "initializes one iterative captured-group frame with shared transform, clip, and scope state"
+    clippy::too_many_lines,
+    reason = "initializes one iterative captured-group frame with shared transform, clip, scope, and identity state"
 )]
 fn enter_captured_group<'a>(
     el: &'a Element,
@@ -3101,9 +3122,17 @@ fn enter_captured_group<'a>(
         children.len(),
         "captured group child spans",
     )?;
-    let entry_slot = if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
+    let entry_slot = if let Some(PickRefContext {
+        root: root_id,
+        ancestors,
+        placement: placement_id,
+        declaring_panel: decl_panel,
+        active_panel: panel_path,
+    }) = pick_ref
+    {
         let group_ref = crate::elements::ElementRef::child(
             root_id,
+            ancestors,
             placement_id,
             parent_id,
             &el.id,
@@ -3532,9 +3561,17 @@ fn emit_leaf_captured(
         ops,
     )?;
     let end = ops.len();
-    if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
+    if let Some(PickRefContext {
+        root: root_id,
+        ancestors,
+        placement: placement_id,
+        declaring_panel: decl_panel,
+        active_panel: panel_path,
+    }) = pick_ref
+    {
         let decl_ref = crate::elements::ElementRef::child(
             root_id,
+            ancestors,
             placement_id,
             parent_id,
             &el.id,

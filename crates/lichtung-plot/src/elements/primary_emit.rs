@@ -413,6 +413,7 @@ pub(crate) fn resolve_primary_role_override(
 #[derive(Clone)]
 pub(crate) struct PrimaryRenderContext {
     pub(crate) root_id: InstanceId,
+    pub(crate) ancestors: crate::elements::AncestorChain,
     pub(crate) placement_id: InstanceId,
     pub(crate) declaring_panel: PanelPath,
     pub(crate) panel_path: PanelPath,
@@ -739,6 +740,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             if !self.primary_root_capture.is_empty() {
                 let root_ref = ElementRef::layer(
                     &self.ctx.root_id,
+                    &self.ctx.ancestors,
                     &self.ctx.placement_id,
                     &self.ctx.layer_identity,
                     self.ctx.layer_slot,
@@ -780,6 +782,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 };
                 let child_ref = ElementRef::child(
                     &self.ctx.root_id,
+                    &self.ctx.ancestors,
                     &self.ctx.placement_id,
                     &self.ctx.layer_identity,
                     cid,
@@ -816,6 +819,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 }
                 let aux_ref = ElementRef::layer(
                     &self.ctx.root_id,
+                    &self.ctx.ancestors,
                     &self.ctx.placement_id,
                     &id,
                     slot,
@@ -1216,6 +1220,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         let (slot, decl_ref) = if let Some((slot, id)) = &tag.auxiliary_layer {
             let r = ElementRef::layer(
                 &self.ctx.root_id,
+                &self.ctx.ancestors,
                 &self.ctx.placement_id,
                 id,
                 *slot,
@@ -1235,6 +1240,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 .map(|cid| {
                     ElementRef::child(
                         &self.ctx.root_id,
+                        &self.ctx.ancestors,
                         &self.ctx.placement_id,
                         &self.ctx.layer_identity,
                         cid,

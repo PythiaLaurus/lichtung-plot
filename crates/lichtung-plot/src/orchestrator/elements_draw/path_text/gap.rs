@@ -268,7 +268,7 @@ fn members<'a>(
     let repeat = label_ops::repeated(el);
     if label_ops::line_source(source, el).is_some() {
         let label_ops::Carrier::Line { source, group, .. } =
-            label_ops::resolve_guide(source, owner, address, repeat)?
+            label_ops::resolve_installed_guide(source, owner, address, repeat)?
         else {
             return Err(Error::Render("expected scientific gap carrier".into()));
         };
@@ -840,7 +840,9 @@ impl<'a> Route<'a> {
         member: &Member,
         viewport: Option<&mut Viewport<'f>>,
     ) -> Result<Self> {
-        let label_ops::Carrier::Native(native) = label_ops::resolve(source, owner, address)? else {
+        let label_ops::Carrier::Native(native) =
+            label_ops::resolve_installed(source, owner, address)?
+        else {
             return Err(Error::Render("expected a native gap carrier".into()));
         };
         let mut frame = *frame;

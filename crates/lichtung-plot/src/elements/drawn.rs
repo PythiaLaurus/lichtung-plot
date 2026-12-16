@@ -522,6 +522,7 @@ impl DrawnEntry {
         let child = &self.reference;
         child.role() != ElementRole::Layer
             && child.root_id() == layer.root_id()
+            && child.ancestors() == layer.ancestors()
             && child.placement_id() == layer.placement_id()
             && child.declaring_panel() == layer.declaring_panel()
             && child.layer_slot() == layer.layer_slot()

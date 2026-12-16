@@ -127,26 +127,26 @@ impl From<&crate::Layer> for CompositionSource {
         Self::from(layer.clone())
     }
 }
-impl From<crate::elements::Path2D> for CompositionSource {
-    fn from(path: crate::elements::Path2D) -> Self {
-        Self::from(crate::elements::ElementSnapshot::from(path))
-    }
+macro_rules! geometry_source {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl From<$ty> for CompositionSource {
+            fn from(value: $ty) -> Self {
+                Self::from(crate::elements::ElementSnapshot::from(value))
+            }
+        }
+        impl From<&$ty> for CompositionSource {
+            fn from(value: &$ty) -> Self {
+                Self::from(value.clone())
+            }
+        }
+    )+};
 }
-impl From<crate::elements::Polygon> for CompositionSource {
-    fn from(polygon: crate::elements::Polygon) -> Self {
-        Self::from(crate::elements::ElementSnapshot::from(polygon))
-    }
-}
-impl From<crate::elements::MultiPolygon> for CompositionSource {
-    fn from(polygons: crate::elements::MultiPolygon) -> Self {
-        Self::from(crate::elements::ElementSnapshot::from(polygons))
-    }
-}
-impl From<crate::elements::Geometry2D> for CompositionSource {
-    fn from(geometry: crate::elements::Geometry2D) -> Self {
-        Self::from(crate::elements::ElementSnapshot::from(geometry))
-    }
-}
+geometry_source!(
+    crate::elements::Path2D,
+    crate::elements::Polygon,
+    crate::elements::MultiPolygon,
+    crate::elements::Geometry2D,
+);
 impl From<crate::elements::DrawnElement> for CompositionSource {
     fn from(piece: crate::elements::DrawnElement) -> Self {
         Self(Source::Drawn(piece), None)
