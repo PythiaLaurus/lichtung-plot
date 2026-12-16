@@ -737,6 +737,107 @@ impl Projection {
         Ok((px, py))
     }
 
+    /// Validate one primary axis projection without invoking a scale callback.
+    pub(crate) fn precheck_primary_axis(
+        &self,
+        side: AxisSide,
+        axis_name: &str,
+    ) -> Result<(), crate::Error> {
+        if self.has_custom_coordinates() {
+            return Err(crate::Error::Data(
+                format!(
+                    "{axis_name}: cannot project a single scientific axis coordinate on a joint non-separable 2D coordinate projection"
+                )
+                .into(),
+            ));
+        }
+        self.validate_pixel_box()?;
+        self.validate_axis(side)?;
+        Ok(())
+    }
+
+    /// Validate one primary axis coordinate and break membership without scale callbacks.
+    pub(crate) fn precheck_axis_value(
+        &self,
+        side: AxisSide,
+        value: f64,
+        axis_name: &str,
+    ) -> Result<(), crate::Error> {
+        if !value.is_finite() {
+            return Err(crate::Error::Data(
+                "projected placement coordinates must be finite".into(),
+            ));
+        }
+        self.precheck_primary_axis(side, axis_name)?;
+        if self.axis_mapping(side).in_break(value) {
+            return Err(crate::Error::Data(
+                format!("{axis_name} coordinate {value} lies inside an open axis break").into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Validate a frozen already-scaled secondary mapping without running callbacks.
+    pub(crate) fn precheck_scaled_mapping(
+        &self,
+        mapping: &crate::layout::panel::BorrowedAxisMapping,
+        axis_name: &str,
+    ) -> Result<(), crate::Error> {
+        if self.has_custom_coordinates() {
+            return Err(crate::Error::Data(
+                format!(
+                    "{axis_name}: cannot project a secondary axis on a joint non-separable 2D coordinate projection"
+                )
+                .into(),
+            ));
+        }
+        self.validate_pixel_box()?;
+        if !mapping.scaled_range.0.is_finite()
+            || !mapping.scaled_range.1.is_finite()
+            || mapping.scaled_range.0 >= mapping.scaled_range.1
+        {
+            return Err(crate::Error::Data(
+                format!("{axis_name} has an invalid projection domain").into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Project an already-scaled secondary coordinate through its frozen mapping.
+    pub(crate) fn try_project_scaled_mapping(
+        &self,
+        side: AxisSide,
+        mapping: &crate::layout::panel::BorrowedAxisMapping,
+        scaled: f64,
+        axis_name: &str,
+    ) -> Result<f64, crate::Error> {
+        if !scaled.is_finite() {
+            return Err(crate::Error::Data(
+                format!("{axis_name} coordinate cannot be projected into the panel domain").into(),
+            ));
+        }
+        self.precheck_scaled_mapping(mapping, axis_name)?;
+        let (start, end) = match side {
+            AxisSide::Bottom => {
+                let (x0, x1, _, _) = self.pixel_box;
+                (x0, x1)
+            }
+            AxisSide::Left => {
+                let (_, _, y0, y1) = self.pixel_box;
+                (y0, y1)
+            }
+        };
+        let linear = crate::coordinates::AxisScale::Linear;
+        let axis_mapping = AxisMapping {
+            scale: &linear,
+            scaled_range: mapping.scaled_range,
+            reversed: mapping.reversed,
+            breaks: &[],
+            map: mapping.map.as_ref(),
+        };
+        axis_mapping.try_project(scaled, start, end, None, axis_name)
+    }
+
     /// Fallibly project one numeric data coordinate on a single separable Cartesian axis
     /// into math-style canvas space without touching the perpendicular axis's scale,
     /// breaks, or callbacks. Rejects joint non-separable 2D coordinate projections.

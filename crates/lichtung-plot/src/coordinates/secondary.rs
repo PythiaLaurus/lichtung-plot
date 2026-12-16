@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use toml_edit::{InlineTable, Item, Value};
 
-use crate::coordinates::{AxisInterval, AxisScale, AxisTick, MinorTicks, TickGeneration};
+use crate::coordinates::{
+    AxisInterval, AxisScale, AxisTick, MinorTicks, ProjectionTransformId, TickGeneration,
+};
 use crate::numeric::format::NumericFormat;
 use crate::recipe::codec::{field, invalid, table, Codec};
 use crate::recipe::schema::{self as grammar, Schema};
@@ -73,6 +75,15 @@ type TransformFn = dyn Fn(f64) -> Result<f64> + Send + Sync + 'static;
 pub struct TransformFunction {
     forward: Arc<TransformFn>,
     inverse: Arc<TransformFn>,
+    identity: ProjectionTransformId,
+}
+
+impl TransformFunction {
+    /// Opaque identity of this custom conversion, preserved across clones.
+    #[must_use]
+    pub fn transform_identity(&self) -> &ProjectionTransformId {
+        &self.identity
+    }
 }
 
 impl PartialEq for TransformFunction {
@@ -174,7 +185,17 @@ impl UnitTransform {
         Self::Function(TransformFunction {
             forward: Arc::new(forward),
             inverse: Arc::new(inverse),
+            identity: ProjectionTransformId::new(),
         })
+    }
+
+    /// Opaque identity of this custom conversion, preserved across clones.
+    #[must_use]
+    pub fn transform_identity(&self) -> Option<&ProjectionTransformId> {
+        match self {
+            Self::Function(function) => Some(&function.identity),
+            Self::Affine { .. } | Self::Reciprocal { .. } => None,
+        }
     }
 
     /// Validate parameters of this transform.

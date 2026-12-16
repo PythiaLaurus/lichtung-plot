@@ -831,6 +831,7 @@ pub(crate) struct CoordinateExtrasSnapshot {
     hidden_slots: Vec<(LayoutTextSlot, f64)>,
     context_owners: std::collections::BTreeMap<usize, u32>,
     borrowed_secondary: Vec<BorrowedSecondaryAxis>,
+    secondary_axes: Vec<crate::elements::projection::CapturedSecondaryAxis>,
 }
 
 impl CoordinateExtrasSnapshot {
@@ -954,6 +955,7 @@ impl CoordinateExtrasSnapshot {
             hidden_slots: Vec::new(),
             context_owners: std::collections::BTreeMap::new(),
             borrowed_secondary: Vec::new(),
+            secondary_axes: Vec::new(),
         };
 
         let spine_color = Color::rgb(60, 60, 60);
@@ -1189,6 +1191,9 @@ impl CoordinateExtrasSnapshot {
         }
         if !snap.borrowed_secondary.is_empty() {
             result.borrowed_secondary = Some(std::mem::take(&mut snap.borrowed_secondary));
+        }
+        if !snap.secondary_axes.is_empty() {
+            result.secondary_axes = Some(std::mem::take(&mut snap.secondary_axes));
         }
         Ok(Some(snap))
     }
@@ -2432,6 +2437,30 @@ fn emit_secondary_axis(
     } else {
         None
     };
+    let captured_projection = match sec.kind() {
+        SecondaryAxisKind::Converted(transform) => {
+            crate::elements::projection::CapturedSecondaryProjection::Converted {
+                transform: transform.clone(),
+            }
+        }
+        SecondaryAxisKind::Independent => {
+            crate::elements::projection::CapturedSecondaryProjection::Independent {
+                scale: scale_used.clone(),
+                mapping: BorrowedAxisMapping {
+                    scaled_range: independent_scaled_range.unwrap_or(sec_range),
+                    reversed: opts.reversed,
+                    map: break_map.clone(),
+                },
+                breaks: opts.breaks.clone(),
+                temporal: registered.secondary_temporal.get(&sec_axis_ref).cloned(),
+            }
+        }
+    };
+    snap.secondary_axes
+        .push(crate::elements::projection::CapturedSecondaryAxis {
+            axis: sec_axis_ref.clone(),
+            projection: captured_projection,
+        });
     // Hidden secondary axes retain full validation above, but emit no geometry.
     if !opts.visible {
         if capture {

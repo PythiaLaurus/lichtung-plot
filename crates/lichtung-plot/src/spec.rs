@@ -895,6 +895,7 @@ pub(crate) struct PlotRenderResult {
     pub(crate) primary_context: Option<crate::elements::primary_emit::PrimaryRenderContext>,
     pub(crate) borrowed_axes: Option<Box<[Option<crate::layout::panel::BorrowedAxisSource>; 2]>>,
     pub(crate) borrowed_secondary: Option<Vec<crate::layout::panel::BorrowedSecondaryAxis>>,
+    pub(crate) secondary_axes: Option<Vec<crate::elements::projection::CapturedSecondaryAxis>>,
 }
 
 /// Semantic kind of one renderer-resolved axis domain.
@@ -1012,6 +1013,7 @@ impl PlotRenderResult {
             primary_context: None,
             borrowed_axes: None,
             borrowed_secondary: None,
+            secondary_axes: None,
         }
     }
 

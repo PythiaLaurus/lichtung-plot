@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 use crate::coordinates::AxisRef;
 use crate::data::{GroupKey, InstanceId};
 use crate::elements::drawn_store::HiddenMember;
-use crate::elements::projection::PanelProjectionMetadata;
+use crate::elements::projection::{CapturedSecondaryProjection, PanelProjectionMetadata};
 use crate::elements::{
     ElementRef, ElementRole, ElementSelection, ElementSide, LayerSlot, MemberKey, Path2D,
 };
@@ -684,14 +684,238 @@ impl CapturedPanelProjection {
             })
     }
 
-    pub(crate) fn project_data_pair_css(
+    #[expect(
+        clippy::too_many_lines,
+        reason = "prevalidates primary, converted and independent secondary coordinates without callbacks"
+    )]
+    fn prepare_data_side<'a>(
+        &'a self,
+        side: usize,
+        coordinate: &crate::coordinates::DataCoordinate,
+        selected: Option<&AxisRef>,
+        axis_name: &str,
+    ) -> Result<PreparedMath<'a>> {
+        use crate::coordinates::time::TemporalKind;
+        use crate::text::position::DataValue;
+        let default = if side == 0 { AxisRef::X } else { AxisRef::Y };
+        let axis = selected.unwrap_or(&default);
+        let axis_side = if side == 0 {
+            crate::layout::AxisSide::Bottom
+        } else {
+            crate::layout::AxisSide::Left
+        };
+        match axis {
+            AxisRef::X if side == 0 => {
+                let value = self.resolve_data_side(side, coordinate, axis_name)?;
+                self.projection
+                    .0
+                    .precheck_axis_value(axis_side, value, axis_name)?;
+                Ok(PreparedMath::Primary(value))
+            }
+            AxisRef::Y if side == 1 => {
+                let value = self.resolve_data_side(side, coordinate, axis_name)?;
+                self.projection
+                    .0
+                    .precheck_axis_value(axis_side, value, axis_name)?;
+                Ok(PreparedMath::Primary(value))
+            }
+            AxisRef::Secondary { side: sec_side, .. } => {
+                if sec_side.is_horizontal() != (side == 0) {
+                    return Err(Error::Data(
+                        format!(
+                            "project {axis_name}: selected secondary axis {axis:?} has the wrong orientation"
+                        )
+                        .into(),
+                    ));
+                }
+                let entry = self
+                    .metadata
+                    .secondary
+                    .iter()
+                    .find(|entry| &entry.axis == axis)
+                    .ok_or_else(|| {
+                        Error::Data(
+                            format!(
+                                "project {axis_name}: panel {:?} has no frozen secondary axis {axis:?}",
+                                self.panel
+                            )
+                            .into(),
+                        )
+                    })?;
+                match &entry.projection {
+                    CapturedSecondaryProjection::Converted { transform } => {
+                        if matches!(self.axis_kinds[side], PanelAxisKind::Unprojected) {
+                            return Err(Error::Data(
+                                format!(
+                                    "panel {:?} has no scientific {axis_name} projection",
+                                    self.panel
+                                )
+                                .into(),
+                            ));
+                        }
+                        if matches!(self.axis_kinds[side], PanelAxisKind::Categorical) {
+                            return Err(Error::Data(
+                                format!(
+                                    "project {axis_name}: converted secondary axis {axis:?} requires a continuous primary axis"
+                                )
+                                .into(),
+                            ));
+                        }
+                        self.projection
+                            .0
+                            .precheck_primary_axis(axis_side, axis_name)?;
+                        let secondary = match &coordinate.0 {
+                            DataValue::Numeric(value) => value.get(),
+                            _ => {
+                                return Err(Error::Data(
+                                    format!(
+                                        "project {axis_name}: expected finite numeric coordinate matching the converted secondary axis"
+                                    )
+                                    .into(),
+                                ));
+                            }
+                        };
+                        Ok(PreparedMath::Converted {
+                            transform,
+                            secondary,
+                        })
+                    }
+                    CapturedSecondaryProjection::Independent {
+                        scale,
+                        mapping,
+                        breaks,
+                        temporal,
+                    } => {
+                        self.projection
+                            .0
+                            .precheck_scaled_mapping(mapping, axis_name)?;
+                        if let Some(temporal) = temporal {
+                            let raw = match (&coordinate.0, temporal.kind) {
+                                (DataValue::Date(value), TemporalKind::Date) => {
+                                    i128::from(value.days_since_epoch())
+                                }
+                                (DataValue::Instant(value), TemporalKind::Instant) => {
+                                    value.unix_ns()
+                                }
+                                (DataValue::Duration(value), TemporalKind::Duration) => {
+                                    value.nanoseconds()
+                                }
+                                _ => {
+                                    return Err(Error::Data(
+                                        format!(
+                                            "project {axis_name}: expected {} coordinate matching the actual temporal axis",
+                                            temporal.kind.label()
+                                        )
+                                        .into(),
+                                    ));
+                                }
+                            };
+                            let display = temporal.to_display(raw)?;
+                            if breaks.iter().any(|b| b.contains_open(display)) {
+                                return Err(Error::Data(
+                                    format!(
+                                        "project {axis_name}: secondary coordinate {display} lies inside an open axis break"
+                                    )
+                                    .into(),
+                                ));
+                            }
+                            Ok(PreparedMath::Independent {
+                                scale,
+                                mapping,
+                                input: IndependentInput::TemporalDisplay(display),
+                            })
+                        } else {
+                            let value = match &coordinate.0 {
+                                DataValue::Numeric(value) => value.get(),
+                                _ => {
+                                    return Err(Error::Data(
+                                        format!(
+                                            "project {axis_name}: expected finite numeric coordinate matching the actual secondary axis"
+                                        )
+                                        .into(),
+                                    ));
+                                }
+                            };
+                            if breaks.iter().any(|b| b.contains_open(value)) {
+                                return Err(Error::Data(
+                                    format!(
+                                        "project {axis_name}: secondary coordinate {value} lies inside an open axis break"
+                                    )
+                                    .into(),
+                                ));
+                            }
+                            Ok(PreparedMath::Independent {
+                                scale,
+                                mapping,
+                                input: IndependentInput::Numeric(value),
+                            })
+                        }
+                    }
+                }
+            }
+            _ => Err(Error::Data(
+                format!("project {axis_name}: invalid scientific axis selection {axis:?}").into(),
+            )),
+        }
+    }
+
+    fn apply_prepared_math(
         &self,
-        x_coord: &crate::coordinates::DataCoordinate,
-        y_coord: &crate::coordinates::DataCoordinate,
-    ) -> Result<(f64, f64)> {
-        let x = self.resolve_data_side(0, x_coord, "x-axis")?;
-        let y = self.resolve_data_side(1, y_coord, "y-axis")?;
-        let (px, py_up) = self.projection.0.try_project(x, y)?;
+        side: usize,
+        prepared: PreparedMath<'_>,
+        axis_name: &str,
+    ) -> Result<f64> {
+        let axis_side = if side == 0 {
+            crate::layout::AxisSide::Bottom
+        } else {
+            crate::layout::AxisSide::Left
+        };
+        match prepared {
+            PreparedMath::Primary(value) => self.projection.0.try_project_axis(axis_side, value),
+            PreparedMath::Converted {
+                transform,
+                secondary,
+            } => {
+                let primary = transform.inverse(secondary).map_err(|error| {
+                    error.with_prefix(&format!("project {axis_name} secondary inverse"))
+                })?;
+                self.projection.0.try_project_axis(axis_side, primary)
+            }
+            PreparedMath::Independent {
+                scale,
+                mapping,
+                input,
+            } => {
+                let scaled = match input {
+                    IndependentInput::Numeric(value) => scale.forward(value).map_err(|error| {
+                        error.with_prefix(&format!("project {axis_name} secondary scale"))
+                    })?,
+                    IndependentInput::TemporalDisplay(display) => display,
+                };
+                self.projection
+                    .0
+                    .try_project_scaled_mapping(axis_side, mapping, scaled, axis_name)
+            }
+        }
+    }
+
+    fn ensure_separable_secondary(
+        &self,
+        x_axis: Option<&AxisRef>,
+        y_axis: Option<&AxisRef>,
+    ) -> Result<()> {
+        let secondary = matches!(x_axis, Some(AxisRef::Secondary { .. }))
+            || matches!(y_axis, Some(AxisRef::Secondary { .. }));
+        if secondary && self.projection.0.has_custom_coordinates() {
+            return Err(Error::Data(
+                "PlacePoint::project secondary axes cannot be used with joint non-separable 2D coordinate projections"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn finish_css(&self, px: f64, py_up: f64) -> Result<(f64, f64)> {
         let css_y = self.root_size.1 - py_up;
         if !px.is_finite() || !css_y.is_finite() {
             return Err(Error::Data(
@@ -701,24 +925,129 @@ impl CapturedPanelProjection {
         Ok((px, css_y))
     }
 
+    pub(crate) fn project_data_pair_css(
+        &self,
+        x_coord: &crate::coordinates::DataCoordinate,
+        y_coord: &crate::coordinates::DataCoordinate,
+        x_axis: Option<&AxisRef>,
+        y_axis: Option<&AxisRef>,
+    ) -> Result<(f64, f64)> {
+        fn primary(selected: Option<&AxisRef>, side: usize) -> bool {
+            match selected {
+                None => true,
+                Some(AxisRef::X) if side == 0 => true,
+                Some(AxisRef::Y) if side == 1 => true,
+                _ => false,
+            }
+        }
+        if primary(x_axis, 0) && primary(y_axis, 1) {
+            let x = self.resolve_data_side(0, x_coord, "x-axis")?;
+            let y = self.resolve_data_side(1, y_coord, "y-axis")?;
+            let (px, py_up) = self.projection.0.try_project(x, y)?;
+            return self.finish_css(px, py_up);
+        }
+        self.ensure_separable_secondary(x_axis, y_axis)?;
+        let prepared_x = self.prepare_data_side(0, x_coord, x_axis, "x-axis")?;
+        let prepared_y = self.prepare_data_side(1, y_coord, y_axis, "y-axis")?;
+        let px = self.apply_prepared_math(0, prepared_x, "x-axis")?;
+        let py_up = self.apply_prepared_math(1, prepared_y, "y-axis")?;
+        self.finish_css(px, py_up)
+    }
+
     pub(crate) fn project_position_css(
         &self,
         point: &crate::coordinates::DataPosition,
+        x_axis: Option<&AxisRef>,
+        y_axis: Option<&AxisRef>,
     ) -> Result<(f64, f64)> {
-        self.project_data_pair_css(point.get_x(), point.get_y())
+        self.project_data_pair_css(point.get_x(), point.get_y(), x_axis, y_axis)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "preserves pure-primary mixed coordinates while prevalidating selected secondary axes"
+    )]
     pub(crate) fn project_text_coordinates_css(
         &self,
         x: &crate::text::TextCoordinate,
         y: &crate::text::TextCoordinate,
         original_viewport: crate::layout::Rect,
+        x_axis: Option<&AxisRef>,
+        y_axis: Option<&AxisRef>,
     ) -> Result<(f64, f64)> {
         use crate::layout::AxisSide;
         use crate::text::position::Coordinate;
 
+        fn primary(selected: Option<&AxisRef>, side: usize) -> bool {
+            match selected {
+                None => true,
+                Some(AxisRef::X) if side == 0 => true,
+                Some(AxisRef::Y) if side == 1 => true,
+                _ => false,
+            }
+        }
+        if !(primary(x_axis, 0) && primary(y_axis, 1)) {
+            self.ensure_separable_secondary(x_axis, y_axis)?;
+            let panel_box =
+                if matches!(&x.0, Coordinate::Panel(_)) || matches!(&y.0, Coordinate::Panel(_)) {
+                    let (x0, x1, y0, y1) = self.projection.0.pixel_box();
+                    if ![x0, x1, y0, y1].into_iter().all(f64::is_finite) || x1 <= x0 || y1 <= y0 {
+                        return Err(Error::Data("panel has an invalid projection box".into()));
+                    }
+                    Some((x0, x1, y0, y1))
+                } else {
+                    None
+                };
+            let prepared_x = match &x.0 {
+                Coordinate::Data(dx) => {
+                    PreparedTextCoordinate::Data(self.prepare_data_side(0, dx, x_axis, "x-axis")?)
+                }
+                Coordinate::Panel(frac) => {
+                    let (x0, x1, _, _) = panel_box.expect("validated panel box");
+                    PreparedTextCoordinate::Css(x0 + frac.get() * (x1 - x0))
+                }
+                Coordinate::Figure(frac) => PreparedTextCoordinate::Css(
+                    original_viewport.left() + frac.get() * original_viewport.width(),
+                ),
+            };
+            let prepared_y = match &y.0 {
+                Coordinate::Data(dy) => {
+                    PreparedTextCoordinate::Data(self.prepare_data_side(1, dy, y_axis, "y-axis")?)
+                }
+                Coordinate::Panel(frac) => {
+                    let (_, _, y0, y1) = panel_box.expect("validated panel box");
+                    let py_up = y0 + frac.get() * (y1 - y0);
+                    PreparedTextCoordinate::Css(self.root_size.1 - py_up)
+                }
+                Coordinate::Figure(frac) => PreparedTextCoordinate::Css(
+                    original_viewport.top() + (1.0 - frac.get()) * original_viewport.height(),
+                ),
+            };
+            let css_x = match prepared_x {
+                PreparedTextCoordinate::Data(prepared) => {
+                    self.apply_prepared_math(0, prepared, "x-axis")?
+                }
+                PreparedTextCoordinate::Css(value) => value,
+            };
+            let css_y = match prepared_y {
+                PreparedTextCoordinate::Data(prepared) => {
+                    let py_up = self.apply_prepared_math(1, prepared, "y-axis")?;
+                    self.root_size.1 - py_up
+                }
+                PreparedTextCoordinate::Css(value) => value,
+            };
+            if !css_x.is_finite() || !css_y.is_finite() {
+                return Err(Error::Data(
+                    "projected placement coordinates are not finite".into(),
+                ));
+            }
+            return Ok((css_x, css_y));
+        }
+
         match (&x.0, &y.0) {
-            (Coordinate::Data(dx), Coordinate::Data(dy)) => self.project_data_pair_css(dx, dy),
+            (Coordinate::Data(dx), Coordinate::Data(dy)) => {
+                self.project_data_pair_css(dx, dy, x_axis, y_axis)
+            }
             (Coordinate::Data(_), _) | (_, Coordinate::Data(_))
                 if self.projection.0.has_custom_coordinates() =>
             {
@@ -777,6 +1106,29 @@ impl CapturedPanelProjection {
             }
         }
     }
+}
+
+enum PreparedMath<'a> {
+    Primary(f64),
+    Converted {
+        transform: &'a crate::coordinates::UnitTransform,
+        secondary: f64,
+    },
+    Independent {
+        scale: &'a crate::coordinates::AxisScale,
+        mapping: &'a crate::layout::panel::BorrowedAxisMapping,
+        input: IndependentInput,
+    },
+}
+
+enum IndependentInput {
+    Numeric(f64),
+    TemporalDisplay(f64),
+}
+
+enum PreparedTextCoordinate<'a> {
+    Data(PreparedMath<'a>),
+    Css(f64),
 }
 
 impl std::panic::RefUnwindSafe for DrawnRegistry {}

@@ -2,10 +2,15 @@ use super::assets::sample;
 use super::*;
 use lichtung_plot::{
     composition::{ComposeOptions, Composite, ImageAsset, ImageRendering, ObjectFit, Placement},
-    coordinates::{AxisScale, Coordinates, DataCoordinate},
+    coordinates::{
+        AxisInterval, AxisRef, AxisScale, AxisSide, Coordinates, DataCoordinate, SecondaryAxis,
+        UnitTransform,
+    },
+    data::{Date, LocalTimestamp, TimeValues, TimeZone, Timestamp},
+    elements::Overlay,
     layout::{Anchor, PaintRole, PanelPath, PlacePoint, RectRef},
     output::Format,
-    recipe::Bindings,
+    recipe::{Bindings, Recipe},
     scales::AccentPalette,
     text::{TextCoordinate, TextPosition},
 };
@@ -525,5 +530,88 @@ fn joint_coordinates_reject_single_scientific_axis_mixed_with_fraction() -> lich
         output.compose([Placement::at(&green, PlacePoint::project(position)?)?]),
         Err(lichtung_plot::Error::Data(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn projected_secondary_axes_use_frozen_mapping() -> lichtung_plot::Result<()> {
+    let green = image(6, 6, [0, 255, 0, 255]);
+    let values = |name| NumericValues::new(name, [0., 10.]);
+    let sec_x = SecondaryAxis::independent(AxisSide::Top)
+        .limits(1., 10000.)?
+        .scale(AxisScale::Log10)?
+        .reversed(true)?
+        .breaks([AxisInterval::open(10., 100.)?])?;
+    let sec_y = SecondaryAxis::converted(AxisSide::Right, UnitTransform::affine(2., 1.)?)?;
+    let out = Plot::scatter(values("x"), values("y"))
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .secondary_axis(sec_x)?
+        .secondary_axis(sec_y)?
+        .size(420, 300)
+        .render()?;
+    let area = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let (x_top, y_right) = (
+        AxisRef::secondary(AxisSide::Top, 0),
+        AxisRef::secondary(AxisSide::Right, 0),
+    );
+    let pin = PlacePoint::project((1000., 11.))?
+        .x_axis(x_top.clone())?
+        .y_axis(y_right.clone())?
+        .offset(2., -3.)?;
+    assert_eq!(pin.get_x_axis(), Some(&x_top));
+    assert_eq!(pin.get_y_axis(), Some(&y_right));
+    let comp = out.compose([Placement::at(&green, pin)?.anchor(Anchor::Center)])?;
+    let pixels = comp.pixels()?;
+    let px = area.left() + area.width() * 0.32 + 2.;
+    let py = area.top() + area.height() * 0.5 - 3.;
+    assert_eq!(sample(&pixels, px, py), [0, 255, 0, 255]);
+    let bad = PlacePoint::project((50., 5.))?.x_axis(x_top)?;
+    assert!(out.compose([Placement::at(&green, bad)?]).is_err());
+    Ok(())
+}
+
+#[test]
+fn projected_temporal_secondary_is_exact_and_roundtrips() -> lichtung_plot::Result<()> {
+    let green = image(6, 6, [0, 255, 0, 255]);
+    let zone = TimeZone::iana("America/New_York")?;
+    let day = Date::new(2024, 11, 3)?;
+    let at = |ns, fold| zone.resolve_local(LocalTimestamp::new(day, 1, 30, 0, ns)?, Some(fold));
+    let start = at(0, 0)?;
+    let end = Timestamp::from_unix_ns(start.unix_ns() + 100)?.with_zone(Some(zone.clone()))?;
+    let mid = at(13, 0)?;
+    let tv = TimeValues::new("t", [start.clone(), end.clone()])?;
+    let clock = Plot::line(tv, NumericValues::new("v", [0., 1.]))
+        .x_limits(start, end)
+        .x_reversed(true);
+    let values = |name| NumericValues::new(name, [0., 10.]);
+    let out = Plot::scatter(values("x"), values("y"))
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .overlay_with(clock, Overlay::default().x_axis(AxisSide::Top))?
+        .size(640, 420)
+        .render()?;
+    let area = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let pin = PlacePoint::project((mid, 5.))?.x_axis(AxisRef::secondary(AxisSide::Top, 0))?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("clock.toml");
+    let placement = Placement::at(&green, pin)?.anchor(Anchor::Center);
+    placement.get_recipe()?.write(&path)?;
+    let text = std::fs::read_to_string(&path)?;
+    assert!(
+        text.contains("x_axis") && text.contains("America/New_York") && text.contains("fold = 0")
+    );
+    let bindings = Bindings::new().bind("placement_0_asset", &green)?;
+    let items = Recipe::read(&path)?.placements_with(&bindings)?;
+    let px = area.left() + area.width() * (1. - 13. / 100.);
+    let py = area.top() + area.height() * 0.5;
+    assert_eq!(
+        sample(&out.compose(items)?.pixels()?, px, py),
+        [0, 255, 0, 255]
+    );
     Ok(())
 }

@@ -497,6 +497,8 @@ impl Placement {
         project: impl Fn(
             &crate::layout::ProjectedPosition,
             Option<&crate::layout::PanelPath>,
+            Option<&crate::coordinates::AxisRef>,
+            Option<&crate::coordinates::AxisRef>,
         ) -> Result<(f64, f64)>,
         parent_theme: Option<&crate::Theme>,
         base_report: Option<&crate::layout::LayoutReport>,

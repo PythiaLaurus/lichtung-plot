@@ -285,6 +285,8 @@ pub(super) enum PointTarget {
     Project {
         point: ProjectedPosition,
         panel: Option<super::PanelPath>,
+        x_axis: Option<AxisRef>,
+        y_axis: Option<AxisRef>,
     },
 }
 
@@ -342,6 +344,8 @@ impl PlacePoint {
             target: PointTarget::Project {
                 point: point.into_projected_position()?,
                 panel: None,
+                x_axis: None,
+                y_axis: None,
             },
             offset: (0., 0.),
         })
@@ -360,11 +364,91 @@ impl PlacePoint {
         }
     }
 
+    /// Select the horizontal scientific axis for a [`PlacePoint::project`] anchor.
+    ///
+    /// Accepts the primary `x` axis or a horizontal secondary axis (`bottom` or
+    /// `top`). Floating and vertical axes are rejected statically.
+    pub fn x_axis(self, axis: AxisRef) -> Result<Self> {
+        self.select_projected_axis(axis, true)
+    }
+
+    /// Select the vertical scientific axis for a [`PlacePoint::project`] anchor.
+    ///
+    /// Accepts the primary `y` axis or a vertical secondary axis (`left` or
+    /// `right`). Floating and horizontal axes are rejected statically.
+    pub fn y_axis(self, axis: AxisRef) -> Result<Self> {
+        self.select_projected_axis(axis, false)
+    }
+
+    fn select_projected_axis(mut self, axis: AxisRef, horizontal: bool) -> Result<Self> {
+        let name = if horizontal { "x_axis" } else { "y_axis" };
+        let PointTarget::Project { x_axis, y_axis, .. } = &mut self.target else {
+            return Err(Error::Data(
+                format!("PlacePoint::{name} is only valid on PlacePoint::project").into(),
+            ));
+        };
+        let slot = if horizontal { x_axis } else { y_axis };
+        match &axis {
+            AxisRef::Floating(_) => {
+                return Err(Error::Data(
+                    format!("PlacePoint::{name} requires a scientific axis, not a floating axis")
+                        .into(),
+                ));
+            }
+            AxisRef::X if !horizontal => {
+                return Err(Error::Data(
+                    format!(
+                        "PlacePoint::{name} axis has the wrong orientation; expected a vertical scientific axis"
+                    )
+                    .into(),
+                ));
+            }
+            AxisRef::Y if horizontal => {
+                return Err(Error::Data(
+                    format!(
+                        "PlacePoint::{name} axis has the wrong orientation; expected a horizontal scientific axis"
+                    )
+                    .into(),
+                ));
+            }
+            AxisRef::Secondary { side, .. } if side.is_horizontal() != horizontal => {
+                return Err(Error::Data(
+                    format!(
+                        "PlacePoint::{name} secondary axis has the wrong orientation; expected a {} secondary axis",
+                        if horizontal { "horizontal" } else { "vertical" }
+                    )
+                    .into(),
+                ));
+            }
+            AxisRef::X | AxisRef::Y | AxisRef::Secondary { .. } => {}
+        }
+        *slot = Some(axis);
+        Ok(self)
+    }
+
+    /// Inspect the explicit horizontal scientific axis selection, if any.
+    #[must_use]
+    pub fn get_x_axis(&self) -> Option<&AxisRef> {
+        match &self.target {
+            PointTarget::Project { x_axis, .. } => x_axis.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Inspect the explicit vertical scientific axis selection, if any.
+    #[must_use]
+    pub fn get_y_axis(&self) -> Option<&AxisRef> {
+        match &self.target {
+            PointTarget::Project { y_axis, .. } => y_axis.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Inspect the projected target coordinates and optional panel path, if any.
     #[must_use]
     pub fn projected_target(&self) -> Option<(&ProjectedPosition, Option<&super::PanelPath>)> {
         match &self.target {
-            PointTarget::Project { point, panel } => Some((point, panel.as_ref())),
+            PointTarget::Project { point, panel, .. } => Some((point, panel.as_ref())),
             _ => None,
         }
     }
@@ -384,13 +468,23 @@ impl PlacePoint {
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
-        project: &impl Fn(&ProjectedPosition, Option<&super::PanelPath>) -> Result<(f64, f64)>,
+        project: &impl Fn(
+            &ProjectedPosition,
+            Option<&super::PanelPath>,
+            Option<&AxisRef>,
+            Option<&AxisRef>,
+        ) -> Result<(f64, f64)>,
     ) -> Result<(f64, f64)> {
         let point = match &self.target {
             PointTarget::Absolute(point) => *point,
             PointTarget::On(reference, anchor) => anchor.point(rect(reference)?)?,
             PointTarget::Axes(x, y) => (x.resolve(rect)?, y.resolve(rect)?),
-            PointTarget::Project { point, panel } => project(point, panel.as_ref())?,
+            PointTarget::Project {
+                point,
+                panel,
+                x_axis,
+                y_axis,
+            } => project(point, panel.as_ref(), x_axis.as_ref(), y_axis.as_ref())?,
         };
         finite_point((point.0 + self.offset.0, point.1 + self.offset.1))
     }
@@ -436,7 +530,12 @@ impl BoxTarget {
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
-        project: &impl Fn(&ProjectedPosition, Option<&super::PanelPath>) -> Result<(f64, f64)>,
+        project: &impl Fn(
+            &ProjectedPosition,
+            Option<&super::PanelPath>,
+            Option<&AxisRef>,
+            Option<&AxisRef>,
+        ) -> Result<(f64, f64)>,
     ) -> Result<Rect> {
         let bounds = match &self.target {
             RectTarget::Absolute(rect) => *rect,
