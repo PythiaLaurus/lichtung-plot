@@ -206,7 +206,12 @@ pub(crate) fn capture_selected(
     verifier: &crate::font::canonical::SealedTextVerifier<'_>,
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
-    let (winning_panels, projection_index) = capture_winning_panel_projections(root, &plan)?;
+    let has_nested_slot_placements = root
+        .nested_canvases
+        .iter()
+        .any(|level| !level.canvas.slot_placements().is_empty());
+    let (winning_panels, projection_index) =
+        capture_winning_panel_projections(root, &plan, has_nested_slot_placements)?;
     {
         let mut guard = root
             .operation
@@ -217,13 +222,14 @@ pub(crate) fn capture_selected(
     }
     let report = crate::layout::LayoutReport::capture(root, &plan)?;
     let render_report = report.clone();
-    let needs_drawn_entries = root.nested_canvases.iter().any(|level| {
-        level
-            .canvas
-            .slot_placements()
-            .iter()
-            .any(crate::composition::Placement::needs_drawn_entries)
-    });
+    let needs_drawn_entries = has_nested_slot_placements
+        && root.nested_canvases.iter().any(|level| {
+            level
+                .canvas
+                .slot_placements()
+                .iter()
+                .any(crate::composition::Placement::needs_drawn_entries)
+        });
     let retained_fonts = if needs_drawn_entries {
         Some(verifier.retain_fonts().map_err(Error::from)?)
     } else {
@@ -232,7 +238,7 @@ pub(crate) fn capture_selected(
     let placement_context = crate::canvas::CapturedSlotPlacementContext::new(
         &render_report,
         &winning_panels,
-        &projection_index,
+        projection_index.as_ref(),
         retained_fonts.as_ref(),
     );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
@@ -270,10 +276,11 @@ pub(crate) fn capture_selected(
 fn capture_winning_panel_projections(
     root: &Root<'_>,
     plan: &MeasuredOwnedPlan,
+    build_projection_index: bool,
 ) -> Result<
     (
         std::sync::Arc<[crate::elements::drawn::CapturedPanelProjection]>,
-        crate::elements::drawn::ProjectionIndex,
+        Option<crate::elements::drawn::ProjectionIndex>,
     ),
     Error,
 > {
@@ -283,23 +290,27 @@ fn capture_winning_panel_projections(
 
     fn push_panel(
         panels: &mut Vec<CapturedPanelProjection>,
-        panel_levels: &mut Vec<usize>,
+        panel_levels: &mut Option<Vec<usize>>,
         level_id: usize,
         panel: CapturedPanelProjection,
     ) -> Result<(), Error> {
         if panels.len() == panels.capacity() {
             let additional = panels.len().max(8);
             crate::data::source::reserve_source(panels, additional)?;
-            crate::data::source::reserve_source(panel_levels, additional)?;
+            if let Some(levels) = panel_levels.as_mut() {
+                crate::data::source::reserve_source(levels, additional)?;
+            }
         }
         panels.push(panel);
-        panel_levels.push(level_id);
+        if let Some(levels) = panel_levels.as_mut() {
+            levels.push(level_id);
+        }
         Ok(())
     }
 
     let root_size = plan.size.layout_dimensions()?;
     let mut panels = Vec::new();
-    let mut panel_levels = Vec::new();
+    let mut panel_levels = build_projection_index.then(Vec::new);
     let mut push_plot = |level_id: usize, plot: &MeasuredPlotPlan| -> Result<(), Error> {
         let registered = root.plot(&plot.plot_id)?;
         let root_id = plot.result.primary_context.as_ref().map_or_else(
@@ -377,24 +388,51 @@ fn capture_winning_panel_projections(
             canvas.visit_plots(&mut push_plot)?;
         }
     }
-    let parents = canvas_level_parents(root);
     let panels: std::sync::Arc<[CapturedPanelProjection]> = panels.into();
+    let Some(panel_levels) = panel_levels else {
+        return Ok((panels, None));
+    };
+    let parents = canvas_level_parents(root)?;
     let index = ProjectionIndex::new(&panels, &panel_levels, parents.len(), &parents)?;
-    Ok((panels, index))
+    Ok((panels, Some(index)))
 }
 
-fn canvas_level_parents(root: &Root<'_>) -> Vec<Option<usize>> {
-    let mut parents = vec![None; root.nested_canvases.len() + 1];
-    let mut stack = vec![(&root.canvas_children[..], 0_usize)];
-    while let Some((children, parent)) = stack.pop() {
-        for &child in children.iter().flatten() {
-            if let Some(slot) = parents.get_mut(child + 1) {
-                *slot = Some(parent);
-            }
-            stack.push((&root.nested_canvases[child].children, child + 1));
+fn canvas_level_parents(root: &Root<'_>) -> Result<Vec<Option<usize>>, Error> {
+    let len = root
+        .nested_canvases
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("Canvas level count overflowed".into()))?;
+    let mut parents = Vec::new();
+    crate::layout::fit::reserve(&mut parents, len, "Canvas level parents")?;
+    crate::operation::checkpoint()?;
+    parents.resize(len, None);
+    for &child in root.canvas_children.iter().flatten() {
+        crate::operation::checkpoint()?;
+        let id = child
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("Canvas level id overflowed".into()))?;
+        *parents
+            .get_mut(id)
+            .ok_or_else(|| Error::Render("Canvas level id is outside its tree".into()))? = Some(0);
+    }
+    for level in &root.nested_canvases {
+        crate::operation::checkpoint()?;
+        if level.id >= len {
+            return Err(Error::Render("Canvas level id is outside its tree".into()));
+        }
+        for &child in level.children.iter().flatten() {
+            crate::operation::checkpoint()?;
+            let id = child
+                .checked_add(1)
+                .ok_or_else(|| Error::Render("Canvas level id overflowed".into()))?;
+            *parents
+                .get_mut(id)
+                .ok_or_else(|| Error::Render("Canvas level id is outside its tree".into()))? =
+                Some(level.id);
         }
     }
-    parents
+    Ok(parents)
 }
 
 fn panel_axis_kinds(

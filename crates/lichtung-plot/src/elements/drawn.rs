@@ -1099,6 +1099,14 @@ pub(crate) struct ProjectionIndex {
 }
 
 impl ProjectionIndex {
+    fn level_table<T: Clone>(len: usize, value: T, owner: &str) -> Result<Vec<T>> {
+        let mut table = Vec::new();
+        crate::layout::fit::reserve(&mut table, len, owner)?;
+        crate::operation::checkpoint()?;
+        table.resize(len, value);
+        Ok(table)
+    }
+
     pub(crate) fn new(
         panels: &[CapturedPanelProjection],
         panel_levels: &[usize],
@@ -1106,14 +1114,24 @@ impl ProjectionIndex {
         parents: &[Option<usize>],
     ) -> Result<Self> {
         let mut by_path = std::collections::HashMap::new();
+        crate::operation::checkpoint()?;
         by_path.try_reserve(panels.len()).map_err(|error| {
             Error::Render(format!("projection path index reservation: {error}").into())
         })?;
-        let mut subtree_count = vec![0_usize; level_count];
-        let mut subtree_first = vec![None; level_count];
-        let mut subtree_scientific_count = vec![0_usize; level_count];
-        let mut subtree_scientific_first = vec![None; level_count];
+        crate::operation::checkpoint()?;
+        let mut subtree_count =
+            Self::level_table(level_count, 0_usize, "projection subtree counts")?;
+        let mut subtree_first =
+            Self::level_table(level_count, None, "projection subtree first panels")?;
+        let mut subtree_scientific_count =
+            Self::level_table(level_count, 0_usize, "scientific projection subtree counts")?;
+        let mut subtree_scientific_first = Self::level_table(
+            level_count,
+            None,
+            "scientific projection subtree first panels",
+        )?;
         for (index, panel) in panels.iter().enumerate() {
+            crate::operation::checkpoint()?;
             let level = panel_levels.get(index).copied().unwrap_or(0);
             if level >= level_count {
                 return Err(Error::Render(
@@ -1139,6 +1157,7 @@ impl ProjectionIndex {
             }
         }
         for level in (1..level_count).rev() {
+            crate::operation::checkpoint()?;
             let Some(parent) = parents.get(level).copied().flatten() else {
                 continue;
             };

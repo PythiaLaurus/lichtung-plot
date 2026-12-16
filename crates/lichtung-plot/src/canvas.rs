@@ -110,7 +110,7 @@ struct PreparedCanvasSlotPlacement {
 pub(crate) struct CapturedSlotPlacementContext<'a> {
     pub(crate) report: &'a crate::layout::LayoutReport,
     pub(crate) panels: &'a [crate::elements::drawn::CapturedPanelProjection],
-    pub(crate) projections: &'a crate::elements::drawn::ProjectionIndex,
+    pub(crate) projections: Option<&'a crate::elements::drawn::ProjectionIndex>,
     fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
 }
 
@@ -118,7 +118,7 @@ impl<'a> CapturedSlotPlacementContext<'a> {
     pub(crate) fn new(
         report: &'a crate::layout::LayoutReport,
         panels: &'a [crate::elements::drawn::CapturedPanelProjection],
-        projections: &'a crate::elements::drawn::ProjectionIndex,
+        projections: Option<&'a crate::elements::drawn::ProjectionIndex>,
         fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
     ) -> Self {
         Self {
@@ -3944,6 +3944,9 @@ impl Canvas {
         }
         let prefix = scope.prefix_path();
         let level_id = scope.level_id();
+        let projections = context.projections.ok_or_else(|| {
+            Error::Render("nested Canvas slot placement projections missing".into())
+        })?;
         let root_canvas = match scope.root.source {
             RootSource::Canvas(canvas) => canvas,
             RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
@@ -3985,38 +3988,36 @@ impl Canvas {
                         ))
                     })
             };
-            let placed_content = if placement.needs_drawn_entries() {
-                let guard = scope
-                    .root
-                    .operation
-                    .drawn_collector
-                    .lock()
-                    .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
-                let fonts = context.fonts.ok_or_else(|| {
-                    Error::Render("nested drawn-ref placement is missing retained fonts".into())
-                })?;
-                let base = ScopedPlacementBase {
-                    report: context.report,
-                    prefix: &prefix,
-                    level_id,
-                    panels: context.panels,
-                    projections: context.projections,
-                    entries: Some(guard.entries()),
-                    fonts: Some(fonts),
-                };
-                prepare_with(&base)?
+            let guard = if placement.needs_drawn_entries() {
+                Some(
+                    scope
+                        .root
+                        .operation
+                        .drawn_collector
+                        .lock()
+                        .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?,
+                )
             } else {
-                let base = ScopedPlacementBase {
-                    report: context.report,
-                    prefix: &prefix,
-                    level_id,
-                    panels: context.panels,
-                    projections: context.projections,
-                    entries: None,
-                    fonts: None,
-                };
-                prepare_with(&base)?
+                None
             };
+            let entries = guard.as_ref().map(|guard| guard.entries());
+            let fonts = if entries.is_some() {
+                Some(context.fonts.ok_or_else(|| {
+                    Error::Render("nested drawn-ref placement is missing retained fonts".into())
+                })?)
+            } else {
+                None
+            };
+            let base = ScopedPlacementBase {
+                report: context.report,
+                prefix: &prefix,
+                level_id,
+                panels: context.panels,
+                projections,
+                entries,
+                fonts,
+            };
+            let placed_content = prepare_with(&base)?;
             if placed_content.is_empty() {
                 continue;
             }

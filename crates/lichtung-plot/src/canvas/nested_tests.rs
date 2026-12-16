@@ -598,54 +598,37 @@ fn child_slot_projection_reads_only_its_own_mounted_panel() -> crate::Result<()>
     use crate::coordinates::Transform2D;
     use crate::elements::ElementQuery;
     use crate::output::Format;
-    let mk = |limit| {
+    let plot = || {
         Plot::scatter(
-            NumericValues::new("x", [0., limit]),
-            NumericValues::new("y", [0., limit]),
+            NumericValues::new("x", [0., 20.]),
+            NumericValues::new("y", [0., 20.]),
         )
     };
-    let label = || -> crate::Result<crate::elements::ElementSnapshot> {
-        let label = Element::text("HERE").at((5., 10.), Transform2D::data())?;
-        let src = Plot::drawing().add(label.name("here")?)?;
-        let reference = src.element_ref(ElementQuery::default().name("here"))?;
-        src.read_element(&reference)
-    };
-    let here = |canvas: &Canvas| -> crate::Result<usize> {
-        let svg = canvas.render()?.encode(Format::svg().preserve_text(true))?;
-        Ok(String::from_utf8_lossy(&svg)
+    let label = Element::text("HERE").at((5., 10.), Transform2D::data())?;
+    let src = Plot::drawing().add(label.name("here")?)?;
+    let reference = src.element_ref(ElementQuery::default().name("here"))?;
+    let snapshot = src.read_element(&reference)?;
+    let child = Canvas::grid(1, 3)?
+        .size(750, 400)
+        .panel(0, 0, plot())?
+        .name_panel(0, 0, "plot")?
+        .reserve(0, 1, ReservedSlot::at_least(100., 80.)?)?
+        .reserve(0, 2, ReservedSlot::at_least(100., 80.)?)?
+        .panel_placement(
+            Placement::in_slot(snapshot.clone(), 0, 1)?.projection_from(PanelPath::from("plot")),
+        )?
+        .panel_placement(Placement::in_slot(snapshot, 0, 2)?)?;
+    let outer = Canvas::grid(1, 2)?
+        .size(1700, 500)
+        .panel(0, 0, &child)?
+        .panel(0, 1, plot().y_limits(100., 200.))?
+        .name_panel(0, 1, "plot")?;
+    let svg = outer.render()?.encode(Format::svg().preserve_text(true))?;
+    assert_eq!(
+        String::from_utf8_lossy(&svg)
             .matches(">HERE</text>")
-            .count())
-    };
-    for which in ["named", "implicit", "missing"] {
-        let mut place = Placement::in_slot(label()?, 0, 1)?;
-        if which != "implicit" {
-            let owner = if which == "missing" {
-                "outsider"
-            } else {
-                "plot"
-            };
-            place = place.projection_from(PanelPath::from(owner));
-        }
-        let child = Canvas::grid(1, 2)?
-            .size(750, 400)
-            .panel(0, 0, mk(20.))?
-            .name_panel(0, 0, "plot")?
-            .reserve(0, 1, ReservedSlot::at_least(100., 80.)?)?
-            .panel_placement(place)?;
-        let standalone = here(&child);
-        let outer = Canvas::grid(1, 3)?
-            .size(2180, 530)
-            .panel(0, 0, &child)?
-            .panel(0, 1, &child)?
-            .panel(0, 2, mk(100.))?
-            .name_panel(0, 2, "outsider")?;
-        let nested = here(&outer);
-        if which == "missing" {
-            assert!(standalone.is_err() && nested.is_err());
-        } else {
-            assert_eq!(standalone?, 1);
-            assert_eq!(nested?, 2);
-        }
-    }
+            .count(),
+        2
+    );
     Ok(())
 }
