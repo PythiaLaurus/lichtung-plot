@@ -8,12 +8,14 @@ use pyo3::exceptions::{PyMemoryError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString};
 
+mod component;
 mod context;
 mod gc;
 mod interpreter;
 mod operation;
 mod scope;
 
+pub(crate) use component::attach_component_layout;
 pub(crate) use context::PyNumericOperand;
 pub(crate) use gc::CallbackHolder;
 pub(crate) use operation::with_operation;
@@ -646,5 +648,6 @@ pub(crate) fn legend_build_function(
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CallbackHolder>()?;
+    component::register(module)?;
     context::register(module)
 }

@@ -381,30 +381,15 @@ impl PyDiagnostic {
                 },
             )?
             .into_any(),
-            DiagnosticKind::LayoutConflict { reason } => {
-                let parts = reason
-                    .address
-                    .segments()
-                    .map(|segment| {
-                        Py::new(
-                            py,
-                            PyAddressSegment {
-                                role: address_object(py, segment.role)?,
-                                slot_index: segment.slot_index,
-                            },
-                        )
-                    })
-                    .collect::<PyResult<Vec<_>>>()?;
-                Py::new(
-                    py,
-                    PyLayoutConflict {
-                        kind: fit_object(py, reason.kind)?,
-                        address: PyTuple::new(py, parts)?.unbind(),
-                        ordinal: reason.ordinal,
-                    },
-                )?
-                .into_any()
-            }
+            DiagnosticKind::LayoutConflict { reason } => Py::new(
+                py,
+                PyLayoutConflict {
+                    kind: fit_object(py, reason.kind)?,
+                    address: address_segments(py, &reason.address)?,
+                    ordinal: reason.ordinal,
+                },
+            )?
+            .into_any(),
             DiagnosticKind::Unrepresentable {
                 face_sha256,
                 face_index,
@@ -720,6 +705,7 @@ fn address_object(py: Python<'_>, value: AddressRole) -> PyResult<Py<PyAny>> {
         AddressRole::CanvasRowTitle => "canvas_row_title",
         AddressRole::CanvasRangeGroup => "canvas_range_group",
         AddressRole::CanvasCell => "canvas_cell",
+        AddressRole::CanvasFreePanel => "canvas_free_panel",
         AddressRole::FacetHeader => "facet_header",
         AddressRole::FacetRowTitle => "facet_row_title",
         AddressRole::FacetRangeGroup => "facet_range_group",
@@ -779,12 +765,32 @@ fn address_object(py: Python<'_>, value: AddressRole) -> PyResult<Py<PyAny>> {
         AddressRole::PreferenceMetric => "preference_metric",
         AddressRole::Text => "text",
         AddressRole::Glyph => "glyph",
+        AddressRole::ComponentChild => "component_child",
         _ => return Err(PyTypeError::new_err("unsupported native AddressRole")),
     };
     enum_member(py, MODULE, "AddressRole", name)
 }
 
-fn fit_object(py: Python<'_>, value: FitKind) -> PyResult<Py<PyAny>> {
+pub(crate) fn address_segments(
+    py: Python<'_>,
+    address: &lichtung_plot::errors::ComponentAddress,
+) -> PyResult<Py<PyTuple>> {
+    let parts = address
+        .segments()
+        .map(|segment| {
+            Py::new(
+                py,
+                PyAddressSegment {
+                    role: address_object(py, segment.role)?,
+                    slot_index: segment.slot_index,
+                },
+            )
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(PyTuple::new(py, parts)?.unbind())
+}
+
+pub(crate) fn fit_object(py: Python<'_>, value: FitKind) -> PyResult<Py<PyAny>> {
     let name = match value {
         FitKind::Constraint => "constraint",
         FitKind::Text => "text",
@@ -797,6 +803,30 @@ fn fit_object(py: Python<'_>, value: FitKind) -> PyResult<Py<PyAny>> {
         _ => return Err(PyTypeError::new_err("unsupported native FitKind")),
     };
     enum_member(py, MODULE, "FitKind", name)
+}
+
+pub(crate) fn parse_fit_kind(value: &Bound<'_, PyAny>) -> PyResult<FitKind> {
+    let py = value.py();
+    let enum_cls = py.import(MODULE)?.getattr("FitKind")?;
+    if !value.is_instance(&enum_cls)? {
+        return Err(PyTypeError::new_err(
+            "fit kind must be a FitKind enum member",
+        ));
+    }
+    let raw = value.getattr("value")?.extract::<String>()?;
+    match raw.as_str() {
+        "constraint" => Ok(FitKind::Constraint),
+        "text" => Ok(FitKind::Text),
+        "tick" => Ok(FitKind::Tick),
+        "legend_or_guide" => Ok(FitKind::LegendOrGuide),
+        "track_or_residual" => Ok(FitKind::TrackOrResidual),
+        "overlay_collision" => Ok(FitKind::OverlayCollision),
+        "specialized_geometry" => Ok(FitKind::SpecializedGeometry),
+        "assigned_child" => Ok(FitKind::AssignedChild),
+        other => Err(PyTypeError::new_err(format!(
+            "unsupported FitKind member {other:?}"
+        ))),
+    }
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

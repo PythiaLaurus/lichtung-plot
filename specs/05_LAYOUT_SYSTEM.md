@@ -2579,6 +2579,31 @@ paths, portable recipes, `PathText` children, text inside nested groups, and
 nested responsive groups reject this declaration explicitly rather than
 treating it as an ordinary group.
 
+Python exposes the same native responsive component protocol through
+`Element.group(children).layout(layout)` and `lichtung_plot.layout`: the typing
+`Protocol` `ComponentLayout` (`intrinsic(ctx) -> Requirements` and
+`measure(ctx, constraints) -> ComponentPlan | ComponentFitMiss`), validated
+immutable `Requirements(hard, preferred, width_dependent=False)` and
+`Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`,
+opaque native `ComponentPlan` (`size`, `baseline`, `ink`, `clips`),
+`ComponentPlacement`, `ComponentFitMiss` (`kind`, `address`, `message`),
+scoped `ComponentIntrinsicContext` (`len(ctx)`, `child(i)`) and
+`ComponentMeasureContext` (`len(ctx)`, `child(i)`, `measure_child(i, constraints)`,
+`place(i, position)`, `miss(kind, message)`, `miss_child(i, kind, message)`,
+`check_size(size)` — pre-checking size and constraints to return `None`, a
+`ComponentFitMiss`, or a data error without building a plan — and
+`finish(size, placements)`), and built-in `BadgeLayout()`. Built-in
+`BadgeLayout()` attaches directly without Python callback roots and also
+implements `intrinsic`/`measure` natively when composed inside custom layouts.
+User-defined `ComponentLayout` objects are held in GC-traversed callback roots
+on `Element` and `Canvas` panels (released on `.layout(...)` replacement,
+`Canvas.panel(..., overwrite=True)` or branch deletion, and never retained or
+re-invoked by frozen `Output` or `PickFrame`). Scoped contexts are valid only
+during their synchronous callback on the originating thread and interpreter,
+reject expired, cross-thread and reentrant borrows, reject foreign or stale
+plans, misses and placements natively, preserve original Python exceptions
+without side effects, and remain limited to standalone local `Canvas` groups.
+
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.
 Validate the whole footprint before insertion, rejecting overlap with any

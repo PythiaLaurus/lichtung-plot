@@ -35,6 +35,7 @@ pub(super) enum CallbackKind {
     CustomElement,
     LegendBuild,
     Normalization,
+    ComponentLayout,
 }
 
 pub(super) struct CallbackSite(String);
@@ -89,6 +90,10 @@ impl CallbackSite {
 
     pub(super) fn normalization(direction: &'static str) -> Self {
         Self(format!("custom normalization {direction}"))
+    }
+
+    pub(super) fn component_layout(method: &'static str) -> Self {
+        Self(format!("ComponentLayout.{method}"))
     }
 }
 

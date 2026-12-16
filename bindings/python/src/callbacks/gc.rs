@@ -98,6 +98,25 @@ impl CallbackHolder {
     }
 }
 
+pub(super) fn object_holder(
+    py: Python<'_>,
+    object: &Bound<'_, PyAny>,
+) -> PyResult<(Weak<CallbackCell>, Py<CallbackHolder>)> {
+    let cell = Arc::new(CallbackCell {
+        interpreter: interpreter::current(py)?,
+        callable: Mutex::new(Some(object.clone().unbind())),
+    });
+    let target = Arc::downgrade(&cell);
+    let holder = Py::new(
+        py,
+        CallbackHolder {
+            cell,
+            projection_identity: OnceLock::new(),
+        },
+    )?;
+    Ok((target, holder))
+}
+
 pub(super) fn holder(
     py: Python<'_>,
     callable: &Bound<'_, PyAny>,
@@ -109,17 +128,7 @@ pub(super) fn holder(
     roots
         .try_reserve(1)
         .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-    let cell = Arc::new(CallbackCell {
-        interpreter: interpreter::current(py)?,
-        callable: Mutex::new(Some(callable.clone().unbind())),
-    });
-    let target = Arc::downgrade(&cell);
-    roots.push(Py::new(
-        py,
-        CallbackHolder {
-            cell,
-            projection_identity: OnceLock::new(),
-        },
-    )?);
+    let (target, holder) = object_holder(py, callable)?;
+    roots.push(holder);
     Ok((target, roots))
 }

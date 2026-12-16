@@ -211,3 +211,34 @@ def test_operation_releases_last_pin_before_returning_original_extraction_error(
         plot.render()
     assert events == ["fresh operation succeeded"]
     plot.render()
+
+
+def test_component_layout_replace_and_frozen_cycle_release() -> None:
+    from lichtung_plot import Element
+    from lichtung_plot.layout import BadgeLayout
+
+    class CyclicBadge:
+        def __init__(self, owner=None): self.owner = owner
+        def intrinsic(self, ctx): return BadgeLayout().intrinsic(ctx)
+        def measure(self, ctx, constraints): return BadgeLayout().measure(ctx, constraints)
+
+    def build_replaced():
+        old = CyclicBadge()
+        first = Element.group([Element.rect(0.0, 0.0, 12.0, 8.0)]).layout(old).name("badge")
+        old.owner = first
+        return first.layout(BadgeLayout()), weakref.ref(old)
+
+    def build_frozen():
+        canvas = Canvas.grid(1, 1)
+        layout = CyclicBadge(canvas)
+        canvas.panel(0, 0, Element.group([Element.rect(0.0, 0.0, 12.0, 8.0)]).layout(layout))
+        return canvas.render(), weakref.ref(canvas), weakref.ref(layout)
+
+    replaced, old_ref = build_replaced()
+    gc.collect()
+    assert old_ref() is None
+    del replaced
+    output, canvas_ref, layout_ref = build_frozen()
+    gc.collect()
+    assert canvas_ref() is None and layout_ref() is None
+    assert output.encode("svg", preserve_text=True).startswith(b"<svg")

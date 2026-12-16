@@ -1,8 +1,17 @@
 """Layout values and borrowed facet references."""
 
 from enum import Enum as _Enum
+from typing import Protocol as _Protocol
 
 from ._native import (
+    BadgeLayout,
+    ComponentFitMiss,
+    ComponentIntrinsicContext,
+    ComponentMeasureContext,
+    ComponentPlacement,
+    ComponentPlan,
+    Constraints,
+    Requirements,
     TextPanel,
     PanelPath,
     PanelSlot,
@@ -90,7 +99,29 @@ class PaintRole(_Enum):
     SHARED_LEGEND = "shared_legend"
     ROOT_PROSE = "root_prose"
 
+class ComponentLayout(_Protocol):
+    """Protocol for responsive local Element.group layouts."""
+
+    def intrinsic(self, ctx: ComponentIntrinsicContext, /) -> Requirements: ...
+
+    def measure(
+        self,
+        ctx: ComponentMeasureContext,
+        constraints: Constraints,
+        /,
+    ) -> ComponentPlan | ComponentFitMiss: ...
+
+
 __all__ = [
+    "BadgeLayout",
+    "ComponentFitMiss",
+    "ComponentIntrinsicContext",
+    "ComponentLayout",
+    "ComponentMeasureContext",
+    "ComponentPlacement",
+    "ComponentPlan",
+    "Constraints",
+    "Requirements",
     "TextPanel",
     "PanelPath",
     "PanelSlot",

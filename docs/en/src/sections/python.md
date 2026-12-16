@@ -94,6 +94,25 @@ authored or shared legends, headers/row titles, range/scale groups, fixed or
 frozen panels, Matrix/Marginal/faceted plots, chart `GridLines`, recipes and
 nested element access reject explicitly.
 
+`Element.group(children).layout(layout)` attaches a responsive component layout
+to a standalone local `Canvas` group (in a grid, split or free panel). Pass the
+built-in `layout.BadgeLayout()` or any user object satisfying the
+`layout.ComponentLayout` typing `Protocol` (`intrinsic(ctx)` returning
+`layout.Requirements(hard, preferred, width_dependent)` and
+`measure(ctx, constraints)` returning a native `layout.ComponentPlan` or
+`layout.ComponentFitMiss` via `ctx.child(i)`, `measure_child(i, constraints)`,
+`place(i, (x, y))`, `finish(size, placements)`, `miss` or `miss_child`, with
+`layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`).
+`ctx.check_size(size)` checks constraints before consuming placements.
+Measured plans keep real native `size`, `baseline`, `ink` and `clips`, and fit
+misses keep their actual `errors.AddressSegment` path. Contexts are valid only
+during that synchronous call on the originating thread; stale contexts and
+cross-host or cross-round plans/placements reject explicitly, original Python
+exceptions propagate unchanged, copies and overwrites manage callback roots
+independently, and frozen `Output` or `PickFrame` neither retain nor re-run the
+layout. Non-group elements, nested responsive groups, `PathText`, nested text,
+Plot layers/overlays, `LegendSymbol.build` and recipes reject responsive groups.
+
 `coordinates.Ticks.major(axis)` and `Ticks.minor(axis)` capture standalone
 major/minor tick bands (with `show_labels(bool)`) for Canvas panels.
 `coordinates.Axis.from_panel(path, axis)` borrows a placed Plot's primary

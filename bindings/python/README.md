@@ -145,6 +145,18 @@ projection roots. Use complete prefixed `PanelPath` values for nested
 nested-Canvas restrictions (including unsupported child content, recipes and
 nested element access) remain explicit errors.
 
+`Element.group(children).layout(layout)` attaches a responsive layout to a
+standalone local `Canvas` group (grid, split or free panel) using built-in
+`layout.BadgeLayout()` or any user object implementing the
+`layout.ComponentLayout` protocol (`intrinsic(ctx) -> Requirements`,
+`measure(ctx, constraints) -> ComponentPlan | ComponentFitMiss`). Contexts are
+valid only for that synchronous invocation on the originating thread, produce
+real native plans and addressed fit misses without Python re-simulation,
+preserve original Python exceptions, release on replacement/overwrite and are
+never retained or re-invoked by frozen `Output` or `PickFrame`. Non-groups,
+nested responsive groups, `PathText`, nested text, Plot layers/overlays,
+`LegendSymbol.build` and recipes reject responsive groups explicitly.
+
 `with Theme.context(theme): ...` sets the default for new figures in that
 Python context. Plot and Canvas expose separate `theme` and `default_theme`
 slots with matching getters; either can be cleared using `None`. A child

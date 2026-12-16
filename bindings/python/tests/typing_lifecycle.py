@@ -540,3 +540,30 @@ def series_key_contract(sc: Scatter, line: Line) -> None:
     sc.series_key(True)  # type: ignore[arg-type]
     line.overlay(sc, key=0)  # type: ignore[arg-type]
     LinePath.series_key  # type: ignore[attr-defined]
+
+
+def component_layout_contract() -> None:
+    from lichtung_plot import Element
+    from lichtung_plot.errors import AddressRole, FitKind
+    from lichtung_plot.layout import (
+        BadgeLayout, ComponentFitMiss, ComponentIntrinsicContext, ComponentLayout,
+        ComponentMeasureContext, ComponentPlan, Constraints, Requirements,
+    )
+    class CustomBadge:
+        def intrinsic(self, c: ComponentIntrinsicContext) -> Requirements:
+            return Requirements(c.child(0).hard, c.child(0).preferred, True)
+        def measure(self, c: ComponentMeasureContext, b: Constraints) -> ComponentPlan | ComponentFitMiss:
+            assert_type(c.miss(FitKind.CONSTRAINT, "miss"), ComponentFitMiss)
+            assert_type(c.check_size((12.0, 8.0)), ComponentFitMiss | None)
+            c.miss("constraint", "bad")  # type: ignore[arg-type]
+            return c.finish((12.0, 8.0), (c.place(0, (0.0, 0.0)),))
+    class BadReturn:
+        def intrinsic(self, c: ComponentIntrinsicContext) -> Requirements: return c.child(0)
+        def measure(self, c: ComponentMeasureContext, b: Constraints) -> None: return None
+    layouts: tuple[ComponentLayout, ComponentLayout] = (BadgeLayout(), CustomBadge())
+    group = Element.group([Element.rect(0.0, 0.0, 12.0, 8.0)])
+    assert_type(group.layout(layouts[0]).layout(layouts[1]), Element)
+    group.layout(BadReturn())  # type: ignore[arg-type]
+    ComponentPlan()  # type: ignore[call-arg]
+    ComponentFitMiss()  # type: ignore[call-arg]
+    _roles: tuple[AddressRole, AddressRole] = (AddressRole.COMPONENT_CHILD, AddressRole.CANVAS_FREE_PANEL)
