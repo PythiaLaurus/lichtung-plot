@@ -27,8 +27,23 @@ fn reserve_index_map<K: std::hash::Hash + Eq, V>(
     map: &mut HashMap<K, V>,
     owner: &str,
 ) -> Result<()> {
+    if map.len() < map.capacity() {
+        return Ok(());
+    }
     crate::operation::checkpoint()?;
-    map.try_reserve(1)
+    let additional = map.len().max(1);
+    map.try_reserve(additional)
+        .map_err(|error| Error::Render(format!("{owner} reservation: {error}").into()))
+}
+
+fn reserve_index_vec<T>(values: &mut Vec<T>, owner: &str) -> Result<()> {
+    if values.len() < values.capacity() {
+        return Ok(());
+    }
+    crate::operation::checkpoint()?;
+    let additional = values.len().max(1);
+    values
+        .try_reserve(additional)
         .map_err(|error| Error::Render(format!("{owner} reservation: {error}").into()))
 }
 
@@ -734,7 +749,7 @@ impl LayoutPathIndex {
         let mut levels = Vec::new();
         crate::layout::fit::reserve(&mut levels, canvas_levels.len(), "layout path levels")?;
         let mut trie = Vec::new();
-        crate::layout::fit::reserve(&mut trie, 1, "layout path trie nodes")?;
+        reserve_index_vec(&mut trie, "layout path trie nodes")?;
         trie.push(PathTrieNode::default());
         for (level_index, level) in canvas_levels.iter().enumerate() {
             crate::operation::checkpoint()?;
@@ -776,7 +791,7 @@ impl LayoutPathIndex {
                     child
                 } else {
                     reserve_index_map(&mut trie[node].children, "layout path trie children")?;
-                    crate::layout::fit::reserve(&mut trie, 1, "layout path trie nodes")?;
+                    reserve_index_vec(&mut trie, "layout path trie nodes")?;
                     let child = trie.len();
                     trie.push(PathTrieNode::default());
                     trie[node].children.insert(step.try_clone()?, child);
@@ -1142,6 +1157,7 @@ impl LayoutReport {
     }
 
     pub(crate) fn accept_paint(&mut self, mut batches: Vec<PaintBatch>) -> Result<()> {
+        self.index = Arc::default();
         batches.sort_by_key(|batch| (batch.buffer, batch.range.start));
         for pair in batches.windows(2) {
             if pair[0].buffer == pair[1].buffer && pair[0].range.end > pair[1].range.start {
@@ -1189,7 +1205,6 @@ impl LayoutReport {
         }
         self.paint_order = batches.into();
         self.boundaries = boundaries.into();
-        self.index = Arc::default();
         Ok(())
     }
 
