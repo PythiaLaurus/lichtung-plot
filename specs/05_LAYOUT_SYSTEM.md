@@ -2907,7 +2907,9 @@ grid. Reports, text owners, pick records, paint batches, local
 transforms, global projections and fit failures use the full prefixed path or
 component address; a child's local `(0, 0)` is never treated as the root.
 Frozen projection lookup and inverse projection reuse the accepted global
-projection without re-running shared or projection callbacks.
+projection without replaying preparation, shared training or source data;
+projecting a new requested point evaluates only the necessary frozen
+transforms once.
 
 Nested Canvases intentionally reject unsupported structures at addition or
 preparation time instead of dropping them: authored legend panels, shared
@@ -3493,10 +3495,26 @@ qualified 04 `TextPosition::new(x, y)` mixed positions, or inspectable
 exposes exact readback through `PlacePoint::projected_target() ->
 Option<(&ProjectedPosition, Option<&PanelPath>)>`. Scientific coordinates
 resolve through the same frozen native base's captured winning scientific panel
-projection — honoring its actual panel, axis directions, scales (including
-nonlinear and custom transforms), axis breaks, and joint 2D coordinates without
+projection — honoring its actual panel, directions, scales (including
+nonlinear and custom transforms), breaks, and joint 2D coordinates without
 retraining, linear plot-area inversion, or secondary rendering — and then
-apply one signed CSS-pixel `offset` last. Numeric axes use their actual scale
+apply one signed CSS-pixel `offset` last. `x_axis` and `y_axis` optionally select
+a non-default scientific component for `project`: `x_axis` accepts the primary
+`x` axis or a horizontal secondary axis (`bottom`/`top`), and `y_axis` accepts
+the primary `y` axis or a vertical secondary axis (`left`/`right`). Floating
+axes, wrong-orientation axes and non-project points are rejected statically;
+`get_x_axis`/`get_y_axis` expose the explicit selections without changing the
+default primary path. The selected panel's captured secondary mappings come
+from its own winning native declarations (including multiple same-side indices
+and hidden declarations), independent of `Axis::from_panel` or picking: numeric
+independent axes use their frozen range, nonlinear scale, reversal and open
+breaks; temporal independent axes use exact prepared origin-relative time
+(including overlay-extended domains and preserved timezone/fold metadata); and
+converted axes apply the captured transform's inverse to the primary coordinate
+before the same primary scale, direction, window and break mapping. Joint
+non-separable coordinates reject secondary selections; both dimensions are
+prevalidated before any transform callback runs, and projecting a new point
+invokes only the necessary transforms once. Numeric axes use their actual scale
 and break projection; temporal axes accept exact `Date`, `Timestamp` (retaining
 nanoseconds and original timezone/fold metadata) and `Duration` values relative
 to the captured exact integer origin; categorical axes resolve exact original
@@ -3517,7 +3535,9 @@ axis's scale callback. `TextPosition::corner` is a text-annotation inset
 shorthand and is rejected explicitly by `PlacePoint::project`. The same
 captured panel metadata serves `PickFrame::project`/`project_in`, which still
 accept only complete scientific `IntoDataPosition` points; projection never
-builds a pick index, reruns callbacks or source data, or retains source tables.
+builds a pick index, replays preparation/training or retains source tables, and
+evaluates only the necessary forward or inverse transforms for the newly
+requested point.
 Omitting `panel` succeeds only when the base contains a unique real scientific
 panel — except pure `(figure_fraction, figure_fraction)` on a native base,
 which needs no panel selection when `panel` is omitted; an explicit `PanelPath`
@@ -3560,13 +3580,15 @@ the accumulated `(dx, dy)` CSS-pixel offset.
 
 Recipe capture preserves the existing rectangle-component field table, encodes a
 fixed component as a finite CSS-pixel scalar, and stores `PlacePoint::project`
-in the `{ project = ..., panel = ..., offset = ... }` form without
-pre-evaluating to a computed coordinate: `ProjectedPosition::Data` keeps the
-existing `project = [x, y]` array through the shared `DataCoordinate` codec,
-while `ProjectedPosition::Text` encodes `project = { x = ..., y = ... }`
+in the `{ project = ..., panel = ..., x_axis = ..., y_axis = ..., offset = ... }`
+form without pre-evaluating to a computed coordinate: `ProjectedPosition::Data`
+keeps the existing `project = [x, y]` array through the shared `DataCoordinate`
+codec, while `ProjectedPosition::Text` encodes `project = { x = ..., y = ... }`
 directly through the `TextPosition` coordinate codec (preserving exact raw
-types and rejecting `DataAreaCorner` strings); rebuilding or running the recipe
-re-resolves it against the bound base's frozen projection. Pure fixed axis
+types and rejecting `DataAreaCorner` strings). Like `panel`, `x_axis`/`y_axis`
+are written only for non-default scientific axes and use the shared `AxisRef`
+codec; rebuilding or running the recipe re-resolves it against the bound base's
+frozen projection. Pure fixed axis
 points use the canonical `xy` representation, while layout codec and schema
 remain projected from one native declaration source and round-trip with the same
 placement geometry.
