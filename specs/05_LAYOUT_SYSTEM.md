@@ -3966,20 +3966,39 @@ Numeric axes take the frozen display window; temporal axes reuse the donor's
 prepared kind, exact integer origin and divisor; categorical axes map exact
 original `RawKey` identities to captured donor slot centers and explicitly
 reject absent keys rather than aligning display text. Domain, temporal-kind
-and category-kind mismatches on either primary axis reject before callbacks.
+and category-kind mismatches on either selected axis reject before callbacks.
 Native family measurement reuses the attached-overlay preparation and
 category/time mapping paths; source-declaration axis titles, ticks, locators,
 formatters and private callbacks are not imported, and the frozen projection
-evaluates only the new points' necessary transforms. The same contract applies
-when `projection_from` selects an external `Output` supplier through the active
-placement base: supplier and target panel paths resolve independently, including
-root and child panels with the same name. Explicit and implicit provider
-resolution runs through the active placement base's current mounted subtree:
-nested Canvas child slot placements resolve relative to their own mount,
-multi-panel ambiguity rejects, and shared authored guide builds are preserved.
-This contract covers primary `x`/`y` scientific layer bindings;
-secondary-axis and other non-default axis projections remain outside this
-scope.
+evaluates only the new points' necessary transforms. Explicit and implicit
+provider resolution runs through the active placement base's current mounted
+subtree: nested Canvas child slot placements resolve relative to their own
+mount, multi-panel ambiguity rejects, and shared authored guide builds are
+preserved. The same contract applies when `projection_from` selects an
+external `Output` supplier through the active placement base: supplier and
+target panel paths resolve independently, including root and child panels with
+the same name.
+
+`Placement::x_axis(AxisRef)?` and `Placement::y_axis(AxisRef)?` select the
+content provider's actual horizontal and vertical scientific axes,
+independently of target `PlacePoint::project` axis selection. Floating axes,
+wrong orientation, responsive groups and non-scientific content reject
+statically. After provider resolution, the same selection call point serves
+`read_element` primary layers and authored `Layer`/`Element` content for both
+local and external frozen `Output` providers: primary axes, independent numeric
+and temporal secondary axes, and converted secondary axes retain the provider's
+frozen range, scale, direction, breaks, exact temporal kind/origin/divisor,
+category centers and positioned-series geometry; joint non-separable coordinate
+projections reject secondary selection. Static errors reject before custom
+callbacks, absent secondary indices and domain kind mismatches report
+explicitly, unselected axes still validate against their default primary
+selection, and content depending on only one data axis validates only that axis
+without running unused transforms. Conversion, scale, category, live transform
+and other required callbacks remain intact; content is never retrained, switched
+per point, given a fabricated scientific axis, or fitted to tight ink instead
+of the borrowed plot-area viewport. Portable recipes explicitly reject selected
+content provider axes rather than dropping them. Python bindings are not yet
+connected.
 
 A standalone local responsive `Element` group placed by `Placement::at`,
 `boxed` or `in_slot` reuses the Canvas local component intrinsic,

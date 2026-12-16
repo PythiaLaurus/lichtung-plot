@@ -744,7 +744,7 @@ impl CapturedPanelProjection {
                         )
                     })?;
                 match &entry.projection {
-                    CapturedSecondaryProjection::Converted { transform } => {
+                    CapturedSecondaryProjection::Converted { transform, .. } => {
                         if matches!(self.axis_kinds[side], PanelAxisKind::Unprojected) {
                             return Err(Error::Data(
                                 format!(
@@ -798,6 +798,7 @@ impl CapturedPanelProjection {
                         }
                     }
                     CapturedSecondaryProjection::Independent {
+                        range: _,
                         scale,
                         mapping,
                         breaks,

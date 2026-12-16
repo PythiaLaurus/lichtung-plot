@@ -821,6 +821,7 @@ impl SupplyPlacement {
             rendering: self.rendering,
             boundary: self.boundary,
             projection_from: self.projection_from.map(ProjectionFrom::from),
+            content_axes: super::placement::ContentAxes::default(),
         };
         placement.validate()?;
         Ok(placement)
@@ -946,6 +947,11 @@ impl Placement {
                 "external projection_from suppliers are not yet supported in composition recipes",
             ));
         }
+        if !self.content_axes.is_empty() {
+            return Err(invalid(
+                "selected content provider axes (x_axis/y_axis) are not yet supported in composition recipes",
+            ));
+        }
         self.source.check_recipe_science(parent)
     }
 
@@ -979,6 +985,11 @@ impl Placement {
         }
         if let Some(boundary) = &self.boundary {
             fields.insert("boundary", boundary.encode());
+        }
+        if !self.content_axes.is_empty() {
+            return Err(invalid(
+                "selected content provider axes (x_axis/y_axis) are not yet supported in composition recipes",
+            ));
         }
         if let Some(projection) = &self.projection_from {
             let Some(panel) = projection.base_panel() else {

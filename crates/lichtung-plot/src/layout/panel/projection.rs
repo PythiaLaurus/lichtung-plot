@@ -10,6 +10,19 @@ struct NativeAxisSpec {
     name: &'static str,
 }
 
+/// Frozen per-axis mapping used to assemble a selected content projection
+/// without re-evaluating scales, breaks or callbacks.
+#[derive(Clone)]
+pub(crate) struct FrozenProjectionAxis {
+    pub(crate) range: (f64, f64),
+    pub(crate) scale: crate::coordinates::AxisScale,
+    pub(crate) scaled_range: (f64, f64),
+    pub(crate) reversed: bool,
+    pub(crate) breaks: Vec<crate::coordinates::AxisInterval>,
+    pub(crate) break_map: Option<crate::coordinates::scale::PiecewiseBreakMap>,
+    pub(crate) category_count: Option<usize>,
+}
+
 #[cfg(test)]
 thread_local! {
     static PROJECT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -54,6 +67,68 @@ impl Projection {
             local.transforms = Some(std::sync::Arc::new(adjusted));
         }
         Ok(local)
+    }
+
+    /// Borrow one frozen axis mapping without evaluating any scale callbacks.
+    pub(crate) fn frozen_axis_input(&self, side: AxisSide) -> FrozenProjectionAxis {
+        let mapping = self.axis_mapping(side);
+        let (range, category_count, break_map) = match side {
+            AxisSide::Bottom => (
+                self.x_range,
+                self.category_counts[0],
+                self.transforms.as_ref().and_then(|t| t.x_break_map.clone()),
+            ),
+            AxisSide::Left => (
+                self.y_range,
+                self.category_counts[1],
+                self.transforms.as_ref().and_then(|t| t.y_break_map.clone()),
+            ),
+        };
+        FrozenProjectionAxis {
+            range,
+            scale: mapping.scale.clone(),
+            scaled_range: mapping.scaled_range,
+            reversed: mapping.reversed,
+            breaks: mapping.breaks.to_vec(),
+            break_map,
+            category_count,
+        }
+    }
+
+    /// Assemble a separable content projection from frozen axis mappings.
+    pub(crate) fn with_frozen_axes(
+        &self,
+        x: FrozenProjectionAxis,
+        y: FrozenProjectionAxis,
+    ) -> Self {
+        let aspect = self
+            .transforms
+            .as_ref()
+            .map_or(crate::coordinates::Aspect::Auto, |t| t.aspect);
+        let transforms = super::ProjectionTransforms {
+            x_scale: x.scale,
+            y_scale: y.scale,
+            x_scaled_range: x.scaled_range,
+            y_scaled_range: y.scaled_range,
+            x_reversed: x.reversed,
+            y_reversed: y.reversed,
+            x_breaks: x.breaks,
+            y_breaks: y.breaks,
+            x_break_map: x.break_map,
+            y_break_map: y.break_map,
+            aspect,
+            base_pixel_box: self.pixel_box,
+            coordinates: None,
+            coord_projected_ranges: None,
+            slot_remap: [None, None],
+        };
+        Self {
+            x_range: x.range,
+            y_range: y.range,
+            pixel_box: self.pixel_box,
+            category_counts: [x.category_count, y.category_count],
+            transforms: Some(std::sync::Arc::new(transforms)),
+        }
     }
 
     pub(crate) fn with_axis_span(&self, horizontal: bool, span: f64) -> Self {
