@@ -4877,13 +4877,17 @@ impl Canvas {
                         FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
                     };
                     for (dest_index, grid) in extra_grids {
-                        if let Ok(pos) = attempt
+                        let pos = attempt
                             .content
                             .plots
                             .binary_search_by_key(&dest_index, |panel| panel.anchor.0)
-                        {
-                            attempt.content.plots[pos].extra_grid = grid;
-                        }
+                            .map_err(|_| {
+                                Error::Render(
+                                    "Canvas GridLines target Plot missing from measured Canvas content"
+                                        .into(),
+                                )
+                            })?;
+                        attempt.content.plots[pos].extra_grid = grid;
                     }
                 }
             }
