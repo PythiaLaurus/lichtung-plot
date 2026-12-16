@@ -64,7 +64,7 @@ impl From<&TextPanel> for CompositionSource {
 }
 impl From<Output> for CompositionSource {
     fn from(output: Output) -> Self {
-        Self(Source::Fixed(FixedSource::Frozen(output)), None)
+        Self(Source::Fixed(FixedSource::frozen(output)), None)
     }
 }
 impl From<&Output> for CompositionSource {
@@ -194,7 +194,7 @@ impl CompositionSource {
                     ));
                 }
                 Ok(match piece.to_output()? {
-                    Some(out) => FixedSource::Frozen(out),
+                    Some(out) => FixedSource::frozen(out),
                     None => FixedSource::Empty,
                 })
             }
@@ -208,7 +208,7 @@ impl CompositionSource {
                 let canonical = canonical_projection_from()?;
                 let piece = registry.get(&reference, canonical.as_ref())?;
                 Ok(match piece.to_output()? {
-                    Some(out) => FixedSource::Frozen(out),
+                    Some(out) => FixedSource::frozen(out),
                     None => FixedSource::Empty,
                 })
             }
@@ -233,7 +233,7 @@ impl CompositionSource {
                 if let Some(parent) = parent_theme {
                     plot.inherit_composition_theme(parent);
                 }
-                Ok(FixedSource::Frozen(Output::new(
+                Ok(FixedSource::frozen(Output::new(
                     crate::orchestrator::render_scene(RootSource::Plot(&plot))?,
                 )))
             }
@@ -252,7 +252,7 @@ impl CompositionSource {
                         canvas = canvas.theme(parent.clone());
                     }
                 }
-                Ok(FixedSource::Frozen(Output::new(
+                Ok(FixedSource::frozen(Output::new(
                     crate::orchestrator::render_scene(RootSource::Canvas(&canvas))?,
                 )))
             }

@@ -218,6 +218,41 @@ fn responsive_element_group_placements_layout_and_freeze_through_placement(
 }
 
 #[test]
+fn local_anchor_preserves_original_local_origin_before_scaling() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::Path2D,
+        layout::{Anchor, BadgeLayout, Rect},
+        Color, Element,
+    };
+    let red = |x, y| -> lichtung_plot::Result<Element> {
+        Ok(Element::path(Path2D::rect(x, y, 12., 8.)?)
+            .fill_paint(Color::rgb(255, 0, 0))
+            .no_stroke())
+    };
+    let base = image(160, 100, [0, 255, 0, 255]);
+    let viewport = Rect::new(-16., -12., 32., 24.)?;
+    let p = base
+        .compose([
+            Placement::at(red(-12., -8.)?, (40., 60.))?
+                .anchor(Anchor::local(0., 0.)?)
+                .width(24.),
+            Placement::at(
+                Element::group([red(0., 0.)?])
+                    .layout(BadgeLayout)?
+                    .viewport(viewport),
+                (120., 60.),
+            )?
+            .anchor(Anchor::local(0., 0.)?),
+        ])?
+        .pixels()?;
+    assert_eq!(sample(&p, 17., 45.), [255, 0, 0, 255]);
+    assert_eq!(sample(&p, 41., 61.), [0, 255, 0, 255]);
+    assert_eq!(sample(&p, 121., 61.), [255, 0, 0, 255]);
+    assert_eq!(sample(&p, 105., 49.), [0, 255, 0, 255]);
+    Ok(())
+}
+
+#[test]
 fn borrowed_slot_inherits_actual_parent_but_final_placement_keeps_its_own_theme(
 ) -> lichtung_plot::Result<()> {
     let theme = |color| {

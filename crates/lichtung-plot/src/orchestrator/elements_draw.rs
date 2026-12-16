@@ -628,13 +628,13 @@ impl AuthoredElementsSnapshot {
                         if let Some(primary_ref) = refs.pop() {
                             if let Ok(drawn) = rendered.drawn_element(&primary_ref) {
                                 return Ok(match drawn.to_output()? {
-                                    Some(out) => FixedSource::Frozen(out),
+                                    Some(out) => FixedSource::frozen(out),
                                     None => FixedSource::Empty,
                                 });
                             }
                         }
                     }
-                    return Ok(FixedSource::Frozen(rendered));
+                    return Ok(FixedSource::frozen(rendered));
                 }
                 if let Some(req) = constraint {
                     owned.set_sizing_request(req);
@@ -642,7 +642,7 @@ impl AuthoredElementsSnapshot {
                 let scene = crate::orchestrator::render_scene(
                     crate::orchestrator::root::RootSource::Plot(&owned),
                 )?;
-                return Ok(FixedSource::Frozen(crate::Output::new(scene)));
+                return Ok(FixedSource::frozen(crate::Output::new(scene)));
             }
         }
         let is_read_elem = match &snapshot {
@@ -711,7 +711,7 @@ impl AuthoredElementsSnapshot {
             let scene = crate::orchestrator::render_scene(
                 crate::orchestrator::root::RootSource::Plot(&desc),
             )?;
-            return Ok(FixedSource::Frozen(crate::Output::new(scene)));
+            return Ok(FixedSource::frozen(crate::Output::new(scene)));
         }
 
         let resolved_theme = match parent_theme {
@@ -814,6 +814,7 @@ impl AuthoredElementsSnapshot {
             return Ok(FixedSource::Empty);
         }
         let viewport = intrinsic.responsive_viewport();
+        let local_origin = viewport.map_or((0.0, 0.0), |vp| (vp.left(), vp.top()));
         let constraints = standalone_responsive_constraints(constraint, viewport)?;
         let scope = fit::FitScope::root();
         let plan = match intrinsic.measure_plan(constraints, &scope, &request)? {
@@ -843,7 +844,7 @@ impl AuthoredElementsSnapshot {
             size.1,
             sealed_fonts.as_ref(),
         )?;
-        Ok(FixedSource::Frozen(output))
+        Ok(FixedSource::frozen_with_local_origin(output, local_origin))
     }
 
     /// Replay added layers ordered behind `LayerSlot::Primary`.
@@ -2247,7 +2248,7 @@ fn prepare_standalone_authored_layer(
         |prepared, size, ops, _final_stage| {
             size.dimensions()?;
             let sealed_fonts = prepared.validate_and_retain_fonts(&ops)?;
-            let (origin_css, out_size) = match viewport {
+            let (origin_css, out_size, local_origin) = match viewport {
                 StandaloneViewport::BorrowedPanel(clip) => {
                     if crate::elements::drawn::compute_clipped_ink_bounds(
                         &ops,
@@ -2262,10 +2263,12 @@ fn prepare_standalone_authored_layer(
                     (
                         (clip.x0, frame.figure_height - clip.y1),
                         (clip.x1 - clip.x0, clip.y1 - clip.y0),
+                        (0.0, 0.0),
                     )
                 }
                 StandaloneViewport::Explicit(vp) => {
-                    ((vp.left(), vp.top()), (vp.width(), vp.height()))
+                    let origin = (vp.left(), vp.top());
+                    (origin, (vp.width(), vp.height()), origin)
                 }
                 StandaloneViewport::TightInk => {
                     let Some(bounds) = crate::elements::drawn::compute_clipped_ink_bounds(
@@ -2277,10 +2280,8 @@ fn prepare_standalone_authored_layer(
                     else {
                         return Ok(FixedSource::Empty);
                     };
-                    (
-                        (bounds.left(), bounds.top()),
-                        (bounds.width(), bounds.height()),
-                    )
+                    let origin = (bounds.left(), bounds.top());
+                    (origin, (bounds.width(), bounds.height()), origin)
                 }
             };
             let out = crate::elements::drawn::render_ops_to_output(
@@ -2290,7 +2291,7 @@ fn prepare_standalone_authored_layer(
                 frame.figure_height,
                 sealed_fonts.as_ref(),
             )?;
-            Ok(FixedSource::Frozen(out))
+            Ok(FixedSource::frozen_with_local_origin(out, local_origin))
         },
     )?;
     Ok(frozen.plan().clone())

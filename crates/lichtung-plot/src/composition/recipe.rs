@@ -504,7 +504,7 @@ pub(crate) fn capture_content(
     if let Some(origin) = &source.1 {
         let role = match &source.0 {
             Source::Fixed(FixedSource::Image(_)) => "asset",
-            Source::Fixed(FixedSource::Frozen(_) | FixedSource::Empty) | Source::Drawn(_) => {
+            Source::Fixed(FixedSource::Frozen { .. } | FixedSource::Empty) | Source::Drawn(_) => {
                 "frozen"
             }
             _ => "native",
@@ -672,7 +672,7 @@ fn capture_fixed(
             };
             fields.insert("asset", value);
         }
-        FixedSource::Frozen(_) | FixedSource::Empty => {
+        FixedSource::Frozen { .. } | FixedSource::Empty => {
             fields.insert("frozen", context.independent("frozen"));
         }
     }
@@ -712,7 +712,7 @@ impl FixedOptions {
     pub(crate) fn admit(self, source: FixedSource) -> Result<FixedPanel> {
         let mut panel = match source {
             FixedSource::Image(asset) => PanelImage::from(asset),
-            FixedSource::Frozen(output) => PanelImage::from(output),
+            FixedSource::Frozen { output, .. } => PanelImage::from(output),
             FixedSource::Empty => PanelImage::from(crate::elements::DrawnElement::empty(
                 crate::layout::PanelPath::root(),
                 crate::elements::LayerSlot::Added(0),
