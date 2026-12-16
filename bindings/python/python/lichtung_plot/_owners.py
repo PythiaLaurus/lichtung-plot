@@ -140,7 +140,7 @@ def _is_set(value: object) -> bool:
     return value is not _UNSET
 
 if TYPE_CHECKING:
-    from .composition import _CompositionInput
+    from .composition import _CompositionInput, _ProjectionFrom
     from typing import Any
     from .text import TextSyntax
 
@@ -1018,6 +1018,7 @@ class Plot(_Handle):
         fit: ObjectFit | None = None, position: PositionInput | None = None,
         anchor: _AnchorInput | None = None, width: float | None = None,
         height: float | None = None, boundary: BoundaryRef | None = None,
+        projection_from: _ProjectionFrom | None = None,
         image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
         cancel: CancelToken | None = None,
     ) -> Composite:
@@ -1025,8 +1026,8 @@ class Plot(_Handle):
         return _compose(
             self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
             anchor=anchor, width=width, height=height, boundary=boundary,
-            image_rendering=image_rendering, expand_canvas=expand_canvas,
-            cancel=cancel,
+            projection_from=projection_from, image_rendering=image_rendering,
+            expand_canvas=expand_canvas, cancel=cancel,
         )
     def render(self, *, cancel: CancelToken | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
@@ -4433,6 +4434,7 @@ class Canvas:
         fit: ObjectFit | None = None, position: PositionInput | None = None,
         anchor: _AnchorInput | None = None, width: float | None = None,
         height: float | None = None, boundary: BoundaryRef | None = None,
+        projection_from: _ProjectionFrom | None = None,
         image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
         cancel: CancelToken | None = None,
     ) -> Composite:
@@ -4440,8 +4442,8 @@ class Canvas:
         return _compose(
             self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
             anchor=anchor, width=width, height=height, boundary=boundary,
-            image_rendering=image_rendering, expand_canvas=expand_canvas,
-            cancel=cancel,
+            projection_from=projection_from, image_rendering=image_rendering,
+            expand_canvas=expand_canvas, cancel=cancel,
         )
     def render(self, *, cancel: CancelToken | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""

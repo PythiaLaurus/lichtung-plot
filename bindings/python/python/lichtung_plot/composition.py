@@ -49,6 +49,7 @@ _Slot: _TypeAlias = tuple[int, int] | _RectRef
 _Box: _TypeAlias = _Rect | _RectRef | _BoxTarget | tuple[float, float, float, float]
 _Point: _TypeAlias = _PlacePoint | tuple[float, float]
 _AnchorInput: _TypeAlias = _Anchor | str
+_ProjectionFrom: _TypeAlias = _PanelPath | tuple[_Output, _PanelPath]
 
 
 def compose(
@@ -64,7 +65,7 @@ def compose(
     width: float | None = None,
     height: float | None = None,
     boundary: _BoundaryRef | None = None,
-    projection_from: _PanelPath | None = None,
+    projection_from: _ProjectionFrom | None = None,
     image_rendering: ImageRendering | None = None,
     expand_canvas: bool = False,
     cancel: _CancelToken | None = None,

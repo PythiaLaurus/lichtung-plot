@@ -3729,6 +3729,30 @@ copied, and portable recipes explicitly reject authored guide placements.
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,
 capturing a fresh declaration at placement without retaining the reference.
 
+`Placement::projection_from(path)` resolves the named frozen panel against the
+composition's first base. Passing an explicit `(output, PanelPath)` — Python
+`projection_from=(output, path)`, Rust `.projection_from((&output, path))` —
+uses one shared native projection declaration to read that frozen `Output`'s
+captured panel independently: its actual plot area, directions, units, scales,
+breaks, category positions, temporal mapping and projection, without copying
+old tables, retraining or re-rendering the supplier. External explicit
+suppliers apply to authored `Element`/`Layer` declarations and `read_element`
+`Primary` layers through the same active placement-base path; base-only path
+behavior remains unchanged. Authored data-axis bindings are checked before preparation against
+the frozen supplier panel's axis kinds and captured original category keys:
+incompatible numeric/temporal/categorical domains and unknown present keys are
+rejected, while already-missing observations are skipped and roles/transforms
+using only one data axis validate only that axis. A flat image base may receive
+such a new declaration with an explicit box or point, while target
+`PlacePoint::project` and target rectangle/box references still resolve only
+against the first base. Only callbacks needed by
+the selected supplier panel stay pinned by the placement or its holder; frozen
+outputs and composites release unused external roots. Fixed image/output, text,
+plot, canvas, frozen `DrawnElement` and `ElementRef` shorthand sources reject
+`projection_from`, and missing or non-native supplier panels report an error.
+Portable recipe capture still rejects an external supplier `projection_from`
+explicitly rather than dropping the supplier.
+
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
 leaving the original numeric `(f64, f64)` call unchanged), independently
@@ -3868,11 +3892,14 @@ and category-kind mismatches on either primary axis reject before callbacks.
 Native family measurement reuses the attached-overlay preparation and
 category/time mapping paths; source-declaration axis titles, ticks, locators,
 formatters and private callbacks are not imported, and the frozen projection
-evaluates only the new points' necessary transforms. Explicit and implicit
-provider resolution runs through the active placement base's current mounted
-subtree: nested Canvas child slot placements resolve relative to their own
-mount, multi-panel ambiguity rejects, and shared authored guide builds are
-preserved. This contract covers primary `x`/`y` scientific layer bindings;
+evaluates only the new points' necessary transforms. The same contract applies
+when `projection_from` selects an external `Output` supplier through the active
+placement base: supplier and target panel paths resolve independently, including
+root and child panels with the same name. Explicit and implicit provider
+resolution runs through the active placement base's current mounted subtree:
+nested Canvas child slot placements resolve relative to their own mount,
+multi-panel ambiguity rejects, and shared authored guide builds are preserved.
+This contract covers primary `x`/`y` scientific layer bindings;
 secondary-axis and other non-default axis projections remain outside this
 scope.
 
