@@ -758,6 +758,14 @@ impl Canvas {
                         .into(),
                     ));
                 }
+                if !plot.fixed_components_spec().is_empty() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "{panel_path}: Plot fixed components cannot be exported in a portable recipe"
+                        )
+                        .into(),
+                    ));
+                }
             }
             let mut panel = capture_slot(&slot);
             if let Some((width, height)) = slot.reservation() {

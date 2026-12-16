@@ -1348,7 +1348,7 @@ pub(crate) fn render_single_plot_owned(
         DecorationMode::SelfManaged => {}
     }
     for rail in &plot.rails {
-        rail.panel.paint(backend, &plot.panel_path)?;
+        rail.content.paint(backend, &plot.panel_path)?;
     }
     with_paint(
         backend,

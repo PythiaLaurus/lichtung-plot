@@ -1042,8 +1042,12 @@ impl PreparedTextRequirement {
         let rail_base = plots
             .and_then(|plots| plots.first())
             .map_or(base, |registered| &registered.scope.address);
-        for (index, component) in plot.element_components_spec().iter().enumerate() {
+        for (index, component) in plot.rail_components().enumerate() {
             crate::operation::check()?;
+            let crate::builder::description::PlotRailDeclaration::Element(component) = component
+            else {
+                continue;
+            };
             let address = prepared_address_child(
                 rail_base,
                 AddressRole::ComponentRail,

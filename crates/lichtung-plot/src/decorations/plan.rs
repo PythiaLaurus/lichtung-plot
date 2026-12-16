@@ -197,9 +197,43 @@ impl ResolvedLegend {
     }
 }
 
+pub(crate) enum MeasuredPlotRailContent {
+    Element(crate::canvas::element_panel::ElementPanelPlan),
+    Fixed(crate::composition::PlacedContent),
+}
+
+impl MeasuredPlotRailContent {
+    pub(crate) fn observe_geometry(&self, geometry: &mut GeometrySnapshot) -> Result<(), Error> {
+        match self {
+            Self::Element(plan) => plan.observe_geometry(geometry),
+            Self::Fixed(_) => Ok(()),
+        }
+    }
+
+    pub(crate) fn paint(
+        &self,
+        backend: &mut dyn crate::render::backend::Backend,
+        owner: &crate::layout::PanelPath,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Element(plan) => plan.paint(backend, owner),
+            Self::Fixed(content) => {
+                let role = if content.is_frozen() {
+                    crate::layout::PaintRole::FrozenPanel
+                } else {
+                    crate::layout::PaintRole::ImagePanel
+                };
+                crate::render::backend::with_paint(backend, owner, role, None, |backend| {
+                    backend.draw_fixed_content(content)
+                })
+            }
+        }
+    }
+}
+
 pub(crate) struct MeasuredPlotRail {
     pub(crate) track: PixelRect,
-    pub(crate) panel: crate::canvas::element_panel::ElementPanelPlan,
+    pub(crate) content: MeasuredPlotRailContent,
 }
 
 pub(crate) struct MeasuredPlotPlan {
@@ -1730,15 +1764,14 @@ fn plan_plot_attempt(
             for track in &split.tracks {
                 let rail = &set.rails[track.index];
                 let (hard, pref) = rail
-                    .intrinsic
-                    .hard_and_preferred()
+                    .hard_and_preferred()?
                     .unwrap_or(((0.0, 0.0), (0.0, 0.0)));
                 if track.side.is_horizontal() {
                     top_bottom += track.track.height() + track.gap;
                     continue;
                 }
                 let mut height = pref.1.max(hard.1);
-                if rail.intrinsic.width_dependent() {
+                if rail.width_dependent() {
                     let rail_address = address.child(
                         AddressRole::ComponentRail,
                         u32::try_from(track.index).map_err(|_| {
@@ -1746,14 +1779,11 @@ fn plan_plot_attempt(
                         })?,
                     )?;
                     let rail_scope = FitScope::new(&rail_address, scope.ordinal);
-                    height = match rail.intrinsic.natural_height(
-                        track.track.width(),
-                        &rail_scope,
-                        &request,
-                    )? {
-                        FitOutcome::Measured(value) => value.max(hard.1),
-                        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-                    };
+                    height =
+                        match rail.natural_height(track.track.width(), &rail_scope, &request)? {
+                            FitOutcome::Measured(value) => value.max(hard.1),
+                            FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                        };
                 }
                 left_right = left_right.max(height);
             }
@@ -1806,41 +1836,57 @@ fn plan_plot_attempt(
                 u32::try_from(track.index)
                     .map_err(|_| Error::Render("component rail address overflowed".into()))?,
             )?;
-            let rail_scope = FitScope::new(&rail_address, scope_ordinal);
-            let layer_name =
-                match crate::orchestrator::registration::render_name(Some(factory.registered)) {
-                    Some(name) => format!("{name}-component-{}", track.index),
-                    None => format!("component-{}", track.index),
-                };
-            let plan = match crate::canvas::element_panel::ElementPanelPlan::select_rail(
-                rail.source.as_ref(),
-                &rail.intrinsic,
-                track.track,
-                (root_w, root_h),
-                &root_id,
-                &ancestors,
-                &placement_id,
-                &panel_path,
-                &declaring_panel,
-                layer_name,
-                &request,
-                factory.operation,
-                &rail_scope,
-                &rail_address,
-                round,
-                automatic_height,
-            )? {
-                FitOutcome::Measured(plan) => plan,
-                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            let content = match &rail.kind {
+                crate::canvas::element_panel::PreparedPlotRailKind::Element {
+                    source,
+                    intrinsic,
+                } => {
+                    let rail_scope = FitScope::new(&rail_address, scope_ordinal);
+                    let layer_name = match crate::orchestrator::registration::render_name(Some(
+                        factory.registered,
+                    )) {
+                        Some(name) => format!("{name}-component-{}", track.index),
+                        None => format!("component-{}", track.index),
+                    };
+                    let plan = match crate::canvas::element_panel::ElementPanelPlan::select_rail(
+                        source.as_ref(),
+                        intrinsic,
+                        track.track,
+                        (root_w, root_h),
+                        &root_id,
+                        &ancestors,
+                        &placement_id,
+                        &panel_path,
+                        &declaring_panel,
+                        layer_name,
+                        &request,
+                        factory.operation,
+                        &rail_scope,
+                        &rail_address,
+                        round,
+                        automatic_height,
+                    )? {
+                        FitOutcome::Measured(plan) => plan,
+                        FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                    };
+                    MeasuredPlotRailContent::Element(plan)
+                }
+                crate::canvas::element_panel::PreparedPlotRailKind::Fixed(panel) => {
+                    let allocation = crate::layout::Rect::from_panel(track.track, root_h)?;
+                    let fixed = panel.place(allocation).map_err(|error| {
+                        error.with_prefix(&format!("Plot component rail {}", track.index))
+                    })?;
+                    MeasuredPlotRailContent::Fixed(fixed)
+                }
             };
             rails.push(MeasuredPlotRail {
                 track: track.track,
-                panel: plan,
+                content,
             });
         }
         let mut rail_geometry = GeometrySnapshot::new();
         for rail in &rails {
-            rail.panel.observe_geometry(&mut rail_geometry)?;
+            rail.content.observe_geometry(&mut rail_geometry)?;
         }
         rail_geometry.observe_feedback(round)?;
     }

@@ -7942,7 +7942,7 @@ impl Canvas {
             })?;
         }
         for rail in &panel.plot.rails {
-            rail.panel.paint(backend, owner)?;
+            rail.content.paint(backend, owner)?;
         }
         with_paint(backend, owner, PaintRole::Prose, None, |backend| {
             with_layer(backend, &panel.prose_layer, |backend| {

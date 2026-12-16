@@ -1645,12 +1645,67 @@ impl ElementPanelIntrinsics {
     }
 }
 
+pub(crate) type RailRequirements = Option<((f64, f64), (f64, f64))>;
+
 #[derive(Clone)]
 pub(crate) struct PreparedPlotRail {
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
-    pub(crate) source: std::sync::Arc<ElementPanelSource>,
-    pub(crate) intrinsic: ElementPanelIntrinsics,
+    pub(crate) kind: PreparedPlotRailKind,
+}
+
+#[derive(Clone)]
+pub(crate) enum PreparedPlotRailKind {
+    Element {
+        source: std::sync::Arc<ElementPanelSource>,
+        intrinsic: ElementPanelIntrinsics,
+    },
+    Fixed(crate::composition::FixedPanel),
+}
+
+impl PreparedPlotRail {
+    pub(crate) fn hard_and_preferred(&self) -> Result<RailRequirements> {
+        match &self.kind {
+            PreparedPlotRailKind::Element { intrinsic, .. } => Ok(intrinsic.hard_and_preferred()),
+            PreparedPlotRailKind::Fixed(panel) => {
+                if panel.is_empty() {
+                    return Ok(None);
+                }
+                let minimum = panel.minimum();
+                let preferred_width = panel.preferred_width(true)?.max(minimum.0);
+                let preferred_height = panel.preferred_height(preferred_width)?.max(minimum.1);
+                Ok(Some((minimum, (preferred_width, preferred_height))))
+            }
+        }
+    }
+
+    pub(crate) fn width_dependent(&self) -> bool {
+        match &self.kind {
+            PreparedPlotRailKind::Element { intrinsic, .. } => intrinsic.width_dependent(),
+            PreparedPlotRailKind::Fixed(_) => false,
+        }
+    }
+
+    pub(crate) fn natural_height(
+        &self,
+        width: f64,
+        scope: &FitScope,
+        request: &TextRequestContext<'_, '_>,
+    ) -> Result<FitOutcome<f64>> {
+        match &self.kind {
+            PreparedPlotRailKind::Element { intrinsic, .. } => {
+                intrinsic.natural_height(width, scope, request)
+            }
+            PreparedPlotRailKind::Fixed(panel) => {
+                crate::operation::check()?;
+                Ok(FitOutcome::Measured(if panel.is_empty() {
+                    0.0
+                } else {
+                    panel.preferred_height(width)?
+                }))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -1668,26 +1723,40 @@ impl std::fmt::Debug for PlotRailSet {
 }
 
 pub(crate) fn prepare_plot_rails(
-    declarations: &[crate::builder::description::PlotElementComponent],
+    plot: &crate::builder::description::PlotDescription,
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
 ) -> Result<PlotRailSet> {
     let mut rails = Vec::new();
     fit::reserve(
         &mut rails,
-        declarations.len(),
+        plot.rail_components().count(),
         "prepared Plot component rails",
     )?;
-    for declaration in declarations {
+    for declaration in plot.rail_components() {
         crate::operation::check()?;
-        let source = std::sync::Arc::clone(&declaration.source);
-        let intrinsic = ElementPanelIntrinsics::prepare(source.as_ref(), request, operation)?;
-        rails.push(PreparedPlotRail {
-            side: declaration.side,
-            gap: declaration.gap,
-            source,
-            intrinsic,
-        });
+        let (side, gap, kind) = match declaration {
+            crate::builder::description::PlotRailDeclaration::Element(component) => {
+                let source = std::sync::Arc::clone(&component.source);
+                let intrinsic =
+                    ElementPanelIntrinsics::prepare(source.as_ref(), request, operation)?;
+                (
+                    component.side,
+                    component.gap,
+                    PreparedPlotRailKind::Element { source, intrinsic },
+                )
+            }
+            crate::builder::description::PlotRailDeclaration::Fixed(component) => {
+                let panel = component.source.prepare_panel()?;
+                crate::operation::check()?;
+                (
+                    component.side,
+                    component.gap,
+                    PreparedPlotRailKind::Fixed(panel),
+                )
+            }
+        };
+        rails.push(PreparedPlotRail { side, gap, kind });
     }
     Ok(PlotRailSet { rails })
 }

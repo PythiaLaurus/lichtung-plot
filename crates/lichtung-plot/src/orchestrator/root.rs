@@ -370,7 +370,7 @@ pub(crate) fn prepare_plot_rail_intrinsics(
 ) -> Result<(), crate::Error> {
     if slot.rails.get().is_none() {
         let rails = crate::canvas::element_panel::prepare_plot_rails(
-            input.registered.source.element_components_spec(),
+            input.registered.source,
             &input.request,
             input.operation,
         )?;

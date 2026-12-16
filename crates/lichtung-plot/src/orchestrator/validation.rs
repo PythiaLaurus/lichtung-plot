@@ -196,6 +196,11 @@ impl PlotDescription {
                 "Plot Element component rails are not yet supported on faceted plots".into(),
             ));
         }
+        if !self.fixed_components_spec().is_empty() && self.has_facets() {
+            return Err(Error::Data(
+                "Plot fixed component rails are not yet supported on faceted plots".into(),
+            ));
+        }
         if !self.grid_lines_spec().is_empty() {
             if self.has_facets() {
                 return Err(Error::Data(

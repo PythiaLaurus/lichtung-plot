@@ -25,7 +25,9 @@ pub(crate) use asset::{
     decode_raster_rgba8, png_alpha_ink, png_samples, raster_svg, read_data_uri, PngSamples,
 };
 pub use asset::{ImageAsset, ImageFontSubstitution};
-pub(crate) use fixed::{fitted_object_size, FixedPanel, FixedSource, PlacedContent};
+pub(crate) use fixed::{
+    fitted_object_size, FixedPanel, FixedSource, PlacedContent, PlotFixedSource,
+};
 pub use fixed::{ImageRendering, ObjectFit, ObjectPosition, PanelImage};
 pub(crate) use placement::ContentAxes;
 pub(crate) use placement::Source as DeclaredContent;
