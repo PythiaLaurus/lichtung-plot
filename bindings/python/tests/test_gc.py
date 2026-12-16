@@ -211,3 +211,95 @@ def test_operation_releases_last_pin_before_returning_original_extraction_error(
         plot.render()
     assert events == ["fresh operation succeeded"]
     plot.render()
+
+
+def test_component_layout_gc_copy_replace_reentry_and_frozen_output() -> None:
+    from lichtung_plot import Color, Element, RenderError, Theme
+    from lichtung_plot.elements import Path2D
+    from lichtung_plot.errors import DiagnosticKind
+    from lichtung_plot.layout import BadgeLayout, GridGap, Insets
+
+    base = Theme.publication()
+    theme = base.copy_with(
+        composition=base.composition.copy_with(
+            root_padding=Insets.all(0.0),
+            canvas_grid_gap=GridGap.all(0.0),
+        )
+    )
+    icon = Element.path(Path2D.rect(0.0, 0.0, 12.0, 8.0)).fill(Color.hex("#FF0000")).stroke(False)
+    replacement = Element.path(Path2D.rect(0.0, 0.0, 20.0, 8.0)).fill(Color.hex("#0000FF")).stroke(False)
+
+    class CyclicLayout:
+        def __init__(self, target_canvas=None):
+            self.canvas = target_canvas
+            self.group = None
+            self.calls = 0
+            self.reentered = False
+
+        def intrinsic(self, ctx):
+            self.calls += 1
+            return BadgeLayout().intrinsic(ctx)
+
+        def measure(self, ctx, constraints):
+            self.calls += 1
+            if self.canvas is not None and not self.reentered:
+                self.reentered = True
+                with pytest.raises(RenderError) as err:
+                    self.canvas.preflight()
+                assert err.value.diagnostic is not None
+                assert err.value.diagnostic.kind == DiagnosticKind.REENTRANT_OPERATION
+                # Replacing the panel inside measure must not disturb this snapshot.
+                self.canvas.panel("badge", Element.group([replacement]).layout(BadgeLayout()), overwrite=True)
+                gc.collect()
+            return BadgeLayout().measure(ctx, constraints)
+
+    # Element.layout replacement releases the prior layout cycle immediately.
+    first, second = CyclicLayout(), CyclicLayout()
+    g1 = Element.group([icon]).layout(first).name("badge")
+    first.group = g1
+    g2 = g1.layout(second)
+    second.group = g2
+    children = g2.get_elements()
+    first_ref, second_ref = weakref.ref(first), weakref.ref(second)
+    del g1, first
+    gc.collect()
+    assert first_ref() is None and second_ref() is not None
+    del g2, second
+    gc.collect()
+    assert second_ref() is None
+    del children
+
+    # Canvas cycle, copy retention, in-flight replacement, and frozen Output/PickFrame release.
+    canvas = (
+        Canvas.grid(1, 1)
+        .theme(theme)
+        .reserve(0, 0, min_width=10.0, min_height=8.0)
+        .name_panel(0, 0, "badge")
+    )
+    active = CyclicLayout(canvas)
+    group = Element.group([icon, Element.text("Hi")]).layout(active)
+    active.group = group
+    canvas.panel("badge", group)
+    branch = canvas.copy()
+    active_ref = weakref.ref(active)
+
+    frame = canvas.render_for_picking()
+    out = frame.output
+    assert active.reentered
+    assert out.layout_report().viewport.width == pytest.approx(
+        Canvas.grid(1, 1).theme(theme).panel(0, 0, Element.group([icon, Element.text("Hi")]).layout(BadgeLayout())).layout_report().viewport.width
+    )
+    # Next render on canvas uses the replacement placed during measure.
+    assert canvas.layout_report().viewport.width == pytest.approx(20.0)
+    del group, active
+    gc.collect()
+    assert active_ref() is not None
+
+    # Branch keeps its own layout alive independently until deleted.
+    assert branch.layout_report().viewport.width > 12.0
+    del branch
+    gc.collect()
+    assert active_ref() is None
+    # Frozen Output and PickFrame never keep or re-enter the layout callback.
+    assert out.encode("svg", preserve_text=True).startswith(b"<svg")
+    assert len(frame.hit_test(1.0, 1.0)) >= 1
