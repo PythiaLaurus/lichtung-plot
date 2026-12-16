@@ -1598,6 +1598,63 @@ fn host_layer_group_override(
     (visible, group)
 }
 
+/// Dispatch a prepared native scientific registration to its canonical family
+/// geometry producer under either a host panel or a frozen standalone projection.
+fn measure_registered_marks(
+    registered: &PlotRegistration<'_>,
+    projection: &Projection,
+    request: &TextRequestContext<'_, '_>,
+    context: &PlotMeasureContext<'_, '_>,
+    layout: &Layout,
+) -> std::result::Result<Arc<SelectedMarkPlan>, PlanError> {
+    let source = registered.source;
+    match source.kind() {
+        PlotKind::Beeswarm => {
+            let PreparedFamily::Beeswarm(ref prepared) = registered.family else {
+                return Err(Error::Render("Beeswarm overlay preparation missing".into()).into());
+            };
+            let levels = &registered
+                .axes
+                .categories(1)
+                .ok_or_else(|| Error::Render("Beeswarm overlay categories missing".into()))?
+                .raw;
+            crate::plots::beeswarm::measure_overlay_marks(
+                source, prepared, levels, projection, request,
+            )
+        }
+        PlotKind::Heatmap => {
+            let PreparedFamily::Heatmap(ref prepared) = registered.family else {
+                return Err(Error::Render("Heatmap overlay preparation missing".into()).into());
+            };
+            let x_levels = &registered
+                .axes
+                .categories(0)
+                .ok_or_else(|| Error::Render("Heatmap overlay x categories missing".into()))?
+                .raw;
+            let y_levels = &registered
+                .axes
+                .categories(1)
+                .ok_or_else(|| Error::Render("Heatmap overlay y categories missing".into()))?
+                .raw;
+            crate::plots::heatmap::measure_overlay_marks(
+                source,
+                prepared,
+                [x_levels.as_slice(), y_levels.as_slice()],
+                projection,
+                request,
+                context.fit_scope(),
+            )
+        }
+        PlotKind::Waterfall => {
+            let PreparedFamily::Waterfall(ref prepared) = registered.family else {
+                return Err(Error::Render("Waterfall overlay preparation missing".into()).into());
+            };
+            crate::plots::waterfall::measure_overlay_marks(source, prepared, projection, request)
+        }
+        _ => measure_selected_interior(context, layout, request).map(|m| m.marks),
+    }
+}
+
 /// Measure one overlaid/added native [`ScientificLayer`] in the host panel's coordinates,
 /// returning `Ok(None)` when the layer is hidden or has zero rows in this facet panel.
 #[expect(
@@ -1703,62 +1760,8 @@ pub(crate) fn measure_scientific_layer(
         guides: SUPPRESSED_GUIDES,
         fit_scope: host_context.fit_scope,
     };
-    let marks_res: std::result::Result<Arc<SelectedMarkPlan>, PlanError> = match sci.source.kind() {
-        PlotKind::Beeswarm => {
-            let PreparedFamily::Beeswarm(ref prepared) = registered.family else {
-                return Err(Error::Render("Beeswarm overlay preparation missing".into()));
-            };
-            let levels = &registered
-                .axes
-                .categories(1)
-                .ok_or_else(|| Error::Render("Beeswarm overlay categories missing".into()))?
-                .raw;
-            crate::plots::beeswarm::measure_overlay_marks(
-                &sci.source,
-                prepared,
-                levels,
-                &overlay_proj,
-                &ov_request,
-            )
-        }
-        PlotKind::Heatmap => {
-            let PreparedFamily::Heatmap(ref prepared) = registered.family else {
-                return Err(Error::Render("Heatmap overlay preparation missing".into()));
-            };
-            let x_levels = &registered
-                .axes
-                .categories(0)
-                .ok_or_else(|| Error::Render("Heatmap overlay x categories missing".into()))?
-                .raw;
-            let y_levels = &registered
-                .axes
-                .categories(1)
-                .ok_or_else(|| Error::Render("Heatmap overlay y categories missing".into()))?
-                .raw;
-            crate::plots::heatmap::measure_overlay_marks(
-                &sci.source,
-                prepared,
-                [x_levels.as_slice(), y_levels.as_slice()],
-                &overlay_proj,
-                &ov_request,
-                host_context.fit_scope,
-            )
-        }
-        PlotKind::Waterfall => {
-            let PreparedFamily::Waterfall(ref prepared) = registered.family else {
-                return Err(Error::Render(
-                    "Waterfall overlay preparation missing".into(),
-                ));
-            };
-            crate::plots::waterfall::measure_overlay_marks(
-                &sci.source,
-                prepared,
-                &overlay_proj,
-                &ov_request,
-            )
-        }
-        _ => measure_selected_interior(&ov_ctx, &ov_layout, &ov_request).map(|m| m.marks),
-    };
+    let marks_res =
+        measure_registered_marks(registered, &overlay_proj, &ov_request, &ov_ctx, &ov_layout);
     let marks = marks_res.map_err(PlanError::into_error)?;
 
     let (root_id, placement_id, declaring_panel, panel_path) = match pick_ref {
@@ -1931,62 +1934,8 @@ pub(crate) fn measure_standalone_scientific_layer(
         x_axis: minimal_axis(&sci.source, registered, 0),
         y_axis: minimal_axis(&sci.source, registered, 1),
     };
-    let marks_res: std::result::Result<Arc<SelectedMarkPlan>, PlanError> = match sci.source.kind() {
-        PlotKind::Beeswarm => {
-            let PreparedFamily::Beeswarm(ref prepared) = registered.family else {
-                return Err(Error::Render("Beeswarm overlay preparation missing".into()));
-            };
-            let levels = &registered
-                .axes
-                .categories(1)
-                .ok_or_else(|| Error::Render("Beeswarm overlay categories missing".into()))?
-                .raw;
-            crate::plots::beeswarm::measure_overlay_marks(
-                &sci.source,
-                prepared,
-                levels,
-                projection,
-                &ov_request,
-            )
-        }
-        PlotKind::Heatmap => {
-            let PreparedFamily::Heatmap(ref prepared) = registered.family else {
-                return Err(Error::Render("Heatmap overlay preparation missing".into()));
-            };
-            let x_levels = &registered
-                .axes
-                .categories(0)
-                .ok_or_else(|| Error::Render("Heatmap overlay x categories missing".into()))?
-                .raw;
-            let y_levels = &registered
-                .axes
-                .categories(1)
-                .ok_or_else(|| Error::Render("Heatmap overlay y categories missing".into()))?
-                .raw;
-            crate::plots::heatmap::measure_overlay_marks(
-                &sci.source,
-                prepared,
-                [x_levels.as_slice(), y_levels.as_slice()],
-                projection,
-                &ov_request,
-                &fit_scope,
-            )
-        }
-        PlotKind::Waterfall => {
-            let PreparedFamily::Waterfall(ref prepared) = registered.family else {
-                return Err(Error::Render(
-                    "Waterfall overlay preparation missing".into(),
-                ));
-            };
-            crate::plots::waterfall::measure_overlay_marks(
-                &sci.source,
-                prepared,
-                projection,
-                &ov_request,
-            )
-        }
-        _ => measure_selected_interior(&ov_context, &ov_layout, &ov_request).map(|m| m.marks),
-    };
+    let marks_res =
+        measure_registered_marks(registered, projection, &ov_request, &ov_context, &ov_layout);
     let marks = marks_res.map_err(PlanError::into_error)?;
     let primary_context = PrimaryRenderContext {
         root_id: sci.source.identity.clone(),

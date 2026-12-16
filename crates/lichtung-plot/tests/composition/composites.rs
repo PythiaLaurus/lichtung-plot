@@ -322,6 +322,7 @@ fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Resul
 #[test]
 fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
+        coordinates::TickGeneration,
         elements::{ElementQuery, LayerSlot},
         scales::ColorChannel,
     };
@@ -357,7 +358,16 @@ fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Re
         NumericValues::new("x", [2., 7.]),
         NumericValues::new("y", [20., 60.]),
     )
-    .point_color(ColorChannel::fixed(red));
+    .point_color(ColorChannel::fixed(red))
+    .x_limits(0., 17.)
+    .x_scale(AxisScale::function(
+        |_| panic!("private donor scale must not run"),
+        Ok,
+    ))
+    .x_tick_generation(TickGeneration::function(|_| {
+        panic!("private donor locator must not run")
+    }))
+    .title("PRIVATE DONOR");
     let layer =
         mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
     for projection_from in [Some(PanelPath::root()), None] {
@@ -379,8 +389,9 @@ fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Re
             "expected only new-point forward projections, got {used:?}"
         );
         let encoded_calls = used.len();
-        let _ = composed.encode(Format::svg())?;
+        let svg = composed.encode(Format::svg().preserve_text(true))?;
         assert_eq!(calls.lock().unwrap().len(), encoded_calls);
+        assert!(!String::from_utf8_lossy(&svg).contains("PRIVATE DONOR"));
         let pixels = composed.pixels()?;
         for (x, y) in expected {
             let found = (-3..=3).any(|dx| {

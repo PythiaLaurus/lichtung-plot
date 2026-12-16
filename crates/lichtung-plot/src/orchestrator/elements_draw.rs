@@ -1954,11 +1954,11 @@ enum StandaloneMeasurement {
     Ready(Option<Box<MeasuredScientificDraw>>),
 }
 
-struct PreparedStandaloneScientific {
+struct PreparedStandaloneScientific<'a> {
     operation: crate::font::canonical::OperationContext,
     text: crate::text::TextService,
-    appearance: ResolvedTheme,
     census: crate::layout::PreparedTextCensus,
+    overlay: crate::orchestrator::scientific_overlay::PreparedScientificOverlay<'a>,
     measurement: std::cell::RefCell<StandaloneMeasurement>,
 }
 
@@ -1975,12 +1975,17 @@ fn standalone_scientific_layer(
     let kinds = crate::elements::overlay::plot_axis_domain_kinds(&sci.source);
     let ranges = [projection.x_range(), projection.y_range()];
     for side in 0..2 {
+        let category_labels = sci.source.payload_mut().axes[side].category_labels.clone();
+        let mut spec = crate::layout::AuthoredAxisSpec {
+            category_labels,
+            ..crate::layout::AuthoredAxisSpec::default()
+        };
         let (lower, upper) = ranges[side];
         if !kinds[side].is_categorical() && lower.is_finite() && upper.is_finite() && lower < upper
         {
-            sci.source.payload_mut().axes[side].window =
-                Some(crate::layout::RawWindow::from_pair((lower, upper)));
+            spec.window = Some(crate::layout::RawWindow::from_pair((lower, upper)));
         }
+        sci.source.payload_mut().axes[side] = spec;
     }
     sci
 }
@@ -2009,6 +2014,7 @@ fn prepare_standalone_projected_layer(
         Some(theme) => theme.resolve()?,
         None => crate::Theme::publication().resolve()?,
     };
+    let sci = standalone_scientific_layer(owned, &local_projection);
     let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
         crate::layout::RootRequest::ExactSize(size),
         false,
@@ -2016,7 +2022,6 @@ fn prepare_standalone_projected_layer(
         |prepared_stage| {
             let text = crate::text::TextService::default();
             let operation = prepared_stage.operation();
-            let sci = standalone_scientific_layer(owned, &local_projection);
             let appearance = crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
                 &sci,
                 &host_appearance,
@@ -2041,8 +2046,8 @@ fn prepare_standalone_projected_layer(
             Ok(PreparedStandaloneScientific {
                 operation,
                 text,
-                appearance,
                 census,
+                overlay,
                 measurement: std::cell::RefCell::new(StandaloneMeasurement::Pending),
             })
         },
@@ -2057,17 +2062,10 @@ fn prepare_standalone_projected_layer(
             let draw = if let Some(cached) = cached {
                 cached
             } else {
-                let sci = standalone_scientific_layer(owned, &local_projection);
-                let overlay =
-                    crate::orchestrator::scientific_overlay::prepare_standalone_scientific_layer(
-                        &sci,
-                        prepared.appearance.clone(),
-                        &prepared.operation,
-                    )?;
                 let draw =
                     crate::orchestrator::scientific_overlay::measure_standalone_scientific_layer(
                         &sci,
-                        &overlay.registration,
+                        &prepared.overlay.registration,
                         &local_projection,
                         (width, height),
                         &prepared.operation,
