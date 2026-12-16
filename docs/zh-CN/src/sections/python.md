@@ -122,7 +122,10 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 
 `plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`
-边轨（静态几何、本地文字或根响应组），并返回同一 Plot。裸元素必须明给
+边轨（静态几何、本地文字或根响应组），并返回同一 Plot。它还直接接受
+`elements.Path2D`、`Polygon`、`MultiPolygon` 与 `Geometry2D`，经几何快照转换
+成为同一个真实 `Element` 边轨声明；转换错误原样传播，`get_element()` 仍返回
+`Element`，不引入独立的几何组件类型。裸元素必须明给
 `side`（`"bottom"`、`"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负
 CSS 像素净空（默认 0）；显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝
 `side`／`gap`，不支持的元素或目标报告原生错误。附加时经原生 `Plot::component`／

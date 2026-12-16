@@ -1513,11 +1513,14 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Attach a plot component to its default destination.
     ///
     /// [`crate::coordinates::GridLines`] attach to the data area. Local
-    /// [`crate::Element`], [`crate::Text`], [`crate::layout::TextPanel`] and
-    /// authored guide rails require a physical side: bare declarations are
-    /// rejected here with a guiding error through [`Self::component_with`],
-    /// while a view obtained from [`Self::get_components`] carries its original
-    /// side and gap and may be reattached directly.
+    /// [`crate::Element`] rails, including owned or borrowed `Path2D`,
+    /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
+    /// the same real Element rail, [`crate::Text`],
+    /// [`crate::layout::TextPanel`] and authored guide rails require a
+    /// physical side: bare declarations are rejected here with a guiding error
+    /// through [`Self::component_with`], while a view obtained from
+    /// [`Self::get_components`] carries its original side and gap and may be
+    /// reattached directly.
     pub fn component(
         mut self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1611,7 +1614,9 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Attach one component with explicit placement options.
     ///
-    /// Local [`crate::Element`], [`crate::Text`],
+    /// Local [`crate::Element`] rails, including owned or borrowed `Path2D`,
+    /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
+    /// the same real Element declarations, [`crate::Text`],
     /// [`crate::layout::TextPanel`] and independent authored
     /// [`crate::guides::Legend`], [`crate::guides::LegendGroup`],
     /// [`crate::guides::LegendEntry`] and [`crate::guides::LegendSymbol`]

@@ -137,6 +137,8 @@ pub enum AddressRole {
     RootCaption,
     /// Plot body component.
     PlotBody,
+    /// Inset child plot component, identified by its original declaration slot.
+    Inset,
     /// Canvas body component.
     CanvasBody,
     /// Canvas grid component.

@@ -176,8 +176,12 @@ stay with real plot/Canvas/readback roots, and tick formatters are never called.
 
 `plot.component(item, *, side=None, gap=None)` also attaches a supported local
 `Element` rail (static geometry, local text or a root responsive group) and
-returns the same plot. Bare elements require an explicit `side` of `"bottom"`,
-`"left"`, `"top"` or `"right"` and accept an exact finite nonnegative
+returns the same plot. It also accepts `elements.Path2D`, `Polygon`,
+`MultiPolygon` and `Geometry2D` directly through the geometry snapshot
+conversion to the same real `Element` rail declaration; conversion errors
+propagate unchanged, `get_element()` still returns `Element`, and no separate
+geometry component type is introduced. Bare elements require an explicit `side`
+of `"bottom"`, `"left"`, `"top"` or `"right"` and accept an exact finite nonnegative
 CSS-pixel `gap` (default zero); explicit options follow native
 `ComponentOptions` semantics, GridLines reject `side` or `gap`, and unsupported
 elements or targets report native errors. Attachment snapshots the declaration

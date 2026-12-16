@@ -12,11 +12,60 @@ use crate::spec::{
 };
 
 impl PlotDescription {
+    fn is_single_scientific_area(&self) -> bool {
+        !self.has_facets() && !matches!(self.kind(), PlotKind::Matrix | PlotKind::Marginal)
+    }
+
+    pub(crate) fn validate_inset_attachment(&self, child: &PlotDescription) -> Result<(), Error> {
+        if !self.is_single_scientific_area() {
+            return Err(Error::Data(
+                "inset parent must be a single scientific plotting area; faceted, Matrix and Marginal parents are unsupported"
+                    .into(),
+            ));
+        }
+        if !child.is_single_scientific_area() {
+            return Err(Error::Data(
+                "inset child must be a single scientific plotting area; faceted, Matrix and Marginal children are unsupported"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_configuration(&self, kind: PlotKind) -> Result<(), Error> {
+        if self.insets_spec().is_empty() {
+            return self.validate_own_configuration(kind);
+        }
+        let mut stack = Vec::new();
+        crate::data::source::reserve_source(&mut stack, 1)?;
+        stack.push((self, kind, false));
+        while let Some((plot, plot_kind, is_child)) = stack.pop() {
+            if is_child && !plot.is_single_scientific_area() {
+                return Err(Error::Data(
+                    "inset child must be a single scientific plotting area; faceted, Matrix and Marginal children are unsupported"
+                        .into(),
+                ));
+            }
+            if !plot.insets_spec().is_empty() && !plot.is_single_scientific_area() {
+                return Err(Error::Data(
+                    "inset parent must be a single scientific plotting area; faceted, Matrix and Marginal parents are unsupported"
+                        .into(),
+                ));
+            }
+            plot.validate_own_configuration(plot_kind)?;
+            for inset in plot.insets_spec().iter().rev() {
+                crate::layout::fit::reserve_growth(&mut stack, 1, "inset validation stack")?;
+                stack.push((&inset.child, inset.child.kind(), true));
+            }
+        }
+        Ok(())
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "single preflight validation sequence across plot configuration"
     )]
-    pub(crate) fn validate_configuration(&self, kind: PlotKind) -> Result<(), Error> {
+    fn validate_own_configuration(&self, kind: PlotKind) -> Result<(), Error> {
         self.validate_display_text()?;
         self.legend_content_spec().validate()?;
         self.x_axis_spec().validate("x-axis")?;

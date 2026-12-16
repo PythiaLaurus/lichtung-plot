@@ -8,7 +8,7 @@ use crate::{
         DataPayload, DataRole, DataRoleInfo, DataSelector, DataValue, DomainSlot, InstanceId,
         KeyValues, RawKey, BAR_UNITS,
     },
-    elements::{ElementQuery, ElementRef, ElementSnapshot, LayerSlot},
+    elements::{ElementQuery, ElementRef, ElementSnapshot, LayerSlot, OccurrenceIdentity},
     errors::{Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase},
     input::PlotInput,
     layout::{PanelPath, PanelStep},
@@ -17,6 +17,14 @@ use crate::{
 };
 
 use DataRole as Role;
+
+/// One actual plot occurrence reached through zero or more inset steps.
+pub(crate) struct ResolvedInsetPath<'a> {
+    pub(crate) plot: &'a PlotDescription,
+    pub(crate) occurrence: OccurrenceIdentity,
+    pub(crate) canonical_panel: PanelPath,
+    pub(crate) inset_slots: Vec<usize>,
+}
 
 impl PlotDescription {
     pub(crate) fn renew_role(&mut self, role: DataRole) {
@@ -29,6 +37,105 @@ impl PlotDescription {
         self.payload_mut()
             .domain_revisions
             .insert(slot, InstanceId::new());
+    }
+
+    /// Resolve leading `PanelStep::Inset` selectors from a base plot occurrence.
+    pub(crate) fn resolve_inset_path<'a>(
+        &'a self,
+        base: &OccurrenceIdentity,
+        steps: &[PanelStep],
+    ) -> Result<ResolvedInsetPath<'a>> {
+        let mut plot = self;
+        let mut remaining = steps;
+        if !matches!(remaining.first(), Some(PanelStep::Inset(_))) {
+            plot.check_panel(remaining)?;
+            let canonical_panel = if remaining.is_empty() {
+                base.declaring_panel.clone()
+            } else {
+                base.declaring_panel
+                    .prefixed(&PanelPath::from_steps(remaining))
+            };
+            return Ok(ResolvedInsetPath {
+                plot,
+                occurrence: base.clone(),
+                canonical_panel,
+                inset_slots: Vec::new(),
+            });
+        }
+        let inset_count = steps
+            .iter()
+            .take_while(|step| matches!(step, PanelStep::Inset(_)))
+            .count();
+        let ancestor_capacity = base
+            .ancestors
+            .as_slice()
+            .len()
+            .checked_add(inset_count)
+            .ok_or_else(|| Error::Render("inset ancestor chain length overflowed".into()))?;
+        let mut ancestor_ids = Vec::new();
+        crate::data::source::reserve_source(&mut ancestor_ids, ancestor_capacity)?;
+        ancestor_ids.extend_from_slice(base.ancestors.as_slice());
+        let mut placement = base.placement.clone();
+        let mut declaring_panel = base.declaring_panel.clone();
+        let mut inset_slots = Vec::new();
+        crate::data::source::reserve_source(&mut inset_slots, inset_count)?;
+        while let Some((PanelStep::Inset(slot), rest)) = remaining.split_first() {
+            crate::operation::check()?;
+            let inset = plot.payload.insets.get(*slot).ok_or_else(|| {
+                Error::Data(
+                    format!(
+                        "no actual inset panel at declaration slot {slot} under {declaring_panel:?}"
+                    )
+                    .into(),
+                )
+            })?;
+            if !declaring_panel.is_root() {
+                ancestor_ids.push(placement);
+            }
+            placement = inset.identity.clone();
+            inset_slots.push(*slot);
+            declaring_panel = declaring_panel.inset(*slot);
+            plot = &inset.child;
+            remaining = rest;
+        }
+        plot.check_panel(remaining)?;
+        let canonical_panel = if remaining.is_empty() {
+            declaring_panel.clone()
+        } else {
+            declaring_panel.prefixed(&PanelPath::from_steps(remaining))
+        };
+        Ok(ResolvedInsetPath {
+            plot,
+            occurrence: OccurrenceIdentity {
+                root: base.root.clone(),
+                ancestors: crate::elements::AncestorChain::from_slice(&ancestor_ids),
+                placement,
+                declaring_panel,
+            },
+            canonical_panel,
+            inset_slots,
+        })
+    }
+
+    pub(crate) fn inset_child_mut<'a>(
+        &'a mut self,
+        inset_slots: &[usize],
+    ) -> Result<&'a mut PlotDescription> {
+        let mut current = self;
+        for &slot in inset_slots {
+            let payload = std::sync::Arc::make_mut(&mut current.payload);
+            let inset = payload.insets.get_mut(slot).ok_or_else(|| {
+                Error::Data(
+                    format!(
+                        "no inset child at declaration slot {slot} under {:?}",
+                        current.identity
+                    )
+                    .into(),
+                )
+            })?;
+            current = &mut inset.child;
+        }
+        Ok(current)
     }
 
     pub(crate) fn check_panel(&self, steps: &[PanelStep]) -> Result<()> {
@@ -77,68 +184,6 @@ impl PlotDescription {
             ));
         }
         Ok(())
-    }
-
-    pub(crate) fn layer_refs(
-        &self,
-        root: &InstanceId,
-        ancestors: &crate::elements::AncestorChain,
-        placement: &InstanceId,
-        declaring_panel: &PanelPath,
-        panel: &PanelPath,
-        slot: Option<LayerSlot>,
-    ) -> Vec<ElementRef> {
-        let mut references = Vec::new();
-        let mut push = |current, instance, rev: InstanceId| {
-            if slot.is_none() || slot == Some(current) {
-                references.push(
-                    ElementRef::layer(
-                        root,
-                        ancestors,
-                        placement,
-                        instance,
-                        current,
-                        panel,
-                        declaring_panel,
-                    )
-                    .with_domain_revision(Some(rev))
-                    .with_line_domain(if current == LayerSlot::Primary {
-                        self.line_group_domain()
-                    } else {
-                        None
-                    }),
-                );
-            }
-        };
-        let primary_rev = crate::elements::ops::primary_obs_revision(self, placement);
-        push(LayerSlot::Primary, placement, primary_rev);
-        for (index, layer) in self.payload.point_layers.iter().enumerate() {
-            let slot_id = self
-                .payload
-                .point_layer_slots
-                .get(index)
-                .copied()
-                .unwrap_or(index);
-            push(
-                LayerSlot::Added(slot_id),
-                &layer.identity,
-                layer.identity.clone(),
-            );
-        }
-        for (index, layer) in self.payload.bar_point_layers.iter().enumerate() {
-            let slot_id = self
-                .payload
-                .bar_point_layer_slots
-                .get(index)
-                .copied()
-                .unwrap_or(self.payload.point_layers.len() + index);
-            push(
-                LayerSlot::Added(slot_id),
-                &layer.identity,
-                layer.identity.clone(),
-            );
-        }
-        references
     }
 
     pub(crate) fn primary_layer_data(&self, owner: &ElementRef) -> Vec<DataValue> {
@@ -973,6 +1018,19 @@ pub(crate) fn unique_element(mut references: Vec<ElementRef>) -> Result<ElementR
     Ok(references.pop().expect("one element"))
 }
 
+fn resolve_plot_reference<'a>(
+    description: &'a PlotDescription,
+    reference: &'a ElementRef,
+) -> Result<ResolvedInsetPath<'a>> {
+    if reference.root_id() != &description.identity {
+        return Err(crate::elements::ops::stale_ref_error(reference));
+    }
+    let base = OccurrenceIdentity::root_plot(description);
+    description
+        .resolve_inset_path(&base, reference.panel().steps())
+        .map_err(|_| crate::elements::ops::stale_ref_error(reference))
+}
+
 impl<K: crate::kind::Marker> Plot<K> {
     /// Discover actual scientific declarations (roots or direct children) without rendering (`02`).
     #[allow(
@@ -985,16 +1043,34 @@ impl<K: crate::kind::Marker> Plot<K> {
                 "ElementQuery cannot specify both panel and parent".into(),
             ));
         }
-        let root = PanelPath::root();
+        let base = OccurrenceIdentity::root_plot(&self.description);
+        if let Some(parent) = &query.parent {
+            if parent.root_id() != &self.description.identity {
+                return Err(crate::elements::ops::stale_ref_error(parent));
+            }
+            let resolved = self
+                .description
+                .resolve_inset_path(&base, parent.panel().steps())
+                .map_err(|_| crate::elements::ops::stale_ref_error(parent))?;
+            return crate::elements::ops::query_elements(
+                resolved.plot,
+                &resolved.occurrence.root,
+                &resolved.occurrence.ancestors,
+                &resolved.occurrence.placement,
+                &resolved.occurrence.declaring_panel,
+                &resolved.canonical_panel,
+                &query,
+            );
+        }
         let panel = query.panel.clone().unwrap_or_default();
-        self.description.check_panel(panel.steps())?;
+        let resolved = self.description.resolve_inset_path(&base, panel.steps())?;
         crate::elements::ops::query_elements(
-            &self.description,
-            &self.description.identity,
-            &crate::elements::AncestorChain::EMPTY,
-            &self.description.identity,
-            &root,
-            &panel,
+            resolved.plot,
+            &resolved.occurrence.root,
+            &resolved.occurrence.ancestors,
+            &resolved.occurrence.placement,
+            &resolved.occurrence.declaring_panel,
+            &resolved.canonical_panel,
             &query,
         )
     }
@@ -1006,13 +1082,13 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Read metadata for one live declaration or member-selected reference (`02`).
     pub fn element_info(&self, reference: &ElementRef) -> Result<crate::elements::ElementInfo> {
-        let root = PanelPath::root();
+        let resolved = resolve_plot_reference(&self.description, reference)?;
         crate::elements::ops::element_info(
-            &self.description,
-            &self.description.identity,
-            &crate::elements::AncestorChain::EMPTY,
-            &self.description.identity,
-            &root,
+            resolved.plot,
+            &resolved.occurrence.root,
+            &resolved.occurrence.ancestors,
+            &resolved.occurrence.placement,
+            &resolved.occurrence.declaring_panel,
             reference,
         )
     }
@@ -1022,26 +1098,26 @@ impl<K: crate::kind::Marker> Plot<K> {
         &self,
         reference: &ElementRef,
     ) -> Result<crate::elements::ElementProperties> {
-        let root = PanelPath::root();
+        let resolved = resolve_plot_reference(&self.description, reference)?;
         crate::elements::ops::element_properties(
-            &self.description,
-            &self.description.identity,
-            &crate::elements::AncestorChain::EMPTY,
-            &self.description.identity,
-            &root,
+            resolved.plot,
+            &resolved.occurrence.root,
+            &resolved.occurrence.ancestors,
+            &resolved.occurrence.placement,
+            &resolved.occurrence.declaring_panel,
             reference,
         )
     }
 
     /// Read one actual owning layer or element snapshot at its declaration address (`02`).
     pub fn read_element(&self, reference: &ElementRef) -> Result<ElementSnapshot> {
-        let root = PanelPath::root();
+        let resolved = resolve_plot_reference(&self.description, reference)?;
         crate::elements::ops::read_element(
-            &self.description,
-            &self.description.identity,
-            &crate::elements::AncestorChain::EMPTY,
-            &self.description.identity,
-            &root,
+            resolved.plot,
+            &resolved.occurrence.root,
+            &resolved.occurrence.ancestors,
+            &resolved.occurrence.placement,
+            &resolved.occurrence.declaring_panel,
             reference,
         )
     }
@@ -1054,17 +1130,58 @@ impl<K: crate::kind::Marker> Plot<K> {
     ) -> Result<Self> {
         let refs: Vec<ElementRef> = references.into_iter().collect();
         let edit_list: Vec<crate::elements::ElementEdit> = edits.into_iter().collect();
-        let root = PanelPath::root();
-        let id = self.description.identity.clone();
-        crate::elements::ops::edit_elements(
-            &mut self.description,
-            &id,
-            &crate::elements::AncestorChain::EMPTY,
-            &id,
-            &root,
-            &refs,
-            &edit_list,
-        )?;
+        if refs.is_empty() {
+            let base = OccurrenceIdentity::root_plot(&self.description);
+            let root = PanelPath::root();
+            crate::elements::ops::edit_elements(
+                &mut self.description,
+                &base.root,
+                &base.ancestors,
+                &base.placement,
+                &root,
+                &refs,
+                &edit_list,
+            )?;
+            return Ok(self);
+        }
+        if refs.len() > 1 && edit_list.iter().any(crate::elements::ops::edit_is_mapped) {
+            return Err(Error::Data(
+                "mapped channel edits must target a single owning declaration".into(),
+            ));
+        }
+        let mut staged = self.description.clone();
+        let base = OccurrenceIdentity::root_plot(&staged);
+        let mut groups: std::collections::BTreeMap<
+            Vec<usize>,
+            (OccurrenceIdentity, Vec<ElementRef>),
+        > = std::collections::BTreeMap::new();
+        for reference in refs {
+            if reference.root_id() != &staged.identity {
+                return Err(crate::elements::ops::stale_ref_error(&reference));
+            }
+            let resolved = staged
+                .resolve_inset_path(&base, reference.panel().steps())
+                .map_err(|_| crate::elements::ops::stale_ref_error(&reference))?;
+            match groups.get_mut(&resolved.inset_slots) {
+                Some((_, references)) => references.push(reference),
+                None => {
+                    groups.insert(resolved.inset_slots, (resolved.occurrence, vec![reference]));
+                }
+            }
+        }
+        for (inset_slots, (occurrence, group)) in groups {
+            let leaf = staged.inset_child_mut(&inset_slots)?;
+            crate::elements::ops::edit_elements(
+                leaf,
+                &occurrence.root,
+                &occurrence.ancestors,
+                &occurrence.placement,
+                &occurrence.declaring_panel,
+                &group,
+                &edit_list,
+            )?;
+        }
+        self.description = staged;
         Ok(self)
     }
 
@@ -1074,17 +1191,21 @@ impl<K: crate::kind::Marker> Plot<K> {
         reference: &ElementRef,
         replacement: impl Into<ElementSnapshot>,
     ) -> Result<Self> {
-        let root = PanelPath::root();
-        let id = self.description.identity.clone();
+        let resolved = resolve_plot_reference(&self.description, reference)?;
+        let occurrence = resolved.occurrence;
+        let inset_slots = resolved.inset_slots;
+        let mut staged = self.description.clone();
+        let leaf = staged.inset_child_mut(&inset_slots)?;
         let _ = crate::elements::ops::replace_element(
-            &mut self.description,
-            &id,
-            &crate::elements::AncestorChain::EMPTY,
-            &id,
-            &root,
+            leaf,
+            &occurrence.root,
+            &occurrence.ancestors,
+            &occurrence.placement,
+            &occurrence.declaring_panel,
             reference,
             replacement.into(),
         )?;
+        self.description = staged;
         Ok(self)
     }
 
@@ -1099,17 +1220,67 @@ impl<K: crate::kind::Marker> Plot<K> {
         order: crate::elements::LayerOrder,
     ) -> Result<Self> {
         let refs: Vec<ElementRef> = references.into_iter().collect();
-        let root = PanelPath::root();
-        let id = self.description.identity.clone();
+        let mut staged = self.description.clone();
+        if refs.is_empty() {
+            if let crate::elements::LayerOrder::Before(crate::elements::LayerAnchor::Ref(anchor))
+            | crate::elements::LayerOrder::After(crate::elements::LayerAnchor::Ref(anchor)) =
+                &order
+            {
+                let resolved = resolve_plot_reference(&staged, anchor)?;
+                let occurrence = resolved.occurrence;
+                let inset_slots = resolved.inset_slots;
+                let leaf = staged.inset_child_mut(&inset_slots)?;
+                crate::elements::ops::move_elements(
+                    leaf,
+                    &occurrence.root,
+                    &occurrence.ancestors,
+                    &occurrence.placement,
+                    &occurrence.declaring_panel,
+                    &refs,
+                    &order,
+                )?;
+            } else {
+                let base = OccurrenceIdentity::root_plot(&staged);
+                let root = PanelPath::root();
+                crate::elements::ops::move_elements(
+                    &mut staged,
+                    &base.root,
+                    &base.ancestors,
+                    &base.placement,
+                    &root,
+                    &refs,
+                    &order,
+                )?;
+            }
+            self.description = staged;
+            return Ok(self);
+        }
+        let mut selected: Option<(Vec<usize>, OccurrenceIdentity)> = None;
+        for reference in &refs {
+            let resolved = resolve_plot_reference(&staged, reference)?;
+            if let Some((slots, _)) = &selected {
+                if slots != &resolved.inset_slots {
+                    return Err(Error::Data(
+                        "move_elements() requires all targets to be siblings inside the same panel"
+                            .into(),
+                    ));
+                }
+            } else {
+                selected = Some((resolved.inset_slots, resolved.occurrence));
+            }
+        }
+        let (inset_slots, occurrence) = selected.expect("non-empty references");
+        let leaf = staged.inset_child_mut(&inset_slots)?;
         crate::elements::ops::move_elements(
-            &mut self.description,
-            &id,
-            &crate::elements::AncestorChain::EMPTY,
-            &id,
-            &root,
+            leaf,
+            &occurrence.root,
+            &occurrence.ancestors,
+            &occurrence.placement,
+            &occurrence.declaring_panel,
             &refs,
             &order,
         )?;
+        self.description = staged;
         Ok(self)
     }
 
@@ -1119,16 +1290,41 @@ impl<K: crate::kind::Marker> Plot<K> {
         references: impl IntoIterator<Item = ElementRef>,
     ) -> Result<Self> {
         let refs: Vec<ElementRef> = references.into_iter().collect();
-        let root = PanelPath::root();
-        let id = self.description.identity.clone();
-        crate::elements::ops::remove_elements(
-            &mut self.description,
-            &id,
-            &crate::elements::AncestorChain::EMPTY,
-            &id,
-            &root,
-            &refs,
-        )?;
+        if refs.is_empty() {
+            return Ok(self);
+        }
+        let mut staged = self.description.clone();
+        let base = OccurrenceIdentity::root_plot(&staged);
+        let mut groups: std::collections::BTreeMap<
+            Vec<usize>,
+            (OccurrenceIdentity, Vec<ElementRef>),
+        > = std::collections::BTreeMap::new();
+        for reference in refs {
+            if reference.root_id() != &staged.identity {
+                return Err(crate::elements::ops::stale_ref_error(&reference));
+            }
+            let resolved = staged
+                .resolve_inset_path(&base, reference.panel().steps())
+                .map_err(|_| crate::elements::ops::stale_ref_error(&reference))?;
+            match groups.get_mut(&resolved.inset_slots) {
+                Some((_, references)) => references.push(reference),
+                None => {
+                    groups.insert(resolved.inset_slots, (resolved.occurrence, vec![reference]));
+                }
+            }
+        }
+        for (inset_slots, (occurrence, group)) in groups {
+            let leaf = staged.inset_child_mut(&inset_slots)?;
+            crate::elements::ops::remove_elements(
+                leaf,
+                &occurrence.root,
+                &occurrence.ancestors,
+                &occurrence.placement,
+                &occurrence.declaring_panel,
+                &group,
+            )?;
+        }
+        self.description = staged;
         Ok(self)
     }
 

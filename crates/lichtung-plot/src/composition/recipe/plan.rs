@@ -261,6 +261,7 @@ pub(crate) fn freeze_composition_source(source: CompositionSource) -> Result<cra
         None,
         None,
         None,
+        &crate::composition::placement::ContentAxes::default(),
         None,
         &crate::decorations::legend::build::SharedLegendBuilds::default(),
     )? {

@@ -379,6 +379,12 @@ Install the finite strictly ascending domain union before child measurement and
 align the left and right drawing-area gutters. Each member keeps its own
 format and tick instructions.
 
+Geometric plot-area alignment (`Canvas::align`) constrains only sibling plot
+geometry and never shares scientific domains, ticks, directions, transforms or
+labels. Its canonical member/edit, equivalence-class feasibility, hard-limit
+failure and recipe-rejection contract is specified in
+[the layout system](05_LAYOUT_SYSTEM.md#canvas-align).
+
 ### Scientific Windows And Required Content
 
 `x_limits`/`y_limits` are explicit data windows. Retain finite off-window marks and

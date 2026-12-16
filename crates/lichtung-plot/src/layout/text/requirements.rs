@@ -1007,7 +1007,9 @@ impl PreparedTextRequirement {
                     let guide_parent = if plot.has_facets()
                         || matches!(
                             base.leaf_role(),
-                            AddressRole::CanvasCell | AddressRole::CanvasFreePanel
+                            AddressRole::CanvasCell
+                                | AddressRole::CanvasFreePanel
+                                | AddressRole::Inset
                         ) {
                         base.clone()
                     } else {

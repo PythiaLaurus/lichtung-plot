@@ -434,7 +434,7 @@ fn nested_authored_guides_evaluate_callbacks_once() -> crate::Result<()> {
 }
 
 #[test]
-fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Result<()> {
+fn nested_legend_routes_keep_mounts_isolated_and_fail_before_callbacks() -> crate::Result<()> {
     let heat = || {
         Plot::heatmap(
             CategoryValues::new("site", ["A", "B"]).unwrap(),
@@ -468,6 +468,27 @@ fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Re
         bounds(&PanelPath::root().panel(0, 0).panel(0, 0))?,
         bounds(&PanelPath::root().panel(0, 1).panel(0, 0))?
     );
+    let nested = Canvas::grid(1, 1)?
+        .panel(0, 0, heat())?
+        .name_panel(0, 0, "profile")?;
+    let routed = Canvas::grid(1, 2)?
+        .size(900, 400)
+        .panel(
+            0,
+            0,
+            Legend::from_panel(PanelPath::from("body").panel_named("profile")),
+        )?
+        .subgrid(0, 1, nested)?
+        .name_panel(0, 1, "body")?;
+    let routed = routed.render()?;
+    let target = TextTarget::guide_number(0, 0);
+    let destination = routed.text_metrics_in(&PanelPath::from((0, 0)), target.clone())?;
+    let source = routed.text_metrics_in(
+        &PanelPath::from("body").panel_named("profile"),
+        target.clone(),
+    )?;
+    assert!(destination.page_ink_bounds().is_some());
+    assert_eq!(destination.page_ink_bounds(), source.page_ink_bounds());
     let calls = Arc::new(AtomicUsize::new(0));
     let first = Canvas::grid(1, 1)?.panel(
         0,
@@ -483,6 +504,31 @@ fn nested_legend_routes_are_level_local_and_fail_before_callbacks() -> crate::Re
         .subgrid(0, 1, bad)?;
     assert!(matches!(invalid.render(), Err(crate::Error::Data(_))));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let format_calls = Arc::new(AtomicUsize::new(0));
+    let seen = format_calls.clone();
+    let fmt = NumericFormat::default().set_function(move |ctx| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        ctx.format_builtin()
+    });
+    let cross = Canvas::grid(1, 2)?
+        .panel(0, 0, Legend::from_panel((0, 1)))?
+        .name_panel(0, 0, "inner")?
+        .panel(0, 1, heat().color_label_format(fmt))?;
+    let conflict = Canvas::grid(1, 2)?
+        .panel(
+            0,
+            0,
+            Legend::from_panel(PanelPath::from("body").panel(0, 1)),
+        )?
+        .name_panel(0, 0, "outer")?
+        .subgrid(0, 1, cross)?
+        .name_panel(0, 1, "body")?;
+    let message = conflict.render().unwrap_err().to_string();
+    assert!(
+        message.contains("outer") && message.contains("inner"),
+        "{message}"
+    );
+    assert_eq!(format_calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
 

@@ -674,7 +674,11 @@ formatters.
 
 `plot.component(item, *, side=None, gap=None)` attaches a supported local
 `Element` rail (static geometry, text or a root responsive group with real
-`layout.ComponentLayout` callbacks) and returns the same plot. A bare element
+`layout.ComponentLayout` callbacks) and returns the same plot. Direct
+`elements.Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D` values attach
+through the geometry snapshot conversion to the same real `Element` rail
+declaration, preserving original conversion exceptions and `Element` readback
+without a separate geometry component type. A bare element
 requires `side="bottom"|"left"|"top"|"right"` and accepts finite nonnegative
 CSS-pixel `gap` (default 0); explicit options follow native
 `ComponentOptions` semantics, GridLines reject `side`/`gap`, and native errors

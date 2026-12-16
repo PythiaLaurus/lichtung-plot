@@ -974,9 +974,12 @@ fn resolve_borrowed_path<'src>(
             return Err(Error::Data(
                 if matches!(
                     steps[step_idx + 1],
-                    PanelStep::Facet(_) | PanelStep::Matrix(_, _) | PanelStep::Marginal(_)
+                    PanelStep::Facet(_)
+                        | PanelStep::Matrix(_, _)
+                        | PanelStep::Marginal(_)
+                        | PanelStep::Inset(_)
                 ) {
-                    "subpaths (facets, matrix cells, or marginal regions) are not yet supported"
+                    "subpaths (facets, matrix cells, marginal regions, or inset children) are not yet supported"
                 } else {
                     "path step does not name a nested Canvas"
                 }
