@@ -4,8 +4,8 @@ pub(crate) mod canvas;
 mod component;
 pub use component::{
     BadgeLayout, ComponentFitMiss, ComponentIntrinsicContext, ComponentLayout,
-    ComponentMeasureContext, ComponentOutcome, ComponentPlacement, ComponentPlan, Constraints,
-    Requirements,
+    ComponentMeasureContext, ComponentOptions, ComponentOutcome, ComponentPlacement, ComponentPlan,
+    Constraints, Requirements,
 };
 pub(crate) use component::{
     ChildMeasureResult, ComponentMeasureBackend, ConstraintKey, LeafChildPlan, LeafTextPlan,
@@ -18,6 +18,7 @@ pub(crate) mod kernel;
 mod layout_rect;
 mod length;
 mod paint;
+pub(crate) mod rail;
 pub use layout_rect::{FreePanel, FreePanelTarget, LayoutRect};
 pub use length::{GridGap, Insets, Length, LengthUnit};
 pub(crate) use length::{GridGapPixels, ResolvedInsets};

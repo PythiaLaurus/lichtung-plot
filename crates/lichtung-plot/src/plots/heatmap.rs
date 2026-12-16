@@ -933,7 +933,7 @@ pub(crate) fn heatmap_minima(
     };
     let diagnostic_scope = input.diagnostic_scope;
     theme.text.prepared_font_environment()?;
-    let crate::orchestrator::root::PlotIntrinsics::Heatmap { value } = intrinsic else {
+    let crate::orchestrator::root::PlotIntrinsicKind::Heatmap { value } = intrinsic.kind() else {
         unreachable!("Heatmap intrinsic slot")
     };
     let _ = diagnostic_scope;

@@ -1510,42 +1510,120 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.coordinate_grids_spec()
     }
 
-    /// Attach a plot component, such as [`crate::coordinates::GridLines`], to
-    /// its default destination (the data area for gridlines).
+    /// Attach a plot component to its default destination.
     ///
-    /// Distinct declarations are preserved in declaration order rather than
-    /// merged. Explicit major gridlines replace the default major gridlines in
-    /// the matching direction without affecting the perpendicular axis.
+    /// [`crate::coordinates::GridLines`] attach to the data area. Local
+    /// [`crate::Element`] rails require an explicit physical side through
+    /// [`Self::component_with`] and are rejected here with a guiding error.
     pub fn component(
         mut self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
     ) -> crate::Result<Self> {
         let component = item.try_into().map_err(Into::into)?;
-        let grid_lines = self
-            .description
-            .payload_mut()
-            .grid_lines
-            .get_or_insert_with(|| Box::new(super::description::PlotGridLines::default()));
-        if grid_lines.declarations.len() == grid_lines.declarations.capacity() {
-            let additional = grid_lines.declarations.capacity().max(4);
-            crate::data::source::reserve_source(&mut grid_lines.declarations, additional)?;
-        }
-        let index = grid_lines.declarations.len();
-        if !component.normalized_breaks.is_empty() {
-            if grid_lines.breaks.len() == grid_lines.breaks.capacity() {
-                let additional = grid_lines.breaks.capacity().max(4);
-                crate::data::source::reserve_source(&mut grid_lines.breaks, additional)?;
+        match component.kind {
+            super::description::PlotComponentKind::GridLines {
+                declaration,
+                normalized_breaks,
+            } => {
+                let payload = self.description.payload_mut();
+                let grid_lines = payload
+                    .grid_lines
+                    .get_or_insert_with(|| Box::new(super::description::PlotGridLines::default()));
+                if grid_lines.declarations.len() == grid_lines.declarations.capacity() {
+                    let additional = grid_lines.declarations.capacity().max(4);
+                    crate::data::source::reserve_source(
+                        &mut grid_lines.declarations,
+                        additional,
+                    )?;
+                }
+                let index = grid_lines.declarations.len();
+                if !normalized_breaks.is_empty() {
+                    if grid_lines.breaks.len() == grid_lines.breaks.capacity() {
+                        let additional = grid_lines.breaks.capacity().max(4);
+                        crate::data::source::reserve_source(&mut grid_lines.breaks, additional)?;
+                    }
+                    grid_lines.breaks.push((index, normalized_breaks));
+                }
+                if payload.components.len() == payload.components.capacity() {
+                    let additional = payload.components.capacity().max(4);
+                    crate::data::source::reserve_source(&mut payload.components, additional)?;
+                }
+                let stored = declaration.clone();
+                grid_lines.declarations.push(declaration);
+                payload.components.push(crate::layout::PlotComponent {
+                    kind: super::description::PlotComponentKind::GridLines {
+                        declaration: stored,
+                        normalized_breaks: Vec::new(),
+                    },
+                    side: None,
+                    gap: 0.0,
+                });
+                Ok(self)
             }
-            grid_lines.breaks.push((index, component.normalized_breaks));
+            super::description::PlotComponentKind::Element(_) => Err(crate::Error::Data(
+                "Element components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
+                    .into(),
+            )),
         }
-        grid_lines.declarations.push(component.declaration);
-        Ok(self)
+    }
+
+    /// Attach one component with explicit placement options.
+    ///
+    /// Local [`crate::Element`] rails accept one of the four physical sides and
+    /// an exact CSS-pixel gap. Gridlines have no side option and keep their
+    /// default data-area behavior through [`Self::component`].
+    pub fn component_with(
+        mut self,
+        item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
+        options: crate::layout::ComponentOptions,
+    ) -> crate::Result<Self> {
+        let mut component = item.try_into().map_err(Into::into)?;
+        match &component.kind {
+            super::description::PlotComponentKind::GridLines { .. } => Err(crate::Error::Data(
+                "GridLines components do not accept side or gap options; use Plot::component(item)"
+                    .into(),
+            )),
+            super::description::PlotComponentKind::Element(declaration) => {
+                let declaration = declaration.as_ref().clone();
+                let side = options.get_side();
+                let gap = options.get_gap();
+                let payload = self.description.payload_mut();
+                if payload.element_components.len() == payload.element_components.capacity() {
+                    let additional = payload.element_components.capacity().max(4);
+                    crate::data::source::reserve_source(
+                        &mut payload.element_components,
+                        additional,
+                    )?;
+                }
+                if payload.components.len() == payload.components.capacity() {
+                    let additional = payload.components.capacity().max(4);
+                    crate::data::source::reserve_source(&mut payload.components, additional)?;
+                }
+                payload
+                    .element_components
+                    .push(super::description::PlotElementComponent {
+                        declaration,
+                        side,
+                        gap,
+                    });
+                component.side = Some(side);
+                component.gap = gap;
+                payload.components.push(component);
+                Ok(self)
+            }
+        }
     }
 
     /// Borrow attached [`crate::coordinates::GridLines`] components in declaration order.
     #[must_use]
     pub fn get_grid_lines(&self) -> &[crate::coordinates::GridLines] {
         self.description.grid_lines_spec()
+    }
+
+    /// Borrow all normalized Plot component declarations in attachment order.
+    #[must_use]
+    pub fn get_components(&self) -> &[crate::layout::PlotComponent] {
+        self.description.components_spec()
     }
 
     /// Attach a floating curved axis along a constant `u` or `v` isoline.

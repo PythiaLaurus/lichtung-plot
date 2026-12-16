@@ -310,13 +310,69 @@ impl AddedLayerEntry {
     }
 }
 
-/// Component attachable to a [`crate::Plot`] via [`crate::Plot::component`].
+/// One normalized component declaration attached to a [`crate::Plot`].
 ///
-/// Gridlines from [`crate::coordinates::GridLines`] can be passed directly.
+/// Gridlines from [`crate::coordinates::GridLines`] and supported local
+/// [`crate::Element`] declarations can be passed directly. Element rails need
+/// an explicit side through [`crate::Plot::component_with`].
 #[derive(Clone)]
 pub struct PlotComponent {
-    pub(crate) declaration: crate::coordinates::GridLines,
-    pub(crate) normalized_breaks: Vec<crate::coordinates::AxisInterval>,
+    pub(crate) kind: PlotComponentKind,
+    pub(crate) side: Option<crate::coordinates::AxisSide>,
+    pub(crate) gap: f64,
+}
+
+#[derive(Clone)]
+pub(crate) enum PlotComponentKind {
+    GridLines {
+        declaration: crate::coordinates::GridLines,
+        normalized_breaks: Vec<crate::coordinates::AxisInterval>,
+    },
+    Element(Box<crate::Element>),
+}
+
+impl PlotComponent {
+    /// Borrow the attached gridline declaration, when this is a gridline component.
+    #[must_use]
+    pub fn get_grid_lines(&self) -> Option<&crate::coordinates::GridLines> {
+        match &self.kind {
+            PlotComponentKind::GridLines { declaration, .. } => Some(declaration),
+            PlotComponentKind::Element(_) => None,
+        }
+    }
+
+    /// Borrow the attached local element declaration, when this is a rail component.
+    #[must_use]
+    pub fn get_element(&self) -> Option<&crate::Element> {
+        match &self.kind {
+            PlotComponentKind::GridLines { .. } => None,
+            PlotComponentKind::Element(element) => Some(element.as_ref()),
+        }
+    }
+
+    /// Selected physical rail side, or `None` for default data-area gridlines.
+    #[must_use]
+    pub fn get_side(&self) -> Option<crate::coordinates::AxisSide> {
+        self.side
+    }
+
+    /// Alias for [`Self::get_side`].
+    #[must_use]
+    pub fn side(&self) -> Option<crate::coordinates::AxisSide> {
+        self.side
+    }
+
+    /// Exact CSS-pixel rail clearance, zero for gridline components.
+    #[must_use]
+    pub const fn get_gap(&self) -> f64 {
+        self.gap
+    }
+
+    /// Alias for [`Self::get_gap`].
+    #[must_use]
+    pub const fn gap(&self) -> f64 {
+        self.gap
+    }
 }
 
 impl TryFrom<crate::coordinates::GridLines> for PlotComponent {
@@ -325,8 +381,12 @@ impl TryFrom<crate::coordinates::GridLines> for PlotComponent {
     fn try_from(value: crate::coordinates::GridLines) -> crate::Result<Self> {
         let normalized_breaks = value.validate_component()?;
         Ok(Self {
-            declaration: value,
-            normalized_breaks,
+            kind: PlotComponentKind::GridLines {
+                declaration: value,
+                normalized_breaks,
+            },
+            side: None,
+            gap: 0.0,
         })
     }
 }
@@ -337,10 +397,42 @@ impl TryFrom<&crate::coordinates::GridLines> for PlotComponent {
     fn try_from(value: &crate::coordinates::GridLines) -> crate::Result<Self> {
         let normalized_breaks = value.validate_component()?;
         Ok(Self {
-            declaration: value.clone(),
-            normalized_breaks,
+            kind: PlotComponentKind::GridLines {
+                declaration: value.clone(),
+                normalized_breaks,
+            },
+            side: None,
+            gap: 0.0,
         })
     }
+}
+
+impl TryFrom<crate::Element> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::Element) -> crate::Result<Self> {
+        crate::canvas::element_panel::validate_plot_rail_element(&value)?;
+        Ok(Self {
+            kind: PlotComponentKind::Element(Box::new(value)),
+            side: None,
+            gap: 0.0,
+        })
+    }
+}
+
+impl TryFrom<&crate::Element> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::Element) -> crate::Result<Self> {
+        Self::try_from(value.clone())
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct PlotElementComponent {
+    pub(crate) declaration: crate::Element,
+    pub(crate) side: crate::coordinates::AxisSide,
+    pub(crate) gap: f64,
 }
 
 #[derive(Clone, Default)]
@@ -429,6 +521,8 @@ pub(crate) struct SharedPayload {
     pub(super) coordinate_grids: Vec<crate::coordinates::CoordinateGrid>,
     pub(super) floating_axes: Vec<crate::coordinates::FloatingAxis>,
     pub(crate) grid_lines: Option<Box<PlotGridLines>>,
+    pub(crate) components: Vec<PlotComponent>,
+    pub(crate) element_components: Vec<PlotElementComponent>,
     pub(crate) point_size: Option<PointSizeDeclaration>,
     pub(super) point_size_legend: bool,
     pub(super) point_size_label: crate::Text,
@@ -555,6 +649,8 @@ impl PlotDescription {
                 coordinate_grids: Vec::new(),
                 floating_axes: Vec::new(),
                 grid_lines: None,
+                components: Vec::new(),
+                element_components: Vec::new(),
                 point_size: None,
                 point_size_legend: true,
                 point_size_label: crate::Text::UNSET,
@@ -1328,6 +1424,14 @@ impl PlotDescription {
 
     pub(crate) fn primary_path_effects_spec(&self) -> &[crate::style::PathEffect] {
         &self.payload.primary_path_effects
+    }
+
+    pub(crate) fn components_spec(&self) -> &[PlotComponent] {
+        &self.payload.components
+    }
+
+    pub(crate) fn element_components_spec(&self) -> &[PlotElementComponent] {
+        &self.payload.element_components
     }
 
     pub(crate) fn grid_lines_spec(&self) -> &[crate::coordinates::GridLines] {

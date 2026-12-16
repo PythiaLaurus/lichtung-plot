@@ -3189,6 +3189,41 @@ or non-Cartesian target Plots, specialized grid families (`Heatmap`, `Matrix`,
 standalone `Plot`, multi-step subpaths, covered cells, dangling anchors, and
 non-Plot targets.
 
+##### Plot local Element component rails (Rust)
+
+Attach a supported local `Element` outside the plot body through
+`Plot::component_with(item, layout::ComponentOptions::side(AxisSide))?`, with
+optional `.gap(css_pixels)?` specifying an exact finite nonnegative CSS-pixel
+clearance. All four physical `coordinates::AxisSide` edges are supported.
+`layout::ComponentOptions::get_side()` and `get_gap()` read back the options;
+`Plot::get_components()` returns component declarations in attachment order,
+with `PlotComponent` accessors for the element or gridline declaration,
+side and gap. Owned and borrowed elements are accepted, and the ndarray and
+Polars adapters forward `component_with` and `get_components`.
+
+`Plot::component(item)` keeps its existing data-area behavior for
+`GridLines`; passing `ComponentOptions` with `GridLines` explicitly rejects
+the side option, while passing an `Element` without an explicit side rejects
+with a diagnostic directing the caller to `component_with`. Supported rail
+elements are local static geometry, text inside a group, groups, and
+`Element::group.layout` responsive groups. Bare top-level text, images,
+markers, path text, custom callbacks, frozen fragments, faceted plots and
+nested canvases are rejected explicitly. Portable recipe capture (Full,
+Style, and Canvas Layout scopes) rejects Plot elements as unsupported.
+
+A Plot parent allocates one track per declared rail from its complete body
+cell in declaration order, outside axes, titles, captions and guides. Side
+tracks consume exact element hard/preferred sizes plus declared gap; cross
+dimensions and natural/width/max_width/exact-size selection include rail
+requirements, hard minima fail honestly, and a rail that cannot fit its
+track or parent fails rather than overlapping plot content. Scientific
+domains are unaffected. Without rails, layout is unchanged. Rails reuse the
+native `canvas::element_panel` source, intrinsic, measurement and frozen plan
+for negative origins, responsive wrapping, text/ink clipping, host theme,
+picking attribution, text targets, report allocation and operation
+cancellation; the selected plan is measured once in the existing feedback
+lifecycle and replayed without callbacks during freeze or publication.
+
 ##### Python axis windows
 
 Python exposes `Axis` and the read-only `AxisOptions` view in

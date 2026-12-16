@@ -10247,7 +10247,8 @@
         "column_header",
         "row_header",
         "row_title",
-        "facet_strip"
+        "facet_strip",
+        "component_rail"
       ]
     },
     "LegendComposition": {

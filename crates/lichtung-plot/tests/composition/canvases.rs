@@ -618,3 +618,96 @@ fn responsive_text_uses_logical_advance_and_survives_freeze_in_badge_and_local_p
     assert!(String::from_utf8_lossy(&svg).contains("Hello"));
     Ok(())
 }
+
+#[test]
+fn plot_component_rail_geometry_pick_and_rejections() -> lichtung_plot::Result<()> {
+    use super::assets::sample;
+    use lichtung_plot::{
+        coordinates::AxisSide,
+        errors::{AddressRole, DiagnosticKind, FitKind},
+        layout::{BadgeLayout, ComponentOptions, LayoutRole, RectRef},
+        Color, Element, NumericValues, Plot,
+    };
+    let theme = flat_theme()?;
+    let red = Color::rgb(255, 0, 0);
+    let rail = Element::rect(0., 0., 20., 10.0)?
+        .fill_paint(red)
+        .no_stroke();
+    let base_plot = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 1.0]),
+    )
+    .theme(theme.clone())
+    .size(320, 240);
+    let root = lichtung_plot::layout::PanelPath::root();
+    let base = base_plot
+        .layout_report()?
+        .rect(&RectRef::plot_area(root.clone()))?;
+    let plot = base_plot.component_with(&rail, ComponentOptions::side(AxisSide::Right).gap(4.)?)?;
+    let frame = plot.clone().render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let area = report.rect(&RectRef::plot_area(root))?;
+    assert!((base.width() - area.width() - 24.0).abs() < 0.01);
+    let r = report.nodes()[0].children()[0]
+        .children()
+        .iter()
+        .find(|n| n.role() == LayoutRole::ComponentRail)
+        .expect("rail report")
+        .allocated();
+    assert!((r.width() - 20.0).abs() < 0.01 && r.left() >= area.left() + area.width());
+    let hit = frame.hit_test((r.left() + 5., r.top() + 5.))?;
+    assert_eq!(hit.len(), 1);
+    assert!(hit[0].element().and_then(|e| e.reference()).is_some());
+    assert_eq!(
+        sample(&frame.output().pixels()?, r.left() + 5., r.top() + 5.),
+        [255, 0, 0, 255]
+    );
+    let components = plot.get_components();
+    assert_eq!(components[0].get_side(), Some(AxisSide::Right));
+    assert_eq!(
+        (
+            components[0].get_gap(),
+            components[0].get_element().is_some()
+        ),
+        (4.0, true)
+    );
+    assert!(plot
+        .clone()
+        .component(&rail)
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("side"));
+    let bad = Element::group([
+        Element::rect(0., 0., 100., 8.0)?
+            .fill_paint(red)
+            .no_stroke(),
+        Element::rect(0., 0., 150., 8.0)?
+            .fill_paint(red)
+            .no_stroke(),
+    ])
+    .layout(BadgeLayout)?;
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 1.0]),
+    )
+    .theme(theme.clone())
+    .size(230, 200)
+    .component_with(bad, ComponentOptions::side(AxisSide::Right).gap(4.)?)?;
+    let Err(err) = plot.render() else {
+        panic!("constraint miss")
+    };
+    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().expect("diag").kind() else {
+        panic!("layout")
+    };
+    assert_eq!(reason.kind, FitKind::Constraint);
+    assert_eq!(
+        reason
+            .address
+            .segments()
+            .last()
+            .map(|s| (s.role, s.slot_index)),
+        Some((AddressRole::ComponentChild, 1))
+    );
+    Ok(())
+}

@@ -209,6 +209,22 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Forward native `component_with` placement.
+    pub fn component_with(
+        mut self,
+        item: impl TryInto<lichtung_plot::layout::PlotComponent, Error: Into<lichtung_plot::Error>>,
+        options: lichtung_plot::layout::ComponentOptions,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.component_with(item, options)?;
+        Ok(self)
+    }
+
+    /// Forward native `get_components` inspection.
+    #[must_use]
+    pub fn get_components(&self) -> &[lichtung_plot::layout::PlotComponent] {
+        self.plot.get_components()
+    }
+
     /// Forward native `get_grid_lines` inspection.
     #[must_use]
     pub fn get_grid_lines(&self) -> &[lichtung_plot::coordinates::GridLines] {

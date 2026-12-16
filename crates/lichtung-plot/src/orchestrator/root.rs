@@ -292,7 +292,13 @@ pub(crate) enum CanvasAnchor {
 /// One occurrence's post-font analysis. Native readers retain their original
 /// lazy initialization; scientific axes own no measurement state.
 #[derive(Debug)]
-pub(crate) enum PlotIntrinsics {
+pub(crate) struct PlotIntrinsics {
+    kind: PlotIntrinsicKind,
+    rails: std::sync::OnceLock<crate::canvas::element_panel::PlotRailSet>,
+}
+
+#[derive(Debug)]
+pub(crate) enum PlotIntrinsicKind {
     None,
     Coordinate {
         value: std::sync::OnceLock<Box<crate::layout::interior::coordinate::Intrinsics>>,
@@ -303,16 +309,28 @@ pub(crate) enum PlotIntrinsics {
 }
 
 impl PlotIntrinsics {
-    pub(crate) const fn for_kind(kind: crate::plots::PlotKind) -> Self {
-        match kind {
-            crate::plots::PlotKind::Matrix => Self::None,
-            crate::plots::PlotKind::Heatmap => Self::Heatmap {
+    pub(crate) fn for_kind(kind: crate::plots::PlotKind) -> Self {
+        let kind = match kind {
+            crate::plots::PlotKind::Matrix => PlotIntrinsicKind::None,
+            crate::plots::PlotKind::Heatmap => PlotIntrinsicKind::Heatmap {
                 value: std::sync::OnceLock::new(),
             },
-            _ => Self::Coordinate {
+            _ => PlotIntrinsicKind::Coordinate {
                 value: std::sync::OnceLock::new(),
             },
+        };
+        Self {
+            kind,
+            rails: std::sync::OnceLock::new(),
         }
+    }
+
+    pub(crate) fn kind(&self) -> &PlotIntrinsicKind {
+        &self.kind
+    }
+
+    pub(crate) fn rail_set(&self) -> Option<&crate::canvas::element_panel::PlotRailSet> {
+        self.rails.get()
     }
 }
 
@@ -329,6 +347,23 @@ pub(crate) fn coordinate_intrinsic<'a>(
     input: &PlotIntrinsicInputs<'_, '_>,
 ) -> Result<&'a crate::layout::interior::coordinate::Intrinsics, crate::Error> {
     crate::layout::interior::coordinate::Intrinsics::prepare(slot, input)
+}
+
+pub(crate) fn prepare_plot_rail_intrinsics(
+    slot: &PlotIntrinsics,
+    input: &PlotIntrinsicInputs<'_, '_>,
+) -> Result<(), crate::Error> {
+    if slot.rails.get().is_none() {
+        let rails = crate::canvas::element_panel::prepare_plot_rails(
+            input.registered.source.element_components_spec(),
+            &input.request,
+            input.operation,
+        )?;
+        slot.rails.set(rails).map_err(|_| {
+            crate::Error::Render("Plot component rail intrinsics were already prepared".into())
+        })?;
+    }
+    Ok(())
 }
 
 pub(crate) fn prepare_plot_intrinsics(

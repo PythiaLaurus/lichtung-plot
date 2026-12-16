@@ -6,7 +6,7 @@ use crate::decorations::legend::discrete::scoped::{
 };
 use crate::decorations::title_block::plan::{RootAlignments, RootTitleBlockPlan};
 use crate::layout::canvas::EdgeSpaceRequirements;
-use crate::layout::fit::{self, FitScope};
+use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::interior::sizing::{body_preference, text_width};
 use crate::layout::kernel::{root_dimension, FeedbackKind, FeedbackRound};
 use crate::layout::RootSize;
@@ -300,15 +300,26 @@ pub(super) fn measured_preference(
     }
     let gutters = round.assigned_axis_gutters(owner);
     let ink = round.insets(owner, FeedbackKind::OwnedInk);
-    crate::layout::kernel::required_length(
-        height + gutters[2] + gutters[3] + ink[2] + ink[3] + local_text_height,
-    )
+    let content_height = height + gutters[2] + gutters[3] + ink[2] + ink[3];
+    let content_width = plan.selected.frame.width();
+    let rails = intrinsic.rail_set();
+    let envelope = match crate::layout::rail::envelope_at_width(rails, content_width, theme, owner)?
+    {
+        fit::FitOutcome::Measured(envelope) => envelope,
+        fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
+    };
+    let total = content_height.max(envelope.left_right_pref_h) + envelope.top_bottom_pref_h;
+    crate::layout::kernel::required_length(total + local_text_height)
 }
 
 #[expect(
     clippy::too_many_arguments,
     clippy::type_complexity,
     reason = "keep the ordered hard/preference/prose/key/lookup program and its three original narrow axis operands together"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one Canvas natural height pass keeps rails, guides, local prose and cell insets explicit"
 )]
 pub(super) fn cell_height(
     registered: &PlotRegistration<'_>,
@@ -393,7 +404,18 @@ pub(super) fn cell_height(
             *value = quanta as f64 / 1024.0;
         }
     }
-    let body_width = width - local[0] - local[1];
+    let rails = intrinsic.rail_set();
+    let (rail_envelope, content_width) = match crate::layout::rail::envelope_for_width(
+        rails,
+        width,
+        hard.0 + local[0] + local[1],
+        theme,
+        owner,
+    )? {
+        FitOutcome::Measured(value) => value,
+        FitOutcome::Miss(failure) => return Err(failure.into_error()),
+    };
+    let body_width = content_width - local[0] - local[1];
     let guide = if use_kind == GuideUse::Local {
         crate::layout::interior::sizing::guided_preference(source, Some(registered))?
     } else {
@@ -422,8 +444,10 @@ pub(super) fn cell_height(
             Some(axes.0),
         )?
     };
-
-    let height = prose.height_with_body(height + local[2] + local[3])?;
+    let content_height = height + local[2] + local[3];
+    let body_height =
+        content_height.max(rail_envelope.left_right_pref_h) + rail_envelope.top_bottom_pref_h;
+    let height = prose.height_with_body(body_height)?;
     if present {
         theme.root_outer_height(&height)
     } else {

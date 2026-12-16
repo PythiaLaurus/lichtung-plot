@@ -11,6 +11,47 @@ use crate::layout::fit::{self, FitFailure, FitKind, FitScope};
 use crate::layout::{ComponentAddress, InkExtent, Rect};
 use crate::{Error, Result};
 
+/// Placement options for one Plot component outside rail.
+///
+/// The side selects one of the four physical plot edges and `gap` is an exact
+/// CSS-pixel clearance between the rail track and the remaining plot body.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ComponentOptions {
+    side: crate::coordinates::AxisSide,
+    gap: f64,
+}
+
+impl ComponentOptions {
+    /// Place a component rail on the selected physical plot side.
+    #[must_use]
+    pub const fn side(side: crate::coordinates::AxisSide) -> Self {
+        Self { side, gap: 0.0 }
+    }
+
+    /// Set the exact finite nonnegative CSS-pixel clearance to the plot body.
+    pub fn gap(mut self, gap: f64) -> Result<Self> {
+        if !gap.is_finite() || gap < 0.0 {
+            return Err(Error::Data(
+                "component rail gap must be finite and nonnegative CSS pixels".into(),
+            ));
+        }
+        self.gap = if gap == 0.0 { 0.0 } else { gap };
+        Ok(self)
+    }
+
+    /// Selected physical side.
+    #[must_use]
+    pub const fn get_side(&self) -> crate::coordinates::AxisSide {
+        self.side
+    }
+
+    /// Exact CSS-pixel clearance to the plot body.
+    #[must_use]
+    pub const fn get_gap(&self) -> f64 {
+        self.gap
+    }
+}
+
 /// Hard minimum and natural preferred dimensions of a component declaration.
 ///
 /// All values are CSS pixels and must be finite and nonnegative. Preferred

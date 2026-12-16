@@ -2492,6 +2492,11 @@ impl Canvas {
                                 "nested Canvas does not support chart GridLines".into(),
                             ));
                         }
+                        if !plot.element_components_spec().is_empty() {
+                            return Err(Error::Data(
+                                "nested Canvas does not support Plot Element components".into(),
+                            ));
+                        }
                     }
                     Some(
                         placement::Payload::Text(_)
@@ -4089,21 +4094,26 @@ impl Canvas {
             if let Some(registered) = plot_at(plots, slots, index) {
                 crate::layout::interior::InteriorRoute::classify(registered.source.kind())
                     .validate(registered.source)?;
+                let inputs = crate::orchestrator::root::PlotIntrinsicInputs {
+                    registered,
+                    request: crate::text::TextRequestContext::new(
+                        &registered.appearance,
+                        request.text,
+                    ),
+                    operation,
+                    diagnostic_scope: registered.scope.render_name.as_deref(),
+                    y_visible: registered.policy.axis_text.tick_labels[1],
+                };
+                crate::orchestrator::root::prepare_plot_rail_intrinsics(
+                    &intrinsics[registered.scope.id.slot].1,
+                    &inputs,
+                )?;
                 if registered.axes.coordinate().is_none() {
                     continue;
                 }
                 crate::orchestrator::root::prepare_plot_intrinsics(
                     &intrinsics[registered.scope.id.slot].1,
-                    &crate::orchestrator::root::PlotIntrinsicInputs {
-                        registered,
-                        request: crate::text::TextRequestContext::new(
-                            &registered.appearance,
-                            request.text,
-                        ),
-                        operation,
-                        diagnostic_scope: registered.scope.render_name.as_deref(),
-                        y_visible: registered.policy.axis_text.tick_labels[1],
-                    },
+                    &inputs,
                 )?;
             }
         }
@@ -6241,6 +6251,9 @@ impl Canvas {
             with_paint(backend, owner, PaintRole::Legend, None, |backend| {
                 with_layer(backend, layer, |backend| legend.draw(backend))
             })?;
+        }
+        for rail in &panel.plot.rails {
+            rail.panel.paint(backend, owner)?;
         }
         with_paint(backend, owner, PaintRole::Prose, None, |backend| {
             with_layer(backend, &panel.prose_layer, |backend| {

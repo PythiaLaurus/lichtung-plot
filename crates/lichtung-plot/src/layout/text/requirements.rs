@@ -1037,6 +1037,28 @@ impl PreparedTextRequirement {
             filter_point_label_y_to_limits,
             prepared_stage.as_deref_mut(),
         )?;
+        let rail_base = plots
+            .and_then(|plots| plots.first())
+            .map_or(base, |registered| &registered.scope.address);
+        for (index, component) in plot.element_components_spec().iter().enumerate() {
+            crate::operation::check()?;
+            let address = prepared_address_child(
+                rail_base,
+                AddressRole::ComponentRail,
+                u32::try_from(index)
+                    .map_err(|_| Error::Render("component rail census index overflowed".into()))?,
+                prepared_stage.as_deref_mut(),
+            )?;
+            let layer =
+                crate::canvas::element_panel::local_element_layer(component.declaration.clone());
+            crate::orchestrator::elements_draw::collect_local_authored_layer_text_requirements(
+                &layer,
+                theme.theme,
+                &address,
+                requirements,
+                prepared_stage.as_deref_mut().expect("prepared stage"),
+            )?;
+        }
         if include_caption {
             let caption_address = prepared_address_child(
                 base,
