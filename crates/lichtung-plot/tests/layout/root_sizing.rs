@@ -282,6 +282,41 @@ fn fixed_track_failures_keep_header_and_nested_owners() {
 }
 
 #[test]
+fn aspect_track_uses_settled_opposite_and_rejects_content_hard_conflict() {
+    let theme = compact_theme();
+    let forward = Canvas::grid(1, 1)
+        .unwrap()
+        .theme(theme.clone())
+        .reserve(0, 0, ReservedSlot::at_least(10.0, 10.0).unwrap())
+        .unwrap()
+        .row_track(0, TrackSize::fixed(100.0).unwrap())
+        .unwrap()
+        .column_track(0, TrackSize::aspect(0, 2.0).unwrap())
+        .unwrap()
+        .render()
+        .unwrap();
+    assert_eq!(cell_widths(&forward), vec![200.0]);
+
+    let conflicting = Canvas::grid(1, 1)
+        .unwrap()
+        .theme(theme)
+        .reserve(0, 0, ReservedSlot::at_least(250.0, 10.0).unwrap())
+        .unwrap()
+        .row_track(0, TrackSize::fixed(100.0).unwrap())
+        .unwrap()
+        .column_track(0, TrackSize::aspect(0, 2.0).unwrap())
+        .unwrap();
+    let err = conflicting.render().unwrap_err();
+    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
+        panic!("expected layout conflict");
+    };
+    assert_eq!(
+        reason.address.segments().last().unwrap().role,
+        AddressRole::CanvasCell
+    );
+}
+
+#[test]
 fn minmax_bound_reports_offending_child() {
     let too_wide = Canvas::grid(1, 1)
         .unwrap()
