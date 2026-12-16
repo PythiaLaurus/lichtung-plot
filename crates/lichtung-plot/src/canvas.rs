@@ -2430,11 +2430,6 @@ impl Canvas {
                     "nested Canvas does not support floating reserved-slot placements".into(),
                 ));
             }
-            if canvas.legend_policy == CanvasLegendPolicy::Shared {
-                return Err(Error::Data(
-                    "nested Canvas does not support a shared Canvas legend".into(),
-                ));
-            }
             if !canvas.column_headers.is_empty()
                 || !canvas.row_headers.is_empty()
                 || !canvas.row_titles.is_empty()
@@ -2640,24 +2635,20 @@ impl Canvas {
         Ok(())
     }
 
-    fn prepare_continuous_shared_guide(
+    fn continuous_shared_contributors<'v>(
         &self,
-        registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
+        registry: &'v crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
-        operation: &crate::font::canonical::OperationContext,
-    ) -> Result<Option<crate::decorations::legend::descriptor::ContinuousDescriptor>, Error> {
-        if self.legend_policy != CanvasLegendPolicy::Shared {
-            return Ok(None);
-        }
-        let Some(_) = self.placements.plots().flatten().next() else {
-            return Ok(None);
-        };
-
+        operation: &'v crate::font::canonical::OperationContext,
+    ) -> Result<Vec<crate::decorations::legend::descriptor::ContinuousContributor<'v>>, Error> {
         let mut contributors = Vec::new();
         crate::data::source::reserve_source(&mut contributors, self.placements.len())?;
         for (index, plot) in self.placements.plots().enumerate() {
+            crate::operation::check()?;
             let Some(plot) = plot else { continue };
-            if plot.color_dimension_key().is_none() {
+            if plot.color_dimension_key().is_none()
+                || plot.legend_policy_spec() == crate::guides::LegendPolicy::Hidden
+            {
                 continue;
             }
             let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
@@ -2680,6 +2671,44 @@ impl Canvas {
                 })?;
             contributors.push(contributor);
         }
+        Ok(contributors)
+    }
+
+    fn validate_continuous_shared_guide(
+        &self,
+        registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
+        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<(), Error> {
+        if self.legend_policy != CanvasLegendPolicy::Shared
+            || self.placements.plots().flatten().next().is_none()
+        {
+            return Ok(());
+        }
+        let contributors = self.continuous_shared_contributors(registry, slots, operation)?;
+        let _ = crate::decorations::legend::descriptor::merge_continuous(
+            &operation.root_identity(),
+            operation,
+            contributors,
+            crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed,
+        )?;
+        Ok(())
+    }
+
+    fn prepare_continuous_shared_guide(
+        &self,
+        registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
+        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Option<crate::decorations::legend::descriptor::ContinuousDescriptor>, Error> {
+        if self.legend_policy != CanvasLegendPolicy::Shared {
+            return Ok(None);
+        }
+        if self.placements.plots().flatten().next().is_none() {
+            return Ok(None);
+        }
+
+        let contributors = self.continuous_shared_contributors(registry, slots, operation)?;
         let ticks_mode = if self.legend_content.is_replace() {
             if self.legend_content.has_native_refs() {
                 crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
@@ -2707,7 +2736,9 @@ impl Canvas {
     ) -> Result<(), Error> {
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(plot) = plot else { continue };
-            if plot.color_dimension_key().is_none() {
+            if plot.color_dimension_key().is_none()
+                || plot.legend_policy_spec() == crate::guides::LegendPolicy::Hidden
+            {
                 continue;
             }
             let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
@@ -2996,15 +3027,10 @@ impl Canvas {
         clippy::too_many_lines,
         reason = "root component inputs and their coordinated x domains are prepared together before fonts"
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "nested Canvas preparation receives the shared registry and full ancestor prefix"
-    )]
     fn prepare_interiors<'src>(
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'src>,
-        root: &ResolvedTheme,
         appearances: Vec<Option<ResolvedTheme>>,
         prefix_path: &crate::layout::PanelPath,
         prefix_address: &crate::layout::ComponentAddress,
@@ -3046,32 +3072,11 @@ impl Canvas {
                         }
                     }
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),
-                    Some(placement::Payload::Legend(legend)) => match legend.source() {
-                        crate::guides::LegendSource::Groups(groups) => Some(CanvasAnchor::Guide(
-                            Box::new(guide_panel::GuidePanel::authored(
-                                self.placements
-                                    .owner_container_address_prefixed(prefix_address, index)?,
-                                self.placements.owner_origin(index),
-                                groups,
-                                root,
-                                self.labels.as_ref(),
-                                &resources,
-                            )?),
-                        )),
-                        crate::guides::LegendSource::Shared
-                        | crate::guides::LegendSource::Panel(_) => {
-                            Some(CanvasAnchor::DormantLegend)
-                        }
-                    },
-                    Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(
-                        Box::new(guide_panel::GuidePanel::symbol(
-                            self.placements
-                                .owner_container_address_prefixed(prefix_address, index)?,
-                            symbol,
-                            root,
-                            &resources,
-                        )?),
-                    )),
+                    Some(placement::Payload::Legend(_) | placement::Payload::Symbol(_)) => {
+                        // Authored guide panels materialize after all levels pass
+                        // Shared compatibility validation, before font census.
+                        Some(CanvasAnchor::DormantLegend)
+                    }
                     Some(placement::Payload::Element(_)) => Some(CanvasAnchor::Element),
                     Some(placement::Payload::Fixed(_)) => Some(CanvasAnchor::Fixed),
                     _ => None,
@@ -3740,6 +3745,66 @@ impl Canvas {
         self.root_size = request;
     }
 
+    fn prepare_authored_guides(
+        &self,
+        slots: &mut [Option<CanvasAnchor>],
+        theme: &ResolvedTheme,
+        prefix_address: &crate::layout::ComponentAddress,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<(), Error> {
+        for (index, slot) in slots.iter_mut().enumerate() {
+            crate::operation::check()?;
+            let anchor = match self.placements.payload(index) {
+                Some(placement::Payload::Legend(legend)) => match legend.source() {
+                    crate::guides::LegendSource::Groups(groups) => Some(CanvasAnchor::Guide(
+                        Box::new(guide_panel::GuidePanel::authored(
+                            self.placements
+                                .owner_container_address_prefixed(prefix_address, index)?,
+                            self.placements.owner_origin(index),
+                            groups,
+                            theme,
+                            self.labels.as_ref(),
+                            operation,
+                        )?),
+                    )),
+                    crate::guides::LegendSource::Shared | crate::guides::LegendSource::Panel(_) => {
+                        None
+                    }
+                },
+                Some(placement::Payload::Symbol(symbol)) => Some(CanvasAnchor::Guide(Box::new(
+                    guide_panel::GuidePanel::symbol(
+                        self.placements
+                            .owner_container_address_prefixed(prefix_address, index)?,
+                        symbol,
+                        theme,
+                        operation,
+                    )?,
+                ))),
+                _ => None,
+            };
+            if let Some(anchor) = anchor {
+                *slot = Some(anchor);
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_level_guides(
+        &self,
+        registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
+        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        root: &ResolvedTheme,
+        prefix_path: &crate::layout::PanelPath,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Option<Arc<PreparedGuide>>, Error> {
+        self.prepare_color_domains(registry, slots)?;
+        let continuous = self.prepare_continuous_shared_guide(registry, slots, operation)?;
+        if let Some(descriptor) = &continuous {
+            self.install_shared_continuous_domain(registry, slots, descriptor)?;
+        }
+        self.prepare_discrete_guides(registry, slots, root, prefix_path, operation)
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "nested Canvas registration receives the shared registry and full ancestor prefix"
@@ -3757,22 +3822,16 @@ impl Canvas {
         let (mut topology, borrowed_axes, grid_plots) = self.prepare_interiors(
             stage,
             registry,
-            root,
             appearances,
             prefix_path,
             prefix_address,
             level,
         )?;
-        let slots = &topology.slots;
-        self.prepare_color_domains(registry, slots)?;
         let operation = stage.operation();
-        let continuous = self.prepare_continuous_shared_guide(registry, slots, &operation)?;
-        if let Some(descriptor) = &continuous {
-            self.install_shared_continuous_domain(registry, slots, descriptor)?;
-        }
-        if let Some(descriptor) =
-            self.prepare_discrete_guides(registry, slots, root, prefix_path, &operation)?
-        {
+        self.prepare_authored_guides(&mut topology.slots, root, prefix_address, &operation)?;
+        let descriptor =
+            self.prepare_level_guides(registry, &topology.slots, root, prefix_path, &operation)?;
+        if let Some(descriptor) = descriptor {
             topology.shared_guide = Some(GuideSlot {
                 descriptor,
                 owner: prefix_address.child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
@@ -3868,10 +3927,9 @@ impl Canvas {
         crate::layout::fit::reserve(&mut pending_refs, nodes.len(), "Canvas borrowed references")?;
         for (index, node) in nodes.iter().enumerate() {
             let child_appearances = std::mem::take(&mut appearances[index]);
-            let (topology, borrowed_axes, grid_plots) = node.canvas.prepare_registrations(
+            let (topology, borrowed_axes, grid_plots) = node.canvas.prepare_interiors(
                 stage,
                 &mut registry,
-                &themes[index],
                 child_appearances,
                 &node.prefix_path,
                 &node.prefix_address,
@@ -3881,6 +3939,42 @@ impl Canvas {
             pending_refs.push((borrowed_axes, grid_plots));
         }
         let operation = stage.operation();
+        for (index, node) in nodes.iter().enumerate() {
+            crate::operation::check()?;
+            node.canvas.validate_continuous_shared_guide(
+                &registry,
+                &topologies[index].slots,
+                &operation,
+            )?;
+        }
+        for (index, node) in nodes.iter().enumerate() {
+            crate::operation::check()?;
+            let topology = &mut topologies[index];
+            let descriptor = node.canvas.prepare_level_guides(
+                &mut registry,
+                &topology.slots,
+                &themes[index],
+                &node.prefix_path,
+                &operation,
+            )?;
+            if let Some(descriptor) = descriptor {
+                topology.shared_guide = Some(GuideSlot {
+                    descriptor,
+                    owner: node
+                        .prefix_address
+                        .child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
+                });
+            }
+        }
+        for (index, node) in nodes.iter().enumerate() {
+            crate::operation::check()?;
+            node.canvas.prepare_authored_guides(
+                &mut topologies[index].slots,
+                &themes[index],
+                &node.prefix_address,
+                &operation,
+            )?;
+        }
         let mut plots = registry.finish()?;
         axis::resolve_all_borrowed_references(&nodes, &mut plots, &mut topologies, &pending_refs)?;
         let scientific_results =
@@ -3894,11 +3988,6 @@ impl Canvas {
         let mut requirements = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
             let topology = &topologies[index];
-            if index > 0 && topology.shared_guide.is_some() {
-                return Err(Error::Data(
-                    "nested Canvas does not support a shared Canvas legend".into(),
-                ));
-            }
             let request = crate::text::TextRequestContext::new(&themes[index], &text);
             node.canvas.foundational_text_requirements(
                 &request,
@@ -4918,6 +5007,32 @@ impl Canvas {
                     request: frame.measurement.request,
                     measurement_size: frame.measurement.measurement_size,
                 };
+                if child_scope.canvas_topology().shared_guide.is_some() {
+                    match child_canvas.build_embedded_shared_attempt(
+                        child_scope,
+                        &child_measurement,
+                        &child_frame,
+                        dimensions,
+                        round,
+                        children,
+                        measurements.as_deref_mut(),
+                    )? {
+                        FitOutcome::Measured(attempt) => {
+                            frame.nested[index] = Some(NestedCanvasPlan {
+                                frame: attempt.frame,
+                                outer: cell,
+                                root_paint: attempt.root_paint,
+                                content: Box::new(attempt.content),
+                            });
+                            frame.next_child += 1;
+                            stack.push(frame);
+                            continue;
+                        }
+                        FitOutcome::Miss(reason) => {
+                            return Ok(FitOutcome::Miss(reason));
+                        }
+                    }
+                }
                 stack.push(frame);
                 stack.push(PendingCanvasLayout {
                     scope: child_scope,
@@ -5003,6 +5118,97 @@ impl Canvas {
     }
 
     #[expect(
+        clippy::too_many_arguments,
+        reason = "one embedded Canvas shared guide trial owns its parent cell, probes and layout operands"
+    )]
+    fn build_embedded_shared_attempt(
+        &self,
+        scope: CanvasScope<'_, '_>,
+        measurement: &RootAssignment,
+        initial_frame: &RootFramePlan,
+        dimensions: PlotMeasureDimensions,
+        round: &mut crate::layout::kernel::FeedbackRound,
+        children: &mut crate::decorations::plan::children::ChildPlans,
+        mut measurements: Option<&mut sizing::HeightMeasurements>,
+    ) -> Result<crate::layout::fit::FitOutcome<CanvasAttempt>, Error> {
+        use crate::layout::fit::FitOutcome;
+        use crate::layout::kernel::TrialOutcome;
+        let owner = scope
+            .canvas_topology()
+            .shared_guide
+            .as_ref()
+            .ok_or_else(|| Error::Render("embedded shared guide trial is missing".into()))?
+            .owner
+            .clone();
+        let body_probes = self.preflight_shared_legend(
+            scope,
+            measurement,
+            initial_frame.panel_box,
+            children,
+            round,
+        )?;
+        let mut first_miss = None;
+        for (edge_index, edge) in [
+            crate::guides::LegendPosition::OutsideRight,
+            crate::guides::LegendPosition::OutsideTop,
+            crate::guides::LegendPosition::OutsideBottom,
+            crate::guides::LegendPosition::OutsideLeft,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for compact in [false, true] {
+                crate::operation::check()?;
+                round.claim_guide_trial(
+                    &owner,
+                    8,
+                    u32::try_from(edge_index * 2 + usize::from(compact))
+                        .map_err(|_| Error::Render("Canvas guide ordinal overflowed".into()))?,
+                )?;
+                let checkpoint = round.begin_trial()?;
+                round.observe_count(edge as usize)?;
+                round.observe_count(usize::from(compact))?;
+                let mut compact_changes = true;
+                let outcome = self.build_canvas_attempt(
+                    scope,
+                    (*measurement).clone(),
+                    initial_frame,
+                    &body_probes,
+                    false,
+                    round,
+                    Some((edge, compact)),
+                    &mut compact_changes,
+                    children,
+                    measurements.as_deref_mut(),
+                    Some(EmbeddedCanvas { dimensions }),
+                )?;
+                match outcome {
+                    FitOutcome::Measured(attempt) => match round.finish_trial(checkpoint) {
+                        _outcome @ (TrialOutcome::Fit | TrialOutcome::Provisional) => {
+                            return Ok(FitOutcome::Measured(attempt));
+                        }
+                        TrialOutcome::Miss(reason) => {
+                            FitFailure::retain_least(&mut first_miss, reason);
+                        }
+                    },
+                    FitOutcome::Miss(reason) => {
+                        round.record_failure(reason)?;
+                        if let TrialOutcome::Miss(reason) = round.finish_trial(checkpoint) {
+                            FitFailure::retain_least(&mut first_miss, reason);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(FitOutcome::Miss(first_miss.unwrap_or_else(|| {
+            FitScope::new(&owner, 0).failure(
+                FitKind::LegendOrGuide,
+                "shared guide cannot fit its containing Canvas frame",
+            )
+        })))
+    }
+
+    #[expect(
         clippy::too_many_lines,
         clippy::too_many_arguments,
         clippy::needless_pass_by_value,
@@ -5077,11 +5283,6 @@ impl Canvas {
         };
         let mut outer = full_outer;
         let mut y_upper_clamped = false;
-        if embedded.is_some() && root.canvas_topology().shared_guide.is_some() {
-            return Err(Error::Data(
-                "nested Canvas does not support a shared Canvas legend".into(),
-            ));
-        }
         let shared_legend = if let Some(slot) = &root.canvas_topology().shared_guide {
             let descriptor = &slot.descriptor;
             let (edge, compact) = guide_trial.expect("shared guide has an owned trial");
@@ -6051,11 +6252,6 @@ impl Canvas {
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
-        if nested.content.shared_guide.is_some() {
-            return Err(Error::Data(
-                "nested Canvas does not support a shared Canvas legend".into(),
-            ));
-        }
         let mut clipped = FreePanelBackend::new(backend, nested.outer);
         let owner = scope.prefix_path();
         with_paint(
@@ -6072,6 +6268,16 @@ impl Canvas {
             },
         )?;
         self.render_canvas_body(scope, &nested.content, &mut clipped, picking)?;
+        if let Some(legend) = &nested.content.shared_guide {
+            let layer = format!("canvas-{}-shared-legend", scope.level_id());
+            with_paint(
+                &mut clipped,
+                &owner,
+                PaintRole::SharedLegend,
+                None,
+                |backend| with_layer(backend, &layer, |backend| legend.draw(backend)),
+            )?;
+        }
         with_paint(
             &mut clipped,
             &owner,
