@@ -2872,9 +2872,21 @@ authored legend panels, shared Canvas legends, column/row headers and row
 titles, cross-panel range or scale groups, fixed/frozen panel content,
 Matrix/Marginal/faceted plots, and chart `GridLines`. Canvas recipe capture
 (`Full`, `Layout` and `Style`) and recipe parsing reject nested Canvas
-content explicitly; element access/editing through a nested Canvas path is not
-yet exposed and rejects explicitly. Existing root-only paths, plots, picking,
-fonts and free-panel behavior are unchanged.
+content explicitly. Scientific `Plot` element discovery, readback, atomic
+editing, replacement, same-panel reordering, removal, and `data_roles`/`data`
+access support full prefixed `PanelPath` selectors across nested grid and free
+panels (rejecting covered cells, containers addressed as plots, and invalid
+paths); whole-tree queries walk each level's grid cells in row-major order
+followed by its free panels recursively and preserve multi-plot uniqueness
+semantics. Manual queries, `PickFrame`, `Output::drawn_element`, text metrics,
+and scientific results share one nested declaration identity that retains the
+root ID, ancestor attachment identities, leaf placement identity, and canonical
+`PanelPath`: re-attaching the same child snapshot to another root, another
+anchor, or overwriting the same ancestor anchor invalidates old references,
+while `clone()` and non-replacing edits preserve them. Bare `ElementPanel`
+access, headers, and nested recipes/axes/legends/sharing/facets remain
+unsupported. Existing root-only paths, plots, picking, fonts and free-panel
+behavior are unchanged.
 
 Python mirrors nested Canvases through `Canvas.subgrid(row, column, canvas, *,
 row_span=1, column_span=1)` (returning the same Canvas) and `Canvas.panel(...)`
@@ -2888,9 +2900,11 @@ GC-collectable, re-entrant parent edits and unsupported native structures fail
 atomically, and frozen outputs (including direct publication terminals) retain
 only effective custom projection roots. Full prefixed `PanelPath` selectors
 distinguish repeated local names across `LayoutReport.rect`,
-`Output.text_metrics`, `PickFrame.project`/`unproject` and pick hits. Native
-unsupported nested-Canvas boundaries (including recipes and nested element
-access) remain unchanged.
+`Output.text_metrics`, `PickFrame.project`/`unproject`, pick hits, and nested
+scientific `Plot` element/data access and edits (binding edit/replacement
+callback roots to the enclosing top-level attachment anchor). Native
+unsupported nested-Canvas boundaries (including recipes, bare `ElementPanel`
+access, headers, and nested axes/legends/sharing/facets) remain unchanged.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 
