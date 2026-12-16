@@ -3557,6 +3557,25 @@ text sources.
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,
 capturing a fresh declaration at placement without retaining the reference.
 
+`Placement::projection_from(path)` resolves the named frozen panel against the
+composition's first base. Passing an explicit `(output, PanelPath)` — Python
+`projection_from=(output, path)`, Rust `.projection_from((&output, path))` —
+uses one shared native projection declaration to read that frozen `Output`'s
+captured panel independently: its actual plot area, directions, units, scales,
+breaks, category positions, temporal mapping and projection, without copying
+old tables, retraining or re-rendering the supplier. External explicit
+suppliers apply to authored `Element`/`Layer` declarations (a read_element
+`Primary` snapshot rejects them explicitly); base-only path behavior remains
+unchanged. A flat image base may receive such a new declaration with an explicit
+box or point, while target `PlacePoint::project` and target rectangle/box
+references still resolve only against the first base. Only callbacks needed by
+the selected supplier panel stay pinned by the placement or its holder; frozen
+outputs and composites release unused external roots. Fixed image/output, text,
+plot, canvas, frozen `DrawnElement` and `ElementRef` shorthand sources reject
+`projection_from`, and missing or non-native supplier panels report an error.
+Portable recipe capture still rejects an external supplier `projection_from`
+explicitly rather than dropping the supplier.
+
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
 leaving the original numeric `(f64, f64)` call unchanged), independently

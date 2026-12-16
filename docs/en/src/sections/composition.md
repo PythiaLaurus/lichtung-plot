@@ -183,6 +183,20 @@ Rust uses `Placement::at(&Text::new("Recheck 2"), point)?` and
 `Placement::boxed(&TextPanel::new("Note", "Body")?, frame)?`; `compose` bases
 accept text directly as well.
 
+`Placement(..., projection_from=path)` borrows the named frozen panel on the
+composition's first base; pass `projection_from=(src_out, path)` (Rust
+`.projection_from((&src_out, path))`) to use another frozen `Output`'s actual
+panel projection independently. The supplier's real plot area, directions,
+scales, breaks, categories and temporal mapping prepare only the new authored
+`Element`/`Layer`, without copying old tables or re-rendering the supplier. A
+flat `ImageAsset` base can accept such a new declaration with an explicit box or
+point; target `PlacePoint.project` and rectangle references still resolve only
+against the first base. Callbacks needed by the selected supplier panel remain
+alive for the placement or its holder, and frozen outputs/composites release
+unused external roots. Fixed images, text, plots, canvases and frozen fragments
+reject `projection_from`; recipe capture currently rejects an external supplier
+explicitly instead of dropping it.
+
 `PlacePoint.axes(x, y)` accepts independent axis components: an actual
 rectangle coordinate from `rect.x(f)`/`rect.y(f)`, or a finite CSS-pixel
 number. Mixed axes resolve against the same frozen base report before one

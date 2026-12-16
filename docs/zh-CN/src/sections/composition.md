@@ -157,6 +157,16 @@ Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
 `Placement::boxed(&TextPanel::new("说明", "正文")?, frame)?`；`compose`
 基图同样直接接收文字。
 
+`Placement(..., projection_from=path)` 借链首基图上这一实际冻结板；显式给另一份
+`Output` 用 `projection_from=(src_out, path)`（Rust
+`.projection_from((&src_out, path))`），按该定稿自己的真实绘图区、方向、尺度、
+断区、类别与时间映射独立解析投影，只准备新增的 authored `Element`／`Layer`，
+不拷贝旧表、不重训或重绘供方。成品 `ImageAsset` 底图也可在明确给出目标框或点时
+使用明给的外源板放置新声明；目标 `PlacePoint.project` 与矩形引用仍只查链首基图。
+被选供方板的必要转换回调由 Placement 及持有者在存活期间保留，冻结后的输出与
+Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和冻结片段拒绝
+`projection_from`；现阶段配方捕获显式拒绝外源供方，不丢弃该供方。
+
 `PlacePoint.axes(x, y)` 的两个分量可各自取自实际矩形坐标
 `rect.x(f)`／`rect.y(f)` 或有限 CSS px 数值。混合分量在同一冻结基图报告上
 解析后统一加一次有符号 CSS px 偏移；双固定数值等价于 `PlacePoint.xy`。
