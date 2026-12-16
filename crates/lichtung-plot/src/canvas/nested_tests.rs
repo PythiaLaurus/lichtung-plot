@@ -310,3 +310,37 @@ fn nested_shared_ticks_generate_once_with_a_shared_owner_and_minor_labels() -> c
     assert_eq!(*minor.lock().unwrap(), 1);
     Ok(())
 }
+
+#[test]
+fn shared_temporal_y_domain_unions_feedback_across_panels() -> crate::Result<()> {
+    use crate::coordinates::AxisRef;
+    use crate::data::{TimeValues, Timestamp};
+    let at = |offset: i128| Timestamp::from_unix_ns(1_844_993_112_999_999_993 + offset);
+    let panel = |offset: i128| -> crate::Result<Plot<crate::kind::Scatter>> {
+        Ok(Plot::scatter(
+            NumericValues::new("x", [1., 2.]),
+            TimeValues::new("clock", [at(offset)?, at(offset + 2)?])?,
+        ))
+    };
+    let child = Canvas::free()
+        .panel_at(panel(0)?, ("a", LayoutRect::fraction(0., 0., 0.48, 1.)?))?
+        .panel_at(panel(11)?, ("b", LayoutRect::fraction(0.52, 0., 0.48, 1.)?))?
+        .range_group(AxisRef::Y, ["a", "b"])?;
+    let page = Canvas::grid(1, 1)?.size(1260, 960);
+    let frame = page.panel(0, 0, child)?.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let q = |name: &str| -> crate::Result<[f64; 4]> {
+        let path = PanelPath::from((0, 0)).panel_named(name);
+        let area = report.rect(&RectRef::plot_area(&path))?;
+        let point = |offset: i128| -> crate::Result<f64> {
+            let p = frame.project_in(&path, (1., at(offset)?))?.unwrap();
+            Ok((p.1 - area.top()) / area.height())
+        };
+        Ok([point(0)?, point(2)?, point(11)?, point(13)?])
+    };
+    let (a, b) = (q("a")?, q("b")?);
+    assert!(((a[1] - a[0]) / (a[3] - a[0]) - 2. / 13.).abs() < 1e-3);
+    assert!((a[3] - a[0]).abs() <= 1.001 && (a[3] - a[0]).abs() > 0.7);
+    assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-3));
+    Ok(())
+}
