@@ -132,11 +132,23 @@ conflicts through the native error protocol.
 `Canvas.free()` creates a gridless canvas; place panels with
 `panel(item, *, rect, name=None)` using a bare fractional
 `(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
-`.pixels(...)`. `free_panels()` returns `layout.FreePanel` values in declaration
+`.pixels(...)`. `free_panels()` returns `layout.FreePanel` values in current paint
 order with their canonical `PanelPath`, optional name and optional declared
 `LayoutRect` (`None` for placement free items); `get_rect(path)` reads a
-declaration and `set_rect(path, new_rect)` returns the same Canvas for
-LayoutRect declarations. Free panels coexist with grid/split panels; use
+declaration and `set_rect(path, new_rect)` returns the same Canvas for LayoutRect
+declarations. `move_free_panels(targets, /, *, before=None, after=None,
+to=None)` reorders direct free panels in stable paint order; `targets` accepts one
+`PanelPath`/name or an iterable of them, and exactly one of `before=`/`after=` (a
+free-panel path or name) or `to="above"|"below"` is required. Invalid,
+cross-level, duplicate or in-batch anchors fail atomically. `remove_free_panels(targets, /)`
+removes direct free panels atomically without reusing canonical identities, and
+`replace_free_panel(path, item, /)` replaces one panel's content while preserving
+its canonical path, name and declaration and invalidating old element
+references. All three return the same Canvas; replacement accepts the same
+content forms as free placement, and all three synchronize callback roots by
+canonical owner path: affected roots retire immediately while untouched siblings,
+copies and previously frozen outputs keep their independent roots. Free panels
+coexist with grid/split panels; use
 `RectRef.panel(path)` with `layout_report()` for the frozen measured `Rect`,
 distinct from the authored rectangle. Existing grid panel forms, named templates
 and image options remain; mixed keywords and invalid rects, names, shapes,
@@ -634,6 +646,14 @@ the anchor and retiring them when replaced. Marks and bands, including hidden
 label variants, expose the same `axis_tick` hits through
 `Canvas.render_for_picking()`.
 
+Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
+`compose(...)` and `Placement` directly, including `at`, `box` and reserved
+`slot` targets. They keep structured exact labels, snapshot and pin callback
+roots during work, preserve original exceptions, and release locator/formatter
+roots after freezing so readback and exports do not rerun callbacks. Borrowed
+`Axis.from_panel(...)`, `GridLines` and standalone axis placement recipes are
+rejected in composition.
+
 `Axis.from_panel(path, axis)` borrows one placed Plot's primary numeric,
 categorical or temporal axis (`"x"`, `"y"`, `AxisRef.x()`, `AxisRef.y()`) or a
 numeric or temporal secondary axis (`AxisRef.secondary(side, index)`) using a
@@ -655,7 +675,11 @@ formatters.
 
 `plot.component(item, *, side=None, gap=None)` attaches a supported local
 `Element` rail (static geometry, text or a root responsive group with real
-`layout.ComponentLayout` callbacks) and returns the same plot. A bare element
+`layout.ComponentLayout` callbacks) and returns the same plot. Direct
+`elements.Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D` values attach
+through the geometry snapshot conversion to the same real `Element` rail
+declaration, preserving original conversion exceptions and `Element` readback
+without a separate geometry component type. A bare element
 requires `side="bottom"|"left"|"top"|"right"` and accepts finite nonnegative
 CSS-pixel `gap` (default 0); explicit options follow native
 `ComponentOptions` semantics, GridLines reject `side`/`gap`, and native errors
@@ -1040,8 +1064,11 @@ borrows a panel on the composition's first base; `projection_from=(output, path)
 uses another frozen `Output`'s captured panel projection independently, including
 its real plot area, scales, breaks, categories and temporal mapping, without
 re-rendering that output. Only the selected supplier's needed projection
-callbacks stay pinned while the placement or its holder lives, and frozen
-outputs/composites release unused external roots; fixed images, text, plots,
+callbacks stay pinned while the placement or its holder lives, and repeated
+selections reuse a lazy identity index over the frozen output's retained roots
+without extra Python ownership while cloning only the selected roots; outputs
+without projection roots do not build that index, and frozen outputs/composites
+release unused external roots; fixed images, text, plots,
 canvases and frozen fragments reject `projection_from`, and recipe capture
 rejects external suppliers explicitly for now. `PlacePoint.axes(x, y)` accepts
 independent actual rectangle coordinates (`rect.x(f)`/`rect.y(f)`) or finite

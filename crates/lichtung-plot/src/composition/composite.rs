@@ -369,7 +369,14 @@ impl Composite {
         parent_theme: Option<&crate::Theme>,
         builds: &SharedLegendBuilds,
     ) -> Result<Self> {
-        let base = base.prepare(None, None, None, None, builds)?;
+        let base = base.prepare(
+            None,
+            None,
+            None,
+            &super::placement::ContentAxes::default(),
+            None,
+            builds,
+        )?;
         Ok(Self {
             output: Output::new(prepare_scene(
                 base,

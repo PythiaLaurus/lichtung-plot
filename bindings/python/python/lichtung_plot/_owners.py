@@ -8,6 +8,7 @@ from os import PathLike
 from typing import (
     TYPE_CHECKING,
     Callable,
+    Iterable,
     Literal,
     Mapping,
     NoReturn,
@@ -119,6 +120,7 @@ _LegendEdits: TypeAlias = LegendEdit | Sequence[LegendEdit]
 _LegendReplacement: TypeAlias = LegendGroup | LegendRef | Sequence[LegendGroup | LegendRef]
 _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
 _RectInput: TypeAlias = LayoutRect | tuple[float, float, float, float]
+_FreePanelTargets: TypeAlias = PanelPath | str | Iterable[PanelPath | str]
 _TargetRefs: TypeAlias = _native.ElementRef | Sequence[_native.ElementRef]
 _ColorEdit: TypeAlias = ColorChannel | Color | OpaqueColor | str | None
 _AlphaEdit: TypeAlias = Alpha | _native._AlphaEncoding | float | None
@@ -776,12 +778,12 @@ class Plot(_Handle):
 
     def component(
         self: _P,
-        item: GridLines | Element | PlotComponent,
+        item: GridLines | Element | Path2D | Polygon | MultiPolygon | Geometry2D | PlotComponent,
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
     ) -> _P:
-        """Attach a GridLines component or local Element rail and return the same plot."""
+        """Attach a GridLines, Element, direct geometry rail, or component view and return the same plot."""
         self._owner.component(item, side=side, gap=gap)
         return self
 
@@ -4116,6 +4118,41 @@ class Canvas:
     ) -> Canvas:
         """Replace a free panel's declared LayoutRect, preserving identity and order."""
         self._owner.set_rect(path, new_rect)
+        return self
+
+    def move_free_panels(
+        self,
+        targets: _FreePanelTargets,
+        /,
+        *,
+        before: PanelPath | str | None = None,
+        after: PanelPath | str | None = None,
+        to: LayerMoveTarget | None = None,
+    ) -> Canvas:
+        """Atomically reorder free panels in stable paint order, returning this Canvas."""
+        self._owner.move_free_panels(targets, before=before, after=after, to=to)
+        return self
+
+    def remove_free_panels(self, targets: _FreePanelTargets, /) -> Canvas:
+        """Atomically remove free panels, returning this Canvas without reusing identities."""
+        self._owner.remove_free_panels(targets)
+        return self
+
+    def replace_free_panel(
+        self,
+        path: PanelPath | str,
+        item: Plot | Canvas | _NativePanelInput | _ImageInput,
+        /,
+    ) -> Canvas:
+        """Replace one free panel's content, preserving its path, name and declared rect."""
+        if isinstance(item, Plot):
+            self._owner.replace_free_panel_plot(path, item._owner)
+        elif isinstance(item, Canvas):
+            self._owner.replace_free_panel_canvas(path, item._owner)
+        elif isinstance(item, _NativePanelInput):
+            self._owner.replace_free_panel_native_content(path, item)
+        else:
+            self._owner.replace_free_panel_fixed(path, item)
         return self
 
     def reserve(

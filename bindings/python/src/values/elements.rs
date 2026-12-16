@@ -190,6 +190,26 @@ pub(crate) fn extract_geometry(value: &Bound<'_, PyAny>) -> PyResult<Geometry2D>
     ))
 }
 
+/// Convert a direct Python geometry wrapper through the same Element snapshot
+/// route used by native geometry declarations, preserving its exact geometry kind.
+pub(crate) fn extract_geometry_snapshot(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<core::elements::ElementSnapshot>> {
+    macro_rules! geometry_snapshot {
+        ($ty:ty) => {
+            if value.is_instance_of::<$ty>() {
+                let geometry = value.extract::<PyRef<'_, $ty>>()?.native.clone();
+                return Ok(Some(core::elements::ElementSnapshot::from(geometry)));
+            }
+        };
+    }
+    geometry_snapshot!(PyGeometry2D);
+    geometry_snapshot!(PyPolygon);
+    geometry_snapshot!(PyMultiPolygon);
+    geometry_snapshot!(PyPath2D);
+    Ok(None)
+}
+
 fn extract_fill_override(value: &Bound<'_, PyAny>) -> PyResult<StyleOverride<Paint>> {
     if value.is_none() {
         return Ok(StyleOverride::Inherited);

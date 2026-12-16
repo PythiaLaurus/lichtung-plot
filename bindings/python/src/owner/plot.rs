@@ -21,7 +21,7 @@ use crate::input::{
 };
 use crate::output::PyOutput;
 use crate::values::component::{ComponentSnapshot, PyPlotComponent};
-use crate::values::elements::PyElement;
+use crate::values::elements::{extract_geometry_snapshot, PyElement};
 use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
 use crate::values::numeric::{
     PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks,
@@ -3263,9 +3263,20 @@ owner_api! {
                 roots,
                 options: None,
             }
+        } else if let Some(snapshot) = extract_geometry_snapshot(item)? {
+            let Some(native) = snapshot.get_element().cloned() else {
+                return Err(PyTypeError::new_err(
+                    "Plot.component geometry conversion did not produce an Element",
+                ));
+            };
+            ComponentSnapshot::Element {
+                native: Box::new(native),
+                roots: Vec::new(),
+                options: None,
+            }
         } else {
             return Err(PyTypeError::new_err(
-                "Plot.component expects a coordinates.GridLines, Element, or layout.PlotComponent",
+                "Plot.component expects a coordinates.GridLines, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or layout.PlotComponent",
             ));
         };
         let explicit_side = side

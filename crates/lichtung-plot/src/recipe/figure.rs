@@ -206,6 +206,11 @@ fn no_figure() -> Error {
 pub(crate) fn check_plot(source: &crate::builder::PlotDescription) -> Result<()> {
     crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
     source.validate_configuration(source.kind())?;
+    if !source.insets_spec().is_empty() {
+        return Err(Error::Data(
+            "Plot inset children are unsupported in recipes".into(),
+        ));
+    }
     let appearance = source.resolve_theme()?;
     let operation = crate::font::canonical::OperationContext::new();
     let (registry, _) = crate::plots::shared_x::prepare_plot(source, &operation, &appearance)?;

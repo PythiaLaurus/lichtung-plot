@@ -1718,7 +1718,7 @@ impl Placements {
             }
             prepared_lookup = Some(lookup);
         }
-        crate::data::source::reserve_source_growth(&mut self.free_owners, 1)?;
+        crate::layout::fit::reserve_growth(&mut self.free_owners, 1, "Canvas free item storage")?;
         if let Some(lookup) = prepared_lookup {
             self.free_lookup = Some(lookup);
         }

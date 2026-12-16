@@ -57,11 +57,27 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 
 `Canvas.free()` 创建无网格画布；用 `canvas.panel(item, *, rect, name=None)`
 放置面板，`rect` 可为父内容框比例四元组或 `layout.LayoutRect.fraction(...)`／
-`.pixels(...)`。`free_panels()` 按声明顺序返回带有真实 `PanelPath`、可选名称和可选声明
-`LayoutRect`（placement 自由项为 `None`）的自由项；`get_rect(path)` 读取声明，
-`set_rect(path, new_rect)` 对 LayoutRect 声明返回原 Canvas。有名与无名自由板可与 grid／split 同画面使用；`Output.layout_report()` 中
-`RectRef.panel(path)` 给出冻结实测的 `Rect`，区别于作者声明的矩形。原网格面板调用、
-具名模板和图片选项保持不变，混用或非法输入会明确报错。
+`.pixels(...)`。`free_panels()` 按当前绘制顺序返回带有真实 `PanelPath`、可选名称和可选声明
+`LayoutRect`（placement 自由项为 `None`）的自由项；`get_rect(path)` 读取声明，`set_rect(path, new_rect)` 对 LayoutRect 声明返回原
+Canvas。`move_free_panels(targets, /, *, before=None, after=None, to=None)` 按稳定
+绘制顺序重排直接自由板，`remove_free_panels(targets, /)` 原子删除直接自由板且
+不复用规范身份，`replace_free_panel(path, item, /)` 替换单个自由板内容但保留规范
+路径、名称与声明，并使旧元素引用失效。目标可为单个 `PanelPath`／名称或可迭代
+对象；`before`／`after` 指向自由板，`to` 为 `"above"`／`"below"`。三者均返回原
+Canvas；重复、跨层级、依赖或过期失败不提交任何变更，回调根按规范拥有者路径同步：
+受影响根立即释放，未触及兄弟与保留快照继续存活。有名与无名自由板可与 grid／split
+同画面使用；`Output.layout_report()` 中 `RectRef.panel(path)` 给出冻结实测的 `Rect`，
+区别于作者声明的矩形。原网格面板调用、具名模板和图片选项保持不变，混用或非法输入会
+明确报错。
+
+```python
+board = (Canvas.free().size(1280, 720)
+    .panel(left, rect=LayoutRect.fraction(0.0, 0.0, 0.55, 1.0), name="left")
+    .panel(right, rect=LayoutRect.fraction(0.55, 0.0, 0.45, 1.0), name="right"))
+assert board.move_free_panels("right", before="left") is board
+board.replace_free_panel("left", updated_plot)  # 保留路径、名称和声明矩形
+board.remove_free_panels("right")                # 释放 right 的回调根
+```
 
 `canvas.subgrid(row, column, child, *, row_span=1, column_span=1)` 在网格锚点
 放入嵌套 `Canvas` 并返回原画布；`canvas.panel` 也以与 `Plot` 相同的网格、跨度、
@@ -94,6 +110,11 @@ Canvas 每次布局重新解析，供方回调仍只由原锚保活，已冻结�
 `date`／`Timestamp`／带时区 `datetime`／`Duration`／`timedelta` 显式范围并按原类型
 回读 `.window`，`SecondaryAxis.ticks(...)` 接受数值或精确时间位置的
 `(position, str | Text)` 序列（完整配方对富文本次轴刻度仍明确拒绝；浮动轴不变）。
+独立 `Axis` 与 `Ticks` 也可直接传入 `compose(base, ...)`、接收者 `compose(...)`
+与 `Placement`，支持 `at`、`box` 和预留 `slot` 目标。它们保留结构化精确文字，
+捕获时快照并在工作中保活回调根，原异常原样传播；冻结后释放定位器／格式器根，
+读回和导出不会重跑回调。合成中明确拒绝借用 `Axis.from_panel(...)`、`GridLines`
+与独立轴放置配方（共享契约见 `specs/05_LAYOUT_SYSTEM.md`）。
 `coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
 Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
 `plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`
@@ -101,7 +122,10 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 
 `plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`
-边轨（静态几何、本地文字或根响应组），并返回同一 Plot。裸元素必须明给
+边轨（静态几何、本地文字或根响应组），并返回同一 Plot。它还直接接受
+`elements.Path2D`、`Polygon`、`MultiPolygon` 与 `Geometry2D`，经几何快照转换
+成为同一个真实 `Element` 边轨声明；转换错误原样传播，`get_element()` 仍返回
+`Element`，不引入独立的几何组件类型。裸元素必须明给
 `side`（`"bottom"`、`"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负
 CSS 像素净空（默认 0）；显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝
 `side`／`gap`，不支持的元素或目标报告原生错误。附加时经原生 `Plot::component`／

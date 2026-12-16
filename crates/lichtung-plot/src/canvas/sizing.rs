@@ -66,6 +66,7 @@ fn collect_canvas_subtree<'a, 'src>(
 #[derive(Default)]
 pub(crate) struct HeightMeasurements {
     records: std::collections::HashMap<crate::layout::ComponentAddress, HeightMeasurement>,
+    next_stamp: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +96,7 @@ struct HeightInputs {
 struct HeightMeasurement {
     inputs: HeightInputs,
     height: f64,
+    stamp: u64,
 }
 
 impl HeightInputs {
@@ -204,6 +206,14 @@ impl HeightInputs {
 }
 
 impl HeightMeasurements {
+    pub(super) fn checkpoint(&self) -> u64 {
+        self.next_stamp
+    }
+
+    pub(super) fn rollback(&mut self, checkpoint: u64) {
+        self.records.retain(|_, entry| entry.stamp < checkpoint);
+    }
+
     fn measured(
         &self,
         inputs: &HeightInputs,
@@ -253,11 +263,18 @@ impl HeightMeasurements {
         self.records.try_reserve(1).map_err(|error| {
             Error::Render(format!("content height measurement reservation: {error}").into())
         })?;
+        let height = crate::layout::kernel::required_length(height)?;
+        let stamp = self.next_stamp;
+        self.next_stamp = self
+            .next_stamp
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("content height measurement stamp overflowed".into()))?;
         self.records.insert(
             owner.clone(),
             HeightMeasurement {
                 inputs,
-                height: crate::layout::kernel::required_length(height)?,
+                height,
+                stamp,
             },
         );
         Ok(())
@@ -694,6 +711,7 @@ fn preferred_width(
     round: &FeedbackRound,
     measurements: Option<&HeightMeasurements>,
     require_fixed_width: bool,
+    parity: &mut crate::layout::kernel::OriginParity,
 ) -> Result<(f64, Option<f64>), Error> {
     let source = scope.canvas();
     let request = scope.request();
@@ -735,6 +753,7 @@ fn preferred_width(
             },
             natural_height: true,
         },
+        parity,
     ))
     .map_err(fit::PlanError::into_error)?;
     let mut preferred = theme.root_outer_width(width + guide.0 + guide_gap)?;
@@ -759,6 +778,7 @@ fn height_for_width(
     width: f64,
     round: &FeedbackRound,
     measurements: &HeightMeasurements,
+    parity: &mut crate::layout::kernel::OriginParity,
 ) -> Result<f64, Error> {
     let source = scope.canvas();
     let request = scope.request();
@@ -811,6 +831,7 @@ fn height_for_width(
             width: super::tracks::WidthSizing::Assigned,
             natural_height: true,
         }),
+        parity,
     ))
     .map_err(fit::PlanError::into_error)?;
     let outer_height =
@@ -828,8 +849,9 @@ fn preferred_width_direct(
     round: &FeedbackRound,
     measurements: Option<&HeightMeasurements>,
     require_fixed_width: bool,
+    parity: &mut crate::layout::kernel::OriginParity,
 ) -> Result<(f64, Option<f64>), Error> {
-    preferred_width(scope, round, measurements, require_fixed_width)
+    preferred_width(scope, round, measurements, require_fixed_width, parity)
 }
 
 pub(super) fn nested_preferred_width(
@@ -837,6 +859,7 @@ pub(super) fn nested_preferred_width(
     round: &FeedbackRound,
     measurements: Option<&HeightMeasurements>,
     require_fixed_width: bool,
+    parity: &mut crate::layout::kernel::OriginParity,
 ) -> Result<f64, Error> {
     let key = (scope_cache_key(scope), require_fixed_width);
     let cached = NESTED_WIDTHS.with(|cell| {
@@ -854,7 +877,7 @@ pub(super) fn nested_preferred_width(
         for level in levels.iter().rev() {
             crate::operation::check()?;
             let (preferred, upper) =
-                preferred_width_direct(*level, round, measurements, require_fixed_width)?;
+                preferred_width_direct(*level, round, measurements, require_fixed_width, parity)?;
             let width = clamp_root_dimension(preferred, upper)?.0;
             NESTED_WIDTHS.with(|cell| {
                 if let Some(map) = cell.borrow_mut().as_mut() {
@@ -878,18 +901,20 @@ pub(super) fn nested_preferred_height(
     width: f64,
     round: &FeedbackRound,
     measurements: Option<&HeightMeasurements>,
+    parity: &mut crate::layout::kernel::OriginParity,
 ) -> Result<f64, Error> {
     if let Some(measurements) = measurements {
-        height_for_width(scope, width, round, measurements)
+        height_for_width(scope, width, round, measurements, parity)
     } else {
         let local = HeightMeasurements::default();
-        height_for_width(scope, width, round, &local)
+        height_for_width(scope, width, round, &local, parity)
     }
 }
 
 fn nested_minimum_direct(
     scope: CanvasScope<'_, '_>,
     round: &FeedbackRound,
+    parity: &mut crate::layout::kernel::OriginParity,
 ) -> Result<(f64, f64), Error> {
     let source = scope.canvas();
     let request = scope.request();
@@ -903,6 +928,7 @@ fn nested_minimum_direct(
         round,
         theme,
         &fit_scope,
+        parity,
     ))
     .map_err(fit::PlanError::into_error)?;
     let hard_width = theme.root_outer_width(tracks_min.0.max(scope.root_text().widths().0))?;
@@ -918,6 +944,7 @@ fn nested_minimum_direct(
 pub(super) fn nested_minimum(
     scope: CanvasScope<'_, '_>,
     round: &FeedbackRound,
+    parity: &mut crate::layout::kernel::OriginParity,
 ) -> Result<(f64, f64), Error> {
     let key = scope_cache_key(scope);
     let cached = NESTED_MINIMA.with(|cell| {
@@ -934,7 +961,7 @@ pub(super) fn nested_minimum(
     let result = (|| -> Result<(f64, f64), Error> {
         for level in levels.iter().rev() {
             crate::operation::check()?;
-            let minimum = nested_minimum_direct(*level, round)?;
+            let minimum = nested_minimum_direct(*level, round, parity)?;
             NESTED_MINIMA.with(|cell| {
                 if let Some(map) = cell.borrow_mut().as_mut() {
                     map.insert(scope_cache_key(*level), minimum);
@@ -972,15 +999,17 @@ pub(super) fn measure(
         crate::layout::interior::InteriorRoute::classify(registered.source.kind())
             .validate(panel)?;
     }
+    let mut parity = crate::layout::kernel::OriginParity::default();
     let mut preferred_width_value = 0.0;
     if requested_width.is_none() {
-        let (preferred, upper) = preferred_width(scope, round, Some(measurements), true)?;
+        let (preferred, upper) =
+            preferred_width(scope, round, Some(measurements), true, &mut parity)?;
         preferred_width_value = clamp_root_dimension(preferred, upper)?.0;
     }
     let width = requested.select_width(preferred_width_value)?;
     if let Some(height) = requested.exact_height() {
         return Ok(RootSize::new(width, height));
     }
-    let height = height_for_width(scope, width, round, measurements)?;
+    let height = height_for_width(scope, width, round, measurements, &mut parity)?;
     Ok(RootSize::new(width, height))
 }

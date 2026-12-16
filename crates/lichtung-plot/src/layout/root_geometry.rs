@@ -7,7 +7,7 @@ use crate::{output::PngSizing, Error, Result};
 const CSS_PIXELS_PER_INCH: u32 = 96;
 
 /// Absolute publication units. A point is 1/72 inch (CSS/PDF point).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SizeUnit {
     /// International inch.
     Inch,
@@ -43,7 +43,7 @@ impl SizeUnit {
 ///
 /// Width and height are the exact represented author inputs, in the selected
 /// unit. They are independent of layout quantization and raster density.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PhysicalSize {
     width: u64,
     height: u64,
@@ -173,7 +173,7 @@ pub(crate) fn dpi_to_pixels_per_meter(dpi: f64) -> Result<u32> {
 /// One immutable root geometry. The viewport is the actual CSS page size;
 /// the layout budget is the largest inward quantum-aligned rectangle. The
 /// residual belongs to the root, never to a raster target or child allocation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct RootSize {
     viewport: [u64; 2],
     budget: [u64; 2],

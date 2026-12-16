@@ -20,23 +20,25 @@ pub(crate) enum SecondaryProjection {
     },
     Converted {
         transform: UnitTransform,
-        perpendicular: f64,
     },
 }
 
 impl SecondaryProjection {
-    pub(super) fn project(&self, projection: &Projection, value: f64, horiz: bool) -> Option<f64> {
+    pub(super) fn project_axis(
+        &self,
+        projection: &Projection,
+        value: f64,
+        horiz: bool,
+    ) -> Option<f64> {
         match self {
-            Self::Converted {
-                transform,
-                perpendicular,
-            } => {
+            Self::Converted { transform } => {
                 let primary = transform.inverse(value).ok()?;
-                Some(if horiz {
-                    projection.project(primary, *perpendicular).0
+                let side = if horiz {
+                    crate::layout::AxisSide::Bottom
                 } else {
-                    projection.project(*perpendicular, primary).1
-                })
+                    crate::layout::AxisSide::Left
+                };
+                projection.try_project_axis(side, primary).ok()
             }
             Self::Independent {
                 range,

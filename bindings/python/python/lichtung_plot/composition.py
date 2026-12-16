@@ -23,6 +23,7 @@ PositionInput: _TypeAlias = str | ObjectPosition | tuple[_PositionComponent | fl
 
 if _TYPE_CHECKING:
     from ._native import Element as _Element, Layer as _Layer, Text as _Text, TextPanel as _TextPanel
+    from .coordinates import Axis as _Axis, Ticks as _Ticks
     from .guides import (
         Legend as _Legend, LegendEntry as _LegendEntry, LegendGroup as _LegendGroup,
         LegendSymbol as _LegendSymbol,
@@ -37,7 +38,7 @@ if _TYPE_CHECKING:
         Polygon as _Polygon,
     )
     _Source: _TypeAlias = (
-        _Canvas | _Plot | _Output | Composite | ImageAsset | _Text | _TextPanel
+        _Canvas | _Plot | _Output | Composite | ImageAsset | _Text | _TextPanel | _Axis | _Ticks
         | _Legend | _LegendGroup | _LegendEntry | _LegendSymbol
         | _Layer | _Element | _Path2D | _Polygon | _MultiPolygon | _Geometry2D
         | _DrawnElement | _ElementRef

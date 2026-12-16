@@ -26,17 +26,20 @@ impl Canvas {
         scope: CanvasScope<'_, '_>,
         plan: &OwnedCanvasPlan,
         root_height: f64,
+        measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
         captured_free_nodes: &[crate::layout::CapturedCanvasFreeNode],
     ) -> Result<CanvasReportLayout> {
-        struct PendingReport<'a, 'src, 'p> {
+        struct PendingReport<'a, 'src, 'p, 'm> {
             scope: CanvasScope<'a, 'src>,
             plan: &'p OwnedCanvasPlan,
             root_height: f64,
+            measured: &'m crate::orchestrator::plan::MeasuredOwnedPlan,
             local: LocalCanvasReport,
             children: Vec<usize>,
             next: usize,
         }
-        let root_local = self.report_layout_local(scope, plan, root_height, captured_free_nodes)?;
+        let root_local =
+            self.report_layout_local(scope, plan, root_height, measured, captured_free_nodes)?;
         let children: Vec<usize> = plan
             .nested
             .iter()
@@ -48,6 +51,7 @@ impl Canvas {
             scope,
             plan,
             root_height,
+            measured,
             local: root_local,
             children,
             next: 0,
@@ -72,6 +76,7 @@ impl Canvas {
                     child_scope,
                     child_plan,
                     frame.root_height,
+                    frame.measured,
                     captured_free_nodes,
                 )?;
                 let child_children: Vec<usize> = child_plan
@@ -81,11 +86,13 @@ impl Canvas {
                     .filter_map(|(child_index, nested)| nested.as_ref().map(|_| child_index))
                     .collect();
                 let root_height = frame.root_height;
+                let measured = frame.measured;
                 stack.push(frame);
                 stack.push(PendingReport {
                     scope: child_scope,
                     plan: child_plan,
                     root_height,
+                    measured,
                     local: child_local,
                     children: child_children,
                     next: 0,
@@ -143,6 +150,7 @@ impl Canvas {
         scope: CanvasScope<'_, '_>,
         plan: &OwnedCanvasPlan,
         root_height: f64,
+        measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
         captured_free_nodes: &[crate::layout::CapturedCanvasFreeNode],
     ) -> Result<LocalCanvasReport> {
         let prefix = scope.prefix_path();
@@ -217,6 +225,7 @@ impl Canvas {
                         owner,
                         allocated,
                         root_height,
+                        measured,
                         &mut plots,
                         &mut rulers,
                         &mut text_panels,
@@ -251,10 +260,12 @@ impl Canvas {
             let index = grid_count + order;
             let owner = scope.owner_path(index);
             if self.placements.free_owners()[order].placement().is_some() {
-                if let Some(captured) = captured_free_nodes
-                    .iter()
-                    .find(|node| node.level_id == scope.level_id() && node.order == order)
+                if let Ok(position) = captured_free_nodes
+                    .binary_search_by_key(&(scope.level_id(), order), |node| {
+                        (node.level_id, node.order)
+                    })
                 {
+                    let captured = &captured_free_nodes[position];
                     let mut node = LayoutNode::new(
                         captured.owner.clone(),
                         captured.role,
@@ -281,7 +292,7 @@ impl Canvas {
             let Some(panel_rect) = plan.grid.free_owners().get(order).copied().flatten() else {
                 continue;
             };
-            let Some(measured) = plan.grid.free_owner_minima().get(order).copied().flatten() else {
+            let Some(minimum) = plan.grid.free_owner_minima().get(order).copied().flatten() else {
                 return Err(Error::Render(
                     "accepted Canvas free panel is missing its measured minimum".into(),
                 ));
@@ -293,6 +304,7 @@ impl Canvas {
                 owner,
                 allocated,
                 root_height,
+                measured,
                 &mut plots,
                 &mut rulers,
                 &mut text_panels,
@@ -300,7 +312,7 @@ impl Canvas {
                 &mut element_panels,
                 &mut fixed_panels,
             )?;
-            node.measured = Some(measured);
+            node.measured = Some(minimum);
             free_nodes.push(node);
         }
         if grid.is_none() {
@@ -344,6 +356,7 @@ impl Canvas {
         owner: PanelPath,
         allocated: Rect,
         root_height: f64,
+        measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
         plots: &mut std::slice::Iter<'a, OwnedCanvasPlot>,
         rulers: &mut std::slice::Iter<'a, super::axis::AxisPanel>,
         text_panels: &mut std::slice::Iter<'a, super::TextPanelPlan>,
@@ -366,7 +379,7 @@ impl Canvas {
                 .next()
                 .filter(|panel| panel.anchor.0 == index)
                 .ok_or_else(|| Error::Render("accepted Canvas Plot has no report owner".into()))?;
-            report_plot(plot, source, allocated, root_height)
+            report_plot(plot, source, allocated, root_height, scope.root, measured)
         } else if self.placements.axis(index).is_some() {
             let axis = rulers
                 .next()
@@ -502,6 +515,8 @@ fn report_plot(
     source: &crate::builder::PlotDescription,
     allocated: Rect,
     height: f64,
+    root: &crate::orchestrator::root::Root<'_>,
+    measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
 ) -> Result<LayoutNode> {
     let mut node = LayoutNode::from_plot(&plot.plot, source, allocated, height)?;
     let owner = &plot.plot.panel_path;
@@ -511,6 +526,13 @@ fn report_plot(
     }
     node.children
         .extend(plot.prose.report_nodes(owner, height)?);
+    crate::layout::append_inset_report_children(
+        root,
+        measured,
+        &plot.plot.plot_id,
+        &mut node,
+        height,
+    )?;
     Ok(node)
 }
 

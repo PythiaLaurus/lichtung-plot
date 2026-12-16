@@ -71,14 +71,33 @@ cuts.
 `Canvas.free()` creates a gridless canvas; place panels with
 `canvas.panel(item, *, rect, name=None)` using a bare fractional
 `(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
-`.pixels(...)`. `free_panels()` returns declared free items in order with their
-canonical `PanelPath`, optional name and optional declared `LayoutRect`
-(`None` for placement free items); `get_rect(path)` reads a declaration and
-`set_rect(path, new_rect)` returns the same canvas for LayoutRect declarations. Named and
-unnamed free panels work alongside grid/split panels; `RectRef.panel(path)` in
+`.pixels(...)`. `free_panels()` returns declared free items in current paint
+order with their canonical `PanelPath`, optional name and optional declared
+`LayoutRect` (`None` for placement free items); `get_rect(path)` reads a
+declaration and `set_rect(path, new_rect)` returns the same canvas for LayoutRect
+declarations. `move_free_panels(targets, /, *, before=None, after=None, to=None)` reorders direct
+free panels in stable paint order, `remove_free_panels(targets, /)` removes them
+atomically without reusing canonical identities, and `replace_free_panel(path, item, /)`
+replaces one panel's content while preserving its canonical path, name and
+declaration and invalidating old element references. Targets accept one
+`PanelPath`/name or an iterable of them; `before`/`after` name a free panel and
+`to` is `"above"` or `"below"`. All three return the same canvas; duplicate,
+cross-level, dependency or stale failures commit nothing, and callback roots
+follow canonical owner paths so affected roots retire immediately while
+untouched siblings and retained snapshots stay alive. Named and unnamed free
+panels work alongside grid/split panels; `RectRef.panel(path)` in
 `Output.layout_report()` reports the frozen measured `Rect`, not the authored
 rectangle. Existing grid panel calls, named templates and image options remain,
 while mixed or invalid forms fail explicitly.
+
+```python
+board = (Canvas.free().size(1280, 720)
+    .panel(left, rect=LayoutRect.fraction(0.0, 0.0, 0.55, 1.0), name="left")
+    .panel(right, rect=LayoutRect.fraction(0.55, 0.0, 0.45, 1.0), name="right"))
+assert board.move_free_panels("right", before="left") is board
+board.replace_free_panel("left", updated_plot)  # keeps path, name and rect
+board.remove_free_panels("right")                # retires right's callback roots
+```
 
 `canvas.subgrid(row, column, child, *, row_span=1, column_span=1)` places a
 nested `Canvas` at a grid anchor and returns the same canvas; `canvas.panel`
@@ -140,6 +159,14 @@ with original-type `.window` readback, and `SecondaryAxis.ticks(...)` accepts
 `(position, str | Text)` pairs with numeric or exact temporal positions (Full
 recipes still explicitly reject non-literal rich secondary ticks; floating axes
 are unchanged).
+Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
+`compose(...)` and `Placement` directly, including `at`, `box` and reserved
+`slot` targets. They retain structured exact labels, snapshot and pin callback
+roots during work, propagate original exceptions unchanged, and release
+locator/formatter roots after freezing so readback and exports do not rerun
+callbacks. Borrowed `Axis.from_panel(...)`, `GridLines` and standalone axis
+placement recipes are explicitly rejected in composition (see
+`specs/05_LAYOUT_SYSTEM.md`).
 `coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture plot
 gridlines from independent or borrowed axes (`get_axis()` returns the original
 declaration with the same generic type and `is_minor` is read-only). Attach one
@@ -150,8 +177,12 @@ stay with real plot/Canvas/readback roots, and tick formatters are never called.
 
 `plot.component(item, *, side=None, gap=None)` also attaches a supported local
 `Element` rail (static geometry, local text or a root responsive group) and
-returns the same plot. Bare elements require an explicit `side` of `"bottom"`,
-`"left"`, `"top"` or `"right"` and accept an exact finite nonnegative
+returns the same plot. It also accepts `elements.Path2D`, `Polygon`,
+`MultiPolygon` and `Geometry2D` directly through the geometry snapshot
+conversion to the same real `Element` rail declaration; conversion errors
+propagate unchanged, `get_element()` still returns `Element`, and no separate
+geometry component type is introduced. Bare elements require an explicit `side`
+of `"bottom"`, `"left"`, `"top"` or `"right"` and accept an exact finite nonnegative
 CSS-pixel `gap` (default zero); explicit options follow native
 `ComponentOptions` semantics, GridLines reject `side` or `gap`, and unsupported
 elements or targets report native errors. Attachment snapshots the declaration

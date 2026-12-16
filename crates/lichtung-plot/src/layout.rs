@@ -41,7 +41,9 @@ pub use position::PositionComponent;
 mod root_geometry;
 pub(crate) use path::PanelStep;
 pub use path::{MarginalRegion, PanelOrder, PanelPath};
-pub(crate) use report::{CapturedCanvasFreeNode, FrozenCanvasLevelInfo};
+pub(crate) use report::{
+    append_inset_report_children, CapturedCanvasFreeNode, FrozenCanvasLevelInfo,
+};
 pub use report::{
     GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutReport, LayoutRole, Rect, RectRef,
 };
@@ -65,7 +67,8 @@ pub(crate) use panel::{
     range_policies, AxisSemanticInputs, CoordinateLayoutInputs, RangePolicy, RangeProvenance,
 };
 pub(crate) use panel::{
-    AuthoredAxisSpec, Axis, AxisSide, AxisSystemPlan, Layout, Projection, RawWindow,
+    AuthoredAxisSpec, Axis, AxisSide, AxisSystemPlan, FrozenProjectionAxis, Layout, Projection,
+    RawWindow,
 };
 pub(crate) use panel::{AxisTick, DisplayTick};
 pub(crate) use root_geometry::{dpi_to_pixels_per_meter, RootSize};
