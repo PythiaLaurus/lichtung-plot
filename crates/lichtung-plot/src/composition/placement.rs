@@ -297,6 +297,27 @@ impl CompositionSource {
         )
     }
 
+    fn is_projected_primary_layer(
+        &self,
+        projection_from: Option<&crate::layout::PanelPath>,
+        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+    ) -> bool {
+        let Source::Element(snapshot) = &self.0 else {
+            return false;
+        };
+        let primary = matches!(
+            snapshot.as_ref(),
+            crate::elements::ElementSnapshot::Layer(layer)
+                if matches!(
+                    layer.declaration,
+                    crate::elements::LayerDeclaration::Primary(_)
+                )
+        );
+        primary
+            && (projection_from.is_some()
+                || base_registry.is_some_and(|registry| !registry.panels().is_empty()))
+    }
+
     fn has_explicit_viewport(&self) -> bool {
         match &self.0 {
             Source::Element(snap) => match snap.as_ref() {
@@ -515,7 +536,11 @@ impl Placement {
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
     ) -> Result<PlacedContent> {
         self.validate()?;
-        let fixed = self.source.is_fixed() || self.source.has_explicit_viewport();
+        let fixed = self.source.is_fixed()
+            || self.source.has_explicit_viewport()
+            || self
+                .source
+                .is_projected_primary_layer(self.projection_from.as_ref(), base_registry);
         let rendering = self.rendering.unwrap_or_default();
         let proj_from = self.projection_from.as_ref();
         let placed = match self.target {
