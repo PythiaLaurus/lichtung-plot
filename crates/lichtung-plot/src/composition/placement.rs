@@ -8,6 +8,7 @@ use crate::builder::PlotDescription;
 use crate::layout::{
     Anchor, BoundaryRef, BoxTarget, PlacePoint, Rect, RectRef, RootRequest, TextPanel,
 };
+use crate::decorations::legend::build::SharedLegendBuilds;
 use crate::{Canvas, Error, Output, Plot, Result};
 
 /// A source accepted by final composition. Native declarations, retained
@@ -188,6 +189,7 @@ impl CompositionSource {
         projection_from: Option<&crate::layout::PanelPath>,
         base_report: Option<&crate::layout::LayoutReport>,
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        builds: &SharedLegendBuilds,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
         let canonical_projection_from = || {
@@ -257,7 +259,10 @@ impl CompositionSource {
                     plot.inherit_composition_theme(parent);
                 }
                 Ok(FixedSource::Frozen(Output::new(
-                    crate::orchestrator::render_scene(RootSource::Plot(&plot))?,
+                    crate::orchestrator::render_scene_with_builds(
+                        RootSource::Plot(&plot),
+                        builds.clone(),
+                    )?,
                 )))
             }
             Source::Canvas(canvas) => {
@@ -276,7 +281,10 @@ impl CompositionSource {
                     }
                 }
                 Ok(FixedSource::Frozen(Output::new(
-                    crate::orchestrator::render_scene(RootSource::Canvas(&canvas))?,
+                    crate::orchestrator::render_scene_with_builds(
+                        RootSource::Canvas(&canvas),
+                        builds.clone(),
+                    )?,
                 )))
             }
             Source::Text(text) => {
@@ -285,7 +293,7 @@ impl CompositionSource {
                         "projection_from applies only to native Element/Layer declarations or ElementRef, not Text/TextPanel sources".into(),
                     ));
                 }
-                super::text::prepare(text, constraint, parent_theme).map(FixedSource::Frozen)
+                super::text::prepare(text, constraint, parent_theme, builds).map(FixedSource::Frozen)
             }
         }
     }
@@ -513,6 +521,7 @@ impl Placement {
         parent_theme: Option<&crate::Theme>,
         base_report: Option<&crate::layout::LayoutReport>,
         base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        builds: &SharedLegendBuilds,
     ) -> Result<PlacedContent> {
         self.validate()?;
         let fixed = self.source.is_fixed() || self.source.has_explicit_viewport();
@@ -538,6 +547,7 @@ impl Placement {
                     proj_from,
                     base_report,
                     base_registry,
+                    builds,
                 )?;
                 PlacedContent::boxed(
                     source,
@@ -566,6 +576,7 @@ impl Placement {
                     proj_from,
                     base_report,
                     base_registry,
+                    builds,
                 )?;
                 PlacedContent::at(
                     source,

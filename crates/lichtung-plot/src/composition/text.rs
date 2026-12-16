@@ -1,8 +1,9 @@
 //! Independently prepared PanelProse sources without a wrapper Canvas.
 
 use crate::canvas::{text_panel, PanelProse};
+use crate::decorations::legend::build::SharedLegendBuilds;
 use crate::layout::fit::{self, FitScope};
-use crate::layout::kernel::{plan_root_with_options, root_dimension};
+use crate::layout::kernel::root_dimension;
 use crate::layout::{
     ComponentAddress, FrozenRoot, LayoutNode, LayoutReport, LayoutRole, MeasuredLayout, PaintRole,
     PanelPath, PixelRect, PreparedTextRequirement, Rect, RectRef, RootRequest, RootSize,
@@ -30,12 +31,14 @@ fn plan_prose(
     source: PanelProse,
     request: RootRequest,
     theme: Option<&Theme>,
+    builds: &SharedLegendBuilds,
 ) -> Result<FrozenRoot<TextReplayPlan>> {
     let theme = theme.cloned().unwrap_or_else(Theme::publication);
-    let (frozen, _, _) = plan_root_with_options(
+    let (frozen, _, _) = crate::layout::kernel::plan_root_with_shared_builds(
         request,
         false,
         false,
+        builds.clone(),
         |stage| {
             let resolved = theme.resolve()?;
             let text = TextService::default();
@@ -154,8 +157,14 @@ pub(super) fn prepare(
     source: PanelProse,
     constraint: Option<RootRequest>,
     theme: Option<&Theme>,
+    builds: &SharedLegendBuilds,
 ) -> Result<Output> {
-    let frozen = plan_prose(source, constraint.unwrap_or(RootRequest::Natural), theme)?;
+    let frozen = plan_prose(
+        source,
+        constraint.unwrap_or(RootRequest::Natural),
+        theme,
+        builds,
+    )?;
     let size = frozen.size();
     let plan = frozen.plan();
     let (width, height) = size.layout_dimensions()?;
@@ -172,7 +181,12 @@ pub(super) fn prepare(
 }
 
 pub(super) fn layout_report(source: &PanelProse, theme: Option<&Theme>) -> Result<LayoutReport> {
-    let frozen = plan_prose(source.clone(), RootRequest::Natural, theme)?;
+    let frozen = plan_prose(
+        source.clone(),
+        RootRequest::Natural,
+        theme,
+        &SharedLegendBuilds::default(),
+    )?;
     frozen
         .plan()
         .layout_report

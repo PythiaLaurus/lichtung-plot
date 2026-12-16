@@ -117,21 +117,24 @@ impl CompositionPlan {
     }
 
     pub(crate) fn compose_inner(&self) -> Result<Composite> {
+        let builds = crate::decorations::legend::build::SharedLegendBuilds::default();
         let mut steps = self.steps.iter();
         let first = steps.next().expect("actual first step");
-        let mut composite = Composite::prepare(
+        let mut composite = Composite::prepare_with_builds(
             self.base.clone(),
             first.items.iter().cloned(),
             first.options,
             None,
+            builds.clone(),
         )?;
         for step in steps {
             operation::checkpoint()?;
-            composite = Composite::prepare(
+            composite = Composite::prepare_with_builds(
                 composite.into(),
                 step.items.iter().cloned(),
                 step.options,
                 None,
+                builds.clone(),
             )?;
         }
         Ok(composite)

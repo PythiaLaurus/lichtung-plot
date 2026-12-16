@@ -9,6 +9,7 @@ use crate::output::{PngOptions, PngSizing};
 use crate::{Canvas, Error, Output, Plot, Result};
 
 use super::fixed::FixedSource;
+use crate::decorations::legend::build::SharedLegendBuilds;
 use super::{
     CompositionSource, ImageAsset, ImageRendering, ObjectFit, ObjectPosition, PlacedContent,
     Placement,
@@ -208,6 +209,7 @@ impl FrozenComposition {
         &mut self,
         items: impl IntoIterator<Item = (Placement, Option<&'a crate::Theme>)>,
         expand: bool,
+        builds: &SharedLegendBuilds,
     ) -> Result<()> {
         let first = self.placements.len();
         let mut extent = self.extent;
@@ -225,6 +227,7 @@ impl FrozenComposition {
                     parent_theme,
                     self.report(),
                     self.base_drawn_registry(),
+                    builds,
                 )?;
                 if expand && !content.is_empty() {
                     if let Some(possible) = content.object.intersection(content.frame) {
@@ -405,12 +408,29 @@ impl Composite {
         options: ComposeOptions,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<Self> {
-        let base = base.prepare(None, None, None, None, None)?;
+        Self::prepare_with_builds(
+            base,
+            items,
+            options,
+            parent_theme,
+            SharedLegendBuilds::default(),
+        )
+    }
+
+    pub(crate) fn prepare_with_builds(
+        base: CompositionSource,
+        items: impl IntoIterator<Item = Placement>,
+        options: ComposeOptions,
+        parent_theme: Option<&crate::Theme>,
+        builds: SharedLegendBuilds,
+    ) -> Result<Self> {
+        let base = base.prepare(None, None, None, None, None, &builds)?;
         Ok(Self {
             output: Output::new(prepare_scene(
                 base,
                 items.into_iter().map(|item| (item, parent_theme)),
                 options,
+                builds,
             )?),
         })
     }
@@ -556,10 +576,11 @@ fn prepare_scene<'a>(
     base: FixedSource,
     items: impl IntoIterator<Item = (Placement, Option<&'a crate::Theme>)>,
     options: ComposeOptions,
+    builds: SharedLegendBuilds,
 ) -> Result<crate::scene::RenderedScene> {
     operation::phase(crate::errors::OperationPhase::Prepare)?;
     let mut plan = FrozenComposition::new(base)?;
-    plan.add(items, options.expand_canvas)?;
+    plan.add(items, options.expand_canvas, &builds)?;
     let size = plan.size();
     let report = plan.report().cloned();
     operation::phase(crate::errors::OperationPhase::Freeze)?;
@@ -575,11 +596,13 @@ fn prepare_scene<'a>(
 pub(crate) fn append_slot_placements<'a>(
     base: Output,
     items: impl IntoIterator<Item = (Placement, &'a crate::Theme)>,
+    builds: SharedLegendBuilds,
 ) -> Result<crate::scene::RenderedScene> {
     prepare_scene(
         FixedSource::Frozen(base),
         items.into_iter().map(|(item, parent)| (item, Some(parent))),
         ComposeOptions::default(),
+        builds,
     )
 }
 
