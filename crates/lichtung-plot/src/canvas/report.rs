@@ -14,6 +14,7 @@ type CanvasReportLayout = (
     Vec<LayoutNode>,
     Vec<GridCellReport>,
     Vec<FrozenCanvasLevelInfo>,
+    Vec<PanelPath>,
 );
 
 impl Canvas {
@@ -90,9 +91,15 @@ impl Canvas {
                 });
                 continue;
             }
-            let local = frame.local;
+            let LocalCanvasReport {
+                grid,
+                free_nodes,
+                cells,
+                levels,
+                plot_owners,
+            } = frame.local;
             let Some(parent) = stack.last_mut() else {
-                return Ok((local.grid, local.free_nodes, local.cells, local.levels));
+                return Ok((grid, free_nodes, cells, levels, plot_owners));
             };
             let index = parent.children[parent.next];
             let owner = parent.scope.owner_path(index);
@@ -123,11 +130,19 @@ impl Canvas {
                     .root_text
                     .report_nodes(&owner, parent.root_height)?,
             );
-            if let Some(child_grid) = local.grid {
+            if let Some(child_grid) = grid {
                 node.children.push(child_grid);
             }
-            node.children.extend(local.free_nodes);
-            parent.local.levels.extend(local.levels);
+            node.children.extend(free_nodes);
+            parent.local.levels.extend(levels);
+            for owner in plot_owners {
+                crate::layout::fit::reserve_growth(
+                    &mut parent.local.plot_owners,
+                    1,
+                    "Canvas report plot owners",
+                )?;
+                parent.local.plot_owners.push(owner);
+            }
             parent.next += 1;
         }
     }
@@ -143,6 +158,10 @@ impl Canvas {
         root_height: f64,
     ) -> Result<LocalCanvasReport> {
         let prefix = scope.prefix_path();
+        let mut plot_owners = Vec::new();
+        for panel in &plan.plots {
+            panel.plot.push_owner_paths(&mut plot_owners)?;
+        }
         let mut plots = plan.plots.iter();
         let mut rulers = plan.axes.iter();
         let mut text_panels = plan.text_panels.iter();
@@ -290,6 +309,7 @@ impl Canvas {
             free_nodes,
             cells,
             levels,
+            plot_owners,
         })
     }
 
@@ -441,6 +461,7 @@ struct LocalCanvasReport {
     free_nodes: Vec<LayoutNode>,
     cells: Vec<GridCellReport>,
     levels: Vec<FrozenCanvasLevelInfo>,
+    plot_owners: Vec<PanelPath>,
 }
 
 fn find_report_node_mut<'a>(

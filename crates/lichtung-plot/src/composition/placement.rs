@@ -138,44 +138,6 @@ impl<'a> FullPlacementBase<'a> {
     }
 }
 
-fn find_layout_node<'a>(
-    nodes: &'a [crate::layout::LayoutNode],
-    owner: &crate::layout::PanelPath,
-) -> Option<&'a crate::layout::LayoutNode> {
-    for node in nodes {
-        if node.owner() == owner {
-            return Some(node);
-        }
-        if let Some(found) = find_layout_node(node.children(), owner) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn node_contains_plot_area(node: &crate::layout::LayoutNode) -> bool {
-    node.role() == crate::layout::LayoutRole::PlotArea
-        || node.children().iter().any(node_contains_plot_area)
-}
-
-fn find_plot_node<'a>(
-    nodes: &'a [crate::layout::LayoutNode],
-    owner: &crate::layout::PanelPath,
-) -> Option<&'a crate::layout::LayoutNode> {
-    for node in nodes {
-        if node.owner() == owner
-            && node.role() == crate::layout::LayoutRole::Panel
-            && node_contains_plot_area(node)
-        {
-            return Some(node);
-        }
-        if let Some(found) = find_plot_node(node.children(), owner) {
-            return Some(found);
-        }
-    }
-    None
-}
-
 fn flat_legend_error() -> Error {
     Error::Data(
         "Legend::from_panel(...) and Legend::shared() require a native Output base; a flat SVG, PNG or image has no addressable native legends"
@@ -216,7 +178,7 @@ fn frozen_legend_from_base(
                     return Ok(found.clone());
                 }
             }
-            if find_plot_node(report.nodes(), &canonical).is_some() {
+            if report.is_plot_owner(&canonical) {
                 let hint = if captured.is_some_and(|legends| legends.shared().is_some()) {
                     "; use Legend::shared() for this Canvas's shared legend"
                 } else {
@@ -229,7 +191,7 @@ fn frozen_legend_from_base(
                     .into(),
                 ));
             }
-            let Some(node) = find_layout_node(report.nodes(), &canonical) else {
+            let Some(role) = report.owner_role(&canonical) else {
                 return Err(Error::Data(
                     format!("Legend::from_panel({path:?}): no actual panel at {canonical:?}")
                         .into(),
@@ -237,8 +199,7 @@ fn frozen_legend_from_base(
             };
             Err(Error::Data(
                 format!(
-                    "Legend::from_panel({path:?}): owner at {canonical:?} has layout role {:?}, not an actual Plot PerPlot legend owner",
-                    node.role()
+                    "Legend::from_panel({path:?}): owner at {canonical:?} has layout role {role:?}, not an actual Plot PerPlot legend owner"
                 )
                 .into(),
             ))

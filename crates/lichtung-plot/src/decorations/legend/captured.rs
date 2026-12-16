@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::discrete::PreparedGuide;
 use super::GuidePlacement;
-use crate::layout::{PanelPath, PanelStep};
+use crate::layout::PanelPath;
 use crate::{Error, Result};
 
 /// One final effective legend copied without formatter or build callbacks.
@@ -69,29 +69,9 @@ impl CapturedLegends {
         self.shared.as_ref()
     }
 
-    /// Resolve an actual canonical PerPlot owner, including a Marginal subregion.
+    /// Resolve an actual canonical PerPlot owner or retained Marginal subregion.
     pub(crate) fn panel(&self, canonical: &PanelPath) -> Result<Option<&FrozenLegend>> {
         crate::operation::check()?;
-        if let Some(found) = self.panels.get(canonical) {
-            return Ok(Some(found));
-        }
-        let steps = canonical.steps();
-        if steps.len() < 2 || !matches!(steps.last(), Some(PanelStep::Marginal(_))) {
-            return Ok(None);
-        }
-        for prefix_len in (1..steps.len()).rev() {
-            crate::operation::check()?;
-            if !steps[prefix_len..]
-                .iter()
-                .all(|step| matches!(step, PanelStep::Marginal(_)))
-            {
-                break;
-            }
-            let prefix = PanelPath::from_steps(&steps[..prefix_len]);
-            if let Some(found) = self.panels.get(&prefix) {
-                return Ok(Some(found));
-            }
-        }
-        Ok(None)
+        Ok(self.panels.get(canonical))
     }
 }

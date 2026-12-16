@@ -8512,21 +8512,196 @@ fn native_plot_legend(
     native
 }
 
-/// Collect the callback-free final legends actually owned by this native output.
+fn reserve_captured_legend(
+    panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
+    path: PanelPath,
+    legend: &crate::decorations::legend::FrozenLegend,
+) -> crate::Result<()> {
+    crate::layout::fit::reserve_growth(panels, 1, "captured legends")?;
+    panels.push((path, legend.clone()));
+    Ok(())
+}
+
+fn push_plot_captured_legend(
+    panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
+    plot: &crate::decorations::plan::MeasuredPlotPlan,
+    legend: &crate::decorations::legend::FrozenLegend,
+) -> crate::Result<()> {
+    crate::operation::checkpoint()?;
+    let owner = plot.panel_path.clone();
+    if let Some(marks) = plot.result.marks.as_deref() {
+        if let crate::layout::interior::MarkPayload::Marginal(payload) = &marks.payload {
+            reserve_captured_legend(panels, owner.clone(), legend)?;
+            for (region, _) in payload.layout_regions() {
+                crate::operation::checkpoint()?;
+                reserve_captured_legend(panels, owner.clone().marginal(region), legend)?;
+            }
+            return Ok(());
+        }
+    }
+    reserve_captured_legend(panels, owner, legend)
+}
+
+fn routed_plot_lookup<'a>(
+    content: &'a OwnedCanvasPlan,
+    topology: &PreparedCanvasTopology,
+) -> crate::Result<std::collections::HashMap<usize, &'a OwnedCanvasPlot>> {
+    let mut lookup = std::collections::HashMap::new();
+    if !topology
+        .legend_routes
+        .0
+        .keys()
+        .any(|source| matches!(source, guide_panel::Source::Plot(_)))
+    {
+        return Ok(lookup);
+    }
+    lookup.try_reserve(content.plots.len()).map_err(|error| {
+        Error::Render(format!("routed Canvas plot lookup reservation: {error}").into())
+    })?;
+    for panel in &content.plots {
+        crate::operation::checkpoint()?;
+        if lookup.insert(panel.anchor.0, panel).is_some() {
+            return Err(Error::Render(
+                "Canvas plot anchor index is duplicated".into(),
+            ));
+        }
+    }
+    Ok(lookup)
+}
+
+fn capture_level_legends(
+    level_content: &OwnedCanvasPlan,
+    topology: &PreparedCanvasTopology,
+    is_root: bool,
+    panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
+    shared: &mut Option<crate::decorations::legend::FrozenLegend>,
+) -> crate::Result<()> {
+    use crate::decorations::legend::FrozenLegend;
+    let plot_lookup = routed_plot_lookup(level_content, topology)?;
+    for (&source, &destination) in &topology.legend_routes.0 {
+        crate::operation::checkpoint()?;
+        match source {
+            guide_panel::Source::Shared => {
+                if !is_root {
+                    continue;
+                }
+                let Some(CanvasAnchor::Guide(panel)) =
+                    topology.slots.get(destination).and_then(Option::as_ref)
+                else {
+                    continue;
+                };
+                let legend = FrozenLegend::from_live(panel.descriptor(), panel.placement())?;
+                if shared.replace(legend).is_some() {
+                    return Err(Error::Render(
+                        "Canvas contains two actual shared legends".into(),
+                    ));
+                }
+            }
+            guide_panel::Source::Plot(index) => {
+                let Some(panel) = plot_lookup.get(&index) else {
+                    return Err(Error::Render(
+                        "routed Canvas legend source Plot is missing".into(),
+                    ));
+                };
+                let Some(CanvasAnchor::Guide(guide)) =
+                    topology.slots.get(destination).and_then(Option::as_ref)
+                else {
+                    continue;
+                };
+                let legend = FrozenLegend::from_live(guide.descriptor(), guide.placement())?;
+                push_plot_captured_legend(panels, &panel.plot, &legend)?;
+            }
+        }
+    }
+    for panel in &level_content.plots {
+        crate::operation::checkpoint()?;
+        if topology
+            .legend_routes
+            .0
+            .contains_key(&guide_panel::Source::Plot(panel.anchor.0))
+        {
+            continue;
+        }
+        let Some((descriptor, placement)) = native_plot_legend(&panel.plot) else {
+            continue;
+        };
+        let legend = FrozenLegend::from_live(&descriptor, placement)?;
+        push_plot_captured_legend(panels, &panel.plot, &legend)?;
+    }
+    if is_root {
+        if let Some(slot) = &topology.shared_guide {
+            let placement = level_content
+                .shared_guide_placement
+                .unwrap_or(GuidePlacement::Outside { horizontal: false });
+            let legend = FrozenLegend::from_live(&slot.descriptor, placement)?;
+            if shared.replace(legend).is_some() {
+                return Err(Error::Render(
+                    "Canvas contains two actual shared legends".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Collect the callback-free final legends owned by this native output; the
+/// Shared legend is retained from the root Canvas level only.
 pub(crate) fn captured_legends(
     root: &Root<'_>,
     plan: &MeasuredOwnedPlan,
 ) -> crate::Result<Option<crate::decorations::legend::CapturedLegends>> {
+    use crate::decorations::legend::FrozenLegend;
     match (&plan.content, root.source) {
         (MeasuredRootContent::Canvas(content), RootSource::Canvas(_)) => {
-            let PreparedComposition::Canvas(topology) = &root.composition else {
+            let PreparedComposition::Canvas(root_topology) = &root.composition else {
                 return Err(Error::Render(
                     "Canvas legend capture requires a Canvas root".into(),
                 ));
             };
+            let mut level_topologies = std::collections::HashMap::new();
+            level_topologies
+                .try_reserve(root.nested_canvases.len())
+                .map_err(|error| {
+                    Error::Render(format!("captured legend level reservation: {error}").into())
+                })?;
+            for level in &root.nested_canvases {
+                crate::operation::checkpoint()?;
+                let PreparedComposition::Canvas(topology) = &level.composition else {
+                    return Err(Error::Render(
+                        "nested Canvas level has no Canvas topology".into(),
+                    ));
+                };
+                if level_topologies.insert(level.id, topology).is_some() {
+                    return Err(Error::Render(
+                        "duplicate nested Canvas level identity".into(),
+                    ));
+                }
+            }
+            let mut stack = Vec::new();
+            crate::layout::fit::reserve(&mut stack, 1, "captured legend level stack")?;
+            stack.push((content.as_ref(), root_topology, true));
             let mut panels = Vec::new();
-            let mut shared = None;
-            collect_level_legends(root, topology, content, &mut panels, &mut shared)?;
+            let mut shared: Option<FrozenLegend> = None;
+            while let Some((level_content, topology, is_root)) = stack.pop() {
+                crate::operation::checkpoint()?;
+                capture_level_legends(level_content, topology, is_root, &mut panels, &mut shared)?;
+                for nested in level_content.nested.iter().flatten() {
+                    crate::operation::checkpoint()?;
+                    let child = &*nested.content;
+                    let Some(child_topology) = level_topologies.get(&child.level_id).copied()
+                    else {
+                        return Err(Error::Render(
+                            "nested Canvas plan has no prepared level".into(),
+                        ));
+                    };
+                    crate::layout::fit::reserve_growth(
+                        &mut stack,
+                        1,
+                        "captured legend level stack",
+                    )?;
+                    stack.push((child, child_topology, false));
+                }
+            }
             if panels.is_empty() && shared.is_none() {
                 return Ok(None);
             }
@@ -8536,103 +8711,11 @@ pub(crate) fn captured_legends(
             let Some((descriptor, placement)) = native_plot_legend(plot) else {
                 return Ok(None);
             };
-            let legend =
-                crate::decorations::legend::FrozenLegend::from_live(&descriptor, placement)?;
+            let legend = FrozenLegend::from_live(&descriptor, placement)?;
             let mut panels = Vec::new();
-            crate::data::source::reserve_source(&mut panels, 1)?;
-            panels.push((plot.panel_path.clone(), legend));
+            push_plot_captured_legend(&mut panels, plot, &legend)?;
             crate::decorations::legend::CapturedLegends::new(None, panels).map(Some)
         }
         _ => Ok(None),
     }
-}
-
-fn collect_level_legends(
-    root: &Root<'_>,
-    topology: &PreparedCanvasTopology,
-    content: &OwnedCanvasPlan,
-    panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
-    shared: &mut Option<crate::decorations::legend::FrozenLegend>,
-) -> crate::Result<()> {
-    crate::operation::checkpoint()?;
-    for panel in &content.plots {
-        crate::operation::checkpoint()?;
-        if let Some((descriptor, placement)) = native_plot_legend(&panel.plot) {
-            let legend =
-                crate::decorations::legend::FrozenLegend::from_live(&descriptor, placement)?;
-            crate::data::source::reserve_source(panels, 1)?;
-            panels.push((panel.plot.panel_path.clone(), legend));
-        }
-    }
-    for (&source, &destination) in &topology.legend_routes.0 {
-        crate::operation::checkpoint()?;
-        match source {
-            guide_panel::Source::Plot(index) => {
-                let Some(path) = content
-                    .plots
-                    .iter()
-                    .find(|panel| panel.anchor.0 == index)
-                    .map(|panel| panel.plot.panel_path.clone())
-                else {
-                    return Err(Error::Render(
-                        "routed Canvas legend source Plot is missing".into(),
-                    ));
-                };
-                let Some(CanvasAnchor::Guide(panel)) =
-                    topology.slots.get(destination).and_then(Option::as_ref)
-                else {
-                    continue;
-                };
-                let legend = crate::decorations::legend::FrozenLegend::from_live(
-                    panel.descriptor(),
-                    panel.placement(),
-                )?;
-                crate::data::source::reserve_source(panels, 1)?;
-                panels.push((path, legend));
-            }
-            guide_panel::Source::Shared => {
-                let Some(CanvasAnchor::Guide(panel)) =
-                    topology.slots.get(destination).and_then(Option::as_ref)
-                else {
-                    continue;
-                };
-                let legend = crate::decorations::legend::FrozenLegend::from_live(
-                    panel.descriptor(),
-                    panel.placement(),
-                )?;
-                if shared.replace(legend).is_some() {
-                    return Err(Error::Render(
-                        "Canvas contains two actual shared legends".into(),
-                    ));
-                }
-            }
-        }
-    }
-    if let Some(slot) = &topology.shared_guide {
-        let placement = content
-            .shared_guide_placement
-            .unwrap_or(GuidePlacement::Outside { horizontal: false });
-        let legend =
-            crate::decorations::legend::FrozenLegend::from_live(&slot.descriptor, placement)?;
-        if shared.replace(legend).is_some() {
-            return Err(Error::Render(
-                "Canvas contains two actual shared legends".into(),
-            ));
-        }
-    }
-    for nested in content.nested.iter().flatten() {
-        crate::operation::checkpoint()?;
-        let level = root
-            .nested_canvases
-            .iter()
-            .find(|level| level.id == nested.content.level_id)
-            .ok_or_else(|| Error::Render("nested Canvas plan has no prepared level".into()))?;
-        let PreparedComposition::Canvas(child_topology) = &level.composition else {
-            return Err(Error::Render(
-                "nested Canvas level has no Canvas topology".into(),
-            ));
-        };
-        collect_level_legends(root, child_topology, &nested.content, panels, shared)?;
-    }
-    Ok(())
 }

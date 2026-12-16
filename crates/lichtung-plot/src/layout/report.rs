@@ -689,6 +689,50 @@ pub(crate) struct FrozenCanvasLevelInfo {
     pub(crate) named_free: Vec<(std::sync::Arc<str>, usize)>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+struct LayoutOwnerIndex {
+    roles: std::collections::HashMap<PanelPath, LayoutRole>,
+    plots: std::collections::HashSet<PanelPath>,
+}
+
+impl LayoutOwnerIndex {
+    fn build(nodes: &[LayoutNode], plot_owners: &[PanelPath]) -> Result<Self> {
+        let mut stack = Vec::new();
+        crate::layout::fit::reserve_growth(
+            &mut stack,
+            nodes.len().max(1),
+            "layout report owner traversal",
+        )?;
+        stack.extend(nodes.iter().rev());
+        let mut entries = Vec::new();
+        while let Some(node) = stack.pop() {
+            crate::operation::checkpoint()?;
+            crate::layout::fit::reserve_growth(&mut entries, 1, "layout report owner index")?;
+            entries.push((node.owner().clone(), node.role()));
+            for child in node.children().iter().rev() {
+                crate::layout::fit::reserve_growth(&mut stack, 1, "layout report owner traversal")?;
+                stack.push(child);
+            }
+        }
+        let mut roles = std::collections::HashMap::new();
+        roles.try_reserve(entries.len()).map_err(|error| {
+            Error::Render(format!("layout report role index reservation: {error}").into())
+        })?;
+        for (owner, role) in entries {
+            roles.entry(owner).or_insert(role);
+        }
+        let mut plots = std::collections::HashSet::new();
+        plots.try_reserve(plot_owners.len()).map_err(|error| {
+            Error::Render(format!("layout report plot owner reservation: {error}").into())
+        })?;
+        for owner in plot_owners {
+            crate::operation::checkpoint()?;
+            plots.insert(owner.clone());
+        }
+        Ok(Self { roles, plots })
+    }
+}
+
 /// Geometry of one successfully accepted native root.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutReport {
@@ -699,6 +743,7 @@ pub struct LayoutReport {
     grid_cells: std::sync::Arc<[GridCellReport]>,
     named_free_panels: std::sync::Arc<[(std::sync::Arc<str>, usize)]>,
     canvas_levels: std::sync::Arc<[FrozenCanvasLevelInfo]>,
+    owners: std::sync::Arc<LayoutOwnerIndex>,
     paint_order: std::sync::Arc<[PaintBatch]>,
     boundaries: std::sync::Arc<[BoundaryRef]>,
 }
@@ -719,6 +764,7 @@ impl LayoutReport {
             grid_cells: grid_cells.into(),
             named_free_panels: std::sync::Arc::from([]),
             canvas_levels: std::sync::Arc::from([]),
+            owners: std::sync::Arc::new(LayoutOwnerIndex::default()),
             paint_order: std::sync::Arc::from([]),
             boundaries: std::sync::Arc::from([]),
         }
@@ -741,6 +787,7 @@ impl LayoutReport {
         let mut cells = Vec::new();
         let mut named_free_panels = Vec::new();
         let mut canvas_levels = Vec::new();
+        let mut plot_owners = Vec::new();
         match (&plan.content, root.source) {
             (MeasuredRootContent::Single { plot, legend }, RootSource::Plot(source)) => {
                 let mut panel = LayoutNode::from_plot(
@@ -756,6 +803,7 @@ impl LayoutReport {
                             .push(guide.report_node(&plot.panel_path, height, false)?);
                     }
                 }
+                plot.push_owner_paths(&mut plot_owners)?;
                 node.children.push(panel);
             }
             (MeasuredRootContent::Facets(plan), RootSource::Plot(_)) => {
@@ -763,7 +811,7 @@ impl LayoutReport {
             }
             (MeasuredRootContent::Canvas(plan), RootSource::Canvas(source)) => {
                 let scope = crate::canvas::CanvasScope::root(root);
-                let (grid, free_nodes, grid_cells, levels) =
+                let (grid, free_nodes, grid_cells, levels, owners) =
                     source.report_layout(scope, plan, height)?;
                 if let Some(grid) = grid {
                     node.children.push(grid);
@@ -772,6 +820,7 @@ impl LayoutReport {
                 cells = grid_cells;
                 named_free_panels = source.named_free_panels()?;
                 canvas_levels = levels;
+                plot_owners = owners;
             }
             _ => {
                 return Err(Error::Render(
@@ -793,7 +842,21 @@ impl LayoutReport {
         );
         report.named_free_panels = named_free_panels.into();
         report.canvas_levels = canvas_levels.into();
+        report.index_owners(&plot_owners)?;
         Ok(report)
+    }
+
+    pub(crate) fn index_owners(&mut self, plot_owners: &[PanelPath]) -> Result<()> {
+        self.owners = std::sync::Arc::new(LayoutOwnerIndex::build(&self.nodes, plot_owners)?);
+        Ok(())
+    }
+
+    pub(crate) fn owner_role(&self, owner: &PanelPath) -> Option<LayoutRole> {
+        self.owners.roles.get(owner).copied()
+    }
+
+    pub(crate) fn is_plot_owner(&self, owner: &PanelPath) -> bool {
+        self.owners.plots.contains(owner)
     }
 
     /// The root's actual frozen viewport.

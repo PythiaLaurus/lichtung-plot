@@ -216,6 +216,27 @@ pub(crate) struct MeasuredPlotPlan {
     pub(crate) surface: crate::Color,
 }
 
+impl MeasuredPlotPlan {
+    /// Retain this accepted Plot's canonical owner and actual Marginal subregions.
+    pub(crate) fn push_owner_paths(
+        &self,
+        owners: &mut Vec<crate::layout::PanelPath>,
+    ) -> Result<(), crate::Error> {
+        crate::layout::fit::reserve_growth(owners, 1, "measured plot owner paths")?;
+        owners.push(self.panel_path.clone());
+        if let Some(marks) = self.result.marks.as_deref() {
+            if let crate::layout::interior::MarkPayload::Marginal(payload) = &marks.payload {
+                for (region, _) in payload.layout_regions() {
+                    crate::operation::checkpoint()?;
+                    crate::layout::fit::reserve_growth(owners, 1, "measured plot owner paths")?;
+                    owners.push(self.panel_path.clone().marginal(region));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct PlotLayerNames {
     pub(crate) grid: String,
     pub(crate) axes: String,

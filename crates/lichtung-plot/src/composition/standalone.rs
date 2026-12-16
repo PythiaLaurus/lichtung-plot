@@ -94,7 +94,8 @@ pub(crate) fn capture_standalone(
         Some(RectRef::viewport()),
     );
     root.children.push(child(&root_path, layout_dimensions)?);
-    let report = LayoutReport::new(viewport, root, Vec::new(), [0.; 4], Color::TRANSPARENT);
+    let mut report = LayoutReport::new(viewport, root, Vec::new(), [0.; 4], Color::TRANSPARENT);
+    report.index_owners(&[])?;
     let verifier =
         crate::font::canonical::SealedTextVerifier::new(text.prepared_font_environment()?);
     capture_calls(
