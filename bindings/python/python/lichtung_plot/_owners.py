@@ -778,12 +778,12 @@ class Plot(_Handle):
 
     def component(
         self: _P,
-        item: GridLines | Element | PlotComponent,
+        item: GridLines | Element | Path2D | Polygon | MultiPolygon | Geometry2D | PlotComponent,
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
     ) -> _P:
-        """Attach a GridLines component or local Element rail and return the same plot."""
+        """Attach a GridLines, Element, direct geometry rail, or component view and return the same plot."""
         self._owner.component(item, side=side, gap=gap)
         return self
 
