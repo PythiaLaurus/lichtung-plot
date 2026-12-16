@@ -446,41 +446,49 @@ impl<'a> ReferenceResolver<'a> {
             return Err(self.missing_member_error(reference, &sections)?);
         };
         self.ensure_entry_index()?;
-        let mut matches = Vec::new();
+        // `ensure_entry_index` appends positions in ascending `(section, entry)`
+        // order, so filtered matches stay non-decreasing by section ordinal and
+        // adjacent deduplication collects unique conflicting sections in O(n).
+        let mut first: Option<(usize, usize)> = None;
+        let mut duplicate = false;
+        let mut matched_sections: Vec<usize> = Vec::new();
         if let Some(index) = &self.entry_index {
             if let Some(positions) = index.get(&key) {
-                let mut push = |position: (usize, usize)| -> Result<()> {
+                let mut visit = |position: (usize, usize)| -> Result<()> {
                     if sections.binary_search(&position.0).is_ok() {
-                        reserve_growth(&mut matches, 1)?;
-                        matches.push(position);
+                        if let Some(previous) = first {
+                            if !duplicate {
+                                duplicate = true;
+                                reserve_growth(&mut matched_sections, 1)?;
+                                matched_sections.push(previous.0);
+                            }
+                            if matched_sections.last() != Some(&position.0) {
+                                reserve_growth(&mut matched_sections, 1)?;
+                                matched_sections.push(position.0);
+                            }
+                        } else {
+                            first = Some(position);
+                        }
                     }
                     Ok(())
                 };
                 match positions {
-                    Positions::One(position) => push(*position)?,
+                    Positions::One(position) => visit(*position)?,
                     Positions::Many(positions) => {
                         for &position in positions {
                             crate::operation::check()?;
-                            push(position)?;
+                            visit(position)?;
                         }
                     }
                 }
             }
         }
-        if matches.is_empty() {
+        let Some((section, entry)) = first else {
             return Err(self.missing_member_error(reference, &sections)?);
-        }
-        if matches.len() > 1 {
-            let mut matched_sections = Vec::new();
-            for &(section, _) in &matches {
-                if !matched_sections.contains(&section) {
-                    reserve_growth(&mut matched_sections, 1)?;
-                    matched_sections.push(section);
-                }
-            }
+        };
+        if duplicate {
             return Err(self.ambiguous_member_error(reference, &matched_sections)?);
         }
-        let (section, entry) = matches[0];
         Ok(ResolvedReference::Member { section, entry })
     }
 
