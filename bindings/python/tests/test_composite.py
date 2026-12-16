@@ -188,3 +188,134 @@ def test_projected_point_propagates_exception_and_reentrant_compose():
         else:
             assert mode == "reenter_ok"
     assert len(caught) == 2 and all(error is inner_error for error in caught)
+
+
+def test_projected_point_typed_inputs_readback_corners_and_errors(tmp_path):
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    import numpy as np
+
+    from lichtung_plot import DataError, horizontal_bar
+    from lichtung_plot.coordinates import DataCoordinate, DataPosition
+    from lichtung_plot.data import (
+        Duration, DurationUnit, DurationValues, LocalTimestamp, RawKeyValues,
+        TimeValues, TimeZone, Timestamp,
+    )
+    from lichtung_plot.layout import BoxTarget, PanelPath, PlacePoint
+    from lichtung_plot.recipe import Recipe
+
+    # Legacy numeric pairs, DataPosition, and readback (projected_target + get_offset).
+    numeric = PlacePoint.project((10, 6))
+    assert numeric == PlacePoint.project((10.0, 6.0)) == PlacePoint.project(
+        DataPosition(x=DataCoordinate.numeric(10.0), y=DataCoordinate.numeric(6.0))
+    )
+    assert numeric.get_offset() == (0.0, 0.0)
+    assert PlacePoint.xy(1.0, 2.0).projected_target is None
+    assert PlacePoint.xy(1.0, 2.0).offset(3.0, -4.0).get_offset() == (3.0, -4.0)
+
+    # Both dimensions preserve exact temporal precision, fold, big ints, bool/int/str, tuples, and series.
+    ny = ZoneInfo("America/New_York")
+    fold0 = dt.datetime(2024, 11, 3, 1, 30, tzinfo=ny, fold=0)
+    fold1 = dt.datetime(2024, 11, 3, 1, 30, tzinfo=ny, fold=1)
+    ts_ns = Timestamp.from_unix_ns(1_730_611_800_000_000_123).with_zone(TimeZone.iana("America/New_York"))
+    dur_ns, day = Duration(123_456_789), dt.date(2024, 2, 29)
+    cat_panel, time_panel = PanelPath.root().panel("cat"), PanelPath.root().panel("time")
+
+    p_fold = PlacePoint.project((fold1, dur_ns), panel=time_panel).offset(5.0, -3.0)
+    assert p_fold != PlacePoint.project((fold0, dur_ns), panel=time_panel).offset(5.0, -3.0)
+    pos_fold, panel_read = p_fold.projected_target
+    assert panel_read == time_panel and p_fold.get_offset() == (5.0, -3.0)
+    assert (pos_fold.x.kind, pos_fold.x.value.fold, pos_fold.x.value.offset_seconds) == ("instant", 1, -18000)
+    assert pos_fold.x.value.zone.get_iana() == "America/New_York"
+    assert (pos_fold.y.kind, pos_fold.y.value.nanoseconds) == ("duration", 123_456_789)
+
+    pos_prec, panel_none = PlacePoint.project((day, ts_ns)).projected_target
+    assert panel_none is None and pos_prec.x.value == day and pos_prec.y.value.nanos == 123
+    assert PlacePoint.project((dt.timedelta(microseconds=7), "1")).projected_target[0].x.value == Duration(7_000)
+
+    big_int = (1 << 80) + 1
+    pos_key, _ = PlacePoint.project(
+        (DataCoordinate.key(big_int), DataCoordinate.key_series((True, 1), False)),
+        panel=cat_panel,
+    ).projected_target
+    assert pos_key.x.value == big_int and type(pos_key.x.value) is int
+    assert pos_key.y.kind == "key_series" and pos_key.y.value == ((True, 1), False)
+    assert [type(part) for part in pos_key.y.value[0]] == [bool, int] and type(pos_key.y.value[1]) is bool
+    assert PlacePoint.project((DataCoordinate.key(True), 1.0)) != PlacePoint.project((DataCoordinate.key(1), 1.0))
+    assert PlacePoint.project((DataCoordinate.key(1), 1.0)) != PlacePoint.project(("1", 1.0))
+    assert PlacePoint.project(("1", 1.0)) == PlacePoint.project((DataCoordinate.category("1"), 1.0))
+    assert PlacePoint.project((DataCoordinate.category_series("A", "S"), 1.0)).projected_target[0].x.kind == "category_series"
+
+    # Reject ambiguous or invalid bare values with TypeError; non-finite numbers with DataError.
+    for bad in (
+        True, np.bool_(True), ("A", "S"), (True, 1), dt.datetime(2024, 1, 1, 12, 0),
+        LocalTimestamp(dt.date(2024, 1, 1), 12, 0, 0), np.timedelta64(1, "s"), np.datetime64("2024-01-01"), {},
+    ):
+        for pair in ((bad, 1.0), (1.0, bad)):
+            with pytest.raises(TypeError):
+                PlacePoint.project(pair)
+    for bad_point in ([1.0, 2.0], (1.0,), (1.0, 2.0, 3.0), 1.0):
+        with pytest.raises(TypeError):
+            PlacePoint.project(bad_point)
+    with pytest.raises(TypeError):
+        PlacePoint.project((1.0, 2.0), panel="cat")
+    with pytest.raises(DataError):
+        PlacePoint.project((float("nan"), 1.0))
+    with pytest.raises(DataError):
+        PlacePoint.project((1.0, 2.0)).offset(float("inf"), 0.0)
+
+    # End-to-end compose on one frozen native Canvas: categorical Y raw keys/series,
+    # temporal X fold + Duration Y, DataPosition, both corners + offset, recipe round-trip, and mismatch DataError.
+    cat_plot = horizontal_bar(
+        category=RawKeyValues("cat", [True, 1, "two", (True, 1)]),
+        estimate=[2.0, 3.0, 4.0, 5.0],
+        series=RawKeyValues("ser", [False, 2, False, 2]),
+    ).x_limits(0.0, 6.0).legend("hidden")
+    time_plot = scatter(
+        x=TimeValues("t", [fold0, fold1]),
+        y=DurationValues("d", [Duration(0), Duration(1_000_000_000)], unit=DurationUnit.NANOSECOND),
+    ).x_limits(fold0, fold1).y_limits(Duration(0), Duration(1_000_000_000)).legend("hidden")
+    frame = (
+        Canvas.grid(1, 2).size(640, 280)
+        .panel(0, 0, cat_plot).name_panel(0, 0, "cat")
+        .panel(0, 1, time_plot).name_panel(0, 1, "time")
+        .render_for_picking()
+    )
+    out, green, blue = frame.output, solid(6, 6, "#00ff00"), solid(6, 6, "#0000ff")
+    tuple_series = DataCoordinate.key_series((True, 1), False)
+    expected_cat = frame.project(3.0, tuple_series, panel=cat_panel)
+    assert expected_cat is not None
+    assert frame.project(3.0, DataCoordinate.key(1), panel=cat_panel) != frame.project(3.0, DataCoordinate.key(True), panel=cat_panel)
+    assert frame.project(3.0, "two", panel=cat_panel) is not None
+
+    at_item = Placement(
+        green,
+        at=PlacePoint.project((3.0, tuple_series), panel=cat_panel).offset(6.0, -4.0),
+        anchor="center",
+    )
+    box_item = Placement(
+        blue,
+        box=BoxTarget.corners(
+            PlacePoint.project(
+                DataPosition(x=DataCoordinate.instant(fold0), y=DataCoordinate.duration(Duration(1_000_000_000))),
+                panel=time_panel,
+            ).offset(4.0, 4.0),
+            PlacePoint.project((fold1, Duration(0)), panel=time_panel).offset(-4.0, -4.0),
+        ),
+    )
+    recipe_path = tmp_path / "typed_project.toml"
+    at_item.recipe(recipe_path)
+    rebuilt = Recipe.read(recipe_path).placements({"placement_0_asset": green})
+    pixels = np.asarray(out.compose([*rebuilt, box_item]).pixels().view)
+    assert pixels[int(expected_cat[1] - 4.0), int(expected_cat[0] + 6.0)].tolist() == [0, 255, 0, 255]
+    mid_time = frame.project(
+        Timestamp.from_unix_ns(Timestamp.from_unix(1_730_611_800).unix_ns + 1_800_000_000_000),
+        Duration(500_000_000),
+        panel=time_panel,
+    )
+    assert mid_time is not None and pixels[int(mid_time[1]), int(mid_time[0])].tolist() == [0, 0, 255, 255]
+
+    for mismatched in ((3.0, 1), (3.0, "1")):
+        with pytest.raises(DataError):
+            out.compose(green, at=PlacePoint.project(mismatched, panel=cat_panel))
