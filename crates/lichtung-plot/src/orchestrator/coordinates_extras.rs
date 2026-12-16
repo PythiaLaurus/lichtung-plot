@@ -7,7 +7,10 @@ use crate::coordinates::{
     AxisRef, AxisScale, AxisSide, CoordinateFrame, CoordinateGrid, Coordinates, FloatingAxis,
     SecondaryAxis, SecondaryAxisKind,
 };
-use crate::layout::panel::{BorrowedAxisMapping, BorrowedSecondaryAxis, BorrowedSecondaryTick};
+use crate::layout::panel::{
+    BorrowedAxisMapping, BorrowedSecondaryAxis, BorrowedSecondaryMinorTick,
+    BorrowedSecondaryPicking, BorrowedSecondaryTick, UnlabelledOperands,
+};
 use crate::layout::{fit, FacetCell, PanelPath, PixelRect, Projection, RangeProvenance};
 use crate::numeric::context::{DomainInfo, NumericRole};
 use crate::numeric::set::FormattedSet;
@@ -2301,6 +2304,7 @@ fn emit_secondary_axis(
         .policy
         .borrowed_secondary_axes
         .contains(&(sec.side(), axis_index));
+    let capture_picking = capture && binding.operation.pick_collector.is_some();
     let shared_sec = shared_secondary
         .get(&sec_axis_ref)
         .copied()
@@ -2335,6 +2339,7 @@ fn emit_secondary_axis(
         SecondaryAxisKind::Independent => {
             if let Some(temp) = registered.secondary_temporal.get(&sec_axis_ref) {
                 let ext = temp.display_extent()?;
+                independent_scaled_range = Some(ext);
                 let prov = if shared_sec.is_some() {
                     RangeProvenance::Shared
                 } else if opts.temporal_window.is_some() {
@@ -2438,8 +2443,10 @@ fn emit_secondary_axis(
                 minor: Vec::new(),
                 major_numeric: None,
                 minor_numeric: None,
+                temporal_context: None,
                 source: crate::layout::TickSource::EXACT,
                 explicit_ticks: false,
+                picking: None,
             });
         }
         return Ok((0., snap.texts.len()));
@@ -2657,6 +2664,11 @@ fn emit_secondary_axis(
     let measured_ticks = authored.is_some() || generated_time;
     let mut major_operands = Vec::new();
     let mut major_source_indices = Vec::new();
+    let mut captured_major = Vec::new();
+    let mut captured_major_operands = Vec::new();
+    let mut captured_major_source_indices = Vec::new();
+    let mut captured_temporal_major = None;
+    let mut captured_temporal_source_indices = None;
     let mut tick_source = crate::layout::TickSource::EXACT;
     let mut explicit_ticks = false;
     let (positions, labels, major_numeric, temporal_context): (
@@ -2668,13 +2680,48 @@ fn emit_secondary_axis(
         explicit_ticks = true;
         let positions =
             crate::data::source::collect_source(ticks.iter().map(|tick| Ok(tick.position)))?;
+        let exact_temporal = opts
+            .inherited_ticks
+            .is_none()
+            .then_some(opts.temporal_exact_ticks.as_deref())
+            .flatten();
+        if capture {
+            crate::data::source::reserve_source(&mut captured_major, ticks.len())?;
+        }
+        if capture_picking {
+            if let Some(exact) = exact_temporal {
+                captured_temporal_major = Some(crate::data::source::collect_source(
+                    exact.iter().map(|tick| Ok(tick.position.clone())),
+                )?);
+            } else {
+                crate::data::source::reserve_source(&mut captured_major_operands, ticks.len())?;
+            }
+        }
         for (index, tick) in ticks.iter_mut().enumerate() {
-            let (coord, _) = map_sec_to_pixel(tick.position).ok_or_else(|| {
+            let (coord, scaled) = map_sec_to_pixel(tick.position).ok_or_else(|| {
                 Error::Data(format!("{ctx_name}: exact tick {index} cannot be projected").into())
             })?;
             let (start, end, _, _) = major_tick(coord);
             snap.unclipped_lines
                 .push((vec![start, end], spine_style.clone()));
+            if capture {
+                let scaled = scaled.ok_or_else(|| {
+                    Error::Render(
+                        "borrowed secondary exact tick missing supplier scaled coordinate".into(),
+                    )
+                })?;
+                captured_major.push(BorrowedSecondaryTick {
+                    position: tick.position,
+                    scaled,
+                    label: tick.label.try_copy()?,
+                });
+                if capture_picking && exact_temporal.is_none() {
+                    captured_major_operands.push(crate::numeric::operand::Operand::number(
+                        tick.position,
+                        false,
+                    ));
+                }
+            }
             tick.position = coord;
         }
         let mut local = request.theme.clone();
@@ -2718,7 +2765,7 @@ fn emit_secondary_axis(
                 .iter()
                 .map(|t| crate::data::source::copy_source_string(&t.label)),
         )?;
-        if capture {
+        if capture_picking {
             major_operands = crate::data::source::collect_source(
                 positions
                     .iter()
@@ -2729,12 +2776,18 @@ fn emit_secondary_axis(
         }
         (positions, labels, None, None)
     } else if let Some(temp) = &temporal_axis {
-        let generated = temp.generate_ticks(
+        tick_source = crate::layout::TickSource::temporal(
+            opts.time_generation
+                .as_ref()
+                .is_none_or(crate::coordinates::TimeTicks::automatic_locator),
+        );
+        let (generated, values) = temp.generate_ticks_with_values(
             sec_axis_ref.clone(),
             binding,
             eff_span,
             sec_range,
             opts.time_generation.as_ref(),
+            capture_picking,
             Some(
                 |candidate: &crate::coordinates::time::GeneratedTemporalTicks| match place_time(
                     candidate, eff_span, None,
@@ -2754,12 +2807,49 @@ fn emit_secondary_axis(
             snap.bind_axis_text(&sec_axis_ref, AxisText::Tick(index))?;
             snap.texts.push(text);
         }
-        for tick in &generated.ticks {
-            if let Some((coord, _)) = map_sec_to_pixel(tick.position) {
+        let mut temp_values = Vec::new();
+        let mut temp_slots = Vec::new();
+        if capture {
+            crate::data::source::reserve_source(&mut captured_major, generated.ticks.len())?;
+            if capture_picking {
+                crate::data::source::reserve_source(&mut temp_values, generated.ticks.len())?;
+                crate::data::source::reserve_source(&mut temp_slots, generated.ticks.len())?;
+            }
+        }
+        for (index, tick) in generated.ticks.iter().enumerate() {
+            if let Some((coord, scaled)) = map_sec_to_pixel(tick.position) {
                 let (start, end, _, _) = major_tick(coord);
                 snap.unclipped_lines
                     .push((vec![start, end], spine_style.clone()));
+                if capture {
+                    let scaled = scaled.ok_or_else(|| {
+                        Error::Render(
+                            "borrowed secondary temporal tick missing supplier scaled coordinate"
+                                .into(),
+                        )
+                    })?;
+                    captured_major.push(BorrowedSecondaryTick {
+                        position: tick.position,
+                        scaled,
+                        label: tick.label.try_copy()?,
+                    });
+                    if capture_picking {
+                        let value = values.get(index).cloned().ok_or_else(|| {
+                            Error::Render(
+                                "borrowed secondary temporal tick value metadata mismatch".into(),
+                            )
+                        })?;
+                        temp_values.push(value);
+                        temp_slots.push(index);
+                    }
+                }
             }
+        }
+        if capture_picking {
+            if temp_slots.iter().enumerate().any(|(i, &slot)| slot != i) {
+                captured_temporal_source_indices = Some(temp_slots);
+            }
+            captured_temporal_major = Some(temp_values);
         }
         (
             generated.ticks.iter().map(|t| t.position).collect(),
@@ -2779,7 +2869,7 @@ fn emit_secondary_axis(
             provenance,
             eff_span,
             horiz,
-            capture,
+            capture_picking,
             request,
             scope,
             binding,
@@ -2788,7 +2878,7 @@ fn emit_secondary_axis(
             transform.validate_inverse_points(&generated.positions)?;
         }
         tick_source = generated.source;
-        if capture {
+        if capture_picking {
             major_operands = generated.operands;
             major_source_indices = generated.source_indices;
         }
@@ -2800,9 +2890,15 @@ fn emit_secondary_axis(
         )
     };
 
-    let mut captured_major = Vec::new();
-    if capture {
+    if capture && !labels.is_empty() {
         crate::data::source::reserve_source(&mut captured_major, positions.len())?;
+        if capture_picking {
+            crate::data::source::reserve_source(&mut captured_major_operands, positions.len())?;
+            crate::data::source::reserve_source(
+                &mut captured_major_source_indices,
+                positions.len(),
+            )?;
+        }
     }
     for (index, (&val, label)) in positions.iter().zip(&labels).enumerate() {
         let Some((coord, scaled)) = map_sec_to_pixel(val) else {
@@ -2831,19 +2927,28 @@ fn emit_secondary_axis(
             captured_major.push(BorrowedSecondaryTick {
                 position: val,
                 scaled,
-                label: label.clone(),
-                operand: major_operands
-                    .get(index)
-                    .cloned()
-                    .unwrap_or_else(|| crate::numeric::operand::Operand::number(val, false)),
-                source_index: major_source_indices.get(index).copied().unwrap_or(index),
+                label: crate::Text::new(label.as_str()),
             });
+            if capture_picking {
+                captured_major_operands.push(
+                    major_operands
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_else(|| crate::numeric::operand::Operand::number(val, false)),
+                );
+                captured_major_source_indices
+                    .push(major_source_indices.get(index).copied().unwrap_or(index));
+            }
         }
     }
 
     // Optional minor ticks & formatted labels on secondary axis (exact owner = `sec_axis_ref`!).
     let mut minor_numeric = None;
     let mut captured_minor = Vec::new();
+    let mut captured_minor_operands = Vec::new();
+    let mut captured_minor_source_indices = Vec::new();
+    let record_minor = capture && temporal_axis.is_none();
+    let record_minor_picking = capture_picking && temporal_axis.is_none();
     if opts.minor_ticks.is_enabled() {
         let generated =
             opts.minor_ticks
@@ -2868,12 +2973,12 @@ fn emit_secondary_axis(
                 )?;
                 set.admit_explanation(request, &titles::role(theme, generated_time)?)?;
                 let labels = set.copy_labels()?;
-                let operands = if capture {
+                let operands = if record_minor_picking {
                     crate::data::source::collect_source(set.members.iter().cloned().map(Ok))?
                 } else {
                     Vec::new()
                 };
-                let source_indices = if capture {
+                let source_indices = if record_minor_picking {
                     let fallback = generated.source_indices.as_deref();
                     crate::data::source::collect_source((0..mpos.len()).map(|index| {
                         let fallback = fallback
@@ -2887,7 +2992,7 @@ fn emit_secondary_axis(
                 minor_numeric = Some(crate::data::source::source_arc(set)?);
                 (operands, source_indices, labels)
             } else {
-                let operands = if capture {
+                let operands = if record_minor_picking {
                     crate::data::source::collect_source(
                         mpos.iter()
                             .map(|&v| Ok(crate::numeric::operand::Operand::number(v, false))),
@@ -2895,7 +3000,7 @@ fn emit_secondary_axis(
                 } else {
                     Vec::new()
                 };
-                let source_indices = if capture {
+                let source_indices = if record_minor_picking {
                     crate::data::source::collect_source((0..mpos.len()).map(|index| {
                         Ok(generated
                             .source_indices
@@ -2913,7 +3018,7 @@ fn emit_secondary_axis(
                 (operands, source_indices, labels)
             }
         } else {
-            let operands = if capture {
+            let operands = if record_minor_picking {
                 crate::data::source::collect_source(
                     mpos.iter()
                         .map(|&v| Ok(crate::numeric::operand::Operand::number(v, false))),
@@ -2921,7 +3026,7 @@ fn emit_secondary_axis(
             } else {
                 Vec::new()
             };
-            let source_indices = if capture {
+            let source_indices = if record_minor_picking {
                 crate::data::source::collect_source((0..mpos.len()).map(|index| {
                     Ok(generated
                         .source_indices
@@ -2934,8 +3039,15 @@ fn emit_secondary_axis(
             };
             (operands, source_indices, vec![String::new(); mpos.len()])
         };
-        if capture {
+        if record_minor {
             crate::data::source::reserve_source(&mut captured_minor, mpos.len())?;
+            if record_minor_picking {
+                crate::data::source::reserve_source(&mut captured_minor_operands, mpos.len())?;
+                crate::data::source::reserve_source(
+                    &mut captured_minor_source_indices,
+                    mpos.len(),
+                )?;
+            }
         }
         let minor_len = 2.8;
         for (index, (&val, label)) in mpos.iter().zip(&mlabs).enumerate() {
@@ -2977,28 +3089,48 @@ fn emit_secondary_axis(
                     snap.texts.push(placed);
                 }
             }
-            if capture {
+            if record_minor {
                 let scaled = scaled.ok_or_else(|| {
                     Error::Render(
                         "borrowed secondary minor tick missing supplier scaled coordinate".into(),
                     )
                 })?;
-                captured_minor.push(BorrowedSecondaryTick {
+                captured_minor.push(BorrowedSecondaryMinorTick {
                     position: val,
                     scaled,
                     label: label.clone(),
-                    operand: minor_operands
-                        .get(index)
-                        .cloned()
-                        .unwrap_or_else(|| crate::numeric::operand::Operand::number(val, false)),
-                    source_index: minor_source_indices.get(index).copied().unwrap_or(index),
                 });
+                if record_minor_picking {
+                    captured_minor_operands.push(
+                        minor_operands.get(index).cloned().unwrap_or_else(|| {
+                            crate::numeric::operand::Operand::number(val, false)
+                        }),
+                    );
+                    captured_minor_source_indices
+                        .push(minor_source_indices.get(index).copied().unwrap_or(index));
+                }
             }
         }
     }
 
     let title = titles::visible(opts.label.as_ref());
     if capture {
+        let build_operands = |operands: Vec<crate::numeric::operand::Operand>,
+                              indices: Vec<usize>| {
+            (!operands.is_empty()).then(|| {
+                let explicit = indices.iter().enumerate().any(|(i, &slot)| slot != i);
+                UnlabelledOperands {
+                    operands,
+                    source_indices: explicit.then_some(indices),
+                }
+            })
+        };
+        let picking = capture_picking.then(|| BorrowedSecondaryPicking {
+            temporal_major: captured_temporal_major,
+            temporal_source_indices: captured_temporal_source_indices,
+            major_operands: build_operands(captured_major_operands, captured_major_source_indices),
+            minor_operands: build_operands(captured_minor_operands, captured_minor_source_indices),
+        });
         snap.borrowed_secondary.push(BorrowedSecondaryAxis {
             side: sec.side(),
             index: axis_index,
@@ -3011,8 +3143,13 @@ fn emit_secondary_axis(
             minor: captured_minor,
             major_numeric: major_numeric.clone(),
             minor_numeric: minor_numeric.clone(),
+            temporal_context: temporal_context
+                .as_ref()
+                .map(crate::Text::try_copy)
+                .transpose()?,
             source: tick_source,
             explicit_ticks,
+            picking,
         });
     }
     let explanation = snap.axis_explanation(

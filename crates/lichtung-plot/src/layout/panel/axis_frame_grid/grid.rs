@@ -575,10 +575,71 @@ pub(crate) fn build_plot_grid_lines<'a, 'b>(
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "validates standalone Plot gridline sources, secondary targets, minor policies and path contracts together"
-)]
+pub(crate) fn validate_borrowed_secondary_axis(
+    plot: &crate::builder::PlotDescription,
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    primary_categorical: bool,
+    secondary_side: crate::coordinates::AxisSide,
+    index: usize,
+    minor_label: Option<&str>,
+    fail: &impl Fn(&str) -> Error,
+) -> Result<(), Error> {
+    let reference = AxisRef::secondary(secondary_side, index);
+    let decl = plot
+        .secondary_axes_spec()
+        .iter()
+        .filter(|axis| axis.side() == secondary_side)
+        .nth(index)
+        .ok_or_else(|| {
+            fail(&format!(
+                "secondary axis {}[{}] does not exist on the source Plot",
+                secondary_side.as_str(),
+                index
+            ))
+        })?;
+    let panel_path = registered.scope.panel_path();
+    let effective = plot.effective_secondary_axis_cow(decl, index, None, &panel_path)?;
+    let options = effective.get_options();
+    let is_temporal = matches!(
+        effective.kind(),
+        crate::coordinates::SecondaryAxisKind::Independent
+    ) && registered.secondary_temporal.contains_key(&reference);
+    if matches!(
+        effective.kind(),
+        crate::coordinates::SecondaryAxisKind::Converted(_)
+    ) && primary_categorical
+    {
+        return Err(fail(
+            "converted secondary axes require a continuous primary axis",
+        ));
+    }
+    if !is_temporal && options.has_temporal_fields() {
+        return Err(fail(
+            "temporal axis options require an independent temporal secondary axis",
+        ));
+    }
+    if is_temporal {
+        if options.exact_ticks.is_some() || options.inherited_ticks.is_some() {
+            return Err(fail(
+                "numeric exact ticks cannot be applied to a temporal secondary axis",
+            ));
+        }
+        if options.scale.is_nonlinear() {
+            return Err(fail(
+                "nonlinear numeric AxisScale cannot be applied to a temporal secondary axis",
+            ));
+        }
+    }
+    if let Some(minor_label) = minor_label {
+        if is_temporal || !options.minor_ticks.is_enabled() {
+            return Err(fail(&format!(
+                "{minor_label} requires enabled minor ticks on a numeric source axis"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_standalone_plot_grid_lines(
     source: &crate::builder::PlotDescription,
     panels: &mut [crate::orchestrator::registration::PlotRegistration<'_>],
@@ -641,49 +702,15 @@ pub(crate) fn validate_standalone_plot_grid_lines(
                     source.kind()
                 )));
             }
-            let reference = AxisRef::secondary(secondary_side, index);
-            let decl = source
-                .secondary_axes_spec()
-                .iter()
-                .filter(|axis| axis.side() == secondary_side)
-                .nth(index)
-                .ok_or_else(|| {
-                    fail(&format!(
-                        "secondary axis {}[{}] does not exist on the source Plot",
-                        secondary_side.as_str(),
-                        index
-                    ))
-                })?;
-            let panel_path = registered.scope.panel_path();
-            let effective = source.effective_secondary_axis_cow(decl, index, None, &panel_path)?;
-            let options = effective.get_options();
-            if coord_axes.sources()[side].temporal.is_some()
-                || registered.secondary_temporal.contains_key(&reference)
-                || options.time_generation.is_some()
-                || options.temporal_window.is_some()
-                || options.temporal_exact_ticks.is_some()
-            {
-                return Err(fail("temporal secondary axes are not yet supported"));
-            }
-            if matches!(
-                effective.kind(),
-                crate::coordinates::SecondaryAxisKind::Converted(_)
-            ) && coord_axes.categories(side).is_some()
-            {
-                return Err(fail(
-                    "converted secondary axes require a continuous primary axis",
-                ));
-            }
-            if options.inherited_ticks.is_some() {
-                return Err(fail(
-                    "secondary axes with inherited exact ticks are not yet supported",
-                ));
-            }
-            if grid.is_minor() && !options.minor_ticks.is_enabled() {
-                return Err(fail(
-                    "GridLines::minor requires enabled minor ticks on a numeric source axis",
-                ));
-            }
+            validate_borrowed_secondary_axis(
+                source,
+                registered,
+                coord_axes.categories(side).is_some(),
+                secondary_side,
+                index,
+                grid.is_minor().then_some("GridLines::minor"),
+                &fail,
+            )?;
             if axis.get_options().visible
                 && !registered
                     .policy

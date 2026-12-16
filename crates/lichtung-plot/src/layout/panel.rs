@@ -45,8 +45,8 @@ pub(crate) use sources::{
 };
 
 pub(crate) use axis_frame_grid::{
-    build_plot_grid_lines, validate_standalone_plot_grid_lines, AxisPanelPlan, AxisSystemPlan,
-    GridPlan,
+    build_plot_grid_lines, validate_borrowed_secondary_axis, validate_standalone_plot_grid_lines,
+    AxisPanelPlan, AxisSystemPlan, GridPlan,
 };
 pub(crate) use cells::category_label_span;
 pub(crate) use cells::{TickConstraint, LABEL_CLEARANCE};
@@ -306,14 +306,29 @@ pub(crate) struct BorrowedAxisMapping {
     pub(crate) map: Option<crate::coordinates::scale::PiecewiseBreakMap>,
 }
 
-/// One frozen major or minor tick from a supplier secondary axis.
+/// One frozen major tick from a supplier secondary axis.
 #[derive(Debug, Clone)]
 pub(crate) struct BorrowedSecondaryTick {
     pub(crate) position: f64,
     pub(crate) scaled: f64,
+    pub(crate) label: crate::Text,
+}
+
+/// One frozen minor tick from a supplier secondary axis.
+#[derive(Debug, Clone)]
+pub(crate) struct BorrowedSecondaryMinorTick {
+    pub(crate) position: f64,
+    pub(crate) scaled: f64,
     pub(crate) label: String,
-    pub(crate) operand: crate::numeric::operand::Operand,
-    pub(crate) source_index: usize,
+}
+
+/// Picking metadata captured only for `render_for_picking()` on borrowed secondary axes.
+#[derive(Debug, Clone)]
+pub(crate) struct BorrowedSecondaryPicking {
+    pub(crate) temporal_major: Option<Vec<crate::coordinates::AxisValue>>,
+    pub(crate) temporal_source_indices: Option<Vec<usize>>,
+    pub(crate) major_operands: Option<UnlabelledOperands>,
+    pub(crate) minor_operands: Option<UnlabelledOperands>,
 }
 
 /// Supplier-side frozen state retained only for secondary Plot axes actively borrowed by
@@ -326,11 +341,13 @@ pub(crate) struct BorrowedSecondaryAxis {
     pub(crate) title: Option<crate::Text>,
     pub(crate) mapping: BorrowedAxisMapping,
     pub(crate) major: Vec<BorrowedSecondaryTick>,
-    pub(crate) minor: Vec<BorrowedSecondaryTick>,
+    pub(crate) minor: Vec<BorrowedSecondaryMinorTick>,
     pub(crate) major_numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
     pub(crate) minor_numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    pub(crate) temporal_context: Option<crate::Text>,
     pub(crate) source: crate::layout::TickSource,
     pub(crate) explicit_ticks: bool,
+    pub(crate) picking: Option<BorrowedSecondaryPicking>,
 }
 
 /// Unquantized scalar forward results captured during a borrowed supplier axis measurement.

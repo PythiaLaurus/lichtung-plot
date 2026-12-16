@@ -1432,3 +1432,70 @@ fn borrowed_independent_secondary_projects_true_nonlinear_scale() -> Result<()> 
     assert!(center < area.left() + area.width() * 0.46);
     Ok(())
 }
+
+#[test]
+fn borrowed_temporal_secondary_keeps_rich_exact_slots_and_dst_fold() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisSide, AxisValue},
+        data::{Date, LocalTimestamp, TimeValues, TimeZone},
+        elements::Overlay,
+        NumericValues as N, Plot,
+    };
+
+    let ny = TimeZone::iana("America/New_York")?;
+    let day = Date::new(2024, 11, 3)?;
+    let at = |h, m, ns, fold| ny.resolve_local(LocalTimestamp::new(day, h, m, 0, ns)?, Some(fold));
+    let (lo, hi) = (at(1, 0, 0, 0)?, at(2, 0, 0, 1)?);
+    let (f0, mid, f1) = (at(1, 30, 13, 0)?, at(1, 0, 0, 1)?, at(1, 30, 13, 1)?);
+    assert_eq!(
+        (f0.nanos(), f0.fold(), f0.offset_seconds()),
+        (13, Some(0), Some(-14_400))
+    );
+    assert_eq!(
+        (f1.nanos(), f1.fold(), f1.offset_seconds()),
+        (13, Some(1), Some(-18_000))
+    );
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let times = TimeValues::new("t", [lo.clone(), hi.clone()])?;
+    let temporal = Plot::line(times, N::new("v", [0., 1.]))
+        .x_limits(lo, hi)
+        .x_reversed(true)
+        .x_label("NY DST")
+        .x_ticks(vec![
+            (f0.clone(), Text::math("t_0").alt_text("fold0")),
+            (mid.clone(), Text::new("")),
+            (f1.clone(), Text::new("fold1")),
+        ]);
+    let src = Plot::scatter(N::new("x", [0., 10.]), N::new("y", [0., 1.]))
+        .overlay_with(temporal, Overlay::default().x_axis(top.clone()))?;
+    let frame = Canvas::grid(2, 1)?
+        .size(900, 460)
+        .panel(0, 0, &src)?
+        .name_panel(0, 0, "src")?
+        .panel(1, 0, Axis::from_panel("src", top.clone()))?
+        .render_for_picking()?;
+    let out = frame.output();
+    let panel = PanelPath::from((1, 0));
+    let metric = |t| out.text_metrics_in(&panel, t).is_ok();
+    assert!(metric(TextTarget::axis_title(top.clone())));
+    assert!(metric(TextTarget::tick_label(top.clone(), 0)));
+    assert!(!metric(TextTarget::tick_label(top.clone(), 1)));
+    assert!(metric(TextTarget::tick_label(top.clone(), 2)));
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).unwrap();
+    assert_eq!(svg.matches("aria-label=\"fold0\"").count(), 2);
+    let spine = rulers(out.layout_report()?)
+        .iter()
+        .find(|n| n.owner() == &panel)
+        .unwrap()
+        .children()[0]
+        .allocated();
+    for (frac, slot, exp) in [(0.75, 0, &f0), (0.5, 1, &mid), (0.25, 2, &f1)] {
+        let pt = (spine.left() + spine.width() * frac, spine.top() - 2.5);
+        let hit = panel_tick_hit(&frame, (1, 0), pt, 1.5)?;
+        assert!(!hit.is_minor() && hit.axis() == &top && hit.source_index() == slot);
+        assert!(hit.numeric_operand().is_none() && hit.category_key().is_none());
+        assert_eq!(hit.value(), Some(&AxisValue::Instant(exp.clone())));
+    }
+    Ok(())
+}
