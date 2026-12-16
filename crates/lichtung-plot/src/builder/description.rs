@@ -121,6 +121,7 @@ impl ScientificLayer {
             p.grid_lines = None;
             p.component_order.clear();
             p.element_components.clear();
+            p.text_components.clear();
         }
         // The attachment operation mints the whole subtree together.
         Self {
@@ -332,6 +333,14 @@ pub(crate) enum PlotComponentKind {
         declaration: Box<crate::Element>,
         options: Option<crate::layout::ComponentOptions>,
     },
+    Text {
+        declaration: crate::Text,
+        options: Option<crate::layout::ComponentOptions>,
+    },
+    TextPanel {
+        declaration: crate::layout::TextPanel,
+        options: Option<crate::layout::ComponentOptions>,
+    },
 }
 
 /// Borrowed view of one attached Plot component in declaration order.
@@ -354,6 +363,16 @@ pub(crate) enum PlotComponentRefKind<'a> {
         side: crate::coordinates::AxisSide,
         gap: f64,
     },
+    Text {
+        declaration: &'a crate::Text,
+        side: crate::coordinates::AxisSide,
+        gap: f64,
+    },
+    TextPanel {
+        declaration: &'a crate::layout::TextPanel,
+        side: crate::coordinates::AxisSide,
+        gap: f64,
+    },
 }
 
 impl PlotComponentRef<'_> {
@@ -362,7 +381,9 @@ impl PlotComponentRef<'_> {
     pub fn get_grid_lines(&self) -> Option<&crate::coordinates::GridLines> {
         match self.kind {
             PlotComponentRefKind::GridLines(declaration) => Some(declaration),
-            PlotComponentRefKind::Element { .. } => None,
+            PlotComponentRefKind::Element { .. }
+            | PlotComponentRefKind::Text { .. }
+            | PlotComponentRefKind::TextPanel { .. } => None,
         }
     }
 
@@ -370,8 +391,28 @@ impl PlotComponentRef<'_> {
     #[must_use]
     pub fn get_element(&self) -> Option<&crate::Element> {
         match self.kind {
-            PlotComponentRefKind::GridLines(_) => None,
+            PlotComponentRefKind::GridLines(_)
+            | PlotComponentRefKind::Text { .. }
+            | PlotComponentRefKind::TextPanel { .. } => None,
             PlotComponentRefKind::Element { declaration, .. } => Some(declaration),
+        }
+    }
+
+    /// Borrow the attached bare text declaration when this is a text rail component.
+    #[must_use]
+    pub fn get_text(&self) -> Option<&crate::Text> {
+        match self.kind {
+            PlotComponentRefKind::Text { declaration, .. } => Some(declaration),
+            _ => None,
+        }
+    }
+
+    /// Borrow the attached text-panel declaration when this is a text-panel rail component.
+    #[must_use]
+    pub fn get_text_panel(&self) -> Option<&crate::layout::TextPanel> {
+        match self.kind {
+            PlotComponentRefKind::TextPanel { declaration, .. } => Some(declaration),
+            _ => None,
         }
     }
 
@@ -380,7 +421,9 @@ impl PlotComponentRef<'_> {
     pub fn get_side(&self) -> Option<crate::coordinates::AxisSide> {
         match self.kind {
             PlotComponentRefKind::GridLines(_) => None,
-            PlotComponentRefKind::Element { side, .. } => Some(side),
+            PlotComponentRefKind::Element { side, .. }
+            | PlotComponentRefKind::Text { side, .. }
+            | PlotComponentRefKind::TextPanel { side, .. } => Some(side),
         }
     }
 
@@ -389,7 +432,9 @@ impl PlotComponentRef<'_> {
     pub fn get_gap(&self) -> f64 {
         match self.kind {
             PlotComponentRefKind::GridLines(_) => 0.0,
-            PlotComponentRefKind::Element { gap, .. } => gap,
+            PlotComponentRefKind::Element { gap, .. }
+            | PlotComponentRefKind::Text { gap, .. }
+            | PlotComponentRefKind::TextPanel { gap, .. } => gap,
         }
     }
 }
@@ -547,6 +592,53 @@ impl TryFrom<&crate::Element> for PlotComponent {
     }
 }
 
+impl TryFrom<crate::Text> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::Text) -> crate::Result<Self> {
+        crate::operation::check()?;
+        value.validate_content("plot text component")?;
+        Ok(Self {
+            kind: PlotComponentKind::Text {
+                declaration: value,
+                options: None,
+            },
+        })
+    }
+}
+
+impl TryFrom<&crate::Text> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::Text) -> crate::Result<Self> {
+        Self::try_from(value.clone())
+    }
+}
+
+impl TryFrom<crate::layout::TextPanel> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::layout::TextPanel) -> crate::Result<Self> {
+        crate::operation::check()?;
+        value.get_title().validate_content("text panel title")?;
+        value.get_body().validate_content("text panel body")?;
+        Ok(Self {
+            kind: PlotComponentKind::TextPanel {
+                declaration: value,
+                options: None,
+            },
+        })
+    }
+}
+
+impl TryFrom<&crate::layout::TextPanel> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::layout::TextPanel) -> crate::Result<Self> {
+        Self::try_from(value.clone())
+    }
+}
+
 impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
     type Error = crate::Error;
 
@@ -567,6 +659,39 @@ impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
                     },
                 })
             }
+            PlotComponentRefKind::Text {
+                declaration,
+                side,
+                gap,
+            } => {
+                crate::operation::check()?;
+                declaration.validate_content("plot text component")?;
+                let options = crate::layout::ComponentOptions::side(side).gap(gap)?;
+                Ok(Self {
+                    kind: PlotComponentKind::Text {
+                        declaration: declaration.clone(),
+                        options: Some(options),
+                    },
+                })
+            }
+            PlotComponentRefKind::TextPanel {
+                declaration,
+                side,
+                gap,
+            } => {
+                crate::operation::check()?;
+                declaration
+                    .get_title()
+                    .validate_content("text panel title")?;
+                declaration.get_body().validate_content("text panel body")?;
+                let options = crate::layout::ComponentOptions::side(side).gap(gap)?;
+                Ok(Self {
+                    kind: PlotComponentKind::TextPanel {
+                        declaration: declaration.clone(),
+                        options: Some(options),
+                    },
+                })
+            }
         }
     }
 }
@@ -582,6 +707,39 @@ impl TryFrom<&PlotComponentRef<'_>> for PlotComponent {
 #[derive(Clone)]
 pub(crate) struct PlotElementComponent {
     pub(crate) source: std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>,
+    pub(crate) side: crate::coordinates::AxisSide,
+    pub(crate) gap: f64,
+}
+
+#[derive(Clone)]
+pub(crate) enum PlotTextDeclaration {
+    Text(crate::Text),
+    Panel(crate::layout::TextPanel),
+}
+
+#[derive(Clone)]
+pub(crate) struct PlotTextSource {
+    pub(crate) declaration: PlotTextDeclaration,
+}
+
+impl PlotTextSource {
+    pub(crate) fn new(declaration: PlotTextDeclaration) -> Self {
+        Self { declaration }
+    }
+
+    pub(crate) fn prose(&self) -> crate::canvas::PanelProseRef<'_> {
+        match &self.declaration {
+            PlotTextDeclaration::Text(text) => crate::canvas::PanelProseRef::from_parts(None, text),
+            PlotTextDeclaration::Panel(panel) => {
+                crate::canvas::PanelProseRef::from_parts(Some(panel.get_title()), panel.get_body())
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct PlotTextComponent {
+    pub(crate) source: std::sync::Arc<PlotTextSource>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
 }
@@ -606,6 +764,22 @@ impl SharedPayload {
                     },
                 })
             }
+            ComponentOrder::Text(index) => {
+                let component = self.text_components.get(index)?;
+                let kind = match &component.source.declaration {
+                    PlotTextDeclaration::Text(declaration) => PlotComponentRefKind::Text {
+                        declaration,
+                        side: component.side,
+                        gap: component.gap,
+                    },
+                    PlotTextDeclaration::Panel(declaration) => PlotComponentRefKind::TextPanel {
+                        declaration,
+                        side: component.side,
+                        gap: component.gap,
+                    },
+                };
+                Some(PlotComponentRef { kind })
+            }
         }
     }
 }
@@ -624,6 +798,7 @@ impl PlotElementComponent {
 pub(crate) enum ComponentOrder {
     GridLines(usize),
     Element(usize),
+    Text(usize),
 }
 
 #[derive(Clone, Default)]
@@ -713,6 +888,7 @@ pub(crate) struct SharedPayload {
     pub(super) floating_axes: Vec<crate::coordinates::FloatingAxis>,
     pub(crate) grid_lines: Option<Box<PlotGridLines>>,
     pub(crate) element_components: Vec<PlotElementComponent>,
+    pub(crate) text_components: Vec<PlotTextComponent>,
     pub(crate) component_order: Vec<ComponentOrder>,
     pub(crate) point_size: Option<PointSizeDeclaration>,
     pub(super) point_size_legend: bool,
@@ -841,6 +1017,7 @@ impl PlotDescription {
                 floating_axes: Vec::new(),
                 grid_lines: None,
                 element_components: Vec::new(),
+                text_components: Vec::new(),
                 component_order: Vec::new(),
                 point_size: None,
                 point_size_legend: true,
@@ -1625,6 +1802,18 @@ impl PlotDescription {
 
     pub(crate) fn element_components_spec(&self) -> &[PlotElementComponent] {
         &self.payload.element_components
+    }
+
+    pub(crate) fn text_components_spec(&self) -> &[PlotTextComponent] {
+        &self.payload.text_components
+    }
+
+    pub(crate) fn component_order_spec(&self) -> &[ComponentOrder] {
+        &self.payload.component_order
+    }
+
+    pub(crate) fn has_rail_components(&self) -> bool {
+        !self.payload.element_components.is_empty() || !self.payload.text_components.is_empty()
     }
 
     pub(crate) fn grid_lines_spec(&self) -> &[crate::coordinates::GridLines] {

@@ -1513,10 +1513,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Attach a plot component to its default destination.
     ///
     /// [`crate::coordinates::GridLines`] attach to the data area. Local
-    /// [`crate::Element`] rails require a physical side: bare elements are
-    /// rejected here with a guiding error through [`Self::component_with`],
-    /// while a view obtained from [`Self::get_components`] carries its original
-    /// side and gap and may be reattached directly.
+    /// [`crate::Element`], [`crate::Text`] and [`crate::layout::TextPanel`]
+    /// rails require a physical side: bare declarations are rejected here with
+    /// a guiding error through [`Self::component_with`], while a view obtained
+    /// from [`Self::get_components`] carries its original side and gap and may
+    /// be reattached directly.
     pub fn component(
         mut self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1569,15 +1570,42 @@ impl<K: crate::kind::Marker> Plot<K> {
                 "Element components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
                     .into(),
             )),
+            super::description::PlotComponentKind::Text {
+                declaration,
+                options: Some(options),
+            } => self.attach_text_rail(
+                super::description::PlotTextDeclaration::Text(declaration),
+                options,
+            ),
+            super::description::PlotComponentKind::Text {
+                options: None, ..
+            } => Err(crate::Error::Data(
+                "Text components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
+                    .into(),
+            )),
+            super::description::PlotComponentKind::TextPanel {
+                declaration,
+                options: Some(options),
+            } => self.attach_text_rail(
+                super::description::PlotTextDeclaration::Panel(declaration),
+                options,
+            ),
+            super::description::PlotComponentKind::TextPanel {
+                options: None, ..
+            } => Err(crate::Error::Data(
+                "TextPanel components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
+                    .into(),
+            )),
         }
     }
 
     /// Attach one component with explicit placement options.
     ///
-    /// Local [`crate::Element`] rails accept one of the four physical sides and
-    /// an exact CSS-pixel gap. Explicit options override any side or gap carried
-    /// by a reattached view. Gridlines have no side option and keep their
-    /// default data-area behavior through [`Self::component`].
+    /// Local [`crate::Element`], [`crate::Text`] and
+    /// [`crate::layout::TextPanel`] rails accept one of the four physical sides
+    /// and an exact CSS-pixel gap. Explicit options override any side or gap
+    /// carried by a reattached view. Gridlines have no side option and keep
+    /// their default data-area behavior through [`Self::component`].
     pub fn component_with(
         self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1592,6 +1620,16 @@ impl<K: crate::kind::Marker> Plot<K> {
             super::description::PlotComponentKind::Element { declaration, .. } => {
                 self.attach_element_rail(*declaration, options)
             }
+            super::description::PlotComponentKind::Text { declaration, .. } => self
+                .attach_text_rail(
+                    super::description::PlotTextDeclaration::Text(declaration),
+                    options,
+                ),
+            super::description::PlotComponentKind::TextPanel { declaration, .. } => self
+                .attach_text_rail(
+                    super::description::PlotTextDeclaration::Panel(declaration),
+                    options,
+                ),
         }
     }
 
@@ -1623,6 +1661,36 @@ impl<K: crate::kind::Marker> Plot<K> {
         payload
             .component_order
             .push(super::description::ComponentOrder::Element(index));
+        Ok(self)
+    }
+
+    fn attach_text_rail(
+        mut self,
+        declaration: super::description::PlotTextDeclaration,
+        options: crate::layout::ComponentOptions,
+    ) -> crate::Result<Self> {
+        let source =
+            crate::data::source::source_arc(super::description::PlotTextSource::new(declaration))?;
+        let payload = self.description.payload_mut();
+        if payload.text_components.len() == payload.text_components.capacity() {
+            let additional = payload.text_components.capacity().max(4);
+            crate::data::source::reserve_source(&mut payload.text_components, additional)?;
+        }
+        if payload.component_order.len() == payload.component_order.capacity() {
+            let additional = payload.component_order.capacity().max(4);
+            crate::data::source::reserve_source(&mut payload.component_order, additional)?;
+        }
+        let index = payload.text_components.len();
+        payload
+            .text_components
+            .push(super::description::PlotTextComponent {
+                source,
+                side: options.get_side(),
+                gap: options.get_gap(),
+            });
+        payload
+            .component_order
+            .push(super::description::ComponentOrder::Text(index));
         Ok(self)
     }
     /// Borrow attached [`crate::coordinates::GridLines`] components in declaration order.

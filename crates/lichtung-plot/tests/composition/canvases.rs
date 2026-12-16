@@ -862,6 +862,143 @@ fn plot_component_rail_reflows_nested_responsive_group_in_nested_canvas(
     Ok(())
 }
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one focused regression covers readback, allocation, text ownership, reflow and fit misses"
+)]
+fn plot_component_text_and_text_panel_rails_reflow_and_read_back() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisSide,
+        errors::{AddressRole, DiagnosticKind, FitKind},
+        layout::{ComponentOptions, LayoutRole, PanelPath, RectRef, TextPanel},
+        NumericValues, Plot, Text, TextTarget,
+    };
+    let theme = flat_theme()?;
+    let chart = || {
+        Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [0.0, 1.0]),
+        )
+        .theme(theme.clone())
+    };
+    let bare = Text::new("Bare body");
+    let panel = TextPanel::new(
+        Text::new("Panel title"),
+        Text::new("Panel body wraps over several words at the assigned width"),
+    )?;
+    assert!(chart()
+        .component(bare.clone())
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("side"));
+    let plot = chart()
+        .component_with(
+            panel.clone(),
+            ComponentOptions::side(AxisSide::Bottom).gap(3.0)?,
+        )?
+        .component_with(
+            bare.clone(),
+            ComponentOptions::side(AxisSide::Right).gap(1.0)?,
+        )?;
+    assert_eq!(plot.get_components().len(), 2);
+    let first = plot.get_components().get(0).unwrap();
+    assert_eq!(first.get_side(), Some(AxisSide::Bottom));
+    assert!((first.get_gap() - 3.0).abs() < 1e-12);
+    assert_eq!(first.get_text_panel(), Some(&panel));
+    assert!(first.get_text().is_none());
+    let second = plot.get_components().get(1).unwrap();
+    assert_eq!(second.get_text(), Some(&bare));
+    assert!(second.get_text_panel().is_none());
+    let rebuilt = chart()
+        .component_with(second, ComponentOptions::side(AxisSide::Left))?
+        .component(first)?;
+    let output = rebuilt.size(520, 360).render()?;
+    let report = output.layout_report()?;
+    let root = PanelPath::root();
+    let area = report.rect(&RectRef::plot_area(root.clone()))?;
+    let rails: Vec<_> = report.nodes()[0].children()[0]
+        .children()
+        .iter()
+        .filter(|node| node.role() == LayoutRole::ComponentRail)
+        .collect();
+    assert_eq!(rails.len(), 2);
+    let left = rails
+        .iter()
+        .find(|node| node.allocated().left() + node.allocated().width() <= area.left() + 0.01)
+        .expect("left text rail");
+    let bottom = rails
+        .iter()
+        .find(|node| node.allocated().top() >= area.top() + area.height() - 0.01)
+        .expect("bottom text-panel rail");
+    assert_ne!(left.owner(), bottom.owner());
+    assert!(
+        (report.rect(&RectRef::panel(left.owner().clone()))?.width() - left.allocated().width())
+            .abs()
+            < 0.01
+    );
+    assert!(output
+        .text_metrics_in(left.owner(), TextTarget::text_panel_body())?
+        .visible_bounds()
+        .is_some());
+    assert!(output
+        .text_metrics_in(bottom.owner(), TextTarget::text_panel_title())?
+        .visible_bounds()
+        .is_some());
+    assert!(output
+        .text_metrics_in(bottom.owner(), TextTarget::text_panel_body())?
+        .visible_bounds()
+        .is_some());
+    assert!(output
+        .text_metrics_in(&root, TextTarget::text_panel_body())
+        .is_err());
+
+    let rail_height = |width: u32| -> lichtung_plot::Result<f64> {
+        let output = chart()
+            .component_with(panel.clone(), ComponentOptions::side(AxisSide::Bottom))?
+            .size(width, 400)
+            .render()?;
+        let report = output.layout_report()?;
+        let rail = report.nodes()[0].children()[0]
+            .children()
+            .iter()
+            .find(|node| node.role() == LayoutRole::ComponentRail)
+            .expect("bottom rail");
+        Ok(rail.allocated().height())
+    };
+    assert!(rail_height(340)? > rail_height(720)?);
+
+    let long = TextPanel::new(
+        Text::new("Hard minimum"),
+        Text::new((0..24).map(|_| "line").collect::<Vec<_>>().join("\n")),
+    )?;
+    let Err(error) = chart()
+        .component_with(long, ComponentOptions::side(AxisSide::Right))?
+        .size(520, 180)
+        .render()
+    else {
+        panic!("hard text-panel rail minimum must fail");
+    };
+    let DiagnosticKind::LayoutConflict { reason } = error.diagnostic().unwrap().kind() else {
+        panic!("layout conflict");
+    };
+    let segments: Vec<_> = reason
+        .address
+        .segments()
+        .map(|segment| (segment.role, segment.slot_index))
+        .collect();
+    assert_eq!(
+        &segments[segments.len() - 2..],
+        &[
+            (AddressRole::ComponentRail, 0),
+            (AddressRole::TextPanelContent, 0)
+        ]
+    );
+    assert_eq!(reason.kind, FitKind::TrackOrResidual);
+    Ok(())
+}
+
+#[test]
 fn responsive_nested_group_wraps_and_reports_real_miss_chain() -> lichtung_plot::Result<()> {
     use super::assets::sample;
     use lichtung_plot::{

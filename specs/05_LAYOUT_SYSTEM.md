@@ -3394,6 +3394,16 @@ element hits/text, text targets, report allocation and operation cancellation;
 the selected plan is measured once in the existing feedback lifecycle and
 replayed without callbacks during freeze or publication.
 
+Bare `Text` and two-row `TextPanel` declarations also attach through the same
+side/gap options and borrowed `PlotComponents` view (`get_text()` and
+`get_text_panel()`). Bare `Text` keeps TextPanel body-only padding without an
+empty title row, while `TextPanel` retains both rows. Both reuse native
+TextPanel intrinsics, census, rich/math shaping, quantized allocation,
+width-dependent wrapping and relayout, feedback, report nodes, text targets and
+failure addresses; each rail owns a distinct rail `PanelPath`, so repeated
+attachments do not alias layout text or paint batches. Plot text component rails
+remain unsupported in portable recipes and on faceted plots.
+
 ##### Python axis windows
 
 Python exposes `Axis` and the read-only `AxisOptions` view in

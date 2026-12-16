@@ -36,7 +36,7 @@ fn plan_prose(
             let base = StandaloneBase::resolve(theme)?;
             let context = TextRequestContext::new(&base.theme, &base.text);
             let mut requirements = Vec::new();
-            source.append_census_requirements(
+            source.as_ref().append_census_requirements(
                 &context,
                 &ComponentAddress::root(),
                 0,
@@ -45,7 +45,7 @@ fn plan_prose(
             )?;
             base.prepare_fonts(requirements, stage, "prepared prose census")?;
             let context = TextRequestContext::new(&base.theme, &base.text);
-            let intrinsics = text_panel::TextPanelIntrinsics::prepare(&source, &context)?;
+            let intrinsics = text_panel::TextPanelIntrinsics::prepare(source.as_ref(), &context)?;
             Ok(PreparedProse {
                 source,
                 base,
@@ -59,14 +59,15 @@ fn plan_prose(
                 |width| {
                     let context =
                         TextRequestContext::new(&prepared.base.theme, &prepared.base.text);
-                    let natural = text_panel::natural_height(&prepared.source, width, &context)?;
+                    let natural =
+                        text_panel::natural_height(prepared.source.as_ref(), width, &context)?;
                     Ok(f64::from(root_dimension(natural)?))
                 },
             )?;
             let cell = PixelRect::new(0., layout_width, 0., layout_height);
             let context = TextRequestContext::new(&prepared.base.theme, &prepared.base.text);
             let plan = text_panel::standalone_measure(
-                &prepared.source,
+                prepared.source.as_ref(),
                 cell,
                 &context,
                 prepared.intrinsics,
