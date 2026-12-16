@@ -174,7 +174,7 @@ struct MeasureContext<'a, 'b, 'c> {
 fn build_envelope(
     set: &PlotRailSet,
     requirements: &[RailReq],
-    measure: Option<MeasureContext<'_, '_, '_>>,
+    measure: Option<&MeasureContext<'_, '_, '_>>,
 ) -> Result<FitOutcome<RailEnvelope>> {
     let mut out = EnvelopeQuanta::default();
     for (index, rail) in set.rails.iter().enumerate() {
@@ -260,7 +260,7 @@ pub(crate) fn envelope_at_width(
     build_envelope(
         set,
         &requirements,
-        Some(MeasureContext {
+        Some(&MeasureContext {
             request,
             plot_address,
             content_width,
@@ -477,7 +477,7 @@ pub(crate) fn envelope_for_width(
     let envelope = match build_envelope(
         set,
         &requirements,
-        Some(MeasureContext {
+        Some(&MeasureContext {
             request,
             plot_address,
             content_width: horizontal.content_width,
@@ -505,12 +505,12 @@ pub(crate) fn allocate_tracks(
     plot_address: &ComponentAddress,
 ) -> Result<FitOutcome<RailSplit>> {
     let requirements = metrics(rails)?;
-    let outer_x0 = coordinate_quanta(outer.x0, "outer x0")?;
-    let outer_x1 = coordinate_quanta(outer.x1, "outer x1")?;
-    let outer_y0 = coordinate_quanta(outer.y0, "outer y0")?;
-    let outer_y1 = coordinate_quanta(outer.y1, "outer y1")?;
-    let total_width = checked_sub(outer_x1, outer_x0, "outer width")?;
-    let total_height = checked_sub(outer_y1, outer_y0, "outer height")?;
+    let outer_left = coordinate_quanta(outer.x0, "outer x0")?;
+    let outer_right = coordinate_quanta(outer.x1, "outer x1")?;
+    let outer_bottom = coordinate_quanta(outer.y0, "outer y0")?;
+    let outer_top = coordinate_quanta(outer.y1, "outer y1")?;
+    let total_width = checked_sub(outer_right, outer_left, "outer width")?;
+    let total_height = checked_sub(outer_top, outer_bottom, "outer height")?;
     if total_width <= 0 || total_height <= 0 {
         let address = rail_address(plot_address, 0)?;
         return Ok(FitOutcome::Miss(FitScope::new(&address, 0).failure(
@@ -644,11 +644,11 @@ pub(crate) fn allocate_tracks(
             }
         }
     }
-    let content_x0 = checked_add(outer_x0, left_total, "content x")?;
-    let content_x1 = checked_sub(outer_x1, right_total, "content x")?;
-    let content_y0 = checked_add(outer_y0, bottom_total, "content y")?;
-    let content_y1 = checked_sub(outer_y1, top_total, "content y")?;
-    if content_x1 <= content_x0 || content_y1 <= content_y0 {
+    let content_left = checked_add(outer_left, left_total, "content x")?;
+    let content_right = checked_sub(outer_right, right_total, "content x")?;
+    let content_bottom = checked_add(outer_bottom, bottom_total, "content y")?;
+    let content_top = checked_sub(outer_top, top_total, "content y")?;
+    if content_right <= content_left || content_top <= content_bottom {
         let address = rail_address(plot_address, 0)?;
         return Ok(FitOutcome::Miss(FitScope::new(&address, 0).failure(
             FitKind::TrackOrResidual,
@@ -663,10 +663,10 @@ pub(crate) fn allocate_tracks(
         gap: 0.0,
         track: PixelRect::new(0.0, 0.0, 0.0, 0.0),
     });
-    let mut left_cursor = content_x0;
-    let mut right_cursor = content_x1;
-    let mut bottom_cursor = content_y0;
-    let mut top_cursor = content_y1;
+    let mut left_cursor = content_left;
+    let mut right_cursor = content_right;
+    let mut bottom_cursor = content_bottom;
+    let mut top_cursor = content_top;
     for (index, rail) in rails.rails.iter().enumerate() {
         crate::operation::check()?;
         let req = requirements[index];
@@ -675,25 +675,25 @@ pub(crate) fn allocate_tracks(
                 let x1 = checked_sub(left_cursor, req.gap, "left rail edge")?;
                 let x0 = checked_sub(x1, horizontal.widths[index], "left rail edge")?;
                 left_cursor = x0;
-                (x0, x1, content_y0, content_y1)
+                (x0, x1, content_bottom, content_top)
             }
             AxisSide::Right => {
                 let x0 = checked_add(right_cursor, req.gap, "right rail edge")?;
                 let x1 = checked_add(x0, horizontal.widths[index], "right rail edge")?;
                 right_cursor = x1;
-                (x0, x1, content_y0, content_y1)
+                (x0, x1, content_bottom, content_top)
             }
             AxisSide::Bottom => {
                 let y1 = checked_sub(bottom_cursor, req.gap, "bottom rail edge")?;
                 let y0 = checked_sub(y1, heights_by_rail[index], "bottom rail edge")?;
                 bottom_cursor = y0;
-                (content_x0, content_x1, y0, y1)
+                (content_left, content_right, y0, y1)
             }
             AxisSide::Top => {
                 let y0 = checked_add(top_cursor, req.gap, "top rail edge")?;
                 let y1 = checked_add(y0, heights_by_rail[index], "top rail edge")?;
                 top_cursor = y1;
-                (content_x0, content_x1, y0, y1)
+                (content_left, content_right, y0, y1)
             }
         };
         if x0 > x1 || y0 > y1 {
@@ -708,10 +708,10 @@ pub(crate) fn allocate_tracks(
     }
     Ok(FitOutcome::Measured(RailSplit {
         content: PixelRect::new(
-            css(content_x0),
-            css(content_x1),
-            css(content_y0),
-            css(content_y1),
+            css(content_left),
+            css(content_right),
+            css(content_bottom),
+            css(content_top),
         ),
         tracks,
     }))
