@@ -785,6 +785,7 @@ pub(crate) fn prepare_discrete_guides(
     registered: &mut [PlotRegistrationBuild<'_>],
     resources: &crate::font::canonical::OperationContext,
     facet_cells: bool,
+    canvas_owner: Option<(&crate::canvas::Placements, usize)>,
 ) -> Result<Option<std::sync::Arc<PreparedGuide>>, Error> {
     let mut panels = Vec::new();
     crate::data::source::reserve_source(&mut panels, registered.len())?;
@@ -833,6 +834,7 @@ pub(crate) fn prepare_discrete_guides(
         &order,
         resources,
         facet_cells,
+        canvas_owner,
     )?;
     for (registered, guide) in registered.iter_mut().zip(panels) {
         registered.guide = Some(guide);
@@ -847,8 +849,11 @@ fn finalize_discrete_guides(
     order: &[crate::decorations::legend::GuideEntryIdentity],
     resources: &crate::font::canonical::OperationContext,
     facet_cells: bool,
+    canvas_owner: Option<(&crate::canvas::Placements, usize)>,
 ) -> Result<Option<std::sync::Arc<PreparedGuide>>, Error> {
-    use crate::decorations::legend::discrete::{scoped::GuideUse, AuthoredGuideOwner};
+    use crate::decorations::legend::discrete::{
+        scoped::GuideUse, AuthoredGuideOwner, LegendOwnerScope,
+    };
     let content = chart.legend_content_spec();
     if facet_cells && matches!(chart.kind(), PlotKind::Heatmap | PlotKind::Beeswarm) {
         // Native color bodies belong to each actual facet. Their domains,
@@ -861,6 +866,9 @@ fn finalize_discrete_guides(
                         content,
                         panel_reg.policy.guide_composition,
                         AuthoredGuideOwner::for_panel(&panel_reg.scope),
+                        LegendOwnerScope::Facets {
+                            panels: std::slice::from_ref(panel_reg),
+                        },
                         &panel_reg.appearance,
                         Some(&panel_reg.policy.labels),
                         resources,
@@ -890,6 +898,7 @@ fn finalize_discrete_guides(
                 content,
                 first.policy.guide_composition,
                 AuthoredGuideOwner::faceted_plot(chart.kind()),
+                LegendOwnerScope::Facets { panels: registered },
                 &first.appearance,
                 Some(&first.policy.labels),
                 resources,
@@ -902,11 +911,22 @@ fn finalize_discrete_guides(
         .first()
         .filter(|panel| panel.policy.discrete_guide_use == GuideUse::Local && !content.is_auto())
     {
+        let owner_scope = match canvas_owner {
+            Some((placements, slot)) => LegendOwnerScope::CanvasPlot {
+                scope: &first.scope,
+                placements,
+                slot,
+            },
+            None => LegendOwnerScope::Standalone {
+                address: &first.scope.address,
+            },
+        };
         let final_guide = PreparedGuide::apply_content(
             merged,
             content,
             first.policy.guide_composition,
             AuthoredGuideOwner::for_panel(&first.scope),
+            owner_scope,
             &first.appearance,
             Some(&first.policy.labels),
             resources,
@@ -930,7 +950,7 @@ pub(crate) fn continuous_source(
     let Some(field) = chart.color_guide_field() else {
         return Ok(None);
     };
-    let descriptor = match chart.kind() {
+    let mut descriptor = match chart.kind() {
         PlotKind::Heatmap => family_marks(family, scope, chart.kind(), |family| match family {
             F::Heatmap(marks) => Some(marks),
             _ => None,
@@ -943,6 +963,19 @@ pub(crate) fn continuous_source(
         .guide_descriptor(field)?,
         _ => return Ok(None),
     };
+    if let Some(descriptor) = &mut descriptor {
+        if let Some(channel) = descriptor.channel {
+            let mut sources = Vec::new();
+            crate::data::source::reserve_source(&mut sources, 1)?;
+            sources.push(
+                crate::decorations::legend::descriptor::ContinuousGuideSource {
+                    owner: scope.address.clone(),
+                    channel,
+                },
+            );
+            descriptor.sources = crate::decorations::legend::discrete::shared_slice(sources)?;
+        }
+    }
     descriptor.map(crate::data::source::source_arc).transpose()
 }
 

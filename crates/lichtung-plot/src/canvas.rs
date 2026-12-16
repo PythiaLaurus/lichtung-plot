@@ -46,6 +46,7 @@ mod dependencies;
 pub(crate) mod element_panel;
 pub(crate) mod guide_panel;
 mod placement;
+pub(crate) use placement::Placements;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
 pub(crate) mod recipe;
@@ -2846,6 +2847,7 @@ impl Canvas {
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
         root_theme: &ResolvedTheme,
+        prefix_path: &PanelPath,
         resources: &crate::font::canonical::OperationContext,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
         let mut contributions = Vec::new();
@@ -2865,6 +2867,7 @@ impl Canvas {
                 std::slice::from_mut(registered),
                 resources,
                 false,
+                Some((&self.placements, index)),
             )?;
             if self.legend_policy == CanvasLegendPolicy::Shared {
                 if let Some(descriptor) = &root_guide {
@@ -2876,6 +2879,12 @@ impl Canvas {
             return Ok(None);
         }
         let merged = PreparedGuide::merge(&contributions, &[], "shared canvas legend")?;
+        let owner_scope = crate::decorations::legend::discrete::LegendOwnerScope::CanvasShared {
+            placements: &self.placements,
+            slots,
+            panels: &registry.panels,
+            prefix_path,
+        };
         if self.legend_content.is_replace() {
             return PreparedGuide::compose_shared(
                 merged,
@@ -2883,11 +2892,38 @@ impl Canvas {
                 &[],
                 &[],
                 self.legend_composition,
+                owner_scope,
                 root_theme,
                 self.labels.as_ref(),
                 resources,
             );
         }
+        let (plot_prepend, plot_append) =
+            self.collect_shared_plot_legend_groups(&registry.panels, slots)?;
+        PreparedGuide::compose_shared(
+            merged,
+            &self.legend_content,
+            &plot_prepend,
+            &plot_append,
+            self.legend_composition,
+            owner_scope,
+            root_theme,
+            self.labels.as_ref(),
+            resources,
+        )
+    }
+
+    fn collect_shared_plot_legend_groups<'a>(
+        &'a self,
+        panels: &'a [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
+        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+    ) -> Result<
+        (
+            Vec<crate::decorations::legend::discrete::SharedPlotLegendGroups<'a>>,
+            Vec<crate::decorations::legend::discrete::SharedPlotLegendGroups<'a>>,
+        ),
+        Error,
+    > {
         let mut plot_prepend = Vec::new();
         let mut plot_append = Vec::new();
         for (index, plot) in self.placements.plots().enumerate() {
@@ -2906,7 +2942,7 @@ impl Canvas {
                     "Canvas shared legend contributor is missing prepared semantics".into(),
                 ));
             };
-            let registered = &registry.panels[id.slot];
+            let registered = &panels[id.slot];
             let prepend = content.prepend_groups();
             if !prepend.is_empty() {
                 crate::decorations::legend::discrete::reserve_growth(&mut plot_prepend, 1)?;
@@ -2930,16 +2966,7 @@ impl Canvas {
                 );
             }
         }
-        PreparedGuide::compose_shared(
-            merged,
-            &self.legend_content,
-            &plot_prepend,
-            &plot_append,
-            self.legend_composition,
-            root_theme,
-            self.labels.as_ref(),
-            resources,
-        )
+        Ok((plot_prepend, plot_append))
     }
 
     fn prepare_shared_x(
@@ -3752,7 +3779,9 @@ impl Canvas {
         if let Some(descriptor) = &continuous {
             self.install_shared_continuous_domain(registry, slots, descriptor)?;
         }
-        if let Some(descriptor) = self.prepare_discrete_guides(registry, slots, root, &operation)? {
+        if let Some(descriptor) =
+            self.prepare_discrete_guides(registry, slots, root, prefix_path, &operation)?
+        {
             topology.shared_guide = Some(GuideSlot {
                 descriptor,
                 owner: prefix_address.child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
