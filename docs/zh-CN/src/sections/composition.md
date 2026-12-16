@@ -64,6 +64,27 @@ Rust 用 `panel_named(name,item)`、`set_panel_named(name,item)` 和
 传给 `panel`。科学引用可用 Rust `PanelPath::panel_named` 或 Python
 `PanelPath.root().panel(name)` 选择具名锚点。
 
+用 `layout.TrackSize` 声明真实 Canvas 轨道：`natural()` 跟随内容需求且不吸收余量，
+`fixed(css_px)` 保持精确尺寸，`weight(w)` 保留内容偏好并只分其他负担后的余量，
+`minmax(min_px, max_px)` 约束内容轨上下界。声明是不可变原生值；设置和清除返回同一
+`Canvas`：
+
+```python
+from lichtung_plot.layout import TrackSize
+
+page = (Canvas.grid(2, 2)
+    .column_track(0, TrackSize.weight(1))
+    .column_track(1, TrackSize.weight(3))
+    .row_track(0, TrackSize.fixed(80))
+    .row_track(1, TrackSize.minmax(40, 160)))
+
+assert page.get_column_track(1) == TrackSize.weight(3)
+page.clear_row_track(0)  # 恢复普通轨道分配
+```
+
+副本在编辑分离前共享声明；非法索引、数值和切分冲突报告原生错误。Rust 使用同一套
+`TrackSize` 工厂与消费式 `Canvas` 方法；配方捕获拒绝无法表示的声明。
+
 实际分配框可从定稿直接读回。例如 Python：
 
 ```python

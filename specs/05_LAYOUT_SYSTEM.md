@@ -207,8 +207,9 @@ Natural dimension uses preferred/content vector, not surplus up to a bound.
 Canvas `row_track` and `column_track` replace an undeclared track's ordinary
 content-stretching behavior with one `TrackSize`; constructors are the only way to
 form valid declarations. Declarations are sparse per axis and copy-on-write shared
-across Canvas clones, so an undeclared axis allocates no track table. `natural` keeps content hard and preferred sizes without
-absorbing surplus; `fixed(px)` holds one exact minimum/preferred/maximum;
+across Canvas clones, so an undeclared axis allocates no track table. `natural` keeps
+content hard and preferred sizes without absorbing surplus; `fixed(px)` holds one
+exact minimum/preferred/maximum;
 `minmax(min,max)` bounds a content-preferred track and caps soft demand;
 `weight(w)` is content-sized too—it keeps measured preferences and shrinks toward
 its hard minimum when constrained—and shares only surplus with other weighted or
@@ -220,7 +221,11 @@ axis allows trailing slack instead of requiring full coverage. Root requests, ga
 headers, nested Canvas allocation and responsive reflow use the same allocated
 tracks. Track declarations conflicting with fixed `Canvas::split` cut positions
 reject with axis and index; complete and style recipe capture reject declarations
-they cannot represent.
+they cannot represent. Python exposes the same native `layout.TrackSize` factories:
+`Canvas.row_track/column_track` and `clear_row_track/clear_column_track` return the same
+Canvas, while `get_row_track/get_column_track` return an immutable native TrackSize or
+None. Python declarations retain native values across snapshots and copies and
+follow the same numeric, index and error contracts.
 
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
 Declared Canvas/facet tracks have hard 1 quantum and preferred one

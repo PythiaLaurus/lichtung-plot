@@ -78,6 +78,30 @@ requires explicit `overwrite=True` to replace it. Rust uses
 `panel` for prose. Scientific references can select a named anchor through
 `PanelPath::panel_named` (Python `PanelPath.root().panel(name)`).
 
+Declare actual Canvas track policies with `layout.TrackSize`. `natural()` follows
+content demand without absorbing surplus, `fixed(css_px)` keeps an exact size,
+`weight(w)` keeps content preferences and shares only surplus after other burdens,
+and `minmax(min_px, max_px)` bounds a content-sized track. Declarations are immutable
+native values; setters and clears return the same `Canvas`:
+
+```python
+from lichtung_plot.layout import TrackSize
+
+page = (Canvas.grid(2, 2)
+    .column_track(0, TrackSize.weight(1))
+    .column_track(1, TrackSize.weight(3))
+    .row_track(0, TrackSize.fixed(80))
+    .row_track(1, TrackSize.minmax(40, 160)))
+
+assert page.get_column_track(1) == TrackSize.weight(3)
+page.clear_row_track(0)  # restore ordinary allocation
+```
+
+Copies share declarations until an edit separates them; invalid indices, values
+and split conflicts raise the native errors. Rust uses the same `TrackSize`
+factories and consuming `Canvas` methods; recipe capture rejects declarations it
+cannot represent.
+
 Read the actual accepted allocation from a frozen output. In Python:
 
 ```python

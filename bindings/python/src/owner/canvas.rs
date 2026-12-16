@@ -24,7 +24,7 @@ use crate::callbacks::{self, clone_roots, CallbackRoots};
 use crate::output::PyOutput;
 use crate::values::data::access::panel_selector;
 use crate::values::layout_report::{parse_layout_rect, PyFreePanel, PyLayoutRect};
-use crate::values::{self, PyLabels, PyTextLayout, PyTheme, TextIntent};
+use crate::values::{self, PyLabels, PyTextLayout, PyTheme, PyTrackSize, TextIntent};
 
 #[derive(Clone)]
 enum PanelAnchor {
@@ -1306,6 +1306,56 @@ impl PyCanvasOwner {
             .and_then(|slot| slot.span(row_span, column_span))
             .map_err(crate::native_error)?;
         Self::update(slf, |canvas| canvas.reserve(row, column, reservation))
+    }
+
+    fn get_column_track(
+        &self,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> PyResult<Option<PyTrackSize>> {
+        Ok(native_snapshot(self.native.as_ref())?
+            .get_column_track(index)
+            .map(|native| PyTrackSize { native }))
+    }
+
+    fn column_track(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+        size: &PyTrackSize,
+    ) -> PyResult<()> {
+        let size = size.native;
+        Self::update(slf, |canvas| canvas.column_track(index, size))
+    }
+
+    fn clear_column_track(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| canvas.clear_column_track(index))
+    }
+
+    fn get_row_track(
+        &self,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> PyResult<Option<PyTrackSize>> {
+        Ok(native_snapshot(self.native.as_ref())?
+            .get_row_track(index)
+            .map(|native| PyTrackSize { native }))
+    }
+
+    fn row_track(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+        size: &PyTrackSize,
+    ) -> PyResult<()> {
+        let size = size.native;
+        Self::update(slf, |canvas| canvas.row_track(index, size))
+    }
+
+    fn clear_row_track(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| canvas.clear_row_track(index))
     }
 
     fn get_title(&self) -> PyResult<Option<values::PyText>> {
