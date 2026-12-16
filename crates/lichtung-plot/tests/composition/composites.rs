@@ -536,6 +536,57 @@ fn projected_scientific_layer_reuses_frozen_temporal_axis() -> lichtung_plot::Re
 }
 
 #[test]
+fn projected_scientific_layer_maps_categories_by_original_key() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{ElementQuery, LayerSlot};
+
+    let frame = Plot::beeswarm(
+        CategoryValues::new("category", ["first", "second", "third"])?,
+        NumericValues::new("value", [1., 2., 3.]),
+    )
+    .x_limits(0., 10.)
+    .size(420, 260)
+    .render_for_picking()?;
+    let output = frame.output();
+    let area = output
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let mark = Plot::beeswarm_colored(
+        CategoryValues::new("category", ["third", "first"])?,
+        NumericValues::new("value", [7., 8.]),
+        lichtung_plot::Color::rgb(253, 7, 111),
+    );
+    let layer =
+        mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    let pixels = output
+        .compose([Placement::boxed(&layer, area)?.projection_from(PanelPath::root())])?
+        .pixels()?;
+    for (x, key) in [(7., "third"), (8., "first")] {
+        let expected = frame.project((x, key))?.expect("projected category point");
+        let hit = (-3..=3).any(|dx| {
+            (-3..=3).any(|dy| {
+                sample(
+                    &pixels,
+                    expected.0 + f64::from(dx),
+                    expected.1 + f64::from(dy),
+                ) == [253, 7, 111, 255]
+            })
+        });
+        assert!(hit, "missing projected category mark for {key:?}");
+    }
+    let unknown = Plot::beeswarm_colored(
+        CategoryValues::new("category", ["first", "absent"])?,
+        NumericValues::new("value", [7., 8.]),
+        lichtung_plot::Color::rgb(253, 7, 111),
+    );
+    let unknown_layer = unknown
+        .read_element(&unknown.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    assert!(output
+        .compose([Placement::boxed(&unknown_layer, area)?.projection_from(PanelPath::root())])
+        .is_err());
+    Ok(())
+}
+
+#[test]
 fn typed_temporal_projection_preserves_raw_value_and_recipe() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         data::{TimeValues, TimeZone, Timestamp},

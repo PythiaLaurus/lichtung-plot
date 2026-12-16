@@ -15,7 +15,7 @@ use crate::decorations::legend::discrete::scoped::SUPPRESSED_GUIDES;
 use crate::elements::model::LocalEditRecord;
 use crate::elements::overlay::{
     facet_mask_for_spec, independent_secondary_auto_bounds, plot_axis_domain_kinds,
-    split_mask_for_cols,
+    split_mask_for_cols, AxisDomainKind,
 };
 use crate::elements::primary_emit::{PrimaryOverrideBackend, PrimaryRenderContext};
 use crate::elements::{ElementQuery, ElementRef, LayerSlot};
@@ -1470,18 +1470,63 @@ fn build_overlay_projection(
 
     // Build category slot remapping whenever a shared primary axis is categorical on source.
     let src_kinds = plot_axis_domain_kinds(&sci.source);
+    let skip_sides = [
+        matches!(sci.x_axis, Some(AxisRef::Secondary { .. })),
+        matches!(sci.y_axis, Some(AxisRef::Secondary { .. })),
+    ];
+    project_overlay_categories(
+        proj,
+        src_kinds,
+        registered,
+        host_categories,
+        skip_sides,
+        false,
+    )
+}
+
+/// Reuse the attached-overlay category mechanism for standalone layers on a frozen
+/// projection, rejecting original keys absent from the donor category mapping.
+pub(crate) fn project_standalone_categories(
+    projection: Projection,
+    source: &PlotDescription,
+    registered: &PlotRegistration<'_>,
+    host_categories: [Option<&HostCategoryMap>; 2],
+) -> Result<Projection> {
+    let src_kinds = plot_axis_domain_kinds(source);
+    project_overlay_categories(
+        projection,
+        src_kinds,
+        registered,
+        host_categories,
+        [false, false],
+        true,
+    )
+}
+
+fn project_overlay_categories(
+    mut proj: Projection,
+    src_kinds: [AxisDomainKind; 2],
+    registered: &PlotRegistration<'_>,
+    host_categories: [Option<&HostCategoryMap>; 2],
+    skip_sides: [bool; 2],
+    reject_unknown: bool,
+) -> Result<Projection> {
     let mut slot_remap: [Option<Arc<[f64]>>; 2] = [None, None];
     let mut cat_counts: [Option<usize>; 2] = [None, None];
     for side in 0..2 {
-        let is_secondary = if side == 0 {
-            matches!(sci.x_axis, Some(AxisRef::Secondary { .. }))
-        } else {
-            matches!(sci.y_axis, Some(AxisRef::Secondary { .. }))
-        };
-        if is_secondary || !src_kinds[side].is_categorical() {
+        if skip_sides[side] || !src_kinds[side].is_categorical() {
             continue;
         }
         let Some(src_cats) = registered.axes.categories(side) else {
+            if reject_unknown {
+                return Err(Error::Data(
+                    format!(
+                        "projected scientific layer has no prepared {} categories",
+                        if side == 0 { "x-axis" } else { "y-axis" }
+                    )
+                    .into(),
+                ));
+            }
             continue;
         };
         let n = src_cats.raw.len();
@@ -1489,6 +1534,15 @@ fn build_overlay_projection(
             continue;
         }
         cat_counts[side] = Some(n);
+        if reject_unknown && host_categories[side].is_none() {
+            return Err(Error::Data(
+                format!(
+                    "frozen panel has no {} category projection metadata",
+                    if side == 0 { "x-axis" } else { "y-axis" }
+                )
+                .into(),
+            ));
+        }
         if let Some(host_map) = host_categories[side] {
             let src_reversed = side == 1 && src_kinds[1].is_reversed_categorical();
             let mut centers = vec![0.0_f64; n];
@@ -1497,10 +1551,22 @@ fn build_overlay_projection(
                 let local_slot = if src_reversed { n - 1 - i } else { i };
                 #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
                 let default_center = local_slot as f64 + 0.5;
-                let host_center = host_map
+                let host_center = match host_map
                     .iter()
                     .find_map(|(hk, pos)| (hk == src_key).then_some(*pos))
-                    .unwrap_or(default_center);
+                {
+                    Some(position) => position,
+                    None if reject_unknown => {
+                        return Err(Error::Data(
+                            format!(
+                                "projected scientific layer references {} category key {src_key:?} absent from the frozen panel",
+                                if side == 0 { "x-axis" } else { "y-axis" }
+                            )
+                            .into(),
+                        ));
+                    }
+                    None => default_center,
+                };
                 if (host_center - default_center).abs() > 1e-12 {
                     needs_remap = true;
                 }

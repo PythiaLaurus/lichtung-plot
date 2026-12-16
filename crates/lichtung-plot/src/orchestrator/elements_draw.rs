@@ -2090,6 +2090,7 @@ struct PreparedStandaloneScientific<'a> {
     text: crate::text::TextService,
     census: crate::layout::PreparedTextCensus,
     overlay: crate::orchestrator::scientific_overlay::PreparedScientificOverlay<'a>,
+    projection: Projection,
     measurement: std::cell::RefCell<StandaloneMeasurement>,
 }
 
@@ -2208,6 +2209,21 @@ fn prepare_standalone_projected_layer(
                     appearance.clone(),
                     &operation,
                 )?;
+            let frozen_categories = [
+                captured.metadata.categories[0]
+                    .as_ref()
+                    .map(|categories| categories.positions.as_slice()),
+                captured.metadata.categories[1]
+                    .as_ref()
+                    .map(|categories| categories.positions.as_slice()),
+            ];
+            let projection =
+                crate::orchestrator::scientific_overlay::project_standalone_categories(
+                    local_projection.clone(),
+                    &sci.source,
+                    &overlay.registration,
+                    frozen_categories,
+                )?;
             let mut requirements = Vec::new();
             crate::layout::text::append_standalone_scientific_requirements(
                 &overlay.registration,
@@ -2224,6 +2240,7 @@ fn prepare_standalone_projected_layer(
                 text,
                 census,
                 overlay,
+                projection,
                 measurement: std::cell::RefCell::new(StandaloneMeasurement::Pending),
             })
         },
@@ -2242,7 +2259,7 @@ fn prepare_standalone_projected_layer(
                     crate::orchestrator::scientific_overlay::measure_standalone_scientific_layer(
                         &sci,
                         &prepared.overlay.registration,
-                        &local_projection,
+                        &prepared.projection,
                         (width, height),
                         &prepared.operation,
                         &prepared.text,
