@@ -358,12 +358,13 @@ const TEXT_POS_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<TextCoordinate>("y"),
 ];
 
+pub(crate) fn coordinates_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::record(ctx, TEXT_POS_FIELDS)
+}
+
 impl Codec for TextPosition {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([
-            ctx.reference::<DataAreaCorner>(),
-            grammar::record(ctx, TEXT_POS_FIELDS),
-        ])
+        grammar::any_of([ctx.reference::<DataAreaCorner>(), coordinates_schema(ctx)])
     }
 
     fn encode(&self) -> Value {

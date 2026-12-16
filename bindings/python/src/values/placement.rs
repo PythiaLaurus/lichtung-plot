@@ -1,7 +1,9 @@
 //! Immutable placement geometry, parsed through the native layout values.
 
 use lichtung_plot::coordinates::{AxisValue, DataCoordinate, DataPosition};
-use lichtung_plot::layout::{Anchor, BoxTarget, PlacePoint, Rect, RectAxisPosition};
+use lichtung_plot::layout::{
+    Anchor, BoxTarget, PlacePoint, ProjectedPosition, Rect, RectAxisPosition,
+};
 use pyo3::{
     exceptions::PyTypeError,
     prelude::*,
@@ -9,6 +11,7 @@ use pyo3::{
 };
 
 use super::layout_report::{PyRect, PyRectRef};
+use super::numeric::coords::{extract_axis_ref, PyAxisRef};
 
 #[pyclass(
     frozen,
@@ -159,50 +162,95 @@ impl PyPlacePoint {
     }
 
     #[staticmethod]
-    #[pyo3(signature=(point, *, panel=None))]
+    #[pyo3(signature=(point, *, panel=None, x_axis=None, y_axis=None))]
     fn project(
         point: &Bound<'_, PyAny>,
         panel: Option<&super::data::access::PyPanelPath>,
+        x_axis: Option<&Bound<'_, PyAny>>,
+        y_axis: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let position = if let Ok(pos) = point.extract::<PyRef<'_, super::text::PyDataPosition>>() {
-            pos.native.clone()
+            ProjectedPosition::Data(pos.native.clone())
+        } else if let Ok(pos) = point.extract::<PyRef<'_, super::PyTextPosition>>() {
+            ProjectedPosition::Text(pos.native.clone())
         } else if let Ok(pair) = point.cast::<PyTuple>() {
             if pair.len() != 2 {
                 return Err(PyTypeError::new_err("projected point requires x and y"));
             }
-            DataPosition::new(
+            ProjectedPosition::Data(DataPosition::new(
                 capture_projected_coordinate(&pair.get_item(0)?)?,
                 capture_projected_coordinate(&pair.get_item(1)?)?,
-            )
+            ))
         } else {
             return Err(PyTypeError::new_err(
-                "projected point requires DataPosition or a (x, y) tuple",
+                "projected point requires DataPosition, TextPosition or a (x, y) tuple",
             ));
         };
         let mut p = PlacePoint::project(position).map_err(crate::native_error)?;
         if let Some(panel) = panel {
             p = p.panel(panel.native.clone()).map_err(crate::native_error)?;
         }
+        if let Some(axis) = x_axis {
+            p = p
+                .x_axis(extract_axis_ref(axis)?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(axis) = y_axis {
+            p = p
+                .y_axis(extract_axis_ref(axis)?)
+                .map_err(crate::native_error)?;
+        }
         Ok(Self { native: p })
+    }
+
+    #[getter]
+    fn x_axis(&self) -> Option<PyAxisRef> {
+        self.native
+            .get_x_axis()
+            .cloned()
+            .map(|native| PyAxisRef { native })
+    }
+
+    #[getter]
+    fn y_axis(&self) -> Option<PyAxisRef> {
+        self.native
+            .get_y_axis()
+            .cloned()
+            .map(|native| PyAxisRef { native })
     }
 
     #[getter]
     fn projected_target(
         &self,
-    ) -> Option<(
-        super::text::PyDataPosition,
-        Option<super::data::access::PyPanelPath>,
-    )> {
-        self.native.projected_target().map(|(point, panel)| {
-            (
-                super::text::PyDataPosition {
-                    native: point.clone(),
-                },
-                panel
-                    .cloned()
-                    .map(|native| super::data::access::PyPanelPath { native }),
-            )
-        })
+        py: Python<'_>,
+    ) -> PyResult<Option<(Py<PyAny>, Option<super::data::access::PyPanelPath>)>> {
+        self.native
+            .projected_target()
+            .map(|(point, panel)| {
+                let point: Py<PyAny> = match point {
+                    ProjectedPosition::Data(position) => Py::new(
+                        py,
+                        super::text::PyDataPosition {
+                            native: position.clone(),
+                        },
+                    )?
+                    .into_any(),
+                    ProjectedPosition::Text(position) => Py::new(
+                        py,
+                        super::PyTextPosition {
+                            native: position.clone(),
+                        },
+                    )?
+                    .into_any(),
+                };
+                Ok((
+                    point,
+                    panel
+                        .cloned()
+                        .map(|native| super::data::access::PyPanelPath { native }),
+                ))
+            })
+            .transpose()
     }
 
     fn get_offset(&self) -> (f64, f64) {

@@ -3,6 +3,7 @@
 import gc
 import struct
 import weakref
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -190,6 +191,53 @@ def test_projected_point_propagates_exception_and_reentrant_compose():
     assert len(caught) == 2 and all(error is inner_error for error in caught)
 
 
+def test_projected_secondary_axis_callbacks_lifetime_and_exception_identity():
+    from lichtung_plot.coordinates import AxisRef, SecondaryAxis, UnitTransform
+    from lichtung_plot.layout import PlacePoint
+
+    calls, armed = [], {"raise": False}
+    boom = LookupError("inverse failure")
+
+    def forward(v):
+        return v * 3 + 7
+
+    def inverse(v):
+        calls.append(v)
+        if armed["raise"] and v == 19.0:
+            raise boom
+        return (v - 7) / 3
+
+    axis = SecondaryAxis.converted("top", UnitTransform.function(forward, inverse))
+    plot = (scatter(x=[1., 11.], y=[1., 9.]).x_limits(1., 11.).y_limits(1., 10.)
+            .secondary_axis(axis).size(420, 300))
+    out = plot.render()
+    ref = weakref.ref(inverse)
+    top = AxisRef.secondary("top", 0)
+    pin = PlacePoint.project((19., 10.), x_axis=top, y_axis="y")
+    assert pin.x_axis == top and pin.y_axis == AxisRef.y()
+    assert PlacePoint.project((19., 10.)).x_axis is None
+    del plot, axis, forward, inverse
+    gc.collect()
+    assert ref() is not None
+    calls.clear()
+    mark = solid(4, 4, "#00ff00")
+    result = out.compose(mark, at=pin)
+    assert calls == [19.0]
+    armed["raise"] = True
+    with pytest.raises(LookupError) as caught:
+        out.compose(mark, at=pin)
+    assert caught.value is boom
+    del caught
+    armed["raise"] = False
+    boom.__traceback__ = None
+    derived = result.compose(mark, at=pin)
+    assert calls == [19.0, 19.0, 19.0]
+    assert derived.encode("png")
+    del out, result, derived
+    gc.collect()
+    assert ref() is None
+
+
 def test_projected_point_python_protocols_ambiguity_and_readback():
     import datetime as dt
     from decimal import Decimal
@@ -232,3 +280,85 @@ def test_projected_point_python_protocols_ambiguity_and_readback():
             PlacePoint.project((bad, 1.0))
     with pytest.raises(DataError):
         PlacePoint.project((float("nan"), 1.0))
+
+
+def test_projected_text_position_passes_through_and_reads_back_original():
+    from lichtung_plot import DataError
+    from lichtung_plot.coordinates import DataCoordinate, DataPosition
+    from lichtung_plot.layout import PanelPath, PlacePoint
+    from lichtung_plot.text import TextCoordinate, TextPosition
+
+    position = TextPosition.coordinates(
+        x=TextCoordinate.data(DataCoordinate.numeric(10.0)),
+        y=TextCoordinate.figure_fraction(0.75),
+    )
+    panel = PanelPath.root().panel("overview")
+    point = PlacePoint.project(position, panel=panel).offset(6.0, -4.0)
+    target, read_panel = point.projected_target
+    assert type(target) is TextPosition and target == position
+    assert read_panel == panel and point.get_offset() == (6.0, -4.0)
+    scientific, _ = PlacePoint.project((10.0, 6.0)).projected_target
+    assert type(scientific) is DataPosition
+    with pytest.raises(DataError):
+        PlacePoint.project(TextPosition.corner("top_left"))
+
+
+def test_direct_text_and_text_panel_compose_bind_and_recipe(tmp_path):
+    import lichtung_plot as lp
+    from lichtung_plot.layout import PanelPath, TextPanel
+    from lichtung_plot.recipe import Recipe
+
+    base = lp.Theme.publication()
+    body = base.typography.composition.body
+    text = lp.Text.math(
+        "x_1", alt="ratio", style=body.copy_with(color=lp.Color.hex("#112233")))
+    asset = ImageAsset.from_svg_bytes(
+        b"<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'>"
+        b"<rect width='200' height='100' fill='white'/></svg>")
+    placed = Placement(text, at=(12, 8), width=120)
+    encoded = asset.compose([placed]).encode("svg", preserve_text=True)
+    assert b'aria-label="ratio"' in encoded and b"#112233" in encoded
+    panel = asset.compose(TextPanel("Head", "Body"), at=(4, 4))
+    assert panel.encode("svg", preserve_text=True).decode().count("<text ") == 2
+    path = tmp_path / "placed.toml"
+    placed.recipe(path)
+    assert asset.compose(Recipe.read(path).placements()).encode(
+        "svg", preserve_text=True) == encoded
+    slot_color = "#DD2222"
+    custom_body = body.copy_with(color=lp.Color.hex(slot_color))
+    composition = base.typography.composition.copy_with(body=custom_body)
+    custom = base.copy_with(
+        typography=base.typography.copy_with(composition=composition))
+    page = Canvas.grid(1, 1).size(220, 140).theme(custom).reserve(
+        0, 0, min_width=180, min_height=100)
+    page.panel(Placement(lp.Text("slot"), slot=(0, 0)))
+    out = page.render()
+    bind = tmp_path / "bind.toml"
+    bind.write_text(
+        "recipe_version='0.5.0'\n"
+        "[bindings.page]\n[bindings.note]\n[bindings.panel]\n"
+        "[base]\nfrozen={binding='page'}\n"
+        "[[placements]]\nnative={binding='note'}\nat=[4,4]\n"
+        "[[placements]]\nnative={binding='panel'}\nat=[4,40]\n"
+    )
+    plan = Recipe.read(bind).composition({
+        "page": out,
+        "note": lp.Text("bound"),
+        "panel": TextPanel("Heading", "Body"),
+    })
+    bound = plan.compose().encode("svg", preserve_text=True).decode()
+    assert all(term in bound for term in ("bound", "Heading", "Body"))
+    composed = out.compose(lp.Text("independent"), at=(10, 10)).encode(
+        "svg", preserve_text=True).decode()
+    fills = {
+        node.text: node.attrib.get("fill")
+        for node in ET.fromstring(composed).iter(
+            "{http://www.w3.org/2000/svg}text")
+    }
+    assert fills["slot"] == slot_color
+    publication = body.color
+    assert fills["independent"] == (
+        f"#{publication.red:02X}{publication.green:02X}{publication.blue:02X}")
+    with pytest.raises(lp.DataError, match="projection_from"):
+        asset.compose(Placement(
+            lp.Text("x"), at=(0, 0), projection_from=PanelPath.root()))

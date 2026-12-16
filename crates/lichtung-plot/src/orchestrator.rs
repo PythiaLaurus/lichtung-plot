@@ -168,9 +168,14 @@ pub(crate) fn measure_probe(
     let appearance = factory.registered.appearance.clone();
     let request = crate::text::TextRequestContext::new(&appearance, factory.text);
     let request = request.with_text_projection(factory.registered, &frame, entry.dimensions);
-    let guides = crate::decorations::legend::discrete::scoped::GuideConsumption {
-        use_kind: registration::discrete_guide_use(source, Some(factory.registered)),
-        ..guides
+    let guides = if factory.canvas.is_some() {
+        // Canvas probes resolve the same-level routed guide use before measuring.
+        guides
+    } else {
+        crate::decorations::legend::discrete::scoped::GuideConsumption {
+            use_kind: registration::discrete_guide_use(source, Some(factory.registered)),
+            ..guides
+        }
     };
     measure_plot_with_request(factory, entry, guides, scope, &request)
 }
@@ -285,7 +290,7 @@ fn finish_selected_interior(
                         }
                         crate::coordinates::AxisRef::Secondary { side, .. } => {
                             crate::orchestrator::root::PreparedGridLineSource::CanvasPlot {
-                                source_index: 0,
+                                source_slot: 0,
                                 side: usize::from(!side.is_horizontal()),
                             }
                         }

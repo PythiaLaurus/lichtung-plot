@@ -94,10 +94,14 @@ nested reserved or vacant slot anchors with
 accepting `PanelPath`, `(row, column)` or panel name, including canonical
 free-panel paths) and pass them directly to `LayoutReport.rect`,
 `Placement(..., slot=/box=)`, `Canvas.panel(Placement)` and `Output.compose`.
-Native nested-Canvas restrictions remain unchanged: standalone/borrowed axes,
-authored or shared legends, headers/row titles, range/scale groups, fixed or
-frozen panels, embedded child `slot_placements`, Matrix/Marginal/faceted plots,
-chart `GridLines`, recipes and nested element access reject explicitly.
+Nested Canvas levels support standalone axes, borrowed axes, Plot `GridLines`,
+fixed images and frozen content through the same native pipeline. A single-step
+borrowed name resolves only within its declaring level and never falls back to
+an outer Canvas; use a multi-step `PanelPath` to borrow downward. Nested fixed
+images and frozen content keep their own frame and do not expose the frozen
+image's internal axes or projections as layers of the enclosing Canvas. See
+`specs/05_LAYOUT_SYSTEM.md` for the shared nested Canvas contract and remaining
+unsupported boundaries.
 
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel). Pass the
@@ -153,7 +157,7 @@ dormant under `per_plot`/`hidden`. `get_legend_content()` returns a read-only
 `append_groups`, `edits` and `replace_groups` (`None` unless replacement);
 returned groups, edits and edit items retain only their own callbacks, and
 direct `LegendRef` items remain actual `LegendRef` values.
-`guides.LegendRef.group(kind, *, field=None, fields=None, channel=None, target=None, unit=None, domain=None)`
+`guides.LegendRef.group(kind, *, field=None, fields=None, channel=None, target=None, unit=None, domain=None, owner=None)`
 addresses native legend groups or members in `replace=` and `edit=` plans.
 `kind` is one of `"entries"`, `"swatches"`, `"colorbar"` or `"alpha"`; raw
 `field` and ordered `fields` are mutually exclusive; `channel` is a
@@ -164,13 +168,17 @@ protocol while rejecting non-tuples and bare Booleans) on `"colorbar"`
 (`min <= max`) or continuous `"alpha"` (`min < max`, disallowed with
 `.alpha_interval`), for example
 `LegendRef.group("alpha", field="score", target="fill", unit="bin", domain=(0.0, 10.0))`
-or `LegendRef.group("colorbar", field="temp", domain=(1.0, 9.0))`. Chain
+or `LegendRef.group("colorbar", field="temp", domain=(1.0, 9.0))`. `owner`
+uses the same panel selector as `Legend.from_panel`—a panel name,
+`(row, column)` pair or native `PanelPath` (preserving canonical free-panel
+and facet paths; `None` adds no limiter)—for example
+`LegendRef.group("entries", field="group", owner="left")`. Chain
 `.entry(value)`, `.entry_pair(pairs)`, `.alpha_sample(raw)` or
 `.alpha_interval(lo, hi)` to select a member. Read-only `kind`, `field_key`,
 `fields_keys`, `channel_value`, `target_value`, `unit_value`, `domain_bounds`,
-`entry_value`, `entry_pairs`, `alpha_sample_value` and `alpha_interval_bounds`
-mirror the native declaration, preserving raw Boolean/integer/string/tuple keys
-and ordered field/key pairs. `replace=` accepts `LegendRef` mixed with
+`owner_path`, `entry_value`, `entry_pairs`, `alpha_sample_value` and
+`alpha_interval_bounds` mirror the native declaration, preserving raw
+Boolean/integer/string/tuple keys and ordered field/key pairs. `replace=` accepts `LegendRef` mixed with
 `LegendGroup`, and `LegendGroup.entries(...)` accepts `LegendEntry` mixed with
 entry `LegendRef`. `guides.LegendAnchor.before(reference)` and
 `.after(reference)` (read-only `reference`, `is_before`, `is_after`) with
@@ -181,8 +189,7 @@ exposing read-only `kind`, `target`, `anchor`, `items`, `item`, `label`
 (preserving structured `Text`) and `symbol`. References require the owner's
 automatic baseline: independent groups, panels, `Legend.groups` and incremental
 `prepend=`/`append=` reject them, while hidden or dormant owners keep
-structural validation without target lookup. The deferred `owner` limiter is
-not exposed yet. `Canvas.panel` also accepts a standalone
+structural validation without target lookup. `Canvas.panel` also accepts a standalone
 `guides.LegendEntry` or bare `guides.LegendSymbol` directly through the native
 entry/symbol guide path, without a synthetic group or implicit label, and
 rejects image options.

@@ -343,12 +343,23 @@ fn logical_positions<'py>(
 ) -> PyResult<Vec<usize>> {
     let original = values
         .map(|value| {
-            if value.is_instance_of::<PyBool>() || !value.is_instance_of::<PyInt>() {
+            if value.is_instance_of::<PyBool>() {
                 return Err(PyTypeError::new_err(
                     "a logical address requires an integer",
                 ));
             }
-            super::exact_integer(&value)
+            let indexed = if value.is_exact_instance_of::<PyInt>() {
+                value
+            } else {
+                if crate::input::instance(&value, "numpy", "bool_")? {
+                    return Err(PyTypeError::new_err(
+                        "a logical address requires an integer",
+                    ));
+                }
+                let operator = value.py().import("operator")?;
+                operator.getattr("index")?.call1((value,))?
+            };
+            super::exact_integer(&indexed)
         })
         .collect::<PyResult<Vec<_>>>()?;
     original

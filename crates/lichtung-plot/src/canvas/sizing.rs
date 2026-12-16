@@ -147,7 +147,6 @@ impl HeightInputs {
         width: f64,
         parent_insets: [i64; 4],
         round: &FeedbackRound,
-        owner: &ComponentAddress,
         guides: GuideConsumption<'_>,
     ) -> Result<Self, Error> {
         registered.axes.coordinate().ok_or_else(|| {
@@ -155,10 +154,13 @@ impl HeightInputs {
         })?;
         let ranges = ranges.map(|range| [range.0.to_bits(), range.1.to_bits()]);
         let source = registered.source;
-        let child = owner.clone();
+        // A Canvas grid reserves its external gutters on the cell container, while
+        // the assigned cell width is already the plot's own track. Read the plot
+        // owner so only insets inside that assigned box reduce the body width.
+        let child = &registered.scope.address;
         let own_insets = [
-            round.assigned_axis_gutters_quanta(&child),
-            round.insets_quanta(&child, FeedbackKind::OwnedInk),
+            round.assigned_axis_gutters_quanta(child),
+            round.insets_quanta(child, FeedbackKind::OwnedInk),
         ];
 
         let inputs = Self {
@@ -244,7 +246,6 @@ impl HeightMeasurements {
             width,
             parent_insets,
             round,
-            owner,
             guides,
         )?;
         crate::operation::check()?;
@@ -377,7 +378,6 @@ pub(super) fn cell_height(
         width,
         parent_insets,
         round,
-        owner,
         GuideConsumption {
             use_kind,
             local_guide: slot.as_ref(),

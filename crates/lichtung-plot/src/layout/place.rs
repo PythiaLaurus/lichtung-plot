@@ -1,8 +1,125 @@
 //! Placement coordinates in a frozen scene's CSS-pixel frame.
 
 use super::{Insets, LengthUnit, Rect, RectRef};
-use crate::coordinates::{AxisRef, DataPosition, IntoDataPosition};
+use crate::coordinates::{AxisRef, DataPosition, IntoDataCoordinate, IntoDataPosition};
+use crate::text::TextPosition;
 use crate::{Error, Result};
+
+mod sealed {
+    use super::ProjectedPosition;
+    use crate::coordinates::{DataPosition, IntoDataCoordinate};
+    use crate::text::TextPosition;
+
+    pub trait Sealed {}
+    impl Sealed for ProjectedPosition {}
+    impl Sealed for &ProjectedPosition {}
+    impl Sealed for DataPosition {}
+    impl Sealed for &DataPosition {}
+    impl<X: IntoDataCoordinate, Y: IntoDataCoordinate> Sealed for (X, Y) {}
+    impl Sealed for TextPosition {}
+    impl Sealed for &TextPosition {}
+}
+
+/// One inspectable projected placement declaration: either a complete 2D
+/// scientific [`DataPosition`] or an independently qualified 04 [`TextPosition`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectedPosition {
+    /// Complete 2D scientific coordinates on the target panel's primary axes.
+    Data(DataPosition),
+    /// Independently qualified x and y coordinates mixing scientific data,
+    /// panel-area fraction, or frozen base-viewport fraction.
+    Text(TextPosition),
+}
+
+impl ProjectedPosition {
+    /// Borrow the complete scientific [`DataPosition`], if this target is one.
+    #[must_use]
+    pub const fn as_data(&self) -> Option<&DataPosition> {
+        match self {
+            Self::Data(position) => Some(position),
+            Self::Text(_) => None,
+        }
+    }
+
+    /// Borrow the mixed 04 [`TextPosition`], if this target is one.
+    #[must_use]
+    pub const fn as_text(&self) -> Option<&TextPosition> {
+        match self {
+            Self::Data(_) => None,
+            Self::Text(position) => Some(position),
+        }
+    }
+}
+
+fn validate_text_position(position: &TextPosition) -> Result<()> {
+    if position.as_corner().is_some() {
+        return Err(Error::Data(
+            "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Values convertible into a projected placement declaration ([`ProjectedPosition`]).
+///
+/// Accepts complete typed scientific positions ([`DataPosition`], references, and
+/// typed `(X, Y)` coordinate tuples), 04 [`TextPosition`] values constructed with
+/// [`TextPosition::new`], and [`ProjectedPosition`] directly.
+pub trait IntoProjectedPosition: sealed::Sealed {
+    /// Convert into a validated [`ProjectedPosition`].
+    fn into_projected_position(self) -> Result<ProjectedPosition>;
+}
+
+impl IntoProjectedPosition for ProjectedPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        if let Self::Text(ref position) = self {
+            validate_text_position(position)?;
+        }
+        Ok(self)
+    }
+}
+
+impl IntoProjectedPosition for &ProjectedPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        if let ProjectedPosition::Text(position) = self {
+            validate_text_position(position)?;
+        }
+        Ok(self.clone())
+    }
+}
+
+impl IntoProjectedPosition for DataPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        Ok(ProjectedPosition::Data(self))
+    }
+}
+
+impl IntoProjectedPosition for &DataPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        Ok(ProjectedPosition::Data(self.clone()))
+    }
+}
+
+impl<X: IntoDataCoordinate, Y: IntoDataCoordinate> IntoProjectedPosition for (X, Y) {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        Ok(ProjectedPosition::Data(self.into_data_position()?))
+    }
+}
+
+impl IntoProjectedPosition for TextPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        validate_text_position(&self)?;
+        Ok(ProjectedPosition::Text(self))
+    }
+}
+
+impl IntoProjectedPosition for &TextPosition {
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        validate_text_position(self)?;
+        Ok(ProjectedPosition::Text(self.clone()))
+    }
+}
 
 /// A point of an object viewport, measured downwards from its top-left.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -166,8 +283,10 @@ pub(super) enum PointTarget {
     On(RectRef, Anchor),
     Axes(RectAxisPosition, RectAxisPosition),
     Project {
-        point: DataPosition,
+        point: ProjectedPosition,
         panel: Option<super::PanelPath>,
+        x_axis: Option<AxisRef>,
+        y_axis: Option<AxisRef>,
     },
 }
 
@@ -218,12 +337,15 @@ impl PlacePoint {
         })
     }
 
-    /// Place at a typed scientific data coordinate projected by the target panel (`04`).
-    pub fn project(point: impl IntoDataPosition) -> Result<Self> {
+    /// Place at a typed scientific data coordinate or independently qualified 04
+    /// [`TextPosition`] projected against the target frozen base.
+    pub fn project(point: impl IntoProjectedPosition) -> Result<Self> {
         Ok(Self {
             target: PointTarget::Project {
-                point: point.into_data_position()?,
+                point: point.into_projected_position()?,
                 panel: None,
+                x_axis: None,
+                y_axis: None,
             },
             offset: (0., 0.),
         })
@@ -242,11 +364,113 @@ impl PlacePoint {
         }
     }
 
+    /// Select the horizontal scientific axis for a [`PlacePoint::project`] anchor.
+    ///
+    /// Accepts the primary `x` axis or a horizontal secondary axis (`bottom` or
+    /// `top`). Floating and vertical axes are rejected statically.
+    pub fn x_axis(self, axis: AxisRef) -> Result<Self> {
+        self.select_projected_axis(axis, true)
+    }
+
+    /// Select the vertical scientific axis for a [`PlacePoint::project`] anchor.
+    ///
+    /// Accepts the primary `y` axis or a vertical secondary axis (`left` or
+    /// `right`). Floating and horizontal axes are rejected statically.
+    pub fn y_axis(self, axis: AxisRef) -> Result<Self> {
+        self.select_projected_axis(axis, false)
+    }
+
+    fn select_projected_axis(mut self, axis: AxisRef, horizontal: bool) -> Result<Self> {
+        let name = if horizontal { "x_axis" } else { "y_axis" };
+        let PointTarget::Project {
+            point,
+            x_axis,
+            y_axis,
+            ..
+        } = &mut self.target
+        else {
+            return Err(Error::Data(
+                format!("PlacePoint::{name} is only valid on PlacePoint::project").into(),
+            ));
+        };
+        if let ProjectedPosition::Text(position) = point {
+            let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                return Err(Error::Data(
+                    "PlacePoint::project does not accept TextPosition::corner".into(),
+                ));
+            };
+            let coordinate = if horizontal { x } else { y };
+            if !matches!(&coordinate.0, crate::text::position::Coordinate::Data(_)) {
+                return Err(Error::Data(
+                    format!(
+                        "PlacePoint::{name} cannot select a scientific axis for a panel or figure fraction component"
+                    )
+                    .into(),
+                ));
+            }
+        }
+        let slot = if horizontal { x_axis } else { y_axis };
+        match &axis {
+            AxisRef::Floating(_) => {
+                return Err(Error::Data(
+                    format!("PlacePoint::{name} requires a scientific axis, not a floating axis")
+                        .into(),
+                ));
+            }
+            AxisRef::X if !horizontal => {
+                return Err(Error::Data(
+                    format!(
+                        "PlacePoint::{name} axis has the wrong orientation; expected a vertical scientific axis"
+                    )
+                    .into(),
+                ));
+            }
+            AxisRef::Y if horizontal => {
+                return Err(Error::Data(
+                    format!(
+                        "PlacePoint::{name} axis has the wrong orientation; expected a horizontal scientific axis"
+                    )
+                    .into(),
+                ));
+            }
+            AxisRef::Secondary { side, .. } if side.is_horizontal() != horizontal => {
+                return Err(Error::Data(
+                    format!(
+                        "PlacePoint::{name} secondary axis has the wrong orientation; expected a {} secondary axis",
+                        if horizontal { "horizontal" } else { "vertical" }
+                    )
+                    .into(),
+                ));
+            }
+            AxisRef::X | AxisRef::Y | AxisRef::Secondary { .. } => {}
+        }
+        *slot = Some(axis);
+        Ok(self)
+    }
+
+    /// Inspect the explicit horizontal scientific axis selection, if any.
+    #[must_use]
+    pub fn get_x_axis(&self) -> Option<&AxisRef> {
+        match &self.target {
+            PointTarget::Project { x_axis, .. } => x_axis.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Inspect the explicit vertical scientific axis selection, if any.
+    #[must_use]
+    pub fn get_y_axis(&self) -> Option<&AxisRef> {
+        match &self.target {
+            PointTarget::Project { y_axis, .. } => y_axis.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Inspect the projected target coordinates and optional panel path, if any.
     #[must_use]
-    pub fn projected_target(&self) -> Option<(&DataPosition, Option<&super::PanelPath>)> {
+    pub fn projected_target(&self) -> Option<(&ProjectedPosition, Option<&super::PanelPath>)> {
         match &self.target {
-            PointTarget::Project { point, panel } => Some((point, panel.as_ref())),
+            PointTarget::Project { point, panel, .. } => Some((point, panel.as_ref())),
             _ => None,
         }
     }
@@ -266,13 +490,23 @@ impl PlacePoint {
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
-        project: &impl Fn(&DataPosition, Option<&super::PanelPath>) -> Result<(f64, f64)>,
+        project: &impl Fn(
+            &ProjectedPosition,
+            Option<&super::PanelPath>,
+            Option<&AxisRef>,
+            Option<&AxisRef>,
+        ) -> Result<(f64, f64)>,
     ) -> Result<(f64, f64)> {
         let point = match &self.target {
             PointTarget::Absolute(point) => *point,
             PointTarget::On(reference, anchor) => anchor.point(rect(reference)?)?,
             PointTarget::Axes(x, y) => (x.resolve(rect)?, y.resolve(rect)?),
-            PointTarget::Project { point, panel } => project(point, panel.as_ref())?,
+            PointTarget::Project {
+                point,
+                panel,
+                x_axis,
+                y_axis,
+            } => project(point, panel.as_ref(), x_axis.as_ref(), y_axis.as_ref())?,
         };
         finite_point((point.0 + self.offset.0, point.1 + self.offset.1))
     }
@@ -318,7 +552,12 @@ impl BoxTarget {
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
-        project: &impl Fn(&DataPosition, Option<&super::PanelPath>) -> Result<(f64, f64)>,
+        project: &impl Fn(
+            &ProjectedPosition,
+            Option<&super::PanelPath>,
+            Option<&AxisRef>,
+            Option<&AxisRef>,
+        ) -> Result<(f64, f64)>,
     ) -> Result<Rect> {
         let bounds = match &self.target {
             RectTarget::Absolute(rect) => *rect,

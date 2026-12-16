@@ -59,7 +59,7 @@ pub(crate) struct FrozenComposition {
 impl FrozenComposition {
     fn new(source: FixedSource) -> Result<Self> {
         let (base, original) = match source {
-            FixedSource::Frozen(output) => {
+            FixedSource::Frozen { output, .. } => {
                 if let Some(composition) = output.scene().composition() {
                     return Ok(composition.clone());
                 }
@@ -120,8 +120,10 @@ impl FrozenComposition {
 
     pub(crate) fn project_point(
         &self,
-        point: &crate::coordinates::DataPosition,
+        point: &crate::layout::ProjectedPosition,
         panel: Option<&crate::layout::PanelPath>,
+        x_axis: Option<&crate::coordinates::AxisRef>,
+        y_axis: Option<&crate::coordinates::AxisRef>,
     ) -> Result<(f64, f64)> {
         operation::checkpoint()?;
         let registry = self.base_drawn_registry().ok_or_else(|| {
@@ -129,14 +131,51 @@ impl FrozenComposition {
                 "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images".into(),
             )
         })?;
-        let canonical = panel
-            .map(|path| {
-                self.report()
-                    .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
-            })
-            .transpose()?;
-        let captured = registry.scientific_panel_projection(canonical.as_ref())?;
-        let css = captured.project_position_css(point)?;
+        let resolve_panel = |panel: Option<&crate::layout::PanelPath>| -> Result<&crate::elements::drawn::CapturedPanelProjection> {
+            let canonical = panel
+                .map(|path| {
+                    self.report()
+                        .map_or_else(|| Ok(path.clone()), |report| report.canonical_panel(path))
+                })
+                .transpose()?;
+            registry.scientific_panel_projection(canonical.as_ref())
+        };
+        let css = match point {
+            crate::layout::ProjectedPosition::Data(position) => {
+                resolve_panel(panel)?.project_position_css(position, x_axis, y_axis)?
+            }
+            crate::layout::ProjectedPosition::Text(position) => {
+                let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                    return Err(Error::Data(
+                        "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
+                            .into(),
+                    ));
+                };
+                if let (
+                    None,
+                    crate::text::position::Coordinate::Figure(fx),
+                    crate::text::position::Coordinate::Figure(fy),
+                ) = (panel, &x.0, &y.0)
+                {
+                    let css_x = self.original.left() + fx.get() * self.original.width();
+                    let css_y = self.original.top() + (1.0 - fy.get()) * self.original.height();
+                    if !css_x.is_finite() || !css_y.is_finite() {
+                        return Err(Error::Data(
+                            "projected placement coordinates are not finite".into(),
+                        ));
+                    }
+                    (css_x, css_y)
+                } else {
+                    resolve_panel(panel)?.project_text_coordinates_css(
+                        x,
+                        y,
+                        self.original,
+                        x_axis,
+                        y_axis,
+                    )?
+                }
+            }
+        };
         operation::checkpoint()?;
         Ok(css)
     }
@@ -190,7 +229,7 @@ impl FrozenComposition {
                     .transpose()?;
                 let content = item.prepare(
                     |reference| self.rect(reference),
-                    |point, panel| self.project_point(point, panel),
+                    |point, panel, x_axis, y_axis| self.project_point(point, panel, x_axis, y_axis),
                     parent_theme,
                     self.report(),
                     self.base_drawn_registry(),
@@ -546,7 +585,7 @@ pub(crate) fn append_slot_placements<'a>(
     items: impl IntoIterator<Item = (Placement, &'a crate::Theme)>,
 ) -> Result<crate::scene::RenderedScene> {
     prepare_scene(
-        FixedSource::Frozen(base),
+        FixedSource::frozen(base),
         items.into_iter().map(|(item, parent)| (item, Some(parent))),
         ComposeOptions::default(),
     )

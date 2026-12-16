@@ -299,6 +299,7 @@ fn capture_winning_panel_projections(
                 let metadata = crate::elements::projection::PanelProjectionMetadata::capture(
                     registered,
                     &plot.result.layout,
+                    plot.result.secondary_axes.clone(),
                 )?;
                 push_panel(
                     &mut panels,
@@ -507,6 +508,7 @@ pub(super) fn complete_plot_root<'src>(
             &mut registry.panels,
             &prepared_stage.operation(),
             false,
+            None,
         )?
     };
     if let PreparedComposition::Facets(topology) = &mut composition {

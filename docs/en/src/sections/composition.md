@@ -129,10 +129,13 @@ With a 320×240 image and a 320×180 frame, contain shows the complete
 fill, none and scale-down. Set `image_rendering="crisp-edges"` for nearest
 neighbor PNG sampling.
 
-A frozen Output retains its existing viewport and text geometry. Placing it
-does not expose its original internal axes as new Canvas scientific layers.
-SVG can preserve its text; PNG and outlined SVG use the same frozen glyphs.
-For external SVG text, read actual host substitutions from
+A frozen Output retains its existing viewport and text geometry. Placing it as
+fixed content, including inside a nested Canvas, does not expose its original
+internal axes or projections as new Canvas scientific layers. Fixed images and
+frozen content inside nested Canvases use the same frame sizing, clipping and
+picking contract; see `specs/05_LAYOUT_SYSTEM.md` for the shared nested-Canvas
+contract. SVG can preserve its text; PNG and outlined SVG use the same frozen
+glyphs. For external SVG text, read actual host substitutions from
 `out.image_font_substitutions()`. Unsupported device-specific color or effect
 conversion is reported when that output is requested.
 
@@ -158,22 +161,72 @@ comp = compose(out, [
 comp.svg("plate")
 ```
 
+`Text` and `TextPanel` can also be placed directly without a wrapper Canvas.
+A `Text` supplies only the body role, while `TextPanel` keeps both title and
+body. Standalone prose keeps the TextPanel body's own padding and does not add
+Canvas outer `root_padding`. Box placement without `fit` relayouts prose under
+the target constraints; explicit `fit` lays out the natural viewport first and
+then scales it.
+
+```python
+from lichtung_plot import Text
+from lichtung_plot.layout import TextPanel
+
+plate = out.compose([
+    Placement(Text("Recheck 2"), at=(24, 16)),
+    Placement(TextPanel("Note", "Wrapped body text"), box=(24, 44, 160, 72)),
+    Placement(TextPanel("Scaled", "Body"), box=(24, 132, 80, 30), fit="contain"),
+])
+```
+
+Rust uses `Placement::at(&Text::new("Recheck 2"), point)?` and
+`Placement::boxed(&TextPanel::new("Note", "Body")?, frame)?`; `compose` bases
+accept text directly as well.
+
 `PlacePoint.axes(x, y)` accepts independent axis components: an actual
 rectangle coordinate from `rect.x(f)`/`rect.y(f)`, or a finite CSS-pixel
 number. Mixed axes resolve against the same frozen base report before one
 optional signed CSS-pixel offset; two fixed numbers are equivalent to
-`PlacePoint.xy`. `PlacePoint.project(point, *, panel=None)` (Rust
-`PlacePoint::project`) projects a `DataPosition` or typed `(x, y)` pair on both
-axes—finite numbers, `str` categories, `date`, `Timestamp`/timezone-aware
-`datetime` (preserving nanoseconds and `fold`), `Duration`/`timedelta`, or
-explicit `DataCoordinate` (`key` for Boolean/integer/float/tuple raw keys and
-`key_series`/`category_series` for positioned series)—through the frozen base's
-winning scientific panel projection before `.offset(dx, dy)`. Ambiguous bare
-values (Booleans, tuples, naive `datetime`/`LocalTimestamp`, `timedelta64`)
-raise `TypeError` instead of being guessed; `projected_target` and
-`get_offset()` read back the declaration. `BoxTarget.corners` uses the same
-resolution for both corners, and recipe capture preserves fixed CSS-pixel
-scalars, pure fixed `xy` points, and typed projected declarations.
+`PlacePoint.xy`. `PlacePoint.project(point, *, panel=None, x_axis=None,
+y_axis=None)` (Rust `PlacePoint::project`) projects a `DataPosition` or typed
+`(x, y)` pair on both axes—finite numbers, `str` categories, `date`,
+`Timestamp`/timezone-aware `datetime` (preserving nanoseconds and `fold`),
+`Duration`/`timedelta`, or explicit `DataCoordinate` (`key` for
+Boolean/integer/float/tuple raw keys and `key_series`/`category_series` for
+positioned series)—through the frozen base's winning scientific panel
+projection before `.offset(dx, dy)`. It also accepts a `TextPosition` mixing
+`TextCoordinate.data`, `data_area_fraction`, and `figure_fraction`, forwarded
+to native projection; `TextPosition.corner` is rejected. `x_axis`/`y_axis`
+optionally select a non-default scientific component using `"x"`/`"y"` or an
+`AxisRef` (for example `AxisRef.secondary("top", 0)`); omitted axes use the
+primary axes, explicit selections must match that component's orientation and
+must be scientific (floating axes and fractions are rejected), and the
+read-only `.x_axis`/`.y_axis` properties return the explicit `AxisRef` or
+`None`. Projection uses the frozen panel's actual secondary independent,
+temporal or converted axis mapping and keeps only needed frozen transform
+callbacks alive while the output lives. Ambiguous bare values (Booleans,
+tuples, naive `datetime`/`LocalTimestamp`, `timedelta64`) raise `TypeError`
+instead of being guessed. `projected_target` returns `(TextPosition |
+DataPosition, PanelPath | None)` or `None`, and `get_offset()` reads
+`(dx, dy)`. `BoxTarget.corners` uses the same resolution for both corners, and
+recipe capture preserves fixed CSS-pixel scalars, pure fixed `xy` points, and
+typed projected declarations (`project = [x, y]` or `project = { x = ..., y =
+... }`, with non-default `x_axis`/`y_axis` siblings).
+
+```python
+from lichtung_plot.coordinates import DataCoordinate
+from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.text import TextCoordinate, TextPosition
+
+mixed = PlacePoint.project(
+    TextPosition.coordinates(
+        x=TextCoordinate.data(DataCoordinate.numeric(10.0)),
+        y=TextCoordinate.figure_fraction(0.25),  # fractions: positive y is up
+    ),
+    panel=PanelPath.root().panel("overview"),
+).offset(6.0, -4.0)
+target, panel = mixed.projected_target  # TextPosition and same PanelPath
+```
 
 Rust uses `out.compose([Placement::in_slot(&photo,0,1)?])?` or
 `composition::compose(&out, items)?`. A single Python placement may also

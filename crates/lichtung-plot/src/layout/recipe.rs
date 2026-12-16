@@ -7,6 +7,7 @@ use crate::{
     data::RawKey,
     elements::LayerSlot,
     recipe::codec::{array, array_items, choice, field, invalid, table, Codec},
+    text::TextPosition,
     Result,
 };
 
@@ -15,7 +16,8 @@ use crate::recipe::schema::{self as grammar, Schema};
 use super::{
     paint::{BoundaryRef, PaintBatchRef, PaintRole},
     place::{
-        Anchor, AxisPosition, BoxTarget, PlacePoint, PointTarget, RectAxisPosition, RectTarget,
+        Anchor, AxisPosition, BoxTarget, PlacePoint, PointTarget, ProjectedPosition,
+        RectAxisPosition, RectTarget,
     },
     report::{LayoutRole, Rect, RectRef, RefKind},
     FacetCell, Insets, MarginalRegion, PanelPath, PanelStep,
@@ -564,9 +566,14 @@ const POINT_AXES: &[grammar::Field] = &[
 
 const POINT_PROJECT: &[grammar::Field] = &[
     grammar::custom("project", true, |ctx| {
-        grammar::pair(ctx.reference::<DataCoordinate>())
+        grammar::one_of([
+            grammar::pair(ctx.reference::<DataCoordinate>()),
+            crate::recipe::text::coordinates_schema(ctx),
+        ])
     }),
     grammar::optional::<PanelPath>("panel"),
+    grammar::optional::<AxisRef>("x_axis"),
+    grammar::optional::<AxisRef>("y_axis"),
     grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
 ];
 
@@ -596,11 +603,32 @@ impl Codec for PlacePoint {
                 fields.insert("x", x.encode());
                 fields.insert("y", y.encode());
             }
-            PointTarget::Project { point, panel } => {
-                let coordinates = [point.get_x().clone(), point.get_y().clone()];
-                fields.insert("project", array(&coordinates));
+            PointTarget::Project {
+                point,
+                panel,
+                x_axis,
+                y_axis,
+            } => {
+                let encoded = match point {
+                    ProjectedPosition::Data(pos) => {
+                        let coordinates = [pos.get_x().clone(), pos.get_y().clone()];
+                        array(&coordinates)
+                    }
+                    ProjectedPosition::Text(pos) => pos.encode(),
+                };
+                fields.insert("project", encoded);
                 if let Some(p) = panel {
                     fields.insert("panel", p.encode());
+                }
+                if let Some(axis) = x_axis {
+                    if axis != &AxisRef::X {
+                        fields.insert("x_axis", axis.encode());
+                    }
+                }
+                if let Some(axis) = y_axis {
+                    if axis != &AxisRef::Y {
+                        fields.insert("y_axis", axis.encode());
+                    }
                 }
             }
         }
@@ -617,7 +645,9 @@ impl Codec for PlacePoint {
         }
         let fields = table(
             item,
-            &["xy", "on", "anchor", "x", "y", "project", "panel", "offset"],
+            &[
+                "xy", "on", "anchor", "x", "y", "project", "panel", "x_axis", "y_axis", "offset",
+            ],
         )?;
         let point = if let Some(xy) = fields.get("xy") {
             grammar::record_fields(item, POINT_XY)?;
@@ -631,10 +661,20 @@ impl Codec for PlacePoint {
             )
         } else if let Some(proj) = fields.get("project") {
             grammar::record_fields(item, POINT_PROJECT)?;
-            let [x, y] = exact_pair::<DataCoordinate>(proj)?;
-            let mut p = Self::project(DataPosition::new(x, y))?;
+            let mut p = if proj.is_array() {
+                let [x, y] = exact_pair::<DataCoordinate>(proj)?;
+                Self::project(DataPosition::new(x, y))?
+            } else {
+                Self::project(TextPosition::decode(proj, None)?)?
+            };
             if let Some(panel) = field::<Option<PanelPath>>(fields, "panel", Some(None))? {
                 p = p.panel(panel)?;
+            }
+            if let Some(axis) = field::<Option<AxisRef>>(fields, "x_axis", Some(None))? {
+                p = p.x_axis(axis)?;
+            }
+            if let Some(axis) = field::<Option<AxisRef>>(fields, "y_axis", Some(None))? {
+                p = p.y_axis(axis)?;
             }
             p
         } else {

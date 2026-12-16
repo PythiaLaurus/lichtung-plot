@@ -11,3 +11,4 @@ mod canvases;
 mod composites;
 mod foundations;
 mod free_panels;
+mod text;

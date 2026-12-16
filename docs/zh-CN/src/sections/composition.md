@@ -107,8 +107,10 @@ cover 配合 bottom 保持 320×240，只裁去顶部 60 像素。
 其余装框方式是 fill、none、scale-down。
 `image_rendering="crisp-edges"` 使直接 PNG 采样使用最近邻。
 
-已有定稿 Output 保留其真实视口及文字几何；作为内容放置时不把原图内部轴
-变成新 Canvas 的科学层。SVG 可以保留文字，轮廓 SVG 和 PNG 共用冻结字形。
+已有定稿 Output 保留其真实视口及文字几何；作为固定内容放置时（包括位于嵌套
+Canvas 内），不把旧图内部轴或投影变成新 Canvas 的科学层。嵌套固定图像与
+冻结内容沿用同一装框、裁剪与拾取契约；共享嵌套 Canvas 契约见
+`specs/05_LAYOUT_SYSTEM.md`。SVG 可以保留文字，轮廓 SVG 和 PNG 共用冻结字形。
 外来 SVG 文字实际选用的替代字体可通过
 `out.image_font_substitutions()` 读回。某一设备确实不能忠实转换的色彩或效果，
 在请求该输出时报告。
@@ -134,18 +136,64 @@ comp = compose(out, [
 comp.svg("plate")
 ```
 
+`Text` 和 `TextPanel` 也可直接放置，无需内部包装 Canvas。
+`Text` 只使用正文角色，`TextPanel` 保留标题和正文两部分。
+独立的单段文字只保留 TextPanel 自身正文内边距（body padding），不借用 Canvas
+外层 `root_padding`。`box` 未显式给 `fit` 时按目标约束重排正文；显式 `fit`
+先按自然视口布局，再整体缩放。
+
+```python
+from lichtung_plot import Text
+from lichtung_plot.layout import TextPanel
+
+plate = out.compose([
+    Placement(Text("复核 2"), at=(24, 16)),
+    Placement(TextPanel("说明", "自动换行的正文"), box=(24, 44, 160, 72)),
+    Placement(TextPanel("缩放", "正文"), box=(24, 132, 80, 30), fit="contain"),
+])
+```
+
+Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
+`Placement::boxed(&TextPanel::new("说明", "正文")?, frame)?`；`compose`
+基图同样直接接收文字。
+
 `PlacePoint.axes(x, y)` 的两个分量可各自取自实际矩形坐标
 `rect.x(f)`／`rect.y(f)` 或有限 CSS px 数值。混合分量在同一冻结基图报告上
 解析后统一加一次有符号 CSS px 偏移；双固定数值等价于 `PlacePoint.xy`。
-`PlacePoint.project(point, *, panel=None)`（Rust `PlacePoint::project`）在两维上接受
-`DataPosition` 或类型化 `(x, y)` 二元组——有限数值、字符串类别、`date`、
-`Timestamp`／带时区 `datetime`（保留纳秒与 `fold`）、`Duration`／`timedelta`
-或显式 `DataCoordinate`（布尔／整数／浮点／元组原键用 `key`，定位系列用
-`key_series`／`category_series`）——沿冻结基图实际科学面板投影解析后再加
-`.offset(dx, dy)`。歧义裸值（布尔、元组、无时区 `datetime`／`LocalTimestamp`、
-`timedelta64`）抛出 `TypeError` 而不猜测；`projected_target` 与 `get_offset()`
-读回原声明。`BoxTarget.corners` 的两个角点走同一解析路径；配方捕获保留固定
-CSS px 标量、双固定 `xy` 点及类型化投影声明。
+`PlacePoint.project(point, *, panel=None, x_axis=None, y_axis=None)`（Rust
+`PlacePoint::project`）在两维上接受 `DataPosition` 或类型化 `(x, y)` 二元组——
+有限数值、字符串类别、`date`、`Timestamp`／带时区 `datetime`（保留纳秒与
+`fold`）、`Duration`／`timedelta` 或显式 `DataCoordinate`（布尔／整数／浮点／
+元组原键用 `key`，定位系列用 `key_series`／`category_series`）——沿冻结基图
+实际科学面板投影解析后再加 `.offset(dx, dy)`。它也接受混合
+`TextCoordinate.data`、`data_area_fraction` 与 `figure_fraction` 的
+`TextPosition`，直接转交原生投影；`TextPosition.corner` 会被拒绝。
+`x_axis`／`y_axis` 可用 `"x"`／`"y"` 或 `AxisRef`（例如
+`AxisRef.secondary("top", 0)`）选择非默认科学分量；省略时使用主轴，显式
+选择须与该分量方向匹配且属于科学轴（浮动轴及比例分量会被拒绝），只读属性
+`.x_axis`／`.y_axis` 返回显式 `AxisRef` 或 `None`。投影使用冻结面板的真实次轴
+独立、时间或换算映射，并在 Output 存活期间仅保活所需的冻结变换回调。歧义裸值
+（布尔、元组、无时区 `datetime`／`LocalTimestamp`、`timedelta64`）抛出
+`TypeError` 而不猜测。`projected_target` 返回 `(TextPosition | DataPosition,
+PanelPath | None)` 或 `None`，`get_offset()` 读回 `(dx, dy)`。`BoxTarget.corners`
+的两个角点走同一解析路径；配方捕获保留固定 CSS px 标量、双固定 `xy` 点及
+类型化投影声明（`project = [x, y]` 或 `project = { x = ..., y = ... }`，非默认
+轴以同级 `x_axis`／`y_axis` 保存）。
+
+```python
+from lichtung_plot.coordinates import DataCoordinate
+from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.text import TextCoordinate, TextPosition
+
+mixed = PlacePoint.project(
+    TextPosition.coordinates(
+        x=TextCoordinate.data(DataCoordinate.numeric(10.0)),
+        y=TextCoordinate.figure_fraction(0.25),  # fraction 的 y 正方向向上
+    ),
+    panel=PanelPath.root().panel("overview"),
+).offset(6.0, -4.0)
+target, panel = mixed.projected_target  # TextPosition 与同一 PanelPath
+```
 
 Rust 可用 `out.compose([Placement::in_slot(&photo,0,1)?])?` 或
 `composition::compose(&out, items)?`。Python 单项也可写

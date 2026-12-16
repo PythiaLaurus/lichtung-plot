@@ -244,9 +244,10 @@ impl PreparedGuide {
         let mut sections: Vec<Section> = Vec::new();
         let mut primary: Option<(PrimaryTitleIdentity, Arc<crate::Text>)> = None;
         let mut counts = GuideCounts::default();
-        let mut continuous: Option<Arc<super::super::descriptor::ContinuousDescriptor>> = None;
+        let mut continuous = ContinuousMerge::default();
         let mut alpha = Vec::new();
         for guide in guides {
+            crate::operation::check()?;
             if composition.is_some_and(|expected| expected != guide.composition) {
                 return Err(incompatible(context));
             }
@@ -269,19 +270,7 @@ impl PreparedGuide {
                     continue;
                 }
                 if let GuideSectionBody::ContinuousColor(color) = &section.body {
-                    match &mut continuous {
-                        Some(existing) => {
-                            if existing.as_ref() != color.as_ref() {
-                                return Err(incompatible(context));
-                            }
-                            if existing.channel != color.channel && existing.channel.is_some() {
-                                let mut merged = color.as_ref().clone();
-                                merged.channel = None;
-                                *existing = Arc::new(merged);
-                            }
-                        }
-                        None => continuous = Some(Arc::clone(color)),
-                    }
+                    continuous.push(color, context)?;
                     continue;
                 }
                 let title = section
@@ -303,6 +292,7 @@ impl PreparedGuide {
                 }
             }
         }
+        let continuous = continuous.finish()?;
         let Some(composition) = composition else {
             return Ok(None);
         };
@@ -330,6 +320,59 @@ impl PreparedGuide {
             section.title = title;
         }
         finish(composition, sections, continuous, alpha, counts, order).map(Some)
+    }
+}
+
+#[derive(Default)]
+struct ContinuousMerge {
+    descriptor: Option<Arc<super::super::descriptor::ContinuousDescriptor>>,
+    sources: Vec<super::super::descriptor::ContinuousGuideSource>,
+    mixed_channel: bool,
+}
+
+impl ContinuousMerge {
+    fn push(
+        &mut self,
+        color: &Arc<super::super::descriptor::ContinuousDescriptor>,
+        context: &str,
+    ) -> Result<()> {
+        match &mut self.descriptor {
+            Some(existing) => {
+                if existing.as_ref() != color.as_ref() {
+                    return Err(incompatible(context));
+                }
+                if existing.channel != color.channel {
+                    self.mixed_channel = true;
+                }
+                if self.sources.is_empty() && !existing.sources.is_empty() {
+                    crate::data::source::reserve_source(&mut self.sources, existing.sources.len())?;
+                    self.sources.extend(existing.sources.iter().cloned());
+                }
+                if !color.sources.is_empty() {
+                    crate::data::source::reserve_source(&mut self.sources, color.sources.len())?;
+                    self.sources.extend(color.sources.iter().cloned());
+                }
+            }
+            None => self.descriptor = Some(Arc::clone(color)),
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Option<Arc<super::super::descriptor::ContinuousDescriptor>>> {
+        let Some(existing) = self.descriptor else {
+            return Ok(None);
+        };
+        if !self.mixed_channel && self.sources.is_empty() {
+            return Ok(Some(existing));
+        }
+        let mut merged = existing.as_ref().clone();
+        if self.mixed_channel {
+            merged.channel = None;
+        }
+        if !self.sources.is_empty() {
+            merged.sources = shared_slice(self.sources)?;
+        }
+        crate::data::source::source_arc(merged).map(Some)
     }
 }
 
