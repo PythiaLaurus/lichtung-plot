@@ -178,6 +178,20 @@ Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
 `Placement::boxed(&TextPanel::new("说明", "正文")?, frame)?`；`compose`
 基图同样直接接收文字。
 
+`Placement(..., projection_from=path)` 借链首基图上这一实际冻结板；显式给另一份
+`Output` 用 `projection_from=(src_out, path)`（Rust
+`.projection_from((&src_out, path))`），按该定稿自己的真实绘图区、方向、尺度、
+断区、类别与时间映射独立解析投影，只准备新增的 authored `Element`／`Layer` 或
+`read_element` `Primary` 层，不拷贝旧表、不重训或重绘供方，也不执行该声明的
+私有尺度、标题或定位器。供方与目标的同名根级／子级面板路径各自独立解析。成品
+`ImageAsset` 底图也可在明确给出目标框或点时使用明给的外源板放置新声明；目标
+`PlacePoint.project` 与矩形引用仍只查链首基图。authored 数据轴绑定在准备前按
+供方冻结的数值、具体时间或类别轴类型及原类别键校验：不匹配或未知的现存键在
+准备前拒绝，本来就缺失的观测仍可跳过，仅用一轴的角色只校验实际使用的轴。被选
+供方板的必要转换回调由 Placement 及持有者在存活期间保留，冻结后的输出与
+Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和冻结片段拒绝
+`projection_from`；现阶段配方捕获显式拒绝外源供方，不丢弃该供方。
+
 独立的 `Legend::groups`、`LegendGroup`（含色条）、`LegendEntry` 和
 `LegendSymbol` 也可直接放置，无需内部包装 Canvas。它们复用原生指南准备、
 `GuidePanel` 测量、指南字体普查、真实键框，以及不带 Canvas 外层留白或伪标题的

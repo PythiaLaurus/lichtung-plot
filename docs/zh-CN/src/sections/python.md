@@ -74,13 +74,13 @@ Canvas。有名与无名自由板可与 grid／split 同画面使用；`Output.l
 绑定所属子网格（默认根网格，支持 `PanelPath`、`(row, column)` 或面板名，
 含规范自由板路径），并可直接传入 `LayoutReport.rect`、
 `Placement(..., slot=/box=)`、`Canvas.panel(Placement)` 与 `Output.compose`。
-嵌套 Canvas 各级支持独立轴、借用轴、Plot `GridLines`、固定图像与冻结内容，
-沿用同一原生管线。单步借用名称只在声明所在层级解析，绝不回退到外层
+嵌套 Canvas 各级支持独立轴、借用轴、Plot `GridLines` 与本地 `Element` 边轨组件、
+固定图像与冻结内容，沿用同一原生管线。单步借用名称只在声明所在层级解析，绝不回退到外层
 Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与冻结内容保留
 自身画框，不把旧图内部轴或投影变成外层 Canvas 的图层。共享嵌套 Canvas
 契约与其余明确拒绝项见 `specs/05_LAYOUT_SYSTEM.md`。
 
-`Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
+`Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合，也可为作为 Plot 组件边轨附加的根 `Element.group` 附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
 上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。非组元素、嵌套响应组、`PathText`、嵌套文字、Plot 图层／叠加、`LegendSymbol.build` 与配方均显式拒绝响应组。
 
 `coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
@@ -99,6 +99,33 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 `plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`
 按声明顺序读回存活组件。它们走原生网格线通路：不支持的目标与类型报告原生错误，
 回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
+
+`plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`
+边轨（静态几何、本地文字或根响应组），并返回同一 Plot。裸元素必须明给
+`side`（`"bottom"`、`"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负
+CSS 像素净空（默认 0）；显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝
+`side`／`gap`，不支持的元素或目标报告原生错误。附加时经原生 `Plot::component`／
+`component_with` 快照声明与真实回调根（包括根组上自定义 `layout.ComponentLayout`
+回调），不另建 Python 影子布局；失败附加保持已有组件与根不变。
+`plot.get_components()` 按声明顺序读回 `layout.PlotComponent` 快照视图，只读属性
+`side`、`gap` 与 `get_element()`／`get_grid_lines()` 分别读取对应声明；把视图
+再传给 `plot.component(view)` 会保留 Element 的 side／gap 与 GridLines 断轴；
+在 Element 读回视图上只给 `side` 或只给 `gap` 时保留另一项携带的选项，同时给
+两项才同时覆盖。`plot.get_grid_lines()` 仍只按序返回网格线声明。
+回调根由真实 Plot／Canvas、副本、读回视图与快照访问器保活，随 GC 释放，并保持
+原生重入与原始 Python 异常语义。浮放组件及其他组件类型尚不属于此 Python API。
+
+```python
+from lichtung_plot import Element, scatter
+from lichtung_plot.layout import BadgeLayout
+
+rail = Element.group([Element.rect(0.0, 0.0, 12.0, 8.0)]).layout(BadgeLayout())
+plot = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(rail, side="right", gap=4.0)
+view = plot.get_components()[0]
+assert view.side == "right" and view.gap == 4.0
+copy = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(view)
+```
+
 `guides.Legend.groups([...])`
 将多个独立 `LegendGroup` 区段叠放在同一面板。
 `plot.legend_content(prepend=..., append=..., edit=...)`／`canvas.legend_content(...)`

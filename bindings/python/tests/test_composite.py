@@ -343,6 +343,65 @@ def test_projected_text_position_passes_through_and_reads_back_original():
         PlacePoint.project(TextPosition.corner("top_left"))
 
 
+def test_external_output_projection_supplier_keeps_only_needed_callbacks_until_frozen():
+    from lichtung_plot import Color, Element, Layer
+    from lichtung_plot.coordinates import AxisScale
+    from lichtung_plot.layout import PanelPath
+
+    failure = ValueError("supplier rejected")
+    state = {"fail": False}
+    calls = []
+
+    def make_supplier():
+        def x(v):
+            calls.append(v)
+            if state["fail"]:
+                raise failure
+            return v * v
+
+        def other(v):
+            return v + 1.
+
+        chart = (scatter(x=[1., 10.], y=[1., 100.])
+                 .x_limits(1., 10.).y_limits(0., 100.).x_reversed()
+                 .x_scale(AxisScale.function(x, lambda v: v ** 0.5)))
+        other_plot = scatter(x=[2., 3.], y=[0., 4.]).x_scale(
+            AxisScale.function(other, lambda v: v - 1.))
+        src = (Canvas.grid(1, 2).size(1380, 620)
+               .panel(0, 0, Canvas.grid(1, 1).panel(0, 0, chart).name_panel(0, 0, "survey"))
+               .name_panel(0, 0, "ref")
+               .panel(0, 1, other_plot).name_panel(0, 1, "survey").render())
+        return src, weakref.ref(x), weakref.ref(other)
+
+    src, x_ref, other_ref = make_supplier()
+    path = PanelPath.root().panel("ref").panel("survey")
+    layer = Layer([Element.point()], x=[2.], y=[20.], point_color=Color(235, 7, 91))
+    placed = Placement(layer, box=(31., 39., 594., 360.),
+                       projection_from=(src, path), fit="fill")
+    del src
+    gc.collect()
+    assert x_ref() is not None and other_ref() is None
+    paper = ImageAsset.from_svg_bytes(
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="780" height="480">'
+        b'<rect width="780" height="480" fill="lime"/></svg>')
+    state["fail"] = True
+    try:
+        paper.compose([placed])
+    except ValueError as error:
+        assert error is failure
+    else:
+        raise AssertionError("supplier exception did not propagate")
+    failure.__traceback__ = None
+    state["fail"] = False
+    out = paper.compose([placed])
+    del placed
+    gc.collect()
+    assert x_ref() is None
+    calls.clear()
+    assert out.encode("svg")
+    assert calls == []
+
+
 def test_direct_text_and_text_panel_compose_bind_and_recipe(tmp_path):
     import lichtung_plot as lp
     from lichtung_plot.layout import PanelPath, TextPanel

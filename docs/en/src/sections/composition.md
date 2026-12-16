@@ -207,6 +207,27 @@ Rust uses `Placement::at(&Text::new("Recheck 2"), point)?` and
 `Placement::boxed(&TextPanel::new("Note", "Body")?, frame)?`; `compose` bases
 accept text directly as well.
 
+`Placement(..., projection_from=path)` borrows the named frozen panel on the
+composition's first base; pass `projection_from=(src_out, path)` (Rust
+`.projection_from((&src_out, path))`) to use another frozen `Output`'s actual
+panel projection independently. The supplier's real plot area, directions,
+scales, breaks, categories and temporal mapping prepare only the new authored
+`Element`/`Layer` or `read_element` `Primary` layer, without copying old tables,
+re-rendering the supplier, or running that declaration's private scales, titles
+or locators. Supplier and target panel paths resolve independently, including
+root and child panels with the same name. A flat `ImageAsset` base can accept
+such a new declaration with an explicit box or point; target
+`PlacePoint.project` and rectangle references still resolve only against the
+first base. Authored data-axis bindings are prevalidated against the supplier's
+frozen numeric, exact temporal or categorical kind and original category keys:
+mismatches and unknown present keys fail before preparation, missing
+observations stay skippable, and one-axis roles validate only their used axis.
+Callbacks needed by the selected supplier panel remain
+alive for the placement or its holder, and frozen outputs/composites release
+unused external roots. Fixed images, text, plots, canvases and frozen fragments
+reject `projection_from`; recipe capture currently rejects an external supplier
+explicitly instead of dropping it.
+
 Independent authored `Legend::groups`, `LegendGroup` (including colorbars),
 `LegendEntry` and `LegendSymbol` values can be placed directly without a
 wrapper Canvas too. They reuse native guide preparation, `GuidePanel`

@@ -46,6 +46,7 @@ mod dependencies;
 pub(crate) mod element_panel;
 pub(crate) mod guide_panel;
 mod placement;
+pub(crate) mod standalone_axis;
 pub(crate) use placement::Placements;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
@@ -1248,7 +1249,7 @@ impl Canvas {
     /// A free canvas owns no grid cells (`slots()` is empty and grid-only
     /// operations reject explicitly, including reserved-slot placement borrows).
     /// Free panels are added with [`Self::panel_at`] or [`Self::place_panel_at`]
-    /// and paint in declaration order inside their declared rectangles. An
+    /// and paint in current free-panel order (initially declaration order). An
     /// explicitly sized free canvas may also consist only of actual
     /// point/box [`Self::panel_placement`] content; this creates no grid cells,
     /// reservations, or free-panel declarations, while an empty free canvas
@@ -1776,7 +1777,7 @@ impl Canvas {
     }
 
     /// Replace the declared [`crate::layout::LayoutRect`] of an existing free panel
-    /// without changing its content, identity, or declaration stacking order.
+    /// without changing its content, identity, or current paint order.
     pub fn set_rect(
         mut self,
         path: impl Into<PanelPath>,
@@ -1799,7 +1800,302 @@ impl Canvas {
         Arc::make_mut(&mut self.placements).set_free_rect(&path, rect)
     }
 
-    /// Read declared free panels in declaration stacking order.
+    /// Move one or more same-level free panels in stable paint order.
+    ///
+    /// Batch targets retain their current relative order. [`crate::layout::PanelOrder::Above`]
+    /// places them at the top, [`crate::layout::PanelOrder::Below`] at the bottom, and
+    /// `before`/`after` place them around a current-level free-panel anchor. Duplicate
+    /// targets, anchors in the batch, self-anchors, missing, non-free, or cross-level
+    /// selectors are rejected before commit.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "ergonomic public builder signature accepts PanelOrder by value"
+    )]
+    pub fn move_free_panels<P: Into<PanelPath>>(
+        mut self,
+        paths: impl IntoIterator<Item = P>,
+        order: crate::layout::PanelOrder,
+    ) -> Result<Self, Error> {
+        let orders = self
+            .placements
+            .resolve_free_batch(paths.into_iter().map(Into::into))?;
+        let placements = Arc::make_mut(&mut self.placements);
+        if let Some(mapping) = placements.move_free(&orders, &order)? {
+            self.remap_range_groups(|order| mapping.get(order).copied())?;
+        }
+        Ok(self)
+    }
+
+    /// Remove one or more same-level free panels atomically.
+    ///
+    /// Canonical `Free(id)` addresses remain unique and are never reused; removing
+    /// a panel that still backs an explicit Canvas axis, legend, range group, scale
+    /// group, or another panel's live scientific reference is rejected before commit.
+    pub fn remove_free_panels<P: Into<PanelPath>>(
+        mut self,
+        paths: impl IntoIterator<Item = P>,
+    ) -> Result<Self, Error> {
+        let orders = self
+            .placements
+            .resolve_free_batch(paths.into_iter().map(Into::into))?;
+        if orders.is_empty() {
+            return Ok(self);
+        }
+        self.validate_free_panel_dependents(&orders)?;
+        let placements = Arc::make_mut(&mut self.placements);
+        let mapping = placements.remove_free(&orders)?;
+        self.remap_range_groups(|order| mapping.get(order).copied().flatten())?;
+        Ok(self)
+    }
+
+    /// Replace one same-level free panel's content while preserving its canonical
+    /// path, name, rectangle, order, and untouched siblings.
+    ///
+    /// The replacement receives a new mount identity, so references to the old
+    /// content do not follow the new declaration. Replacing a panel that still
+    /// backs an explicit Canvas dependency is rejected before commit.
+    pub fn replace_free_panel(
+        mut self,
+        path: impl Into<PanelPath>,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
+    ) -> Result<Self, Error> {
+        let path = path.into();
+        let order = self.placements.resolve_free_order(&path)?;
+        self.validate_free_panel_dependents(&[order])?;
+        let payload = item.try_into().map_err(Into::into)?.0;
+        if let placement::Payload::Axis(axis) = &payload {
+            axis.category_ticks(self.labels.as_ref())?;
+        }
+        let placements = Arc::make_mut(&mut self.placements);
+        placements.replace_free_order(order, payload)?;
+        Ok(self)
+    }
+
+    fn remap_range_groups(
+        &mut self,
+        free_mapping: impl Fn(usize) -> Option<usize>,
+    ) -> Result<(), Error> {
+        let grid_len = self.placements.grid_len();
+        let remap = |member: usize| -> Result<usize, Error> {
+            if member < grid_len {
+                return Ok(member);
+            }
+            free_mapping(member - grid_len)
+                .and_then(|order| grid_len.checked_add(order))
+                .ok_or_else(|| {
+                    Error::Data("Canvas range group references a removed free panel".into())
+                })
+        };
+        for group in &mut self.x_range_groups {
+            for member in group {
+                *member = remap(*member)?;
+            }
+        }
+        for (_, _, group) in &mut self.extra_range_groups {
+            for member in group {
+                *member = remap(*member)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn free_reference_target(&self, path: &PanelPath, targets: &[usize]) -> Option<usize> {
+        let step = path.steps().first()?;
+        let index = self.placements.resolve_step(step).ok()?;
+        targets.binary_search(&index).ok().map(|_| index)
+    }
+
+    fn element_reference_target(
+        &self,
+        reference: &crate::elements::ElementRef,
+        targets: &[usize],
+    ) -> Option<usize> {
+        if reference.root_id() != &self.placements.root_id {
+            return None;
+        }
+        let index = self.free_reference_target(reference.panel(), targets)?;
+        let owner = self.placements.owner_identity(index)?;
+        let nested = reference
+            .ancestors()
+            .as_slice()
+            .iter()
+            .any(|ancestor| ancestor == owner);
+        (reference.placement_id() == owner || nested).then_some(index)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates every live Canvas dependency declaration before a free-panel removal or replacement"
+    )]
+    fn validate_free_panel_dependents(&self, orders: &[usize]) -> Result<(), Error> {
+        let grid_len = self.placements.grid_len();
+        let mut targets = Vec::new();
+        crate::data::source::reserve_source(&mut targets, orders.len())?;
+        for &order in orders {
+            let index = grid_len
+                .checked_add(order)
+                .ok_or_else(|| Error::Render("Canvas free panel index overflowed".into()))?;
+            if index >= self.placements.len() {
+                return Err(Error::Render(
+                    "Canvas free panel dependency target is out of bounds".into(),
+                ));
+            }
+            targets.push(index);
+        }
+        let fail = |index: usize, dependency: String| {
+            Error::Data(
+                format!(
+                    "cannot remove or replace free panel {}: it is required by {dependency}",
+                    self.placements.owner_label(index)
+                )
+                .into(),
+            )
+        };
+        for (group_index, group) in self.x_range_groups.iter().enumerate() {
+            crate::operation::check()?;
+            for &member in group {
+                if targets.binary_search(&member).is_ok() {
+                    return Err(fail(member, format!("Canvas x range group {group_index}")));
+                }
+            }
+        }
+        for (axis, _, group) in &self.extra_range_groups {
+            crate::operation::check()?;
+            for &member in group {
+                if targets.binary_search(&member).is_ok() {
+                    return Err(fail(member, format!("Canvas {axis:?} range group")));
+                }
+            }
+        }
+        for (group_index, group) in self.scale_groups.iter().enumerate() {
+            crate::operation::check()?;
+            for member in &group.members {
+                if let Some(index) = self.free_reference_target(member.panel(), &targets) {
+                    return Err(fail(index, format!("Canvas scale group {group_index}")));
+                }
+            }
+        }
+        crate::operation::check()?;
+        let mut legend_dependency = None;
+        self.legend_content.visit_native_refs(&mut |reference| {
+            if legend_dependency.is_none() {
+                if let Some(path) = reference.owner_path() {
+                    legend_dependency = self.free_reference_target(path, &targets);
+                }
+            }
+        });
+        if let Some(index) = legend_dependency {
+            return Err(fail(index, "Canvas legend content native reference".into()));
+        }
+        let mut implicit_unique_source = false;
+        for placement in self.slot_placements.iter() {
+            crate::operation::check()?;
+            if let Some((owner, _, _)) = placement.editable_target_borrow()? {
+                if let Some(index) = self.free_reference_target(owner, &targets) {
+                    return Err(fail(index, "floating reserved-slot placement".into()));
+                }
+            }
+            if let Some(path) = placement.projection_from_path() {
+                if let Some(index) = self.free_reference_target(path, &targets) {
+                    return Err(fail(
+                        index,
+                        format!("projection_from({path:?}) at floating reserved-slot placement"),
+                    ));
+                }
+            }
+            if let Some(reference) = placement.live_element_ref() {
+                if let Some(index) = self.element_reference_target(reference, &targets) {
+                    return Err(fail(
+                        index,
+                        "ElementRef at floating reserved-slot placement".into(),
+                    ));
+                }
+            }
+            if placement.projection_from_path().is_none()
+                && placement.borrows_unique_base_projection()
+            {
+                implicit_unique_source = true;
+            }
+        }
+        if implicit_unique_source {
+            if let Some(path) = self.unique_plot_panel_path()? {
+                if let Some(index) = self.free_reference_target(&path, &targets) {
+                    return Err(fail(
+                        index,
+                        format!(
+                            "implicit unique-panel projection at floating reserved-slot placement ({path:?})"
+                        ),
+                    ));
+                }
+            }
+        }
+        for index in 0..self.placements.len() {
+            crate::operation::check()?;
+            if targets.binary_search(&index).is_ok() {
+                continue;
+            }
+            let Some(payload) = self.placements.payload(index) else {
+                continue;
+            };
+            match payload {
+                placement::Payload::Plot(plot) => {
+                    for (grid_index, grid) in plot.grid_lines_spec().iter().enumerate() {
+                        let Some(reference) = grid.get_axis().borrowed_ref() else {
+                            continue;
+                        };
+                        if reference.path.steps().is_empty() {
+                            continue;
+                        }
+                        if let Some(target) = self.free_reference_target(&reference.path, &targets)
+                        {
+                            return Err(fail(
+                                target,
+                                format!(
+                                    "GridLines[{grid_index}] Axis::from_panel({:?}, {:?}) on Plot at {}",
+                                    reference.path,
+                                    reference.axis,
+                                    self.placements.owner_label(index)
+                                ),
+                            ));
+                        }
+                    }
+                }
+                placement::Payload::Axis(axis) => {
+                    if let Some(reference) = axis.borrowed_ref() {
+                        if let Some(target) = self.free_reference_target(&reference.path, &targets)
+                        {
+                            return Err(fail(
+                                target,
+                                format!(
+                                    "Axis::from_panel({:?}, {:?}) at {}",
+                                    reference.path,
+                                    reference.axis,
+                                    self.placements.owner_label(index)
+                                ),
+                            ));
+                        }
+                    }
+                }
+                placement::Payload::Legend(legend) => {
+                    if let crate::guides::LegendSource::Panel(path) = legend.source() {
+                        if let Some(target) = self.free_reference_target(path, &targets) {
+                            return Err(fail(
+                                target,
+                                format!(
+                                    "Legend::from_panel({path:?}) at {}",
+                                    self.placements.owner_label(index)
+                                ),
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Read declared free panels in current paint and stacking order.
     #[must_use]
     pub fn free_panels(&self) -> Vec<crate::layout::FreePanel> {
         self.placements.free_panels().collect()
@@ -4346,6 +4642,7 @@ impl Canvas {
             RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
         };
         let builds = scope.root.operation.legend_builds.clone();
+        crate::data::source::reserve_source(&mut prepared, self.slot_placements.len())?;
         let raw_origin = (
             content_box.x0,
             context.report.viewport().height() - content_box.y1,
@@ -4391,7 +4688,7 @@ impl Canvas {
                         }
                     })
             };
-            let guard = if placement.needs_drawn_entries() {
+            let guard = if placement.live_element_ref().is_some() {
                 Some(
                     scope
                         .root
@@ -4437,7 +4734,6 @@ impl Canvas {
             } else {
                 PaintRole::ImagePanel
             };
-            crate::data::source::reserve_source(&mut prepared, 1)?;
             prepared.push(PreparedCanvasSlotPlacement {
                 owner,
                 role,
@@ -6802,7 +7098,7 @@ impl Canvas {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "preserves exact grid z-order and paints free panels in declaration order with clipping"
+        reason = "preserves exact grid z-order and paints free panels in current order with clipping"
     )]
     fn render_canvas_body(
         &self,
@@ -7282,7 +7578,7 @@ pub(crate) fn draw_text_panel(
 }
 
 /// Clips every semantic paint batch of one free panel to its assigned box and
-/// keeps panel surfaces and grid layers inline in declaration stacking order.
+/// keeps panel surfaces and grid layers inline in current free-panel paint order.
 struct FreePanelBackend<'a> {
     inner: &'a mut dyn Backend,
     clip: PixelRect,
