@@ -399,20 +399,19 @@ pub(crate) fn prepare_plot_intrinsics_for_insets(
             .filter(|(id, _)| id == &level.plot_id)
             .map(|(_, value)| value)
             .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
+        let request = TextRequestContext::new(&registered.appearance, text);
+        let inputs = crate::orchestrator::root::PlotIntrinsicInputs {
+            registered,
+            request,
+            operation,
+            diagnostic_scope: registered.scope.render_name.as_deref(),
+            y_visible: registered.policy.axis_text.tick_labels[1],
+        };
+        crate::orchestrator::root::prepare_plot_rail_intrinsics(intrinsic, &inputs)?;
         if registered.axes.coordinate().is_none() {
             continue;
         }
-        let request = TextRequestContext::new(&registered.appearance, text);
-        crate::orchestrator::root::prepare_plot_intrinsics(
-            intrinsic,
-            &crate::orchestrator::root::PlotIntrinsicInputs {
-                registered,
-                request,
-                operation,
-                diagnostic_scope: registered.scope.render_name.as_deref(),
-                y_visible: registered.policy.axis_text.tick_labels[1],
-            },
-        )?;
+        crate::orchestrator::root::prepare_plot_intrinsics(intrinsic, &inputs)?;
     }
     Ok(())
 }

@@ -50,7 +50,8 @@ impl Canvas {
                 || matches!(
                     plot.kind(),
                     crate::plots::PlotKind::Matrix | crate::plots::PlotKind::Marginal
-                );
+                )
+                || !plot.insets_spec().is_empty();
             if special || unique.is_some() {
                 unique = None;
                 return Ok(false);
