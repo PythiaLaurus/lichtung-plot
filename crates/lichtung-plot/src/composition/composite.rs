@@ -59,7 +59,7 @@ pub(crate) struct FrozenComposition {
 impl FrozenComposition {
     fn new(source: FixedSource) -> Result<Self> {
         let (base, original) = match source {
-            FixedSource::Frozen(output) => {
+            FixedSource::Frozen { output, .. } => {
                 if let Some(composition) = output.scene().composition() {
                     return Ok(composition.clone());
                 }
@@ -585,7 +585,7 @@ pub(crate) fn append_slot_placements<'a>(
     items: impl IntoIterator<Item = (Placement, &'a crate::Theme)>,
 ) -> Result<crate::scene::RenderedScene> {
     prepare_scene(
-        FixedSource::Frozen(base),
+        FixedSource::frozen(base),
         items.into_iter().map(|(item, parent)| (item, Some(parent))),
         ComposeOptions::default(),
     )

@@ -165,6 +165,94 @@ fn unknown_svg_ink_needs_the_final_union_of_visible_placements() -> lichtung_plo
 }
 
 #[test]
+fn responsive_element_group_placements_layout_and_freeze_through_placement(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::Path2D,
+        errors::{AddressRole, DiagnosticKind, FitKind},
+        layout::BadgeLayout,
+        Color, Element,
+    };
+    let badge = || -> lichtung_plot::Result<Element> {
+        Element::group([
+            Element::path(Path2D::rect(0., 0., 12., 8.)?)
+                .fill_paint(Color::rgb(255, 0, 0))
+                .no_stroke(),
+            Element::path(Path2D::rect(0., 0., 28., 8.)?)
+                .fill_paint(Color::rgb(0, 0, 255))
+                .no_stroke(),
+        ])
+        .layout(BadgeLayout)
+    };
+    let base = image(120, 80, [255; 4]);
+    let p = base
+        .compose([
+            Placement::at(badge()?, (0., 0.))?,
+            Placement::at(badge()?, (50., 0.))?.width(28.),
+            Placement::boxed(badge()?, (0., 30., 28., 20.))?.fit(ObjectFit::Contain),
+            Placement::boxed(badge()?, (50., 30., 64., 44.))?,
+        ])?
+        .pixels()?;
+    assert_eq!(sample(&p, 1., 1.), [255, 0, 0, 255]);
+    assert_eq!(sample(&p, 17., 1.), [0, 0, 255, 255]);
+    assert_eq!(sample(&p, 51., 13.), [0, 0, 255, 255]);
+    assert_eq!(sample(&p, 5., 38.), [255, 0, 0, 255]);
+    assert_eq!(sample(&p, 8., 38.), [255, 255, 255, 255]);
+    assert_eq!(sample(&p, 61., 49.), [255, 0, 0, 255]);
+    assert_eq!(sample(&p, 59., 49.), [255, 255, 255, 255]);
+    let err = base
+        .compose([Placement::boxed(badge()?, (0., 0., 27., 44.))?])
+        .unwrap_err();
+    let Some(DiagnosticKind::LayoutConflict { reason }) = err
+        .diagnostic()
+        .map(lichtung_plot::errors::Diagnostic::kind)
+    else {
+        panic!("expected layout conflict");
+    };
+    let last = reason.address.segments().last().unwrap();
+    assert_eq!(
+        (reason.kind, last.role, last.slot_index),
+        (FitKind::Constraint, AddressRole::ComponentChild, 1)
+    );
+    Ok(())
+}
+
+#[test]
+fn local_anchor_preserves_original_local_origin_before_scaling() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::Path2D,
+        layout::{Anchor, BadgeLayout, Rect},
+        Color, Element,
+    };
+    let red = |x, y| -> lichtung_plot::Result<Element> {
+        Ok(Element::path(Path2D::rect(x, y, 12., 8.)?)
+            .fill_paint(Color::rgb(255, 0, 0))
+            .no_stroke())
+    };
+    let base = image(160, 100, [0, 255, 0, 255]);
+    let viewport = Rect::new(-16., -12., 32., 24.)?;
+    let p = base
+        .compose([
+            Placement::at(red(-12., -8.)?, (40., 60.))?
+                .anchor(Anchor::local(0., 0.)?)
+                .width(24.),
+            Placement::at(
+                Element::group([red(0., 0.)?])
+                    .layout(BadgeLayout)?
+                    .viewport(viewport),
+                (120., 60.),
+            )?
+            .anchor(Anchor::local(0., 0.)?),
+        ])?
+        .pixels()?;
+    assert_eq!(sample(&p, 17., 45.), [255, 0, 0, 255]);
+    assert_eq!(sample(&p, 41., 61.), [0, 255, 0, 255]);
+    assert_eq!(sample(&p, 121., 61.), [255, 0, 0, 255]);
+    assert_eq!(sample(&p, 105., 49.), [0, 255, 0, 255]);
+    Ok(())
+}
+
+#[test]
 fn borrowed_slot_inherits_actual_parent_but_final_placement_keeps_its_own_theme(
 ) -> lichtung_plot::Result<()> {
     let theme = |color| {

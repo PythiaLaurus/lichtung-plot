@@ -3660,11 +3660,35 @@ placement geometry.
 
 At-placement dimensions constrain newly prepared native content; fixed
 content uses its intrinsic ratio to infer an omitted dimension. The anchor
-refers to the item's viewport. Box placement gives newly prepared native
-content the actual assigned width and height unless the author explicitly
-selects fixed-source fitting. Existing frozen outputs and images use
-object-fit and object-position. Exact fractional assignments retain their
-CSS dimensions while inward layout allowances use the ordinary quantum.
+belongs to the item's source viewport. `Anchor::local(x, y)` is a point in the
+content's original local CSS coordinates: tight-ink and explicit-viewport
+frozen `Element`, `Path2D` and authored `Layer` outputs retain that true local
+origin, responsive groups use their logical or explicit viewport origin, and
+scaling subtracts the origin before applying the target/source viewport ratio.
+Borrowed projection panels use the plot area's own local coordinates; whole
+images, outputs and composites and captured `DrawnElement` fragments keep
+their own viewport origin. Box placement gives newly prepared native content
+the actual assigned width and height unless the author explicitly selects
+fixed-source fitting. Existing frozen outputs and images use object-fit and
+object-position. Exact fractional assignments retain their CSS dimensions
+while inward layout allowances use the ordinary quantum.
+
+A standalone local responsive `Element` group placed by `Placement::at`,
+`boxed` or `in_slot` reuses the Canvas local component intrinsic,
+measurement, capture, font and frozen-output lifecycle. Natural `at` uses its
+logical plan viewport; explicit width or height constrains reflow. A box
+without `fit` measures under the box maxima, positions the natural plan by
+`position` (center by default) without scaling glyphs or strokes, and returns
+the real component-child fit miss when hard requirements exceed the box. An
+explicit `fit` first freezes the natural or explicit-viewport plan and then
+frames it as fixed content, so `contain` scales the whole viewport once.
+Explicit local viewports keep negative origins, transforms, clips and actual
+ink; frozen placement consumes that output without re-measuring, re-drawing
+or re-entering layout. Editing a reserved-slot placement inherits the actual
+parent Canvas theme. Responsive group placement never trains or projects a
+host, rejects `projection_from`, and portable recipes explicitly reject
+`Element::layout`; existing Plot, Layer and local geometry placement paths are
+unchanged.
 
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its

@@ -114,16 +114,34 @@ impl ImageRendering {
 #[derive(Debug, Clone)]
 pub(crate) enum FixedSource {
     Image(ImageAsset),
-    Frozen(Output),
+    Frozen {
+        output: Output,
+        /// Original local CSS point displayed at the frozen viewport's top-left.
+        local_origin: (f64, f64),
+    },
     /// Known-empty native content (zero ink, zero canvas expansion, no `1×1` placeholder).
     Empty,
 }
 
 impl FixedSource {
+    pub(crate) fn frozen(output: Output) -> Self {
+        Self::Frozen {
+            output,
+            local_origin: (0.0, 0.0),
+        }
+    }
+
+    pub(crate) fn frozen_with_local_origin(output: Output, local_origin: (f64, f64)) -> Self {
+        Self::Frozen {
+            output,
+            local_origin,
+        }
+    }
+
     pub(super) fn intrinsics(&self) -> Intrinsics {
         match self {
             Self::Image(asset) => asset.intrinsics(),
-            Self::Frozen(output) => Intrinsics::sized(output.width(), output.height()),
+            Self::Frozen { output, .. } => Intrinsics::sized(output.width(), output.height()),
             Self::Empty => Intrinsics {
                 size: [None, None],
                 ratio: None,
@@ -132,11 +150,18 @@ impl FixedSource {
     }
 
     pub(super) fn is_frozen(&self) -> bool {
-        matches!(self, Self::Frozen(_) | Self::Empty)
+        matches!(self, Self::Frozen { .. } | Self::Empty)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
         matches!(self, Self::Empty)
+    }
+
+    pub(crate) fn local_origin(&self) -> (f64, f64) {
+        match self {
+            Self::Frozen { local_origin, .. } => *local_origin,
+            Self::Image(_) | Self::Empty => (0.0, 0.0),
+        }
     }
 }
 
@@ -250,7 +275,7 @@ impl From<&ImageAsset> for PanelImage {
 
 impl From<Output> for PanelImage {
     fn from(output: Output) -> Self {
-        Self::from_source(PanelSource::Ready(FixedSource::Frozen(output)))
+        Self::from_source(PanelSource::Ready(FixedSource::frozen(output)))
     }
 }
 
@@ -263,7 +288,7 @@ impl From<&Output> for PanelImage {
 impl PanelImage {
     pub(crate) fn try_from_drawn(piece: &crate::elements::DrawnElement) -> crate::Result<Self> {
         let source = match piece.to_output()? {
-            Some(output) => FixedSource::Frozen(output),
+            Some(output) => FixedSource::frozen(output),
             None => FixedSource::Empty,
         };
         Ok(Self::from_source(PanelSource::Ready(source)))
@@ -273,7 +298,7 @@ impl PanelImage {
 impl From<crate::elements::DrawnElement> for PanelImage {
     fn from(piece: crate::elements::DrawnElement) -> Self {
         match piece.to_output() {
-            Ok(Some(output)) => Self::from_source(PanelSource::Ready(FixedSource::Frozen(output))),
+            Ok(Some(output)) => Self::from_source(PanelSource::Ready(FixedSource::frozen(output))),
             _ => Self::from_source(PanelSource::Ready(FixedSource::Empty)),
         }
     }
@@ -632,7 +657,11 @@ impl PlacedContent {
         positive_size(size)?;
         let (viewport, _) = object_sizes(intrinsic, size, ObjectFit::Fill)?;
         let (x, y) = if let Anchor::Local(x, y) = anchor {
-            (x * size.0 / viewport.0, y * size.1 / viewport.1)
+            let (ox, oy) = source.local_origin();
+            (
+                (x - ox) * size.0 / viewport.0,
+                (y - oy) * size.1 / viewport.1,
+            )
         } else {
             anchor.point(Rect::new(0., 0., size.0, size.1)?)?
         };
@@ -665,7 +694,7 @@ impl PlacedContent {
                 self.rendering,
                 self.view.get(),
             ),
-            FixedSource::Frozen(output) => {
+            FixedSource::Frozen { output, .. } => {
                 let source = Rect::new(0., 0., output.width(), output.height())?;
                 let local_clip = super::ink::map_rect(clip, self.object, source)?;
                 super::ink::map_ink(output.scene().exact_ink(local_clip)?, source, self.object)
@@ -734,7 +763,7 @@ impl PlacedContent {
 
     pub(crate) fn native_output(&self) -> Option<&Output> {
         match &self.source {
-            FixedSource::Frozen(output) => Some(output),
+            FixedSource::Frozen { output, .. } => Some(output),
             FixedSource::Image(_) | FixedSource::Empty => None,
         }
     }
@@ -791,7 +820,7 @@ impl PlacedContent {
                 return InkExtent::Empty;
             }
         }
-        if let FixedSource::Frozen(output) = &self.source {
+        if let FixedSource::Frozen { output, .. } = &self.source {
             if output.scene().composition().is_none() {
                 if let Ok(report) = output.layout_report() {
                     if report.nodes()[0].ink() == InkExtent::Empty {
