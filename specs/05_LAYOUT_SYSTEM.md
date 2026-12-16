@@ -3177,7 +3177,7 @@ Native unsupported nested-Canvas boundaries remain unchanged.
 
 Each inset child is registered in the same root preparation, font census, feedback, freeze, replay and picking operation as its parent, with its own single-plot registration, axes, guides, scientific results, prefixed component address and full `PanelPath`. Child effective theme follows G24d: explicit child theme, otherwise the actual parent's effective resolved theme (including parent default or Publication), then the child's text layouts and kind text defaults; a child local default never overrides a real parent. Child root sizing ignores its standalone size request and measures the child root frame inside the exact target box derived from the parent's final plot area; the child's plot area and independent axes/domain are then measured inside that frame. Insets never resize or move the parent's plotting area or root dimensions.
 
-Insets paint after parent content in declaration order through the same captured backend, with every child batch clipped to its target/parent plotting area while retaining child-owned paint batches, report nodes, `RectRef::panel`/`plot_area` rectangles, text metrics/outlines, guides, annotations and picked elements/projections. Nested Canvas panels and recursively nested insets keep the complete prefixed path and global coordinates; the parent panel does not claim descendant inset paint ink. Root and nested configuration remains bounded by the existing layout feedback rounds and failure addresses. Scientific element discovery, readback, metadata, atomic edits, replacement, same-panel reordering, removal, `data_roles`/`data`, text metrics/outlines, picking, scientific results and `Output::drawn_element` resolve inset occurrences by their prefixed `PanelPath` with a real root, ancestor attachment chain, fresh per-mount placement identity and declaring panel across Plot and multi-level Canvas mounts; repeated mounts of one child snapshot and native authored path-text declarations remain isolated, while stale, replaced-ancestor and foreign-root references reject explicitly. Inset structure editing, source windows, connectors, Python bindings and recipe options remain future work.
+Insets paint after parent content in declaration order through the same captured backend, with every child batch clipped to its target/parent plotting area while retaining child-owned paint batches, report nodes, `RectRef::panel`/`plot_area` rectangles, text metrics/outlines, guides, annotations and picked elements/projections. Nested Canvas panels and recursively nested insets keep the complete prefixed path and global coordinates; the parent panel does not claim descendant inset paint ink. Root and nested configuration remains bounded by the existing layout feedback rounds and failure addresses. Scientific element discovery, readback, metadata, atomic edits, replacement, same-panel reordering, removal, `data_roles`/`data`, text metrics/outlines, picking, scientific results and `Output::drawn_element` resolve inset occurrences by their prefixed `PanelPath` with a real root, ancestor attachment chain, fresh per-mount placement identity and declaring panel across Plot and multi-level Canvas mounts; repeated mounts of one child snapshot and native authored path-text declarations remain isolated, while stale, replaced-ancestor and foreign-root references reject explicitly. Editable Canvas borrowed axes, tick bands and Plot GridLines accept inset `PanelPath` chains through the shared borrowed-panel contract, and deleting or replacing a free panel that backs a live inset path is rejected as a dependency. Inset structure editing, source windows, connectors, Python bindings and recipe options remain future work.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 
@@ -3310,18 +3310,30 @@ anchors, nested Canvas levels (single-step paths resolve strictly within the
 declaring level's namespace with no outer fallback; multi-step paths drill
 downward through nested Canvases, such as
 `PanelPath::from("results").panel_named("source")`), and re-resolution after
-panel replacement without affecting previously frozen `Output`s. Resolution
+panel replacement without affecting previously frozen `Output`s. After a
+placed Plot, the path may continue through one or more
+`PanelStep::Inset(slot)` steps, resolving each actual prepared inset level by
+its original declaration slot through arbitrary inset chains on root or nested
+Canvas mounts (for an inset child itself or any descendant inset). Resolution
 rejects root, non-Canvas intermediate steps, subpaths into non-Canvas panels
 (facets, matrix cells or marginal regions), dangling anchors, covered cells of
-spanning panels at any level, non-Plot targets, and unsupported sources with
-explicit prefixed errors rather than silent degradation or placeholders.
+spanning panels at any level, inset steps without a preceding placed Plot,
+missing inset declaration slots, non-Plot inset parents, subpaths after an
+inset step, non-Plot targets, and unsupported sources with explicit prefixed
+errors rather than silent degradation or placeholders.
 
 Borrowed panel axes support primary continuous numeric, temporal and
 categorical axes (`AxisRef::X` or `AxisRef::Y`) plus ordinary numeric and
 temporal secondary axes (`AxisRef::secondary(side, index)`) on single-panel
 ordinary Cartesian coordinate `Plot`s inside root or nested `Canvas::grid`,
 `Canvas::split`, or free-panel placements, including categorical `Bar`
-suppliers without a direct numeric X column.
+suppliers without a direct numeric X column and placed Plot suppliers reached
+through an inset path chain. Inset suppliers are measured from their parent
+Plot's settled plotting area and reused by every borrowed axis, tick band and
+GridLines declaration from the same layout attempt without independent
+rendering, extra feedback rounds or duplicate supplier callbacks; failed Shared
+layout trials roll back their inset measurements with the rest of the trial
+so retries never reuse stale geometry.
 Numeric axes retain automatic ticks, explicit/rich `exact` ticks, function and
 multiplicative locators, major and minor tick bands, logarithmic and custom
 scales, reversed direction, axis breaks, numeric units and explanations, and
@@ -3435,10 +3447,12 @@ panel's own `(row, col)`, panel name, or free-panel path within its declaring
 Cross-panel references inside `Canvas` support named grid and free panels,
 `(row, col)`, free-panel paths, spanning anchors, forward placement order,
 same-level shorthand within nested Canvases (never falling back to an outer
-level), and downward multi-step drill-down into nested Canvases, consuming the
-supplier Plot's already-measured domain, scale evaluations, direction, breaks,
-and major/minor, temporal or categorical ticks from the same layout round and
-re-projecting onto the target `plot_area`'s physical span (coinciding with
+level), downward multi-step drill-down into nested Canvases, and inset path
+chains after a placed Plot (resolving original inset declaration slots on root
+or nested Canvas mounts), consuming the supplier Plot's already-measured domain,
+scale evaluations, direction, breaks, and major/minor, temporal or categorical
+ticks from the same layout round (including the shared inset supplier cache)
+and re-projecting onto the target `plot_area`'s physical span (coinciding with
 source tick marks under matching span, direction, and transform, and
 re-projecting proportionally under different spans rather than copying pixels).
 Nested and free-panel targets and sources retain full canonical prefixed owners
@@ -3458,8 +3472,10 @@ ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
 faceted or non-Cartesian target Plots, specialized grid families (`Heatmap`,
 `Matrix`, `Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath`
 on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
-panels (facets, matrix cells or marginal regions), covered cells at any level,
-dangling anchors, and non-Plot targets.
+panels (facets, matrix cells or marginal regions), inset steps without a
+preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
+subpaths after an inset step, covered cells at any level, dangling anchors, and
+non-Plot targets.
 
 ##### Plot local Element component rails (Rust)
 

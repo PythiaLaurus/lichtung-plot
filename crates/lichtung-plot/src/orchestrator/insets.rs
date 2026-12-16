@@ -31,6 +31,8 @@ pub(crate) struct PreparedInsetLevel {
     pub(crate) plot_id: PlotOccurrenceId,
     pub(crate) root_text: RootTitleBlockIntrinsics,
     pub(crate) children: Vec<usize>,
+    /// Root trees referenced by a Canvas borrowed axis or GridLines declaration.
+    pub(crate) required: bool,
 }
 
 /// Occurrence-indexed inset roots shared by prepared and measured roots.
@@ -85,6 +87,33 @@ impl PreparedInsets {
     pub(crate) fn roots_for(&self, id: &PlotOccurrenceId) -> &[usize] {
         self.roots.roots_for(id)
     }
+
+    pub(crate) fn root_level(&self, id: &PlotOccurrenceId, slot: usize) -> Option<usize> {
+        self.roots_for(id).iter().copied().find(|&index| {
+            self.levels
+                .get(index)
+                .is_some_and(|level| level.slot == slot)
+        })
+    }
+
+    pub(crate) fn child_level(&self, parent: usize, slot: usize) -> Option<usize> {
+        self.levels
+            .get(parent)?
+            .children
+            .iter()
+            .copied()
+            .find(|&index| {
+                self.levels
+                    .get(index)
+                    .is_some_and(|level| level.slot == slot)
+            })
+    }
+
+    pub(crate) fn require_inset_root(&mut self, root: usize) {
+        if let Some(level) = self.levels.get_mut(root) {
+            level.required = true;
+        }
+    }
 }
 
 /// One measured inset child root retained in the frozen root plan arena.
@@ -95,6 +124,161 @@ pub(crate) struct MeasuredInsetPlan {
     pub(crate) frame: Arc<RootFramePlan>,
     pub(crate) legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
     pub(crate) children: Vec<usize>,
+}
+
+struct MeasuredInsetsLog {
+    parent_slot: usize,
+    levels_start: usize,
+    previous_roots: Option<Vec<usize>>,
+    previous_suppliers: Vec<(
+        usize,
+        Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>,
+    )>,
+}
+
+/// Operation-round inset measurement cache shared by Canvas supplier borrowing
+/// and the final frozen root plan. Early Canvas trials roll it back by mark.
+#[derive(Default)]
+pub(crate) struct MeasuredInsets {
+    levels: Vec<MeasuredInsetPlan>,
+    roots: InsetRootIndex,
+    suppliers: Vec<Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>>,
+    log: Vec<MeasuredInsetsLog>,
+}
+
+impl MeasuredInsets {
+    pub(crate) fn mark(&self) -> usize {
+        self.log.len()
+    }
+
+    pub(crate) fn rollback(&mut self, mark: usize) {
+        while self.log.len() > mark {
+            let entry = self.log.pop().expect("inset measurement log entry");
+            self.levels.truncate(entry.levels_start);
+            if entry.parent_slot < self.roots.by_slot.len() {
+                self.roots.by_slot[entry.parent_slot] = entry.previous_roots;
+            }
+            for (slot, previous) in entry.previous_suppliers {
+                self.suppliers[slot] = previous;
+            }
+        }
+    }
+
+    pub(crate) fn has_parent(&self, id: &PlotOccurrenceId) -> bool {
+        self.roots
+            .by_slot
+            .get(id.slot)
+            .and_then(Option::as_ref)
+            .is_some()
+    }
+
+    pub(crate) fn plot_result(&self, slot: usize) -> Option<&crate::spec::PlotRenderResult> {
+        self.suppliers
+            .get(slot)
+            .and_then(Option::as_deref)
+            .map(|plan| &plan.result)
+    }
+
+    pub(crate) fn measure_parent(
+        &mut self,
+        root: &Root<'_>,
+        parent_id: &PlotOccurrenceId,
+        parent_area: PixelRect,
+        full_root_size: RootSize,
+        round: &mut FeedbackRound,
+    ) -> Result<(), Error> {
+        if self.has_parent(parent_id) {
+            return Ok(());
+        }
+        let prepared_roots = root.inset_roots(parent_id);
+        if prepared_roots.is_empty() {
+            return Ok(());
+        }
+        let store_suppliers = root
+            .inset_roots(parent_id)
+            .iter()
+            .any(|&index| root.inset_level(index).required);
+        let (mut tree, mut measured_roots) =
+            measure_inset_forest(root, prepared_roots, parent_area, full_root_size, round)?;
+        if tree.is_empty() {
+            return Ok(());
+        }
+        if store_suppliers && self.suppliers.len() < root.plots.len() {
+            crate::layout::fit::reserve(
+                &mut self.suppliers,
+                root.plots.len(),
+                "Canvas inset supplier slots",
+            )?;
+            self.suppliers.resize_with(root.plots.len(), || None);
+        }
+        if store_suppliers {
+            for node in &tree {
+                if node.plot.plot_id.slot >= self.suppliers.len() {
+                    return Err(Error::Render(
+                        "measured inset supplier slot is out of bounds".into(),
+                    ));
+                }
+            }
+        }
+        let levels_start = self.levels.len();
+        let previous_roots = self
+            .roots
+            .by_slot
+            .get(parent_id.slot)
+            .cloned()
+            .unwrap_or(None);
+        let mut previous_suppliers = Vec::new();
+        if store_suppliers {
+            crate::layout::fit::reserve(
+                &mut previous_suppliers,
+                tree.len(),
+                "measured inset supplier rollback",
+            )?;
+            for node in &tree {
+                let slot = node.plot.plot_id.slot;
+                previous_suppliers.push((slot, self.suppliers[slot].clone()));
+            }
+        }
+        for node in &mut tree {
+            for child in &mut node.children {
+                *child = child
+                    .checked_add(levels_start)
+                    .ok_or_else(|| Error::Render("measured inset index overflowed".into()))?;
+            }
+        }
+        for index in &mut measured_roots {
+            *index = index
+                .checked_add(levels_start)
+                .ok_or_else(|| Error::Render("measured inset root index overflowed".into()))?;
+        }
+        crate::layout::fit::reserve_growth(&mut self.levels, tree.len(), "measured inset levels")?;
+        crate::layout::fit::reserve(&mut self.log, 1, "measured inset rollback log")?;
+        self.log.push(MeasuredInsetsLog {
+            parent_slot: parent_id.slot,
+            levels_start,
+            previous_roots,
+            previous_suppliers,
+        });
+        let result = {
+            for node in tree {
+                if store_suppliers {
+                    let slot = node.plot.plot_id.slot;
+                    self.suppliers[slot] = Some(Arc::clone(&node.plot));
+                }
+                self.levels.push(node);
+            }
+            self.roots.insert(parent_id, measured_roots)
+        };
+        if let Err(error) = result {
+            self.rollback(self.log.len().saturating_sub(1));
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn into_parts(self) -> (Vec<MeasuredInsetPlan>, InsetRootIndex) {
+        (self.levels, self.roots)
+    }
 }
 
 fn child_render_name(parent: Option<&str>, slot: usize) -> Result<String, Error> {
@@ -301,6 +485,7 @@ pub(crate) fn prepare_children<'src>(
             plot_id: id,
             root_text: RootTitleBlockIntrinsics::default(),
             children,
+            required: false,
         });
         if let Some(parent_level) = pending.parent_level {
             insets.levels[parent_level].children.push(level_index);
@@ -731,7 +916,60 @@ fn measure_inset_node(
     })
 }
 
+fn measure_inset_forest(
+    root: &Root<'_>,
+    prepared_roots: &[usize],
+    parent_area: PixelRect,
+    full_root_size: RootSize,
+    round: &mut FeedbackRound,
+) -> Result<(Vec<MeasuredInsetPlan>, Vec<usize>), Error> {
+    let mut levels: Vec<MeasuredInsetPlan> = Vec::new();
+    let mut roots = Vec::new();
+    crate::data::source::reserve_source(&mut roots, prepared_roots.len())?;
+    let mut stack: Vec<(usize, PixelRect, Option<usize>)> = Vec::new();
+    crate::data::source::reserve_source(&mut stack, prepared_roots.len())?;
+    for &index in prepared_roots.iter().rev() {
+        stack.push((index, parent_area, None));
+    }
+    while let Some((prepared_index, area, parent_measured)) = stack.pop() {
+        let prepared = root.inset_level(prepared_index);
+        let slot = prepared.slot;
+        let rect = prepared.rect;
+        let root_text = prepared.root_text;
+        let plot_id = prepared.plot_id.clone();
+        let node_plan =
+            measure_inset_node(root, &plot_id, rect, root_text, area, full_root_size, round)?;
+        let child_area = node_plan.plot.result.layout.projection.panel_box();
+        let mut node = node_plan;
+        node.slot = slot;
+        if !prepared.children.is_empty() {
+            crate::data::source::reserve_source(&mut node.children, prepared.children.len())?;
+        }
+        let index = levels.len();
+        crate::layout::fit::reserve_growth(&mut levels, 1, "measured inset levels")?;
+        levels.push(node);
+        if let Some(parent_measured) = parent_measured {
+            levels[parent_measured].children.push(index);
+        } else {
+            roots.push(index);
+        }
+        if !prepared.children.is_empty() {
+            crate::layout::fit::reserve_growth(
+                &mut stack,
+                prepared.children.len(),
+                "measured inset traversal stack",
+            )?;
+        }
+        for &child_index in prepared.children.iter().rev() {
+            crate::operation::check()?;
+            stack.push((child_index, child_area, Some(index)));
+        }
+    }
+    Ok((levels, roots))
+}
+
 pub(crate) fn measure_plan_insets(
+    mut measurements: MeasuredInsets,
     root: &Root<'_>,
     plan: &mut crate::orchestrator::plan::MeasuredOwnedPlan,
     round: &mut FeedbackRound,
@@ -769,56 +1007,10 @@ pub(crate) fn measure_plan_insets(
         }
     }
     let full_root_size = plan.size;
-    let mut levels: Vec<MeasuredInsetPlan> = Vec::new();
-    let mut roots = InsetRootIndex::default();
     for (parent_id, parent_area) in parents {
-        let prepared_roots = root.inset_roots(&parent_id);
-        if prepared_roots.is_empty() {
-            continue;
-        }
-        let mut measured_roots = Vec::new();
-        crate::data::source::reserve_source(&mut measured_roots, prepared_roots.len())?;
-        let mut stack: Vec<(usize, PixelRect, Option<usize>)> = Vec::new();
-        crate::data::source::reserve_source(&mut stack, prepared_roots.len())?;
-        for &index in prepared_roots.iter().rev() {
-            stack.push((index, parent_area, None));
-        }
-        while let Some((prepared_index, area, parent_measured)) = stack.pop() {
-            let prepared = root.inset_level(prepared_index);
-            let slot = prepared.slot;
-            let rect = prepared.rect;
-            let root_text = prepared.root_text;
-            let plot_id = prepared.plot_id.clone();
-            let node_plan =
-                measure_inset_node(root, &plot_id, rect, root_text, area, full_root_size, round)?;
-            let child_area = node_plan.plot.result.layout.projection.panel_box();
-            let mut node = node_plan;
-            node.slot = slot;
-            if !prepared.children.is_empty() {
-                crate::data::source::reserve_source(&mut node.children, prepared.children.len())?;
-            }
-            let index = levels.len();
-            crate::layout::fit::reserve_growth(&mut levels, 1, "measured inset levels")?;
-            levels.push(node);
-            if let Some(parent_measured) = parent_measured {
-                levels[parent_measured].children.push(index);
-            } else {
-                measured_roots.push(index);
-            }
-            if !prepared.children.is_empty() {
-                crate::layout::fit::reserve_growth(
-                    &mut stack,
-                    prepared.children.len(),
-                    "measured inset traversal stack",
-                )?;
-            }
-            for &child_index in prepared.children.iter().rev() {
-                crate::operation::check()?;
-                stack.push((child_index, child_area, Some(index)));
-            }
-        }
-        roots.insert(&parent_id, measured_roots)?;
+        measurements.measure_parent(root, &parent_id, parent_area, full_root_size, round)?;
     }
+    let (levels, roots) = measurements.into_parts();
     plan.inset_levels = levels;
     plan.inset_roots = roots;
     Ok(())
