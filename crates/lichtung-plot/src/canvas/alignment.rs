@@ -4,7 +4,7 @@ use super::{Canvas, CanvasScope};
 use crate::coordinates::AxisRef;
 use crate::decorations::plan::MeasuredPlotPlan;
 use crate::layout::kernel::{FeedbackKind, FitKind, LayoutScalar, SpatialRounding};
-use crate::layout::{PanelPath, PanelStep};
+use crate::layout::PanelPath;
 use crate::Error;
 
 /// One explicit axis-alignment declaration on a Canvas level.
@@ -32,20 +32,19 @@ impl AlignmentGroup {
 
 impl Canvas {
     fn resolve_alignment_panel(&self, panel: &PanelPath) -> Result<usize, Error> {
-        match panel.steps() {
-            [PanelStep::Cell(row, column)] => self.placements.anchor_index(*row, *column),
-            [step] => self.placements.resolve_step(step),
-            _ => Err(Error::Data(
+        let [step] = panel.steps() else {
+            return Err(Error::Data(
                 format!("Canvas alignment requires a direct panel address, got {panel:?}").into(),
-            )),
-        }
+            ));
+        };
+        self.placements.resolve_step(step)
     }
 
     fn validate_alignment_plot(&self, index: usize) -> Result<(), Error> {
-        let label = self
-            .placements
-            .owner_label_prefixed(&PanelPath::root(), index);
         let Some(plot) = self.placements.plot(index) else {
+            let label = self
+                .placements
+                .owner_label_prefixed(&PanelPath::root(), index);
             return Err(Error::Data(
                 format!("Canvas alignment panel {label} is not an actual Plot").into(),
             ));
@@ -54,6 +53,9 @@ impl Canvas {
             plot.kind(),
             crate::plots::PlotKind::Matrix | crate::plots::PlotKind::Marginal
         ) {
+            let label = self
+                .placements
+                .owner_label_prefixed(&PanelPath::root(), index);
             return Err(Error::Data(
                 format!("Canvas alignment panel {label} does not expose one direct plot area")
                     .into(),
@@ -81,33 +83,44 @@ impl Canvas {
                 ));
             }
         }
-        let mut indices = Vec::new();
-        for panel in panels {
+        let indices = crate::data::source::collect_source(panels.into_iter().map(|panel| {
             let panel = panel.into();
             let index = self.resolve_alignment_panel(&panel)?;
-            if indices.contains(&index) {
-                let label = self
-                    .placements
-                    .owner_label_prefixed(&PanelPath::root(), index);
-                return Err(Error::Data(
-                    format!(
-                        "Canvas alignment repeats panel {label} through duplicate or aliased addresses"
-                    )
-                    .into(),
-                ));
-            }
             self.validate_alignment_plot(index)?;
-            crate::data::source::reserve_source(&mut indices, 1)?;
-            indices.push(index);
-        }
+            Ok(index)
+        }))?;
         if indices.len() < 2 {
             return Err(Error::Data(
                 "Canvas alignment requires at least two panels".into(),
             ));
         }
+        let mut sorted = Vec::new();
+        crate::layout::fit::reserve(
+            &mut sorted,
+            indices.len(),
+            "Canvas alignment duplicate check",
+        )?;
+        sorted.extend_from_slice(&indices);
+        sorted.sort_unstable();
+        crate::operation::check()?;
+        if let Some(duplicate) = sorted
+            .windows(2)
+            .find_map(|pair| (pair[0] == pair[1]).then_some(pair[0]))
+        {
+            let label = self
+                .placements
+                .owner_label_prefixed(&PanelPath::root(), duplicate);
+            return Err(Error::Data(
+                format!(
+                    "Canvas alignment repeats panel {label} through duplicate or aliased addresses"
+                )
+                .into(),
+            ));
+        }
         let mut canonical = Vec::new();
         crate::layout::fit::reserve(&mut canonical, indices.len(), "Canvas alignment panels")?;
         for index in indices {
+            crate::operation::check()?;
             canonical.push(self.placements.owner_path(index));
         }
         crate::data::source::reserve_source(&mut self.alignments, 1)?;
@@ -153,22 +166,64 @@ impl Canvas {
                     "Canvas alignment requires at least two panels".into(),
                 ));
             }
-            let mut indices: Vec<usize> = Vec::new();
             for panel in &group.panels {
+                crate::operation::check()?;
                 let index = self.resolve_alignment_panel(panel)?;
-                if indices.contains(&index) {
+                self.validate_alignment_plot(index)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reject a grid overwrite before commit when it would remove or replace an
+    /// aligned direct plot member.
+    pub(crate) fn reject_grid_overwrite_affecting_alignments(
+        &self,
+        row: usize,
+        column: usize,
+        row_span: usize,
+        column_span: usize,
+    ) -> Result<(), Error> {
+        if self.alignments.is_empty() {
+            return Ok(());
+        }
+        let (rows, columns) = self.placements.shape();
+        let (Some(row_end), Some(column_end)) =
+            (row.checked_add(row_span), column.checked_add(column_span))
+        else {
+            return Ok(());
+        };
+        if row_span == 0 || column_span == 0 || row_end > rows || column_end > columns {
+            return Ok(());
+        }
+        let grid_len = self.placements.grid_len();
+        for (group_index, group) in self.alignments.iter().enumerate() {
+            crate::operation::check()?;
+            for panel in &group.panels {
+                crate::operation::check()?;
+                let index = self.resolve_alignment_panel(panel)?;
+                if index >= grid_len {
+                    continue;
+                }
+                let Some(owner) = self.placements.footprint(index) else {
+                    continue;
+                };
+                if owner.row < row_end
+                    && row < owner.row.saturating_add(owner.row_span)
+                    && owner.column < column_end
+                    && column < owner.column.saturating_add(owner.column_span)
+                {
                     let label = self
                         .placements
                         .owner_label_prefixed(&PanelPath::root(), index);
                     return Err(Error::Data(
                         format!(
-                            "Canvas alignment repeats panel {label} through duplicate or aliased addresses"
+                            "cannot remove or replace aligned panel {label}: it is required by Canvas {:?} alignment group {group_index}",
+                            group.axis
                         )
                         .into(),
                     ));
                 }
-                self.validate_alignment_plot(index)?;
-                indices.push(index);
             }
         }
         Ok(())
@@ -203,23 +258,22 @@ impl Canvas {
                 "Canvas alignment group",
             )?;
             for panel in &group.panels {
+                crate::operation::check()?;
                 let index = self.resolve_alignment_panel(panel)?;
-                match slots.get(index).and_then(Option::as_ref) {
-                    Some(crate::orchestrator::root::CanvasAnchor::Plot(_)) => {}
-                    _ => {
-                        return Err(Error::Data(
-                            format!(
-                                "Canvas alignment panel {} is not an actual Plot",
-                                self.placements
-                                    .owner_label_prefixed(&PanelPath::root(), index)
-                            )
-                            .into(),
-                        ));
-                    }
+                if !matches!(
+                    slots.get(index).and_then(Option::as_ref),
+                    Some(crate::orchestrator::root::CanvasAnchor::Plot(_))
+                ) {
+                    let label = self
+                        .placements
+                        .owner_label_prefixed(&PanelPath::root(), index);
+                    return Err(Error::Data(
+                        format!("Canvas alignment panel {label} is not an actual Plot").into(),
+                    ));
                 }
-                crate::data::source::reserve_source(&mut indices, 1)?;
                 indices.push(index);
             }
+            crate::layout::fit::reserve(&mut raw[axis], 1, "Canvas alignment groups")?;
             raw[axis].push(indices);
         }
         let mut prepared: [Vec<Vec<usize>>; 2] = Default::default();
@@ -227,25 +281,35 @@ impl Canvas {
             if raw[axis].is_empty() {
                 continue;
             }
+            let mut total = 0usize;
+            for group in &raw[axis] {
+                crate::operation::check()?;
+                total = total.checked_add(group.len()).ok_or_else(|| {
+                    Error::Render("Canvas alignment member count overflowed".into())
+                })?;
+            }
             let mut unique = Vec::new();
+            crate::layout::fit::reserve(&mut unique, total, "Canvas alignment members")?;
             for group in &raw[axis] {
                 for &index in group {
-                    if !unique.contains(&index) {
-                        crate::layout::fit::reserve(&mut unique, 1, "Canvas alignment members")?;
-                        unique.push(index);
-                    }
+                    crate::operation::check()?;
+                    unique.push(index);
                 }
             }
             unique.sort_unstable();
+            unique.dedup();
             let mut parent: Vec<usize> = Vec::new();
             crate::layout::fit::reserve(&mut parent, unique.len(), "Canvas alignment equivalence")?;
+            crate::operation::check()?;
             parent.extend(0..unique.len());
             for group in &raw[axis] {
+                crate::operation::check()?;
                 let first = group[0];
                 let first_pos = unique
                     .binary_search(&first)
                     .map_err(|_| Error::Render("Canvas alignment member disappeared".into()))?;
                 for &member in &group[1..] {
+                    crate::operation::check()?;
                     let member_pos = unique
                         .binary_search(&member)
                         .map_err(|_| Error::Render("Canvas alignment member disappeared".into()))?;
@@ -260,6 +324,7 @@ impl Canvas {
             crate::layout::fit::reserve(&mut by_root, unique.len(), "Canvas alignment classes")?;
             by_root.resize_with(unique.len(), Vec::new);
             for (position, &index) in unique.iter().enumerate() {
+                crate::operation::check()?;
                 let root = find_root(&mut parent, position);
                 crate::layout::fit::reserve(
                     &mut by_root[root],
@@ -269,15 +334,14 @@ impl Canvas {
                 by_root[root].push(index);
             }
             let mut groups: Vec<Vec<usize>> = Vec::new();
-            for group in by_root {
+            for mut group in by_root {
+                crate::operation::check()?;
                 if group.is_empty() {
                     continue;
                 }
+                group.sort_unstable();
                 crate::layout::fit::reserve(&mut groups, 1, "Canvas alignment classes")?;
                 groups.push(group);
-            }
-            for group in &mut groups {
-                group.sort_unstable();
             }
             groups.sort_by_key(|group| group[0]);
             prepared[axis] = groups;
@@ -320,30 +384,34 @@ impl Canvas {
                             .into(),
                         ));
                     };
-                    let area = plan.result.layout.projection.panel_box();
                     let body = plan.panel_box;
-                    let (area_low, area_high, body_start, body_end, minimum) = if horizontal {
+                    let (body_span, minimum) = if horizontal {
                         (
-                            spatial_quanta(area.x0)?,
-                            spatial_quanta(area.x1)?,
-                            spatial_quanta(body.x0)?,
-                            spatial_quanta(body.x1)?,
+                            spatial_quanta(body.x1)?
+                                .checked_sub(spatial_quanta(body.x0)?)
+                                .ok_or_else(|| {
+                                    Error::Render("Canvas x alignment body span overflowed".into())
+                                })?,
                             ceil_quanta(plan.minimum_body.0)?,
                         )
                     } else {
                         (
-                            spatial_quanta(area.y0)?,
-                            spatial_quanta(area.y1)?,
-                            spatial_quanta(body.y0)?,
-                            spatial_quanta(body.y1)?,
+                            spatial_quanta(body.y1)?
+                                .checked_sub(spatial_quanta(body.y0)?)
+                                .ok_or_else(|| {
+                                    Error::Render("Canvas y alignment body span overflowed".into())
+                                })?,
                             ceil_quanta(plan.minimum_body.1)?,
                         )
                     };
                     let owner = scope.owner_address(index)?;
-                    let area_span = area_high - area_low;
-                    let slack = (body_end - body_start - area_span).max(0);
-                    let (area_low, area_high) =
-                        pending_alignment_area(round, &owner, area_low, area_high, horizontal)?;
+                    let (area_low, area_high, slack) = pending_alignment_bounds(
+                        round,
+                        &owner,
+                        &plan.result.layout.projection,
+                        body_span,
+                        horizontal,
+                    )?;
                     let needed = (minimum - slack).max(1);
                     required_span = required_span.max(needed);
                     low = low.max(area_low);
@@ -354,6 +422,7 @@ impl Canvas {
                     let axis_name = if horizontal { "x" } else { "y" };
                     let mut labels = Vec::new();
                     for &index in group {
+                        crate::operation::check()?;
                         let label = self
                             .placements
                             .owner_label_prefixed(&scope.prefix_path(), index);
@@ -393,15 +462,28 @@ impl Canvas {
                 for &index in group {
                     crate::operation::check()?;
                     let plan = plans[index].expect("validated alignment plan");
-                    let area = plan.result.layout.projection.panel_box();
-                    let (area_low, area_high) = if horizontal {
-                        (spatial_quanta(area.x0)?, spatial_quanta(area.x1)?)
+                    let body = plan.panel_box;
+                    let body_span = if horizontal {
+                        spatial_quanta(body.x1)?
+                            .checked_sub(spatial_quanta(body.x0)?)
+                            .ok_or_else(|| {
+                                Error::Render("Canvas x alignment body span overflowed".into())
+                            })?
                     } else {
-                        (spatial_quanta(area.y0)?, spatial_quanta(area.y1)?)
+                        spatial_quanta(body.y1)?
+                            .checked_sub(spatial_quanta(body.y0)?)
+                            .ok_or_else(|| {
+                                Error::Render("Canvas y alignment body span overflowed".into())
+                            })?
                     };
                     let owner = scope.owner_address(index)?;
-                    let (area_low, area_high) =
-                        pending_alignment_area(round, &owner, area_low, area_high, horizontal)?;
+                    let (area_low, area_high, _) = pending_alignment_bounds(
+                        round,
+                        &owner,
+                        &plan.result.layout.projection,
+                        body_span,
+                        horizontal,
+                    )?;
                     let current = round.insets_quanta(&owner, FeedbackKind::SharedAlignment);
                     let mut desired = current;
                     if horizontal {
@@ -464,41 +546,41 @@ impl Canvas {
     }
 }
 
-fn pending_alignment_area(
+fn pending_alignment_bounds(
     round: &crate::layout::kernel::FeedbackRound,
     owner: &crate::layout::ComponentAddress,
-    area_low: i64,
-    area_high: i64,
+    projection: &crate::layout::Projection,
+    body_span: i64,
     horizontal: bool,
-) -> Result<(i64, i64), Error> {
-    let (low_side, high_side) = if horizontal { (0, 1) } else { (2, 3) };
+) -> Result<(i64, i64, i64), Error> {
     let current_axis = round.assigned_axis_gutters_quanta(owner);
     let next_axis = round.next_axis_gutters_quanta(owner);
     let current_ink = round.insets_quanta(owner, FeedbackKind::OwnedInk);
     let next_ink = round.next_insets_quanta(owner, FeedbackKind::OwnedInk);
-    let low_delta = next_axis[low_side]
-        .checked_sub(current_axis[low_side])
-        .and_then(|value| {
-            next_ink[low_side]
-                .checked_sub(current_ink[low_side])
-                .and_then(|ink| value.checked_add(ink))
-        })
-        .ok_or_else(|| Error::Render("Canvas alignment pending gutter overflowed".into()))?;
-    let high_delta = next_axis[high_side]
-        .checked_sub(current_axis[high_side])
-        .and_then(|value| {
-            next_ink[high_side]
-                .checked_sub(current_ink[high_side])
-                .and_then(|ink| value.checked_add(ink))
-        })
-        .ok_or_else(|| Error::Render("Canvas alignment pending gutter overflowed".into()))?;
-    let low = area_low
-        .checked_add(low_delta)
-        .ok_or_else(|| Error::Render("Canvas alignment pending edge overflowed".into()))?;
-    let high = area_high
-        .checked_sub(high_delta)
-        .ok_or_else(|| Error::Render("Canvas alignment pending edge overflowed".into()))?;
-    Ok((low, high))
+    let mut deltas = [0_i64; 4];
+    for side in 0..4 {
+        deltas[side] = next_axis[side]
+            .checked_sub(current_axis[side])
+            .and_then(|value| {
+                next_ink[side]
+                    .checked_sub(current_ink[side])
+                    .and_then(|ink| value.checked_add(ink))
+            })
+            .ok_or_else(|| Error::Render("Canvas alignment pending gutter overflowed".into()))?;
+    }
+    let predicted = projection.pixel_box_after_inset_deltas(deltas.map(quanta_pixels));
+    let (low, high) = if horizontal {
+        (spatial_quanta(predicted.x0)?, spatial_quanta(predicted.x1)?)
+    } else {
+        (spatial_quanta(predicted.y0)?, spatial_quanta(predicted.y1)?)
+    };
+    let (low_side, high_side) = if horizontal { (0, 1) } else { (2, 3) };
+    let body_after = body_span
+        .checked_sub(deltas[low_side])
+        .and_then(|value| value.checked_sub(deltas[high_side]))
+        .ok_or_else(|| Error::Render("Canvas alignment pending body span overflowed".into()))?;
+    let slack = (body_after - (high - low)).max(0);
+    Ok((low, high, slack))
 }
 
 fn find_root(parent: &mut [usize], mut node: usize) -> usize {

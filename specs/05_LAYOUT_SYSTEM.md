@@ -204,6 +204,29 @@ All-max remainder is trailing parent slack unless full coverage is required, whi
 misses. Recheck spans after shrink; failure does not invoke another allocator.
 Natural dimension uses preferred/content vector, not surplus up to a bound.
 
+Canvas `row_track` and `column_track` replace an undeclared track's ordinary
+content-stretching behavior with one `TrackSize`; constructors are the only way to
+form valid declarations. Declarations are sparse per axis and copy-on-write shared
+across Canvas clones, so an undeclared axis allocates no track table. `natural` keeps
+content hard and preferred sizes without absorbing surplus; `fixed(px)` holds one
+exact minimum/preferred/maximum;
+`minmax(min,max)` bounds a content-preferred track and caps soft demand;
+`weight(w)` is content-sized too—it keeps measured preferences and shrinks toward
+its hard minimum when constrained—and shares only surplus with other weighted or
+undeclared flexible tracks, proportional to weight and rounded by largest remainder.
+Spans, minimum requirements and soft preferences raise eligible tracks by the equal
+capped procedure before weighted surplus; weights never affect that raising or
+enlarge fixed/minmax bounds. Fixed tracks never grow. Any explicit declaration on an
+axis allows trailing slack instead of requiring full coverage. Root requests, gaps,
+headers, nested Canvas allocation and responsive reflow use the same allocated
+tracks. Track declarations conflicting with fixed `Canvas::split` cut positions
+reject with axis and index; complete and style recipe capture reject declarations
+they cannot represent. Python exposes the same native `layout.TrackSize` factories:
+`Canvas.row_track/column_track` and `clear_row_track/clear_column_track` return the same
+Canvas, while `get_row_track/get_column_track` return an immutable native TrackSize or
+None. Python declarations retain native values across snapshots and copies and
+follow the same numeric, index and error contracts.
+
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
 Declared Canvas/facet tracks have hard 1 quantum and preferred one
 owner-local font-size em: Canvas `composition_header`, Plot `facet_header`;
@@ -2689,17 +2712,23 @@ members. Each member keeps its own formatting and tick policy. Explicit
 windows, categorical or incompatible scales and non-scientific content are
 inadmissible. Declared vacant slots are excluded until filled.
 
+##### Canvas align
+
 `Canvas::align(AxisRef, panels)` aligns both edges of the actual scientific
 plot areas of direct sibling Plots on one Canvas level. Only primary
 `AxisRef::X` and `AxisRef::Y` are accepted; secondary or floating axes,
 non-Plot members, covered or vacant cells, non-direct paths, and Matrix or
 Marginal Plots reject statically. Direct anchors resolve by coordinate,
 canonical path or unique name; duplicate addresses or aliases to one panel
-reject, and at least two members are required. `alignments()` borrows the
-declared `AlignmentGroup` values (`axis()` and canonical direct `panels()`) in
-declaration order; `clear_alignments()` clears all declarations and
-`clear_alignment(axis)` clears the matching primary axis. Alignment changes
-geometry only: members retain their complete scientific domains, ticks,
+reject, and at least two members are required. Members are retained by
+canonical level-local direct address (grid cell or stable free-panel identity):
+reordering free panels preserves alignment identity, while removing or
+replacing an aligned free or grid member rejects before commit like
+`range_group` dependencies; editing independent non-members remains allowed.
+`alignments()` borrows the declared `AlignmentGroup` values (`axis()` and
+canonical direct `panels()`) in declaration order; `clear_alignments()` clears
+all declarations and `clear_alignment(axis)` clears the matching primary axis.
+Alignment changes geometry only: members retain their complete scientific domains, ticks,
 directions, transforms and labels. X aligns both left and right actual
 plot-area edges; Y aligns both top and bottom edges. Grid cells, spanning
 owners and free panels participate; each nested Canvas level resolves its own
@@ -2715,7 +2744,11 @@ compose and existing `range_group` scientific domain and gutter behavior is
 unchanged. If the intersection is empty or narrower than a member's hard body
 requirement after its actual body-to-area slack, layout returns a `Render`
 failure naming the participating panels and axis; hard minima are never
-compressed and root widths are never searched. Alignment uses the existing
+compressed and root widths are never searched. Plot-area border equality is
+checked in canonical 1/1024 CSS-pixel layout quanta, and aspect-constrained
+plot areas retain their exact `Aspect::Equal`/`Aspect::Ratio` scaling inside
+aligned bodies; component rails keep their hard edge-track allocation outside
+the aligned plot area within the panel's real allocated span. Alignment uses the existing
 feedback rounds without adding a convergence loop, rerendering trial widths or
 invoking extra callbacks, and absent alignments leave default geometry
 unchanged. `Full` and `Layout` recipe capture explicitly reject nonempty
@@ -2819,10 +2852,41 @@ same preparation, font census, and scientific coordination (`range_group`,
 share one uniqueness namespace across grid slots and free panels on the same
 `Canvas`; `panel_named` / `set_panel_named` address grid slots only. Each free
 panel receives a stable canonical `PanelPath` (`PanelStep::Free(id)`) independent
-of grid coordinates, readable in declaration order via `free_panels()`.
+of grid coordinates, readable in current paint order via `free_panels()`
+(initially declaration order).
 `get_rect(path)` reads the declared `LayoutRect` by canonical path or unique
 name; `set_rect(path, rect)?` and `set_panel_rect(path, rect)?` replace the
-declared rectangle atomically without changing identity or stacking order.
+declared rectangle atomically without changing identity or paint order.
+Rust `Canvas::move_free_panels(paths, PanelOrder) -> Result<Self>` reorders
+current-level free panels addressed by canonical path or unique name, with
+`PanelOrder::{Above, Below, before(anchor), after(anchor)}` selecting the top,
+bottom, or adjacent paint position. Batch targets retain their current relative
+order; duplicate targets, self or in-batch anchors, cross-level selectors,
+non-free panels, and stale paths reject before commit while leaving the original
+configuration reusable. Reordering preserves each panel's `Free(id)`, name,
+rectangle, mount identity and all references; range-group members remap to the
+same actual panels, and painting, `LayoutReport`, `PickFrame`, element ownership,
+projection, range groups and scale groups resolve those same objects.
+`Canvas::remove_free_panels(paths) -> Result<Self>` atomically removes direct
+current-level free panels; canonical `Free(id)` values remain monotonic and are
+never reused, and old references do not redirect to a neighbor or a newly
+inserted panel. `Canvas::replace_free_panel(path, item) -> Result<Self>` replaces
+one direct free panel's content while preserving its canonical path, name,
+rectangle, current order and untouched siblings, but assigns a new mount
+identity so references to the old content fail while frozen outputs remain
+unchanged. Removing or replacing a free panel that still backs an explicit
+borrowed axis or `GridLines` source, routed or shared legend reference, range
+group, plot-area alignment group, scale group, floating reserved-slot placement (including its live
+`ElementRef` source or `projection_from` panel path), or another panel's live
+reference rejects before commit without redrawing or invoking user callbacks;
+frozen `DrawnElement` sources and references rooted in another declaration do
+not count as dependencies on this Canvas panel. A floating placement whose
+source is an implicit unique-panel primary or read-element layer without
+`projection_from` also depends on the single captured plot projection in the
+own-level Canvas subtree (including a unique Plot inside a nested Canvas);
+local Element/component panels are not plot projections, and independent local
+placement content remains unrelated.
+Recipes and Python do not expose these free-panel edit operations yet.
 
 Both edges of each free panel quantize with origin parity against the actual
 parent content box (after root padding, root prose, and any outside shared
@@ -2833,14 +2897,15 @@ bounds coupled with any sibling grid/cut tracks; under constrained widths,
 width-dependent prose and plots measure height against each free panel's exact
 assigned width. Embedded free Plots allocate their axes, ticks, local prose, and
 local legends inside their declared box rather than creating external grid
-gutters. Free panels paint in declaration order on top of any grid content, with
+gutters. Free panels paint in their current paint order (initially declaration
+order, and changed only by `move_free_panels`) on top of any grid content, with
 panel surfaces and plot grids emitted inline and every paint batch clipped to
 the panel's assigned box so rendering, `paint_order`, and native `PickFrame`
-occlusion follow declaration order and report true panel owners. Free-panel
-Plots and standalone authored legend panels retain their real free-panel owner
-paths and numeric origins for `LegendContent`, text queries and picking, never
+occlusion follow that same order and report true panel owners. Free-panel Plots
+and standalone authored legend panels retain their real free-panel owner paths
+and numeric origins for `LegendContent`, text queries and picking, never
 synthesizing a grid cell from declaration order; under Canvas `Shared` they
-participate after row-major grid slots in free-panel declaration order.
+participate after row-major grid slots in current free-panel order.
 Free-panel Plots and standalone local `Element` panels retain canonical free
 `PanelPath` ownership for GridLines, borrowed axes, ink, paint batches, picking
 and fit misses; named GridLines sources and `Axis::from_panel` resolve free
@@ -2857,7 +2922,7 @@ Canvas), `Canvas.free_panels()`, `Canvas.get_rect(path)` and
 four-tuple `(left, top, width, height)` is fractional; `LayoutRect` values retain
 their explicit fraction or fixed-CSS-pixel kind and expose `left`, `top`,
 `width`, `height`, `is_fraction`, `is_pixels` and equality. `free_panels()`
-returns `layout.FreePanel` values in declaration order with the canonical
+returns `layout.FreePanel` values in current paint order with the canonical
 `PanelPath`, optional unique name and declared `LayoutRect`; named free paths
 resolve alongside canonical free paths in rect and frozen-report selectors.
 `Canvas.get_rect` reads the declared `LayoutRect` (or `None` when absent), distinct
@@ -2905,7 +2970,7 @@ enclosing width or pixel box already fixes them.
 Padding, gaps and cuts apply once per Canvas level in their real parent chain;
 root outer padding is never repeated on each leaf. Child paint is clipped by
 its assigned box and all ancestor clips, and nested free panels retain their
-own declaration order, surfaces, clips and true stacking above their level's
+own current free-panel order, surfaces, clips and true stacking above their level's
 grid content. Fixed images and frozen content inside nested Canvases reuse the
 native fixed-content sizing, `ObjectFit`/`ObjectPosition`/`ImageRendering`,
 frame clipping, report (`ImagePanel`/`FrozenPanel` and `ObjectFrame`), paint
@@ -2969,16 +3034,46 @@ global projection without replaying preparation, shared training or source
 data; projecting a new requested point evaluates only the necessary frozen
 transforms once.
 
-Each nested Canvas level resolves and prepares its own `scale_group`
-and plot-area `align` declarations against that level's direct panels in the
-same operation,
-preserving the existing `Full`/`Domain`, intra-Plot transitivity, continuous
-and component domains, categorical order and mapping, alias/conflict
-validation, named/span/free-panel, replace and clear contracts. Sibling
-subtrees and the parent retain independent local panel indices, group ordinals
-and effective scale overrides, so repeated local names or `#0` groups never
-cross-contaminate another level.
+`scale_group`, `scale_group_channel_with`, `scale_group_with(ScaleRef)` and
+`get_scale` resolve `PanelPath`s relative to the declaring Canvas level:
+single-step paths address a direct plot at that level, while multi-step paths
+drill through nested Canvas owners (normalizing `Cell`/`Named`/`Free` panel
+aliases) and pass the remaining plot-local subpath to the actual descendant
+Plot. When a declared group crosses Canvas levels, one tree-level
+reconciliation combines all ancestor, descendant and Plot-owned groups over
+registered plot occurrences (multiple mounts of the same child Canvas remain
+distinct occurrences); otherwise the existing per-level fast path remains.
+Transitive `Full`/`Domain` sharing preserves each group's identity, numeric
+domains, categorical order and mapping, guides, and `Full` deduplication, while
+`get_scale`, replace, `clear_scale_groups` and `clear_scale_group` recompute
+from the current declaration tree without mutating captured child Canvas
+values or unrelated sibling mounts. Wrong-level paths, non-anchor cells,
+duplicate resolved aliases, and explicit-domain or mapping conflicts reject
+atomically.
 
+An embedded child Canvas may carry its own `slot_placements`. Each declaration
+addresses its owning Grid through a complete `PanelPath` relative to that
+Canvas level, including multi-step and free-panel owners; embedding prefixes it
+by the actual mount path and revalidates the reserved anchor's occupancy and
+full spanned allocation at addition and preparation while keeping same-name
+mounts independent. Only an actual reserved Rect target with no inset is
+borrowed. The item is independently prepared once in the same render under the
+target Grid's actual parent theme chain (explicit theme > parent effective theme
+including implicit `Publication` > default theme), without changing scientific
+domains, reservations, spans, `is_filled`, or root sizing. Explicit
+`projection_from` and implicit unique-panel resolution read only the declaring
+Canvas mount's complete subtree of frozen current projections and drawn
+references, never the host or siblings. The item paints above its own subtree's
+actual paint layers and below later-drawn sibling free panels; root floating
+placements remain topmost, and occlusion and picking follow the same order.
+Child-only floating placements validate and prepare through `preflight`,
+`layout_report`, `render_for_picking`, and `render` without re-rendering the
+subtree, rerunning on failure, or bypassing ancestor clipping.
+
+Plot-area `align` declarations remain level-local: each nested Canvas
+level resolves and validates its own direct member addresses and merges
+overlapping classes during preparation, while sibling levels and repeated
+mounts stay isolated.
 Authored legend panels (entries, multi-group sections, colorbars, image and
 callback-built keys) and same-level `CanvasLegendPolicy::PerPlot`
 `Legend::from_panel` routes participate in the same native preparation,
@@ -2996,8 +3091,8 @@ unsupported and are explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
 preparation time instead of dropping them: shared Canvas legends,
-cross-panel range groups, embedded child
-`slot_placements`, and Matrix/Marginal/faceted plots. Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject
+cross-panel range groups, and Matrix/Marginal/faceted plots. Canvas recipe
+capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly. Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and
 `data_roles`/`data` access support full prefixed `PanelPath` selectors across
@@ -3320,6 +3415,69 @@ on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
 panels (facets, matrix cells or marginal regions), covered cells at any level,
 dangling anchors, and non-Plot targets.
 
+##### Plot local Element component rails (Rust)
+
+Attach a supported local `Element` outside the plot body through
+`Plot::component_with(item, layout::ComponentOptions::side(AxisSide))?`, with
+optional `.gap(css_pixels)?` specifying an exact finite nonnegative CSS-pixel
+clearance. All four physical `coordinates::AxisSide` edges are supported.
+`layout::ComponentOptions::get_side()` and `get_gap()` read back the options.
+`Plot::get_components()` returns a genuinely O(1) borrowed ordered
+`layout::PlotComponents<'_>` view over the unique stored declarations and
+compact declaration-order indices: `len()`, `is_empty()`, `get(i)`,
+`iter()` and `IntoIterator` allocate no table and copy no element or gridline
+payload. It exposes no indexing operator; callers use `get(i)`, then
+`PlotComponentRef<'_>` methods `get_side()`, `get_gap()`,
+`get_element()` and `get_grid_lines()`. Copying a view entry is lightweight
+and accepted by `component` or `component_with`, revalidating the original
+declaration and preserving GridLines breaks as well as a rail view's side and
+gap. A bare live
+`Element` still requires an explicit side through `component_with`; explicit
+options in `component_with` override options carried by a view. Rail
+declaration identities are generated and stored once at attachment, so
+repeated renders of the same owner preserve references, attaching the same
+element on two sides gives distinct identities, and installed references
+combine the actual Canvas root ID, placement, ancestor chain and that original
+rail declaration identity. Replacing an ancestor retires old references in its
+subtree while sibling references remain valid, and unchanged Canvas clones
+retain installed declaration identities. Owned and borrowed elements are
+accepted, and the ndarray and Polars adapters forward `component_with` and
+`get_components`.
+
+`Plot::component(item)` keeps its existing data-area behavior for
+`GridLines`; passing `ComponentOptions` with `GridLines` explicitly rejects
+the side option, while passing an `Element` without an explicit side rejects
+with a diagnostic directing the caller to `component_with`. Supported rail
+elements are local static geometry, real `Element::text` declarations
+(including top-level text, distinct from the bare `Text` type), groups, and
+recursive `Element::group.layout` responsive groups at any nesting depth;
+validation is iterative rather than call-stack recursive. Images, markers,
+path text, custom callbacks, frozen fragments and faceted target plots are
+rejected explicitly. Nested scientific Canvas boards (including ordinary
+nested plot panels, not faceted plots) are supported without an added rail
+depth limit. Portable recipe capture (Full, Style, and Canvas Layout scopes)
+rejects Plot elements as unsupported.
+
+A Plot parent allocates one track per declared rail from its complete body
+cell in declaration order, outside axes, titles, captions and guides. The
+single quantized allocator uses checked finite CSS-quanta arithmetic, cancels
+with the operation, makes left/right width allocation yield the horizontal
+hard minima of top/bottom rails and makes top/bottom height allocation yield
+the vertical hard minima of left/right rails; it never scales hard minima
+below their constraints and returns a typed miss at the specific rail address
+when capacity is insufficient. Side tracks consume element hard/preferred
+sizes plus declared gap; cross dimensions and
+natural/width/max_width/exact-size selection include rail requirements, and
+a rail that cannot fit its track or parent fails rather than overlapping plot
+content. Scientific domains are unaffected. Without rails, layout is
+unchanged. Rails reuse the native `canvas::element_panel` source, intrinsic,
+measurement and frozen plan for negative origins, responsive wrapping,
+text/ink clipping, host theme, distinct rail element/text identity and
+picking attribution that neither overrides nor aliases same-board original
+element hits/text, text targets, report allocation and operation cancellation;
+the selected plan is measured once in the existing feedback lifecycle and
+replayed without callbacks during freeze or publication.
+
 ##### Python axis windows
 
 Python exposes `Axis` and the read-only `AxisOptions` view in
@@ -3536,7 +3694,7 @@ Unknown requirements stay absent. `grid_cells` retains every declared Canvas
 track cell, its own rectangle and occupancy (`Empty`, `Filled`, `Reserved`,
 `Vacant`, or `Covered` with its actual anchor); it is empty for standalone Plots
 and gridless `Canvas::free()` roots, which emit no `LayoutRole::Grid` node.
-Free panels appear as `Viewport` children in declaration order with canonical
+Free panels appear as `Viewport` children in current paint order with canonical
 `PanelPath` owners and frozen name bindings, and `RectRef::panel`/`plot_area`
 resolve both grid and free panels by canonical path or unique name. A spanning owner has a single complete
 allocation. `RectRef::viewport`, `slot`, `panel` and `plot_area` resolve
@@ -3598,6 +3756,21 @@ dimensions; box or slot placement without explicit `fit` relayouts under target
 constraints and fails on hard requirements, while explicit `fit` lays out the
 natural viewport first and then object-fit scales it. `projection_from` rejects
 text sources.
+
+`CompositionSource`, `Placement::at/boxed/in_slot` and `compose` also accept
+owned or borrowed independent authored `Legend::groups`, `LegendGroup` (including
+colorbar groups), `LegendEntry` and `LegendSymbol` values without a wrapper
+Canvas. They reuse native guide preparation, `GuidePanel` measurement, the guide
+font census, real key boxes, paint batch and text ownership, freezing, and
+transparent standalone paper with no Canvas outer padding or fabricated title.
+Natural placement uses Publication or the actual parent theme of an editable
+Canvas reservation; frozen composition never supplies the base's theme. Box or
+slot placement without explicit `fit` relayouts the guide under target
+constraints and fails on hard fit misses, while explicit `fit` lays out the
+natural guide viewport first and then applies object-fit scaling.
+`projection_from` rejects guide sources. Owner-dependent routes
+`Legend::shared()` and `Legend::from_panel(...)` are rejected rather than
+copied, and portable recipes explicitly reject authored guide placements.
 
 `CompositionSource`, `Placement`, `compose` and receiver compose also accept
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,
@@ -3728,6 +3901,27 @@ the actual assigned width and height unless the author explicitly selects
 fixed-source fitting. Existing frozen outputs and images use object-fit and
 object-position. Exact fractional assignments retain their CSS dimensions
 while inward layout allowances use the ordinary quantum.
+
+A frozen native scientific primary layer placed through `projection_from` or
+implicit unique-panel borrowing reuses its donor panel's captured winning
+projection and original plot-area logical viewport, re-origined to that panel
+box without retraining the base, re-running source-declaration axis callbacks,
+or rebuilding a second scientific plot; the layer registers and measures once.
+Numeric axes take the frozen display window; temporal axes reuse the donor's
+prepared kind, exact integer origin and divisor; categorical axes map exact
+original `RawKey` identities to captured donor slot centers and explicitly
+reject absent keys rather than aligning display text. Domain, temporal-kind
+and category-kind mismatches on either primary axis reject before callbacks.
+Native family measurement reuses the attached-overlay preparation and
+category/time mapping paths; source-declaration axis titles, ticks, locators,
+formatters and private callbacks are not imported, and the frozen projection
+evaluates only the new points' necessary transforms. Explicit and implicit
+provider resolution runs through the active placement base's current mounted
+subtree: nested Canvas child slot placements resolve relative to their own
+mount, multi-panel ambiguity rejects, and shared authored guide builds are
+preserved. This contract covers primary `x`/`y` scientific layer bindings;
+secondary-axis and other non-default axis projections remain outside this
+scope.
 
 A standalone local responsive `Element` group placed by `Placement::at`,
 `boxed` or `in_slot` reuses the Canvas local component intrinsic,

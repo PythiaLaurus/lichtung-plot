@@ -411,6 +411,8 @@ impl MeasuredSection {
             preferred: height,
             max: Some(height),
             flexible: false,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         })
     }
 
@@ -422,6 +424,8 @@ impl MeasuredSection {
                 preferred: height,
                 max: Some(height),
                 flexible: false,
+                sizing: crate::layout::kernel::TrackSizing::Legacy,
+                weight: 0.0,
             });
         }
         if let Some(color) = &self.color {
@@ -434,6 +438,8 @@ impl MeasuredSection {
                 preferred: height,
                 max: Some(height),
                 flexible: false,
+                sizing: crate::layout::kernel::TrackSizing::Legacy,
+                weight: 0.0,
             });
         }
         if self.horizontal {
@@ -460,6 +466,8 @@ impl MeasuredSection {
             preferred,
             max: Some(preferred),
             flexible: true,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         })
     }
 }

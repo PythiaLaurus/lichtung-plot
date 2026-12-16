@@ -64,6 +64,27 @@ Rust 用 `panel_named(name,item)`、`set_panel_named(name,item)` 和
 传给 `panel`。科学引用可用 Rust `PanelPath::panel_named` 或 Python
 `PanelPath.root().panel(name)` 选择具名锚点。
 
+用 `layout.TrackSize` 声明真实 Canvas 轨道：`natural()` 跟随内容需求且不吸收余量，
+`fixed(css_px)` 保持精确尺寸，`weight(w)` 保留内容偏好并只分其他负担后的余量，
+`minmax(min_px, max_px)` 约束内容轨上下界。声明是不可变原生值；设置和清除返回同一
+`Canvas`：
+
+```python
+from lichtung_plot.layout import TrackSize
+
+page = (Canvas.grid(2, 2)
+    .column_track(0, TrackSize.weight(1))
+    .column_track(1, TrackSize.weight(3))
+    .row_track(0, TrackSize.fixed(80))
+    .row_track(1, TrackSize.minmax(40, 160)))
+
+assert page.get_column_track(1) == TrackSize.weight(3)
+page.clear_row_track(0)  # 恢复普通轨道分配
+```
+
+副本在编辑分离前共享声明；非法索引、数值和切分冲突报告原生错误。Rust 使用同一套
+`TrackSize` 工厂与消费式 `Canvas` 方法；配方捕获拒绝无法表示的声明。
+
 实际分配框可从定稿直接读回。例如 Python：
 
 ```python
@@ -156,6 +177,29 @@ plate = out.compose([
 Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
 `Placement::boxed(&TextPanel::new("说明", "正文")?, frame)?`；`compose`
 基图同样直接接收文字。
+
+独立的 `Legend::groups`、`LegendGroup`（含色条）、`LegendEntry` 和
+`LegendSymbol` 也可直接放置，无需内部包装 Canvas。它们复用原生指南准备、
+`GuidePanel` 测量、指南字体普查、真实键框，以及不带 Canvas 外层留白或伪标题的
+透明独立底图。独立源使用 Publication；可编辑 Canvas 预留槽放置继承实际父主题。
+`box` 或槽位放置未显式给 `fit` 时按目标约束重排指南；显式 `fit` 先按自然
+指南视口布局，再整体缩放。自动路由（`Legend.shared()` 与
+`Legend::from_panel(...)`）仍归原 Canvas 所有，在合成中明确拒绝；配方明确
+拒绝手写指南放置。
+
+```python
+from lichtung_plot import Color
+from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
+
+keys = LegendGroup.entries([
+    LegendEntry("对照", LegendSymbol.fill(Color.hex("#3B6FB6"))),
+    LegendEntry("处理", LegendSymbol.line(Color.hex("#D08042"))),
+], title="分组")
+plate = out.compose([
+    Placement(keys, at=(24, 16)),
+    Placement(Legend.groups([keys]), box=(24, 96, 160, 80)),
+])
+```
 
 `PlacePoint.axes(x, y)` 的两个分量可各自取自实际矩形坐标
 `rect.x(f)`／`rect.y(f)` 或有限 CSS px 数值。混合分量在同一冻结基图报告上

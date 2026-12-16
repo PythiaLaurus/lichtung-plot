@@ -140,6 +140,46 @@ def test_projected_point_retains_only_effective_callbacks():
         assert g_ref() is None and a_ref() is None and b_ref() is None
 
 
+def test_direct_authored_guide_python_roots_reentry_and_shared_sources():
+    import lichtung_plot as lp
+    from lichtung_plot.composition import CompositionPlan, Placement, compose
+    from lichtung_plot.guides import LegendEntry, LegendGroup, LegendSymbol
+
+    calls = []
+
+    def source():
+        state = {"active": False}
+        def build():
+            calls.append("inner" if state["active"] else "outer")
+            if not state["active"]:
+                state["active"] = True
+                try:
+                    inner = compose(state["entry"], [])
+                finally:
+                    state["active"] = False
+                assert b">independent</text>" in inner.encode("svg", preserve_text=True)
+            return lp.Element.rect(-3.0, -4.0, 6.0, 8.0).fill(lp.Color(239, 25, 78)).stroke(False)
+        symbol = LegendSymbol.build(build)
+        state["entry"] = LegendEntry("independent", symbol)
+        group = LegendGroup.entries([state["entry"]])
+        base = Canvas.grid(1, 2).size(420, 180).panel(0, 0, group).reserve(0, 1, min_width=190, min_height=85)
+        base.panel(Placement(group, slot=(0, 1)))
+        page = Canvas.grid(1, 1).size(460, 220).panel(0, 0, base)
+        plan = CompositionPlan(page, [Placement(group, at=(0.0, 0.0))]).then(
+            [Placement(state["entry"], at=(40.0, 40.0)), Placement(symbol, at=(65.0, 30.0))]
+        )
+        return plan, weakref.ref(build)
+    plan, callback = source()
+    gc.collect()
+    assert callback() is not None
+    frozen = plan.compose()
+    svg = frozen.encode("svg", preserve_text=True)
+    assert calls == ["outer", "inner"] and svg.count(b">independent</text>") == 4
+    del plan
+    gc.collect()
+    assert callback() is None
+    assert frozen.encode("png") and calls == ["outer", "inner"]
+
 def test_projected_point_propagates_exception_and_reentrant_compose():
     from lichtung_plot.coordinates import AxisScale
     from lichtung_plot.layout import PlacePoint

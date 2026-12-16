@@ -27,7 +27,7 @@ from lichtung_plot.text import (
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
-from lichtung_plot.layout import FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PositionComponent, Rect, RectRef
+from lichtung_plot.layout import FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PositionComponent, Rect, RectRef, TrackSize
 
 
 def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
@@ -472,6 +472,22 @@ def owner_contract(destination: str) -> None:
     free.panel(child, rect=fraction, width=20.0)  # type: ignore[call-overload]
     assert_type(canvas.panel(0, 1, title="Notes", body="Text"), Canvas)
     assert_type(canvas.reserve(0, 1, min_width=160., min_height=96.), Canvas)
+    class TrackIndex:
+        def __index__(self) -> int:
+            return 0
+
+    assert_type(TrackSize.natural(), TrackSize)
+    assert_type(TrackSize.fixed(80), TrackSize)
+    assert_type(TrackSize.weight(1.0), TrackSize)
+    assert_type(TrackSize.minmax(40.0, 160.0), TrackSize)
+    assert_type(canvas.column_track(TrackIndex(), TrackSize.fixed(80)), Canvas)
+    assert_type(canvas.row_track(TrackIndex(), TrackSize.weight(1.0)), Canvas)
+    assert_type(canvas.get_column_track(TrackIndex()), TrackSize | None)
+    assert_type(canvas.get_row_track(TrackIndex()), TrackSize | None)
+    assert_type(canvas.clear_column_track(TrackIndex()), Canvas)
+    assert_type(canvas.clear_row_track(TrackIndex()), Canvas)
+    canvas.column_track(0, 80)  # type: ignore[arg-type]
+    canvas.row_track(0, TrackSize.natural(), 1)  # type: ignore[call-arg]
     with Theme.context(Theme.nature()):
         assert_type(scatter(x=[0.0], y=[1.0]).get_default_theme(), Theme | None)
     assert_type(plot.default_theme(Theme.nature()).theme(None), Scatter)
@@ -539,6 +555,12 @@ def owner_contract(destination: str) -> None:
     assert_type(output.compose([Placement(asset, at=point)]), Composite)
     assert_type(Placement(Text("note"), at=point), Placement)
     assert_type(Placement(TextPanel("Heading", "Body"), box=(0., 0., 40., 20.)), Placement)
+    guide = LegendGroup.entries([LegendEntry("key", LegendSymbol.fill(Color(1, 2, 3)))])
+    legend = Legend.groups([guide])
+    assert_type(Placement(legend, at=point), Placement)
+    assert_type(Placement(guide, box=(0., 0., 40., 20.)), Placement)
+    assert_type(Placement(LegendSymbol.fill(None), at=point), Placement)
+    assert_type(output.compose(Legend.groups([guide]), at=(0., 0.)), Composite)
     assert_type(output.compose(Text("single"), at=(0., 0.)), Composite)
     assert_type(output.compose([Placement(TextPanel("Heading", "Body"), slot=(0, 1))]), Composite)
     assert_type(plot.compose(asset, at=(0., 0.)), Composite)

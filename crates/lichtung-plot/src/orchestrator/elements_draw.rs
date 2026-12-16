@@ -545,7 +545,7 @@ impl AuthoredElementsSnapshot {
     pub(crate) fn prepare_standalone_snapshot(
         snapshot: crate::elements::ElementSnapshot,
         projection_from: Option<&crate::layout::PanelPath>,
-        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<crate::layout::RootRequest>,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<crate::composition::FixedSource> {
@@ -562,25 +562,21 @@ impl AuthoredElementsSnapshot {
                     }
                 }
                 let resolved_panel = if let Some(path) = projection_from {
-                    let reg = base_registry.ok_or_else(|| {
+                    let base = base.ok_or_else(|| {
                         Error::Data(
                             "projection_from requires a native Output base with captured panel projections"
                                 .into(),
                         )
                     })?;
-                    Some(reg.panel_projection(path)?)
-                } else if constraint.is_none() {
-                    if let Some(reg) = base_registry {
-                        if let Some(unique) = reg.unique_panel() {
-                            Some(unique)
-                        } else if reg.panels().len() > 1 {
-                            return Err(Error::Data(
-                                "read_element primary layer needs explicit projection_from on a multi-panel Output base"
-                                    .into(),
-                            ));
-                        } else {
-                            None
-                        }
+                    Some(base.panel_projection(path)?)
+                } else if let Some(base) = base {
+                    if let Some(unique) = base.unique_panel() {
+                        Some(unique)
+                    } else if base.panel_count() > 1 {
+                        return Err(Error::Data(
+                            "read_element primary layer needs explicit projection_from on a multi-panel Output base"
+                                .into(),
+                        ));
                     } else {
                         None
                     }
@@ -588,65 +584,7 @@ impl AuthoredElementsSnapshot {
                     None
                 };
                 if let Some(captured) = resolved_panel {
-                    let proj = &captured.projection.0;
-                    let pbox = proj.panel_box();
-                    let panel_w = (pbox.x1 - pbox.x0).max(0.0);
-                    let panel_h = (pbox.y1 - pbox.y0).max(0.0);
-                    if panel_w <= 0.0 || panel_h <= 0.0 {
-                        return Ok(FixedSource::Empty);
-                    }
-                    let (xr, yr) = (proj.x_range(), proj.y_range());
-                    let kinds = crate::elements::overlay::plot_axis_domain_kinds(&owned);
-                    if !kinds[0].is_categorical()
-                        && xr.0.is_finite()
-                        && xr.1.is_finite()
-                        && xr.0 < xr.1
-                    {
-                        owned.payload_mut().axes[0].window =
-                            Some(crate::layout::RawWindow::from_pair(xr));
-                    }
-                    if !kinds[1].is_categorical()
-                        && yr.0.is_finite()
-                        && yr.1.is_finite()
-                        && yr.0 < yr.1
-                    {
-                        owned.payload_mut().axes[1].window =
-                            Some(crate::layout::RawWindow::from_pair(yr));
-                    }
-                    if let Some(req) = constraint {
-                        owned.set_sizing_request(req);
-                    } else {
-                        owned.set_sizing_request(crate::layout::RootRequest::ExactSize(
-                            crate::layout::RootSize::css(
-                                captured.root_size.0,
-                                captured.root_size.1,
-                            ),
-                        ));
-                    }
-                    let scene = crate::orchestrator::render_scene(
-                        crate::orchestrator::root::RootSource::Plot(&owned),
-                    )?;
-                    let rendered = crate::Output::new(scene);
-                    if let Ok(mut refs) = crate::elements::ops::query_elements(
-                        &owned,
-                        &owned.identity,
-                        &crate::elements::AncestorChain::EMPTY,
-                        &owned.identity,
-                        &crate::layout::PanelPath::root(),
-                        &crate::layout::PanelPath::root(),
-                        &crate::elements::ElementQuery::root()
-                            .slot(crate::elements::LayerSlot::Primary),
-                    ) {
-                        if let Some(primary_ref) = refs.pop() {
-                            if let Ok(drawn) = rendered.drawn_element(&primary_ref) {
-                                return Ok(match drawn.to_output()? {
-                                    Some(out) => FixedSource::frozen(out),
-                                    None => FixedSource::Empty,
-                                });
-                            }
-                        }
-                    }
-                    return Ok(FixedSource::frozen(rendered));
+                    return prepare_standalone_projected_layer(&owned, captured, parent_theme);
                 }
                 if let Some(req) = constraint {
                     owned.set_sizing_request(req);
@@ -684,18 +622,18 @@ impl AuthoredElementsSnapshot {
 
         // Resolve requested source projection if explicitly specified or inherited from unique base panel.
         let resolved_panel = if let Some(path) = projection_from {
-            let reg = base_registry.ok_or_else(|| {
+            let base = base.ok_or_else(|| {
                 Error::Data(
                     "projection_from requires a native Output base with captured panel projections"
                         .into(),
                 )
             })?;
-            Some(reg.panel_projection(path)?)
+            Some(base.panel_projection(path)?)
         } else if is_read_elem || (has_data_bindings && constraint.is_none()) {
-            if let Some(reg) = base_registry {
-                if let Some(unique) = reg.unique_panel() {
+            if let Some(base) = base {
+                if let Some(unique) = base.unique_panel() {
                     Some(unique)
-                } else if is_read_elem && reg.panels().len() > 1 {
+                } else if is_read_elem && base.panel_count() > 1 {
                     return Err(Error::Data(
                         "read_element declaration needs explicit projection_from on a multi-panel Output base".into(),
                     ));
@@ -2140,6 +2078,229 @@ struct PreparedStandaloneContent {
     census: Option<crate::layout::PreparedTextCensus>,
 }
 
+#[derive(Default)]
+enum StandaloneMeasurement {
+    #[default]
+    Pending,
+    Ready(Option<Box<MeasuredScientificDraw>>),
+}
+
+struct PreparedStandaloneScientific<'a> {
+    operation: crate::font::canonical::OperationContext,
+    text: crate::text::TextService,
+    census: crate::layout::PreparedTextCensus,
+    overlay: crate::orchestrator::scientific_overlay::PreparedScientificOverlay<'a>,
+    projection: Projection,
+    measurement: std::cell::RefCell<StandaloneMeasurement>,
+}
+
+struct StandaloneScientificPlan {
+    draw: Option<MeasuredScientificDraw>,
+}
+
+fn standalone_scientific_layer(
+    owned: &PlotDescription,
+    projection: &Projection,
+) -> crate::builder::ScientificLayer {
+    let mut sci = crate::builder::ScientificLayer::from_description(owned.clone(), 0);
+    sci.from_read_element = true;
+    let kinds = crate::elements::overlay::plot_axis_domain_kinds(&sci.source);
+    let ranges = [projection.x_range(), projection.y_range()];
+    for side in 0..2 {
+        let category_labels = sci.source.payload_mut().axes[side].category_labels.clone();
+        let mut spec = crate::layout::AuthoredAxisSpec {
+            category_labels,
+            ..crate::layout::AuthoredAxisSpec::default()
+        };
+        let (lower, upper) = ranges[side];
+        if matches!(
+            kinds[side],
+            crate::elements::overlay::AxisDomainKind::Numeric
+        ) && lower.is_finite()
+            && upper.is_finite()
+            && lower < upper
+        {
+            spec.window = Some(crate::layout::RawWindow::from_pair((lower, upper)));
+        }
+        sci.source.payload_mut().axes[side] = spec;
+    }
+    sci
+}
+
+fn validate_projected_axis_domains(
+    source: &PlotDescription,
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+) -> Result<()> {
+    use crate::elements::drawn::PanelAxisKind;
+    use crate::elements::overlay::AxisDomainKind;
+    let source_kinds = crate::elements::overlay::plot_axis_domain_kinds(source);
+    for (side, axis_name) in ["x-axis", "y-axis"].into_iter().enumerate() {
+        let host_kind = match captured.axis_kinds[side] {
+            PanelAxisKind::Numeric => AxisDomainKind::Numeric,
+            PanelAxisKind::Temporal(kind) => AxisDomainKind::Temporal(kind),
+            PanelAxisKind::Categorical => AxisDomainKind::Categorical { reversed: false },
+            PanelAxisKind::Unprojected => AxisDomainKind::None,
+        };
+        if !source_kinds[side].compatible_with_host(host_kind) {
+            let host_label = match captured.axis_kinds[side] {
+                PanelAxisKind::Unprojected => "unprojected",
+                _ => host_kind.describe(),
+            };
+            return Err(Error::Data(
+                format!(
+                    "projected scientific layer {axis_name}: {} source is incompatible with frozen {host_label} axis",
+                    source_kinds[side].describe()
+                )
+                .into(),
+            ));
+        }
+        if matches!(captured.axis_kinds[side], PanelAxisKind::Temporal(_))
+            && captured.metadata.temporal[side].is_none()
+        {
+            return Err(Error::Render(
+                format!("frozen panel is missing {axis_name} temporal projection metadata").into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Prepare one native scientific primary layer on a base panel's frozen
+/// logical projection and viewport, without rebuilding the base plot or axes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "prepares one standalone scientific layer through canonical census, measurement, sealing and transparent replay"
+)]
+fn prepare_standalone_projected_layer(
+    owned: &PlotDescription,
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    parent_theme: Option<&crate::Theme>,
+) -> Result<crate::composition::FixedSource> {
+    use crate::composition::FixedSource;
+    let panel_box = captured.projection.0.panel_box();
+    let width = panel_box.width();
+    let height = panel_box.height();
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Ok(FixedSource::Empty);
+    }
+    validate_projected_axis_domains(owned, captured)?;
+    let local_projection = captured.projection.0.with_local_viewport()?;
+    let size = crate::layout::RootSize::new(width, height);
+    let host_appearance = match owned.theme_spec().or(parent_theme) {
+        Some(theme) => theme.resolve()?,
+        None => crate::Theme::publication().resolve()?,
+    };
+    let sci = standalone_scientific_layer(owned, &local_projection);
+    let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
+        crate::layout::RootRequest::ExactSize(size),
+        false,
+        false,
+        |prepared_stage| {
+            let text = crate::text::TextService::default();
+            let operation = prepared_stage.operation();
+            let appearance = crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
+                &sci,
+                &host_appearance,
+            )?;
+            let overlay =
+                crate::orchestrator::scientific_overlay::prepare_standalone_scientific_layer(
+                    &sci,
+                    &captured.metadata.temporal,
+                    appearance.clone(),
+                    &operation,
+                )?;
+            let frozen_categories = [
+                captured.metadata.categories[0]
+                    .as_ref()
+                    .map(|categories| categories.positions.as_slice()),
+                captured.metadata.categories[1]
+                    .as_ref()
+                    .map(|categories| categories.positions.as_slice()),
+            ];
+            let projection =
+                crate::orchestrator::scientific_overlay::project_standalone_categories(
+                    local_projection.clone(),
+                    &sci.source,
+                    &overlay.registration,
+                    frozen_categories,
+                )?;
+            let mut requirements = Vec::new();
+            crate::layout::text::append_standalone_scientific_requirements(
+                &overlay.registration,
+                &mut requirements,
+                Some(prepared_stage),
+            )?;
+            let census = text.prepare_font_environment_from_requirements(
+                requirements,
+                prepared_stage,
+                "prepared standalone scientific text census",
+            )?;
+            Ok(PreparedStandaloneScientific {
+                operation,
+                text,
+                census,
+                overlay,
+                projection,
+                measurement: std::cell::RefCell::new(StandaloneMeasurement::Pending),
+            })
+        },
+        |prepared, assigned, _round| {
+            let _ = &prepared.census;
+            let size = assigned.exact_size().unwrap_or(size);
+            size.dimensions()?;
+            let cached = match &*prepared.measurement.borrow() {
+                StandaloneMeasurement::Pending => None,
+                StandaloneMeasurement::Ready(draw) => Some(draw.as_deref().cloned()),
+            };
+            let draw = if let Some(cached) = cached {
+                cached
+            } else {
+                let draw =
+                    crate::orchestrator::scientific_overlay::measure_standalone_scientific_layer(
+                        &sci,
+                        &prepared.overlay.registration,
+                        &prepared.projection,
+                        (width, height),
+                        &prepared.operation,
+                        &prepared.text,
+                    )?;
+                *prepared.measurement.borrow_mut() =
+                    StandaloneMeasurement::Ready(draw.clone().map(Box::new));
+                draw
+            };
+            Ok(crate::layout::MeasuredLayout::new(
+                size,
+                StandaloneScientificPlan { draw },
+            ))
+        },
+        |prepared, size, plan, _final_stage| {
+            let _ = &prepared.census;
+            let StandaloneScientificPlan { draw } = plan;
+            let Some(draw) = draw else {
+                return Ok(FixedSource::Empty);
+            };
+            size.dimensions()?;
+            let verifier = crate::font::canonical::SealedTextVerifier::new(
+                prepared.text.prepared_font_environment()?,
+            );
+            let fonts = Some(verifier.retain_fonts().map_err(Error::from)?);
+            let mut backend = crate::render::svg_backend::SvgBackend::in_memory_with_frozen_fonts(
+                width, height, fonts,
+            );
+            Backend::begin(&mut backend, width, height)?;
+            let draw_result = draw.draw(&mut backend, None);
+            let end_result = Backend::end(&mut backend);
+            crate::render::backend::finish_scope(
+                draw_result,
+                end_result,
+                "standalone scientific layer",
+            )?;
+            let scene = crate::scene::RenderedScene::new(size, backend.into_output())?;
+            Ok(FixedSource::frozen(crate::Output::new(scene)))
+        },
+    )?;
+    Ok(frozen.plan().clone())
+}
 impl PreparedStandaloneContent {
     fn validate_and_retain_fonts(&self, ops: &[DrawOp]) -> Result<Option<Arc<FrozenFontRegistry>>> {
         if self.census.is_none() {
@@ -7066,7 +7227,7 @@ struct AuthoredLayerScaleContext<'a> {
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
     shared_component_domains: Vec<Option<(f64, f64)>>,
-    shared_categorical_order: Option<Vec<RawKey>>,
+    shared_categorical_order: Option<std::sync::Arc<Vec<RawKey>>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
 }
@@ -7148,9 +7309,16 @@ impl<'a> AuthoredLayerScaleContext<'a> {
             .collect();
         let shared_categorical_order = scope_scales
             .and_then(|s| {
-                s.categorical_order(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+                s.categorical_order_arc(layer_slot, crate::scales::ScaleChannel::PointColor, None)
             })
-            .map(<[RawKey]>::to_vec);
+            .cloned();
+        let categorical_color_scale = scope_scales
+            .and_then(|s| {
+                s.categorical_scale(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+            })
+            .cloned()
+            .or_else(|| layer.categorical_color_scale.clone())
+            .or_else(|| source.categorical_color_scale_spec().cloned());
         Self {
             shared_size_domain,
             shared_color_domain,
@@ -7161,10 +7329,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 .continuous_color_scale
                 .clone()
                 .or_else(|| source.continuous_color_scale_spec().cloned()),
-            categorical_color_scale: layer
-                .categorical_color_scale
-                .clone()
-                .or_else(|| source.categorical_color_scale_spec().cloned()),
+            categorical_color_scale,
             source,
             owner,
             lines,
@@ -7307,7 +7472,9 @@ impl PreparedRowColors {
                     return Ok(Self::PerRow(categorical_colors(
                         cats,
                         scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                        scales.and_then(|s| s.shared_categorical_order.as_deref()),
+                        scales
+                            .and_then(|s| s.shared_categorical_order.as_ref())
+                            .map(|order| order.as_slice()),
                         theme,
                     )));
                 }
@@ -7375,7 +7542,9 @@ impl PreparedRowColors {
             return Ok(Self::PerRow(categorical_colors(
                 hue,
                 scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                scales.and_then(|s| s.shared_categorical_order.as_deref()),
+                scales
+                    .and_then(|s| s.shared_categorical_order.as_ref())
+                    .map(|order| order.as_slice()),
                 theme,
             )));
         }

@@ -606,6 +606,11 @@ impl Canvas {
     }
 
     fn capture_style_config(&self, fields: &mut InlineTable) -> Result<()> {
+        if self.has_track_declarations() {
+            return Err(invalid(
+                "Canvas style recipes do not support track size declarations",
+            ));
+        }
         for (name, text) in [
             ("title", &self.title),
             ("subtitle", &self.subtitle),

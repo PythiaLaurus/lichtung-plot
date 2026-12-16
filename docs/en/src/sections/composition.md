@@ -78,6 +78,30 @@ requires explicit `overwrite=True` to replace it. Rust uses
 `panel` for prose. Scientific references can select a named anchor through
 `PanelPath::panel_named` (Python `PanelPath.root().panel(name)`).
 
+Declare actual Canvas track policies with `layout.TrackSize`. `natural()` follows
+content demand without absorbing surplus, `fixed(css_px)` keeps an exact size,
+`weight(w)` keeps content preferences and shares only surplus after other burdens,
+and `minmax(min_px, max_px)` bounds a content-sized track. Declarations are immutable
+native values; setters and clears return the same `Canvas`:
+
+```python
+from lichtung_plot.layout import TrackSize
+
+page = (Canvas.grid(2, 2)
+    .column_track(0, TrackSize.weight(1))
+    .column_track(1, TrackSize.weight(3))
+    .row_track(0, TrackSize.fixed(80))
+    .row_track(1, TrackSize.minmax(40, 160)))
+
+assert page.get_column_track(1) == TrackSize.weight(3)
+page.clear_row_track(0)  # restore ordinary allocation
+```
+
+Copies share declarations until an edit separates them; invalid indices, values
+and split conflicts raise the native errors. Rust uses the same `TrackSize`
+factories and consuming `Canvas` methods; recipe capture rejects declarations it
+cannot represent.
+
 Read the actual accepted allocation from a frozen output. In Python:
 
 ```python
@@ -182,6 +206,32 @@ plate = out.compose([
 Rust uses `Placement::at(&Text::new("Recheck 2"), point)?` and
 `Placement::boxed(&TextPanel::new("Note", "Body")?, frame)?`; `compose` bases
 accept text directly as well.
+
+Independent authored `Legend::groups`, `LegendGroup` (including colorbars),
+`LegendEntry` and `LegendSymbol` values can be placed directly without a
+wrapper Canvas too. They reuse native guide preparation, `GuidePanel`
+measurement, the guide font census, key boxes and transparent standalone paper
+with no Canvas outer padding or fabricated title. Direct sources use Publication;
+an editable Canvas reserved-slot placement inherits its actual parent theme.
+Box or slot placement without explicit `fit` relayouts the guide under the
+target constraints; explicit `fit` lays out the natural guide viewport first
+and then scales it. Automatic routes (`Legend.shared()` and
+`Legend::from_panel(...)`) remain owned by their Canvas and are rejected in
+composition; recipes reject authored guide placements.
+
+```python
+from lichtung_plot import Color
+from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
+
+keys = LegendGroup.entries([
+    LegendEntry("Control", LegendSymbol.fill(Color.hex("#3B6FB6"))),
+    LegendEntry("Treatment", LegendSymbol.line(Color.hex("#D08042"))),
+], title="Groups")
+plate = out.compose([
+    Placement(keys, at=(24, 16)),
+    Placement(Legend.groups([keys]), box=(24, 96, 160, 80)),
+])
+```
 
 `PlacePoint.axes(x, y)` accepts independent axis components: an actual
 rectangle coordinate from `rect.x(f)`/`rect.y(f)`, or a finite CSS-pixel
