@@ -4407,7 +4407,7 @@ class Canvas:
     def range_group(
         self,
         axis: Literal["x", "y"] | AxisRef,
-        panels: Sequence[tuple[int, int] | str | PanelPath],
+        panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
         *,
         mode: Literal["domain", "ticks"] = "domain",
     ) -> Canvas:

@@ -1412,40 +1412,79 @@ fn reserve_canvas_range_group_members(
         .map_err(|error| Error::Render(format!("{owner}: {error}").into()))
 }
 
-fn copy_canvas_range_groups(source: &CanvasRangeGroups) -> Result<CanvasRangeGroups, Error> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "fallible COW copy keeps declarations and indexes together while optionally omitting one cleared axis"
+)]
+fn copy_canvas_range_groups(
+    source: &CanvasRangeGroups,
+    omit_axis: Option<&AxisRef>,
+) -> Result<CanvasRangeGroups, Error> {
+    let keep_extra_axis = |axis: &AxisRef| match omit_axis {
+        Some(omit) => omit != axis,
+        None => true,
+    };
+    let omit_x = omit_axis.is_some_and(|axis| *axis == AxisRef::X);
     let mut x_groups = Vec::new();
-    crate::layout::fit::reserve(
-        &mut x_groups,
-        source.x_groups.len(),
-        "Canvas x range group copy",
-    )?;
-    for group in &source.x_groups {
-        crate::operation::check()?;
-        let mut copied = Vec::new();
-        crate::layout::fit::reserve(&mut copied, group.len(), "Canvas x range group member copy")?;
-        for &member in group {
-            crate::operation::check()?;
-            copied.push(member);
-        }
-        x_groups.push(copied);
-    }
     let mut x_shares = Vec::new();
-    crate::layout::fit::reserve(
-        &mut x_shares,
-        source.x_shares.len(),
-        "Canvas x range share copy",
-    )?;
-    for &share in &source.x_shares {
-        crate::operation::check()?;
-        x_shares.push(share);
+    let mut x_members = CanvasRangeGroupMemberSet::new();
+    if !omit_x {
+        crate::layout::fit::reserve(
+            &mut x_groups,
+            source.x_groups.len(),
+            "Canvas x range group copy",
+        )?;
+        for group in &source.x_groups {
+            crate::operation::check()?;
+            let mut copied = Vec::new();
+            crate::layout::fit::reserve(
+                &mut copied,
+                group.len(),
+                "Canvas x range group member copy",
+            )?;
+            for &member in group {
+                crate::operation::check()?;
+                copied.push(member);
+            }
+            x_groups.push(copied);
+        }
+        crate::layout::fit::reserve(
+            &mut x_shares,
+            source.x_shares.len(),
+            "Canvas x range share copy",
+        )?;
+        for &share in &source.x_shares {
+            crate::operation::check()?;
+            x_shares.push(share);
+        }
+        reserve_canvas_range_group_members(
+            &mut x_members,
+            source.x_members.len(),
+            "Canvas x range group index copy",
+        )?;
+        for &member in &source.x_members {
+            crate::operation::check()?;
+            x_members.insert(member);
+        }
+    }
+    let mut extra_group_count = 0usize;
+    for (axis, _, _) in &source.extra_groups {
+        if keep_extra_axis(axis) {
+            extra_group_count = extra_group_count.checked_add(1).ok_or_else(|| {
+                Error::Render("Canvas extra range group copy count overflow".into())
+            })?;
+        }
     }
     let mut extra_groups = Vec::new();
     crate::layout::fit::reserve(
         &mut extra_groups,
-        source.extra_groups.len(),
+        extra_group_count,
         "Canvas extra range group copy",
     )?;
     for (axis, share, group) in &source.extra_groups {
+        if !keep_extra_axis(axis) {
+            continue;
+        }
         crate::operation::check()?;
         let mut copied = Vec::new();
         crate::layout::fit::reserve(
@@ -1459,23 +1498,24 @@ fn copy_canvas_range_groups(source: &CanvasRangeGroups) -> Result<CanvasRangeGro
         }
         extra_groups.push((axis.clone(), *share, copied));
     }
-    let mut x_members = CanvasRangeGroupMemberSet::new();
-    reserve_canvas_range_group_members(
-        &mut x_members,
-        source.x_members.len(),
-        "Canvas x range group index copy",
-    )?;
-    for &member in &source.x_members {
-        crate::operation::check()?;
-        x_members.insert(member);
+    let mut extra_member_axis_count = 0usize;
+    for axis in source.extra_members.keys() {
+        if keep_extra_axis(axis) {
+            extra_member_axis_count = extra_member_axis_count.checked_add(1).ok_or_else(|| {
+                Error::Render("Canvas extra range group index copy count overflow".into())
+            })?;
+        }
     }
     let mut extra_members = CanvasExtraRangeGroupMemberMap::new();
     reserve_canvas_range_map(
         &mut extra_members,
-        source.extra_members.len(),
+        extra_member_axis_count,
         "Canvas extra range group index copy",
     )?;
     for (axis, members) in &source.extra_members {
+        if !keep_extra_axis(axis) {
+            continue;
+        }
         crate::operation::check()?;
         let mut copied = CanvasRangeGroupMemberSet::new();
         reserve_canvas_range_group_members(
@@ -2779,7 +2819,7 @@ impl Canvas {
 
     fn own_range_groups(&mut self) -> Result<&mut CanvasRangeGroups, Error> {
         if Arc::strong_count(&self.range_groups) != 1 {
-            let copied = copy_canvas_range_groups(&self.range_groups)?;
+            let copied = copy_canvas_range_groups(&self.range_groups, None)?;
             self.range_groups = crate::data::source::source_arc(copied)?;
         }
         Ok(Arc::get_mut(&mut self.range_groups).expect("unique Canvas range groups"))
@@ -3221,20 +3261,33 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Remove all declared Canvas axis range sharing groups (X, Y, and secondary).
-    #[must_use]
-    pub fn clear_range_groups(mut self) -> Self {
+    /// Remove all declared Canvas axis range sharing groups without consuming this Canvas.
+    pub fn clear_range_groups_in_place(&mut self) {
         if let Some(groups) = Arc::get_mut(&mut self.range_groups) {
             *groups = CanvasRangeGroups::default();
         } else {
             self.range_groups = Arc::new(CanvasRangeGroups::default());
         }
+    }
+
+    /// Remove all declared Canvas axis range sharing groups (X, Y, and secondary).
+    #[must_use]
+    pub fn clear_range_groups(mut self) -> Self {
+        self.clear_range_groups_in_place();
         self
     }
 
-    /// Remove all declared Canvas axis range sharing groups for `axis`.
-    #[must_use]
-    pub fn clear_range_group(mut self, axis: &AxisRef) -> Self {
+    /// Remove declared Canvas axis range sharing groups for `axis` without consuming this Canvas.
+    pub fn clear_range_group_in_place(&mut self, axis: &AxisRef) -> Result<(), Error> {
+        crate::operation::check()?;
+        let has_groups = if *axis == AxisRef::X {
+            !self.range_groups.x_groups.is_empty()
+        } else {
+            self.range_groups.extra_members.contains_key(axis)
+        };
+        if !has_groups {
+            return Ok(());
+        }
         if let Some(groups) = Arc::get_mut(&mut self.range_groups) {
             if *axis == AxisRef::X {
                 groups.x_groups.clear();
@@ -3244,37 +3297,20 @@ impl Canvas {
                 groups.extra_groups.retain(|(a, _, _)| a != axis);
                 groups.extra_members.remove(axis);
             }
-            return self;
+            return Ok(());
         }
-        let replacement = {
-            let source = &self.range_groups;
-            let mut replacement = CanvasRangeGroups::default();
-            if *axis == AxisRef::X {
-                replacement.extra_groups.clone_from(&source.extra_groups);
-                replacement.extra_members.clone_from(&source.extra_members);
-            } else {
-                replacement.x_groups.clone_from(&source.x_groups);
-                replacement.x_shares.clone_from(&source.x_shares);
-                replacement.x_members.clone_from(&source.x_members);
-                for (group_axis, share, group) in &source.extra_groups {
-                    if group_axis != axis {
-                        replacement
-                            .extra_groups
-                            .push((group_axis.clone(), *share, group.clone()));
-                    }
-                }
-                for (group_axis, members) in &source.extra_members {
-                    if group_axis != axis {
-                        replacement
-                            .extra_members
-                            .insert(group_axis.clone(), members.clone());
-                    }
-                }
-            }
-            replacement
-        };
-        self.range_groups = Arc::new(replacement);
-        self
+        let replacement = copy_canvas_range_groups(&self.range_groups, Some(axis))?;
+        self.range_groups = crate::data::source::source_arc(replacement)?;
+        Ok(())
+    }
+
+    /// Remove all declared Canvas axis range sharing groups for `axis`.
+    ///
+    /// Returns an error without changing this Canvas if a snapshot-shared
+    /// declaration store cannot be copied within available capacity.
+    pub fn clear_range_group(mut self, axis: &AxisRef) -> Result<Self, Error> {
+        self.clear_range_group_in_place(axis)?;
+        Ok(self)
     }
 
     /// Borrow declared Canvas scale sharing groups.
