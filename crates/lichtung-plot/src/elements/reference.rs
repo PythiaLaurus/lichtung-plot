@@ -516,6 +516,152 @@ pub(crate) enum LayerDeclaration {
     Authored(Box<super::AuthoredLayer>),
 }
 
+fn push_explicit_axis(
+    axes: &mut Vec<crate::coordinates::AxisRef>,
+    selected: &crate::coordinates::AxisRef,
+) {
+    if !axes.contains(selected) {
+        axes.push(selected.clone());
+    }
+}
+
+fn collect_transform_axes(
+    transform: &crate::coordinates::Transform2D,
+    axes: &mut Vec<crate::coordinates::AxisRef>,
+) {
+    for side in 0..2 {
+        let uses_data = if side == 0 {
+            transform.uses_data_x()
+        } else {
+            transform.uses_data_y()
+        };
+        if !uses_data {
+            continue;
+        }
+        let explicit = if side == 0 {
+            transform.get_x_axis()
+        } else {
+            transform.get_y_axis()
+        };
+        if let Some(axis) = explicit {
+            push_explicit_axis(axes, axis);
+        }
+        if let Some((x, y)) = transform.blended_parts() {
+            collect_transform_axes(if side == 0 { x } else { y }, axes);
+        }
+    }
+}
+
+fn collect_authored_layer_base_axes(
+    layer: &super::scene::AuthoredLayer,
+    axes: &mut Vec<crate::coordinates::AxisRef>,
+) {
+    if let Some(axis) = &layer.x_axis {
+        push_explicit_axis(axes, axis);
+    }
+    if let Some(axis) = &layer.y_axis {
+        push_explicit_axis(axes, axis);
+    }
+    if let Some(transform) = &layer.transform {
+        collect_transform_axes(transform, axes);
+    }
+}
+
+fn collect_authored_layer_axes(
+    layer: &super::scene::AuthoredLayer,
+    axes: &mut Vec<crate::coordinates::AxisRef>,
+) {
+    if !layer.visible {
+        return;
+    }
+    collect_authored_layer_base_axes(layer, axes);
+    for element in &layer.elements {
+        collect_element_axes(element, axes);
+    }
+}
+
+fn collect_paint_axes(paint: &crate::style::Paint, axes: &mut Vec<crate::coordinates::AxisRef>) {
+    match paint {
+        crate::style::Paint::Linear(gradient) => {
+            if let crate::style::PaintSpace::Coordinates(transform) = &gradient.space {
+                collect_transform_axes(transform, axes);
+            }
+        }
+        crate::style::Paint::Radial(gradient) => {
+            if let crate::style::PaintSpace::Coordinates(transform) = &gradient.space {
+                collect_transform_axes(transform, axes);
+            }
+        }
+        crate::style::Paint::Solid(_)
+        | crate::style::Paint::Hatch(_)
+        | crate::style::Paint::Tile(_) => {}
+    }
+}
+
+fn collect_stroke_axes(stroke: &crate::style::Stroke, axes: &mut Vec<crate::coordinates::AxisRef>) {
+    collect_paint_axes(stroke.get_paint(), axes);
+    if let Some(gap) = stroke.get_pattern().get_gap_paint() {
+        collect_paint_axes(gap, axes);
+    }
+}
+
+fn collect_style_override_axes<T>(
+    style: &crate::style::StyleOverride<T>,
+    axes: &mut Vec<crate::coordinates::AxisRef>,
+    collect: impl Fn(&T, &mut Vec<crate::coordinates::AxisRef>),
+) {
+    if let crate::style::StyleOverride::Set(value) = style {
+        collect(value, axes);
+    }
+}
+
+fn collect_element_axes(
+    element: &super::scene::Element,
+    axes: &mut Vec<crate::coordinates::AxisRef>,
+) {
+    let mut stack = vec![element];
+    while let Some(element) = stack.pop() {
+        if element.visible == Some(false) {
+            continue;
+        }
+        if let Some(transform) = &element.transform {
+            collect_transform_axes(transform, axes);
+        }
+        if let Some((_, transform)) = &element.at {
+            collect_transform_axes(transform, axes);
+        }
+        if let Some(crate::coordinates::DataClip::Path {
+            transform: Some(transform),
+            ..
+        }) = &element.clip
+        {
+            collect_transform_axes(transform, axes);
+        }
+        collect_style_override_axes(&element.fill, axes, collect_paint_axes);
+        collect_style_override_axes(&element.stroke, axes, collect_stroke_axes);
+        collect_style_override_axes(&element.point_outline, axes, collect_stroke_axes);
+        for effect in &element.path_effects {
+            match effect {
+                crate::style::PathEffect::Normal | crate::style::PathEffect::Shadow { .. } => {}
+                crate::style::PathEffect::Stroke { stroke, .. } => {
+                    collect_stroke_axes(stroke, axes);
+                }
+                crate::style::PathEffect::Paint { fill, stroke, .. } => {
+                    if let Some(fill) = fill {
+                        collect_paint_axes(fill, axes);
+                    }
+                    if let Some(stroke) = stroke {
+                        collect_stroke_axes(stroke, axes);
+                    }
+                }
+            }
+        }
+        if let super::scene::ElementKind::Group { children } = &element.kind {
+            stack.extend(children.iter().rev());
+        }
+    }
+}
+
 impl std::fmt::Debug for Layer {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -1096,6 +1242,31 @@ impl From<&super::DrawnElement> for ElementSnapshot {
 }
 
 impl ElementSnapshot {
+    /// AxisRef bindings declared directly by native scientific content, used by
+    /// bindings to retain only callback roots needed by a selected provider.
+    pub(crate) fn explicit_projection_axes(&self) -> Vec<crate::coordinates::AxisRef> {
+        let mut axes = Vec::new();
+        match self {
+            Self::Layer(layer) => {
+                if let LayerDeclaration::Authored(layer) = &layer.declaration {
+                    collect_authored_layer_axes(layer, &mut axes);
+                }
+            }
+            Self::Element(element) => {
+                if let Some(env) = element.closed_env.as_ref() {
+                    if let Some(layer) = env.authored_layer.as_ref() {
+                        if !layer.visible {
+                            return axes;
+                        }
+                        collect_authored_layer_base_axes(layer, &mut axes);
+                    }
+                }
+                collect_element_axes(element, &mut axes);
+            }
+        }
+        axes
+    }
+
     /// The actual declaration's native layer, when it is a layer.
     pub fn get_layer(&self) -> Option<&Layer> {
         match self {

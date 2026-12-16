@@ -464,6 +464,14 @@ impl Projection {
             .and_then(|t| t.coord_projected_ranges)
     }
 
+    /// Opaque identity of the custom scale attached to one primary axis, if any.
+    pub(crate) fn axis_scale_transform_id(
+        &self,
+        side: AxisSide,
+    ) -> Option<&crate::coordinates::ProjectionTransformId> {
+        self.axis_mapping(side).scale.transform_identity()
+    }
+
     /// Lazily yield the custom transform identities referenced by this frozen projection.
     pub(crate) fn custom_transform_ids(
         &self,
