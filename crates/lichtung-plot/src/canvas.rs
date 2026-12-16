@@ -310,6 +310,7 @@ struct PendingCanvasLayout<'a, 'src> {
     next_child: usize,
     nested: Vec<Option<NestedCanvasPlan>>,
     shared: Option<PendingSharedLayout>,
+    parity_sensitive: u8,
 }
 
 impl<'a, 'src> PendingCanvasLayout<'a, 'src> {
@@ -350,6 +351,7 @@ impl<'a, 'src> PendingCanvasLayout<'a, 'src> {
             next_child: 0,
             nested: Vec::new(),
             shared,
+            parity_sensitive: 0,
         }
     }
 
@@ -388,6 +390,18 @@ struct SharedContextKey {
     dimensions: Option<(crate::layout::RootSize, Option<crate::layout::RootSize>)>,
 }
 
+#[derive(Clone)]
+struct SharedFailureCacheEntry {
+    failure: FitFailure,
+    parity_mask: u8,
+    origin_bits: u8,
+}
+
+struct SharedContext {
+    key: SharedContextKey,
+    origin_bits: u8,
+}
+
 #[expect(
     clippy::cast_precision_loss,
     reason = "root-bounded spatial quanta are exactly representable in binary64"
@@ -423,35 +437,49 @@ fn shared_axis_key(low: f64, high: f64) -> Result<SharedAxisKey, Error> {
     })
 }
 
-fn shared_context_key(
+fn shared_context(
     owner: &crate::layout::ComponentAddress,
     frame: &RootFramePlan,
     content_sizing: bool,
     measurement_size: crate::layout::RootSize,
     embedded: Option<EmbeddedCanvas>,
-) -> Result<SharedContextKey, Error> {
+) -> Result<SharedContext, Error> {
     let panel = frame.panel_box;
-    Ok(SharedContextKey {
-        owner: owner.clone(),
-        content_sizing,
-        x: shared_axis_key(panel.x0, panel.x1)?,
-        y: shared_axis_key(panel.y0, panel.y1)?,
-        insets: [
-            shared_scalar_key(frame.insets.left)?,
-            shared_scalar_key(frame.insets.right)?,
-            shared_scalar_key(frame.insets.bottom)?,
-            shared_scalar_key(frame.insets.top)?,
-        ],
-        padding: [
-            shared_scalar_key(frame.root_padding[0])?,
-            shared_scalar_key(frame.root_padding[1])?,
-            shared_scalar_key(frame.root_padding[2])?,
-            shared_scalar_key(frame.root_padding[3])?,
-        ],
-        measurement_size,
-        dimensions: embedded
-            .map(|value| (value.dimensions.canvas, value.dimensions.output_override)),
+    let origin_bits = u8::from(crate::layout::kernel::nearest_spatial_quanta(panel.x0)? & 1 != 0)
+        | (u8::from(crate::layout::kernel::nearest_spatial_quanta(panel.y0)? & 1 != 0) << 1);
+    Ok(SharedContext {
+        key: SharedContextKey {
+            owner: owner.clone(),
+            content_sizing,
+            x: shared_axis_key(panel.x0, panel.x1)?,
+            y: shared_axis_key(panel.y0, panel.y1)?,
+            insets: [
+                shared_scalar_key(frame.insets.left)?,
+                shared_scalar_key(frame.insets.right)?,
+                shared_scalar_key(frame.insets.bottom)?,
+                shared_scalar_key(frame.insets.top)?,
+            ],
+            padding: [
+                shared_scalar_key(frame.root_padding[0])?,
+                shared_scalar_key(frame.root_padding[1])?,
+                shared_scalar_key(frame.root_padding[2])?,
+                shared_scalar_key(frame.root_padding[3])?,
+            ],
+            measurement_size,
+            dimensions: embedded
+                .map(|value| (value.dimensions.canvas, value.dimensions.output_override)),
+        },
+        origin_bits,
     })
+}
+
+fn cached_shared_failure(
+    cache: &std::collections::HashMap<SharedContextKey, SharedFailureCacheEntry>,
+    context: &SharedContext,
+) -> Option<SharedFailureCacheEntry> {
+    let entry = cache.get(&context.key)?;
+    ((entry.origin_bits & entry.parity_mask) == (context.origin_bits & entry.parity_mask))
+        .then(|| entry.clone())
 }
 
 impl OwnedCanvasPlan {
@@ -5472,7 +5500,7 @@ impl Canvas {
     }
 
     fn reserve_shared_failure_cache(
-        cache: &mut std::collections::HashMap<SharedContextKey, FitFailure>,
+        cache: &mut std::collections::HashMap<SharedContextKey, SharedFailureCacheEntry>,
     ) -> Result<(), Error> {
         crate::operation::check()?;
         cache.try_reserve(1).map_err(|error| {
@@ -5557,7 +5585,7 @@ impl Canvas {
             usize,
             Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>,
         )>,
-    ) -> Result<Option<FitFailure>, Error> {
+    ) -> Result<Option<(FitFailure, u8)>, Error> {
         if let Some(shared) = frame.shared.as_mut() {
             let active = if let Some(marks) = finished_marks {
                 Some((marks, None))
@@ -5592,8 +5620,9 @@ impl Canvas {
         if let Some(measurements) = measurements {
             measurements.rollback(frame.entry_height_mark);
         }
+        let parity_mask = frame.parity_sensitive;
         frame.reset_attempt();
-        Ok(Some(reason))
+        Ok(Some((reason, parity_mask)))
     }
 
     #[expect(
@@ -5641,8 +5670,10 @@ impl Canvas {
             usize,
             Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>,
         )> = Vec::new();
-        let mut exhausted_shared: std::collections::HashMap<SharedContextKey, FitFailure> =
-            std::collections::HashMap::new();
+        let mut exhausted_shared: std::collections::HashMap<
+            SharedContextKey,
+            SharedFailureCacheEntry,
+        > = std::collections::HashMap::new();
         let entry_child_plans_mark = children.checkpoint();
         let entry_height_mark = measurements.as_ref().map_or(0, |value| value.checkpoint());
         let body_probes = if root.canvas_topology().shared_guide.is_some() {
@@ -5670,14 +5701,15 @@ impl Canvas {
                 entry_height_mark,
             ),
         )?;
-        let mut pending_failure: Option<FitFailure> = None;
+        let mut pending_failure: Option<(FitFailure, u8)> = None;
         let result = 'layout: loop {
             crate::operation::check()?;
-            if let Some(mut failure) = pending_failure.take() {
+            if let Some((mut failure, mut failure_parity)) = pending_failure.take() {
                 loop {
                     let Some(mut frame) = stack.pop() else {
                         break 'layout FitOutcome::Miss(failure);
                     };
+                    frame.parity_sensitive |= failure_parity;
                     match Self::fail_canvas_attempt_frame(
                         &mut frame,
                         failure,
@@ -5692,7 +5724,10 @@ impl Canvas {
                             Self::push_pending_canvas(&mut stack, frame)?;
                             break;
                         }
-                        Some(propagated) => failure = propagated,
+                        Some((propagated, propagated_parity)) => {
+                            failure = propagated;
+                            failure_parity = propagated_parity;
+                        }
                     }
                 }
                 continue 'layout;
@@ -5702,8 +5737,8 @@ impl Canvas {
                     "Canvas layout stack ended unexpectedly".into(),
                 ));
             };
-            let shared_context = if let Some(shared) = frame.shared.as_ref() {
-                Some(shared_context_key(
+            let frame_context = if let Some(shared) = frame.shared.as_ref() {
+                Some(shared_context(
                     &shared.owner,
                     frame.initial_frame.as_ref(),
                     frame.content_sizing,
@@ -5716,11 +5751,15 @@ impl Canvas {
             if let Some(shared) = frame.shared.as_mut() {
                 if shared.active.is_none() {
                     if shared.first_miss.is_none() && shared.edge_index == 0 && !shared.compact {
-                        if let Some(cached) = shared_context
+                        if let Some(cached) = frame_context
                             .as_ref()
-                            .and_then(|key| exhausted_shared.get(key))
-                            .cloned()
+                            .and_then(|context| cached_shared_failure(&exhausted_shared, context))
                         {
+                            let SharedFailureCacheEntry {
+                                failure,
+                                parity_mask,
+                                ..
+                            } = cached;
                             Self::rollback_canvas_measurements(
                                 &mut measured_plots,
                                 &mut measured_log,
@@ -5731,7 +5770,7 @@ impl Canvas {
                                 measurements.rollback(frame.entry_height_mark);
                             }
                             frame.reset_attempt();
-                            pending_failure = Some(cached);
+                            pending_failure = Some((failure, parity_mask));
                             continue 'layout;
                         }
                     }
@@ -5757,11 +5796,19 @@ impl Canvas {
                             )
                         });
                         if !frame.scope.is_root_level() {
-                            if let Some(key) = shared_context {
+                            if let Some(context) = frame_context {
                                 Self::reserve_shared_failure_cache(&mut exhausted_shared)?;
-                                exhausted_shared.insert(key, final_miss.clone());
+                                exhausted_shared.insert(
+                                    context.key,
+                                    SharedFailureCacheEntry {
+                                        failure: final_miss.clone(),
+                                        parity_mask: frame.parity_sensitive,
+                                        origin_bits: context.origin_bits,
+                                    },
+                                );
                             }
                         }
+                        let parity_mask = frame.parity_sensitive;
                         Self::rollback_canvas_measurements(
                             &mut measured_plots,
                             &mut measured_log,
@@ -5772,7 +5819,7 @@ impl Canvas {
                             measurements.rollback(frame.entry_height_mark);
                         }
                         frame.reset_attempt();
-                        pending_failure = Some(final_miss);
+                        pending_failure = Some((final_miss, parity_mask));
                         continue 'layout;
                     }
                     let edge_index = shared.edge_index;
@@ -5798,6 +5845,7 @@ impl Canvas {
                 }
             }
             if !frame.started {
+                crate::layout::kernel::reset_origin_parity_sensitivity();
                 let outcome = {
                     let PendingCanvasLayout {
                         scope,
@@ -5831,6 +5879,7 @@ impl Canvas {
                         *embedded,
                     )?
                 };
+                frame.parity_sensitive |= crate::layout::kernel::take_origin_parity_sensitivity();
                 match outcome {
                     FitOutcome::Measured(local) => {
                         let LocalCanvasAttempt {
@@ -5877,7 +5926,7 @@ impl Canvas {
                             &mut measured_log,
                         )? {
                             None => Self::push_pending_canvas(&mut stack, frame)?,
-                            Some(failure) => pending_failure = Some(failure),
+                            Some((failure, parity)) => pending_failure = Some((failure, parity)),
                         }
                         continue 'layout;
                     }
@@ -5905,14 +5954,20 @@ impl Canvas {
                     .as_ref()
                     .map(|slot| slot.owner.clone());
                 if let Some(owner) = child_shared_owner.as_ref() {
-                    let key = shared_context_key(
+                    let context = shared_context(
                         owner,
                         child_frame.as_ref(),
                         false,
                         child_measurement.measurement_size,
                         Some(EmbeddedCanvas { dimensions }),
                     )?;
-                    if let Some(failure) = exhausted_shared.get(&key).cloned() {
+                    if let Some(cached) = cached_shared_failure(&exhausted_shared, &context) {
+                        let SharedFailureCacheEntry {
+                            failure,
+                            parity_mask,
+                            ..
+                        } = cached;
+                        frame.parity_sensitive |= parity_mask;
                         match Self::fail_canvas_attempt_frame(
                             &mut frame,
                             failure,
@@ -5924,7 +5979,9 @@ impl Canvas {
                             &mut measured_log,
                         )? {
                             None => Self::push_pending_canvas(&mut stack, frame)?,
-                            Some(propagated) => pending_failure = Some(propagated),
+                            Some((propagated, parity)) => {
+                                pending_failure = Some((propagated, parity));
+                            }
                         }
                         continue 'layout;
                     }
@@ -5996,7 +6053,7 @@ impl Canvas {
                             &mut measured_log,
                         )? {
                             None => Self::push_pending_canvas(&mut stack, frame)?,
-                            Some(failure) => pending_failure = Some(failure),
+                            Some((failure, parity)) => pending_failure = Some((failure, parity)),
                         }
                         continue 'layout;
                     }
@@ -6020,7 +6077,9 @@ impl Canvas {
                                 &mut measured_log,
                             )? {
                                 None => Self::push_pending_canvas(&mut stack, frame)?,
-                                Some(failure) => pending_failure = Some(failure),
+                                Some((failure, parity)) => {
+                                    pending_failure = Some((failure, parity));
+                                }
                             }
                             continue 'layout;
                         }
@@ -6065,7 +6124,7 @@ impl Canvas {
                     &mut measured_log,
                 )? {
                     None => Self::push_pending_canvas(&mut stack, frame)?,
-                    Some(failure) => pending_failure = Some(failure),
+                    Some((failure, parity)) => pending_failure = Some((failure, parity)),
                 }
                 continue 'layout;
             }
@@ -6078,6 +6137,7 @@ impl Canvas {
                     content: Box::new(attempt.content),
                 });
                 parent.next_child += 1;
+                parent.parity_sensitive |= frame.parity_sensitive;
                 continue 'layout;
             }
             break 'layout FitOutcome::Measured(attempt);
