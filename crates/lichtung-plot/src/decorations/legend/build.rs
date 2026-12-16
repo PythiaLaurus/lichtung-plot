@@ -47,9 +47,7 @@ pub(crate) type BuildCache = std::collections::HashMap<InstanceId, Arc<BuildSour
 pub(crate) struct SharedLegendBuilds(Arc<std::sync::Mutex<BuildCache>>);
 
 impl SharedLegendBuilds {
-    pub(crate) fn lock(
-        &self,
-    ) -> std::result::Result<std::sync::MutexGuard<'_, BuildCache>, Error> {
+    pub(crate) fn lock(&self) -> std::result::Result<std::sync::MutexGuard<'_, BuildCache>, Error> {
         self.0
             .lock()
             .map_err(|_| Error::Render("legend build cache synchronization failed".into()))

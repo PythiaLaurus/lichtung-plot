@@ -29,7 +29,7 @@ pub(crate) fn plan_scene(
         source,
         false,
         false,
-        crate::decorations::legend::build::SharedLegendBuilds::default(),
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
     )
     .map(|(frozen, _, _, _)| frozen)
 }
@@ -59,14 +59,14 @@ fn plan_scene_captured(
     source: RootSource<'_>,
     capture_results: bool,
     capture_picking: bool,
-    builds: crate::decorations::legend::build::SharedLegendBuilds,
+    builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<PlannedSceneCapture, Error> {
     let mut results = std::sync::Arc::from([]);
     let (frozen, collector, drawn) = crate::layout::kernel::plan_root_with_shared_builds(
         source.request(),
         capture_results,
         capture_picking,
-        builds,
+        builds.clone(),
         |stage| Root::prepare(source, stage),
         Root::measure,
         |root, size, plan, stage| {
@@ -96,14 +96,14 @@ pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::Rende
         source,
         false,
         false,
-        crate::decorations::legend::build::SharedLegendBuilds::default(),
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
     )
     .map(|(scene, _, _)| scene)
 }
 
 pub(crate) fn render_scene_with_builds(
     source: RootSource<'_>,
-    builds: crate::decorations::legend::build::SharedLegendBuilds,
+    builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<crate::scene::RenderedScene, Error> {
     render_scene_captured(source, false, false, builds).map(|(scene, _, _)| scene)
 }
@@ -115,7 +115,7 @@ pub(crate) fn render_scene_with_results(
         source,
         true,
         false,
-        crate::decorations::legend::build::SharedLegendBuilds::default(),
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
     )?;
     Ok(crate::stats::RenderWithResults::new(
         crate::Output::new(scene),
@@ -130,7 +130,7 @@ pub(crate) fn render_scene_for_picking(
         source,
         false,
         true,
-        crate::decorations::legend::build::SharedLegendBuilds::default(),
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
     )?;
     let output = crate::Output::new(scene);
     Ok(collector
@@ -142,10 +142,10 @@ fn render_scene_captured(
     source: RootSource<'_>,
     capture_results: bool,
     capture_picking: bool,
-    builds: crate::decorations::legend::build::SharedLegendBuilds,
+    builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<RenderedSceneCapture, Error> {
     let (frozen, results, mut collector, drawn) =
-        plan_scene_captured(source, capture_results, capture_picking, builds.clone())?;
+        plan_scene_captured(source, capture_results, capture_picking, builds)?;
     let (width, height) = frozen.size().layout_dimensions()?;
     let mut backend = frozen.plan().take_svg_backend()?;
     #[cfg(test)]

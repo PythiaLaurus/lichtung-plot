@@ -539,6 +539,11 @@ pub(crate) fn capture_content(
                 crate::recipe::boxes::capture(context, |_| Ok(text.encode()))?,
             );
         }
+        Source::Guide(_) => {
+            return Err(invalid(format!(
+                "{path}: Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported"
+            )))
+        }
         Source::Fixed(source) => capture_fixed(source, fields, context)?,
         Source::Drawn(_) => {
             fields.insert("frozen", context.independent("frozen"));
@@ -563,6 +568,7 @@ impl CompositionSource {
             Source::Plot(plot) => crate::orchestrator::layout_report(RootSource::Plot(plot)),
             Source::Canvas(canvas) => canvas.layout_report_inner(),
             Source::Text(text) => super::text::layout_report(text, None),
+            Source::Guide(guide) => super::guide::layout_report(guide, None),
             Source::Fixed(_) | Source::Drawn(_) | Source::DrawnRef(_) | Source::Element(_) => {
                 Err(invalid("layout action requires an editable native base"))
             }
@@ -590,6 +596,11 @@ impl CompositionSource {
             Source::Element(snapshot) => {
                 validate_element_snapshot_portability(snapshot, "native")?;
                 return Ok(());
+            }
+            Source::Guide(_) => {
+                return Err(invalid(
+                    "Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
+                ))
             }
             _ => return Ok(()),
         };

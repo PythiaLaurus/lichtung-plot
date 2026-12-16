@@ -125,7 +125,7 @@ impl CompositionPlan {
             first.items.iter().cloned(),
             first.options,
             None,
-            builds.clone(),
+            &builds,
         )?;
         for step in steps {
             operation::checkpoint()?;
@@ -134,7 +134,7 @@ impl CompositionPlan {
                 step.items.iter().cloned(),
                 step.options,
                 None,
-                builds.clone(),
+                &builds,
             )?;
         }
         Ok(composite)

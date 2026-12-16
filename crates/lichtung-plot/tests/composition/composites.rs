@@ -516,9 +516,11 @@ fn compose_shares_legend_build_once_across_sources_and_operations() -> lichtung_
         seen.fetch_add(1, Ordering::SeqCst);
         Ok(Element::rect(-4., -3., 8., 6.)?.fill(Paint::solid(Color::rgb(20, 40, 60))))
     });
-    let child = Canvas::grid(1, 1)?
-        .size(250, 130)
-        .panel(0, 0, LegendGroup::entries([LegendEntry::new("sample", symbol)])?)?;
+    let child = Canvas::grid(1, 1)?.size(250, 130).panel(
+        0,
+        0,
+        LegendGroup::entries([LegendEntry::new("sample", symbol)])?,
+    )?;
     let out = compose(
         child.clone(),
         [
@@ -529,7 +531,12 @@ fn compose_shares_legend_build_once_across_sources_and_operations() -> lichtung_
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let svg = out.encode(Format::svg().preserve_text(true))?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(String::from_utf8_lossy(&svg).matches(">sample</text>").count(), 3);
+    assert_eq!(
+        String::from_utf8_lossy(&svg)
+            .matches(">sample</text>")
+            .count(),
+        3
+    );
     compose(child, [])?;
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     Ok(())

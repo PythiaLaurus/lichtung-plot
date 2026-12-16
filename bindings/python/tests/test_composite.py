@@ -140,6 +140,85 @@ def test_projected_point_retains_only_effective_callbacks():
         assert g_ref() is None and a_ref() is None and b_ref() is None
 
 
+def test_direct_authored_guide_compose_callbacks_slots_and_recipe_rejection():
+    import lichtung_plot as lp
+    from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
+    from lichtung_plot.layout import PanelPath
+    from lichtung_plot.scales import ColorDomain, ContinuousColorScale
+    from lichtung_plot.text import TextTarget
+
+    scale = ContinuousColorScale.sequential(domain=ColorDomain(0.0, 10.0))
+    out = compose(LegendGroup.colorbar(scale, title="Scale"), []).output
+    assert out.text_metrics(TextTarget.guide_title(0)).visible_bounds is not None
+    assert out.text_metrics(TextTarget.guide_number(0, 0)).visible_bounds is not None
+
+    calls = []
+
+    def build():
+        calls.append(1)
+        return lp.Element.rect(-4.0, -3.0, 8.0, 6.0).fill(
+            lp.style.Paint.solid(lp.Color(20, 40, 60))
+        )
+
+    callback = weakref.ref(build)
+    symbol = LegendSymbol.build(build)
+    group = LegendGroup.entries([LegendEntry("sample", symbol)])
+    comp = compose(Legend.groups([group]), [Placement(symbol, at=(80.0, 8.0)),
+                                           Placement(group, at=(8.0, 90.0))])
+    assert calls == [1]
+    assert comp.encode("svg", preserve_text=True).count(b">sample</text>") == 2
+
+    pub = lp.Theme.publication()
+    guides = pub.typography.guides
+    theme = pub.copy_with(typography=pub.typography.copy_with(
+        guides=guides.copy_with(legend_label=guides.legend_label.copy_with(color=lp.Color.hex("#DD2222")))
+    ))
+    page = Canvas.grid(1, 2).size(400, 160).theme(theme).panel(0, 0, group)
+    page.reserve(0, 1, min_width=120, min_height=80)
+    page.panel(Placement(group, slot=(0, 1)))
+    rendered = page.render()
+    assert calls == [1, 1]
+    svg = rendered.encode("svg", preserve_text=True)
+    assert svg.count(b">sample</text>") == 2 and b"#DD2222" in svg
+
+    with pytest.raises(lp.DataError, match="unsupported"):
+        Placement(group, at=(0.0, 0.0)).get_recipe()
+    with pytest.raises(lp.DataError, match="projection_from"):
+        comp.compose(Placement(group, at=(0.0, 0.0), projection_from=PanelPath.root()))
+    del build, symbol, group, page
+    gc.collect()
+    assert callback() is None
+
+    class Failure(Exception):
+        pass
+
+    state = {"attempts": 0, "inner": None, "active": False, "calls": 0}
+
+    def reentrant():
+        state["calls"] += 1
+        if state["attempts"] == 0:
+            state["attempts"] = 1
+            raise Failure("retry")
+        if not state["active"]:
+            state["active"] = True
+            try:
+                state["inner"].render()
+            finally:
+                state["active"] = False
+        return lp.Element.rect(-2.0, -2.0, 4.0, 4.0).fill(
+            lp.style.Paint.solid(lp.Color(1, 2, 3))
+        )
+
+    re_symbol = LegendSymbol.build(reentrant)
+    re_group = LegendGroup.entries([LegendEntry("re", re_symbol)])
+    state["inner"] = Canvas.grid(1, 1).size(160, 100).panel(0, 0, re_group)
+    base = solid(100, 60, "white")
+    with pytest.raises(Failure) as caught:
+        base.compose(Placement(re_group, at=(4.0, 4.0)))
+    assert caught.value.args == ("retry",)
+    compose(Legend.groups([re_group]), [Placement(re_symbol, at=(8.0, 8.0))])
+    assert state["calls"] == 3
+
 def test_projected_point_propagates_exception_and_reentrant_compose():
     from lichtung_plot.coordinates import AxisScale
     from lichtung_plot.layout import PlacePoint

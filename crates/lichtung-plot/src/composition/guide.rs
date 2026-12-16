@@ -1,0 +1,129 @@
+//! Independently prepared authored guide sources without a wrapper Canvas.
+
+use super::standalone::{self, StandaloneBase};
+use crate::canvas::guide_panel::GuidePanel;
+use crate::decorations::legend::build::SharedLegendBuilds;
+use crate::guides::{Legend, LegendSource, LegendSymbol};
+use crate::layout::fit::FitOutcome;
+use crate::layout::kernel::{plan_root_with_shared_builds, root_dimension};
+use crate::layout::{
+    ComponentAddress, FrozenRoot, LayoutReport, MeasuredLayout, PanelPath, PixelRect, RootRequest,
+};
+use crate::orchestrator::TextReplayPlan;
+use crate::text::TextRequestContext;
+use crate::theme::Theme;
+use crate::{Error, Output, Result};
+
+#[derive(Clone)]
+pub(crate) enum Source {
+    Legend(Legend),
+    Symbol(LegendSymbol),
+}
+
+struct PreparedGuide {
+    panel: GuidePanel,
+    base: StandaloneBase,
+}
+
+fn plan_guide(
+    source: Source,
+    request: RootRequest,
+    theme: Option<&Theme>,
+    builds: &SharedLegendBuilds,
+) -> Result<FrozenRoot<TextReplayPlan>> {
+    let (frozen, _, _) = plan_root_with_shared_builds(
+        request,
+        false,
+        false,
+        builds.clone(),
+        |stage| {
+            let base = StandaloneBase::resolve(theme)?;
+            let panel = {
+                let operation = stage.operation();
+                match source {
+                    Source::Legend(legend) => match legend.source() {
+                        LegendSource::Groups(groups) => GuidePanel::authored_detached(
+                            ComponentAddress::root(),
+                            groups,
+                            &base.theme,
+                            None,
+                            &operation,
+                        )?,
+                        _ => {
+                            return Err(Error::Data(
+                                "composition accepts independent authored Legend::groups only"
+                                    .into(),
+                            ))
+                        }
+                    },
+                    Source::Symbol(symbol) => GuidePanel::symbol(
+                        ComponentAddress::root(),
+                        &symbol,
+                        &base.theme,
+                        &operation,
+                    )?,
+                }
+            };
+            let context = TextRequestContext::new(&base.theme, &base.text);
+            let mut requirements = Vec::new();
+            panel.append_requirements(&mut requirements, &context, stage)?;
+            base.prepare_fonts(requirements, stage, "prepared guide census")?;
+            Ok(PreparedGuide { panel, base })
+        },
+        |prepared, assigned, round| {
+            let context = TextRequestContext::new(&prepared.base.theme, &prepared.base.text);
+            let intrinsics = prepared.panel.intrinsics(&context)?;
+            let (size, layout_width, layout_height) =
+                standalone::measure_dimensions(assigned, intrinsics.1, |width| {
+                    match prepared.panel.measure(width, None, &context)? {
+                        FitOutcome::Measured(legend) => {
+                            Ok(f64::from(root_dimension(legend.allocation_height())?))
+                        }
+                        FitOutcome::Miss(failure) => Err(failure.into_error()),
+                    }
+                })?;
+            let cell = PixelRect::new(0., layout_width, 0., layout_height);
+            let plan = match prepared.panel.select(0, 0, cell, &context, round)? {
+                FitOutcome::Measured(plan) => plan,
+                FitOutcome::Miss(failure) => return Err(failure.into_error()),
+            };
+            Ok(MeasuredLayout::new(size, plan))
+        },
+        |prepared, assigned, plan, stage| {
+            standalone::capture_standalone(
+                assigned,
+                &prepared.base.text,
+                stage,
+                |root, (_, layout_height)| plan.report_node(root, layout_height),
+                |backend| plan.paint(backend, &PanelPath::root(), None),
+            )
+        },
+    )?;
+    standalone::validate_replay(&frozen, "prepared guide scene Null replay")?;
+    Ok(frozen)
+}
+
+pub(super) fn prepare(
+    source: Source,
+    constraint: Option<RootRequest>,
+    theme: Option<&Theme>,
+    builds: &SharedLegendBuilds,
+) -> Result<Output> {
+    let frozen = plan_guide(
+        source,
+        constraint.unwrap_or(RootRequest::Natural),
+        theme,
+        builds,
+    )?;
+    standalone::finish_output(&frozen, "prepared guide scene replay")
+}
+
+pub(super) fn layout_report(source: &Source, theme: Option<&Theme>) -> Result<LayoutReport> {
+    let frozen = plan_guide(
+        source.clone(),
+        RootRequest::Natural,
+        theme,
+        &SharedLegendBuilds::default(),
+    )?;
+    standalone::layout_report(&frozen, "guide")
+}

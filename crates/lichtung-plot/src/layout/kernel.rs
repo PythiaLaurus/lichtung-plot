@@ -805,10 +805,6 @@ pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
         .map(|(frozen, _, _)| frozen)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the complete root prepare, feedback, seal and freeze lifecycle stays ordered"
-)]
 pub(crate) fn plan_root_with_options<Plan, FinalPlan, Prepared>(
     request: RootRequest,
     capture_results: bool,
@@ -840,8 +836,8 @@ pub(crate) fn plan_root_with_options<Plan, FinalPlan, Prepared>(
 }
 
 #[expect(
-    clippy::too_many_arguments,
-    reason = "one root lifecycle threads only the shared legend callback cache alongside its existing knobs"
+    clippy::too_many_lines,
+    reason = "the complete root prepare, feedback, seal and freeze lifecycle stays ordered"
 )]
 pub(crate) fn plan_root_with_shared_builds<Plan, FinalPlan, Prepared>(
     request: RootRequest,

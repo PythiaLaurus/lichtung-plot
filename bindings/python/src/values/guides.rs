@@ -805,6 +805,10 @@ impl PyLegend {
         Ok(pins)
     }
 
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(Legend, CallbackRoots)> {
+        Ok((self.native.clone(), self.callback_roots(py)?))
+    }
+
     pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
         let content = PanelContent::from(&self.native);
         let roots = self.callback_roots(py)?;
@@ -1564,7 +1568,7 @@ impl PyLegendSymbol {
         }
     }
 
-    fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendSymbol, CallbackRoots)> {
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendSymbol, CallbackRoots)> {
         callbacks::ensure_live(py, &self.roots)?;
         Ok((
             self.native.clone(),
@@ -1769,7 +1773,7 @@ impl PartialEq for PyLegendEntry {
 impl Eq for PyLegendEntry {}
 
 impl PyLegendEntry {
-    fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendEntry, CallbackRoots)> {
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendEntry, CallbackRoots)> {
         callbacks::ensure_live(py, &self.roots)?;
         Ok((
             self.native.clone(),
@@ -1836,6 +1840,14 @@ impl PyLegendGroup {
             native = native.title(text_value(title)?);
         }
         Ok(Self { native, roots })
+    }
+
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(LegendGroup, CallbackRoots)> {
+        callbacks::ensure_live(py, &self.roots)?;
+        Ok((
+            self.native.clone(),
+            callbacks::clone_roots(py, &self.roots)?,
+        ))
     }
 
     pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {

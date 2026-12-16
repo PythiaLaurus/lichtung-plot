@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use super::fixed::FixedSource;
 use super::{ImageAsset, ImageRendering, ObjectFit, ObjectPosition, PlacedContent};
 use crate::builder::PlotDescription;
+use crate::decorations::legend::build::SharedLegendBuilds;
 use crate::layout::{
     Anchor, BoundaryRef, BoxTarget, PlacePoint, Rect, RectRef, RootRequest, TextPanel,
 };
-use crate::decorations::legend::build::SharedLegendBuilds;
 use crate::{Canvas, Error, Output, Plot, Result};
 
 /// A source accepted by final composition. Native declarations, retained
@@ -24,6 +24,7 @@ pub(crate) enum Source {
     Plot(Box<PlotDescription>),
     Canvas(Box<Canvas>),
     Text(crate::canvas::PanelProse),
+    Guide(super::guide::Source),
     Fixed(FixedSource),
     /// Native `Element` / `Layer` / geometry declaration prepared fresh (`01a`).
     Element(Box<crate::elements::ElementSnapshot>),
@@ -76,6 +77,76 @@ impl TryFrom<&crate::Text> for CompositionSource {
     type Error = Error;
     fn try_from(text: &crate::Text) -> Result<Self> {
         Self::try_from(text.clone())
+    }
+}
+impl TryFrom<crate::guides::Legend> for CompositionSource {
+    type Error = Error;
+    fn try_from(legend: crate::guides::Legend) -> Result<Self> {
+        match legend.source() {
+            crate::guides::LegendSource::Groups(_) => Ok(Self(
+                Source::Guide(super::guide::Source::Legend(legend)),
+                None,
+            )),
+            crate::guides::LegendSource::Shared => Err(Error::Data(
+                "cannot compose Legend::shared(): an automatic shared legend requires its owning Canvas"
+                    .into(),
+            )),
+            crate::guides::LegendSource::Panel(_) => Err(Error::Data(
+                "cannot compose Legend::from_panel(...): a routed Plot legend requires its owning Canvas"
+                    .into(),
+            )),
+        }
+    }
+}
+impl TryFrom<&crate::guides::Legend> for CompositionSource {
+    type Error = Error;
+    fn try_from(legend: &crate::guides::Legend) -> Result<Self> {
+        Self::try_from(legend.clone())
+    }
+}
+impl TryFrom<crate::guides::LegendGroup> for CompositionSource {
+    type Error = Error;
+    fn try_from(group: crate::guides::LegendGroup) -> Result<Self> {
+        Self::try_from(crate::guides::Legend::groups([group])?)
+    }
+}
+impl TryFrom<&crate::guides::LegendGroup> for CompositionSource {
+    type Error = Error;
+    fn try_from(group: &crate::guides::LegendGroup) -> Result<Self> {
+        Self::try_from(group.clone())
+    }
+}
+impl TryFrom<crate::guides::LegendEntry> for CompositionSource {
+    type Error = Error;
+    fn try_from(entry: crate::guides::LegendEntry) -> Result<Self> {
+        Self::try_from(crate::guides::LegendGroup::entries([entry])?)
+    }
+}
+impl TryFrom<&crate::guides::LegendEntry> for CompositionSource {
+    type Error = Error;
+    fn try_from(entry: &crate::guides::LegendEntry) -> Result<Self> {
+        Self::try_from(entry.clone())
+    }
+}
+impl TryFrom<crate::guides::LegendSymbol> for CompositionSource {
+    type Error = Error;
+    fn try_from(symbol: crate::guides::LegendSymbol) -> Result<Self> {
+        crate::operation::check()?;
+        if symbol.0.is_empty() {
+            return Err(Error::Data(
+                "a legend symbol requires at least one part".into(),
+            ));
+        }
+        Ok(Self(
+            Source::Guide(super::guide::Source::Symbol(symbol)),
+            None,
+        ))
+    }
+}
+impl TryFrom<&crate::guides::LegendSymbol> for CompositionSource {
+    type Error = Error;
+    fn try_from(symbol: &crate::guides::LegendSymbol) -> Result<Self> {
+        Self::try_from(symbol.clone())
     }
 }
 impl From<Output> for CompositionSource {
@@ -182,6 +253,10 @@ macro_rules! local_source {
 local_source!(&str, String, &Path, PathBuf, &PathBuf);
 
 impl CompositionSource {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one source prepare keeps the complete native/fixed branch table explicit"
+    )]
     pub(super) fn prepare(
         self,
         constraint: Option<RootRequest>,
@@ -259,10 +334,7 @@ impl CompositionSource {
                     plot.inherit_composition_theme(parent);
                 }
                 Ok(FixedSource::Frozen(Output::new(
-                    crate::orchestrator::render_scene_with_builds(
-                        RootSource::Plot(&plot),
-                        builds.clone(),
-                    )?,
+                    crate::orchestrator::render_scene_with_builds(RootSource::Plot(&plot), builds)?,
                 )))
             }
             Source::Canvas(canvas) => {
@@ -283,7 +355,7 @@ impl CompositionSource {
                 Ok(FixedSource::Frozen(Output::new(
                     crate::orchestrator::render_scene_with_builds(
                         RootSource::Canvas(&canvas),
-                        builds.clone(),
+                        builds,
                     )?,
                 )))
             }
@@ -293,7 +365,17 @@ impl CompositionSource {
                         "projection_from applies only to native Element/Layer declarations or ElementRef, not Text/TextPanel sources".into(),
                     ));
                 }
-                super::text::prepare(text, constraint, parent_theme, builds).map(FixedSource::Frozen)
+                super::text::prepare(text, constraint, parent_theme, builds)
+                    .map(FixedSource::Frozen)
+            }
+            Source::Guide(guide) => {
+                if projection_from.is_some() {
+                    return Err(Error::Data(
+                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Legend/LegendGroup/LegendEntry/LegendSymbol sources".into(),
+                    ));
+                }
+                super::guide::prepare(guide, constraint, parent_theme, builds)
+                    .map(FixedSource::Frozen)
             }
         }
     }

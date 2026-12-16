@@ -3550,6 +3550,21 @@ constraints and fails on hard requirements, while explicit `fit` lays out the
 natural viewport first and then object-fit scales it. `projection_from` rejects
 text sources.
 
+`CompositionSource`, `Placement::at/boxed/in_slot` and `compose` also accept
+owned or borrowed independent authored `Legend::groups`, `LegendGroup` (including
+colorbar groups), `LegendEntry` and `LegendSymbol` values without a wrapper
+Canvas. They reuse native guide preparation, `GuidePanel` measurement, the guide
+font census, real key boxes, paint batch and text ownership, freezing, and
+transparent standalone paper with no Canvas outer padding or fabricated title.
+Natural placement uses Publication or the actual parent theme of an editable
+Canvas reservation; frozen composition never supplies the base's theme. Box or
+slot placement without explicit `fit` relayouts the guide under target
+constraints and fails on hard fit misses, while explicit `fit` lays out the
+natural guide viewport first and then applies object-fit scaling.
+`projection_from` rejects guide sources. Owner-dependent routes
+`Legend::shared()` and `Legend::from_panel(...)` are rejected rather than
+copied, and portable recipes explicitly reject authored guide placements.
+
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
 leaving the original numeric `(f64, f64)` call unchanged), independently
