@@ -405,6 +405,12 @@ impl Blueprint {
                     )))
                 }
                 DeclaredContent::Canvas(_) => return Err(unsupported_nested_canvas(&panel.path)),
+                DeclaredContent::Guide(_) => {
+                    return Err(invalid(format!(
+                        "{}: Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
+                        panel.path
+                    )))
+                }
             };
             let placements = Arc::make_mut(&mut canvas.placements);
             placements.insert(panel.footprint, payload)?;
@@ -680,6 +686,11 @@ impl Canvas {
         if !self.x_cuts.is_empty() || !self.y_cuts.is_empty() {
             return Err(invalid(format!(
                 "{path}: Canvas::split cut declarations are not supported in recipes"
+            )));
+        }
+        if self.has_track_declarations() {
+            return Err(invalid(format!(
+                "{path}: Canvas track size declarations are not supported in recipes"
             )));
         }
         Ok(())

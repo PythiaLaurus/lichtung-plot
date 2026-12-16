@@ -842,13 +842,18 @@ pub(crate) fn prepare_plot<'src>(
         &mut registry.panels,
         &composition,
     )?;
-    let reconciled_scales = if source.scale_groups_spec().is_empty() {
+    let mut reconciled_scales = if source.scale_groups_spec().is_empty() {
         crate::scales::resolve::ReconciledScales::default()
     } else {
         crate::scales::resolve::reconcile_scale_groups(source.scale_groups_spec(), |sref| {
-            crate::scales::resolve::resolve_plot_scale(source, sref, true).map(|r| (0, r))
+            crate::scales::resolve::resolve_plot_scale(source, sref).map(|r| (0, r))
         })?
     };
+    reconciled_scales.resolve_categorical_defaults(|_| {
+        Some(crate::theme::CategoricalColorScale::from_palette(
+            appearance.color_scales().get_qualitative().clone(),
+        ))
+    })?;
     for panel in &mut registry.panels {
         let local_panel = panel.scope.local_panel_path();
         panel.scope.scales =
@@ -858,6 +863,11 @@ pub(crate) fn prepare_plot<'src>(
                 &local_panel,
                 source,
             );
+        let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
+        let shared_order = panel.scope.scales.primary_categorical_order().cloned();
+        if let Some(binding) = panel.categorical.as_mut() {
+            binding.install_shared(shared_cat, shared_order);
+        }
         crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
             panel, resources,
         )?;

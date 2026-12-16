@@ -593,6 +593,44 @@ fn mixed_text_projection_lands_recipe_output_without_perpendicular_callback(
 }
 
 #[test]
+fn compose_shares_legend_build_once_across_sources_and_operations() -> lichtung_plot::Result<()> {
+    use lichtung_plot::composition::compose;
+    use lichtung_plot::guides::{LegendEntry, LegendGroup, LegendSymbol};
+    use lichtung_plot::style::Paint;
+    use lichtung_plot::{Color, Element};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let symbol = LegendSymbol::build(move || {
+        seen.fetch_add(1, Ordering::SeqCst);
+        Ok(Element::rect(-4., -3., 8., 6.)?.fill(Paint::solid(Color::rgb(20, 40, 60))))
+    });
+    let child = Canvas::grid(1, 1)?.size(250, 130).panel(
+        0,
+        0,
+        LegendGroup::entries([LegendEntry::new("sample", symbol)])?,
+    )?;
+    let out = compose(
+        child.clone(),
+        [
+            Placement::at(&child, (90., 30.))?,
+            Placement::at(child.clone(), (100., 70.))?,
+        ],
+    )?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&svg)
+            .matches(">sample</text>")
+            .count(),
+        3
+    );
+    compose(child, [])?;
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[test]
 fn joint_coordinates_reject_single_scientific_axis_mixed_with_fraction() -> lichtung_plot::Result<()>
 {
     let green = image(6, 6, [0, 255, 0, 255]);

@@ -175,7 +175,7 @@ fn prepare_inset_registration<'src>(
         crate::scales::resolve::ReconciledScales::default()
     } else {
         crate::scales::resolve::reconcile_scale_groups(source.scale_groups_spec(), |sref| {
-            crate::scales::resolve::resolve_plot_scale(source, sref, true).map(|r| (0, r))
+            crate::scales::resolve::resolve_plot_scale(source, sref).map(|r| (0, r))
         })?
     };
     {
@@ -731,7 +731,7 @@ pub(crate) fn measure_plan_insets(
             }
         }
         crate::orchestrator::plan::MeasuredRootContent::Canvas(canvas) => {
-            canvas.visit_plots(&mut |plot| {
+            canvas.visit_plots(&mut |_level, plot| {
                 crate::data::source::reserve_source(&mut parents, 1)?;
                 parents.push((
                     plot.plot_id.clone(),

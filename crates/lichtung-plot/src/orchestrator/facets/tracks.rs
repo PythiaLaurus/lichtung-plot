@@ -317,12 +317,16 @@ fn measure(
         preferred: 0,
         max: None,
         flexible: false,
+        sizing: crate::layout::kernel::TrackSizing::Legacy,
+        weight: 0.0,
     };
     let row_base = TrackSpec {
         min: 0,
         preferred: 0,
         max: None,
         flexible: false,
+        sizing: crate::layout::kernel::TrackSizing::Legacy,
+        weight: 0.0,
     };
     let mut column_specs = Vec::new();
     let mut row_specs = Vec::new();

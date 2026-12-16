@@ -129,21 +129,25 @@ impl SourceAppearance {
     }
 
     fn capture(source: &Source, fields: &mut InlineTable) -> Result<()> {
-        let (name, value) = match source {
-            Source::Plot(plot) => ("plot", plot.capture_style(false)?),
-            Source::Canvas(canvas) => ("canvas", canvas.capture_style(false)?),
-            Source::Text(text) => ("text", TextPanelStyle::capture(text)?),
-            Source::Fixed(source) => (
-                if source.is_frozen() {
-                    "frozen"
-                } else {
-                    "asset"
-                },
-                InlineTable::new().into(),
-            ),
-            Source::Drawn(_) => ("frozen", InlineTable::new().into()),
-            Source::Element(_) | Source::DrawnRef(_) => ("native", InlineTable::new().into()),
-        };
+        let (name, value) =
+            match source {
+                Source::Guide(_) => return Err(crate::recipe::codec::invalid(
+                    "Legend/LegendGroup/LegendEntry/LegendSymbol placement styles are unsupported",
+                )),
+                Source::Plot(plot) => ("plot", plot.capture_style(false)?),
+                Source::Canvas(canvas) => ("canvas", canvas.capture_style(false)?),
+                Source::Text(text) => ("text", TextPanelStyle::capture(text)?),
+                Source::Fixed(source) => (
+                    if source.is_frozen() {
+                        "frozen"
+                    } else {
+                        "asset"
+                    },
+                    InlineTable::new().into(),
+                ),
+                Source::Drawn(_) => ("frozen", InlineTable::new().into()),
+                Source::Element(_) | Source::DrawnRef(_) => ("native", InlineTable::new().into()),
+            };
         fields.insert(name, value);
         Ok(())
     }

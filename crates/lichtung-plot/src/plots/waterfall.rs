@@ -615,6 +615,8 @@ pub(crate) fn measure(
             preferred,
             max: None,
             flexible: true,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
         })
     }))?;
     let bands = crate::layout::interior::tracks::assign(
