@@ -617,15 +617,33 @@ automatic baseline before suppression. `LegendRef::group(LegendGroupKind::*)`
 uses the finite kinds `Entries`, `Swatches`, `Colorbar` and `Alpha`.
 `.field(key)` or ordered `.fields(keys)?` restrict raw source fields and are
 mutually exclusive; `.channel(ScaleChannel)` restricts the actual aesthetic
-channel (with `ScaleChannel::Color` matching a unique color-family channel).
-`.entry(raw)` selects a categorical member by original key; `.entry_pair(pairs)?`
-selects a paired member by its exact ordered raw field/value pairs;
-`.alpha_sample(raw)` selects an alpha sample or categorical member; and
-`.alpha_interval(lower, upper)` selects a threshold interval by original
-boundaries (open ends use `None` or the corresponding infinity). Continuous
-colorbars and swatch strips are whole groups; their ticks/cells are never
-selectable members. `LegendGroup::entries` accepts authored `LegendEntry` and
-entry `LegendRef` values through `Into<LegendEntry>`.
+channel (with `ScaleChannel::Color` matching a unique color-family channel);
+`.target(scales::AlphaTarget)` and `.unit(scales::AlphaUnitKind)` restrict an
+automatic `Alpha` group to its native paint target (`Point`/`Line`/`Fill`) and
+scientific unit granularity (`Observation`/`Series`/`Aggregate`/`Bin`/`Single`)
+reusing the `scales` enums directly; and `.domain(min, max)?` restricts a
+native `Colorbar` to its exact final semantic domain (finite `min <= max`,
+including native constant single-value domains on Heatmap/Beeswarm) or a
+continuous `Alpha` group (`Linear`/`Log10`/`Continuous`) to its exact declared
+domain (finite `min < max`). Zero is canonicalized (`-0.0 == 0.0`) and domain
+matching uses exact binary64 equality with no tolerance. Limiters are never
+inferred from display titles, display ticks, data samples, threshold
+boundaries, category keys or output alpha bytes; omitting a limiter leaves that
+dimension unconstrained, and an absent dimension never matches an explicit
+limiter. Panel-side `ScaleRef` channel blocks (such as `Scatter::point_color`
+with `ColorChannel::Numeric`) remain outside `PreparedGuide` and are never
+matched by `LegendRef::group(LegendGroupKind::Colorbar)`. Read-only
+`field_key`, `fields_keys`, `channel_value`, `target_value`, `unit_value`,
+`domain_bounds`, `entry_value`, `entry_pairs`, `alpha_sample_value` and
+`alpha_interval_bounds` mirror the declaration. `.entry(raw)` selects a
+categorical member by original key; `.entry_pair(pairs)?` selects a paired
+member by its exact ordered raw field/value pairs; `.alpha_sample(raw)` selects
+an alpha sample or categorical member; and `.alpha_interval(lower, upper)`
+selects a threshold interval by original boundaries (open ends use `None` or
+the corresponding infinity). Continuous colorbars and swatch strips are whole
+groups; their ticks/cells are never selectable members. `LegendGroup::entries`
+accepts authored `LegendEntry` and entry `LegendRef` values through
+`Into<LegendEntry>`.
 
 References are valid in `LegendContent::replace` and in `LegendEdit` targets,
 anchors and inserted/replaced items. Authored incremental
@@ -635,15 +653,19 @@ legends; Shared child Plot replacement and child local edits remain rejected.
 Static validation checks reference and edit structure without looking up
 targets, so Hidden and dormant owners do not resolve references or run
 formatters/font census. It recursively rejects non-finite or `Unavailable` raw
-keys in `field`, ordered `fields`, `entry`, `entry_pair` and
-`alpha_sample`, and requires `entry_pair` to contain exactly two ordered
-field/key pairs before any lookup. Active replacement and edits resolve every
-reference against one baseline: for standalone/PerPlot that Plot's automatic
-guide, and under Shared the merged Canvas automatic guide (never a child's
-local filtered guide). Every target, anchor, ambiguity and conflict is validated
-before any selected alpha or continuous colorbar formatter runs; missing or
-ambiguous references report the owning legend and requested raw kind, fields,
-channel or member, listing candidate fields/channels for disambiguation.
+keys in `field`, ordered `fields`, `entry`, `entry_pair` and `alpha_sample`,
+requires `entry_pair` to contain exactly two ordered field/key pairs, requires
+`target` and `unit` to use `LegendGroupKind::Alpha`, requires `domain` to use
+finite ordered endpoints on `Colorbar` (`min <= max`) or `Alpha` (`min < max`)
+without `alpha_interval`, and validates these rules before any lookup. Active
+replacement and edits resolve every reference against one baseline: for
+standalone/PerPlot that Plot's automatic guide, and under Shared the merged
+Canvas automatic guide (never a child's local filtered guide). Every target,
+anchor, ambiguity and conflict is validated before any selected alpha or
+continuous colorbar formatter or `LegendSymbol::build` callback runs; missing
+or ambiguous references report the owning legend and requested raw kind,
+fields, channel, target, unit, domain or member, listing candidate fields,
+channels, targets, units and domains for disambiguation.
 
 Python `guides.LegendRef.group(kind, *, field=None, fields=None, channel=None)`
 exposes the same four lowercase `kind` literals (`"entries"`, `"swatches"`,
@@ -695,11 +717,11 @@ incremental removal/replacement. Incremental edits retain untouched automatic
 entries, owners, binding scopes, duplicate/same-name items and existing
 projection identities; only selected retained or newly inserted native content
 materializes its formatter once after validation. Reference resolution never
-retrains scales,
-marks, domains or Shared compatibility rules. The first slice exposes raw field,
-ordered fields, actual channel, raw entry keys/pairs and alpha sample/category/
-interval identity; `target`, `unit`, `owner` and `domain` limiters are
-deferred until their public source-identity contract exists.
+retrains scales, marks, domains or Shared compatibility rules. Native Rust
+exposes raw field, ordered fields, actual channel, alpha `target` and `unit`,
+continuous `domain`, raw entry keys/pairs and alpha sample/category/interval
+identity; `owner`, categorical domains, Python bindings for `target`/`unit`/
+`domain`, and recipe capture remain separate.
 
 When no automatic mappings exist, active `LegendContent` still produces a real
 native legend in the owner's guide track or routed `Legend::from_panel` /
