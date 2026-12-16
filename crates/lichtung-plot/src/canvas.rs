@@ -1288,6 +1288,17 @@ impl Canvas {
                 .into(),
             ));
         }
+        if let crate::layout::TrackSizeKind::Aspect { opposite_index, .. } = size.kind() {
+            if opposite_index >= self.rows {
+                return Err(Error::Data(
+                    format!(
+                        "Canvas column_track {index} aspect opposite row_track {opposite_index} out of bounds (canvas has {} rows)",
+                        self.rows
+                    )
+                    .into(),
+                ));
+            }
+        }
         self.column_tracks
             .declare(index, size, "Canvas column track declarations")?;
         Ok(self)
@@ -1320,6 +1331,17 @@ impl Canvas {
                 )
                 .into(),
             ));
+        }
+        if let crate::layout::TrackSizeKind::Aspect { opposite_index, .. } = size.kind() {
+            if opposite_index >= self.columns {
+                return Err(Error::Data(
+                    format!(
+                        "Canvas row_track {index} aspect opposite column_track {opposite_index} out of bounds (canvas has {} columns)",
+                        self.columns
+                    )
+                    .into(),
+                ));
+            }
         }
         self.row_tracks
             .declare(index, size, "Canvas row track declarations")?;
