@@ -170,6 +170,49 @@ impl<P> DisplayTick<P> {
     }
 }
 
+impl Axis {
+    /// Copy the frozen display state without supplier callback-bearing contexts.
+    pub(crate) fn frozen_copy(&self) -> crate::Result<Self> {
+        Ok(Self {
+            label: self.label.as_ref().map(crate::Text::try_copy).transpose()?,
+            ticks: crate::data::source::collect_source(
+                self.ticks.iter().map(DisplayTick::try_copy),
+            )?,
+            minor_ticks: crate::data::source::collect_source(self.minor_ticks.iter().map(
+                |tick| {
+                    Ok(crate::layout::AxisTick::new(
+                        tick.position,
+                        crate::data::source::copy_source_string(&tick.label)?,
+                    ))
+                },
+            ))?,
+            minor_numeric: self
+                .minor_numeric
+                .as_deref()
+                .map(crate::numeric::set::FormattedSet::try_copy_detached)
+                .transpose()?
+                .map(std::sync::Arc::new),
+            tick_labels_visible: self.tick_labels_visible,
+            category_labels: self.category_labels.clone(),
+            explicit_ticks: self.explicit_ticks,
+            assigned_tick_width: None,
+            assigned_cells: None,
+            source: self.source,
+            numeric: self
+                .numeric
+                .as_deref()
+                .map(crate::numeric::set::FormattedSet::try_copy_detached)
+                .transpose()?
+                .map(std::sync::Arc::new),
+            temporal_context: self
+                .temporal_context
+                .as_ref()
+                .map(crate::Text::try_copy)
+                .transpose()?,
+        })
+    }
+}
+
 impl AuthoredAxisSpec {
     pub(crate) fn has_exact(&self) -> bool {
         self.exact_ticks.is_some() || self.temporal_exact_ticks.is_some()
@@ -297,6 +340,20 @@ pub(crate) struct BorrowedAxisSource {
     pub(crate) category_keys: Option<Vec<crate::data::RawKey>>,
     pub(crate) unlabelled_major: Option<UnlabelledOperands>,
     pub(crate) minor_source_indices: Option<Vec<usize>>,
+}
+
+/// Frozen supplier-side primary axis state retained by a winning panel for
+/// finalized `Axis::from_panel` and `Ticks::major`/`Ticks::minor` copies.
+#[derive(Debug, Clone)]
+pub(crate) struct FrozenPrimaryAxis {
+    pub(crate) mapping: BorrowedAxisMapping,
+    pub(crate) category_count: Option<usize>,
+    pub(crate) nonlinear: bool,
+    pub(crate) minor_supported: bool,
+    pub(crate) minor_has_format: bool,
+    pub(crate) axis: Axis,
+    pub(crate) major_scaled: Option<Vec<f64>>,
+    pub(crate) minor_scaled: Option<Vec<f64>>,
 }
 
 /// Frozen normalized mapping retained from a supplier secondary axis when borrowed.
