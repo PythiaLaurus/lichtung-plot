@@ -120,7 +120,7 @@ fn prepare_result(
         .expect("actual diagonal variable")
         .values
         .raw_name();
-    let (groups, _) = super::build_groups(chart, &[name], data, None, |_| true)?;
+    let (groups, _) = super::build_groups(chart, &[Some(name)], data, None, |_| true)?;
     let range =
         super::matrix_support_range(&groups, 0, name, chart.group_name(), chart.hue_name())?;
     let count = groups.iter().map(|group| group.alphas.len()).sum();

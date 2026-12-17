@@ -40,7 +40,7 @@ pub(crate) enum MarginalStrip {
 pub(crate) enum PreparedAxesOwner {
     Pair(PreparedAxes),
     Matrix {
-        variables: Vec<PreparedAxisSource>,
+        variables: Vec<Option<PreparedAxisSource>>,
         diagonal_density: Vec<Option<PreparedAxisSource>>,
     },
     Marginal {
@@ -125,7 +125,7 @@ impl super::PlotRegistration<'_> {
 }
 
 impl PreparedAxesOwner {
-    pub(crate) fn matrix(&self) -> Option<&[PreparedAxisSource]> {
+    pub(crate) fn matrix(&self) -> Option<&[Option<PreparedAxisSource>]> {
         match self {
             Self::Matrix { variables, .. } => Some(variables),
             _ => None,
@@ -189,7 +189,7 @@ impl PreparedAxesOwner {
                     .and_then(|variables| variables.get_at(index))
                     .expect("prepared Matrix variable");
                 (
-                    &variables[index],
+                    variables[index].as_ref().expect("active Matrix variable"),
                     AxisIntentRef::MatrixVariable {
                         key: &variable.key,
                         format: source.matrix_tick_formats().get(&variable.key),

@@ -1714,7 +1714,10 @@ stores one directory in X then additional Y order and both axis selections.
 `corner(true)` removes positions with column greater than row before matching
 keys. Only occupied equal-key pairs use KDE and extend the measurement range
 by its support. Other pairs show strict finite observations, including
-constant variables without a density. Removed cells have no axes, paths,
+constant variables without a density. A variable absent from every occupied
+pair stays in the original inputs and must pass binding and length checks,
+but supplies no samples, range or ticks. A variable still used on either
+axis must have finite observations. Removed cells have no axes, paths,
 results or picks. The retained measurement tracks share their variable
 domains; an active density has its own amplitude domain.
 

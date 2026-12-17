@@ -56,7 +56,7 @@ pub(crate) enum AxisPairScope {
 pub(crate) enum AxisDomainAssignments {
     Pair([AxisDomainAssignment; 2]),
     Matrix {
-        variables: Vec<AxisDomainAssignment>,
+        variables: Vec<Option<AxisDomainAssignment>>,
         diagonal_density: Vec<Option<AxisDomainAssignment>>,
     },
     Marginal {
@@ -483,13 +483,18 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             PreparedAxesOwner::Matrix {
                 variables,
                 diagonal_density,
-            } => Ok(AxisDomainAssignments::Matrix {
-                variables: variables.iter().map(seed_domain).collect(),
-                diagonal_density: diagonal_density
-                    .iter()
-                    .map(|axis| axis.as_ref().map(seed_domain))
-                    .collect(),
-            }),
+            } => {
+                let domains =
+                    |axes: &[Option<crate::orchestrator::registration::PreparedAxisSource>]| {
+                        crate::data::source::collect_source(
+                            axes.iter().map(|axis| Ok(axis.as_ref().map(seed_domain))),
+                        )
+                    };
+                Ok(AxisDomainAssignments::Matrix {
+                    variables: domains(variables)?,
+                    diagonal_density: domains(diagonal_density)?,
+                })
+            }
         }
     }
 }

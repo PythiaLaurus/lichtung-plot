@@ -908,10 +908,12 @@ impl<'v, 'src> PlotMeasureContext<'v, 'src> {
                 ),
                 (A::MarginalCentral(Left), &central[1]),
             ],
-            (S::MatrixCell { x, y }, D::Matrix { variables, .. }) => [
-                (A::MatrixVariable(x), &variables[x]),
-                (A::MatrixVariable(y), &variables[y]),
-            ],
+            (S::MatrixCell { x, y }, D::Matrix { variables, .. }) => [x, y].map(|slot| {
+                (
+                    A::MatrixVariable(slot),
+                    variables[slot].as_ref().expect("active Matrix variable"),
+                )
+            }),
             (
                 S::MatrixDiagonalDensity { variable },
                 D::Matrix {
@@ -919,7 +921,12 @@ impl<'v, 'src> PlotMeasureContext<'v, 'src> {
                     diagonal_density,
                 },
             ) => [
-                (A::MatrixVariable(variable), &variables[variable]),
+                (
+                    A::MatrixVariable(variable),
+                    variables[variable]
+                        .as_ref()
+                        .expect("active Matrix variable"),
+                ),
                 (
                     A::MatrixDiagonalDensity(variable),
                     diagonal_density[variable]
