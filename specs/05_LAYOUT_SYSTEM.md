@@ -217,6 +217,13 @@ one retires it, and replacing a drawing's primary after a guide was mounted
 does not transfer the new layer to the composite. An invalid guide address
 fails preparation.
 
+`Faceted::legend_policy` and `legend_composition` use the Canvas guide
+contract at the grid's own level. `PerPlot` preserves child requests,
+`Hidden` suppresses their scientific guides, and `Shared` uses one union
+on the composite. Grouping positions does not imply grouping legends.
+Each mount prepares its own contributors. A child snapshot retains its
+local legend policy, even when the composite is hidden or shared.
+
 `Fixed` requests both primary raw domains, `FreeX` only y, `FreeY` only x
 and `Free` neither. The normal Canvas Domain protocol checks participating
 axes during preparation, unions automatic bounds and honors a common explicit

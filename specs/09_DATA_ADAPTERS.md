@@ -1415,6 +1415,11 @@ stores each occupied `facet` (the common `FacetCell` grammar) and its full
 cell. The native constructor checks shape and uniqueness, recovers each
 dimension's first-occurrence order and leaves missing intersections empty.
 
+The optional `legend_policy` (`"per_plot"`, `"shared"`, `"hidden"`) and
+`legend_composition` (`"combined"`, `"separate"`) are independent requests.
+The defaults are `"per_plot"` and `"combined"`. Retain the chosen composition
+even while sharing is off. Recompute shared sections from the rebound children.
+
 Optional `row_order` and `column_order` arrays retain explicit display
 requests independently of `panels`. Each entry uses the same side grammar
 as a crossed cell: e.g. `{key=["N","all"]}` is a single tuple,

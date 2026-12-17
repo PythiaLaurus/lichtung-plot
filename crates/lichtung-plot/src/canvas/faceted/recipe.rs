@@ -14,6 +14,7 @@ use crate::{
     builder::{recipe::Blueprint as PlotBlueprint, PlotDescription},
     data::source::collect_source,
     elements::ViewTarget,
+    guides::{CanvasLegendPolicy, LegendComposition},
     layout::{FacetAxes, FacetCell, FacetKey, FacetOrder, FacetScales, RootRequest},
     operation::{self, OperationOptions},
     recipe::{
@@ -91,6 +92,8 @@ const FIELDS: &[grammar::Field] = &[
     ),
     grammar::optional::<FacetScales>("scales"),
     grammar::optional::<FacetAxes>("axes"),
+    grammar::optional::<CanvasLegendPolicy>("legend_policy"),
+    grammar::optional::<LegendComposition>("legend_composition"),
     grammar::optional::<RootRequest>("size"),
     grammar::optional::<Theme>("theme"),
     grammar::optional::<Theme>("default_theme"),
@@ -118,6 +121,8 @@ pub(crate) struct Blueprint {
     columns: Option<FacetOrder>,
     scales: FacetScales,
     axes: FacetAxes,
+    legend_policy: CanvasLegendPolicy,
+    legend_composition: LegendComposition,
     size: RootRequest,
     theme: Option<Theme>,
     default_theme: Option<Theme>,
@@ -198,6 +203,12 @@ impl Blueprint {
             panels,
             scales: field(fields, "scales", Some(FacetScales::Fixed))?,
             axes: field(fields, "axes", Some(FacetAxes::All))?,
+            legend_policy: field(fields, "legend_policy", Some(CanvasLegendPolicy::PerPlot))?,
+            legend_composition: field(
+                fields,
+                "legend_composition",
+                Some(LegendComposition::Combined),
+            )?,
             size: field(fields, "size", Some(RootRequest::Natural))?,
             theme: field(fields, "theme", Some(None))?,
             default_theme: field(fields, "default_theme", Some(None))?,
@@ -225,6 +236,8 @@ impl Blueprint {
         }))?;
         let mut root = Plot::facet_series(plots, self.layout)?
             .facet_axes(self.axes)
+            .legend_policy(self.legend_policy)
+            .legend_composition(self.legend_composition)
             .theme(self.theme)
             .default_theme(self.default_theme);
         root.canvas.root_size = self.size;
@@ -313,6 +326,15 @@ impl Faceted {
         fields.insert("scales", self.scales.encode());
         if positions.axes != FacetAxes::All {
             fields.insert("axes", positions.axes.encode());
+        }
+        if self.canvas.legend_policy != CanvasLegendPolicy::PerPlot {
+            fields.insert("legend_policy", self.canvas.legend_policy.encode());
+        }
+        if self.canvas.legend_composition != LegendComposition::Combined {
+            fields.insert(
+                "legend_composition",
+                self.canvas.legend_composition.encode(),
+            );
         }
         fields.insert("size", self.canvas.root_size.encode());
         if let Some(theme) = self.get_theme() {

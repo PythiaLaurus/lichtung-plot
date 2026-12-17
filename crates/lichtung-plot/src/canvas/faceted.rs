@@ -17,6 +17,7 @@ use crate::{
         ElementEdit, ElementInfo, ElementProperties, ElementQuery, ElementRef, ElementSnapshot,
         GuideSpec, LayerOrder, LayerSlot, PickFrame, PlotTextAnnotation, ViewTarget,
     },
+    guides::{CanvasLegendPolicy, LegendComposition},
     kind::Marker,
     layout::{FacetCell, FacetKey, FacetScales, PanelPath},
     operation::OperationOptions,
@@ -343,6 +344,21 @@ impl TryFrom<&Faceted> for PanelContent {
 }
 
 impl Faceted {
+    /// Choose per-plot, shared or hidden scientific guides for the whole grid.
+    /// Shared contributions must be compatible at preparation time.
+    #[must_use]
+    pub fn legend_policy(mut self, policy: CanvasLegendPolicy) -> Self {
+        self.canvas = self.canvas.legend_policy(policy);
+        self
+    }
+
+    /// Combine compatible keys or keep separate sections in the shared legend.
+    #[must_use]
+    pub fn legend_composition(mut self, composition: LegendComposition) -> Self {
+        self.canvas = self.canvas.legend_composition(composition);
+        self
+    }
+
     /// Control primary tick marks and labels without changing shared domains.
     #[must_use]
     pub fn facet_axes(mut self, axes: crate::layout::FacetAxes) -> Self {

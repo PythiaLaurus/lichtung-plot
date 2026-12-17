@@ -448,6 +448,16 @@ impl PyFacetedOwner {
         })
     }
 
+    fn legend_policy(slf: &Bound<'_, Self>, policy: &str) -> PyResult<()> {
+        let policy = super::policy::canvas_legend(policy)?;
+        Self::update(slf, |root| Ok(root.legend_policy(policy)))
+    }
+
+    fn legend_composition(slf: &Bound<'_, Self>, composition: &str) -> PyResult<()> {
+        let composition = super::policy::composition(composition)?;
+        Self::update(slf, |root| Ok(root.legend_composition(composition)))
+    }
+
     fn theme(slf: &Bound<'_, Self>, theme: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::update(slf, |native| {
             let theme = optional_theme(theme)?;

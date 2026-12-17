@@ -54,6 +54,11 @@ For independently authored plots, `Plot::facet_series` returns a `Faceted`
 root with the same ordering rules. Use `Canvas` to arrange plots, text and
 other components. Matrix and Marginal have their own scientific layouts.
 
+`series.legend_policy(CanvasLegendPolicy::Shared)` combines compatible
+legends at the independent grid's level. Add
+`.legend_composition(LegendComposition::Separate)` for distinct sections.
+The child legends remain available when you switch back to `PerPlot`.
+
 Canvas::grid creates declared row-major topology. `panel` consumes an exact Plot
 and erases its marker at heterogeneous storage, without weakening validation.
 `panel_span(row,column,row_span,column_span,plot)` owns one positive rectangle,

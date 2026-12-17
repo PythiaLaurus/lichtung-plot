@@ -42,6 +42,10 @@
 已有独立图可用 `Plot::facet_series` 收为 `Faceted` 根，排序规则相同。
 Canvas 可组合图、文字和其他组件。Matrix 和 Marginal 各有自己的科学布局。
 
+在独立图组上，用 `series.legend_policy(CanvasLegendPolicy::Shared)` 合并相容的图例。
+加上 `.legend_composition(LegendComposition::Separate)` 可以分节显示。
+切回 `PerPlot` 即可恢复各子图的图例。
+
 Canvas::grid 声明按行优先的拓扑。`panel` 消费精确 Plot，在异构存储边界擦除标记，
 但不弱化验证。`panel_span(row,column,row_span,column_span,plot)` 拥有一个正矩形，
 锚位于左上角。覆盖的槽位只是被占用，不是额外生产者。Plot／TextPanel 无论插入顺序

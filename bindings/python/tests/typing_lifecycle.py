@@ -943,6 +943,7 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(faceted.theme(Theme.publication()).theme(None), Faceted)
     assert_type(faceted.default_theme(Theme.nature()).get_default_theme(), Theme | None)
     assert_type(faceted.get_theme(), Theme | None)
+    assert_type(faceted.legend_policy("shared").legend_composition("separate"), Faceted)
     assert_type(faceted.theme_in(Theme.science(), facet="B"), Faceted)
     assert_type(faceted.theme_in(None, target="all"), Faceted)
     assert_type(faceted.facet_scales("free_y"), Faceted)

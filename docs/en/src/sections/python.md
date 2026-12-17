@@ -168,6 +168,11 @@ returns a `Faceted` through the native `RecipeFigure::Faceted` route. Shared
 scale conflicts are checked at preparation; choosing `free_y` before retrying
 shares only the compatible axes.
 
+Use `series.legend_policy("shared").legend_composition("separate")` to
+show compatible keys from independent panels in one legend with separate
+sections. `"hidden"` hides the legends; `"per_plot"` restores each plot's
+own settings. Retrieve a panel with `get_panel` to reuse its local legend.
+
 `Canvas.grid` and `Canvas.free` accept a `Faceted` as a native panel,
 including nested Canvas mounts and repeated mounts of the same root. Mounts own
 snapshots of each panel's callback and GC roots without retaining the source

@@ -8338,6 +8338,12 @@
         "layout": {
           "$ref": "#/$defs/FacetLayout"
         },
+        "legend_composition": {
+          "$ref": "#/$defs/LegendComposition"
+        },
+        "legend_policy": {
+          "$ref": "#/$defs/CanvasLegendPolicy"
+        },
         "panels": {
           "allOf": [
             {

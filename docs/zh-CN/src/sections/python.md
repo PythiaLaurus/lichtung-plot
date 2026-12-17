@@ -130,6 +130,10 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 `RecipeFigure::Faceted` 路由返回 `Faceted`。共享尺度冲突在准备时检查；先选 `free_y`
 再重试即可只共享相容轴。
 
+用 `series.legend_policy("shared").legend_composition("separate")` 将各独立板
+相容的图例合并并分节显示。`"hidden"` 隐藏图例，`"per_plot"` 恢复各图本身的设置。
+`get_panel` 取出的独立图仍使用自己的图例。
+
 `Canvas.grid` 与 `Canvas.free` 按正常原生面板接收 `Faceted`，支持嵌套 Canvas 及同一根
 同时多次挂载；各挂载保每板所需回调／GC 根的快照，不保活源 Plot 或来源表。
 `CompositionPlan(faceted, ...)`、`compose(faceted, ...)` 与 `faceted.compose(...)` 以

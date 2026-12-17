@@ -4971,6 +4971,16 @@ class Faceted:
         self._owner.default_theme(theme)
         return self
 
+    def legend_policy(self, policy: Literal["per_plot", "shared", "hidden"]) -> Faceted:
+        """Choose per-panel, shared or hidden scientific legends."""
+        self._owner.legend_policy(policy)
+        return self
+
+    def legend_composition(self, composition: _Composition) -> Faceted:
+        """Combine keys or keep separate sections in a shared legend."""
+        self._owner.legend_composition(composition)
+        return self
+
     def get_theme(self) -> Theme | None:
         return self._owner.get_theme()
 
