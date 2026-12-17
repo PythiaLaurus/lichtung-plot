@@ -5482,19 +5482,22 @@ viewport.
 
 Rust `CompositionPlan::render_for_picking` (or
 `render_for_picking_with_operation`) returns a `PickFrame` whose `output()`
-is the complete composition from that preparation. Normal `compose` does
-not build a pick index. Native sources contribute owners from their accepted
+is the complete composition from that preparation. Python exposes
+`CompositionPlan.render_for_picking(*, cancel=None)` and `frame.output`.
+Normal `compose` does not build a pick index. Native sources contribute owners from their accepted
 drawing calls, with no second layout, scientific callback or font selection.
 `PickedElement::placement_index()` and `Hit::placement_index()` are `None`
 for the base and `Some(i)` for the zero-based placement in declaration order
-across steps, counting even empty and non-pickable sources. An existing
+across steps, counting even empty and non-pickable sources. In Python both
+expose a read-only `placement_index: int | None` property. An existing
 Composite supplied as the base consumes no new indices. Panel paths remain
 local to the actual source. Hit order follows the closed paint cuts and
 stable insertion order used by publication, not the declaration indices.
 
 The frame maps ink and clips through each fitted object and frame, its
 boundary scope and its own accepted viewport. Expansion moves hits and bounds
-into final output coordinates. `PickFrame::project` and `unproject` (including
+into final output coordinates. Hit radii are distances in final CSS pixels,
+including when the two viewport scales differ. `PickFrame::project` and `unproject` (including
 their panel-specific forms) use only the original base projections with that
 same output translation. Previously sealed images, whole Outputs and
 Composites can occlude by their actual alpha but do not recover observation
