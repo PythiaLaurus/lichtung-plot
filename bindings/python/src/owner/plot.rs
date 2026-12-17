@@ -2415,13 +2415,13 @@ owner_api! {
             let panel = declaration.panel();
             if let Some(roots) = self.roots.roots_at(panel)? {
                 match reference.native.layer_slot() {
-                    core::elements::LayerSlot::Primary => {
+                    Some(core::elements::LayerSlot::Primary) => {
                         crate::callbacks::clone_roots(
                             py,
                             roots.for_slot(&CallbackSlot::PointColor),
                         )?
                     }
-                    core::elements::LayerSlot::Added(slot_id) => {
+                    Some(core::elements::LayerSlot::Added(slot_id)) => {
                         let mut out = crate::callbacks::clone_roots(
                             py,
                             roots.for_slot(&CallbackSlot::LayerPointColor(slot_id)),
@@ -2432,7 +2432,8 @@ owner_api! {
                         )?);
                         out
                     }
-                    _ => roots.own_non_projection_pins(py)?,
+                    None => Vec::new(),
+                    Some(_) => roots.own_non_projection_pins(py)?,
                 }
             } else {
                 Vec::new()
@@ -2482,11 +2483,12 @@ owner_api! {
                 }
                 let panel = reference.declaration().panel().clone();
                 let slot = match reference.layer_slot() {
-                    core::elements::LayerSlot::Primary => CallbackSlot::PointColor,
-                    core::elements::LayerSlot::Added(slot_id) => {
+                    Some(core::elements::LayerSlot::Primary) => CallbackSlot::PointColor,
+                    Some(core::elements::LayerSlot::Added(slot_id)) => {
                         CallbackSlot::LayerPointColor(slot_id)
                     }
-                    _ => CallbackSlot::AppendExtra,
+                    None => continue,
+                    Some(_) => CallbackSlot::AppendExtra,
                 };
                 pc_targets.push((panel, slot));
             }
@@ -2590,17 +2592,17 @@ owner_api! {
         }
         let incoming = Arc::new(all_families!(replace_all, expected.as_ref().clone())?);
         let target_slot = match (slot_kind, is_root) {
-            (core::elements::LayerSlot::Added(slot_id), true) => {
+            (Some(core::elements::LayerSlot::Added(slot_id)), true) => {
                 CallbackSlot::ReplaceLayerExtra(slot_id)
             }
-            (core::elements::LayerSlot::Added(slot_id), false) => {
+            (Some(core::elements::LayerSlot::Added(slot_id)), false) => {
                 CallbackSlot::LayerExtra(slot_id)
             }
-            (core::elements::LayerSlot::Primary, true) => CallbackSlot::PointColor,
+            (Some(core::elements::LayerSlot::Primary), true) => CallbackSlot::PointColor,
             _ => CallbackSlot::AppendExtra,
         };
         let clear_layer_pc = match (slot_kind, is_root) {
-            (core::elements::LayerSlot::Added(slot_id), true) => Some(slot_id),
+            (Some(core::elements::LayerSlot::Added(slot_id)), true) => Some(slot_id),
             _ => None,
         };
         let mut incoming_roots = Some(roots);
@@ -2689,7 +2691,7 @@ owner_api! {
             if reference.role() != core::elements::ElementRole::Layer {
                 continue;
             }
-            let core::elements::LayerSlot::Added(slot_id) = reference.layer_slot() else {
+            let Some(core::elements::LayerSlot::Added(slot_id)) = reference.layer_slot() else {
                 continue;
             };
             let panel = reference.declaration().panel().clone();

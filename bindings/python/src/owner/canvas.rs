@@ -77,7 +77,10 @@ impl RootKeys {
     }
 }
 
-fn layer_root_matches(key: &ElementRootKey, panel: &PanelPath, slot: LayerSlot) -> bool {
+fn layer_root_matches(key: &ElementRootKey, panel: &PanelPath, slot: Option<LayerSlot>) -> bool {
+    let Some(slot) = slot else {
+        return false;
+    };
     key.panel == *panel
         && match (&key.slot, slot) {
             (ElementRootSlot::PointColor(owner) | ElementRootSlot::Extra(owner), slot) => {
@@ -125,10 +128,12 @@ fn point_color_root_keys(refs: &[ElementRef]) -> PyResult<RootKeys> {
         if reference.selection().is_some() || reference.is_occurrence_restricted() {
             continue;
         }
-        keys.insert(element_root_key(
-            reference,
-            ElementRootSlot::PointColor(reference.layer_slot()),
-        ));
+        if let Some(slot) = reference.layer_slot() {
+            keys.insert(element_root_key(
+                reference,
+                ElementRootSlot::PointColor(slot),
+            ));
+        }
     }
     Ok(keys)
 }
@@ -143,7 +148,9 @@ fn removal_root_keys(refs: &[ElementRef]) -> PyResult<RootKeys> {
         if reference.role() != ElementRole::Layer {
             continue;
         }
-        let slot = reference.layer_slot();
+        let Some(slot) = reference.layer_slot() else {
+            continue;
+        };
         let panel = reference.declaration().panel().clone();
         let mut push = |slot| {
             keys.insert(ElementRootKey {
@@ -2232,7 +2239,7 @@ impl PyCanvasOwner {
         let panel = declaration.panel().clone();
         let slot = reference.native.layer_slot();
         let whole_plot =
-            reference.native.role() == ElementRole::Layer && slot == LayerSlot::Primary;
+            reference.native.role() == ElementRole::Layer && slot == Some(LayerSlot::Primary);
         let pins = matching_keyed_roots(py, &self.roots, |key| {
             if whole_plot {
                 key.panel == panel
@@ -2337,7 +2344,9 @@ impl PyCanvasOwner {
         };
         let target = reference.native.clone();
         let target_panel = target.declaration().panel().clone();
-        let target_slot = target.layer_slot();
+        let target_slot = target
+            .layer_slot()
+            .ok_or_else(|| crate::data_error("replacement requires a scientific layer"))?;
         let is_root = target.role() == ElementRole::Layer;
         let key = |slot| ElementRootKey {
             panel: target_panel.clone(),

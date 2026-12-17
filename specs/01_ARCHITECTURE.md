@@ -181,7 +181,11 @@ primary scientific layer while enabling direct authored layers and editing.
   atomic batch edits (`edit_elements`, `replace_element`, `move_elements`,
   `remove_elements`), and same-frame hit testing (`render_for_picking` /
   `PickFrame`). Querying or reading declarations never triggers layout or
-  user callbacks.
+  user callbacks. Declaration identity includes the attachment domain.
+  Only a scientific attachment carries a `LayerSlot`. `ElementRef` and
+  `DrawnElement` expose `Option<LayerSlot>` just like `ElementInfo`, picks and
+  hits. A layout declaration and its descendants have no slot. Scientific
+  result and numeric-format owners still identify a concrete scientific slot.
 - A [referenced path label](05_LAYOUT_SYSTEM.md#path-labels) depends on
   the carrier leaf's birth identity. Validate attachment and replacement
   before commit. Check the surviving declarations against all identities

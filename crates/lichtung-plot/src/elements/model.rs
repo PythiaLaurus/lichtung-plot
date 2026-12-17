@@ -2266,9 +2266,7 @@ pub struct ElementInfo {
     pub(crate) parent: Option<ElementRef>,
     pub(crate) role: ElementRole,
     pub(crate) name: Option<String>,
-    pub(crate) layer_slot: Option<LayerSlot>,
     pub(crate) order: usize,
-    pub(crate) attachment: ElementAttachment,
     pub(crate) panel: PanelPath,
     pub(crate) occurrence: Option<PanelPath>,
     pub(crate) geometry_kinds: Vec<GeometryKind>,
@@ -2290,7 +2288,7 @@ impl ElementInfo {
         &self.reference
     }
 
-    /// Declaring parent reference (`None` for layer roots).
+    /// Declaring parent reference (`None` for roots).
     #[must_use]
     pub const fn parent(&self) -> Option<&ElementRef> {
         self.parent.as_ref()
@@ -2311,7 +2309,7 @@ impl ElementInfo {
     /// Owning scientific layer slot, if this declaration belongs to a scientific root.
     #[must_use]
     pub const fn layer_slot(&self) -> Option<LayerSlot> {
-        self.layer_slot
+        self.reference.layer_slot()
     }
 
     /// Current zero-based sibling order inside its immediate parent domain (not an identity key).
@@ -2323,7 +2321,7 @@ impl ElementInfo {
     /// Owning attachment domain.
     #[must_use]
     pub const fn attachment(&self) -> ElementAttachment {
-        self.attachment
+        self.reference.attachment()
     }
 
     /// Canonical owning declaration panel path.

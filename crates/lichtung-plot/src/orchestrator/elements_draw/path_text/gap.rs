@@ -272,7 +272,7 @@ fn members<'a>(
         else {
             return Err(Error::Render("expected scientific gap carrier".into()));
         };
-        let slot = address.layer_slot();
+        let slot = address.scientific_slot()?;
         let line = super::selected_line(lines, slot, source)?;
         let mut visit = |route: super::LineRoute<'_>| {
             crate::operation::check()?;
@@ -861,7 +861,7 @@ impl<'a> Route<'a> {
             };
             let frame = frame_with_secondary_temporal(&frame, &tf);
             let routes = lines.native.routes(native.leaf, native.layer, &frame)?;
-            let (_, path) = routes.select(group, address.layer_slot(), lines.panel)?;
+            let (_, path) = routes.select(group, address.scientific_slot()?, lines.panel)?;
             (path, tf)
         };
         let frame = frame_with_secondary_temporal(&frame, &tf);

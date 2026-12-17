@@ -2632,6 +2632,28 @@ scientific-domain semantics. Direct standalone local `Element` panels reject
 Full, Style and Layout recipe capture (while existing `native` binding
 round-trips remain valid in Full scope).
 
+In a grid or `LayoutRect` panel the local `Element` itself is the declaration
+root. `Canvas::elements` and `element_ref` select it at the canonical panel
+anchor or its name; `ElementQuery::children` returns only immediate group
+children, including hidden declarations. `ElementInfo` reports
+`ElementAttachment::Panel` throughout this tree. The root has no parent and
+order zero. A scientific slot filter cannot select these nodes. Reading local
+properties or `read_element` does not run intrinsic, layout or paint callbacks.
+The snapshot is an `Element` with its own geometry, styles, viewport and
+responsive layout, independent of the containing panel. Mounting it again
+gives every node a fresh identity, including repeated copies of one child.
+Canvas clones preserve installed identities. Replacement retires the whole
+subtree in that branch; existing frozen outputs still resolve its references.
+
+Pick declarations, hits, frozen text metrics and outlines, and drawn fragments
+use the same mounted identities as configuration queries. The local transform
+and clipping envelope contributes no layer declaration, scientific slot or
+extra child index to the captured tree. A hidden text declaration retains
+hidden metrics and an empty outline even in an inkless panel; it has no
+pick or drawn fragment. Explicit point, segment, curve and arc records can
+be restricted by their original `row_slot`. This is a member selection,
+not a child or a layer slot. Read the owning snapshot via `declaration()`.
+
 A local `Element::group(children)` may declare a responsive layout through
 `Element::layout(BadgeLayout)?`; non-group elements reject. The public
 `layout::ComponentLayout: Send + Sync + 'static` protocol provides
@@ -3507,9 +3529,15 @@ nested Canvas content explicitly. Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and
 `data_roles`/`data` access support full prefixed `PanelPath` selectors across
 nested grid and free panels (rejecting covered cells, containers addressed as
-plots, and invalid paths); whole-tree queries walk each level's grid cells in
-row-major order followed by its free panels recursively and preserve
-multi-plot uniqueness semantics. Manual queries, `PickFrame`,
+plots, and invalid paths). For both `elements` and `element_ref`, a parent
+reference supplies the path. Otherwise a single Plot or local Element panel
+can be inferred, but multiple such panels require a `PanelPath` even when a
+filter would leave just one match. An explicit root or nested Canvas path
+addresses that layout level itself, never its descendants. A declared empty
+panel has no roots. Whole-tree `data_roles` still visits scientific panels
+in grid row-major order followed by free panels recursively. Unqualified
+`data` still requires a unique scientific primary layer.
+Manual queries, `PickFrame`,
 `Output::drawn_element`, text metrics, and scientific results share one nested
 declaration identity that retains the root ID, ancestor attachment identities,
 leaf placement identity, and canonical `PanelPath`: re-attaching the same

@@ -4,7 +4,9 @@ use crate::{
     builder::PlotDescription,
     coordinates::AxisRef,
     data::{self, DataRoleInfo, DataSelector, DataValue, GroupKey, InstanceId},
-    elements::{ElementProperties, ElementRole, ElementSelection, ElementSide, MemberKey},
+    elements::{
+        ElementAttachment, ElementProperties, ElementRole, ElementSelection, ElementSide, MemberKey,
+    },
     layout::PanelPath,
     Result,
 };
@@ -102,6 +104,62 @@ impl OccurrenceIdentity {
     }
 }
 
+/// Only scientific declarations participate in Plot layer order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ElementMount {
+    Scientific(LayerSlot),
+    Panel,
+    Component,
+}
+
+/// Borrowed occurrence shared by declaration queries and same-pass capture.
+#[derive(Clone, Copy)]
+pub(crate) struct ElementScope<'a> {
+    pub(crate) root: &'a InstanceId,
+    pub(crate) ancestors: &'a AncestorChain,
+    pub(crate) placement: &'a InstanceId,
+    pub(crate) declaring_panel: &'a PanelPath,
+    pub(crate) active_panel: &'a PanelPath,
+}
+
+impl ElementScope<'_> {
+    pub(crate) fn element(
+        self,
+        mount: ElementMount,
+        parent: Option<&InstanceId>,
+        el: &super::Element,
+    ) -> ElementRef {
+        self.declaration(mount, parent, &el.id, el.role(), None, None)
+    }
+
+    fn declaration(
+        self,
+        mount: ElementMount,
+        parent: Option<&InstanceId>,
+        instance: &InstanceId,
+        role: ElementRole,
+        side: Option<ElementSide>,
+        domain_revision: Option<InstanceId>,
+    ) -> ElementRef {
+        ElementRef {
+            root: self.root.clone(),
+            ancestors: self.ancestors.clone(),
+            placement: self.placement.clone(),
+            parent: parent.cloned(),
+            instance: instance.clone(),
+            mount,
+            role,
+            side,
+            panel: self.active_panel.clone(),
+            declaring_panel: self.declaring_panel.clone(),
+            selection: None,
+            domain_revision,
+            row_delegate: super::ops::record::Domain::Other,
+            line_domain: None,
+        }
+    }
+}
+
 /// An opaque reference to one actual declaration (or member selection) in its owning panel.
 #[derive(Debug, Clone)]
 pub struct ElementRef {
@@ -110,7 +168,7 @@ pub struct ElementRef {
     placement: InstanceId,
     parent: Option<InstanceId>,
     instance: InstanceId,
-    slot: LayerSlot,
+    mount: ElementMount,
     role: ElementRole,
     side: Option<ElementSide>,
     panel: PanelPath,
@@ -126,16 +184,8 @@ pub struct ElementRef {
 
 impl PartialEq for ElementRef {
     fn eq(&self, other: &Self) -> bool {
-        self.root == other.root
-            && self.ancestors == other.ancestors
-            && self.placement == other.placement
-            && self.parent == other.parent
-            && self.instance == other.instance
-            && self.slot == other.slot
-            && self.role == other.role
-            && self.side == other.side
+        self.same_declaration(other)
             && self.panel == other.panel
-            && self.declaring_panel == other.declaring_panel
             && self.selection == other.selection
             && self.domain_revision == other.domain_revision
             && self.matches_row_delegate(other)
@@ -152,7 +202,7 @@ impl std::hash::Hash for ElementRef {
         self.placement.hash(state);
         self.parent.hash(state);
         self.instance.hash(state);
-        self.slot.hash(state);
+        self.mount.hash(state);
         self.role.hash(state);
         self.side.hash(state);
         self.panel.hash(state);
@@ -178,22 +228,21 @@ impl ElementRef {
         panel: &PanelPath,
         declaring_panel: &PanelPath,
     ) -> Self {
-        Self {
-            root: root.clone(),
-            ancestors: ancestors.clone(),
-            placement: placement.clone(),
-            parent: None,
-            instance: instance.clone(),
-            slot,
-            role: ElementRole::Layer,
-            side: None,
-            panel: panel.clone(),
-            declaring_panel: declaring_panel.clone(),
-            selection: None,
-            domain_revision: None,
-            row_delegate: super::ops::record::Domain::Other,
-            line_domain: None,
+        ElementScope {
+            root,
+            ancestors,
+            placement,
+            declaring_panel,
+            active_panel: panel,
         }
+        .declaration(
+            ElementMount::Scientific(slot),
+            None,
+            instance,
+            ElementRole::Layer,
+            None,
+            None,
+        )
     }
 
     #[expect(
@@ -213,22 +262,21 @@ impl ElementRef {
         declaring_panel: &PanelPath,
         domain_revision: Option<InstanceId>,
     ) -> Self {
-        Self {
-            root: root.clone(),
-            ancestors: ancestors.clone(),
-            placement: placement.clone(),
-            parent: Some(parent.clone()),
-            instance: instance.clone(),
-            slot,
+        ElementScope {
+            root,
+            ancestors,
+            placement,
+            declaring_panel,
+            active_panel: panel,
+        }
+        .declaration(
+            ElementMount::Scientific(slot),
+            Some(parent),
+            instance,
             role,
             side,
-            panel: panel.clone(),
-            declaring_panel: declaring_panel.clone(),
-            selection: None,
             domain_revision,
-            row_delegate: super::ops::record::Domain::Other,
-            line_domain: None,
-        }
+        )
     }
 
     pub(crate) fn with_line_domain(
@@ -261,25 +309,6 @@ impl ElementRef {
         if super::ops::path_text::repeated(el) {
             return self.with_label_domain(desc, Some(el));
         }
-        if super::ops::polyline::leaf(el) || layer.group.is_none() || layer.hue.is_none() {
-            return self.with_line_domain(super::ops::polyline::domain(layer));
-        }
-        self
-    }
-
-    pub(crate) fn with_standalone_authored_layer(
-        mut self,
-        layer: &super::scene::AuthoredLayer,
-    ) -> Self {
-        self.row_delegate = super::ops::record::domain(layer);
-        self
-    }
-
-    pub(crate) fn with_standalone_authored_leaf(
-        self,
-        layer: &super::scene::AuthoredLayer,
-        el: &super::Element,
-    ) -> Self {
         if super::ops::polyline::leaf(el) || layer.group.is_none() || layer.hue.is_none() {
             return self.with_line_domain(super::ops::polyline::domain(layer));
         }
@@ -384,15 +413,32 @@ impl ElementRef {
             && self.placement == other.placement
             && self.parent == other.parent
             && self.instance == other.instance
-            && self.slot == other.slot
+            && self.mount == other.mount
             && self.role == other.role
             && self.side == other.side
             && self.declaring_panel == other.declaring_panel
     }
 
-    /// Actual owning layer slot.
-    pub const fn layer_slot(&self) -> LayerSlot {
-        self.slot
+    /// Owning scientific layer slot, absent for layout roots and their descendants.
+    #[must_use]
+    pub const fn layer_slot(&self) -> Option<LayerSlot> {
+        match self.mount {
+            ElementMount::Scientific(slot) => Some(slot),
+            ElementMount::Panel | ElementMount::Component => None,
+        }
+    }
+
+    pub(crate) const fn attachment(&self) -> ElementAttachment {
+        match self.mount {
+            ElementMount::Scientific(_) => ElementAttachment::Scientific,
+            ElementMount::Panel => ElementAttachment::Panel,
+            ElementMount::Component => ElementAttachment::Component,
+        }
+    }
+
+    pub(crate) fn scientific_slot(&self) -> Result<LayerSlot> {
+        self.layer_slot()
+            .ok_or_else(|| super::ops::stale_ref_error(self))
     }
 
     /// Declared semantic role of this reference.

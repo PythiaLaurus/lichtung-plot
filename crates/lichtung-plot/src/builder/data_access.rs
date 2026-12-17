@@ -1011,7 +1011,7 @@ pub(crate) fn unique_element(mut references: Vec<ElementRef>) -> Result<ElementR
             }
         };
         return Err(Error::Data(
-            Diagnostic::new(kind, format!("expected one actual layer, found {count}"))
+            Diagnostic::new(kind, format!("expected one declaration, found {count}"))
                 .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
         ));
     }

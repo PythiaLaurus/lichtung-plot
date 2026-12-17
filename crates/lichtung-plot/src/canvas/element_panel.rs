@@ -7,7 +7,7 @@ use crate::data::InstanceId;
 use crate::elements::drawn::{
     clip_op_rect, compute_clipped_ink_bounds, compute_clipped_text_logical_bounds,
 };
-use crate::elements::{AuthoredLayer, Element, ElementKind};
+use crate::elements::{AuthoredLayer, Element, ElementKind, ElementMount, ElementScope};
 use crate::font::canonical::OperationContext;
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{nearest_spatial_quanta, required_length, FeedbackRound, FitKind};
@@ -18,8 +18,9 @@ use crate::layout::{
     Requirements, ResolvedTextPlan, SharedComponentLayout,
 };
 use crate::orchestrator::elements_draw::{
-    authored_text_alignment, emit_local_authored_layer, emit_local_authored_layer_captured,
-    is_text_template, local_element_clip_rect, replay_draw_ops, DrawOp, LocalElementClip,
+    authored_text_alignment, capture_empty_local_text, emit_local_authored_layer,
+    emit_local_authored_layer_captured, is_text_template, local_element_clip_rect, replay_draw_ops,
+    DrawOp, LocalElementClip,
 };
 use crate::render::backend::{with_layer, with_paint, Backend};
 use crate::render::geometry::GeometrySnapshot;
@@ -46,6 +47,7 @@ fn check_component_stack() -> Result<()> {
 #[derive(Clone)]
 pub(crate) struct ElementPanelSource {
     pub(crate) layer: AuthoredLayer,
+    pub(crate) mount: ElementMount,
     viewport: Option<Rect>,
 }
 
@@ -181,27 +183,33 @@ pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
 }
 
 impl ElementPanelSource {
-    pub(super) fn can_have_baseline(&self) -> bool {
-        self.layer.elements.first().is_some_and(|el| {
-            matches!(el.kind, ElementKind::Text { .. }) || el.has_component_layout()
-        })
+    pub(super) fn root(&self) -> &Element {
+        &self.layer.elements[0]
     }
 
-    fn from_validated(el: Element) -> Self {
+    pub(super) fn can_have_baseline(&self) -> bool {
+        matches!(self.root().kind, ElementKind::Text { .. }) || self.root().has_component_layout()
+    }
+
+    fn from_validated(el: Element, mount: ElementMount) -> Self {
         let viewport = el.viewport;
-        let layer = local_element_layer(el);
-        Self { layer, viewport }
+        let layer = local_element_layer(el.with_fresh_identity());
+        Self {
+            layer,
+            mount,
+            viewport,
+        }
     }
 
     pub(crate) fn new(el: Element) -> Result<Self> {
         el.visit_text(&mut crate::Text::validate_content)?;
         validate_component_declaration(&el)?;
-        Ok(Self::from_validated(el))
+        Ok(Self::from_validated(el, ElementMount::Panel))
     }
 
     /// Wrap one already validated Plot rail declaration with fresh attachment identity.
     pub(crate) fn from_attached_rail(el: Element) -> Self {
-        Self::from_validated(el.with_fresh_identity())
+        Self::from_validated(el, ElementMount::Component)
     }
 }
 
@@ -1788,11 +1796,21 @@ fn emit_responsive_panel_plan(
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
     scope: &FitScope,
-    pick_ref: Option<crate::orchestrator::elements_draw::PickRefContext<'_>>,
+    pick_ref: Option<ElementScope<'_>>,
     capturing_picks: bool,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     if matches!(plan.ink(), InkExtent::Empty) {
+        if let Some(context) = pick_ref {
+            capture_empty_local_text(
+                source.mount,
+                &source.layer,
+                context,
+                root_size.1,
+                request.theme,
+                operation,
+            )?;
+        }
         return Ok(());
     }
     let cell_left = cell.x0;
@@ -1811,6 +1829,7 @@ fn emit_responsive_panel_plan(
         ops.push(DrawOp::BeginRectClip(vp_clip));
     }
     emit_local_authored_layer_captured(
+        source.mount,
         &source.layer,
         &frame,
         vp_clip,
@@ -1966,7 +1985,7 @@ impl ElementPanelPlan {
             }
         }
         round.observe_box(cell)?;
-        let pick_ref = crate::orchestrator::elements_draw::PickRefContext {
+        let pick_ref = ElementScope {
             root: root_id,
             ancestors,
             placement: placement_id,
@@ -2066,6 +2085,14 @@ impl ElementPanelPlan {
             ));
         };
         let Some(bounds) = bounds_opt else {
+            capture_empty_local_text(
+                source.mount,
+                &source.layer,
+                pick_ref,
+                root_size.1,
+                request.theme,
+                operation,
+            )?;
             return Ok(FitOutcome::Measured(Self {
                 anchor,
                 layer,
@@ -2101,6 +2128,7 @@ impl ElementPanelPlan {
         }
         let capturing_picks = operation.pick_collector.is_some();
         emit_local_authored_layer_captured(
+            source.mount,
             &source.layer,
             &frame,
             vp_clip,

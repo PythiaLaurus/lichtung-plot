@@ -200,7 +200,9 @@ impl FitGroupResult {
     }
     /// Actual declaring layer.
     pub fn layer_slot(&self) -> LayerSlot {
-        self.owner.layer_slot()
+        self.owner
+            .layer_slot()
+            .expect("fit results have a scientific layer")
     }
     /// Actual group key, absent for the current ungrouped OLS model.
     pub const fn group_key(&self) -> Option<&crate::data::GroupKey> {
