@@ -61,7 +61,7 @@ fn extra_gutters_for_panel(
     let mut bottom = 0.0_f64;
     let mut top = 0.0_f64;
     let mut decl_counts = [0_usize; 4];
-    let eff_path = &registered.scope.panel_path();
+    let eff_path = &registered.scope.local_panel_path();
     for sec in source.secondary_axes_spec() {
         let slot = match sec.side() {
             AxisSide::Top => 0,
@@ -124,7 +124,7 @@ fn estimate_color_channel_height(ch: &ColorChannel) -> Option<f64> {
 fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<&'a crate::Text>)> {
     let source = registered.source;
     let original_facet = registered.scope.numeric_owner.original_facet.as_ref();
-    let panel_path = &registered.scope.panel_path();
+    let panel_path = &registered.scope.local_panel_path();
     let mut blocks = Vec::new();
     if crate::orchestrator::registration::legend_policy(source, Some(registered))
         == crate::guides::LegendPolicy::Hidden
@@ -382,7 +382,7 @@ pub(crate) fn collect_channel_guide_census_texts(
 ) -> Result<()> {
     let source = registered.source;
     let facet = registered.scope.numeric_owner.original_facet.as_ref();
-    let path = registered.scope.panel_path();
+    let path = registered.scope.local_panel_path();
     if crate::orchestrator::registration::legend_policy(source, Some(registered))
         == crate::guides::LegendPolicy::Hidden
     {

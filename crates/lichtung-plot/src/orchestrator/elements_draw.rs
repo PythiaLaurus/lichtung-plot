@@ -190,6 +190,7 @@ impl AuthoredElementsSnapshot {
             ctx.active_panel,
         );
         let resolved = std::cell::RefCell::new(std::collections::HashMap::new());
+        let local_panel = active_panel.local_to(declaring_panel);
         let sec_mapper = |axis: &AxisRef, horiz: bool| -> Result<Rc<SecondaryProjection>> {
             let AxisRef::Secondary { side, index } = axis else {
                 return Err(Error::Render(
@@ -209,7 +210,7 @@ impl AuthoredElementsSnapshot {
                     Error::Render(format!("missing secondary axis {side:?}[{index}]").into())
                 })?;
             let sec =
-                source.effective_secondary_axis(base_sec, *index, facet_cell, active_panel)?;
+                source.effective_secondary_axis(base_sec, *index, facet_cell, &local_panel)?;
             let binding = Rc::new(match sec.kind() {
                 SecondaryAxisKind::Converted(tf) => SecondaryProjection::Converted {
                     transform: tf.clone(),
@@ -242,7 +243,7 @@ impl AuthoredElementsSnapshot {
                                     *index,
                                     &opts.scale,
                                     facet_cell,
-                                    Some(active_panel),
+                                    Some(&local_panel),
                                     &slices,
                                 )
                             },
@@ -301,13 +302,13 @@ impl AuthoredElementsSnapshot {
             fallback = NativePartitions::prepare(source, facet_cell)?;
             &fallback
         };
-        let carriers = path_text::NativeLayers::new(source, facet_cell, active_panel, theme)?;
+        let carriers = path_text::NativeLayers::new(source, facet_cell, &local_panel, theme)?;
         let native = polyline::Sources::new(partitions);
         let mut lines = PanelLines {
             gaps: path_text::gap::Panel::default(),
             panel: active_panel,
             carriers: &carriers,
-            members: MemberOverrides::new(source, facet_cell.is_some().then_some(active_panel)),
+            members: MemberOverrides::new(source, facet_cell.is_some().then_some(&local_panel)),
             primary: primary_line,
             native: &native,
             installed: std::collections::HashMap::new(),
@@ -399,7 +400,7 @@ impl AuthoredElementsSnapshot {
             } else if source.payload.element_overrides.is_empty() {
                 raw_layer
             } else {
-                let occ = facet_cell.is_some().then_some(active_panel);
+                let occ = facet_cell.is_some().then_some(&local_panel);
                 let (patched, grp) = apply_authored_layer_overrides(
                     raw_layer,
                     &source.payload.element_overrides,
@@ -411,7 +412,7 @@ impl AuthoredElementsSnapshot {
                 &owned_layer
             };
             if let Some(target) = &layer.facet_target {
-                if !target.matches_panel(facet_cell, active_panel) {
+                if !target.matches_panel(facet_cell, &local_panel) {
                     continue;
                 }
             }
@@ -1985,7 +1986,7 @@ pub(crate) fn collect_plot_authored_layer_text_requirements(
             .map(|reg| {
                 (
                     reg.scope.numeric_owner.original_facet.as_ref(),
-                    reg.scope.panel_path(),
+                    reg.scope.local_panel_path(),
                     &reg.appearance,
                 )
             })

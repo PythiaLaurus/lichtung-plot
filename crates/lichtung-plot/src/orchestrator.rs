@@ -234,7 +234,7 @@ fn finish_selected_interior(
         context.registered.axis_numeric_binding(context.operation)?,
         shared_secondary,
         orig_facet,
-        &panel_path,
+        &context.registered.scope.local_panel_path(),
         &mut geometry,
     )?
     .map(crate::data::source::source_arc)
@@ -350,12 +350,7 @@ fn finish_selected_interior(
         declaring_panel: ref_ctx.declaring_panel.clone(),
         panel_path: panel_path.clone(),
         source_facet: context.registered.scope.source_facet_path(source),
-        is_facet_panel: context
-            .registered
-            .scope
-            .numeric_owner
-            .original_facet
-            .is_some(),
+        local_facet: orig_facet.map(|_| context.registered.scope.local_panel_path()),
         root_size: (root_w, root_h),
         projection: result.layout.projection.clone(),
         pick_collector: context.operation.pick_collector.clone(),

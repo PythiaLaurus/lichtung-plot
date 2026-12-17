@@ -185,7 +185,7 @@ fn visit(
     if source.secondary_axes_spec().is_empty() && source.floating_axes_spec().is_empty() {
         return Ok(());
     }
-    let path = registered.scope.panel_path();
+    let path = registered.scope.local_panel_path();
     let facet = registered.scope.numeric_owner.original_facet.as_ref();
     let mut push = |options: &crate::coordinates::AxisOptions,
                     ticks: &crate::coordinates::AxisOptions,

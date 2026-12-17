@@ -262,7 +262,7 @@ impl super::PlotRegistration<'_> {
     /// Resolve the title once per scientific occurrence. Facets own their
     /// shared pair separately; only an explicit local title belongs to a cell.
     pub(crate) fn retain_axis_labels(&self, labels: [Option<&Text>; 2]) -> Result<(), Error> {
-        let panel = self.scope.panel_path();
+        let panel = self.scope.local_panel_path();
         let facet = self.scope.numeric_owner.original_facet.as_ref();
         for (side, (source, base)) in self.axes.sources().iter().zip(labels).enumerate() {
             let (local, visible) = if self.source.local_axis_overrides_spec().is_empty() {
@@ -506,7 +506,7 @@ impl super::PlotRegistration<'_> {
         let (local, _, visible, _) = self.source.effective_primary_axis_spec(
             side,
             self.scope.numeric_owner.original_facet.as_ref(),
-            &self.scope.panel_path(),
+            &self.scope.local_panel_path(),
         );
         (std::borrow::Cow::Owned(local), visible)
     }

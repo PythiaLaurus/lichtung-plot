@@ -264,8 +264,9 @@ impl Scope {
     }
     pub(crate) fn local_panel_path(&self) -> crate::layout::PanelPath {
         let mut panel = crate::layout::PanelPath::root();
-        // Independent mounted plots own their declarations at their local root.
-        if self.canvas_slot.is_none() {
+        // A row partition has a local facet even under a Canvas placement.
+        // An independent series key belongs to the parent alone.
+        if self.canvas_slot.is_none() || self.numeric_owner.facet.is_some() {
             if let Some(facet) = &self.numeric_owner.original_facet {
                 panel = panel.facet(facet.clone());
             }

@@ -62,7 +62,7 @@ pub(crate) fn label_windows(
                     base,
                     *index,
                     host.scope.numeric_owner.original_facet.as_ref(),
-                    &host.scope.panel_path(),
+                    &host.scope.local_panel_path(),
                 )?;
                 if matches!(sec.kind(), SecondaryAxisKind::Independent) {
                     let options = sec.get_options();
@@ -125,7 +125,7 @@ impl<'a> LabelGroup<'a> {
                 .numeric_owner
                 .original_facet
                 .as_ref()
-                .map(|_| reg.scope.panel_path()),
+                .map(|_| reg.scope.local_panel_path()),
         })
     }
 

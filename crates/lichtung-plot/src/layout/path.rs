@@ -122,6 +122,16 @@ impl PanelPath {
         self
     }
 
+    /// A mounted declaration keeps its overrides relative to its own root.
+    /// Only a row partition adds a facet step below the declaring panel.
+    pub(crate) fn local_to(&self, declaration: &Self) -> Self {
+        Self::from_steps(
+            self.steps()
+                .strip_prefix(declaration.steps())
+                .unwrap_or(self.steps()),
+        )
+    }
+
     pub(crate) fn steps(&self) -> &[PanelStep] {
         &self.0
     }
