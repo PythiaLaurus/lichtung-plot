@@ -11,6 +11,14 @@ for key `"B"` there. Panels inherit the effective plot theme. To override one, u
 Passing `None` restores inheritance. The strip and plotting area use the
 panel theme; the shared titles and gaps use the parent plot theme.
 
+To add a detail view on B, use
+`plot.inset_with(&detail, rect, InsetOptions::default().facet("B"))?`.
+The rectangle starts at the top left of B’s plotting area. Use
+`.target(cells)` with a result from `select_panels`, or `.target(ViewTarget::Each)`
+for all occupied panels. Each copy can be edited independently. Count declarations
+from zero across the whole plot: if the first inset targets only A and the second
+targets every panel, B’s first visible inset is `PanelPath::root().facet("B").inset(1)`.
+
 Use `canvas.legend_policy(CanvasLegendPolicy::Shared)` to combine compatible
 legends from a row-partitioned plot and its neighbors. To select an entry
 from a particular panel, pass its full path to `LegendRef::owner`, for

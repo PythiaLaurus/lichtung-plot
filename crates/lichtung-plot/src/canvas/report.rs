@@ -383,7 +383,7 @@ impl Canvas {
             ));
         }
         if let Some(facet) = plan.facet_plan(index) {
-            return facet.report_node(&owner, allocated, root_height, scope.root);
+            return facet.report_node(&owner, allocated, root_height, scope.root, measured);
         }
         if let Some(source) = self.placements.plot(index) {
             let plot = plots

@@ -337,3 +337,49 @@ fn inset_source_windows_and_connectors_follow_actual_projections() -> lichtung_p
     }
     Ok(())
 }
+
+#[test]
+fn targeted_insets_keep_original_slots_and_follow_the_split_birth() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{Axis, AxisRef},
+        elements::ViewTarget,
+        layout::FacetSpec,
+        CategoryValues,
+    };
+    let split = || CategoryValues::new("station", ["A", "A", "B", "B"]).map(FacetSpec::column);
+    let child = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [3., 4.]),
+    );
+    let options = InsetOptions::default();
+    let rect = LayoutRect::fraction(0.2, 0.2, 0.65, 0.65)?;
+    let spec = split()?;
+    let plot = line([1., 2., 3., 4.], [0., 1., 1., 0.])
+        .facet(spec.clone())
+        .inset_with(
+            &child,
+            LayoutRect::fraction(0., 0., 0.85, 0.19)?,
+            options.clone().facet("A"),
+        )?
+        .inset_with(&child, rect, options.target(ViewTarget::Each))?;
+    let point = |key: &str| -> lichtung_plot::Result<_> {
+        let layer = plot.element_ref(
+            ElementQuery::root()
+                .panel(PanelPath::root().facet(key).inset(1))
+                .slot(LayerSlot::Primary),
+        )?;
+        plot.element_ref(ElementQuery::children(&layer).role(ElementRole::Point))
+    };
+    let (a, b) = (point("A")?, point("B")?);
+    let edited = plot
+        .edit_elements([b.clone()], [ElementEdit::point_size(12.)?])?
+        .facet(spec.column_order(["B", "A"])?);
+    assert_eq!(edited.element_properties(&b)?.point_size()?, Some(12.));
+    assert_eq!(edited.element_properties(&a)?.point_size()?, None);
+    let page = Canvas::grid(2, 1)?.size(1800, 1520).panel(0, 0, &edited)?;
+    let axis = |slot| Axis::from_panel(PanelPath::from((0, 0)).facet("B").inset(slot), AxisRef::X);
+    assert!(page.clone().panel(1, 0, axis(0))?.render().is_err());
+    page.panel(1, 0, axis(1))?.render()?;
+    assert!(edited.facet(split()?).element_properties(&b).is_err());
+    Ok(())
+}

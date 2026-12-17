@@ -93,9 +93,13 @@ impl PreparedInsets {
         self.roots.roots_for(id)
     }
 
-    // Preparation appends both lists in declaration order, with no skipped slots.
+    // Targeted attachments leave gaps in the original declaration slots.
     pub(crate) fn root_level(&self, id: &PlotOccurrenceId, slot: usize) -> Option<usize> {
-        self.roots_for(id).get(slot).copied()
+        let roots = self.roots_for(id);
+        roots
+            .binary_search_by_key(&slot, |index| self.levels[*index].slot)
+            .ok()
+            .map(|i| roots[i])
     }
 
     pub(crate) fn child_level(&self, parent: usize, slot: usize) -> Option<usize> {
@@ -422,45 +426,46 @@ struct PendingInset<'a> {
     parent_level: Option<usize>,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "inset preparation receives the host occurrence identity, prefixes, theme and shared registry"
-)]
-pub(crate) fn prepare_children<'src>(
-    parent_id: &PlotOccurrenceId,
-    parent_source: &'src PlotDescription,
-    parent_occurrence: &crate::elements::OccurrenceIdentity,
-    parent_address: &ComponentAddress,
-    parent_appearance: &ResolvedTheme,
-    parent_render_name: Option<&str>,
-    registry: &mut PlotRegistryBuilder<'src>,
+pub(crate) fn prepare_children(
+    parent_slot: usize,
+    registry: &mut PlotRegistryBuilder<'_>,
     resources: &crate::font::canonical::OperationContext,
     insets: &mut PreparedInsets,
 ) -> Result<(), Error> {
-    let parent_insets = parent_source.insets_spec();
-    if parent_insets.is_empty() {
-        return Ok(());
+    let parent = &registry.panels[parent_slot];
+    let parent_id = parent.scope.id.clone();
+    let mut occurrence = parent.scope.occurrence.clone();
+    let cell = parent
+        .scope
+        .numeric_owner
+        .original_facet
+        .as_ref()
+        .filter(|_| parent.source.has_facets());
+    if let Some(key) = cell {
+        occurrence = occurrence.facet_parent(key, parent.source)?;
     }
-    let parent_inset_count = parent_insets.len();
     let mut stack = Vec::new();
-    crate::data::source::reserve_source(&mut stack, parent_inset_count)?;
-    for (slot, inset) in parent_insets.iter().enumerate().rev() {
+    for (slot, inset) in parent.source.insets_spec().iter().enumerate().rev() {
         crate::operation::check()?;
+        let Some(source) = inset.child_at(cell) else {
+            continue;
+        };
+        crate::layout::fit::reserve_growth(&mut stack, 1, "targeted inset children")?;
         stack.push(PendingInset {
             slot,
             rect: inset.rect,
-            source: &inset.child,
+            source,
             source_window: inset.source_window.clone(),
             connectors: inset.connectors,
-            occurrence: parent_occurrence.inset_child(slot, &inset.identity)?,
-            parent_address: parent_address.clone(),
-            parent_appearance: parent_appearance.clone(),
-            parent_render_name: parent_render_name.map(str::to_owned),
+            occurrence: occurrence.inset_child(slot, &inset.identity)?,
+            parent_address: parent.scope.address.clone(),
+            parent_appearance: parent.appearance.clone(),
+            parent_render_name: parent.scope.render_name.clone(),
             parent_level: None,
         });
     }
     let mut roots = Vec::new();
-    crate::data::source::reserve_source(&mut roots, parent_inset_count)?;
+    crate::data::source::reserve_source(&mut roots, stack.len())?;
     while let Some(pending) = stack.pop() {
         crate::operation::check()?;
         let appearance = child_appearance(pending.source, &pending.parent_appearance)?;
@@ -518,7 +523,7 @@ pub(crate) fn prepare_children<'src>(
             }
         }
     }
-    insets.roots.insert(parent_id, roots)?;
+    insets.roots.insert(&parent_id, roots)?;
     Ok(())
 }
 

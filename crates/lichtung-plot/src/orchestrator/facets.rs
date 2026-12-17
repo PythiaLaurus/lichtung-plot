@@ -17,7 +17,7 @@ use crate::layout::kernel::{FitKind, TrialOutcome};
 use crate::render::backend::Backend;
 #[cfg(test)]
 use crate::spec::FacetScales;
-use crate::spec::{LegendPosition, PlotKind};
+use crate::spec::LegendPosition;
 use crate::text::TextRequestContext;
 
 mod data;
@@ -441,6 +441,13 @@ impl PreparedFacetTopology {
     }
 }
 
+pub(crate) struct FacetScene<'a, 'src> {
+    pub(crate) root: &'a Root<'src>,
+    pub(crate) measured: &'a crate::orchestrator::plan::MeasuredOwnedPlan,
+    pub(crate) placements: &'a crate::canvas::CanvasPlacementContext<'a>,
+    pub(crate) picking: Option<&'a std::sync::Mutex<crate::elements::picking::PickCollector>>,
+}
+
 impl OwnedFacetPlan {
     pub(crate) fn plots(
         &self,
@@ -451,6 +458,7 @@ impl OwnedFacetPlan {
     pub(crate) fn report_grid(
         &self,
         root: &Root<'_>,
+        measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
         height: f64,
     ) -> Result<crate::layout::LayoutNode, Error> {
         use crate::layout::{LayoutNode, LayoutRole, Rect, RectRef};
@@ -497,6 +505,13 @@ impl OwnedFacetPlan {
                         height,
                     )?);
             }
+            crate::layout::append_inset_report_children(
+                root,
+                measured,
+                &child.plot.plot_id,
+                &mut node,
+                height,
+            )?;
             grid.children.push(node);
         }
         if let Some((_, guide)) = &self.parent_guide {
@@ -1072,11 +1087,25 @@ impl OwnedFacetPlan {
     pub(crate) fn render(
         &self,
         source: &PlotDescription,
-        kind: PlotKind,
         frame: &crate::layout::RootFramePlan,
         backend: &mut dyn Backend,
+        scene: &FacetScene<'_, '_>,
     ) -> Result<(), Error> {
-        rendering::render_scene(source, kind, self, frame, backend)
+        rendering::render_scene(source, source.kind(), self, frame, backend)?;
+        if !source.insets_spec().is_empty() {
+            for plot in self.plots() {
+                super::insets::render_parent_insets(
+                    scene.root,
+                    scene.measured,
+                    &plot.plot_id,
+                    plot.result.layout.projection.panel_box(),
+                    scene.placements,
+                    backend,
+                    scene.picking,
+                )?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1287,9 +1316,10 @@ mod feedback_tests {
                             crate::text::target::LayoutTexts::default(),
                             None,
                             |backend| {
-                                content.render(
+                                rendering::render_scene(
                                     source.description(),
-                                    PlotKind::Scatter,
+                                    source.description().kind(),
+                                    content,
                                     &plan.frame,
                                     backend,
                                 )?;

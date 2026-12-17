@@ -31,9 +31,9 @@ impl PlotDescription {
     }
 
     pub(crate) fn validate_inset_attachment(&self, child: &PlotDescription) -> Result<(), Error> {
-        if !self.is_single_scientific_area() {
+        if !self.has_facets() && !self.is_single_scientific_area() {
             return Err(Error::Data(
-                "inset parent must be a single scientific plotting area; faceted, Matrix and Marginal parents are unsupported"
+                "inset parent must have a scientific plotting area; Matrix and Marginal parents are unsupported"
                     .into(),
             ));
         }
@@ -141,6 +141,7 @@ impl PlotDescription {
         &self,
         options: &crate::InsetOptions,
     ) -> Result<(), Error> {
+        self.validate_inset_target(options.get_target())?;
         self.validate_inset_window_options(options.source_window.as_ref())
     }
 
@@ -166,15 +167,28 @@ impl PlotDescription {
                         .into(),
                 ));
             }
-            if !plot.insets_spec().is_empty() && !plot.is_single_scientific_area() {
+            if !plot.insets_spec().is_empty()
+                && !plot.has_facets()
+                && !plot.is_single_scientific_area()
+            {
                 return Err(Error::Data(
-                    "inset parent must be a single scientific plotting area; faceted, Matrix and Marginal parents are unsupported"
+                    "inset parent must have a scientific plotting area; Matrix and Marginal parents are unsupported"
                         .into(),
                 ));
             }
             plot.validate_own_configuration(plot_kind, if is_child { None } else { mounted })?;
             for inset in plot.insets_spec().iter().rev() {
+                plot.validate_inset_target(inset.target.as_ref())?;
                 plot.validate_inset_window_options(inset.source_window.as_ref())?;
+                for child in inset.edits.values() {
+                    crate::operation::check()?;
+                    crate::layout::fit::reserve_growth(
+                        &mut stack,
+                        1,
+                        "edited inset validation stack",
+                    )?;
+                    stack.push((child, child.kind(), true));
+                }
                 crate::layout::fit::reserve_growth(&mut stack, 1, "inset validation stack")?;
                 stack.push((&inset.child, inset.child.kind(), true));
             }

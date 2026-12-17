@@ -1287,8 +1287,8 @@ impl LayoutReport {
                 append_inset_report_children(root, plan, &plot.plot_id, &mut panel, height)?;
                 node.children.push(panel);
             }
-            (MeasuredRootContent::Facets(plan), RootSource::Plot(_)) => {
-                node.children.push(plan.report_grid(root, height)?);
+            (MeasuredRootContent::Facets(grid), RootSource::Plot(_)) => {
+                node.children.push(grid.report_grid(root, plan, height)?);
             }
             (MeasuredRootContent::Canvas(canvas_plan), RootSource::Canvas(source)) => {
                 let scope = crate::canvas::CanvasScope::root(root);

@@ -108,6 +108,7 @@ impl MountedPlan {
         allocated: crate::layout::Rect,
         root_height: f64,
         root: &crate::orchestrator::root::Root<'_>,
+        measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
     ) -> Result<crate::layout::LayoutNode> {
         use crate::layout::{LayoutNode, LayoutRole, RectRef};
         let mut node = LayoutNode::new(
@@ -117,7 +118,7 @@ impl MountedPlan {
             Some(RectRef::panel(owner.clone())),
         );
         node.children
-            .push(self.grid.report_grid(root, root_height)?);
+            .push(self.grid.report_grid(root, measured, root_height)?);
         node.children
             .extend(self.frame.root_text.report_nodes(owner, root_height)?);
         Ok(node)
@@ -127,6 +128,7 @@ impl MountedPlan {
         &self,
         scope: CanvasScope<'_, '_>,
         backend: &mut dyn crate::render::backend::Backend,
+        scene: &facets::FacetScene<'_, '_>,
     ) -> Result<()> {
         use crate::render::backend::{with_paint, SurfaceRole};
         let owner = scope.owner_path(self.slot);
@@ -146,7 +148,6 @@ impl MountedPlan {
             .placements
             .plot(self.slot)
             .expect("facet declaration");
-        self.grid
-            .render(source, source.kind(), &self.frame, &mut clipped)
+        self.grid.render(source, &self.frame, &mut clipped, scene)
     }
 }

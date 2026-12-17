@@ -143,11 +143,15 @@ impl Claims {
                     ordinal,
                 });
             }
-            let children = current.insets_spec();
-            crate::layout::fit::reserve_growth(&mut stack, children.len(), "inset guide claims")?;
-            for (index, inset) in children.iter().enumerate().rev() {
-                stack.push((&inset.child, host.clone().inset(index), Some(current)));
-            }
+            current.visit_insets_rev(|cell, slot, _, child| {
+                crate::layout::fit::reserve_growth(&mut stack, 1, "inset guide claims")?;
+                let mut path = host.clone();
+                if let Some(key) = cell {
+                    path = path.facet(key.clone());
+                }
+                stack.push((child, path.inset(slot), Some(current)));
+                Ok(())
+            })?;
         }
         Ok(())
     }
@@ -291,7 +295,16 @@ fn mounted_source<'src>(
         .placements
         .plot(index)
         .expect("resolved Plot");
-    let owner = inset_path(parent, &panel_path(nodes, level, index), steps)?;
+    let mut path = panel_path(nodes, level, index);
+    if parent.has_facets() {
+        let Some(PanelStep::Facet(key)) = prefix.last() else {
+            return Err(Error::Data(
+                "inset source requires an occupied parent facet".into(),
+            ));
+        };
+        path = path.facet(key.clone());
+    }
+    let owner = inset_path(parent, &path, steps)?;
     Ok((owner, None))
 }
 
@@ -305,11 +318,15 @@ fn inset_path(
         let PanelStep::Inset(index) = step else {
             return Err(Error::Data(format!("no actual inset at {steps:?}").into()));
         };
-        plot = &plot
+        let cell = match owner.steps().last() {
+            Some(PanelStep::Facet(cell)) if plot.has_facets() => Some(cell),
+            _ => None,
+        };
+        plot = plot
             .insets_spec()
             .get(*index)
-            .ok_or_else(|| Error::Data(format!("no actual inset at {steps:?}").into()))?
-            .child;
+            .and_then(|inset| inset.child_at(cell))
+            .ok_or_else(|| Error::Data(format!("no actual inset at {steps:?}").into()))?;
     }
     Ok(owner.prefixed(&PanelPath::from_steps(steps)))
 }

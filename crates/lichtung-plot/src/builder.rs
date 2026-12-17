@@ -946,9 +946,8 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// area or [`crate::layout::LayoutRect::pixels`] for fixed CSS pixels. Accepts an
     /// owned or borrowed child plot and snapshots its configuration at attach time.
     /// Child plots have independent axes, projection, clipping and text/picking
-    /// ownership; nested insets use later declaration slots. Faceted, Matrix and
-    /// Marginal parents or children are rejected explicitly. This shorthand has
-    /// default [`InsetOptions`]: no source frame or connectors.
+    /// ownership. Use [`Self::inset_with`] to select a parent facet or request
+    /// a source frame and connectors.
     pub fn inset(
         self,
         child: impl Into<Plot>,
@@ -963,8 +962,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// without changing the child window or expanding the parent domain. With
     /// connectors enabled but no explicit window, the source frame uses the child's
     /// same-operation actual window only when both axes clearly correspond;
-    /// otherwise preparation reports the missing explicit parent region. Faceted,
-    /// Matrix and Marginal parents or children are rejected explicitly.
+    /// otherwise preparation reports the missing explicit parent region.
+    /// A row-faceted parent requires [`InsetOptions::facet`] or
+    /// [`InsetOptions::target`]. Address a child by appending its original
+    /// declaration slot to the occupied parent path. The child must have
+    /// a single scientific plotting area.
     pub fn inset_with(
         mut self,
         child: impl Into<Plot>,

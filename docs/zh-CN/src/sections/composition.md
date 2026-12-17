@@ -10,6 +10,13 @@
 单独设置 B 板主题，传入 `None` 恢复继承。条带和绘图区使用单板主题，
 共享标题和板间距仍由父图决定。
 
+用 `plot.inset_with(&detail, rect, InsetOptions::default().facet("B"))?`
+把细节图放到 B 板。矩形从 B 板绘图区的左上角量起。要在多块板上放置，
+可用 `.target(cells)` 传入 `select_panels` 选出的板，或用 `.target(ViewTarget::Each)`
+选全部实板。各板的插图可独立编辑。插图按整张图的声明次序从零编号：
+若第一幅只放在 A 板，第二幅放在全部实板，B 板上第一幅可见插图的路径就是
+`PanelPath::root().facet("B").inset(1)`。
+
 用 `canvas.legend_policy(CanvasLegendPolicy::Shared)` 合并按行分面图和相邻图的相容图例。
 要引用某板的条目，向 `LegendRef::owner` 传入完整路径，如
 `PanelPath::from((0, 1)).facet("B")`。即使两板共用调色板，也只能引用该板实际贡献的条目。

@@ -29,6 +29,9 @@ impl<K: crate::kind::Marker> Plot<K> {
         }
         self.description.payload_mut().panel_themes = super::panel_themes::PanelThemes::default();
         self.description.prune_facet_occurrence_overrides();
+        for inset in &mut self.description.payload_mut().insets {
+            inset.edits.clear();
+        }
         for role in [
             crate::data::DataRole::FacetRow,
             crate::data::DataRole::FacetColumn,
@@ -43,6 +46,24 @@ impl<K: crate::kind::Marker> Plot<K> {
 impl PlotDescription {
     pub(crate) fn facet_spec(&self) -> Option<&FacetSpec> {
         self.payload.facet.as_ref()
+    }
+
+    /// A fresh split renews all facet roles together. Reordering an existing
+    /// binding preserves the role and therefore all child mount identities.
+    pub(crate) fn facet_birth(&self) -> &crate::data::InstanceId {
+        use crate::data::DataRole;
+        let facet = self.facet_spec().expect("facet parent");
+        let role = if facet.row_values().is_some() {
+            DataRole::FacetRow
+        } else if facet.wrap_values().is_some() {
+            DataRole::FacetWrap
+        } else {
+            DataRole::FacetColumn
+        };
+        self.payload
+            .binding_revisions
+            .get(&role)
+            .unwrap_or(&self.identity)
     }
 
     pub(crate) fn facet_scales_spec(&self) -> FacetScales {

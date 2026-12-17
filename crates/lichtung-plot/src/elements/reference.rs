@@ -80,6 +80,22 @@ impl OccurrenceIdentity {
     }
 
     pub(crate) fn inset_child(&self, slot: usize, mount: &InstanceId) -> Result<Self> {
+        self.child(self.declaring_panel.clone().inset(slot), mount)
+    }
+
+    /// A facet hosting an inset is an actual parent in the mount chain.
+    pub(crate) fn facet_parent(
+        &self,
+        cell: &crate::layout::FacetCell,
+        plot: &PlotDescription,
+    ) -> Result<Self> {
+        self.child(
+            self.declaring_panel.clone().facet(cell.clone()),
+            plot.facet_birth(),
+        )
+    }
+
+    fn child(&self, declaring_panel: PanelPath, mount: &InstanceId) -> Result<Self> {
         let ancestors = if self.declaring_panel.is_root() {
             self.ancestors.clone()
         } else {
@@ -101,7 +117,7 @@ impl OccurrenceIdentity {
             root: self.root.clone(),
             ancestors,
             placement: mount.clone(),
-            declaring_panel: self.declaring_panel.clone().inset(slot),
+            declaring_panel,
         })
     }
 }

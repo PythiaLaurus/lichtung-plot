@@ -6483,6 +6483,15 @@ impl Canvas {
                     &operation,
                     Some(&mount),
                 )?);
+            if !source.insets_spec().is_empty() {
+                let mounted = &registry.panels[start..];
+                crate::layout::fit::reserve_growth(
+                    &mut inset_parents,
+                    mounted.len(),
+                    "facet inset parents",
+                )?;
+                inset_parents.extend(mounted.iter().map(|p| p.scope.id.clone()));
+            }
             partitions.push(start..registry.panels.len());
             topologies[level].slots[slot] = Some(CanvasAnchor::Facets(Box::new(composition)));
         }
@@ -6613,23 +6622,8 @@ impl Canvas {
         let mut insets = crate::orchestrator::insets::PreparedInsets::default();
         for id in inset_parents {
             crate::operation::checkpoint()?;
-            let source = registry.panels[id.slot].source;
-            let (parent_occurrence, parent_address, parent_appearance, render_name) = {
-                let registered = &registry.panels[id.slot];
-                (
-                    registered.scope.occurrence.clone(),
-                    registered.scope.address.clone(),
-                    registered.appearance.clone(),
-                    registered.scope.render_name.clone(),
-                )
-            };
             crate::orchestrator::insets::prepare_children(
-                &id,
-                source,
-                &parent_occurrence,
-                &parent_address,
-                &parent_appearance,
-                render_name.as_deref(),
+                id.slot,
                 &mut registry,
                 &operation,
                 &mut insets,
@@ -8122,15 +8116,15 @@ impl Canvas {
                     .dimensions
                     .ok_or_else(|| Error::Render("measured Canvas dimensions missing".into()))?
                     .canvas;
-                for panel in &attempt.content.plots {
+                for panel in attempt.content.local_plots() {
                     crate::operation::check()?;
-                    let parent_id = &panel.plot.plot_id;
+                    let parent_id = &panel.plot_id;
                     let required = scope_root
                         .inset_roots(parent_id)
                         .iter()
                         .any(|&index| scope_root.inset_level(index).required);
                     if required {
-                        insets.measure_parent(scope_root, &panel.plot, full_root_size, round)?;
+                        insets.measure_parent(scope_root, panel, full_root_size, round)?;
                     }
                 }
             }
@@ -9544,7 +9538,16 @@ impl Canvas {
             }
             for index in 0..grid_len {
                 if let Some(facet) = content.facet_plan(index) {
-                    facet.render(scope, backend)?;
+                    facet.render(
+                        scope,
+                        backend,
+                        &crate::orchestrator::facets::FacetScene {
+                            root: prepared_root,
+                            measured,
+                            placements,
+                            picking,
+                        },
+                    )?;
                 }
                 if let Some(nested) = content.nested.get(index).and_then(Option::as_ref) {
                     let child_scope = scope.child_scope(index).ok_or_else(|| {
@@ -9663,7 +9666,16 @@ impl Canvas {
                     ));
                 };
                 if let Some(facet) = content.facet_plan(index) {
-                    facet.render(scope, backend)?;
+                    facet.render(
+                        scope,
+                        backend,
+                        &crate::orchestrator::facets::FacetScene {
+                            root: prepared_root,
+                            measured,
+                            placements,
+                            picking,
+                        },
+                    )?;
                     continue;
                 }
                 let mut clipped = FreePanelBackend::scoped(backend, &owner, free_box)?;
@@ -10710,11 +10722,17 @@ fn push_plot_captured_legend(
 }
 
 fn capture_facet_legends(
+    plan: &MeasuredOwnedPlan,
     topology: &crate::orchestrator::root::PreparedFacetTopology,
     grid: &crate::orchestrator::facets::OwnedFacetPlan,
     panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
 ) -> crate::Result<()> {
     use crate::decorations::legend::FrozenLegend;
+    if !plan.inset_levels.is_empty() {
+        for child in grid.plots() {
+            capture_plot_insets(plan, panels, &child.plot_id)?;
+        }
+    }
     if let Some(slot) = &topology.parent_guide {
         // An outside guide belongs to the frame; an inside guide was
         // measured in one real child but still describes the whole Plot.
@@ -10836,7 +10854,7 @@ fn capture_level_legends(
     for mount in &level_content.facets {
         let partition = row_facets::topology(topology.slots[mount.slot].as_ref())
             .expect("measured row partition");
-        capture_facet_legends(partition, &mount.grid, panels)?;
+        capture_facet_legends(plan, partition, &mount.grid, panels)?;
     }
     for panel in &level_content.plots {
         crate::operation::checkpoint()?;
@@ -10957,7 +10975,7 @@ pub(crate) fn captured_legends(
             let PreparedComposition::Facets(topology) = &root.composition else {
                 unreachable!("measured row partition")
             };
-            capture_facet_legends(topology, grid, &mut panels)?;
+            capture_facet_legends(plan, topology, grid, &mut panels)?;
         }
         (MeasuredRootContent::Single { plot, .. }, RootSource::Plot(_)) => {
             if let Some((descriptor, placement)) = native_plot_legend(plot) {

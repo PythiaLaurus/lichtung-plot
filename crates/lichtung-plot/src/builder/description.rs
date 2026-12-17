@@ -1552,11 +1552,38 @@ pub(crate) struct PlotDescription {
 /// One snapshotted child plot placed inside its parent's scientific plot area.
 #[derive(Clone)]
 pub(crate) struct PlotInset {
+    members: Option<Arc<std::collections::HashSet<crate::layout::FacetCell>>>,
+    pub(crate) target: Option<crate::elements::ViewTarget>,
+    // Only edited occurrences own a different child declaration.
+    pub(crate) edits: std::collections::HashMap<crate::layout::FacetCell, PlotDescription>,
     pub(crate) rect: crate::layout::LayoutRect,
     pub(crate) child: PlotDescription,
     pub(crate) identity: crate::data::InstanceId,
     pub(crate) source_window: Option<crate::coordinates::AxisWindow2D>,
     pub(crate) connectors: bool,
+}
+
+impl PlotInset {
+    pub(crate) fn child_at(
+        &self,
+        cell: Option<&crate::layout::FacetCell>,
+    ) -> Option<&PlotDescription> {
+        if let Some(members) = &self.members {
+            if !members.contains(cell?) {
+                return None;
+            }
+        } else if !self
+            .target
+            .as_ref()
+            .map_or_else(|| cell.is_none(), |target| target.matches_plot_panel(cell))
+        {
+            return None;
+        }
+        Some(
+            cell.and_then(|key| self.edits.get(key))
+                .unwrap_or(&self.child),
+        )
+    }
 }
 
 #[derive(Clone)]
@@ -1709,6 +1736,11 @@ impl SharedPayload {
         pending: &mut Vec<crate::composition::release::Pending>,
     ) {
         for inset in std::mem::take(&mut self.insets) {
+            for child in inset.edits.into_values() {
+                pending.push(crate::composition::release::Pending::Plot(
+                    child.into_payload(),
+                ));
+            }
             pending.push(crate::composition::release::Pending::Plot(
                 inset.child.into_payload(),
             ));
@@ -2026,9 +2058,31 @@ impl PlotDescription {
                 declaring_panel: &declaring,
             },
         )?;
+        let members = match &options.target {
+            Some(crate::elements::ViewTarget::Members(paths))
+                if self.has_facets() && paths.len() > 1 =>
+            {
+                let mut members = std::collections::HashSet::new();
+                members
+                    .try_reserve(paths.len())
+                    .map_err(|e| crate::Error::Render(format!("inset target index: {e}").into()))?;
+                for path in paths {
+                    crate::operation::check()?;
+                    let [crate::layout::PanelStep::Facet(key)] = path.steps() else {
+                        unreachable!("validated facet path")
+                    };
+                    members.insert(key.clone());
+                }
+                Some(Arc::new(members))
+            }
+            _ => None,
+        };
         let payload = self.payload_mut();
         crate::layout::fit::reserve_growth(&mut payload.insets, 1, "inset declarations")?;
         payload.insets.push(PlotInset {
+            members,
+            target: options.target,
+            edits: std::collections::HashMap::new(),
             rect,
             child,
             identity,

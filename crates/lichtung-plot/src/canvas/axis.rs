@@ -1164,6 +1164,7 @@ enum ResolvedBorrowedPlot<'a> {
 }
 
 fn resolve_borrowed_path<'src, 'path>(
+    plots: &[PlotRegistration<'_>],
     nodes: &[super::CanvasNodeMeta<'src>],
     topologies: &[crate::orchestrator::root::PreparedCanvasTopology],
     insets: &crate::orchestrator::insets::PreparedInsets,
@@ -1194,64 +1195,30 @@ fn resolve_borrowed_path<'src, 'path>(
             });
         }
         let next = &steps[step_idx + 1];
-        // A mounted row partition is a leaf. A mounted Faceted series,
-        // on the other hand, is a child Canvas with its own keyed slots.
-        if let Some(CanvasAnchor::Facets(_)) = &topologies[current].slots[index] {
-            if let [PanelStep::Facet(key)] = &steps[step_idx + 1..] {
+        let suffix = &steps[step_idx + 1..];
+        if let Some(grid) = super::row_facets::topology(topologies[current].slots[index].as_ref()) {
+            let [PanelStep::Facet(key), tail @ ..] = suffix else {
+                return Err(Error::Data(
+                    "a row-faceted Plot requires one terminal facet key".into(),
+                ));
+            };
+            if tail.is_empty() {
                 return Ok(ResolvedBorrowedPlot::Facet {
                     level: current,
                     index,
                     key,
                 });
             }
-            return Err(Error::Data(
-                "a row-faceted Plot requires one terminal facet key".into(),
-            ));
+            let id = registered_facet(plots, grid, key)?.ok_or_else(|| {
+                Error::Data("no occupied facet panel for this original key".into())
+            })?;
+            return borrowed_inset(insets, id, tail);
         }
         if matches!(next, PanelStep::Inset(_)) {
-            let parent_id = match topologies[current]
-                .slots
-                .get(index)
-                .and_then(Option::as_ref)
-            {
-                Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) => id.clone(),
-                _ => return Err(Error::Data("inset path requires a placed Plot".into())),
+            let Some(CanvasAnchor::Plot(id)) = &topologies[current].slots[index] else {
+                return Err(Error::Data("inset path requires a placed Plot".into()));
             };
-            let mut inset_level = None;
-            let mut root_level = None;
-            let mut inset_steps = &steps[step_idx + 1..];
-            while let Some((PanelStep::Inset(slot), tail)) = inset_steps.split_first() {
-                crate::operation::check()?;
-                let next_level = if let Some(level) = inset_level {
-                    insets.child_level(level, *slot)
-                } else {
-                    let root = insets.root_level(&parent_id, *slot);
-                    root_level = root;
-                    root
-                };
-                let Some(level) = next_level else {
-                    return Err(Error::Data(
-                        format!("path has no actual inset panel at declaration slot {slot}").into(),
-                    ));
-                };
-                inset_level = Some(level);
-                inset_steps = tail;
-            }
-            if !inset_steps.is_empty() {
-                return Err(Error::Data(
-                    "subpaths into non-Canvas panels are not supported".into(),
-                ));
-            }
-            let level = inset_level.expect("at least one inset step");
-            let plot_id = insets
-                .levels
-                .get(level)
-                .map(|level| level.plot_id.clone())
-                .ok_or_else(|| Error::Render("prepared inset level is missing".into()))?;
-            return Ok(ResolvedBorrowedPlot::Inset {
-                plot_id,
-                root_level: root_level.expect("inset root level"),
-            });
+            return borrowed_inset(insets, id, suffix);
         }
         let Some(child_level) = nodes[current].children.get(index).copied().flatten() else {
             return Err(Error::Data(
@@ -1270,6 +1237,63 @@ fn resolve_borrowed_path<'src, 'path>(
         step_idx += 1;
     }
     Err(Error::Data("requires a non-empty Canvas panel path".into()))
+}
+
+fn registered_facet<'a>(
+    plots: &[PlotRegistration<'_>],
+    grid: &'a crate::orchestrator::root::PreparedFacetTopology,
+    key: &crate::layout::FacetCell,
+) -> Result<Option<&'a crate::orchestrator::registration::PlotOccurrenceId>> {
+    for (_, id) in &grid.producers {
+        crate::operation::check()?;
+        if plots[id.slot].scope.numeric_owner.original_facet.as_ref() == Some(key) {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+fn borrowed_inset<'a>(
+    insets: &crate::orchestrator::insets::PreparedInsets,
+    parent_id: &crate::orchestrator::registration::PlotOccurrenceId,
+    mut inset_steps: &'a [crate::layout::PanelStep],
+) -> Result<ResolvedBorrowedPlot<'a>> {
+    use crate::layout::PanelStep;
+    let mut inset_level = None;
+    let mut root_level = None;
+
+    while let Some((PanelStep::Inset(slot), tail)) = inset_steps.split_first() {
+        crate::operation::check()?;
+        let next_level = if let Some(level) = inset_level {
+            insets.child_level(level, *slot)
+        } else {
+            let root = insets.root_level(parent_id, *slot);
+            root_level = root;
+            root
+        };
+        let Some(level) = next_level else {
+            return Err(Error::Data(
+                format!("path has no actual inset panel at declaration slot {slot}").into(),
+            ));
+        };
+        inset_level = Some(level);
+        inset_steps = tail;
+    }
+    if !inset_steps.is_empty() {
+        return Err(Error::Data(
+            "subpaths into non-Canvas panels are not supported".into(),
+        ));
+    }
+    let level = inset_level.expect("at least one inset step");
+    let plot_id = insets
+        .levels
+        .get(level)
+        .map(|level| level.plot_id.clone())
+        .ok_or_else(|| Error::Render("prepared inset level is missing".into()))?;
+    Ok(ResolvedBorrowedPlot::Inset {
+        plot_id,
+        root_level: root_level.expect("inset root level"),
+    })
 }
 
 impl ResolvedBorrowedPlot<'_> {
@@ -1310,16 +1334,9 @@ impl ResolvedBorrowedPlot<'_> {
             Self::Facet { level, index, key } => {
                 let topology = super::row_facets::topology(topologies[level].slots[index].as_ref())
                     .ok_or_else(|| fail("missing row-faceted Plot registration"))?;
-                let mut found = None;
-                for (_, id) in &topology.producers {
-                    crate::operation::check()?;
-                    let plot = lookup(id)?;
-                    if plot.scope.numeric_owner.original_facet.as_ref() == Some(key) {
-                        found = Some(plot);
-                        break;
-                    }
-                }
-                found.ok_or_else(|| fail("no occupied facet panel for this original key"))?
+                let id = registered_facet(plots, topology, key)?
+                    .ok_or_else(|| fail("no occupied facet panel for this original key"))?;
+                lookup(id)?
             }
             Self::Inset { ref plot_id, .. } => lookup(plot_id)?,
         };
@@ -1638,11 +1655,19 @@ fn resolve_ruler<'src>(
     if steps.is_empty() {
         return Err(fail("requires a Canvas panel anchor, not root"));
     }
-    let resolved = resolve_borrowed_path(nodes, topologies, insets, level, steps, named_indices)
-        .map_err(|error| match error {
-            Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
-            other => other,
-        })?;
+    let resolved = resolve_borrowed_path(
+        plots,
+        nodes,
+        topologies,
+        insets,
+        level,
+        steps,
+        named_indices,
+    )
+    .map_err(|error| match error {
+        Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
+        other => other,
+    })?;
     let target = resolved.validate(
         plots,
         topologies,
@@ -1719,60 +1744,66 @@ fn resolve_level_rails<'src>(
     let mut stack = Vec::new();
     for n in 0..topologies[level].producers.len() {
         let index = topologies[level].producers[n].0;
-        let Some(CanvasAnchor::Plot(id)) = &topologies[level].slots[index] else {
+        let Some(slots) = topologies[level].slots[index]
+            .as_ref()
+            .and_then(CanvasAnchor::plot_slots)
+        else {
             continue;
         };
-        let roots = insets.roots_for(id);
-        crate::layout::fit::reserve_growth(&mut stack, roots.len(), "rail inset roots")?;
-        stack.extend(roots.iter().map(|&root| (root, root)));
-        let mut current = Some((id.slot, None));
-        while let Some((slot, inset_root)) = current {
-            crate::operation::check()?;
-            let source = plots[slot].source;
-            let mut targets = Vec::new();
-            for axis in source.borrowed_rulers() {
-                let reference = axis.borrowed_ref().expect("borrowed ruler");
-                let target = if reference.path.is_root() {
-                    self_ruler(plots, slot, axis)?
-                } else {
-                    let owner = plots[slot].scope.panel_path();
-                    resolve_ruler(
-                        nodes,
-                        level,
-                        plots,
-                        topologies,
-                        insets,
-                        named_indices,
-                        axis,
-                        || {
-                            format!(
-                                "Plot rail Axis::from_panel({:?}, {:?}) at {owner:?}",
-                                reference.path, reference.axis
-                            )
-                        },
-                    )?
-                };
-                if let Some(root) = inset_root.filter(|_| slot != target.source_slot) {
-                    // Inset hosts must finish inside this level's rollback boundary.
-                    insets.require_inset_root(root);
-                    topologies[level].cross_level_borrows = true;
+        for parent in slots {
+            let id = &plots[parent].scope.id;
+            let roots = insets.roots_for(id);
+            crate::layout::fit::reserve_growth(&mut stack, roots.len(), "rail inset roots")?;
+            stack.extend(roots.iter().map(|&root| (root, root)));
+            let mut current = Some((id.slot, None));
+            while let Some((slot, inset_root)) = current {
+                crate::operation::check()?;
+                let source = plots[slot].source;
+                let mut targets = Vec::new();
+                for axis in source.borrowed_rulers() {
+                    let reference = axis.borrowed_ref().expect("borrowed ruler");
+                    let target = if reference.path.is_root() {
+                        self_ruler(plots, slot, axis)?
+                    } else {
+                        let owner = plots[slot].scope.panel_path();
+                        resolve_ruler(
+                            nodes,
+                            level,
+                            plots,
+                            topologies,
+                            insets,
+                            named_indices,
+                            axis,
+                            || {
+                                format!(
+                                    "Plot rail Axis::from_panel({:?}, {:?}) at {owner:?}",
+                                    reference.path, reference.axis
+                                )
+                            },
+                        )?
+                    };
+                    if let Some(root) = inset_root.filter(|_| slot != target.source_slot) {
+                        // Inset hosts must finish inside this level's rollback boundary.
+                        insets.require_inset_root(root);
+                        topologies[level].cross_level_borrows = true;
+                    }
+                    crate::layout::fit::reserve_growth(&mut targets, 1, "borrowed rail targets")?;
+                    targets.push(target);
                 }
-                crate::layout::fit::reserve_growth(&mut targets, 1, "borrowed rail targets")?;
-                targets.push(target);
+                plots[slot].policy.rail_targets = targets.into_boxed_slice();
+                current = if let Some((child, root)) = stack.pop() {
+                    let child = &insets.levels[child];
+                    crate::layout::fit::reserve_growth(
+                        &mut stack,
+                        child.children.len(),
+                        "rail inset children",
+                    )?;
+                    stack.extend(child.children.iter().map(|&entry| (entry, root)));
+                    Some((child.plot_id.slot, Some(root)))
+                } else {
+                    None
+                };
             }
-            plots[slot].policy.rail_targets = targets.into_boxed_slice();
-            current = if let Some((child, root)) = stack.pop() {
-                let child = &insets.levels[child];
-                crate::layout::fit::reserve_growth(
-                    &mut stack,
-                    child.children.len(),
-                    "rail inset children",
-                )?;
-                stack.extend(child.children.iter().map(|&entry| (entry, root)));
-                Some((child.plot_id.slot, Some(root)))
-            } else {
-                None
-            };
         }
     }
     Ok(())
@@ -1848,14 +1879,12 @@ fn resolve_level_plot_grid_lines<'src>(
             .placements
             .plot(destination)
             .expect("collected Canvas gridlines Plot");
-        let dest_slot = match &topologies[level].slots[destination] {
-            Some(CanvasAnchor::Plot(id)) => id.slot,
-            _ => {
-                return Err(Error::Render(
-                    "Canvas GridLines target Plot has no prepared registration".into(),
-                ))
-            }
+        let Some(CanvasAnchor::Plot(id)) = &topologies[level].slots[destination] else {
+            return Err(Error::Render(
+                "Canvas GridLines target Plot has no prepared registration".into(),
+            ));
         };
+        let dest_slot = id.slot;
         let declarations = plot.grid_lines_spec();
         let mut resolved = Vec::new();
         crate::data::source::reserve_source(&mut resolved, declarations.len())?;
@@ -1889,11 +1918,19 @@ fn resolve_level_plot_grid_lines<'src>(
                     index: destination,
                 }
             } else {
-                resolve_borrowed_path(nodes, topologies, insets, level, steps, named_indices)
-                    .map_err(|error| match error {
-                        Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
-                        other => other,
-                    })?
+                resolve_borrowed_path(
+                    plots,
+                    nodes,
+                    topologies,
+                    insets,
+                    level,
+                    steps,
+                    named_indices,
+                )
+                .map_err(|error| match error {
+                    Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
+                    other => other,
+                })?
             };
             let BorrowedAxisTarget { source_slot, side } = path_resolved.validate(
                 plots,

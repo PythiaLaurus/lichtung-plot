@@ -23,6 +23,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 pub(super) enum PanelEdit {
     Theme,
     Axis,
+    Inset,
 }
 
 impl PlotDescription {
@@ -86,6 +87,7 @@ impl PlotDescription {
         let context = match edit {
             PanelEdit::Theme => "theme_in",
             PanelEdit::Axis => "axis_in",
+            PanelEdit::Inset => "inset",
         };
         let spec = self
             .facet_spec()
@@ -131,6 +133,15 @@ impl PlotDescription {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn validate_inset_target(&self, target: Option<&ViewTarget>) -> Result<()> {
+        if self.has_facets() {
+            if let Some(ViewTarget::Members(paths)) = target {
+                return self.validate_panel_paths(paths, PanelEdit::Inset);
+            }
+        }
+        crate::elements::overlay::validate_annotation_target(self, target, None, "inset")
     }
 
     pub(crate) fn validate_axis_target(&self, target: &ViewTarget) -> Result<()> {

@@ -725,30 +725,10 @@ pub(super) fn complete_plot_root<'src>(
     }
     let parent_count = registry.panels.len();
     let mut insets = super::insets::PreparedInsets::default();
-    if let PreparedComposition::Single { plot_id } = &composition {
-        if !source.insets_spec().is_empty() {
-            let plot_id = plot_id.clone();
-            let (parent_occurrence, parent_address, parent_appearance, render_name) = {
-                let registered = &registry.panels[plot_id.slot];
-                (
-                    registered.scope.occurrence.clone(),
-                    registered.scope.address.clone(),
-                    registered.appearance.clone(),
-                    registered.scope.render_name.clone(),
-                )
-            };
-            let operation = prepared_stage.operation();
-            super::insets::prepare_children(
-                &plot_id,
-                source,
-                &parent_occurrence,
-                &parent_address,
-                &parent_appearance,
-                render_name.as_deref(),
-                &mut registry,
-                &operation,
-                &mut insets,
-            )?;
+    if !source.insets_spec().is_empty() {
+        let operation = prepared_stage.operation();
+        for slot in 0..parent_count {
+            super::insets::prepare_children(slot, &mut registry, &operation, &mut insets)?;
         }
     }
     let mut plots = registry.finish()?;
@@ -1201,7 +1181,17 @@ fn render_plot_scene(
                 picking,
             )
         }
-        MeasuredRootContent::Facets(plan) => plan.render(source, kind, &layout.frame, backend),
+        MeasuredRootContent::Facets(plan) => plan.render(
+            source,
+            &layout.frame,
+            backend,
+            &super::facets::FacetScene {
+                root,
+                measured: layout,
+                placements: placement_context,
+                picking,
+            },
+        ),
         MeasuredRootContent::Canvas(_) => unreachable!("standalone measured content"),
     }
 }
