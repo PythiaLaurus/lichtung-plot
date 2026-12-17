@@ -153,6 +153,15 @@ a width maximum, vertical guides add width. Multiple guides compose canonically.
 This initial preference is not a placement commitment or permission to rechoose
 root width during feedback.
 
+A standalone Drawing with no declared axes, root prose, component rails,
+local legend or explicit plot Theme has zero root padding. Its natural outer
+preference still includes the theme's preferred spacing. The whole inward
+layout budget is the panel, subject to the Drawing's 1 CSS px minimum per
+dimension. An independent declaration's private training Drawing inherits
+appearance without adding a second page inset. A Drawing always projects
+into its assigned body, after any root padding, prose, rails and outside
+guides. The layout report, clipping and picking use that same projection.
+
 For a standard panel with m prepared primary marks, including transparent and
 coincident marks, use tick-label typography:
 

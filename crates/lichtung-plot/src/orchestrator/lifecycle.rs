@@ -668,7 +668,7 @@ pub(super) fn prepare_plot_root_with_theme<'src>(
 )]
 pub(super) fn complete_plot_root<'src>(
     source: &'src PlotDescription,
-    theme: ResolvedTheme,
+    mut theme: ResolvedTheme,
     text: TextService,
     mut registry: crate::orchestrator::registration::PlotRegistryBuilder<'src>,
     mut composition: PreparedComposition,
@@ -834,6 +834,16 @@ pub(super) fn complete_plot_root<'src>(
         None,
     )?;
     super::insets::prepare_root_text_intrinsics(&mut insets, &plots, &text)?;
+    // Resolve the root frame independently of the registered plot's
+    // appearance, which still owns natural preferences and child styles.
+    if let PreparedComposition::Single { plot_id } = &composition {
+        if crate::plots::drawing::borderless_root(&plots[plot_id.slot]) {
+            theme.composition = theme
+                .composition
+                .clone()
+                .root_padding(crate::layout::Insets::zero())?;
+        }
+    }
     Ok(Root {
         source: RootSource::Plot(source),
         floating_guides: crate::canvas::guide_panel::FloatingGuides::default(),
@@ -1208,7 +1218,10 @@ fn measure_single_plot(
             frame: cell,
             body: cell,
             axis_label_width: cell.width(),
-            content_height: root.source.request().automatic_height(),
+            // A viewport has no axis-driven height pass. Its selected size
+            // must already be the page used for projections and picking.
+            content_height: root.source.request().automatic_height()
+                && !crate::plots::drawing::axisless(source),
             fill_content_height: false,
             content_preference: None,
             insets: ParentInsets::consumed(round, &registered.scope.address),

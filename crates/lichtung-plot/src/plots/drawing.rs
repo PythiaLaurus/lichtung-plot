@@ -7,9 +7,10 @@
 
 use crate::builder::PlotDescription;
 use crate::coordinates::{AxisRef, AxisScale};
+use crate::decorations::legend::discrete::scoped::GuideUse;
 use crate::layout::fit::PlanError;
 use crate::layout::interior::SelectedMarkPlan;
-use crate::layout::{Layout, PixelRect};
+use crate::layout::Layout;
 use crate::render::backend::Backend;
 use crate::spec::{AxisDomain, DecorationMode, PlotMeasureContext, PlotRenderResult};
 use crate::text::TextRequestContext;
@@ -299,6 +300,28 @@ fn expand_singleton(range: Option<(f64, f64)>, scale: &AxisScale) -> Option<(f64
     }
 }
 
+pub(crate) fn axisless(source: &PlotDescription) -> bool {
+    source.kind() == crate::plots::PlotKind::Drawing
+        && source.drawing_axes_spec().is_empty()
+        && source.secondary_axes_spec().is_empty()
+}
+
+/// Bare Drawing roots and private training hosts use the entire page.
+/// Windows and floating items do not reserve space. Explicitly themed
+/// roots retain their declared composition insets.
+pub(crate) fn borderless_root(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+) -> bool {
+    let source = registered.source;
+    axisless(source)
+        && source.prose().iter().all(Option::is_none)
+        && !source.has_rail_components()
+        && source.theme_spec().is_none()
+        && (registered.guide.descriptor.is_none()
+            || crate::orchestrator::registration::discrete_guide_use(source, Some(registered))
+                != GuideUse::Local)
+}
+
 /// Minimum body extent for a blank `Drawing`.
 pub(crate) fn intrinsic_body_minimum() -> (f64, f64) {
     (1.0, 1.0)
@@ -310,7 +333,6 @@ pub(crate) fn measure(
     context: &PlotMeasureContext<'_, '_>,
     request: &TextRequestContext<'_, '_>,
 ) -> std::result::Result<PlotRenderResult, PlanError> {
-    let source = context.registered.source;
     let crate::orchestrator::registration::FamilyRef::Drawing(prepared) =
         context.registered.family.as_ref()
     else {
@@ -318,19 +340,9 @@ pub(crate) fn measure(
             "Drawing measure called with non-Drawing registration".into(),
         )));
     };
-    let has_axes =
-        !source.drawing_axes_spec().is_empty() || !source.secondary_axes_spec().is_empty();
-    let (canvas_w, canvas_h) = context
-        .assignment
-        .local
-        .dimensions
-        .canvas_size()
-        .layout_dimensions()?;
-    let raw_panel = if has_axes || context.canvas.is_some() {
-        context.assignment.local.body
-    } else {
-        PixelRect::new(0.0, canvas_w, 0.0, canvas_h)
-    };
+    // The owner has already allocated root prose, rails and guides.
+    // Use the same body for the projection, clip, report and picking.
+    let raw_panel = context.assignment.local.body;
     let (horiz_spec, _) = context.registered.local_ticks(0);
     let (vert_spec, _) = context.registered.local_ticks(1);
 
@@ -398,7 +410,13 @@ fn measure_viewport(
         layout,
         crate::orchestrator::registration::guide_descriptor(Some(context.registered))?,
     );
-    result.decoration_mode = DecorationMode::SelfManaged;
+    // A local legend needs the standard guide allocation and paint passes
+    // even when neither axis is declared. Its axes plan is gutterless.
+    let local_guide =
+        context.guides.use_kind == GuideUse::Local && context.guides.local_guide.is_some();
+    if !local_guide {
+        result.decoration_mode = DecorationMode::SelfManaged;
+    }
     result.grid_axis_gutters = Some([0.; 4]);
     for (side, (domain, keys)) in [
         (&mut result.x_domain, &mut result.x_tick_keys),
@@ -417,7 +435,7 @@ fn measure_viewport(
             )?);
         }
     }
-    if !context.registered.source.grid_lines_spec().is_empty() {
+    if local_guide || !context.registered.source.grid_lines_spec().is_empty() {
         result.axes = Some(result.layout.measure_axes_with_inputs(
             request,
             context.fit_scope(),

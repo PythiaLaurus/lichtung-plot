@@ -1743,29 +1743,53 @@ fn plot_floating_projection_distinguishes_host_from_named_local_supplier(
 
 #[test]
 fn pixel_extent_trains_with_or_without_a_layer() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{elements::PixelData, Element, Layer};
+    use lichtung_plot::{elements::PixelData, Drawing, Element, Layer};
 
     let red = [255, 0, 0, 255];
     let blue = [0, 0, 255, 255];
     let field =
         PixelData::rgba8(2, 2, [red, red, blue, [0; 4]].concat())?.extent(11., 17., -2., 6.)?;
     let mark = Element::image(field);
-    let frame = (10., 10., 400., 180.);
+    let drawing = Drawing::new().add(mark.clone())?;
+    let direct = drawing.clone().size(32, 16).render_for_picking()?;
+    assert_eq!(direct.project((11., 6.))?, Some((0., 0.)));
+    assert_eq!(direct.project((17., -2.))?, Some((32., 16.)));
+
+    let titled = drawing.title("Observations").render_for_picking()?;
+    let report = titled.output().layout_report()?;
+    let body = report.rect(&RectRef::panel(PanelPath::root()))?;
+    assert!(body.top() > 0.);
+    assert_eq!(report.rect(&RectRef::plot_area(PanelPath::root()))?, body);
+    assert_eq!(titled.project((11., 6.))?, Some((body.left(), body.top())));
+
+    let frame = (10., 10., 32., 16.);
     let grid = Canvas::grid(1, 1)?
         .size(420, 200)
         .panel(0, 0, &mark)?
         .render()?;
+    assert_eq!(sample(&grid.pixels()?, 55., 145.), blue);
     let placed = Canvas::free()
         .size(420, 200)
-        .panel_placement(Placement::boxed(Layer::new([mark.clone()]), frame)?)?
+        .panel_placement((
+            "field",
+            Placement::boxed(Layer::new([mark.clone()]), frame)?,
+        ))?
         .render_for_picking()?;
     let copy = image(420, 200, [255; 4]).compose([Placement::boxed(mark, frame)?])?;
-    for pixels in [grid.pixels()?, placed.output().pixels()?, copy.pixels()?] {
-        assert_eq!(sample(&pixels, 55., 55.), red);
-        assert_eq!(sample(&pixels, 55., 145.), blue);
+    let rect = placed
+        .output()
+        .layout_report()?
+        .rect(&RectRef::panel("field"))?;
+    let (x, y) = (rect.left(), rect.top());
+    for (pixels, left, top) in [
+        (placed.output().pixels()?, x, y),
+        (copy.pixels()?, 10., 10.),
+    ] {
+        assert_eq!(sample(&pixels, left + 2., top + 4.), red);
+        assert_eq!(sample(&pixels, left + 2., top + 12.), blue);
     }
-    assert!(!placed.hit_test((55., 145.))?.is_empty());
-    assert!(placed.hit_test((365., 145.))?.is_empty());
+    assert!(!placed.hit_test((x + 2., y + 12.))?.is_empty());
+    assert!(placed.hit_test((x + 28., y + 12.))?.is_empty());
     Ok(())
 }
 

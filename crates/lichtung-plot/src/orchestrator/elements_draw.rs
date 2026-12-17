@@ -712,7 +712,7 @@ impl AuthoredElementsSnapshot {
                 let mut drawing =
                     crate::Drawing::new().add(crate::Layer::from_authored(layer.into_owned()))?;
                 if let Some(theme) = parent_theme {
-                    drawing = drawing.theme(theme.clone());
+                    drawing = drawing.default_theme(theme.clone());
                 }
                 drawing.into_description()
             };
