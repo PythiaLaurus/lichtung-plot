@@ -1247,6 +1247,8 @@ owner_api! {
             label_text_layout: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
             labels_at: &Bound<'_, PyAny>, label_layout: &Bound<'_, PyAny>,
             label_color: &Bound<'_, PyAny>, label_alpha: &Bound<'_, PyAny>, label_syntax: &Bound<'_, PyAny>,
+            facet: &Bound<'_, PyAny>, target: &Bound<'_, PyAny>, split: &Bound<'_, PyAny>,
+            split_row: &Bound<'_, PyAny>, split_column: &Bound<'_, PyAny>,
         ): Line => input::line_point_layer(slf.py(), config, roots, LinePointLayerArgs {
             data: (!data.is_none()).then_some(data), x, y, labels, color, radius, alpha,
             labels_at, label_options: if labels_at.is_none() {
@@ -1261,6 +1263,7 @@ owner_api! {
                 Some(input::labels::options(label_layout, label_color, label_alpha, label_syntax)?)
             },
             legend_label, legend_label_style, legend_label_layout, label_text_layout, unset,
+            facet, target, split, split_row, split_column,
         });
         #[allow(clippy::too_many_arguments, reason = "exclusive source, attached target, marks and facet bindings")]
         fn significance_attached(
@@ -2431,6 +2434,7 @@ owner_api! {
         }).transpose()
     }
 
+    #[allow(clippy::too_many_arguments, reason = "complete independent bar point layer fields and routing")]
     fn bar_point_layer(
         slf: &Bound<'_, Self>,
         data: &Bound<'_, PyAny>,
@@ -2439,10 +2443,16 @@ owner_api! {
         color: &Bound<'_, PyAny>,
         radius: &Bound<'_, PyAny>,
         series: &Bound<'_, PyAny>,
+        facet: &Bound<'_, PyAny>,
+        target: &Bound<'_, PyAny>,
+        split: &Bound<'_, PyAny>,
+        split_row: &Bound<'_, PyAny>,
+        split_column: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let args = BarPointLayerArgs {
                 data: (!data.is_none()).then_some(data), category, value, series, color, radius,
+                facet, target, split, split_row, split_column,
             };
             match native {
                 NativePlot::Bar(config) => input::bar_point_layer(slf.py(), config, roots, args)

@@ -1250,6 +1250,41 @@ impl PyLayer {
             .map(super::super::elements::PyPointLabels))
     }
 
+    fn get_point_target(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        use lichtung_plot::elements::ViewTarget;
+        let layer = self.native.as_ref().ok_or_else(Self::cleared)?;
+        match layer.get_point_target() {
+            None => Ok(None),
+            Some(ViewTarget::Each) => Ok(Some(PyString::new(py, "all").into_any().unbind())),
+            Some(ViewTarget::Facet(cell)) => Ok(Some(
+                Py::new(
+                    py,
+                    PyFacetCell {
+                        native: cell.clone(),
+                    },
+                )?
+                .into_any(),
+            )),
+            Some(ViewTarget::Members(paths)) => {
+                let paths = paths
+                    .iter()
+                    .cloned()
+                    .map(|native| Py::new(py, PyPanelPath { native }))
+                    .collect::<PyResult<Vec<_>>>()?;
+                Ok(Some(PyTuple::new(py, paths)?.into_any().unbind()))
+            }
+            Some(_) => Err(PyTypeError::new_err("unsupported native point target")),
+        }
+    }
+
+    fn get_point_split(&self) -> PyResult<Option<crate::values::significance::PyFacetBinding>> {
+        let layer = self.native.as_ref().ok_or_else(Self::cleared)?;
+        Ok(layer
+            .get_point_split()
+            .cloned()
+            .map(|native| crate::values::significance::PyFacetBinding { native }))
+    }
+
     fn get_significance<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         self.native
             .as_ref()

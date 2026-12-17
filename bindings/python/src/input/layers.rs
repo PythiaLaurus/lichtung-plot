@@ -10,10 +10,146 @@ use pyo3::types::PyBool;
 use super::array::Role;
 use super::columns::{self, Scalar};
 use super::families;
-use super::{Config, InputRoots, Prepared};
+use super::{binding::Source, Config, InputRoots, Prepared};
 use crate::values::{text_intent, PyColor, PyTextLayout, TextIntent};
 
 type Input<'a, 'py> = &'a Bound<'py, PyAny>;
+
+enum PointRoute<'a, 'py> {
+    Local,
+    Target(core::elements::ViewTarget),
+    Split(Input<'a, 'py>),
+    SplitGrid(Input<'a, 'py>, Input<'a, 'py>),
+}
+
+fn point_route<'a, 'py>(
+    facet: Input<'a, 'py>,
+    target: Input<'a, 'py>,
+    split: Input<'a, 'py>,
+    split_row: Input<'a, 'py>,
+    split_column: Input<'a, 'py>,
+) -> PyResult<PointRoute<'a, 'py>> {
+    let facet = (!facet.is_none()).then_some(facet);
+    let target = (!target.is_none()).then_some(target);
+    let split = (!split.is_none()).then_some(split);
+    let row = (!split_row.is_none()).then_some(split_row);
+    let column = (!split_column.is_none()).then_some(split_column);
+    if split.is_some() && (row.is_some() || column.is_some()) {
+        return Err(PyTypeError::new_err(
+            "point layer accepts either split or split_row and split_column, not both",
+        ));
+    }
+    if row.is_some() != column.is_some() {
+        return Err(PyTypeError::new_err(
+            "point layer split_row and split_column must be supplied together",
+        ));
+    }
+    let has_target = facet.is_some() || target.is_some();
+    let has_split = split.is_some() || row.is_some() || column.is_some();
+    if has_target && has_split {
+        return Err(PyTypeError::new_err(
+            "point layer accepts at most one of facet/target, split, or split_row and split_column",
+        ));
+    }
+    if let Some(target) = crate::values::object_model::extract_view_target(facet, target)? {
+        return Ok(PointRoute::Target(target));
+    }
+    if let Some(split) = split {
+        return Ok(PointRoute::Split(split));
+    }
+    if let (Some(row), Some(column)) = (row, column) {
+        return Ok(PointRoute::SplitGrid(row, column));
+    }
+    Ok(PointRoute::Local)
+}
+
+fn apply_line_route<'py>(
+    layer: core::elements::PointLayer,
+    route: PointRoute<'_, 'py>,
+    source: Option<&Source<'py>>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::elements::PointLayer> {
+    match route {
+        PointRoute::Local => Ok(layer),
+        PointRoute::Target(target) => Ok(layer.target(target)),
+        PointRoute::Split(value) => {
+            let keys = columns::point_split_keys(
+                value.py(),
+                source,
+                value,
+                "point layer split",
+                roots,
+                aliases,
+            )?;
+            Ok(layer.split(core::layout::FacetBinding::Wrap(keys)))
+        }
+        PointRoute::SplitGrid(row, column) => {
+            let py = row.py();
+            let row = columns::point_split_keys(
+                py,
+                source,
+                row,
+                "point layer split row",
+                roots,
+                aliases,
+            )?;
+            let column = columns::point_split_keys(
+                py,
+                source,
+                column,
+                "point layer split column",
+                roots,
+                aliases,
+            )?;
+            Ok(layer.split(core::layout::FacetBinding::Grid { row, column }))
+        }
+    }
+}
+
+fn apply_bar_route<'py>(
+    layer: core::elements::BarPointLayer,
+    route: PointRoute<'_, 'py>,
+    source: Option<&Source<'py>>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::elements::BarPointLayer> {
+    match route {
+        PointRoute::Local => Ok(layer),
+        PointRoute::Target(target) => Ok(layer.target(target)),
+        PointRoute::Split(value) => {
+            let keys = columns::point_split_keys(
+                value.py(),
+                source,
+                value,
+                "bar point layer split",
+                roots,
+                aliases,
+            )?;
+            Ok(layer.split(core::layout::FacetBinding::Wrap(keys)))
+        }
+        PointRoute::SplitGrid(row, column) => {
+            let py = row.py();
+            let row = columns::point_split_keys(
+                py,
+                source,
+                row,
+                "bar point layer split row",
+                roots,
+                aliases,
+            )?;
+            let column = columns::point_split_keys(
+                py,
+                source,
+                column,
+                "bar point layer split column",
+                roots,
+                aliases,
+            )?;
+            Ok(layer.split(core::layout::FacetBinding::Grid { row, column }))
+        }
+    }
+}
 
 pub(crate) struct LinePointLayerArgs<'a, 'py> {
     pub(crate) data: Option<Input<'a, 'py>>,
@@ -30,6 +166,11 @@ pub(crate) struct LinePointLayerArgs<'a, 'py> {
     pub(crate) legend_label_layout: Input<'a, 'py>,
     pub(crate) label_text_layout: Input<'a, 'py>,
     pub(crate) unset: Input<'a, 'py>,
+    pub(crate) facet: Input<'a, 'py>,
+    pub(crate) target: Input<'a, 'py>,
+    pub(crate) split: Input<'a, 'py>,
+    pub(crate) split_row: Input<'a, 'py>,
+    pub(crate) split_column: Input<'a, 'py>,
 }
 
 #[derive(Clone, Copy)]
@@ -40,6 +181,11 @@ pub(crate) struct BarPointLayerArgs<'a, 'py> {
     pub(crate) series: Input<'a, 'py>,
     pub(crate) color: Input<'a, 'py>,
     pub(crate) radius: Input<'a, 'py>,
+    pub(crate) facet: Input<'a, 'py>,
+    pub(crate) target: Input<'a, 'py>,
+    pub(crate) split: Input<'a, 'py>,
+    pub(crate) split_row: Input<'a, 'py>,
+    pub(crate) split_column: Input<'a, 'py>,
 }
 
 pub(crate) fn line_point_layer<'py>(
@@ -173,6 +319,10 @@ fn radius(value: &Bound<'_, PyAny>) -> PyResult<u32> {
     value.extract()
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "complete independent line point-layer binding and route validation"
+)]
 fn append_line<'py>(
     py: Python<'py>,
     config: &Config<kind::Line>,
@@ -182,10 +332,25 @@ fn append_line<'py>(
     families::required(&[("x", args.x), ("y", args.y)])?;
     // All incomplete forms and literal instructions precede source discovery.
     let options = LineOptions::prepare(&args)?;
+    let route = point_route(
+        args.facet,
+        args.target,
+        args.split,
+        args.split_row,
+        args.split_column,
+    )?;
     let (source, mut local_roots) = families::context(args.data)?;
     let polars = columns::polars_route(
         source.as_ref(),
-        &[args.x, args.y, args.labels, args.labels_at],
+        &[
+            args.x,
+            args.y,
+            args.labels,
+            args.labels_at,
+            args.split,
+            args.split_row,
+            args.split_column,
+        ],
     )?;
     let mut aliases = Vec::new();
     let x = Scalar::prepare(
@@ -247,9 +412,19 @@ fn append_line<'py>(
             .map_err(crate::native_error)?;
     }
     let layer = options.apply(layer)?;
+    let layer = apply_line_route(
+        layer,
+        route,
+        source.as_ref(),
+        &mut local_roots,
+        &mut aliases,
+    )?;
     if let Some(source) = &source {
         source.verify()?;
     }
+    layer
+        .validate_route(&config.native)
+        .map_err(crate::native_error)?;
     // Auxiliary field names need no future owner lookup or axis-label aliases.
     // Their source, key registry and all imported buffers end before commit.
     Ok(Prepared {
@@ -260,6 +435,10 @@ fn append_line<'py>(
     })
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "complete independent bar point-layer binding and route validation"
+)]
 fn append_bar<'py, K: kind::Marker>(
     py: Python<'py>,
     config: &Config<K>,
@@ -278,8 +457,25 @@ fn append_bar<'py, K: kind::Marker>(
     let radius = (!args.radius.is_none())
         .then(|| radius(args.radius))
         .transpose()?;
+    let route = point_route(
+        args.facet,
+        args.target,
+        args.split,
+        args.split_row,
+        args.split_column,
+    )?;
     let (source, mut local_roots) = families::context(args.data)?;
-    let polars = columns::polars_route(source.as_ref(), &[args.category, args.value, args.series])?;
+    let polars = columns::polars_route(
+        source.as_ref(),
+        &[
+            args.category,
+            args.value,
+            args.series,
+            args.split,
+            args.split_row,
+            args.split_column,
+        ],
+    )?;
     let mut aliases = Vec::new();
     let category = Scalar::prepare(
         source.as_ref(),
@@ -346,9 +542,19 @@ fn append_bar<'py, K: kind::Marker>(
         }
         layer.into()
     };
+    let layer = apply_bar_route(
+        layer,
+        route,
+        source.as_ref(),
+        &mut local_roots,
+        &mut aliases,
+    )?;
     if let Some(source) = &source {
         source.verify()?;
     }
+    layer
+        .validate_route(&config.native)
+        .map_err(crate::native_error)?;
     Ok(Prepared {
         config: config.clone().map_native(|native| append(native, layer)),
         roots: roots.clone_ref(py),
