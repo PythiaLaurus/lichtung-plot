@@ -615,7 +615,7 @@ impl AxisSource {
         source: &crate::layout::panel::FrozenAxis,
         theme: &TextRequestContext<'_, '_>,
         operation: &crate::font::canonical::OperationContext,
-        owner: &crate::layout::PanelPath,
+        capture: Option<&crate::layout::panel::BorrowedAxisSource>,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         crate::operation::checkpoint()?;
@@ -639,12 +639,12 @@ impl AxisSource {
             BorrowedBuild {
                 axis: &source.axis,
                 panel,
-                capture: None,
+                capture,
                 major_scaled: source.major_scaled.as_deref(),
                 minor_scaled: source.minor_scaled.as_deref(),
                 nonlinear: source.nonlinear,
                 side,
-                capture_picking: operation.pick_collector.is_some(),
+                capture_picking: capture.is_some(),
             },
             theme,
         )?;
@@ -658,7 +658,7 @@ impl AxisSource {
             built.tick_picking,
             theme,
             operation,
-            owner,
+            &crate::layout::PanelPath::root(),
             scope,
             true,
         )?;

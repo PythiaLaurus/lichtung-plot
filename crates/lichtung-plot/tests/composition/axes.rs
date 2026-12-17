@@ -1231,6 +1231,25 @@ fn borrowed_category_axis_preserves_raw_keys_order_sparse_labels_and_gridlines()
         assert_eq!(hit.category_key(), Some(key));
         assert!(hit.value().is_none() && hit.numeric_operand().is_none());
     }
+    // A standalone copy of this named, reversed supplier keeps the raw
+    // key even at the tick whose label was suppressed.
+    let copied = lichtung_plot::composition::CompositionPlan::new(
+        out,
+        [lichtung_plot::composition::Placement::boxed(
+            Axis::from_panel("bars", AxisRef::X),
+            (0., 0., 800., 70.),
+        )?],
+    )?
+    .render_for_picking()?;
+    let hits = copied.hit_test_with_radius((500., 35.), 36.)?;
+    assert!(hits.iter().any(|hit| {
+        hit.placement_index() == Some(0)
+            && matches!(
+                hit.guide(),
+                Some(lichtung_plot::guides::GuideHit::AxisTick(tick))
+                    if tick.category_key() == Some(&ordered[1])
+            )
+    }));
     let area = report.rect(&RectRef::plot_area((1, 1)))?;
     let batch = report
         .paint_order()
