@@ -166,18 +166,16 @@ fn working_axes(
                 windows[side] = Some(range);
             }
         }
-    } else if let Some(canvas) = context.canvas {
-        let initial = measurement_phase == Some(MeasurementPhase::Legend);
-        let Some(slot) = registered.scope.canvas_slot else {
-            return (windows, provenance, resolved_x);
-        };
-        let grouped = canvas.range_group_contains(slot);
+    } else if context.canvas.is_some() {
+        let initial =
+            measurement_phase == Some(MeasurementPhase::Legend) && !registered.has_tree_ticks();
+        let grouped = registered.axes.sources()[0].canvas.is_some();
         let pair = match &context.assignment.local.domains {
             AxisDomainAssignments::Pair(pair) => pair,
             AxisDomainAssignments::Marginal { central, .. } => central,
             AxisDomainAssignments::Matrix { .. } => return (windows, provenance, resolved_x),
         };
-        let grouped_y = canvas.range_group_member_exists(&crate::coordinates::AxisRef::Y, slot);
+        let grouped_y = registered.axes.sources()[1].canvas.is_some();
         if grouped {
             let shared = if initial {
                 registered.axes.sources()[0]

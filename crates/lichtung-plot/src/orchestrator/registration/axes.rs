@@ -54,6 +54,23 @@ pub(crate) struct PreparedAxes {
     pub(crate) sources: [PreparedAxisSource; 2],
 }
 
+impl super::PlotRegistration<'_> {
+    /// A tree span is an input to every assignment, including legend probes
+    /// and retained height measurements made before sibling allocation.
+    pub(crate) fn has_tree_ticks(&self) -> bool {
+        self.axes
+            .sources()
+            .iter()
+            .any(|axis| axis.tick_group().is_some_and(|group| group.cross_level))
+            || self.shared_secondary_ranges.values().any(|entry| {
+                entry
+                    .tick_group
+                    .as_ref()
+                    .is_some_and(|group| group.cross_level)
+            })
+    }
+}
+
 impl PreparedAxesOwner {
     pub(crate) fn matrix(&self) -> Option<(&[PreparedAxisSource], &[PreparedAxisSource])> {
         match self {
@@ -263,7 +280,7 @@ pub(crate) struct PreparedAxisSource {
 /// display seed is in exponents. Only a matching axis_in edit needs storage.
 #[derive(Debug, Default)]
 pub(crate) struct CanvasAxisMember {
-    /// Local to this Canvas and primary side; identifies one feedback domain.
+    /// Unique within the coordinated Canvas batch, including all participating mounts.
     pub(crate) ordinal: usize,
     pub(crate) window: Option<crate::layout::RawWindow>,
     pub(crate) ticks:
@@ -657,7 +674,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                 );
                 let operation = binding.operation;
                 let (plan, values) = group.major.resolve(
-                    &group.owner,
+                    group,
                     view,
                     |owner| -> std::result::Result<
                         (

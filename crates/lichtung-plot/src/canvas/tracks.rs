@@ -2615,7 +2615,7 @@ fn measure_grid(
             let end = footprint.column + footprint.column_span - 1;
             column_insets[end][1] = column_insets[end][1].max(required(right)?);
         }
-        for group in &root.canvas_topology().range_groups {
+        for group in root.canvas_topology().gutter_groups() {
             let aligned = group.iter().fold([0_i64; 2], |maximum, id| {
                 let Some(footprint) = root.plots[id.slot]
                     .scope

@@ -2790,8 +2790,9 @@ once, and requires every participating Plot to cover the identical row interval.
 Missing/TextPanel peers or unequal vertical footprints refuse before fonts; equal
 visible names cannot replace full raw/order/policy identity. Coordinate range groups
 name anchors only. `range_group(axis, panels)` shares the scientific domain
-and aligned gutters of actual current-level scientific members on primary X/Y
-and independent secondary axes. Fully automatic members union their
+of actual Plot occurrences on primary X/Y and compatible secondary axes.
+Applicable gutter alignment stays local to each set of sibling tracks.
+Fully automatic members union their
 automatic expansions in raw scientific units; consistent explicit numeric or
 temporal windows take priority over automatic members, while conflicting
 explicit windows reject with a clear diagnostic before callbacks. Exact numeric or
@@ -3385,13 +3386,23 @@ global projection without replaying preparation, shared training or source
 data; projecting a new requested point evaluates only the necessary frozen
 transforms once.
 
-Each nested Canvas level owns its local `range_group` and
-`range_group_with` declarations on direct anchors of that level (Grid,
-Split, Free, names and spanning anchors). Supported X, Y and actual independent
-secondary axes with `Domain`/`Ticks`, temporal sources, and matching-original-key
-categorical sources use that level's real scientific declarations, same-round
-tracks/feedback, applicable gutter alignment, and full prefixed addresses and
-report paths. `Domain` shares the raw scientific window, including each
+Each Canvas owns its `range_group` and `range_group_with` declarations.
+A name or cell is local to that level. Rust `PanelPath` members can descend
+through any number of Grid, Split and Free mounts, including spanning anchors,
+to a configured Plot. Resolve the path relative to the declaring mount, using
+the same occurrence traversal as `scale_group`. Aliases identify one member.
+Reject a path ending on a container, a covered cell, or a second claim on
+the same occurrence and axis, including an ancestor claiming a descendant's
+grouped axis. An axis clear affects only groups declared by the receiver.
+Stable Free identities survive reordering and unrelated removals. Reject
+removal or replacement of a mount or Plot required by an explicit tree group
+before changing any placement, even when the replacement has identical names.
+
+Register all participating occurrences before coordinating effective explicit
+windows, pooling exact time bounds and preparing scale-aware automatic seeds.
+A common domain table reduces feedback once per round across full addresses;
+each level applies the usual X gutter constraints only to sibling members.
+`Domain` shares the raw scientific window, including each
 member's scale-aware automatic expansion and the union of automatic mark-ink
 feedback expansions across all mounted members, while preserving each panel's
 scale, direction, projection and ticks; consistent explicit windows take
@@ -3406,10 +3417,14 @@ assigned view generates one shared automatic tick plan with a shared numeric
 owner at the tightest actual plot-area span (including data aspect), and each
 panel consumes that plan in its own layout. Categorical groups require identical
 original ordered raw keys (and identical category ticks for `Ticks`), and
-temporal groups retain exact integer windows. Same local
-names/indices across subgrids and repeated mounts remain independent, and
-parent-level groups are unchanged. Cross-level `PanelPath` members are not
-admitted.
+temporal groups retain exact integer windows. Same local names and indices
+across subgrids and repeated mounts remain independent unless explicitly
+grouped. For tick groups spanning levels, derive the shared span from the
+selected member projections, including aspect, rails, gutters and guides.
+A partial tree or discarded guide trial cannot supply a shared tick view.
+Publish the tightest span as a replaceable feedback input of every member;
+a plan is accepted only when the consumed span matches the selected tree.
+Do not invoke shared locators or formatters to discover member geometry.
 
 `scale_group`, `scale_group_channel_with`, `scale_group_with(ScaleRef)` and
 `get_scale` resolve `PanelPath`s relative to the declaring Canvas level:
@@ -3485,8 +3500,8 @@ both addresses. Cross-level Shared combination remains unsupported and is
 explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
-preparation time instead of dropping them: cross-level range-group references
-and Matrix/Marginal/faceted plots. Canvas recipe
+preparation time instead of dropping them: Matrix/Marginal/faceted plots.
+Canvas recipe
 capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly. Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and

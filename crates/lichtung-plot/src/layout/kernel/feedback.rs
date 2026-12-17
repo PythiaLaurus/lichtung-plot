@@ -11,6 +11,7 @@ pub(crate) enum FeedbackKind {
     AxisGutter,
     AxisHorizontalEnvelope,
     SharedAlignment,
+    SharedTickSpan(usize),
     OwnedInk,
     // The cell width and content height are one quantized, replaceable parent
     // input. They are not padding and never restart automatic width selection.
@@ -23,6 +24,7 @@ pub(crate) enum FeedbackKind {
 enum FeedbackValue {
     Insets([i64; 4]),
     Domain([u64; 2]),
+    Span(u64),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -870,22 +872,56 @@ impl FeedbackRound {
         Ok(request)
     }
 
+    // The preceding round sorted these inputs by (target, kind) in finish().
+    // A range reduction looks up one domain per member and one span per group.
+    fn consumed_value(
+        &self,
+        target: &ComponentAddress,
+        kind: FeedbackKind,
+    ) -> Option<&FeedbackValue> {
+        let index = self
+            .state
+            .consumed
+            .binary_search_by(|entry| (&entry.target, entry.kind).cmp(&(target, kind)))
+            .ok()?;
+        Some(&self.state.consumed[index].value)
+    }
+
+    pub(crate) fn shared_tick_span(&self, owner: &ComponentAddress, group: usize) -> Option<f64> {
+        let FeedbackValue::Span(span) =
+            self.consumed_value(owner, FeedbackKind::SharedTickSpan(group))?
+        else {
+            return None;
+        };
+        Some(f64::from_bits(*span))
+    }
+
+    /// Each member consumes this exact view, including in retained child plans.
+    /// Unlike a gutter, a changed span replaces rather than expands its predecessor.
+    pub(crate) fn request_tick_span(
+        &mut self,
+        owner: &ComponentAddress,
+        group: usize,
+        span: f64,
+    ) -> Result<(), Error> {
+        self.publish_request(
+            owner,
+            owner,
+            FeedbackKind::SharedTickSpan(group),
+            FeedbackValue::Span(number(span)?),
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn feedback_domain(
         &self,
         target: &ComponentAddress,
         kind: FeedbackKind,
     ) -> Option<(f64, f64)> {
-        let index = find_index(&self.state.consumed, |entry| {
-            entry.target == *target
-                && entry.kind == kind
-                && matches!(entry.value, FeedbackValue::Domain(_))
-        });
-        index.map(|index| {
-            let FeedbackValue::Domain(values) = self.state.consumed[index].value else {
-                unreachable!("matched domain feedback")
-            };
-            (f64::from_bits(values[0]), f64::from_bits(values[1]))
-        })
+        let FeedbackValue::Domain(values) = self.consumed_value(target, kind)? else {
+            return None;
+        };
+        Some((f64::from_bits(values[0]), f64::from_bits(values[1])))
     }
 
     pub(crate) fn facet_feedback_domain(&self, kind: FeedbackKind) -> Option<(f64, f64)> {

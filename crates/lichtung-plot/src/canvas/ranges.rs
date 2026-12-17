@@ -1,24 +1,326 @@
-//! Current-level scientific domains. Explicit windows precede family preparation;
+//! Scientific domains of registered Canvas occurrences. Explicit windows precede family preparation;
 //! fully automatic groups combine the scale-aware seeds it produces.
 
 use super::{Canvas, CanvasAnchor, PlotOccurrenceId, ReconciledCanvasRanges};
 use crate::coordinates::{AxisRef, SecondaryAxisKind};
-use crate::layout::{fit, AuthoredAxisSpec, Axis, RangeProvenance};
+use crate::layout::{fit, AuthoredAxisSpec, Axis, PanelPath, PanelStep, RangeProvenance};
 use crate::orchestrator::registration::{CanvasAxisMember, DisplayExtent, PlotRegistrationBuild};
 use crate::orchestrator::shared_ticks::{CanvasSharedTickGroup, SharedTickPolicy};
 use crate::scales::RangeShare;
 use crate::{Error, Result};
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
+
+/// The ordered declaration owns the canonical paths. Index entries share
+/// that storage; a lookup can borrow any suffix of a newly resolved path.
+#[derive(Clone)]
+struct TreeDeclaration {
+    axis: AxisRef,
+    share: RangeShare,
+    paths: Arc<Vec<CanonicalPath>>,
+}
+
+struct CanonicalPath {
+    panel: PanelPath,
+    fingerprint: u64,
+}
+
+// Hash from leaf to root so every ancestor can probe its own suffix in
+// one reverse pass. Fingerprints only select buckets; equality always uses
+// the canonical steps, including the mount relative to the declaring level.
+enum TreeMember<'a> {
+    Stored {
+        paths: Arc<Vec<CanonicalPath>>,
+        index: usize,
+    },
+    Probe {
+        steps: &'a [PanelStep],
+        fingerprint: u64,
+    },
+}
+
+impl TreeMember<'_> {
+    fn stored(paths: &Arc<Vec<CanonicalPath>>, index: usize) -> Self {
+        Self::Stored {
+            paths: Arc::clone(paths),
+            index,
+        }
+    }
+
+    fn key(&self) -> (u64, &[PanelStep]) {
+        match self {
+            Self::Stored { paths, index } => {
+                let path = &paths[*index];
+                (path.fingerprint, path.panel.steps())
+            }
+            Self::Probe { steps, fingerprint } => (*fingerprint, steps),
+        }
+    }
+}
+
+impl Hash for TreeMember<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.key().0.hash(state);
+    }
+}
+
+impl PartialEq for TreeMember<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for TreeMember<'_> {}
+
+/// Only present for declarations descending into another Canvas. Roots
+/// identify the first dependent declaration for placement edits, across axes.
+#[derive(Default)]
+pub(super) struct TreeRanges {
+    groups: Vec<TreeDeclaration>,
+    members: HashMap<AxisRef, HashSet<TreeMember<'static>>>,
+    roots: HashMap<PanelStep, usize>,
+}
+
+impl TreeRanges {
+    pub(super) fn has_axis(&self, axis: &AxisRef) -> bool {
+        self.members.contains_key(axis)
+    }
+
+    fn copy_except(&self, omit: Option<&AxisRef>) -> Result<Self> {
+        let mut copy = Self::default();
+        for group in &self.groups {
+            crate::operation::check()?;
+            if Some(&group.axis) != omit {
+                copy.push(group.clone())?;
+            }
+        }
+        Ok(copy)
+    }
+
+    fn push(&mut self, group: TreeDeclaration) -> Result<()> {
+        fit::reserve_growth(&mut self.groups, 1, "Canvas tree range groups")?;
+        if !self.has_axis(&group.axis) {
+            super::reserve_canvas_range_map(&mut self.members, 1, "Canvas tree range axes")?;
+        }
+        let members = self.members.entry(group.axis.clone()).or_default();
+        let ordinal = self.groups.len();
+        let mut inserted = 0;
+        let result = (|| {
+            members
+                .try_reserve(group.paths.len())
+                .map_err(|e| Error::Render(format!("Canvas range path index: {e}").into()))?;
+            for (index, path) in group.paths.iter().enumerate() {
+                crate::operation::check()?;
+                let root = &path.panel.steps()[0];
+                if !self.roots.contains_key(root) {
+                    super::reserve_canvas_range_map(&mut self.roots, 1, "Canvas range roots")?;
+                }
+                if !members.insert(TreeMember::stored(&group.paths, index)) {
+                    return Err(Error::Data(
+                        format!("Canvas range group repeats panel {:?}", path.panel).into(),
+                    ));
+                }
+                self.roots.entry(root.clone()).or_insert(ordinal);
+                inserted += 1;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            // A late alias, cancellation or failed reservation must not leave
+            // claims behind, including on a root used by an older group.
+            for (index, path) in group.paths[..inserted].iter().enumerate() {
+                members.remove(&TreeMember::stored(&group.paths, index));
+                let root = &path.panel.steps()[0];
+                if self.roots.get(root) == Some(&ordinal) {
+                    self.roots.remove(root);
+                }
+            }
+            if members.is_empty() {
+                self.members.remove(&group.axis);
+            }
+            return Err(error);
+        }
+        self.groups.push(group);
+        Ok(())
+    }
+}
+
+impl super::CanvasRangeGroups {
+    pub(super) fn tree_without(&self, axis: Option<&AxisRef>) -> Result<Option<Arc<TreeRanges>>> {
+        let Some(tree) = &self.tree else {
+            return Ok(None);
+        };
+        let Some(axis) = axis.filter(|axis| tree.has_axis(axis)) else {
+            return Ok(Some(Arc::clone(tree)));
+        };
+        if tree.members.len() == 1 {
+            return Ok(None);
+        }
+        crate::data::source::source_arc(tree.copy_except(Some(axis))?).map(Some)
+    }
+}
+
+impl Canvas {
+    fn range_step(&self, index: usize) -> PanelStep {
+        match self.placements.owner_origin(index) {
+            crate::numeric::context::CanvasPanelOrigin::Grid(row, column) => {
+                PanelStep::Cell(row, column)
+            }
+            crate::numeric::context::CanvasPanelOrigin::Free(id) => PanelStep::Free(id),
+        }
+    }
+
+    pub(super) fn tree_claims_direct(&self, axis: &AxisRef, index: usize) -> bool {
+        self.range_groups
+            .tree
+            .as_ref()
+            .and_then(|tree| tree.members.get(axis))
+            .is_some_and(|members| {
+                let step = self.range_step(index);
+                let mut hasher = DefaultHasher::new();
+                step.hash(&mut hasher);
+                members.contains(&TreeMember::Probe {
+                    fingerprint: hasher.finish(),
+                    steps: std::slice::from_ref(&step),
+                })
+            })
+    }
+
+    pub(super) fn range_dependency(&self, index: usize) -> Option<&AxisRef> {
+        let tree = self.range_groups.tree.as_ref()?;
+        let group = *tree.roots.get(&self.range_step(index))?;
+        Some(&tree.groups[group].axis)
+    }
+
+    pub(super) fn reject_tree_overwrite(
+        &self,
+        footprint: super::placement::Footprint,
+    ) -> Result<()> {
+        if self.range_groups.tree.is_none() {
+            return Ok(());
+        }
+        let super::placement::Footprint {
+            row,
+            column,
+            row_span,
+            column_span,
+        } = footprint;
+        let (Some(end_row), Some(end_column)) =
+            (row.checked_add(row_span), column.checked_add(column_span))
+        else {
+            return Ok(());
+        };
+        if end_row > self.rows || end_column > self.columns || column_span == 0 {
+            return Ok(());
+        }
+        for r in row..end_row {
+            for c in column..end_column {
+                crate::operation::check()?;
+                if self
+                    .placements
+                    .anchor(r, c)
+                    .and_then(|index| self.range_dependency(index))
+                    .is_some()
+                {
+                    return Err(Error::Data(
+                        "cannot replace a panel required by a nested Canvas range group".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn canonical_range_path(&self, axis: &AxisRef, path: &PanelPath) -> Result<CanonicalPath> {
+        let invalid = || {
+            Error::Data(format!("Canvas range group requires a configured Plot at {path:?}").into())
+        };
+        let duplicate =
+            || Error::Data(format!("Canvas range group repeats panel {path:?} on {axis:?}").into());
+        let mut canvas = self;
+        let mut steps = Vec::new();
+        fit::reserve(&mut steps, path.steps().len(), "Canvas range path")?;
+        let mut ancestors = Vec::new();
+        for (depth, step) in path.steps().iter().enumerate() {
+            crate::operation::check()?;
+            let index = canvas.placements.resolve_step(step)?;
+            let step = canvas.range_step(index);
+            if let Some(tree) = &canvas.range_groups.tree {
+                if let Some(members) = tree
+                    .members
+                    .get(axis)
+                    .filter(|_| tree.roots.contains_key(&step))
+                {
+                    fit::reserve_growth(&mut ancestors, 1, "Canvas range path owners")?;
+                    ancestors.push((depth, members));
+                }
+            }
+            steps.push(step);
+            if depth + 1 == path.steps().len() {
+                let plot = canvas.placements.plot(index).ok_or_else(invalid)?;
+                crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
+                if canvas.range_group_member_exists(axis, index) {
+                    return Err(duplicate());
+                }
+                let mut hasher = DefaultHasher::new();
+                for (start, step) in steps.iter().enumerate().rev() {
+                    crate::operation::check()?;
+                    step.hash(&mut hasher);
+                    if let Some((_, members)) = ancestors.pop_if(|(depth, _)| *depth == start) {
+                        if members.contains(&TreeMember::Probe {
+                            fingerprint: hasher.finish(),
+                            steps: &steps[start..],
+                        }) {
+                            return Err(duplicate());
+                        }
+                    }
+                }
+                return Ok(CanonicalPath {
+                    panel: PanelPath::from_steps_owned(steps),
+                    fingerprint: hasher.finish(),
+                });
+            }
+            canvas = canvas.placements.canvas(index).ok_or_else(invalid)?;
+        }
+        Err(invalid())
+    }
+
+    pub(super) fn declare_tree_range(
+        &mut self,
+        axis: AxisRef,
+        share: RangeShare,
+        paths: impl Iterator<Item = PanelPath>,
+    ) -> Result<()> {
+        let paths = crate::data::source::collect_source(
+            paths.map(|path| self.canonical_range_path(&axis, &path)),
+        )?;
+        let paths = crate::data::source::source_arc(paths)?;
+        let group = TreeDeclaration { axis, share, paths };
+        let tree = &mut self.own_range_groups()?.tree;
+        if let Some(unique) = tree.as_mut().and_then(Arc::get_mut) {
+            return unique.push(group);
+        }
+        let mut copy = match tree {
+            Some(shared) => shared.copy_except(None)?,
+            None => TreeRanges::default(),
+        };
+        copy.push(group)?;
+        *tree = Some(crate::data::source::source_arc(copy)?);
+        Ok(())
+    }
+}
 
 /// Resolve every declaration at this mount before preparing any marks or
 /// invoking scale functions. Automatic seeds are only available afterwards.
 pub(super) struct RangeGroup<'src> {
     secondary: Vec<Cow<'src, crate::coordinates::SecondaryAxis>>,
-    members: Vec<PlotOccurrenceId>,
-    axis: AxisRef,
+    pub(super) members: Vec<PlotOccurrenceId>,
+    pub(super) axis: AxisRef,
     share: RangeShare,
     ordinal: usize,
+    level: usize,
     explicit: Option<(f64, f64)>,
 }
 
@@ -48,94 +350,27 @@ impl Canvas {
         &self,
         panels: &mut [PlotRegistrationBuild<'src>],
         slots: &[Option<CanvasAnchor>],
-    ) -> Result<Vec<RangeGroup<'src>>> {
-        let mut groups = Vec::new();
+        level: usize,
+        groups: &mut Vec<RangeGroup<'src>>,
+    ) -> Result<()> {
         let declarations = &self.range_groups;
         let x = declarations
             .x_groups
             .iter()
             .zip(&declarations.x_shares)
-            .enumerate()
-            .map(|(ordinal, (indices, &share))| (ordinal, AxisRef::X, share, indices));
+            .map(|(indices, &share)| (AxisRef::X, share, indices));
         let other = declarations
             .extra_groups
             .iter()
-            .enumerate()
-            .map(|(ordinal, (axis, share, indices))| (ordinal, axis.clone(), *share, indices));
-        for (ordinal, axis, share, indices) in x.chain(other) {
+            .map(|(axis, share, indices)| (axis.clone(), *share, indices));
+        for (axis, share, indices) in x.chain(other) {
             let members = self.range_members(slots, indices)?;
             if members.is_empty() {
                 continue;
             }
-            let mut window = NumericWindow::default();
-            let mut secondary = Vec::new();
-            if matches!(axis, AxisRef::Secondary { .. }) {
-                fit::reserve(
-                    &mut secondary,
-                    members.len(),
-                    "Canvas secondary declarations",
-                )?;
-            }
-            for id in &members {
-                crate::operation::check()?;
-                let panel = &mut panels[id.slot];
-                let source = panel.source;
-                match &axis {
-                    AxisRef::X | AxisRef::Y => {
-                        let side = usize::from(axis == AxisRef::Y);
-                        let local = primary_override(panel, side).map(Box::new);
-                        let member = panel.canvas_axes[side].insert(CanvasAxisMember {
-                            ordinal,
-                            local,
-                            ..Default::default()
-                        });
-                        let spec = member.local.as_deref().map_or(
-                            [source.x_axis_spec(), source.y_axis_spec()][side],
-                            |local| &local.0,
-                        );
-                        if let Some(raw) = spec.window {
-                            if !crate::elements::overlay::plot_axis_domain_kinds(source)[side]
-                                .is_categorical()
-                            {
-                                window.configure(raw.pair(), ["x", "y"][side])?;
-                            }
-                        }
-                    }
-                    AxisRef::Secondary { index, .. } => {
-                        let sec = effective_secondary(panel, &axis, *index)?;
-                        if let Some(raw) = sec.get_options().window {
-                            window.configure(raw, "secondary")?;
-                        }
-                        secondary.push(sec);
-                    }
-                    AxisRef::Floating(_) => unreachable!("validated range group"),
-                }
-            }
-            if let Some(range) = window.explicit {
-                for id in &members {
-                    let panel = &mut panels[id.slot];
-                    if matches!(axis, AxisRef::Secondary { .. }) {
-                        install_secondary(panel, &axis, Some(range))?;
-                    } else {
-                        let side = usize::from(axis == AxisRef::Y);
-                        panel.canvas_axes[side]
-                            .as_mut()
-                            .expect("declared member")
-                            .window = Some(crate::layout::RawWindow::from_pair(range));
-                    }
-                }
-            }
-            fit::reserve_growth(&mut groups, 1, "Canvas range declarations")?;
-            groups.push(RangeGroup {
-                secondary,
-                members,
-                axis,
-                share,
-                ordinal,
-                explicit: window.explicit,
-            });
+            declare_group(panels, groups, level, axis, share, members)?;
         }
-        Ok(groups)
+        Ok(())
     }
 
     fn range_members(
@@ -166,6 +401,187 @@ impl Canvas {
         }
         Ok(members)
     }
+}
+
+fn declare_group<'src>(
+    panels: &mut [PlotRegistrationBuild<'src>],
+    groups: &mut Vec<RangeGroup<'src>>,
+    level: usize,
+    axis: AxisRef,
+    share: RangeShare,
+    members: Vec<PlotOccurrenceId>,
+) -> Result<()> {
+    // Unique within this scientific batch, including repeated mounts.
+    let ordinal = groups.len();
+    let mut window = NumericWindow::default();
+    let mut secondary = Vec::new();
+    if matches!(axis, AxisRef::Secondary { .. }) {
+        fit::reserve(
+            &mut secondary,
+            members.len(),
+            "Canvas secondary declarations",
+        )?;
+    }
+    for id in &members {
+        crate::operation::check()?;
+        let panel = &mut panels[id.slot];
+        let source = panel.source;
+        match &axis {
+            AxisRef::X | AxisRef::Y => {
+                let side = usize::from(axis == AxisRef::Y);
+                let local = primary_override(panel, side).map(Box::new);
+                let member = panel.canvas_axes[side].insert(CanvasAxisMember {
+                    ordinal,
+                    local,
+                    ..Default::default()
+                });
+                let spec = member.local.as_deref().map_or(
+                    [source.x_axis_spec(), source.y_axis_spec()][side],
+                    |local| &local.0,
+                );
+                if let Some(raw) = spec.window {
+                    if !crate::elements::overlay::plot_axis_domain_kinds(source)[side]
+                        .is_categorical()
+                    {
+                        window.configure(raw.pair(), ["x", "y"][side])?;
+                    }
+                }
+            }
+            AxisRef::Secondary { index, .. } => {
+                let sec = effective_secondary(panel, &axis, *index)?;
+                if let Some(raw) = sec.get_options().window {
+                    window.configure(raw, "secondary")?;
+                }
+                secondary.push(sec);
+            }
+            AxisRef::Floating(_) => unreachable!("validated range group"),
+        }
+    }
+    if let Some(range) = window.explicit {
+        for id in &members {
+            crate::operation::check()?;
+            let panel = &mut panels[id.slot];
+            if matches!(axis, AxisRef::Secondary { .. }) {
+                install_secondary(panel, &axis, Some(range))?;
+            } else {
+                let side = usize::from(axis == AxisRef::Y);
+                panel.canvas_axes[side]
+                    .as_mut()
+                    .expect("declared member")
+                    .window = Some(crate::layout::RawWindow::from_pair(range));
+            }
+        }
+    }
+    fit::reserve_growth(groups, 1, "Canvas range declarations")?;
+    groups.push(RangeGroup {
+        secondary,
+        members,
+        axis,
+        share,
+        ordinal,
+        level,
+        explicit: window.explicit,
+    });
+    Ok(())
+}
+
+pub(super) fn declare_tree<'src>(
+    panels: &mut [PlotRegistrationBuild<'src>],
+    nodes: &[super::CanvasNodeMeta<'_>],
+    topologies: &[super::PreparedCanvasTopology],
+) -> Result<Vec<RangeGroup<'src>>> {
+    let mut groups = Vec::new();
+    for (level, node) in nodes.iter().enumerate() {
+        node.canvas
+            .declare_windows(panels, &topologies[level].slots, level, &mut groups)?;
+        let Some(tree) = &node.canvas.range_groups.tree else {
+            continue;
+        };
+        for group in &tree.groups {
+            let members = crate::data::source::collect_source(group.paths.iter().map(|member| {
+                let path = &member.panel;
+                let (owner, index) = super::scale::resolve_plot_path(nodes, level, path)?;
+                let Some(CanvasAnchor::Plot(id)) = &topologies[owner].slots[index] else {
+                    return Err(Error::Data(
+                        format!("Canvas range group requires a Plot at {path:?}").into(),
+                    ));
+                };
+                Ok(id.clone())
+            }))?;
+            declare_group(
+                panels,
+                &mut groups,
+                level,
+                group.axis.clone(),
+                group.share,
+                members,
+            )?;
+        }
+    }
+    Ok(groups)
+}
+
+/// Reduce only the selected tree, after guide trials and aspect constraints.
+/// Child trials never publish partial spans or alter another member's view.
+pub(super) fn publish_tree_spans(
+    root: super::CanvasScope<'_, '_>,
+    plan: &super::OwnedCanvasPlan,
+    round: &mut crate::layout::kernel::FeedbackRound,
+) -> Result<()> {
+    let groups = &root.canvas_topology().tree_ticks;
+    if groups.is_empty() {
+        return Ok(());
+    }
+    // If the initial assignment already requires new gutters or scientific
+    // windows, measure those before issuing the first shared view.
+    if groups[0].span()?.is_none()
+        && !round.child_stable(&[crate::layout::ComponentAddress::root()])
+    {
+        return Ok(());
+    }
+    let mut boxes = HashMap::new();
+    for group in groups {
+        super::reserve_canvas_range_map(
+            &mut boxes,
+            group.members.len(),
+            "Canvas tick projection boxes",
+        )?;
+        for member in &group.members {
+            crate::operation::check()?;
+            boxes.insert(member.slot, None);
+        }
+    }
+    plan.visit_plots(&mut |_, plot| {
+        crate::operation::check()?;
+        if let Some(area) = boxes.get_mut(&plot.plot_id.slot) {
+            *area = Some(plot.result.layout.projection.panel_box());
+        }
+        Ok(())
+    })?;
+    for (index, group) in groups.iter().enumerate() {
+        let horizontal = match &group.axis {
+            AxisRef::X => true,
+            AxisRef::Secondary { side, .. } => side.is_horizontal(),
+            _ => false,
+        };
+        let mut span = f64::INFINITY;
+        for member in &group.members {
+            crate::operation::check()?;
+            let area = boxes[&member.slot]
+                .ok_or_else(|| Error::Render("missing Canvas tick member projection".into()))?;
+            span = span.min(if horizontal {
+                area.width()
+            } else {
+                area.height()
+            });
+        }
+        for member in &group.members {
+            crate::operation::check()?;
+            let owner = &root.plot(member)?.scope.address;
+            round.request_tick_span(owner, index, span.max(1.0))?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn reconcile_ranges(
@@ -262,7 +678,7 @@ fn reconcile_primary(
 ) -> Result<()> {
     let members = &group.members;
     let side = usize::from(group.axis == AxisRef::Y);
-    let (share, ordinal) = (group.share, group.ordinal);
+    let (share, level, ordinal) = (group.share, group.level, group.ordinal);
     let label = ["x", "y"][side];
     let name = ["x-axis", "y-axis"][side];
     let first = panels[members[0].slot]
@@ -345,7 +761,7 @@ fn reconcile_primary(
         ticks.push(CanvasSharedTickGroup::new(
             [AxisRef::X, AxisRef::Y][side].clone(),
             super::copy_occurrence_members(members, "Canvas tick group members")?,
-            ordinal,
+            (level, ordinal),
             policy,
             panels,
         )?);
@@ -529,6 +945,7 @@ fn reconcile_secondary(
         secondary: declarations,
         share,
         ordinal,
+        level,
         explicit,
     } = group;
     let AxisRef::Secondary { side, .. } = axis else {
@@ -614,7 +1031,7 @@ fn reconcile_secondary(
         ticks.push(CanvasSharedTickGroup::new(
             axis.clone(),
             members,
-            ordinal,
+            (level, ordinal),
             policy,
             panels,
         )?);

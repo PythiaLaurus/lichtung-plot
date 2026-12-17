@@ -747,22 +747,16 @@ pub(crate) fn unify_plot_temporal_axes(
 
 // Temporal members must use the same origin and divisor *before* their
 // observations and scientific overlays are projected. Keep only temporal
-// declarations in this level-local table; numeric panels need no entries.
+// declarations keyed by the registered occurrence; numeric panels need no entries.
 type CanvasTemporal = std::collections::HashMap<(usize, AxisRef), CollectedTemporal>;
 
-pub(crate) fn unify_canvas_temporal_axes(
+pub(crate) fn unify_canvas_temporal_axes<'a>(
     panels: &mut [PlotRegistrationBuild<'_>],
-    slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
-    x_range_groups: &[Vec<usize>],
-    extra_range_groups: &[(AxisRef, crate::scales::RangeShare, Vec<usize>)],
+    groups: impl Iterator<Item = (&'a AxisRef, &'a [PlotOccurrenceId])>,
 ) -> Result<()> {
-    use crate::orchestrator::root::CanvasAnchor;
     let mut collected = CanvasTemporal::new();
-    for (index, slot) in slots.iter().enumerate() {
-        let Some(CanvasAnchor::Plot(id)) = slot else {
-            continue;
-        };
-        let panel = &panels[id.slot];
+    for panel in panels.iter() {
+        let index = panel.scope.id.slot;
         let path = panel.scope.panel_path();
         let mut insert = |axis, domain: CollectedTemporal| -> Result<()> {
             if domain.0.kind.is_some() {
@@ -791,18 +785,12 @@ pub(crate) fn unify_canvas_temporal_axes(
     if collected.is_empty() {
         return Ok(());
     }
-    for indices in x_range_groups {
-        pool_temporal(&mut collected, slots, &AxisRef::X, indices)?;
-    }
-    for (axis, _, indices) in extra_range_groups {
-        pool_temporal(&mut collected, slots, axis, indices)?;
+    for (axis, members) in groups {
+        pool_temporal(&mut collected, axis, members)?;
     }
     // Install in panel/declaration order so diagnostics are deterministic.
-    for (index, slot) in slots.iter().enumerate() {
-        let Some(CanvasAnchor::Plot(id)) = slot else {
-            continue;
-        };
-        let panel = &mut panels[id.slot];
+    for panel in panels {
+        let index = panel.scope.id.slot;
         for (side, axis) in [AxisRef::X, AxisRef::Y].into_iter().enumerate() {
             let Some((domain, window)) = collected.remove(&(index, axis)) else {
                 continue;
@@ -834,20 +822,17 @@ pub(crate) fn unify_canvas_temporal_axes(
 
 fn pool_temporal(
     collected: &mut CanvasTemporal,
-    slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
     axis: &AxisRef,
-    indices: &[usize],
+    members: &[PlotOccurrenceId],
 ) -> Result<()> {
     let mut pooled = crate::coordinates::time::TemporalDomainCollector::default();
     let mut explicit = None;
     let mut numeric = false;
-    for &index in indices {
+    for member in members {
+        let index = member.slot;
         crate::operation::check()?;
         let Some((domain, window)) = collected.get(&(index, axis.clone())) else {
-            numeric |= matches!(
-                slots.get(index),
-                Some(Some(crate::orchestrator::root::CanvasAnchor::Plot(_)))
-            );
+            numeric = true;
             continue;
         };
         if let (Some(a), Some(b)) = (pooled.duration_unit, domain.duration_unit) {
@@ -879,7 +864,8 @@ fn pool_temporal(
             format!("canvas range group for {axis:?} cannot mix numeric and temporal axes").into(),
         ));
     }
-    for &index in indices {
+    for member in members {
+        let index = member.slot;
         if let Some((domain, window)) = collected.get_mut(&(index, axis.clone())) {
             // Zone is a member's display choice, never a source of instants.
             domain.bounds = pooled.bounds;
