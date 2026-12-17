@@ -826,6 +826,22 @@ impl PyPlotOwner {
         Ok(())
     }
 
+    fn commit_component_snapshot(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<NativePlot>,
+        input: ComponentSnapshot,
+        side: Option<&str>,
+        gap: Option<f64>,
+    ) -> PyResult<()> {
+        let attachment = input.into_attachment(side, gap)?;
+        let incoming = attach_component_native(
+            expected.as_ref().clone(),
+            attachment.component,
+            attachment.options,
+        )?;
+        Self::commit_component(slf, expected, Arc::new(incoming), attachment.roots)
+    }
+
     fn component_changes(
         slf: &Bound<'_, Self>,
         expected: &Arc<NativePlot>,
@@ -3622,21 +3638,33 @@ owner_api! {
         slf: &Bound<'_, Self>,
         item: &Bound<'_, PyAny>,
         side: Option<&str>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] gap: Option<f64>,
+        gap: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         let py = slf.py();
-        let input = component_snapshot(py, item)?;
-        let attachment = input.into_attachment(side, gap)?;
+        // Snapshot the receiver before item or numeric conversion can run Python.
         let expected = {
             let owner = slf.try_borrow()?;
             native_snapshot(owner.native.as_ref())?
         };
-        let incoming = attach_component_native(
-            expected.as_ref().clone(),
-            attachment.component,
-            attachment.options,
-        )?;
-        Self::commit_component(slf, &expected, Arc::new(incoming), attachment.roots)
+        let gap = gap
+            .map(crate::input::numeric_argument::<f64>)
+            .transpose()?;
+        let input = component_snapshot(py, item)?;
+        Self::commit_component_snapshot(slf, &expected, input, side, gap)
+    }
+
+    fn component_placement(
+        slf: &Bound<'_, Self>,
+        prepare: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let placement = prepare.call0()?;
+        let input = component_snapshot(py, &placement)?;
+        Self::commit_component_snapshot(slf, &expected, input, None, None)
     }
 
     fn get_components<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {

@@ -899,7 +899,7 @@ class Plot(_Handle):
                 raise TypeError("Plot floating placement is mutually exclusive with side= and gap=")
             if at is not None and box is not None:
                 raise TypeError("Plot floating placement accepts only one of at= or box=")
-            self._owner.component(Placement(
+            self._owner.component_placement(lambda: Placement(
                 cast("_PlacementSource", item),
                 at=at,
                 box=box,
@@ -4176,7 +4176,7 @@ class Canvas:
                 )
             if row is None:
                 raise TypeError("panel requires content or both title and body")
-            placement = Placement(
+            self._owner.panel_placement_prepare(lambda: Placement(
                 cast("Plot | Canvas | _NativePanelInput | _ImageInput | _native.ElementRef", row),
                 at=None if _is_set(box) else at,
                 box=None if _is_set(at) else box,
@@ -4190,8 +4190,7 @@ class Canvas:
                 x_axis=None if x_axis is _UNSET else x_axis,
                 y_axis=None if y_axis is _UNSET else y_axis,
                 boundary=None if boundary is _UNSET else boundary,
-            )
-            self._owner.panel_placement(placement, name_value)
+            ), name_value)
             return self
         image_options = any(value is not _UNSET for value in (width, height, fit, position, image_rendering))
         if _is_set(rect):
