@@ -431,7 +431,7 @@ Composite 的 PNG 出版按链首类型选择默认值：扁平成品底图为 1
 直接放进 Canvas 网格单元或自由板的 `Layer` 就是实挂根，拥有自己的实际子件；
 直接放入的 `Element` 即使来自带数据绑定的闭合 `read_element` 快照，也自身为根。
 直接放入的 `Plot` 或 `Drawing` 则保留科学层及其 `LayerSlot`（`PRIMARY` 或新增槽）。
-Canvas 的 `Panel` 树和挂到 Plot 上的本地 `Component` 元素树（如 `Element` 边轨）
+Canvas 面板根和挂到 Plot 上的边轨或浮放声明
 分别使用 `ElementAttachment.PANEL` 或 `ElementAttachment.COMPONENT`，都没有
 `LayerSlot`：科学槽只存在于真正的 Plot 科学层。`layer_slot` 为 `None` 并不表示
 只读或不可寻址；`element_ref`、`element_info`、`element_properties`、`read_element`
@@ -522,6 +522,41 @@ fn main() -> lichtung_plot::Result<()> {
 表示该列表首尾。成员选择不是结构目标。在 Plot 上，边轨根只能在边轨之间移动，浮件根只能在浮件之间移动。
 两者都不能用科学层作移动锚点。移动保持身份；替换保留槽位、名称、
 位置与选项并给新子树新身份；删除则让所选子树退役。
+
+### 连同行编辑复用浮放图层
+
+要一并保留位置、投影选择和原行编辑，请在**编辑后**取得组件视图。
+重挂视图后要重新取得引用。也可用 `get_placement()` 将同一放置项交给
+已定稿的底图。下面的 `PanelPath.root()` 分别取各个目标图的轴；
+移除原浮件后，源行 202 的点仍保留新尺寸。
+
+```python
+from lichtung_plot import Element, Layer, scatter
+from lichtung_plot.elements import ElementAttachment
+from lichtung_plot.layout import PanelPath, RectRef
+
+def axes():
+    return scatter(x=[0., 4.], y=[0., 5.]).size(640, 440)
+
+overlay = Layer(
+    Element.point(), name="samples", x=[1., 2., 3.], y=[2., 4., 3.],
+    source_rows=[101, 202, 303],
+)
+area = RectRef.plot_area(PanelPath.root())
+chart = axes().component(overlay, box=area, projection_from=PanelPath.root())
+root = chart.element_ref("samples")
+assert chart.element_info(root).attachment == ElementAttachment.COMPONENT
+chart.edit_elements(chart.element_ref(parent=root).row_id(202), point_size=9.)
+view, = chart.get_components()
+chart.remove_elements(root)
+assert not chart.get_components()
+
+other = axes().component(view)
+point = other.element_ref(parent=other.element_ref("samples"))
+assert other.element_properties(point.row_id(202)).point_size == 9.
+final = axes().render().compose([view.get_placement()])
+assert final.encode("svg")
+```
 
 ### 复用可编辑声明
 

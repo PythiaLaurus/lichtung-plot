@@ -534,8 +534,8 @@ A direct `Layer` placed in a Canvas grid cell or free panel is the mounted
 root and owns its actual children. A direct `Element` is its own root, even
 when it is a closed `read_element` snapshot carrying data bindings. A direct
 `Plot` or `Drawing` instead keeps its scientific layers and their `LayerSlot`
-values (`PRIMARY` or added slots). Canvas `Panel` trees and local `Component`
-element trees attached to a Plot, such as `Element` rails, use
+values (`PRIMARY` or added slots). Canvas panel roots and declarations
+attached to a Plot as rails or floating components use
 `ElementAttachment.PANEL` or `ElementAttachment.COMPONENT` and have no
 `LayerSlot`: a scientific slot exists only on a real Plot scientific layer.
 A `None` layer slot does not make a declaration read-only or unaddressable;
@@ -640,6 +640,42 @@ targets. On a Plot, reorder rail roots among rails and floating roots among floa
 Neither list shares movement anchors with the scientific layers. Moving keeps identities; replacing preserves the
 slot, name, position and options while giving the new subtree fresh
 identities, and removal retires the selected subtrees.
+
+### Reuse a floating layer with its row edits
+
+To carry the position, projection choice and edited rows together, take a
+component view **after** the edit. Reattaching the view creates new
+references. Its `get_placement()` also works on a finalized base. Here
+`PanelPath.root()` selects each destination's own axes; the point at
+source row 202 keeps its new size after the original float is removed.
+
+```python
+from lichtung_plot import Element, Layer, scatter
+from lichtung_plot.elements import ElementAttachment
+from lichtung_plot.layout import PanelPath, RectRef
+
+def axes():
+    return scatter(x=[0., 4.], y=[0., 5.]).size(640, 440)
+
+overlay = Layer(
+    Element.point(), name="samples", x=[1., 2., 3.], y=[2., 4., 3.],
+    source_rows=[101, 202, 303],
+)
+area = RectRef.plot_area(PanelPath.root())
+chart = axes().component(overlay, box=area, projection_from=PanelPath.root())
+root = chart.element_ref("samples")
+assert chart.element_info(root).attachment == ElementAttachment.COMPONENT
+chart.edit_elements(chart.element_ref(parent=root).row_id(202), point_size=9.)
+view, = chart.get_components()
+chart.remove_elements(root)
+assert not chart.get_components()
+
+other = axes().component(view)
+point = other.element_ref(parent=other.element_ref("samples"))
+assert other.element_properties(point.row_id(202)).point_size == 9.
+final = axes().render().compose([view.get_placement()])
+assert final.encode("svg")
+```
 
 ### Reuse editable declarations
 
