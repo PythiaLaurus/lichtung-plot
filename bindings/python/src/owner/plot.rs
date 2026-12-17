@@ -857,19 +857,24 @@ impl PyPlotOwner {
         removed: &[core::elements::ElementRef],
     ) -> PyResult<()> {
         let mut layers: HashMap<core::layout::PanelPath, Vec<usize>> = HashMap::new();
+        let mut removed_root_layer = false;
         for reference in removed {
             if reference.role() != core::elements::ElementRole::Layer {
                 continue;
             }
-            if let Some(core::elements::LayerSlot::Added(id)) = reference.layer_slot() {
+            // A floating Layer has no host slot. Removing one must not
+            // scan or reconcile the Plot's independent scientific layers.
+            let Some(slot) = reference.layer_slot() else {
+                continue;
+            };
+            let panel = reference.panel();
+            if panel.is_root() {
+                removed_root_layer = true;
+            } else if let core::elements::LayerSlot::Added(id) = slot {
                 layers
                     .try_reserve(1)
                     .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
-                let panel = reference.declaration().panel().clone();
-                if panel.is_root() {
-                    continue;
-                }
-                let slots = layers.entry(panel).or_default();
+                let slots = layers.entry(panel.clone()).or_default();
                 slots
                     .try_reserve(1)
                     .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
@@ -883,10 +888,7 @@ impl PyPlotOwner {
                 owner.roots.prepare_lookup()?;
             }
             let mut retired = changes.apply_plot(slf.py(), &mut owner.roots)?;
-            if removed
-                .iter()
-                .any(|r| r.role() == core::elements::ElementRole::Layer && r.panel().is_root())
-            {
+            if removed_root_layer {
                 retired.extend(
                     owner
                         .roots
