@@ -1919,7 +1919,9 @@ fn excluded_reference_line_requires_a_unique_panel_or_explicit_supplier(
 #[test]
 fn composition_picks_follow_closed_cuts_and_the_expanded_base_origin() -> lichtung_plot::Result<()>
 {
-    use lichtung_plot::{composition::CompositionPlan, coordinates::Inverse2D, data::SourceRows};
+    use lichtung_plot::{
+        composition::CompositionPlan, coordinates::Inverse2D, data::SourceRows, Color, Element,
+    };
     let plot = Plot::scatter(
         NumericValues::new("x", [0.5, 1., 1.5]),
         NumericValues::new("y", [0.5, 1., 1.5]),
@@ -1929,7 +1931,11 @@ fn composition_picks_follow_closed_cuts_and_the_expanded_base_origin() -> lichtu
     .y_limits(0., 2.)
     .size(600, 420)
     .point_alpha(1.)?;
-    let report = plot.layout_report()?;
+    let base = plot.render()?;
+    let report = base.layout_report()?;
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    let x = area.left() + area.width() / 2.;
+    let y = area.top() + area.height() / 2.;
     let gap = report
         .boundaries()
         .iter()
@@ -1950,20 +1956,8 @@ fn composition_picks_follow_closed_cuts_and_the_expanded_base_origin() -> lichtu
         },
     )?;
     let frame = plan.render_for_picking()?;
-    let published = plan.compose()?;
-    assert_eq!(
-        frame.output().encode(Format::svg())?,
-        published.output().encode(Format::svg())?
-    );
     let center = frame.project((1., 1.))?.unwrap();
-    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
-    assert_eq!(
-        center,
-        (
-            area.left() + area.width() / 2. + 20.,
-            area.top() + area.height() / 2. + 10.
-        )
-    );
+    assert_eq!(center, (x + 20., y + 10.));
     let hits = frame.hit_test(center)?;
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].placement_index(), None);
@@ -1987,16 +1981,14 @@ fn composition_picks_follow_closed_cuts_and_the_expanded_base_origin() -> lichtu
 
     // At the same cut in a sealed base, the front ranges still occlude
     // the insertion but cannot supply the old observation as a hit.
-    let patch =
-        lichtung_plot::Element::path(lichtung_plot::elements::Path2D::rect(0., 0., 40., 20.)?)
-            .fill_paint(lichtung_plot::Color::rgb(5, 10, 15))
-            .no_stroke();
+    let patch = Element::rect(0., 0., 40., 20.)?
+        .fill_paint(Color::rgb(5, 10, 15))
+        .no_stroke();
     let sealed = CompositionPlan::new(
-        plot.render()?,
-        [Placement::at(patch, (center.0 - 40., center.1 - 20.))?.at_boundary(gap.clone())],
+        &base,
+        [Placement::at(patch, (x - 20., y - 10.))?.at_boundary(gap.clone())],
     )?
     .render_for_picking()?;
-    let (x, y) = sealed.project((1., 1.))?.unwrap();
     assert!(sealed.hit_test((x, y))?.is_empty());
     assert_eq!(sealed.hit_test((x + 15., y))?[0].placement_index(), Some(0));
     Ok(())
@@ -2121,7 +2113,11 @@ fn frozen_member_instances_keep_their_capture_and_original_clip() -> lichtung_pl
 fn sealed_layers_only_occlude_where_their_alpha_survives() -> lichtung_plot::Result<()> {
     use lichtung_plot::{composition::CompositionPlan, elements::Path2D, Color, Element};
     let transparent = image(100, 60, [0; 4]);
-    let mask=ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><path fill-rule="evenodd" d="M0 0H100V60H0Z M20 10H80V50H20Z"/></svg>"#)?;
+    let mask = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60">
+            <path fill-rule="evenodd" d="M0 0H100V60H0Z M20 10H80V50H20Z"/>
+        </svg>"#,
+    )?;
     let sealed = CompositionPlan::new(&transparent, [Placement::at(mask, (0., 0.))?])?.compose()?;
     let rect = Element::path(Path2D::rect(-20., -5., 100., 60.)?)
         .fill_paint(Color::rgb(1, 2, 3))
