@@ -14,17 +14,17 @@ use super::{
     category_from_selection, id_from_selection, Booleans, InputRoots, Role, Scalar,
 };
 
-struct Column<'a> {
+struct Column {
     selected: Selected,
     kind: Type,
     temporal: bool,
-    role: &'a str,
+    role: String,
 }
 
 // Carry both the original locator and its position through each ordered
 // subset. A final `index = -1` into `keys = ["a", "b"]` still binds "b"
 // by key on the outer table, independent of that table's physical order.
-fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Selected> {
+fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Vec<Selected>> {
     let mut subset: Option<Vec<(usize, Selector)>> = None;
     let error = |message: String| crate::data_error(format!("{}: {message}", req.role()));
     for selector in req.selectors() {
@@ -68,11 +68,11 @@ fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Selected> {
             Selector::Whole => continue,
             Selector::Key(query) => {
                 let (index, original) = key(query)?;
-                return Ok(Selected::column(index, original));
+                return Ok(vec![Selected::column(index, original)]);
             }
             Selector::Index(i) => {
                 let (index, original) = position(*i)?;
-                return Ok(Selected::column(index, original));
+                return Ok(vec![Selected::column(index, original)]);
             }
             Selector::Keys(keys) => keys.iter().map(key).collect::<PyResult<Vec<_>>>()?,
             Selector::Indices(indices) => indices
@@ -86,7 +86,17 @@ fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Selected> {
         crate::input::selectors::nonempty_unique(&indices).map_err(|e| error(e.to_string()))?;
         subset = Some(fields);
     }
-    Err(error("expected an explicit vector".into()))
+    if req.value_type() == Type::NumericVariables {
+        if let Some(fields) = subset {
+            return Ok(fields
+                .into_iter()
+                .map(|(i, selector)| Selected::column(i, selector))
+                .collect());
+        }
+    }
+    Err(error(
+        "expected an explicit vector or Matrix collection".into(),
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -100,11 +110,11 @@ enum Slot {
 fn compact(
     draw: &PanelDraw,
     width: usize,
-    slots: &[(&BindingRequirement, Slot)],
+    slots: &[(&BindingRequirement, Vec<Slot>)],
 ) -> lichtung_plot::Result<PanelDraw> {
     let mut recipe = draw.get_recipe().expect("panel recipe").clone();
     let mut cleared = HashSet::new();
-    for &(req, slot) in slots {
+    for (req, columns) in slots {
         for ((parent, child), selector) in req
             .binding_path()
             .zip(req.binding_path().skip(1))
@@ -114,22 +124,61 @@ fn compact(
                 recipe.set_binding_source(child, BindingSource::binding(parent))?;
             }
         }
-        let position = match slot {
-            Slot::Parent(index) => isize::try_from(index),
-            Slot::Attached(index) => isize::try_from(width - index).map(|offset| -offset),
-        }
-        .map_err(|_| {
-            lichtung_plot::Error::Data(
-                format!("{}: panel column index overflow", req.role()).into(),
+        let position = |&slot: &Slot| {
+            match slot {
+                Slot::Parent(index) => isize::try_from(index),
+                Slot::Attached(index) => isize::try_from(width - index).map(|offset| -offset),
+            }
+            .map_err(|_| {
+                lichtung_plot::Error::Data(
+                    format!("{}: panel column index overflow", req.role()).into(),
+                )
+            })
+        };
+        let selector = if req.value_type() == Type::NumericVariables {
+            Selector::Indices(
+                columns
+                    .iter()
+                    .map(position)
+                    .collect::<lichtung_plot::Result<_>>()?,
             )
-        })?;
-        recipe.set_selector(req.role(), Selector::Index(position))?;
+        } else {
+            Selector::Index(position(&columns[0])?)
+        };
+        recipe.set_selector(req.role(), selector)?;
     }
     let mut projected = PanelDraw::recipe(&recipe);
     for (name, role) in draw.recipe_bindings() {
         projected = projected.bind(name, *role)?;
     }
     Ok(projected)
+}
+
+// Preserve a frozen role when the recipe requests its exact
+// selection. Do not read that vector again from a mutable table.
+fn existing(
+    parent: Option<&PanelInputs>,
+    roots: &InputRoots,
+    selector: &Selector,
+    kind: Type,
+    role: &str,
+) -> PyResult<Option<usize>> {
+    let (Some(parent), Some(table)) = (parent, &roots.source_ref) else {
+        return Ok(None);
+    };
+    let mut found = None;
+    for (index, (info, ty)) in parent.field_sources().enumerate() {
+        if ty == kind && info.selector() == Some(selector) && info.reference().same_source(table) {
+            if found.is_some_and(|(_, prior)| prior != info.reference()) {
+                return Err(crate::data_error(format!(
+                    "{}: ambiguous captures for {selector:?}",
+                    role
+                )));
+            }
+            found = Some((index, info.reference()));
+        }
+    }
+    Ok(found.map(|(index, _)| index))
 }
 
 pub(super) fn capture(
@@ -141,7 +190,7 @@ pub(super) fn capture(
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<PanelInputs> {
     let requirements = draw.recipe_requirements().map_err(crate::native_error)?;
-    let mut columns: Vec<Column<'_>> = Vec::new();
+    let mut columns: Vec<Column> = Vec::new();
     let mut slots = Vec::new();
     for (role, req) in requirements {
         if role != PanelRole::Data {
@@ -150,66 +199,55 @@ pub(super) fn capture(
         }
         let temporal = req.temporal_type().is_some();
         let kind = match req.value_type() {
+            Type::NumericVariables => Type::Numeric,
             Type::EstimateStatus => Type::Category,
             Type::Key if !temporal => Type::Category,
             kind => kind,
         };
-        // Preserve a frozen role when the recipe requests its exact
-        // selection. Do not read that vector again from a mutable table.
-        let existing = |selector: &Selector| -> PyResult<Option<usize>> {
-            let (Some(parent), Some(table)) = (parent, &roots.source_ref) else {
-                return Ok(None);
-            };
-            let mut found = None;
-            for (index, (info, ty)) in parent.field_sources().enumerate() {
-                if ty == kind
-                    && info.selector() == Some(selector)
-                    && info.reference().same_source(table)
-                {
-                    if found.is_some_and(|(_, prior)| prior != info.reference()) {
-                        return Err(crate::data_error(format!(
-                            "{}: ambiguous captures for {selector:?}",
-                            req.role()
-                        )));
-                    }
-                    found = Some((index, info.reference()));
-                }
-            }
-            Ok(found.map(|(index, _)| index))
-        };
+        let existing = |selector: &Selector| existing(parent, roots, selector, kind, req.role());
         if matches!(req.selector(), Selector::Key(_) | Selector::Index(_)) {
             if let Some(index) = existing(req.selector())? {
-                slots.push((req, Slot::Parent(index)));
+                slots.push((req, vec![Slot::Parent(index)]));
                 continue;
             }
         }
-        let selected = locate(source, req)?;
-        if let Some(index) = existing(&selected.selector)? {
-            slots.push((req, Slot::Parent(index)));
-            continue;
-        }
-        let slot = columns
-            .iter()
-            .position(|c| {
-                c.selected.selector == selected.selector && c.kind == kind && c.temporal == temporal
-            })
-            .unwrap_or_else(|| {
-                columns.push(Column {
-                    selected,
-                    kind,
-                    temporal,
-                    role: req.role(),
+        let mut selection = Vec::new();
+        for (index, selected) in locate(source, req)?.into_iter().enumerate() {
+            if let Some(index) = existing(&selected.selector)? {
+                selection.push(Slot::Parent(index));
+                continue;
+            }
+            let slot = columns
+                .iter()
+                .position(|c| {
+                    c.selected.selector == selected.selector
+                        && c.kind == kind
+                        && c.temporal == temporal
+                })
+                .unwrap_or_else(|| {
+                    let role = if req.value_type() == Type::NumericVariables {
+                        format!("{}[{index}]", req.role())
+                    } else {
+                        req.role().to_owned()
+                    };
+                    columns.push(Column {
+                        selected,
+                        kind,
+                        temporal,
+                        role,
+                    });
+                    columns.len() - 1
                 });
-                columns.len() - 1
-            });
-        slots.push((req, Slot::Attached(slot)));
+            selection.push(Slot::Attached(slot));
+        }
+        slots.push((req, selection));
     }
     let projected = compact(draw, columns.len(), &slots).map_err(crate::native_error)?;
     let repeat = super::copies(parent.and_then(PanelInputs::wide_source));
     let mut inputs =
         PanelInputs::observations(parent.map_or_else(|| source.shape().0, PanelInputs::len));
     for column in columns {
-        let role = column.role;
+        let role = column.role.as_str();
         inputs = column
             .capture(py, inputs, source, roots, aliases, repeat)
             .map_err(|err| {
@@ -230,9 +268,9 @@ pub(super) fn capture(
     Ok(inputs)
 }
 
-impl Column<'_> {
+impl Column {
     fn capture(
-        self,
+        &self,
         py: Python<'_>,
         inputs: PanelInputs,
         source: &Source<'_>,
@@ -241,7 +279,7 @@ impl Column<'_> {
         repeat: Option<usize>,
     ) -> PyResult<PanelInputs> {
         let selected = &self.selected;
-        let role = self.role;
+        let role = self.role.as_str();
         match self.kind {
             Type::Numeric => {
                 let scalar =
