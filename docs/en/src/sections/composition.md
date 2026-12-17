@@ -706,8 +706,9 @@ identities, and removal retires the selected subtrees.
 The existing `guide_horizontal`, `guide_vertical`, `guide_segment`,
 `guide_line`, `guide_x_band` and `guide_y_band` methods append Added
 single-element layers whose leaf roles are `REFERENCE_LINE` or
-`REFERENCE_BAND`. A `facet=` target stores the original raw facet key, not a
-row number or display position. Guide declarations create no observation rows,
+`REFERENCE_BAND`. A `facet=` target stores the original typed facet address, not a
+row number or display position; explicit tuple-valued single keys use
+`FacetKey.raw(...)` or `FacetCell.single(...)` so they are not read as grids. Guide declarations create no observation rows,
 and their picks report no `source_rows` or member key.
 
 In this recovery assay, move the 90–110% acceptance band behind the samples.

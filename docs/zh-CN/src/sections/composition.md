@@ -581,8 +581,8 @@ assert small.project(12.5, 4.) == (8., 4.)
 
 沿用现有的 `guide_horizontal`、`guide_vertical`、`guide_segment`、`guide_line`、
 `guide_x_band` 和 `guide_y_band` 方法：每次调用都会追加一个 Added 单元素附层，
-其叶角色为 `REFERENCE_LINE` 或 `REFERENCE_BAND`。`facet=` 保存原始分面键，
-而不是行号或显示位置；参考线声明不创建观测行，拾取也不报告 `source_rows` 或成员键。
+其叶角色为 `REFERENCE_LINE` 或 `REFERENCE_BAND`。`facet=` 保存原始有类型分面地址，
+而不是行号或显示位置；单侧 tuple 原键显式使用 `FacetKey.raw(...)` 或 `FacetCell.single(...)`，避免被解释为网格。参考线声明不创建观测行，拾取也不报告 `source_rows` 或成员键。
 
 在回收率测定图中，把 90%–110% 的合格区间移到样本点下方。
 第二批样本的纵轴范围更窄，只复用 100% 目标线，由新图的轴重新定位。
