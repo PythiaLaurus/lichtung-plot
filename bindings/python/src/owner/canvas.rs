@@ -48,38 +48,39 @@ struct PanelRoots {
     key: Option<ElementRootKey>,
     roots: CallbackRoots,
     projection_roots: CallbackRoots,
-    supplier_projection_roots: CallbackRoots,
 }
 
 /// A placement owns the mounted content and borrows any external projections
 /// independently. Only the former follows edits to the declaration tree.
-fn placement_capture(roots: CallbackRoots, projection_roots: CallbackRoots) -> RootCapture {
+fn placement_capture(
+    roots: CallbackRoots,
+    projection_roots: CallbackRoots,
+    supplier: CallbackRoots,
+) -> RootCapture {
     let mut capture = RootCapture::plain(Vec::new(), projection_roots);
     if !roots.is_empty() {
         capture
             .scoped
             .push((PanelPath::root(), ElementRootSlot::Direct, roots));
     }
+    if !supplier.is_empty() {
+        capture.scoped.push((
+            PanelPath::root(),
+            ElementRootSlot::PlacementSupplier,
+            supplier,
+        ));
+    }
     capture
 }
 
 impl PanelStore {
-    fn install(
-        &mut self,
-        placed: &PanelAnchor,
-        incoming: &mut RootCapture,
-        supplier: &mut CallbackRoots,
-    ) {
-        if !incoming.roots.is_empty()
-            || !incoming.projection_roots.is_empty()
-            || !supplier.is_empty()
-        {
+    fn install(&mut self, placed: &PanelAnchor, incoming: &mut RootCapture) {
+        if !incoming.roots.is_empty() || !incoming.projection_roots.is_empty() {
             self.push(PanelRoots {
                 anchor: placed.clone(),
                 key: None,
                 roots: std::mem::take(&mut incoming.roots),
                 projection_roots: std::mem::take(&mut incoming.projection_roots),
-                supplier_projection_roots: std::mem::take(supplier),
             });
         }
         if !incoming.scoped.is_empty() {
@@ -93,7 +94,6 @@ impl PanelStore {
                     }),
                     roots: group_roots,
                     projection_roots: Vec::new(),
-                    supplier_projection_roots: Vec::new(),
                 });
             }
         }
@@ -622,7 +622,7 @@ impl PyCanvasOwner {
                     }
                 }
             }
-            roots.install(&placed, &mut incoming, &mut Vec::new());
+            roots.install(&placed, &mut incoming);
             Ok(())
         })();
         // Callable finalizers must run after the mutable owner borrow ends.
@@ -637,12 +637,9 @@ impl PyCanvasOwner {
         canonical: &PanelPath,
         candidate: Arc<Canvas>,
         mut incoming: RootCapture,
-        mut supplier_projection_roots: CallbackRoots,
     ) -> PyResult<()> {
         incoming.scoped.retain(|(_, _, roots)| !roots.is_empty());
-        let unscoped = !incoming.roots.is_empty()
-            || !incoming.projection_roots.is_empty()
-            || !supplier_projection_roots.is_empty();
+        let unscoped = !incoming.roots.is_empty() || !incoming.projection_roots.is_empty();
         let new_entries = incoming
             .scoped
             .len()
@@ -675,49 +672,14 @@ impl PyCanvasOwner {
                     index += 1;
                 }
             }
-            owner.roots.install(
-                &PanelAnchor::Free(canonical.clone()),
-                &mut incoming,
-                &mut supplier_projection_roots,
-            );
+            owner
+                .roots
+                .install(&PanelAnchor::Free(canonical.clone()), &mut incoming);
             Ok(())
         })();
         drop(expected);
-        drop((retired, incoming, retired_native, supplier_projection_roots));
+        drop((retired, incoming, retired_native));
         result
-    }
-
-    fn clone_free_supplier_projection_roots(
-        slf: &Bound<'_, Self>,
-        canonical: &PanelPath,
-    ) -> PyResult<CallbackRoots> {
-        let py = slf.py();
-        let owner = slf.try_borrow()?;
-        let mut count = 0usize;
-        for panel in owner.roots.iter() {
-            if matches!(&panel.anchor, PanelAnchor::Free(existing) if existing == canonical) {
-                count = count
-                    .checked_add(panel.supplier_projection_roots.len())
-                    .ok_or_else(|| {
-                        PyMemoryError::new_err("callback root count overflows storage")
-                    })?;
-            }
-        }
-        let mut roots = Vec::new();
-        roots
-            .try_reserve(count)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for panel in owner.roots.iter() {
-            if matches!(&panel.anchor, PanelAnchor::Free(existing) if existing == canonical) {
-                roots.extend(
-                    panel
-                        .supplier_projection_roots
-                        .iter()
-                        .map(|root| root.clone_ref(py)),
-                );
-            }
-        }
-        Ok(roots)
     }
 
     fn replace_free_placement_source(
@@ -747,33 +709,16 @@ impl PyCanvasOwner {
                 "canvas free-panel placement identity could not be resolved for callback roots",
             )
         })?;
-        let required_ids = placement
-            .external_projection_transform_ids()
-            .map_err(crate::native_error)?;
-        let mut required = std::collections::HashSet::new();
-        required
-            .try_reserve(required_ids.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        required.extend(required_ids);
-        let old_supplier = Self::clone_free_supplier_projection_roots(slf, &canonical)?;
-        let old_identities = callbacks::projection_root_identities(py, &old_supplier)?;
-        if required
-            .iter()
-            .any(|identity| !old_identities.contains(identity))
-        {
-            return Err(crate::data_error(
-                "replacing free placement content requires an external projection supplier callback that is no longer retained; pass a complete Placement replacement to retain the required supplier transforms",
-            ));
-        }
-        let supplier_projection_roots =
-            callbacks::retain_projection_roots(py, old_supplier, required)?;
+        let supplier_projection_roots = slf
+            .try_borrow()?
+            .roots
+            .supplier_pins(py, &canonical, placement)?;
         Self::commit_free_replacement(
             slf,
             expected,
             &canonical,
             candidate,
-            placement_capture(roots, projection_roots),
-            supplier_projection_roots,
+            placement_capture(roots, projection_roots, supplier_projection_roots),
         )
     }
 
@@ -796,7 +741,7 @@ impl PyCanvasOwner {
                 "canvas free-panel identity could not be resolved for callback roots",
             )
         })?;
-        Self::commit_free_replacement(slf, expected, &canonical, candidate, incoming, Vec::new())
+        Self::commit_free_replacement(slf, expected, &canonical, candidate, incoming)
     }
 
     fn update(
@@ -937,7 +882,6 @@ impl PyCanvasOwner {
                 };
                 count
                     .checked_add(panel.projection_roots.len())
-                    .and_then(|count| count.checked_add(panel.supplier_projection_roots.len()))
                     .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
             })
     }
@@ -952,12 +896,6 @@ impl PyCanvasOwner {
                 pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
             }
             pins.extend(panel.projection_roots.iter().map(|root| root.clone_ref(py)));
-            pins.extend(
-                panel
-                    .supplier_projection_roots
-                    .iter()
-                    .map(|root| root.clone_ref(py)),
-            );
         }
         pins.extend(
             self.recipe_projection_roots
@@ -978,12 +916,6 @@ impl PyCanvasOwner {
         for panel in self.roots.iter() {
             pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
             pins.extend(panel.projection_roots.iter().map(|root| root.clone_ref(py)));
-            pins.extend(
-                panel
-                    .supplier_projection_roots
-                    .iter()
-                    .map(|root| root.clone_ref(py)),
-            );
         }
         pins.extend(self.slot_roots.iter().map(|root| root.clone_ref(py)));
         pins.extend(
@@ -1061,7 +993,6 @@ impl PyCanvasOwner {
                 .try_fold(self.recipe_projection_roots.len(), |count, panel| {
                     count
                         .checked_add(panel.projection_roots.len())
-                        .and_then(|count| count.checked_add(panel.supplier_projection_roots.len()))
                         .ok_or_else(|| {
                             PyMemoryError::new_err("callback root count overflows storage")
                         })
@@ -1073,12 +1004,7 @@ impl PyCanvasOwner {
         projection_roots.extend(
             self.roots
                 .iter()
-                .flat_map(|panel| {
-                    panel
-                        .projection_roots
-                        .iter()
-                        .chain(panel.supplier_projection_roots.iter())
-                })
+                .flat_map(|panel| panel.projection_roots.iter())
                 .chain(self.recipe_projection_roots.iter())
                 .map(|root| root.clone_ref(py)),
         );
@@ -1258,10 +1184,6 @@ impl PyCanvasOwner {
                     key: panel.key.clone(),
                     roots: clone_roots(slf.py(), &panel.roots)?,
                     projection_roots: clone_roots(slf.py(), &panel.projection_roots)?,
-                    supplier_projection_roots: clone_roots(
-                        slf.py(),
-                        &panel.supplier_projection_roots,
-                    )?,
                 });
             }
             (
@@ -1483,13 +1405,13 @@ impl PyCanvasOwner {
     ) -> PyResult<()> {
         let name = parse_panel_name(name)?;
         let expected = Self::current_native(slf)?;
-        let (native, roots, projection_roots, mut supplier_projection_roots) =
+        let (native, roots, projection_roots, supplier_projection_roots) =
             placement.try_borrow()?.snapshot_canvas(slf.py())?;
         let placement = match name {
             Some(name) => PanelPlacement::named(name, native).map_err(crate::native_error)?,
             None => PanelPlacement::new(native),
         };
-        let mut incoming = placement_capture(roots, projection_roots);
+        let mut incoming = placement_capture(roots, projection_roots, supplier_projection_roots);
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;
             {
@@ -1501,8 +1423,7 @@ impl PyCanvasOwner {
                 }
             }
             drop(expected);
-            let has_projection =
-                !incoming.projection_roots.is_empty() || !supplier_projection_roots.is_empty();
+            let has_projection = !incoming.projection_roots.is_empty();
             let count = incoming.scoped.len() + usize::from(has_projection);
             owner
                 .roots
@@ -1512,11 +1433,7 @@ impl PyCanvasOwner {
             let path = Arc::make_mut(canvas)
                 .place_panel_placement(placement)
                 .map_err(crate::native_error)?;
-            owner.roots.install(
-                &PanelAnchor::Free(path),
-                &mut incoming,
-                &mut supplier_projection_roots,
-            );
+            owner.roots.install(&PanelAnchor::Free(path), &mut incoming);
             Ok(())
         })();
         drop(incoming);
@@ -1768,8 +1685,7 @@ impl PyCanvasOwner {
             expected,
             &canonical,
             candidate,
-            placement_capture(roots, projection_roots),
-            supplier_projection_roots,
+            placement_capture(roots, projection_roots, supplier_projection_roots),
         )
     }
 
@@ -2782,13 +2698,7 @@ impl PyCanvasOwner {
         for root in self
             .roots
             .iter()
-            .flat_map(|panel| {
-                panel
-                    .roots
-                    .iter()
-                    .chain(panel.projection_roots.iter())
-                    .chain(panel.supplier_projection_roots.iter())
-            })
+            .flat_map(|panel| panel.roots.iter().chain(panel.projection_roots.iter()))
             .chain(self.slot_roots.iter())
             .chain(self.recipe_projection_roots.iter())
             .chain(self.legend_content_roots.iter().flatten())

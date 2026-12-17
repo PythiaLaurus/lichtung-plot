@@ -85,6 +85,7 @@ pub(crate) enum ElementRootSlot {
     Extra(LayerSlot),
     PrimaryMarks,
     PrimaryProjection,
+    PlacementSupplier,
     PlotRoots,
     Projection,
 }
@@ -98,7 +99,10 @@ impl ElementRootSlot {
     ];
 
     fn is_projection(self) -> bool {
-        matches!(self, Self::PrimaryProjection | Self::Projection)
+        matches!(
+            self,
+            Self::PrimaryProjection | Self::Projection | Self::PlacementSupplier
+        )
     }
 }
 

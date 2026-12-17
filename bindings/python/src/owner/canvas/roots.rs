@@ -67,6 +67,35 @@ impl PanelStore {
         self.by_panel.get(&key.panel)?.get(&key.slot).copied()
     }
 
+    /// The supplier belongs to this placement, not to the content snapshot.
+    /// Keep the key scoped through nested mounts, even when a sibling borrows
+    /// the very same Output.
+    pub(super) fn supplier_pins(
+        &self,
+        py: Python<'_>,
+        panel: &PanelPath,
+        placement: &lichtung_plot::composition::Placement,
+    ) -> PyResult<CallbackRoots> {
+        let required = placement
+            .external_projection_transform_ids()
+            .map_err(crate::native_error)?;
+        if required.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pins = self
+            .by_panel
+            .get(panel)
+            .and_then(|slots| slots.get(&ElementRootSlot::PlacementSupplier))
+            .map_or(&[][..], |&index| self.entries[index].roots.as_slice());
+        let available = callbacks::projection_root_identities(py, pins)?;
+        if required.iter().any(|id| !available.contains(id)) {
+            return Err(crate::data_error(
+                "replacing free placement content requires an external projection supplier callback that is no longer retained; pass a complete Placement replacement to retain the required supplier transforms",
+            ));
+        }
+        callbacks::retain_projection_roots(py, clone_roots(py, pins)?, required)
+    }
+
     pub(super) fn declaration<'a>(
         &'a self,
         reference: &ElementRef,
@@ -152,7 +181,6 @@ impl Changes {
                 key: Some(key),
                 roots,
                 projection_roots: Vec::new(),
-                supplier_projection_roots: Vec::new(),
             });
         }
         Ok(())
