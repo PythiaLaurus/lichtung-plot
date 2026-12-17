@@ -340,7 +340,10 @@ Reattaching or placing it resolves geometry and omitted paint against the
 receiving axes and theme, rejects incompatible axes, and freezes that receiver's
 projected ink for extraction. Default layer order paints bands before lines
 after primary marks; `move_elements` changes the actual paint and pick order
-without changing slots or identities.
+without changing slots or identities. Apply a terminal CSS shift with
+`offset` or a `placement_offset` edit. The guide itself already owns its
+coordinates, so a second `at` or `anchor` is invalid on that leaf; an
+outer Placement can still position the whole viewport.
 
 Dumbbell atomically consumes both endpoints and explicit distinct validated labels/
 complete Colors. Exact endpoint paint also supplies its literal key, independently

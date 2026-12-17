@@ -7082,8 +7082,7 @@ impl PortableOverrideEntry {
                                                 .into(),
                                             )
                                         })?;
-                                let allowed =
-                                    crate::elements::ops::editable_fields_for_role(el.role());
+                                let allowed = crate::elements::ops::authored_fields(el);
                                 (
                                     TargetKind::AuthoredElement {
                                         vec_idx,
@@ -7233,7 +7232,7 @@ impl PortableOverrideEntry {
                                         .into(),
                                     )
                                 })?;
-                            let allowed = crate::elements::ops::editable_fields_for_role(el.role());
+                            let allowed = crate::elements::ops::authored_fields(el);
                             (
                                 TargetKind::AuthoredElement {
                                     vec_idx,

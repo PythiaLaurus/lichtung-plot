@@ -2153,10 +2153,13 @@ fn authored_element_record(
     rec
 }
 
-fn authored_fields(el: &Element) -> Vec<ElementEditField> {
+pub(crate) fn authored_fields(el: &Element) -> Vec<ElementEditField> {
     let mut fields = editable_fields_for_role(el.role());
-    if el.get_guide().is_some_and(|g| !g.is_band()) {
-        fields.push(ElementEditField::LineAlpha);
+    if let Some(guide) = el.get_guide() {
+        fields.push(ElementEditField::PlacementOffset);
+        if !guide.is_band() {
+            fields.push(ElementEditField::LineAlpha);
+        }
     }
     if path_text::contains_dependency(el) {
         fields.retain(|f| !path_text::placement_field(*f));

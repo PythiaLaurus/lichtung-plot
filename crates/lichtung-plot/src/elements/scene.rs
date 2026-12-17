@@ -2101,6 +2101,15 @@ impl Element {
         .transform(transform)
     }
 
+    pub(crate) fn validate_guide_placement(&self) -> Result<()> {
+        if (self.at.is_some() || self.anchor.is_some()) && self.get_guide().is_some() {
+            return Err(Error::Data(
+                "a reference guide already has scientific coordinates; use offset for a CSS shift or set at/anchor on the outer Placement".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Borrow the scientific reference declaration, including its original facet target.
     #[must_use]
     pub fn get_guide(&self) -> Option<&crate::elements::GuideSpec> {
@@ -2647,7 +2656,7 @@ impl Element {
     pub fn properties(&self) -> crate::elements::ElementProperties {
         if let Some(env) = &self.closed_env {
             let mut properties = env.properties.clone();
-            if self.get_at().is_some() {
+            if self.get_at().is_some() || self.get_guide().is_some() {
                 properties.record.placement_offset = self.offset;
             }
             return properties;
@@ -3508,6 +3517,9 @@ pub(crate) struct AuthoredLayer {
 
 impl AuthoredLayer {
     pub(crate) fn validate_panel_placement(&self) -> Result<()> {
+        if let [element] = self.elements.as_slice() {
+            element.validate_guide_placement()?;
+        }
         if let Some(element) = self.panel_annotation() {
             if element.at.is_some()
                 || element.anchor.is_some()

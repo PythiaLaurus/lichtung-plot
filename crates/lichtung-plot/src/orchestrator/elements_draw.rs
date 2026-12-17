@@ -1612,6 +1612,7 @@ fn effective_element_transform(
     inherited_tf: &Transform2D,
     in_local_symbol: bool,
 ) -> Result<Transform2D> {
+    el.validate_guide_placement()?;
     let eff_tf = if let Some(tf) = &el.transform {
         tf.clone()
     } else if in_local_symbol {
