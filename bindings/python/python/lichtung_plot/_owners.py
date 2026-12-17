@@ -348,7 +348,69 @@ def _attachment_key(key: _LayerKey) -> _KeyOption:
     return {} if key is _UNSET else {"key": key}
 
 
-class _Handle:
+_AxisOwner = TypeVar("_AxisOwner", bound="_LocalAxes")
+
+
+class _LocalAxes:
+    __slots__ = ()
+    _owner: _native._PlotOwner | _native._FacetedOwner
+
+    def axis_in(
+        self: _AxisOwner,
+        axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
+        *,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+        window: tuple[object, object] | Literal["auto"] | None = None,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        minor: MinorTicks | None = None,
+        minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None | object = _UNSET,
+        minor_format: NumericFormat | None | object = _UNSET,
+        title: TextInput | None = None,
+        visible: bool | None = None,
+        result_unit: str | None | object = _UNSET,
+    ) -> _AxisOwner:
+        """Apply local axis overrides to selected panel(s)."""
+        clear_format = format is None
+        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
+        clear_minor_format = minor_format is None
+        mfmt_val = (
+            None
+            if (minor_format is _UNSET or minor_format is None)
+            else cast(NumericFormat, minor_format)
+        )
+        clear_result_unit = result_unit is None
+        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
+        self._owner.axis_in(
+            axis,
+            facet=facet,
+            target=target,
+            window=window,
+            scale=scale,
+            reversed=reversed,
+            major=major,
+            ticks=ticks,
+            minor=minor,
+            minor_ticks=minor_ticks,
+            breaks=breaks,
+            format=fmt_val,
+            clear_format=clear_format,
+            minor_format=mfmt_val,
+            clear_minor_format=clear_minor_format,
+            title=title,
+            visible=visible,
+            result_unit=ru_val,
+            clear_result_unit=clear_result_unit,
+        )
+        return self
+
+
+class _Handle(_LocalAxes):
     __slots__ = ()
     _owner: _native._PlotOwner
 
@@ -1432,60 +1494,6 @@ class Plot(_Handle):
             clip=clip,
             name=name,
             **_attachment_key(key),
-        )
-        return self
-
-    def axis_in(
-        self: _H,
-        axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
-        *,
-        facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
-        window: tuple[object, object] | Literal["auto"] | None = None,
-        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
-        reversed: bool | None = None,
-        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
-        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
-        minor: MinorTicks | None = None,
-        minor_ticks: MinorTicks | None = None,
-        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None | object = _UNSET,
-        minor_format: NumericFormat | None | object = _UNSET,
-        title: TextInput | None = None,
-        visible: bool | None = None,
-        result_unit: str | None | object = _UNSET,
-    ) -> _H:
-        """Apply local axis overrides to selected panel(s)."""
-        clear_format = format is None
-        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
-        clear_minor_format = minor_format is None
-        mfmt_val = (
-            None
-            if (minor_format is _UNSET or minor_format is None)
-            else cast(NumericFormat, minor_format)
-        )
-        clear_result_unit = result_unit is None
-        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
-        self._owner.axis_in(
-            axis,
-            facet=facet,
-            target=target,
-            window=window,
-            scale=scale,
-            reversed=reversed,
-            major=major,
-            ticks=ticks,
-            minor=minor,
-            minor_ticks=minor_ticks,
-            breaks=breaks,
-            format=fmt_val,
-            clear_format=clear_format,
-            minor_format=mfmt_val,
-            clear_minor_format=clear_minor_format,
-            title=title,
-            visible=visible,
-            result_unit=ru_val,
-            clear_result_unit=clear_result_unit,
         )
         return self
 
@@ -4967,7 +4975,7 @@ class Canvas:
         )
 
 
-class Faceted:
+class Faceted(_LocalAxes):
     """An independent heterogeneous faceted root, not a Plot or Canvas."""
 
     __module__ = "lichtung_plot"
@@ -5037,60 +5045,6 @@ class Faceted:
         labels: Literal["all", "outer"] | None = None,
     ) -> Faceted:
         self._owner.facet_axes(mode, labels=labels)
-        return self
-
-    def axis_in(
-        self,
-        axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
-        *,
-        facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
-        window: tuple[object, object] | Literal["auto"] | None = None,
-        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
-        reversed: bool | None = None,
-        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
-        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
-        minor: MinorTicks | None = None,
-        minor_ticks: MinorTicks | None = None,
-        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None | object = _UNSET,
-        minor_format: NumericFormat | None | object = _UNSET,
-        title: TextInput | None = None,
-        visible: bool | None = None,
-        result_unit: str | None | object = _UNSET,
-    ) -> Faceted:
-        """Apply local axis overrides to selected panel(s)."""
-        clear_format = format is None
-        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
-        clear_minor_format = minor_format is None
-        mfmt_val = (
-            None
-            if (minor_format is _UNSET or minor_format is None)
-            else cast(NumericFormat, minor_format)
-        )
-        clear_result_unit = result_unit is None
-        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
-        self._owner.axis_in(
-            axis,
-            facet=facet,
-            target=target,
-            window=window,
-            scale=scale,
-            reversed=reversed,
-            major=major,
-            ticks=ticks,
-            minor=minor,
-            minor_ticks=minor_ticks,
-            breaks=breaks,
-            format=fmt_val,
-            clear_format=clear_format,
-            minor_format=mfmt_val,
-            clear_minor_format=clear_minor_format,
-            title=title,
-            visible=visible,
-            result_unit=ru_val,
-            clear_result_unit=clear_result_unit,
-        )
         return self
 
     def facet_scales(

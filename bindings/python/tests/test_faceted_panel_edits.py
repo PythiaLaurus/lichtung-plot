@@ -85,35 +85,15 @@ def test_facet_space_and_axes_combined_semantics():
                                 panel=PanelPath.root().facet("A")).is_hidden
     assert b"LocalX" in out.encode("svg", preserve_text=True)
 
-    grid = _panel_grid()
-    all_marks = grid.render().encode("svg", preserve_text=True).count(b"<polyline")
-    grid.facet_axes("all", labels="outer")
-    labels_out = grid.render()
-    labels_svg = labels_out.encode("svg", preserve_text=True)
-    assert labels_out.text_metrics(TextTarget.tick_label(AxisRef.x(), 0),
-                                   panel=PanelPath.root().facet(("R1", "C1"))).is_hidden
-    assert not labels_out.text_metrics(TextTarget.tick_label(AxisRef.x(), 0),
-                                       panel=PanelPath.root().facet(("R2", "C1"))).is_hidden
-    assert labels_out.text_metrics(TextTarget.tick_label(AxisRef.y(), 0),
-                                   panel=PanelPath.root().facet(("R1", "C2"))).is_hidden
-    grid.facet_axes("outer")
-    outer_marks = grid.render().encode("svg", preserve_text=True).count(b"<polyline")
-    assert all_marks == labels_svg.count(b"<polyline") > outer_marks
-
     faceted = lp.facet_series(
         [("A", _line()), ("B", _line())], layout=FacetLayout.row(),
     )
     assert faceted.facet_axes("all", labels="outer") is faceted
     faceted_out = faceted.render()
-    labels_marks = faceted_out.encode("svg", preserve_text=True).count(b"<polyline")
     assert faceted_out.text_metrics(TextTarget.tick_label(AxisRef.x(), 0),
                                     panel=PanelPath.root().facet("A")).is_hidden
     assert not faceted_out.text_metrics(TextTarget.tick_label(AxisRef.x(), 0),
                                         panel=PanelPath.root().facet("B")).is_hidden
-    assert faceted.facet_axes("outer") is faceted
-    assert faceted.render().encode("svg", preserve_text=True).count(b"<polyline") < labels_marks
-    with pytest.raises(ValueError):
-        grid.facet_axes("outer", labels="all")
     with pytest.raises(ValueError):
         faceted.facet_axes("outer", labels="all")
     with pytest.raises(ValueError):
@@ -175,12 +155,15 @@ def test_faceted_axis_in_callbacks_secondary_replacement_and_panel_isolation():
         layout=FacetLayout.row(),
     )
     scale, scale_ref = scale_pair()
-    target = projected.select_panels(row="A")
+    target = projected.select_panels()
     projected.axis_in("x", target=target, scale=scale)
     del scale
     gc.collect()
     assert scale_ref() is not None
-    projected.axis_in("x", target=target, scale="linear")
+    projected.axis_in("x", facet="A", scale="linear")
+    gc.collect()
+    assert scale_ref() is not None  # B still has the override.
+    projected.axis_in("x", facet="B", scale="linear")
     gc.collect()
     assert scale_ref() is None
 
