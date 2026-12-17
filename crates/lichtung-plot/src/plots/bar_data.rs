@@ -1417,6 +1417,7 @@ fn prepare_point_layers(
     )?;
     let series_keys = crate::significance::series_keys(source, series_order)?;
     let mut points = Vec::new();
+    let panel = data.source_facet_path();
     for (layer_index, layer) in source.bar_point_layers().iter().enumerate() {
         let context = format!("bar point layer {layer_index}");
         if layer.series_values().is_some() != has_series {
@@ -1440,7 +1441,7 @@ fn prepare_point_layers(
             ));
         }
         let style = layer.point_style(theme);
-        let slots = layer.route.slots(source, data, count)?;
+        let slots = layer.route.slots(panel.as_ref(), count)?;
         crate::data::source::reserve_source(&mut points, slots.len())?;
         for row in slots {
             crate::operation::check()?;

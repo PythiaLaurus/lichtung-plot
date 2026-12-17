@@ -349,6 +349,7 @@ fn finish_selected_interior(
         placement_id: ref_ctx.placement.clone(),
         declaring_panel: ref_ctx.declaring_panel.clone(),
         panel_path: panel_path.clone(),
+        source_facet: context.registered.scope.source_facet_path(source),
         is_facet_panel: context
             .registered
             .scope

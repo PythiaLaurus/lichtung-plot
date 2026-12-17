@@ -376,6 +376,10 @@ impl<'src, 'op> PlotData<'src, 'op> {
         )
     }
 
+    pub(crate) fn source_facet_path(self) -> Option<crate::layout::PanelPath> {
+        self.scope.source_facet_path(self.source)
+    }
+
     pub(crate) const fn numeric_facet(self) -> Option<&'op crate::layout::FacetCell> {
         self.numeric_facet
     }

@@ -68,6 +68,70 @@ fn bound_labels_use_line_positions_and_only_their_own_visible_slots() -> Result<
 }
 
 #[test]
+fn split_point_labels_follow_independent_slots_across_rebinding() -> Result<()> {
+    use crate::{
+        elements::ElementEdit,
+        layout::{FacetSpec, PanelPath},
+    };
+    let x = NumericValues::new("t", [0., 10., 0., 10.]);
+    let y = NumericValues::new("v", [0., 10., 0., 10.]);
+    let sites = CategoryValues::new("site", ["A", "A", "B", "B"])?;
+    let plot = Plot::line(x.clone(), y.clone())
+        .facet(FacetSpec::column(sites.clone()))
+        .size(1100, 480)
+        .point_layer(
+            layer()
+                .split(CategoryValues::new("site", ["A", "B", "A"])?)
+                .labels_at(["first", "second", "third"], PointLabels::default())?,
+        );
+    let at = |site| {
+        ElementQuery::root()
+            .slot(LayerSlot::Added(0))
+            .panel(PanelPath::root().facet(site))
+    };
+    let last = plot.element_ref(at("A"))?.row_slot(2);
+    // A declaration edit moves with the independent slot, but a more
+    // specific occurrence edit must not cross the panel boundary.
+    let plot = plot
+        .edit_elements(
+            [last.declaration().row_slot(2)],
+            [ElementEdit::text("edited")],
+        )?
+        .edit_elements([last.clone()], [ElementEdit::text("local")])?;
+    let before = plot.render()?;
+    before.text_metrics(&last)?;
+    let format = crate::output::Format::svg().preserve_text(true);
+    assert!(std::str::from_utf8(&before.encode(format.clone())?)
+        .unwrap()
+        .contains(">local<"));
+    let bindings = Bindings::new()
+        .bind("x", x)?
+        .bind("y", y)?
+        .bind("facet_column", sites)?
+        .bind("points_x", NumericValues::new("x", [2., 5., 8.]))?
+        .bind("points_y", NumericValues::new("y", [4., 5., 6.]))?
+        .bind(
+            "points_split",
+            CategoryValues::new("site", ["A", "A", "B"])?,
+        )?
+        .bind(
+            "points_labels_at",
+            CategoryValues::new("labels", ["a", "b", "c"])?,
+        )?;
+    let RecipeFigure::Line(rebound) = plot.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected line")
+    };
+    let out = rebound.render()?;
+    out.text_metrics(rebound.element_ref(at("B"))?.row_slot(2))?;
+    assert!(out
+        .text_metrics(rebound.element_ref(at("A"))?.row_slot(2))
+        .is_err());
+    let svg = out.encode(format)?;
+    assert!(std::str::from_utf8(&svg).unwrap().contains(">edited<"));
+    Ok(())
+}
+
+#[test]
 fn overlaid_line_keeps_supplemental_labels_in_the_shared_frame_and_frozen_layer() -> Result<()> {
     use crate::{
         coordinates::AxisRef,

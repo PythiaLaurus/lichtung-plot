@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     builder::PlotDescription,
-    data::{KeyValues, PlotData},
+    data::KeyValues,
     elements::{overlay, ViewTarget},
     layout::{FacetBinding, FacetCell, PanelPath, PanelStep},
     Error, Result,
@@ -152,24 +152,17 @@ impl PointRoute {
 
     pub(crate) fn slots(
         &self,
-        host: &PlotDescription,
-        data: PlotData<'_, '_>,
+        panel: Option<&PanelPath>,
         count: usize,
     ) -> Result<impl ExactSizeIterator<Item = usize> + '_> {
-        // For a selected scientific overlay the receiving panel belongs to a
-        // different plot. Use the source's own first retained observation.
-        let cell = host.facet_spec().and_then(|spec| {
-            (data.height() > 0)
-                .then(|| data.row_index(0))
-                .and_then(|slot| spec.original_cell_at(slot))
+        let cell = panel.and_then(|p| match p.steps() {
+            [PanelStep::Facet(cell)] => Some(cell),
+            _ => None,
         });
         let selected: Option<&[usize]> = match self {
             Self::Local => None,
             Self::Target(target) => {
-                let path = cell
-                    .clone()
-                    .map_or_else(PanelPath::root, |cell| PanelPath::root().facet(cell));
-                if target.matches_panel(cell.as_ref(), &path) {
+                if target.matches_panel(cell, panel.unwrap_or(&PanelPath::root())) {
                     None
                 } else {
                     Some(&[])
@@ -178,8 +171,7 @@ impl PointRoute {
             Self::Split(split) => {
                 let index = split.index(count)?;
                 Some(
-                    cell.as_ref()
-                        .and_then(|key| index.get(key))
+                    cell.and_then(|key| index.get(key))
                         .map_or(&[], Vec::as_slice),
                 )
             }

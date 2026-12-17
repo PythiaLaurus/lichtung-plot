@@ -54,6 +54,7 @@ struct LinePoint {
 
 #[derive(Debug)]
 struct PointLayer {
+    visible: bool,
     points: Vec<(usize, (f64, f64))>,
     source_index: usize,
 }
@@ -110,11 +111,7 @@ pub(crate) fn label_census(
     for layer in &marks.layers {
         let index = layer.source_index;
         let source = &reg.source.point_layers()[index];
-        if (source.literal_labels().is_none() && source.bound_labels().is_none())
-            || !crate::elements::primary_emit::resolve_aux_layer_visible(
-                reg.source,
-                &source.identity,
-            )
+        if (source.literal_labels().is_none() && source.bound_labels().is_none()) || !layer.visible
         {
             continue;
         }
@@ -632,7 +629,7 @@ impl PreparedLine {
         for layer in self.layers.iter().filter(|layer| !layer.points.is_empty()) {
             let index = layer.source_index;
             let source = &chart.point_layers()[index];
-            if !crate::elements::primary_emit::resolve_aux_layer_visible(chart, &source.identity) {
+            if !layer.visible {
                 continue;
             }
             if let Some(label) = source.legend_content() {
@@ -1008,6 +1005,7 @@ impl PreparedLine {
         }
         let mut layers = Vec::new();
         crate::data::source::reserve_source(&mut layers, chart.point_layers().len())?;
+        let panel = data.source_facet_path();
         for (index, layer) in chart.point_layers().iter().enumerate() {
             let mut buffer = [0_u8; 64];
             let mut cursor = std::io::Cursor::new(buffer.as_mut_slice());
@@ -1022,7 +1020,7 @@ impl PreparedLine {
                     "line point layer: x and y columns must have equal non-zero lengths".into(),
                 ));
             }
-            let selected = layer.route.slots(chart, data, x.len())?;
+            let selected = layer.route.slots(panel.as_ref(), x.len())?;
             let points = crate::data::source::collect_source(selected.map(|row| {
                 Ok((
                     row,
@@ -1051,6 +1049,11 @@ impl PreparedLine {
                 text.validate_content("point layer legend label")?;
             }
             layers.push(PointLayer {
+                visible: crate::elements::primary_emit::resolve_aux_layer_visible(
+                    chart,
+                    &layer.identity,
+                    panel.as_ref(),
+                ),
                 points,
                 source_index: index,
             });
@@ -1602,7 +1605,7 @@ fn project(
         }
         let index = layer.source_index;
         let source = &chart.point_layers()[index];
-        if !crate::elements::primary_emit::resolve_aux_layer_visible(chart, &source.identity) {
+        if !layer.visible {
             continue;
         }
         let style = source.point_style(

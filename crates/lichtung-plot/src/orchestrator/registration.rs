@@ -253,6 +253,15 @@ pub(crate) struct Scope {
 }
 
 impl Scope {
+    // The overlay's destination can be unrelated to the split of its source.
+    pub(crate) fn source_facet_path(
+        &self,
+        source: &PlotDescription,
+    ) -> Option<crate::layout::PanelPath> {
+        self.rows
+            .original_cell(source)
+            .map(|cell| crate::layout::PanelPath::root().facet(cell))
+    }
     pub(crate) fn local_panel_path(&self) -> crate::layout::PanelPath {
         let mut panel = crate::layout::PanelPath::root();
         if let Some(facet) = &self.numeric_owner.original_facet {

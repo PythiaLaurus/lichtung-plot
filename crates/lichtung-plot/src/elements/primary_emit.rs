@@ -316,17 +316,20 @@ pub(crate) fn aux_layer_override(
     id: &InstanceId,
     slot: Option<usize>,
     group: Option<&GroupKey>,
+    panel: Option<&PanelPath>,
 ) -> LocalEditRecord {
     let mut rec = LocalEditRecord::default();
     let map = &source.payload.element_overrides;
     if !map.is_empty() {
-        let mut apply = |selection| {
-            if let Some(r) = map.get(&OverrideKey {
-                instance: id.clone(),
-                occurrence: None,
-                selection,
-            }) {
-                rec.merge_from(r);
+        let mut apply = |selection: Option<crate::elements::ElementSelection>| {
+            for occurrence in std::iter::once(None).chain(panel.map(Some)) {
+                if let Some(r) = map.get(&OverrideKey {
+                    instance: id.clone(),
+                    occurrence: occurrence.cloned(),
+                    selection: selection.clone(),
+                }) {
+                    rec.merge_from(r);
+                }
             }
         };
         apply(None);
@@ -342,15 +345,24 @@ pub(crate) fn aux_layer_override(
 
 /// Resolve visibility override for a legacy `PointLayer` or `BarPointLayer`.
 #[must_use]
-pub(crate) fn resolve_aux_layer_visible(desc: &PlotDescription, identity: &InstanceId) -> bool {
-    desc.payload
-        .element_overrides
-        .get(&OverrideKey {
-            instance: identity.clone(),
-            occurrence: None,
-            selection: None,
-        })
-        .and_then(|r| r.visible)
+pub(crate) fn resolve_aux_layer_visible(
+    desc: &PlotDescription,
+    identity: &InstanceId,
+    panel: Option<&PanelPath>,
+) -> bool {
+    let visible = |occurrence| {
+        desc.payload
+            .element_overrides
+            .get(&OverrideKey {
+                instance: identity.clone(),
+                occurrence,
+                selection: None,
+            })
+            .and_then(|r| r.visible)
+    };
+    panel
+        .and_then(|p| visible(Some(p.clone())))
+        .or_else(|| visible(None))
         .unwrap_or(true)
 }
 
@@ -418,6 +430,7 @@ pub(crate) struct PrimaryRenderContext {
     pub(crate) declaring_panel: PanelPath,
     pub(crate) panel_path: PanelPath,
     pub(crate) is_facet_panel: bool,
+    pub(crate) source_facet: Option<PanelPath>,
     pub(crate) root_size: (f64, f64),
     pub(crate) projection: Projection,
     pub(crate) pick_collector: Option<Arc<Mutex<PickCollector>>>,
@@ -895,7 +908,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 return self.ctx.is_overlay();
             }
             if let Some((_, id)) = &tag.auxiliary_layer {
-                return !resolve_aux_layer_visible(self.source, id);
+                return !resolve_aux_layer_visible(self.source, id, self.ctx.source_facet.as_ref());
             }
         }
         !self.primary_visible
@@ -915,7 +928,13 @@ impl<'a> PrimaryOverrideBackend<'a> {
             } else {
                 tag.row_slot
             };
-            let rec = aux_layer_override(self.source, id, row, tag.group_key.as_ref());
+            let rec = aux_layer_override(
+                self.source,
+                id,
+                row,
+                tag.group_key.as_ref(),
+                self.ctx.source_facet.as_ref(),
+            );
             if row.is_some() && self.source.kind == crate::spec::PlotKind::Line {
                 // Supplemental text has already been shaped and positioned. Its
                 // overrides (including rotation) do not belong to the marker.

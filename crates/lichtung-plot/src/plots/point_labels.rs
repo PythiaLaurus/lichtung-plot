@@ -139,7 +139,7 @@ impl<'a> LabelGroup<'a> {
             labels,
             supplemental: Some((layer, LayerSlot::Added(slot))),
             role: &reg.appearance.typography.annotations.point_layer_label,
-            panel: None,
+            panel: reg.scope.source_facet_path(source),
         })
     }
 
@@ -184,6 +184,7 @@ impl<'a> LabelGroup<'a> {
                 &layer.identity,
                 Some(slot),
                 None,
+                self.panel.as_ref(),
             )
         } else {
             resolve_primary_observation_override(
