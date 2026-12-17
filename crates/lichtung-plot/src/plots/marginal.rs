@@ -1159,7 +1159,11 @@ pub(crate) fn prepare(
         group.fill_alpha = fill_alpha.collective(chart, &group.identity)?;
     }
     chart.validate_categorical_colors(hues.iter().map(String::as_str))?;
-    let ranges = ranges_from_groups(chart, &groups)?;
+    let windows = [0, 1].map(|side| data.primary_input(side).window);
+    let ranges = [
+        range_from_groups(&groups, 0, windows[0])?,
+        range_from_groups(&groups, 1, windows[1])?,
+    ];
     let axis_source = |slot, range, range_policy, base_provenance, label| PreparedAxisSource {
         canvas: None,
         witness: AxisSourceWitness {
@@ -1186,14 +1190,7 @@ pub(crate) fn prepare(
                 upper: ranges[side].1,
             },
             layout::RangePolicy::MarginalSupport,
-            if (if side == 0 {
-                chart.x_axis_spec()
-            } else {
-                chart.y_axis_spec()
-            })
-            .window
-            .is_some()
-            {
+            if windows[side].is_some() {
                 layout::RangeProvenance::Configured
             } else {
                 layout::RangeProvenance::Automatic
@@ -1269,33 +1266,21 @@ fn region_curves(
     Ok((grid, densities))
 }
 
-fn ranges_from_groups(
-    chart: &PlotDescription,
-    groups: &[HueGroup],
-) -> Result<[(f64, f64); 2], Error> {
-    Ok([
-        range_from_groups(chart, groups, 0)?,
-        range_from_groups(chart, groups, 1)?,
-    ])
-}
-
 fn range_from_groups(
-    chart: &PlotDescription,
     groups: &[HueGroup],
     side: usize,
+    window: Option<crate::layout::RawWindow>,
 ) -> Result<(f64, f64), Error> {
-    let spec = if side == 0 {
-        chart.x_axis_spec()
-    } else {
-        chart.y_axis_spec()
-    };
     let range = crate::data::min_max(
         groups
             .iter()
             .flat_map(|group| group.distribution(side).0.iter().copied()),
         "marginal",
     )?;
-    let range = marginal_display_range(groups, side, range, spec)?;
+    let range = match window {
+        Some(win) => win.pair(),
+        None => marginal_display_range(groups, side, range)?,
+    };
     if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
         let channel = if side == 0 { "x" } else { "y" };
         return Err(Error::Data(
@@ -1396,13 +1381,8 @@ fn marginal_display_range(
     groups: &[HueGroup],
     side: usize,
     data_range: (f64, f64),
-    spec: &AuthoredAxisSpec,
 ) -> Result<(f64, f64), Error> {
-    let data_display_range = marginal_data_display_range(data_range, spec);
-    if spec.window.is_some() {
-        return Ok(data_display_range);
-    }
-
+    let data_display_range = marginal_data_display_range(data_range);
     let Some(visible_kde_range) = kde_visible_support_range(groups, side)? else {
         return Ok(data_display_range);
     };
@@ -1413,10 +1393,7 @@ fn marginal_display_range(
     ))
 }
 
-fn marginal_data_display_range(data_range: (f64, f64), spec: &AuthoredAxisSpec) -> (f64, f64) {
-    if let Some(limits) = spec.window.map(crate::layout::RawWindow::pair) {
-        return limits;
-    }
+fn marginal_data_display_range(data_range: (f64, f64)) -> (f64, f64) {
     let lo = data_range.0.min(data_range.1);
     let hi = data_range.0.max(data_range.1);
     if !(lo.is_finite() && hi.is_finite()) {

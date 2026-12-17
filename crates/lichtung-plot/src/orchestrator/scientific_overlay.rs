@@ -894,14 +894,16 @@ fn extract_raw_bounds(
     panel: &PlotRegistrationBuild<'_>,
 ) -> [Option<(f64, f64)>; 2] {
     let kinds = plot_axis_domain_kinds(source);
+    let windows = [source.x_axis_spec(), source.y_axis_spec()]
+        .map(|spec| spec.window.map(crate::layout::RawWindow::pair));
     let mut out = [None, None];
     for (side, slot) in out.iter_mut().enumerate() {
         if kinds[side].is_categorical() {
             continue;
         }
         let pair: Option<(f64, f64)> = match panel.family.as_ref() {
-            Some(PreparedFamily::Density(marks)) => marks.ranges(source).ok().map(|r| r[side]),
-            Some(PreparedFamily::Qq(marks)) => marks.ranges(source).ok().map(|r| r[side]),
+            Some(PreparedFamily::Density(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
+            Some(PreparedFamily::Qq(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             _ => panel
                 .axes
                 .as_ref()
@@ -976,6 +978,7 @@ fn prepare_overlay_registration<'src>(
     let mut policy = PlotScopePolicy::for_source(source, None);
     policy.discrete_guide_use = crate::decorations::legend::discrete::scoped::GuideUse::Hidden;
     let mut panel = PlotRegistrationBuild {
+        canvas_axes: Default::default(),
         source,
         scope,
         row_source,
@@ -1044,7 +1047,7 @@ fn prepare_overlay_registration<'src>(
         }
     }
     let raw_bounds = extract_raw_bounds(source, &panel);
-    prepare_panel_axes(&mut panel, [false; 2], false)?;
+    prepare_panel_axes(&mut panel, false)?;
     finish_panel(&mut panel, operation)?;
     let guide = crate::layout::interior::guide::prepare_guide_contribution(
         source,
@@ -1168,86 +1171,117 @@ pub(crate) fn sync_overlay_render_name(panel: &mut PlotRegistrationBuild<'_>) ->
 /// Precompute and store automatic bounds for every `Independent` secondary axis on `panels`
 /// directly from their already-prepared scientific overlays (pooling sibling facet panels when
 /// `FacetScales` fixes that axis).
-pub(crate) fn populate_secondary_auto_ranges(panels: &mut [PlotRegistrationBuild<'_>]) {
-    if panels
-        .iter()
-        .all(|p| p.source.secondary_axes_spec().is_empty())
-    {
-        return;
-    }
-    let computed: Vec<std::collections::HashMap<AxisRef, (f64, f64)>> = panels
-        .iter()
-        .map(|panel| {
-            let mut map = std::collections::HashMap::new();
-            let source = panel.source;
-            if source.secondary_axes_spec().is_empty() {
-                return map;
+pub(crate) fn populate_secondary_auto_ranges(
+    panels: &mut [PlotRegistrationBuild<'_>],
+) -> Result<()> {
+    for slot in 0..panels.len() {
+        let panel = &panels[slot];
+        let source = panel.source;
+        if source.secondary_axes_spec().is_empty() {
+            continue;
+        }
+        let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
+        let panel_path = panel.scope.panel_path();
+        let mut map = std::collections::HashMap::new();
+        for (sec, axis) in source
+            .secondary_axes_spec()
+            .iter()
+            .zip(secondary_refs(source))
+        {
+            let AxisRef::Secondary { side, index } = axis else {
+                unreachable!()
+            };
+            if !matches!(sec.kind(), SecondaryAxisKind::Independent)
+                || panel.secondary_temporal.contains_key(&axis)
+            {
+                continue;
             }
-            let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
-            let panel_path = panel.scope.panel_path();
-            let mut decl_counts = [0_usize; 4];
-            for sec in source.secondary_axes_spec() {
-                let side = sec.side();
-                let bucket = match side {
-                    crate::coordinates::AxisSide::Top => 0,
-                    crate::coordinates::AxisSide::Right => 1,
-                    crate::coordinates::AxisSide::Bottom => 2,
-                    crate::coordinates::AxisSide::Left => 3,
+            let effective =
+                source.effective_secondary_axis_cow(sec, index, facet_cell, &panel_path)?;
+            let opts = effective.get_options();
+            if panel.shared_secondary_ranges.contains_key(&axis) || opts.window.is_some() {
+                if opts.scale.is_nonlinear() && panel.shared_secondary_ranges.contains_key(&axis) {
+                    if let Some(raw) = crate::elements::overlay::independent_secondary_bounds(
+                        source,
+                        side,
+                        index,
+                        OverlayBounds::Observed,
+                        facet_cell,
+                        Some(&panel_path),
+                        &[&panel.scientific_overlays],
+                    ) {
+                        opts.scale.validate_observations(raw)?;
+                    }
+                }
+                continue;
+            }
+            let horizontal = side.is_horizontal();
+            let filter_by_facet = facet_cell.is_some()
+                && source.facet_spec().is_some_and(|spec| {
+                    use crate::spec::FacetScales;
+                    match spec.scale_policy() {
+                        FacetScales::Fixed => false,
+                        FacetScales::Free => true,
+                        FacetScales::FreeX => horizontal,
+                        FacetScales::FreeY => !horizontal,
+                    }
+                });
+            let overlay_slices: Vec<&[ScientificOverlaySlot<'_>]> =
+                if facet_cell.is_some() && !filter_by_facet {
+                    panels
+                        .iter()
+                        .filter(|other| std::ptr::eq(other.source, source))
+                        .map(|other| other.scientific_overlays.as_slice())
+                        .collect()
+                } else {
+                    vec![panel.scientific_overlays.as_slice()]
                 };
-                let index = decl_counts[bucket];
-                decl_counts[bucket] += 1;
-                if !matches!(sec.kind(), SecondaryAxisKind::Independent) {
-                    continue;
-                }
-                let horizontal = side.is_horizontal();
-                let filter_by_facet = facet_cell.is_some()
-                    && source.facet_spec().is_some_and(|spec| {
-                        use crate::spec::FacetScales;
-                        match spec.scale_policy() {
-                            FacetScales::Fixed => false,
-                            FacetScales::Free => true,
-                            FacetScales::FreeX => horizontal,
-                            FacetScales::FreeY => !horizontal,
-                        }
-                    });
-                let overlay_slices: Vec<&[ScientificOverlaySlot<'_>]> =
-                    if facet_cell.is_some() && !filter_by_facet {
-                        panels
-                            .iter()
-                            .filter(|other| std::ptr::eq(other.source, source))
-                            .map(|other| other.scientific_overlays.as_slice())
-                            .collect()
-                    } else {
-                        vec![panel.scientific_overlays.as_slice()]
-                    };
-                if let Some(bounds) = independent_secondary_auto_bounds(
-                    source,
-                    side,
-                    index,
-                    horizontal,
-                    facet_cell,
-                    Some(&panel_path),
-                    &overlay_slices,
-                ) {
-                    map.insert(AxisRef::Secondary { side, index }, bounds);
-                }
+            if let Some(bounds) = independent_secondary_auto_bounds(
+                source,
+                side,
+                index,
+                &opts.scale,
+                facet_cell,
+                Some(&panel_path),
+                &overlay_slices,
+            ) {
+                map.try_reserve(1)
+                    .map_err(|error| Error::Render(format!("secondary bounds: {error}").into()))?;
+                map.insert(axis, bounds);
             }
-            map
-        })
-        .collect();
-    for (panel, map) in panels.iter_mut().zip(computed) {
-        panel.secondary_auto_ranges = map;
+        }
+        panels[slot].secondary_auto_ranges = map;
     }
+    Ok(())
 }
 
-/// Include the already-prepared unpadded numeric `(min, max)` bounds contributed by `ov`.
+/// Automatic training keeps the layer's own support. A configured host
+/// validates observations, never padding from the layer's display seed.
+#[derive(Clone, Copy)]
+pub(crate) enum OverlayBounds {
+    Automatic,
+    Observed,
+}
+
 pub(crate) fn overlay_axis_bounds(
+    kind: OverlayBounds,
     ov: &PreparedScientificOverlay<'_>,
     horizontal: bool,
     acc: &mut Option<(f64, f64)>,
 ) {
     let side = usize::from(!horizontal);
-    if let Some((lo, hi)) = ov.raw_bounds[side] {
+    let bounds = match kind {
+        OverlayBounds::Automatic => ov.raw_bounds[side],
+        OverlayBounds::Observed => match &ov.registration.family {
+            PreparedFamily::Line { marks, .. } => Some(marks.mark_ranges[side]),
+            PreparedFamily::Regression(marks) => Some(marks.mark_ranges[side]),
+            PreparedFamily::Histogram(marks) => Some(marks.source_ranges[side]),
+            PreparedFamily::Qq(marks) => Some(marks.mark_ranges()[side]),
+            PreparedFamily::Density(marks) => Some(marks.mark_ranges()[side]),
+            _ => ov.raw_bounds[side],
+        },
+    };
+    if let Some((lo, hi)) = bounds {
         include_bound(acc, lo);
         include_bound(acc, hi);
     }
@@ -1354,7 +1388,7 @@ fn build_overlay_projection(
                     host_source,
                     *side,
                     *index,
-                    horizontal,
+                    &opts.scale,
                     facet_cell,
                     Some(active_panel),
                     &slices,

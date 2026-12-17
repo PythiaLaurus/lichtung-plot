@@ -7,8 +7,8 @@ mod colors;
 mod policy;
 pub(crate) use axes::{
     prepare_axis_labels, prepare_axis_source, AxisIntentRef, AxisSlot, AxisSourceWitness,
-    AxisSpace, BaseAxisRef, DisplayExtent, ExactTicksRef, MarginalStrip, PreparedAxes,
-    PreparedAxesOwner, PreparedAxisSource, PreparedCategorySource,
+    AxisSpace, BaseAxisRef, CanvasAxisMember, DisplayExtent, ExactTicksRef, MarginalStrip,
+    PreparedAxes, PreparedAxesOwner, PreparedAxisSource, PreparedCategorySource, PrimaryInput,
 };
 pub(crate) use colors::{CategoricalBinding, CategoricalDomainSource};
 pub(crate) use policy::{ContinuousMaterialization, GutterOwner, PlotScopePolicy};
@@ -630,6 +630,8 @@ impl<'src> PlotRegistration<'src> {
 }
 
 pub(crate) struct PlotRegistrationBuild<'src> {
+    /// Moved to the prepared axes after the family consumes its resolved inputs.
+    pub(crate) canvas_axes: [Option<CanvasAxisMember>; 2],
     pub(crate) source: &'src PlotDescription,
     pub(crate) scope: Scope,
     pub(crate) row_source: crate::data::source::RowSourceContext<'src>,
@@ -671,7 +673,10 @@ impl<'src> PlotRegistrationBuild<'src> {
         &'v self,
         operation: &'v crate::font::canonical::OperationContext,
     ) -> Result<crate::data::PlotData<'src, 'v>, Error> {
-        crate::data::PlotData::checked(self.source, &self.scope, &self.row_source, operation)
+        let mut data =
+            crate::data::PlotData::checked(self.source, &self.scope, &self.row_source, operation)?;
+        data.canvas_axes = Some(&self.canvas_axes);
+        Ok(data)
     }
 
     pub(crate) fn significance_annotations(
@@ -735,6 +740,7 @@ impl<'src> PlotRegistryBuilder<'src> {
         let id = scope.id.clone();
         crate::data::source::reserve_source(&mut self.panels, 1)?;
         self.panels.push(PlotRegistrationBuild {
+            canvas_axes: Default::default(),
             source,
             scope,
             row_source,

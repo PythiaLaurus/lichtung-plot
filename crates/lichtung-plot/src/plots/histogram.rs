@@ -51,7 +51,7 @@ struct RugSegment {
 
 #[derive(Debug)]
 pub(crate) struct HistogramSemantics {
-    source_ranges: [(f64, f64); 2],
+    pub(crate) source_ranges: [(f64, f64); 2],
     bins: Vec<Bin>,
     bin_alphas: Vec<Option<ResolvedAlpha>>,
     curve: Option<Vec<KdePoint>>,
@@ -274,14 +274,12 @@ impl HistogramSemantics {
             .chain(rugs.iter().map(|r| r.top))
             .fold(0.0_f64, f64::max);
         let ranges = [
-            source
-                .x_axis_spec()
+            data.primary_input(0)
                 .window
                 .map_or(range, crate::layout::RawWindow::pair),
             crate::layout::anchored_auto_range(
                 (0.0, maximum),
-                source
-                    .y_axis_spec()
+                data.primary_input(1)
                     .window
                     .map(crate::layout::RawWindow::pair),
                 0.0,

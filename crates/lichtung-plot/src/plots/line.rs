@@ -27,7 +27,7 @@ mod tests;
 
 #[derive(Debug)]
 pub(crate) struct PreparedLine {
-    mark_ranges: [(f64, f64); 2],
+    pub(crate) mark_ranges: [(f64, f64); 2],
     groups: Vec<LineGroup>,
     layers: Vec<PointLayer>,
     primary_accent_slots: usize,
@@ -1069,9 +1069,9 @@ impl PreparedLine {
         ranges[0] = if let Some(levels) = &conditions {
             (0.0, categorical_index(levels.len())?)
         } else {
-            chart.x_axis_spec().physical_range(ranges[0], "x-axis")?
+            data.primary_input(0).physical_range(ranges[0], "x-axis")?
         };
-        ranges[1] = chart.y_axis_spec().physical_range(ranges[1], "y-axis")?;
+        ranges[1] = data.primary_input(1).physical_range(ranges[1], "y-axis")?;
         let primary_accent_slots = usize::from(chart.hue_col().is_none());
         Ok((
             Self {

@@ -356,8 +356,7 @@ impl PreparedEstimate {
 
         let range = estimate_data_range(rows.iter().map(|row| &row.estimate));
         let range = match (
-            chart
-                .x_axis_spec()
+            data.primary_input(0)
                 .window
                 .map(crate::layout::RawWindow::pair),
             range,
@@ -365,7 +364,6 @@ impl PreparedEstimate {
             (Some(limits), _) => Some(limits),
             (_, Some(range)) => Some(crate::plots::point_interval::point_interval_display_range(
                 range,
-                chart.x_axis_spec(),
             )?),
             _ => None,
         };
@@ -984,8 +982,8 @@ fn prepare_model<'a>(
         }))?;
     let transformed_reference = transform(reference)?;
 
-    let range = if let Some((lower, upper)) = chart
-        .x_axis_spec()
+    let range = if let Some((lower, upper)) = data
+        .primary_input(0)
         .window
         .map(crate::layout::RawWindow::pair)
     {

@@ -383,7 +383,7 @@ fn prepare_inset_registration<'src>(
         )?;
         crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
             std::slice::from_mut(panel),
-        );
+        )?;
         crate::plots::shared_x::prepare_single_plot_panel(panel, resources)?;
     }
     crate::layout::interior::guide::validate_categorical_scale(

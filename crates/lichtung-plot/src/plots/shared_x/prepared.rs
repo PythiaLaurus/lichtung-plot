@@ -9,6 +9,7 @@ use crate::orchestrator::registration::{
     PlotRegistrationBuild, PlotRegistryBuilder, PreparedFamily, RowSelection, Scope,
 };
 use crate::orchestrator::root::PreparedComposition;
+use crate::orchestrator::scientific_overlay::OverlayBounds;
 use crate::spec::{AxisScale, FacetScales, PlotKind};
 use crate::Error;
 
@@ -276,6 +277,7 @@ pub(crate) fn prepare_plot_registration(
         PlotKind::Drawing => {
             let marks = crate::plots::drawing::prepare(
                 source,
+                [data.primary_input(0), data.primary_input(1)],
                 &panel.scientific_overlays,
                 [
                     panel.scope.temporal_axes[0].as_ref(),
@@ -506,8 +508,7 @@ pub(crate) fn prepare_plot_registration(
 struct ReferenceAxisConfig<'a, 'src> {
     estimate_fallback: Option<(f64, f64)>,
     // Only range-group members defer numeric tick bounds to the parent.
-    grouped: [bool; 2],
-    local: [Option<&'a crate::layout::AuthoredAxisSpec>; 2],
+    members: [Option<&'a crate::orchestrator::registration::CanvasAxisMember>; 2],
     labels: Option<&'a crate::formatting::Labels>,
     scientific_overlays:
         &'a [crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>],
@@ -517,7 +518,6 @@ struct ReferenceAxisConfig<'a, 'src> {
 
 pub(crate) fn prepare_panel_axes(
     panel: &mut PlotRegistrationBuild<'_>,
-    grouped: [bool; 2],
     override_labels: bool,
 ) -> Result<(), Error> {
     let source = panel.source;
@@ -534,19 +534,8 @@ pub(crate) fn prepare_panel_axes(
             _ => {}
         }
     }
-    let local = std::array::from_fn(|side| {
-        if !grouped[side] || source.local_axis_overrides_spec().is_empty() {
-            return None;
-        }
-        let (spec, _, visible, touched) =
-            source.effective_primary_axis_spec(side, None, &panel.scope.panel_path());
-        touched.then(|| Box::new((spec, visible)))
-    });
     let config = ReferenceAxisConfig {
-        local: local
-            .each_ref()
-            .map(|edit| edit.as_ref().map(|pair| &pair.0)),
-        grouped,
+        members: panel.canvas_axes.each_ref().map(Option::as_ref),
         labels: Some(&panel.policy.labels),
         scientific_overlays: &panel.scientific_overlays,
         facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
@@ -564,13 +553,8 @@ pub(crate) fn prepare_panel_axes(
         Some(config),
         panel.axes.take(),
     )?;
-    for (side, edit) in local.into_iter().enumerate() {
-        if grouped[side] {
-            axes.sources_mut()[side]
-                .canvas
-                .get_or_insert_default()
-                .local = edit;
-        }
+    for (axis, member) in axes.sources_mut().iter_mut().zip(&mut panel.canvas_axes) {
+        axis.canvas = member.take();
     }
     panel.axes = Some(axes);
     Ok(())
@@ -640,7 +624,7 @@ pub(crate) fn prepare_single_plot_panel(
             | PlotKind::Drawing
     ) {
         prepare_plot_registration(panel, resources)?;
-        prepare_panel_axes(panel, [false; 2], false)?;
+        prepare_panel_axes(panel, false)?;
         return finish_panel(panel, resources);
     }
     let source_data = panel.data(resources)?;
@@ -648,7 +632,7 @@ pub(crate) fn prepare_single_plot_panel(
         let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, source_data)?;
         panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
         panel.family = Some(PreparedFamily::Scatter(marks));
-        prepare_panel_axes(panel, [false; 2], false)?;
+        prepare_panel_axes(panel, false)?;
         return finish_panel(panel, resources);
     }
     if matches!(
@@ -676,7 +660,7 @@ pub(crate) fn prepare_single_plot_panel(
             [conditions, None],
         )?);
         panel.family = Some(PreparedFamily::Line { kind, marks });
-        prepare_panel_axes(panel, [false; 2], false)?;
+        prepare_panel_axes(panel, false)?;
         return finish_panel(panel, resources);
     }
     if kind == PlotKind::Matrix {
@@ -799,7 +783,7 @@ pub(crate) fn prepare_plot<'src>(
             panel, resources,
         )?;
     }
-    crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(&mut registry.panels);
+    crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(&mut registry.panels)?;
     if !source.has_facets() {
         prepare_single_plot_panel(&mut registry.panels[0], resources)?;
         return Ok((registry, composition));
@@ -949,6 +933,7 @@ pub(crate) fn prepare_plot<'src>(
             let family = match source.kind() {
                 PlotKind::Drawing => PreparedFamily::Drawing(crate::plots::drawing::prepare(
                     source,
+                    [data.primary_input(0), data.primary_input(1)],
                     &panel.scientific_overlays,
                     [
                         panel.scope.temporal_axes[0].as_ref(),
@@ -1491,13 +1476,16 @@ fn prepare(
         .as_ref()
         .map_or([None, None], |config| config.temporal_axes);
     let reference = reference_config.as_ref().and(family);
-    let specs = [0, 1].map(|side| {
-        reference_config
-            .as_ref()
-            .and_then(|config| config.local[side])
-            .unwrap_or_else(|| [chart.x_axis_spec(), chart.y_axis_spec()][side])
+    let inputs = [0, 1].map(|side| {
+        crate::orchestrator::registration::PrimaryInput::new(
+            [chart.x_axis_spec(), chart.y_axis_spec()][side],
+            reference_config
+                .as_ref()
+                .and_then(|config| config.members[side]),
+        )
     });
-    let x_window = specs[0].window.map(crate::layout::RawWindow::pair);
+    let specs = inputs.map(|input| input.spec);
+    let windows = inputs.map(|input| input.window.map(crate::layout::RawWindow::pair));
     let mut categories: [Option<Vec<CategoryEntry>>; 2] = [None, None];
     let mut ranges = match chart.kind() {
         PlotKind::Drawing => {
@@ -1505,26 +1493,23 @@ fn prepare(
             let marks = if let Some(PreparedFamily::Drawing(marks)) = family {
                 marks
             } else {
-                owned = crate::plots::drawing::prepare(chart, scientific_overlays, temporal_axes)?;
+                owned = crate::plots::drawing::prepare(
+                    chart, inputs, scientific_overlays, temporal_axes,
+                )?;
                 &owned
             };
             categories = [marks.x_categories.clone(), marks.y_categories.clone()];
             [
-                x_window.unwrap_or_else(|| marks.x_range.unwrap_or((0.0, 1.0))),
-                specs[1].window.map_or_else(
-                    || marks.y_range.unwrap_or((0.0, 1.0)),
-                    crate::layout::RawWindow::pair,
-                ),
+                windows[0].or(marks.x_range).unwrap_or((0.0, 1.0)),
+                windows[1].or(marks.y_range).unwrap_or((0.0, 1.0)),
             ]
         }
         PlotKind::Regression => {
             marks!(family, PreparedFamily::Regression(marks) => marks, "Regression axes require prepared semantics");
             let ranges = prepared_axes.as_ref().expect("prepared Regression axes").ranges();
             [
-                specs[0]
-                    .window.map_or(ranges[0], crate::layout::RawWindow::pair),
-                specs[1]
-                    .window.map_or(ranges[1], crate::layout::RawWindow::pair),
+                windows[0].unwrap_or(ranges[0]),
+                windows[1].unwrap_or(ranges[1]),
             ]
         }
         PlotKind::Scatter => {
@@ -1533,7 +1518,7 @@ fn prepare(
             let mut ranges = axes.ranges();
             let temporal_x = axes.sources()[0].temporal.is_some();
             let temporal_y = axes.sources()[1].temporal.is_some();
-            if !temporal_x {
+            if !temporal_x && windows[0].is_none() {
                 extend_range_with_guides(
                     chart,
                     true,
@@ -1542,7 +1527,7 @@ fn prepare(
                     &mut ranges[0],
                 );
             }
-            if !temporal_y {
+            if !temporal_y && windows[1].is_none() {
                 extend_range_with_guides(
                     chart,
                     false,
@@ -1551,29 +1536,16 @@ fn prepare(
                     &mut ranges[1],
                 );
             }
-            let x_scale = &specs[0].scale;
-            let y_scale = &specs[1].scale;
-            let y_window = specs[1].window.map(crate::layout::RawWindow::pair);
             [
                 if temporal_x {
                     ranges[0]
-                } else if let Some(win) = x_window {
-                    let _ = x_scale.validate_range(win, "x-axis")?;
-                    win
-                } else if x_scale.is_nonlinear() {
-                    x_scale.auto_range(ranges[0], "x-axis")?
                 } else {
-                    crate::layout::continuous_auto_range(ranges[0], None)?
+                    inputs[0].physical_range(ranges[0], "x-axis")?
                 },
                 if temporal_y {
                     ranges[1]
-                } else if let Some(win) = y_window {
-                    let _ = y_scale.validate_range(win, "y-axis")?;
-                    win
-                } else if y_scale.is_nonlinear() {
-                    y_scale.auto_range(ranges[1], "y-axis")?
                 } else {
-                    crate::layout::continuous_auto_range(ranges[1], None)?
+                    inputs[1].physical_range(ranges[1], "y-axis")?
                 },
             ]
         }
@@ -1581,14 +1553,12 @@ fn prepare(
             marks!(family, PreparedFamily::Histogram(marks) => marks, "Histogram axes require prepared semantics");
             let ranges = prepared_axes.as_ref().expect("prepared Histogram axes").ranges();
             [
-                specs[0]
-                    .window.map_or(ranges[0], crate::layout::RawWindow::pair),
-                specs[1]
-                    .window.map_or(ranges[1], crate::layout::RawWindow::pair),
+                windows[0].unwrap_or(ranges[0]),
+                windows[1].unwrap_or(ranges[1]),
             ]
         }
-        PlotKind::Density => marks!(family, PreparedFamily::Density(marks) => marks, "Density axes require prepared semantics").ranges(chart)?,
-        PlotKind::Qq => marks!(family, PreparedFamily::Qq(marks) => marks, "Qq axes require prepared semantics").ranges(chart)?,
+        PlotKind::Density => marks!(family, PreparedFamily::Density(marks) => marks, "Density axes require prepared semantics").ranges(windows)?,
+        PlotKind::Qq => marks!(family, PreparedFamily::Qq(marks) => marks, "Qq axes require prepared semantics").ranges(windows)?,
         PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
             marks!(family, PreparedFamily::Line { marks, .. } => marks, "line axis inputs require prepared semantics");
             let axes = prepared_axes.as_mut().expect("prepared line axes");
@@ -1599,7 +1569,7 @@ fn prepare(
             let mut ranges = axes.ranges();
             let temporal_x = axes.sources()[0].temporal.is_some();
             let temporal_y = axes.sources()[1].temporal.is_some();
-            if categories[0].is_none() && !temporal_x {
+            if categories[0].is_none() && !temporal_x && windows[0].is_none() {
                 extend_range_with_guides(
                     chart,
                     true,
@@ -1608,7 +1578,7 @@ fn prepare(
                     &mut ranges[0],
                 );
             }
-            if !temporal_y {
+            if !temporal_y && windows[1].is_none() {
                 extend_range_with_guides(
                     chart,
                     false,
@@ -1618,20 +1588,8 @@ fn prepare(
                 );
             }
             [
-                if let Some(win) = x_window {
-                    win
-                } else if categories[0].is_none()
-                    && !temporal_x
-                    && specs[0].scale.is_nonlinear()
-                {
-                    let _ = specs[0].scale.validate_range(ranges[0], "x-axis")?;
-                    ranges[0]
-                } else {
-                    ranges[0]
-                },
-                specs[1]
-                    .window
-                    .map_or(ranges[1], crate::layout::RawWindow::pair),
+                windows[0].unwrap_or(ranges[0]),
+                windows[1].unwrap_or(ranges[1]),
             ]
         }
         PlotKind::Marginal => {
@@ -1659,11 +1617,7 @@ fn prepare(
             categories[usize::from(horizontal)] = Some(levels);
             let values = crate::layout::anchored_auto_range(
                 range,
-                (if horizontal {
-                    specs[0]
-                } else {
-                    specs[1]
-                }).window.map(crate::layout::RawWindow::pair),
+                windows[usize::from(!horizontal)],
                 0.0,
             )?;
             if horizontal {
@@ -1688,7 +1642,7 @@ fn prepare(
             categories[0] = Some(levels);
             [
                 slots,
-                crate::layout::continuous_auto_range(values, specs[1].window.map(crate::layout::RawWindow::pair))?,
+                crate::layout::continuous_auto_range(values, windows[1])?,
             ]
         }
         PlotKind::Dumbbell => {
@@ -1707,7 +1661,7 @@ fn prepare(
             [
                 crate::layout::continuous_auto_range(
                     marks.range,
-                    specs[0].window.map(crate::layout::RawWindow::pair),
+                    windows[0],
                 )?,
                 slots,
             ]
@@ -1747,7 +1701,7 @@ fn prepare(
                 slots,
                 crate::layout::continuous_auto_range(
                     marks.range,
-                    specs[1].window.map(crate::layout::RawWindow::pair),
+                    windows[1],
                 )?,
             ]
         }
@@ -1762,13 +1716,12 @@ fn prepare(
                     .take()
                     .expect("prepared Beeswarm categories"),
             );
-            let slots = specs[1]
-                .window.map_or((0.0, levels.len() as f64), crate::layout::RawWindow::pair);
+            let slots = windows[1].unwrap_or((0.0, levels.len() as f64));
             categories[1] = Some(levels);
             [
                 crate::layout::continuous_auto_range(
                     marks.x_data,
-                    specs[0].window.map(crate::layout::RawWindow::pair),
+                    windows[0],
                 )?,
                 slots,
             ]
@@ -1784,13 +1737,12 @@ fn prepare(
                     .take()
                     .expect("prepared Waterfall categories"),
             );
-            let slots = specs[1]
-                .window.map_or((0.0, levels.len() as f64), crate::layout::RawWindow::pair);
+            let slots = windows[1].unwrap_or((0.0, levels.len() as f64));
             categories[1] = Some(levels);
             [
                 crate::layout::continuous_auto_range(
                     marks.range,
-                    specs[0].window.map(crate::layout::RawWindow::pair),
+                    windows[0],
                 )?,
                 slots,
             ]
@@ -1821,12 +1773,12 @@ fn prepare(
         }
     };
     let ReferenceAxisConfig {
-        grouped, labels, ..
+        members, labels, ..
     } = reference_config.unwrap_or_default();
     let logarithmic =
         chart.kind() == PlotKind::Forest && chart.axis_scale_spec() == AxisScale::Log10;
-    let provenance = specs.map(|spec| {
-        if spec.window.is_some() || spec.temporal_window.is_some() {
+    let provenance = inputs.map(|input| {
+        if input.window.is_some() || input.spec.temporal_window.is_some() {
             crate::layout::RangeProvenance::Configured
         } else {
             crate::layout::RangeProvenance::Automatic
@@ -1841,6 +1793,24 @@ fn prepare(
         );
         for side in 0..2 {
             if provenance[side] != crate::layout::RangeProvenance::Automatic {
+                if inputs[side].grouped
+                    && windows[side].is_some()
+                    && specs[side].scale.is_nonlinear()
+                    && chart.kind() != PlotKind::Drawing
+                {
+                    let mut observed = None;
+                    collect_added_layer_numeric_bounds(
+                        chart,
+                        side == 0,
+                        active_facet,
+                        scientific_overlays,
+                        OverlayBounds::Observed,
+                        &mut observed,
+                    );
+                    if let Some(range) = observed {
+                        specs[side].scale.validate_observations(range)?;
+                    }
+                }
                 continue;
             }
             let is_x = side == 0;
@@ -1881,6 +1851,7 @@ fn prepare(
                     is_x,
                     active_facet,
                     scientific_overlays,
+                    OverlayBounds::Automatic,
                     &mut acc,
                 );
                 if let Some((lo, hi)) = acc {
@@ -1917,7 +1888,7 @@ fn prepare(
     let mut prepared_categories = [None, None];
     for side in 0..2 {
         validate_range(ranges[side])?;
-        if categories[side].is_none() && !(logarithmic && side == 0) {
+        if members[side].is_none() && categories[side].is_none() && !(logarithmic && side == 0) {
             let axis_name = if side == 0 { "x-axis" } else { "y-axis" };
             let _ = specs[side].scale.validate_range(ranges[side], axis_name)?;
         }
@@ -1995,7 +1966,7 @@ fn prepare(
         }
         let spec = &specs[side];
         if let Some(exact) = &spec.exact_ticks {
-            if grouped[side] {
+            if members[side].is_some() {
                 continue;
             }
             if facet.is_some()
@@ -2121,7 +2092,14 @@ pub(crate) fn extend_range_with_guides(
     // Also include finite numeric coordinates contributed by overlaid/added authored and
     // native scientific layers assigned to the primary axis (`DomainUse::Include` / `XOnly` / `YOnly`, `B04`).
     let mut acc = None;
-    collect_added_layer_numeric_bounds(chart, is_x, facet_cell, scientific_overlays, &mut acc);
+    collect_added_layer_numeric_bounds(
+        chart,
+        is_x,
+        facet_cell,
+        scientific_overlays,
+        OverlayBounds::Automatic,
+        &mut acc,
+    );
     if let Some((lo, hi)) = acc {
         include(lo);
         include(hi);
@@ -2133,6 +2111,7 @@ fn collect_added_layer_numeric_bounds(
     is_x: bool,
     facet_cell: Option<&crate::layout::FacetCell>,
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
+    kind: OverlayBounds,
     acc: &mut Option<(f64, f64)>,
 ) {
     let default_path = crate::layout::PanelPath::root();
@@ -2179,7 +2158,9 @@ fn collect_added_layer_numeric_bounds(
                     scientific_overlays,
                     entry.slot,
                 ) {
-                    crate::orchestrator::scientific_overlay::overlay_axis_bounds(ov, is_x, acc);
+                    crate::orchestrator::scientific_overlay::overlay_axis_bounds(
+                        kind, ov, is_x, acc,
+                    );
                 }
             }
         }

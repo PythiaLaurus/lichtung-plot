@@ -748,6 +748,29 @@ fn shared_temporal_y_domain_unions_feedback_across_panels() -> crate::Result<()>
 }
 
 #[test]
+fn shared_window_avoids_padding_outside_a_calibrated_scale() -> crate::Result<()> {
+    use crate::coordinates::{AxisRef, AxisScale};
+    let calibrated = |value| {
+        assert!((1.0..=1.5).contains(&value), "outside calibration: {value}");
+        Ok(value)
+    };
+    let scale = AxisScale::function(calibrated, calibrated);
+    let panel = |values| {
+        Plot::scatter(
+            NumericValues::new("x", values),
+            NumericValues::new("y", [1., 2.]),
+        )
+        .x_scale(scale.clone())
+    };
+    Canvas::grid(2, 1)?
+        .panel(0, 0, panel([1.25, 1.25]))?
+        .panel(1, 0, panel([1., 1.5]).x_limits(1., 1.5))?
+        .range_group(AxisRef::X, [(0, 0), (1, 0)])?
+        .render()?;
+    Ok(())
+}
+
+#[test]
 fn shared_y_ticks_use_raw_positions_in_the_group_window() -> crate::Result<()> {
     use crate::coordinates::{AxisRef, AxisScale};
     let plot = Plot::scatter(

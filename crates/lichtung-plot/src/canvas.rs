@@ -4499,6 +4499,7 @@ impl Canvas {
             }
             slots.push(Some(crate::orchestrator::root::CanvasAnchor::Plot(id)));
         }
+        let groups = self.declare_windows(&mut registry.panels, &slots)?;
         crate::orchestrator::scientific_overlay::unify_canvas_temporal_axes(
             &mut registry.panels,
             &slots,
@@ -4577,7 +4578,7 @@ impl Canvas {
         }
         crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
             &mut registry.panels[panel_start..],
-        );
+        )?;
         let producers = crate::data::source::collect_source(
             slots
                 .iter()
@@ -4617,11 +4618,9 @@ impl Canvas {
             }
             panel.scope.set_render_name(scope)?;
             crate::orchestrator::scientific_overlay::sync_overlay_render_name(panel)?;
-            let grouped =
-                [AxisRef::X, AxisRef::Y].map(|axis| self.range_group_member_exists(&axis, index));
-            crate::plots::shared_x::prepare_panel_axes(panel, grouped, self.labels.is_some())?;
+            crate::plots::shared_x::prepare_panel_axes(panel, self.labels.is_some())?;
         }
-        let reconciled = self.reconcile_ranges(registry, &topology.slots)?;
+        let reconciled = ranges::reconcile_ranges(&mut registry.panels, groups)?;
         install_shared_range_topology(&mut topology, reconciled, &mut registry.panels)?;
         for slot in &topology.slots {
             if let Some(CanvasAnchor::Plot(id)) = slot {

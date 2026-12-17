@@ -2370,7 +2370,7 @@ fn emit_secondary_axis(
                                 source,
                                 sec.side(),
                                 axis_index,
-                                horiz,
+                                &opts.scale,
                                 original_facet,
                                 Some(panel_path),
                                 &slices,

@@ -4,7 +4,7 @@ const DEFAULT_RANGE_MARGIN_FRACTION: f64 = 0.05;
 const NICE_RANGE_SEED_COUNT: usize = 5;
 const NICE_STEPS: [f64; 5] = [10.0, 5.0, 2.5, 2.0, 1.0];
 
-impl super::AuthoredAxisSpec {
+impl crate::orchestrator::registration::PrimaryInput<'_> {
     /// Pad an observed physical range before combining it with other panels.
     /// Nonlinear scales expand in their own transformed coordinate space so
     /// linear padding cannot manufacture an invalid shared scientific bound.
@@ -13,8 +13,15 @@ impl super::AuthoredAxisSpec {
         observed: (f64, f64),
         axis: &str,
     ) -> crate::Result<(f64, f64)> {
-        if self.window.is_none() && self.scale.is_nonlinear() {
-            return self.scale.auto_range(observed, axis);
+        if self.spec.scale.is_nonlinear() {
+            if self.window.is_none() {
+                return self.spec.scale.auto_range(observed, axis);
+            }
+            if self.grouped {
+                // A fixed viewport suppresses padding, not the scale's domain
+                // restrictions on the observations (including clipped marks).
+                self.spec.scale.validate_observations(observed)?;
+            }
         }
         continuous_auto_range(observed, self.window.map(super::RawWindow::pair))
     }

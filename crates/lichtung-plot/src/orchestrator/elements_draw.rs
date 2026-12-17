@@ -208,7 +208,7 @@ impl AuthoredElementsSnapshot {
                                 source,
                                 *side,
                                 *index,
-                                horiz,
+                                &opts.scale,
                                 facet_cell,
                                 Some(active_panel),
                                 &slices,

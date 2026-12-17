@@ -1,83 +1,129 @@
-//! Current-level scientific domains. The panel owns its scale-aware seed;
-//! the parent selects the window before any dependent tick or mark layout.
+//! Current-level scientific domains. Explicit windows precede family preparation;
+//! fully automatic groups combine the scale-aware seeds it produces.
 
 use super::{Canvas, CanvasAnchor, PlotOccurrenceId, ReconciledCanvasRanges};
 use crate::coordinates::{AxisRef, SecondaryAxisKind};
 use crate::layout::{fit, Axis, RangeProvenance};
-use crate::orchestrator::registration::{
-    DisplayExtent, PlotRegistrationBuild, PlotRegistryBuilder,
-};
+use crate::orchestrator::registration::{CanvasAxisMember, DisplayExtent, PlotRegistrationBuild};
 use crate::orchestrator::shared_ticks::{CanvasSharedTickGroup, SharedTickPolicy};
 use crate::scales::RangeShare;
 use crate::{Error, Result};
 use std::sync::Arc;
 
+/// Resolve every declaration at this mount before preparing any marks or
+/// invoking scale functions. Automatic seeds are only available afterwards.
+pub(super) struct RangeGroup<'src> {
+    secondary: Vec<std::borrow::Cow<'src, crate::coordinates::SecondaryAxis>>,
+    members: Vec<PlotOccurrenceId>,
+    axis: AxisRef,
+    share: RangeShare,
+    ordinal: usize,
+    explicit: Option<(f64, f64)>,
+}
+
 impl Canvas {
-    pub(super) fn reconcile_ranges(
+    pub(super) fn declare_windows<'src>(
         &self,
-        registry: &mut PlotRegistryBuilder<'_>,
+        panels: &mut [PlotRegistrationBuild<'src>],
         slots: &[Option<CanvasAnchor>],
-    ) -> Result<ReconciledCanvasRanges> {
-        let mut resolved = ReconciledCanvasRanges::default();
+    ) -> Result<Vec<RangeGroup<'src>>> {
+        let mut groups = Vec::new();
         let declarations = &self.range_groups;
-        for (ordinal, (indices, &share)) in declarations
+        let x = declarations
             .x_groups
             .iter()
             .zip(&declarations.x_shares)
             .enumerate()
-        {
+            .map(|(ordinal, (indices, &share))| (ordinal, AxisRef::X, share, indices));
+        let other = declarations
+            .extra_groups
+            .iter()
+            .enumerate()
+            .map(|(ordinal, (axis, share, indices))| (ordinal, axis.clone(), *share, indices));
+        for (ordinal, axis, share, indices) in x.chain(other) {
             let members = self.range_members(slots, indices)?;
             if members.is_empty() {
                 continue;
             }
-            reconcile_primary(
-                &mut registry.panels,
-                &members,
-                0,
-                share,
-                ordinal,
-                &mut resolved.ticks,
-            )?;
-            fit::reserve_growth(&mut resolved.x_ranges, 1, "Canvas x range groups")?;
-            resolved.x_ranges.push(members);
-        }
-        // An independent secondary with no data can fall back to its primary
-        // extent. Resolve both primaries first, irrespective of declaration order.
-        for (ordinal, (axis, share, indices)) in declarations.extra_groups.iter().enumerate() {
-            if *axis != AxisRef::Y {
-                continue;
-            }
-            let members = self.range_members(slots, indices)?;
-            if members.is_empty() {
-                continue;
-            }
-            reconcile_primary(
-                &mut registry.panels,
-                &members,
-                1,
-                *share,
-                ordinal,
-                &mut resolved.ticks,
-            )?;
-            fit::reserve_growth(&mut resolved.y_ranges, 1, "Canvas y range groups")?;
-            resolved.y_ranges.push(members);
-        }
-        for (ordinal, (axis, share, indices)) in declarations.extra_groups.iter().enumerate() {
+            let mut window = NumericWindow::default();
+            let mut secondary = Vec::new();
             if matches!(axis, AxisRef::Secondary { .. }) {
-                let members = self.range_members(slots, indices)?;
-                if !members.is_empty() {
-                    reconcile_secondary(
-                        &mut registry.panels,
-                        members,
-                        axis,
-                        *share,
-                        ordinal,
-                        &mut resolved.ticks,
-                    )?;
+                fit::reserve(
+                    &mut secondary,
+                    members.len(),
+                    "Canvas secondary declarations",
+                )?;
+            }
+            for id in &members {
+                crate::operation::check()?;
+                let panel = &mut panels[id.slot];
+                let source = panel.source;
+                match &axis {
+                    AxisRef::X | AxisRef::Y => {
+                        let side = usize::from(axis == AxisRef::Y);
+                        let member = panel.canvas_axes[side].insert(CanvasAxisMember::default());
+                        if source
+                            .local_axis_overrides_spec()
+                            .iter()
+                            .any(|(target, edited, _)| {
+                                *edited == axis
+                                    && target.matches_panel(None, &panel.scope.panel_path())
+                            })
+                        {
+                            let (spec, _, visible, touched) = source.effective_primary_axis_spec(
+                                side,
+                                None,
+                                &panel.scope.panel_path(),
+                            );
+                            member.local = touched.then(|| Box::new((spec, visible)));
+                        }
+                        let spec = member.local.as_deref().map_or(
+                            [source.x_axis_spec(), source.y_axis_spec()][side],
+                            |local| &local.0,
+                        );
+                        if let Some(raw) = spec.window {
+                            if !crate::elements::overlay::plot_axis_domain_kinds(source)[side]
+                                .is_categorical()
+                            {
+                                window.configure(raw.pair(), ["x", "y"][side])?;
+                            }
+                        }
+                    }
+                    AxisRef::Secondary { index, .. } => {
+                        let sec = effective_secondary(panel, &axis, *index)?;
+                        if let Some(raw) = sec.get_options().window {
+                            window.configure(raw, "secondary")?;
+                        }
+                        secondary.push(sec);
+                    }
+                    AxisRef::Floating(_) => unreachable!("validated range group"),
                 }
             }
+            if let Some(range) = window.explicit {
+                for id in &members {
+                    let panel = &mut panels[id.slot];
+                    if matches!(axis, AxisRef::Secondary { .. }) {
+                        install_secondary(panel, &axis, range)?;
+                    } else {
+                        let side = usize::from(axis == AxisRef::Y);
+                        panel.canvas_axes[side]
+                            .as_mut()
+                            .expect("declared member")
+                            .window = Some(crate::layout::RawWindow::from_pair(range));
+                    }
+                }
+            }
+            fit::reserve_growth(&mut groups, 1, "Canvas range declarations")?;
+            groups.push(RangeGroup {
+                secondary,
+                members,
+                axis,
+                share,
+                ordinal,
+                explicit: window.explicit,
+            });
         }
-        Ok(resolved)
+        Ok(groups)
     }
 
     fn range_members(
@@ -110,6 +156,68 @@ impl Canvas {
     }
 }
 
+pub(super) fn reconcile_ranges(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    groups: Vec<RangeGroup<'_>>,
+) -> Result<ReconciledCanvasRanges> {
+    let mut resolved = ReconciledCanvasRanges::default();
+    // Secondaries with no observations can fall back to either primary.
+    for group in &groups {
+        if matches!(group.axis, AxisRef::X | AxisRef::Y) {
+            reconcile_primary(panels, group, &mut resolved.ticks)?;
+        }
+    }
+    for group in groups {
+        let target = match group.axis {
+            AxisRef::X => &mut resolved.x_ranges,
+            AxisRef::Y => &mut resolved.y_ranges,
+            _ => {
+                reconcile_secondary(panels, group, &mut resolved.ticks)?;
+                continue;
+            }
+        };
+        fit::reserve_growth(target, 1, "Canvas primary range groups")?;
+        target.push(group.members);
+    }
+    Ok(resolved)
+}
+
+fn effective_secondary<'a>(
+    panel: &PlotRegistrationBuild<'a>,
+    axis: &AxisRef,
+    index: usize,
+) -> Result<std::borrow::Cow<'a, crate::coordinates::SecondaryAxis>> {
+    let source = panel.source;
+    let base = source.get_secondary_axis_spec(axis).ok_or_else(|| {
+        Error::Data(
+            format!(
+                "canvas secondary range group for {axis:?}: panel {} has no such axis",
+                panel.scope.id.slot
+            )
+            .into(),
+        )
+    })?;
+    source.effective_secondary_axis_cow(base, index, None, &panel.scope.panel_path())
+}
+
+fn install_secondary(
+    panel: &mut PlotRegistrationBuild<'_>,
+    axis: &AxisRef,
+    range: (f64, f64),
+) -> Result<()> {
+    let entries = &mut panel.shared_secondary_ranges;
+    super::reserve_canvas_range_map(entries, 1, "Canvas secondary range entries")?;
+    entries.insert(
+        axis.clone(),
+        crate::orchestrator::assignment::SharedSecondaryRange {
+            range,
+            tick_span: None,
+            tick_group: None,
+        },
+    );
+    Ok(())
+}
+
 #[derive(Default)]
 struct NumericWindow {
     explicit: Option<(f64, f64)>,
@@ -137,12 +245,12 @@ impl NumericWindow {
 
 fn reconcile_primary(
     panels: &mut [PlotRegistrationBuild<'_>],
-    members: &[PlotOccurrenceId],
-    side: usize,
-    share: RangeShare,
-    ordinal: usize,
+    group: &RangeGroup<'_>,
     ticks: &mut Vec<Arc<CanvasSharedTickGroup>>,
 ) -> Result<()> {
+    let members = &group.members;
+    let side = usize::from(group.axis == AxisRef::Y);
+    let (share, ordinal) = (group.share, group.ordinal);
     let label = ["x", "y"][side];
     let name = ["x-axis", "y-axis"][side];
     let first = panels[members[0].slot]
@@ -152,9 +260,12 @@ fn reconcile_primary(
     let reference = &first.sources()[side];
     let temporal = reference.temporal.is_some();
     let exponent = side == 0 && first.logarithmic();
-    let mut configured = false;
+    let mut configured = group.explicit.is_some();
     let mut mixed_space = false;
-    let mut window = NumericWindow::default();
+    let mut window = NumericWindow {
+        explicit: group.explicit,
+        automatic: None,
+    };
     let mut specs = Vec::new();
     if share == RangeShare::Ticks {
         fit::reserve(&mut specs, members.len(), "Canvas primary tick specs")?;
@@ -205,12 +316,10 @@ fn reconcile_primary(
             configured |= spec.temporal_window.is_some();
             continue;
         }
-        if let Some(raw) = spec.window {
-            window.configure(raw.pair(), label)?;
-            configured = true;
-        }
         mixed_space |= exponent != (side == 0 && axes.logarithmic());
-        window.include(axes.ranges()[side]);
+        if !configured {
+            window.include(axes.ranges()[side]);
+        }
     }
     // Forest automatic seeds are mathematical exponents; never invent raw
     // endpoints by inverting rounded logs. An authored raw Domain is lossless.
@@ -273,11 +382,6 @@ fn install_primary(
                 upper: range.1,
             });
         }
-        axes.sources_mut()[side]
-            .canvas
-            .as_mut()
-            .expect("group member")
-            .window = window.explicit.map(crate::layout::RawWindow::from_pair);
         axes.sources_mut()[side].base_provenance = if configured {
             RangeProvenance::Configured
         } else {
@@ -320,42 +424,35 @@ fn primary_policy(
 
 fn reconcile_secondary(
     panels: &mut [PlotRegistrationBuild<'_>],
-    members: Vec<PlotOccurrenceId>,
-    axis: &AxisRef,
-    share: RangeShare,
-    ordinal: usize,
+    group: RangeGroup<'_>,
     ticks: &mut Vec<Arc<CanvasSharedTickGroup>>,
 ) -> Result<()> {
-    let AxisRef::Secondary { side, index } = axis else {
+    let RangeGroup {
+        members,
+        ref axis,
+        secondary: declarations,
+        share,
+        ordinal,
+        explicit,
+    } = group;
+    let AxisRef::Secondary { side, .. } = axis else {
         unreachable!()
     };
     let primary = usize::from(!side.is_horizontal());
-    let mut declarations: Vec<std::borrow::Cow<'_, crate::coordinates::SecondaryAxis>> = Vec::new();
-    fit::reserve(
-        &mut declarations,
-        members.len(),
-        "Canvas secondary declarations",
-    )?;
-    let mut window = NumericWindow::default();
+    let mut window = NumericWindow {
+        explicit,
+        automatic: None,
+    };
     let context = format!("canvas secondary range group for {axis:?}");
-    for id in &members {
+    let first = &declarations[0];
+    for (id, sec) in members.iter().zip(&declarations) {
         crate::operation::check()?;
-        let panel = &panels[id.slot];
-        let source = panel.source;
-        let base = source.get_secondary_axis_spec(axis).ok_or_else(|| {
-            Error::Data(format!("{context}: panel {} has no such axis", id.slot).into())
-        })?;
-        let sec =
-            source.effective_secondary_axis_cow(base, *index, None, &panel.scope.panel_path())?;
-        if let Some(first) = declarations.first() {
-            crate::scales::resolve::validate_secondary_axes_compatible(
-                first,
-                &sec,
-                share == RangeShare::Ticks,
-            )?;
-        }
-        window.include_secondary(panel, axis, primary, &sec, &context)?;
-        declarations.push(sec);
+        crate::scales::resolve::validate_secondary_axes_compatible(
+            first,
+            sec,
+            share == RangeShare::Ticks,
+        )?;
+        window.include_secondary(&panels[id.slot], axis, primary, sec, &context)?;
     }
     let range = window.secondary_range(&declarations, &context)?;
     let policy = if share == RangeShare::Ticks {
@@ -393,17 +490,10 @@ fn reconcile_secondary(
             sec.validate_numeric_ticks(range, &context)?;
         }
     }
-    for id in &members {
-        let entries = &mut panels[id.slot].shared_secondary_ranges;
-        super::reserve_canvas_range_map(entries, 1, "Canvas secondary range entries")?;
-        entries.insert(
-            axis.clone(),
-            crate::orchestrator::assignment::SharedSecondaryRange {
-                range,
-                tick_span: None,
-                tick_group: None,
-            },
-        );
+    if explicit.is_none() {
+        for id in &members {
+            install_secondary(&mut panels[id.slot], axis, range)?;
+        }
     }
     if let Some(policy) = policy {
         fit::reserve_growth(ticks, 1, "Canvas secondary tick groups")?;
@@ -468,9 +558,7 @@ impl NumericWindow {
                 ));
             }
             self.include(temporal.display_extent()?);
-        } else if let Some(raw) = opts.window {
-            self.configure(raw, "secondary")?;
-        } else {
+        } else if self.explicit.is_none() {
             match sec.kind() {
                 SecondaryAxisKind::Independent => self.include(
                     panel

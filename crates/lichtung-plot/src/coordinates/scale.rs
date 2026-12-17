@@ -561,6 +561,16 @@ impl AxisScale {
         Ok((flo, fhi))
     }
 
+    /// Check the observed extrema without inferring a display interval or
+    /// probing an inverse outside a configured calibration.
+    pub(crate) fn validate_observations(&self, (lo, hi): (f64, f64)) -> Result<()> {
+        self.forward(lo)?;
+        if hi > lo {
+            self.forward(hi)?;
+        }
+        Ok(())
+    }
+
     /// Compute padded auto-range in raw data units by applying a 5% margin in scale space,
     /// guaranteeing logarithmic/logit bounds remain strictly inside the valid domain.
     pub(crate) fn auto_range(&self, observed: (f64, f64), axis: &str) -> Result<(f64, f64)> {

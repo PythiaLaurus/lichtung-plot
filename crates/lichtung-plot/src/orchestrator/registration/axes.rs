@@ -269,6 +269,31 @@ pub(crate) struct CanvasAxisMember {
     pub(crate) local: Option<Box<(AuthoredAxisSpec, bool)>>,
 }
 
+/// Family preparation borrows the effective declaration; an inherited window
+/// does not require cloning its exact ticks, breaks or formatting callbacks.
+#[derive(Clone, Copy)]
+pub(crate) struct PrimaryInput<'a> {
+    pub(crate) spec: &'a AuthoredAxisSpec,
+    pub(crate) grouped: bool,
+    pub(crate) window: Option<crate::layout::RawWindow>,
+}
+
+impl<'a> PrimaryInput<'a> {
+    pub(crate) fn new(
+        authored: &'a AuthoredAxisSpec,
+        member: Option<&'a CanvasAxisMember>,
+    ) -> Self {
+        let spec = member
+            .and_then(|m| m.local.as_deref())
+            .map_or(authored, |local| &local.0);
+        Self {
+            spec,
+            grouped: member.is_some(),
+            window: member.and_then(|m| m.window).or(spec.window),
+        }
+    }
+}
+
 impl PreparedAxisSource {
     pub(crate) fn tick_group(
         &self,

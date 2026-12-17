@@ -315,6 +315,8 @@ pub(crate) struct FacetAxisSources<'a> {
 /// A borrowed semantic plot view, optionally restricted to selected source rows.
 #[derive(Clone, Copy)]
 pub(crate) struct PlotData<'src, 'op> {
+    pub(crate) canvas_axes:
+        Option<&'op [Option<crate::orchestrator::registration::CanvasAxisMember>; 2]>,
     source: &'src crate::builder::PlotDescription,
     rows: Option<&'op [usize]>,
     diagnostic_rows: DiagnosticRows<'src, 'op>,
@@ -353,6 +355,7 @@ impl<'src, 'op> PlotData<'src, 'op> {
             |(rows, diagnostic_rows)| (Some(rows), DiagnosticRows::Selected(diagnostic_rows)),
         );
         Ok(Self {
+            canvas_axes: None,
             source,
             rows,
             diagnostic_rows,
@@ -361,6 +364,16 @@ impl<'src, 'op> PlotData<'src, 'op> {
             operation,
             row_source,
         })
+    }
+
+    pub(crate) fn primary_input(
+        &self,
+        side: usize,
+    ) -> crate::orchestrator::registration::PrimaryInput<'_> {
+        crate::orchestrator::registration::PrimaryInput::new(
+            [self.source.x_axis_spec(), self.source.y_axis_spec()][side],
+            self.canvas_axes.and_then(|axes| axes[side].as_ref()),
+        )
     }
 
     pub(crate) const fn numeric_facet(self) -> Option<&'op crate::layout::FacetCell> {
