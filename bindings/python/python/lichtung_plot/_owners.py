@@ -876,6 +876,15 @@ class Plot(_Handle):
         self._owner.aspect(aspect)
         return self
 
+    def facet_shrink(self: _P, shrink: bool) -> _P:
+        """Train automatic position ranges on outputs/geometry or raw samples."""
+        self._owner.facet_shrink(shrink)
+        return self
+
+    def get_facet_shrink(self) -> bool | None:
+        """Return the declared position-training policy, or None for family defaults."""
+        return self._owner.get_facet_shrink()
+
     def secondary_axis(self: _P, axis: SecondaryAxis) -> _P:
         self._owner.secondary_axis(axis)
         return self
@@ -1773,6 +1782,9 @@ class _Facet(_Handle):
     ) -> _H:
         self._owner.facet_space(space)
         return self
+
+    def get_facet_space(self) -> Literal["equal", "by_x_span", "by_y_span", "by_both"]:
+        return self._owner.get_facet_space()
 
     def facet_axes(
         self: _H,
@@ -4904,6 +4916,16 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
     ) -> Faceted:
         self._owner.facet_axes(mode, labels=labels)
         return self
+
+    def facet_space(
+        self,
+        space: Literal["equal", "by_x_span", "by_y_span", "by_both"],
+    ) -> Faceted:
+        self._owner.facet_space(space)
+        return self
+
+    def get_facet_space(self) -> Literal["equal", "by_x_span", "by_y_span", "by_both"]:
+        return self._owner.get_facet_space()
 
     def facet_scales(
         self, scales: Literal["fixed", "free_x", "free_y", "free"],

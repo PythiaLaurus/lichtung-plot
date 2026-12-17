@@ -3490,6 +3490,37 @@ owner_api! {
         })
     }
 
+    fn get_facet_space(&self) -> PyResult<String> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let space = read_generation!(
+            native.as_ref(),
+            [Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath,
+             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
+             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
+             Beeswarm, Waterfall, Drawing],
+            get_facet
+        )
+        .ok_or_else(|| {
+            PyTypeError::new_err("this exact plot family does not support that operation")
+        })?
+        .ok_or_else(|| crate::data_error("select a facet layout before reading its space"))?
+        .get_space();
+        Ok(input::facet_space_name(space).to_owned())
+    }
+
+    fn facet_shrink(slf: &Bound<'_, Self>, shrink: &Bound<'_, PyAny>) -> PyResult<()> {
+        let shrink = input::facet_shrink_bool(shrink)?;
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.facet_shrink(shrink))
+        })
+    }
+
+    fn get_facet_shrink(&self) -> PyResult<Option<bool>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_facet_shrink()))
+    }
+
     #[pyo3(signature = (mode, labels = None))]
     fn facet_axes(slf: &Bound<'_, Self>, mode: &str, labels: Option<&str>) -> PyResult<()> {
         let axes = input::facet_axes_mode(mode, labels)?;

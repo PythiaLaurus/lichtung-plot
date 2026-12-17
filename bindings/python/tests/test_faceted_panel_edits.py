@@ -102,6 +102,55 @@ def test_facet_space_and_axes_combined_semantics():
         lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).facet_space("equal")
 
 
+def test_faceted_facet_space_and_plot_getter_readback():
+    plot = _panel_grid()
+    assert plot.get_facet_space() == "equal"
+    assert plot.facet_space("by_x_span") is plot
+    assert plot.get_facet_space() == "by_x_span"
+    with pytest.raises(ValueError, match="facet_space"):
+        plot.facet_space("invalid")
+    assert plot.get_facet_space() == "by_x_span"
+
+    faceted = lp.facet_series(
+        [("A", _line()), ("B", _line())], layout=FacetLayout.row(),
+    )
+    assert faceted.get_facet_space() == "equal"
+    assert faceted.facet_space("by_both") is faceted
+    assert faceted.get_facet_space() == "by_both"
+    copied = faceted.copy()
+    faceted.facet_space("equal")
+    assert faceted.get_facet_space() == "equal"
+    assert copied.get_facet_space() == "by_both"
+    with pytest.raises(ValueError, match="facet_space"):
+        faceted.facet_space("invalid")
+    assert faceted.get_facet_space() == "equal"
+    with pytest.raises(lp.DataError):
+        lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).get_facet_space()
+
+
+def test_plot_facet_shrink_strict_bool_and_tristate_readback():
+    plot = _line()
+    assert plot.get_facet_shrink() is None
+    assert plot.facet_shrink(True) is plot
+    assert plot.get_facet_shrink() is True
+    assert plot.copy().get_facet_shrink() is True
+    assert plot.facet_shrink(False) is plot
+    assert plot.get_facet_shrink() is False
+
+    calls = []
+
+    class Truthy:
+        def __bool__(self):
+            calls.append(True)
+            return True
+
+    for value in (1, 0, "true", None, Truthy()):
+        with pytest.raises(TypeError, match="bool"):
+            plot.facet_shrink(value)
+        assert plot.get_facet_shrink() is False
+    assert not calls
+
+
 def test_faceted_axis_in_callbacks_secondary_replacement_and_panel_isolation():
     calls = []
     def format_tick(ctx):

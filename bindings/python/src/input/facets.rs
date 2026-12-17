@@ -10,7 +10,7 @@ use lichtung_plot_polars as pl;
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
-    types::{PyByteArray, PyBytes, PyIterator, PyString},
+    types::{PyBool, PyByteArray, PyBytes, PyIterator, PyString},
     PyErr,
 };
 
@@ -374,6 +374,23 @@ pub(crate) fn facet_space_mode(space: &str) -> PyResult<FacetSpace> {
             "facet_space must be 'equal', 'by_x_span', 'by_y_span', or 'by_both'; got {other:?}"
         ))),
     }
+}
+
+pub(crate) const fn facet_space_name(space: FacetSpace) -> &'static str {
+    match space {
+        FacetSpace::Equal => "equal",
+        FacetSpace::ByXSpan => "by_x_span",
+        FacetSpace::ByYSpan => "by_y_span",
+        FacetSpace::ByBoth => "by_both",
+    }
+}
+
+/// Accept only an exact Python bool for position-training selection.
+pub(crate) fn facet_shrink_bool(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if !value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err("facet_shrink expects a bool"));
+    }
+    Ok(value.cast::<PyBool>()?.is_true())
 }
 
 pub(crate) fn facet_scales<K: kind::Facet>(

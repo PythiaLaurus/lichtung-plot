@@ -1648,6 +1648,16 @@ impl PyFacetedOwner {
         })
     }
 
+    fn facet_space(slf: &Bound<'_, Self>, space: &str) -> PyResult<()> {
+        let space = input::facet_space_mode(space)?;
+        Self::update(slf, |native| Ok(native.facet_space(space)))
+    }
+
+    fn get_facet_space(&self) -> PyResult<String> {
+        let native = self.current_native()?;
+        Ok(input::facet_space_name(native.get_facet_space()).to_owned())
+    }
+
     #[pyo3(signature = (mode, labels = None))]
     fn facet_axes(slf: &Bound<'_, Self>, mode: &str, labels: Option<&str>) -> PyResult<()> {
         let axes = input::facet_axes_mode(mode, labels)?;

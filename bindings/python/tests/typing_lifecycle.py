@@ -984,6 +984,8 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     selection = faceted.select_panels(row="A", margins=False)
     assert_type(selection, PanelSelection)
     assert_type(faceted.theme_in(Theme.science(), target=selection), Faceted)
+    assert_type(faceted.facet_space("by_y_span"), Faceted)
+    assert_type(faceted.get_facet_space(), Literal["equal", "by_x_span", "by_y_span", "by_both"])
     assert_type(faceted.facet_axes("all"), Faceted)
     assert_type(faceted.facet_axes("outer", labels="outer"), Faceted)
     assert_type(faceted.axis_in("x", target=selection, title="x"), Faceted)
@@ -1039,6 +1041,9 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(facet_line.inset(line, rect=(0.0, 0.0, 0.5, 0.5), facet="A"), Line)
     assert_type(facet_line.inset(line, rect=(0.0, 0.0, 0.5, 0.5), target=line_selection), Line)
     assert_type(facet_line.facet_space("by_x_span"), Line)
+    assert_type(facet_line.get_facet_space(), Literal["equal", "by_x_span", "by_y_span", "by_both"])
+    assert_type(facet_line.facet_shrink(False), Line)
+    assert_type(facet_line.get_facet_shrink(), bool | None)
     assert_type(facet_line.facet_axes("outer", labels="outer"), Line)
     assert_type(facet_line.get_theme_in(PanelPath.root().facet("A")), Theme | None)
     path = PanelPath.root().facet("B")
@@ -1066,8 +1071,10 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(faceted.pixels_into(bytearray(16), width=2, height=2), None)
     facet_series([("A", line)], layout="row")  # type: ignore[arg-type]
     FacetLayout.wrap(columns="2")  # type: ignore[arg-type]
-    faceted.facet_space("equal")  # type: ignore[attr-defined]
+    faceted.facet_space("bad")  # type: ignore[arg-type]
+    faceted.facet_shrink(True)  # type: ignore[attr-defined]
     faceted.facet_axes("bad")  # type: ignore[arg-type]
     facet_line.facet_space("bad")  # type: ignore[arg-type]
+    facet_line.facet_shrink(1)  # type: ignore[arg-type]
     facet_line.facet_axes("bad")  # type: ignore[arg-type]
     PanelSelection()  # type: ignore[call-arg]
