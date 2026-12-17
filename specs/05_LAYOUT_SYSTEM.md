@@ -2788,9 +2788,10 @@ alongside existing numeric/text/guide feedback.
 FirstColumnPerRow resolves occupancy into distinct row-band owners, visits a band
 once, and requires every participating Plot to cover the identical row interval.
 Missing/TextPanel peers or unequal vertical footprints refuse before fonts; equal
-visible names cannot replace full raw/order/policy identity. Coordinate range groups
-name anchors only. `range_group(axis, panels)` shares the scientific domain
-of actual Plot occurrences on primary X/Y and compatible secondary axes.
+visible names cannot replace full raw/order/policy identity. Coordinate range
+groups address anchors or complete `PanelPath` occurrences.
+`range_group(axis, panels)` shares the scientific domain of actual Plot
+occurrences on primary X/Y and compatible secondary axes.
 Applicable gutter alignment stays local to each set of sibling tracks.
 Fully automatic members union their
 automatic expansions in raw scientific units; consistent explicit numeric or
@@ -3387,16 +3388,25 @@ data; projecting a new requested point evaluates only the necessary frozen
 transforms once.
 
 Each Canvas owns its `range_group` and `range_group_with` declarations.
-A name or cell is local to that level. Rust `PanelPath` members can descend
-through any number of Grid, Split and Free mounts, including spanning anchors,
-to a configured Plot. Resolve the path relative to the declaring mount, using
-the same occurrence traversal as `scale_group`. Aliases identify one member.
-Reject a path ending on a container, a covered cell, or a second claim on
-the same occurrence and axis, including an ancestor claiming a descendant's
-grouped axis. An axis clear affects only groups declared by the receiver.
-Stable Free identities survive reordering and unrelated removals. Reject
-removal or replacement of a mount or Plot required by an explicit tree group
-before changing any placement, even when the replacement has identical names.
+A name or cell is local to that level. Complete `PanelPath` members in Rust and
+Python can descend through any number of Grid, Split and Free mounts, including
+spanning anchors, to a configured Plot. Resolve the path relative to the
+declaring mount, using the same occurrence traversal as `scale_group`. Aliases
+identify one member. Reject a path ending on a container, a covered cell, or a
+second claim on the same occurrence and axis, including an ancestor claiming a
+descendant's grouped axis. An axis clear affects only groups declared by the
+receiver. Stable Free identities survive reordering and unrelated removals.
+Reject removal or replacement of a mount or Plot required by an explicit tree
+group before changing any placement, even when the replacement has identical
+names.
+
+Python exposes `Canvas.range_group(axis, panels, *, mode="domain")` and
+`clear_range_group(axis=None)`, returning the same Canvas on success. It accepts
+direct names, `(row, column)` anchors and canonical `PanelPath` selectors;
+`mode="ticks"` selects `RangeShare::Ticks` and omitting `axis` clears every axis
+on that receiver. Python converts the selector batch before borrowing the native
+owner, so original exceptions propagate and failed declarations or clears commit
+nothing.
 
 Register all participating occurrences before coordinating effective explicit
 windows, pooling exact time bounds and preparing scale-aware automatic seeds.

@@ -367,17 +367,18 @@ geometry rejects them at runtime. Already faceted plots cannot be Canvas childre
 Matrix remains standalone native. Canvas retains explicit row-major topology,
 empty/trailing cells and spans, and does not compact scientific absence.
 
-Canvas `range_group(axis, panels)` (Python `range_group(axis, panels)`)
-shares scientific domains on primary X/Y,
-independent secondary axes and compatible converted axes. A name or cell
-selects a direct anchor of the declaring Canvas. In Rust a complete `PanelPath`
-can descend through nested Grid, Split and Free anchors to a Plot. Resolve
-names and cells to the same actual occurrence, separately for each mount.
-Reject covered cells, unknown names, container endpoints, duplicate members
-and overlapping groups on the same axis, including claims by different levels.
-Direct coordinate groups may precede placement; final members must be anchors.
-Resolve effective declarations across all participating levels before local
-automatic expansion or temporal conversion. Fully automatic continuous or
+Canvas `range_group(axis, panels)` (Python
+`range_group(axis, panels, *, mode="domain")`) shares scientific domains on
+primary X/Y, independent secondary axes and compatible converted axes. A name
+or cell selects a direct anchor of the declaring Canvas. A complete `PanelPath`
+can descend through nested Grid, Split and Free anchors to a Plot in both Rust
+and Python. Resolve names and cells to the same actual occurrence, separately
+for each mount. Reject covered cells, unknown names, container endpoints,
+duplicate members and overlapping groups on the same axis, including claims by
+different levels. Direct coordinate groups may precede placement; final members
+must be anchors. Python `mode="ticks"` selects `RangeShare::Ticks`. Resolve
+effective declarations across all participating levels before local automatic
+expansion or temporal conversion. Fully automatic continuous or
 temporal members union their scale-aware automatic domains in raw scientific
 units. Consistent explicit windows take priority over automatic members and
 conflicting explicit windows reject with a clear diagnostic before callbacks.

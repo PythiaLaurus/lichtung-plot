@@ -159,6 +159,28 @@ Alignment changes geometry only, leaving domains, ticks and labels independent;
 Python performs argument conversion before borrowing the owner so re-entrant
 edits are retained and failed batches commit nothing.
 
+`Canvas.range_group(axis, panels, *, mode="domain")` shares a scientific axis
+across plots and returns the same Canvas. `axis` accepts `"x"`, `"y"` or an
+`AxisRef` for a primary or compatible secondary axis, and `panels` accepts an
+iterable of direct names, `(row, column)` anchors or canonical `PanelPath`
+selectors. A complete `PanelPath` may descend through nested Grid, Split and
+Free mounts to a Plot; repeated mounts and nested levels stay independent unless
+explicitly grouped, and aliases to one occurrence reject. Direct anchors may
+precede placement, but final members must be configured Plots. `mode="domain"`
+shares one raw scientific window while each member keeps its own transform,
+direction and ticks, with consistent explicit windows taking priority.
+`mode="ticks"` additionally requires compatible scales, breaks, direction, units
+and temporal display zones and shares major/minor tick positions and formatting
+from one plan at the tightest actual plot-area span; explicit tick declarations
+combine or conflict before callbacks. `clear_range_group(axis=None)` returns the
+same Canvas and removes only groups declared by that receiver, keeping other
+axes and nested Canvas declarations intact. Removing or replacing a mount or
+Plot required by a tree group rejects atomically. Invalid range-group
+declarations (axes, modes, selectors, duplicate members, overlapping groups,
+covered cells and container endpoints) reject without changing the Canvas;
+Python converts the selector batch before borrowing the owner, so original
+exceptions propagate and failed calls commit nothing.
+
 `Canvas.free()` creates a gridless canvas; place panels with
 `panel(item, *, rect, name=None)` using a bare fractional
 `(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
@@ -560,7 +582,8 @@ policies without changing the bound observations.
 
 Family configuration includes native category order, scales, bins, guides, statuses,
 color policies and complete Text attachments. Canvas also supports headers,
-single-cell text panels, panel-title alignment and native range groups.
+single-cell text panels, panel-title alignment and native range groups,
+including nested `PanelPath` members and shared ticks.
 `examples/scientific_composition.py` combines wide Line data, supplied Bar intervals,
 explicitly unavailable Forest estimates and annotated/highlighted Heatmap cells.
 Its synthetic values and supplied bounds are illustrative, not inferential results.

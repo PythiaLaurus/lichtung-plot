@@ -11,7 +11,7 @@ FacetSpec::row／column／grid／wrap 附着完整布局，wrap 要求正列数�
 Canvas::grid 声明按行优先的拓扑。`panel` 消费精确 Plot，在异构存储边界擦除标记，
 但不弱化验证。`panel_span(row,column,row_span,column_span,plot)` 拥有一个正矩形，
 锚位于左上角。覆盖的槽位只是被占用，不是额外生产者。Plot／TextPanel 无论插入顺序
-如何，严格插入遇到重叠都会失败；范围组引用锚位置。
+如何，严格插入遇到重叠都会失败；范围组选择本级锚位置或完整 `PanelPath` 图。
 
 `set_panel(row,column,plot)` 和 `set_panel_span(...)` 明确覆盖区域。所有相交的 Plot／
 TextPanel 都被整体移除，即使只重叠其非锚单元；旧占用的全部单元都释放，包括新矩形
@@ -37,10 +37,15 @@ Canvas 根依次选择显式主题、捕获的本地缺省或 Publication。没�
 ```
 
 Python 用 `range_group("x", ["overview", "detail"])`，Rust 用
-`range_group(AxisRef::X, ["overview", "detail"])` 共享两个具名图的自动连续横轴范围。
-也可直接传数字锚点对。各板保留自己的刻度生成及格式化选择。
-Shared 图例保留原始身份／画笔兼容要求，使用 Canvas 的组合策略；alias 或样式冲突
-会报错，不作启发式合并，参见[主题](#themes)。
+`range_group(AxisRef::X, ["overview", "detail"])`，共享两个具名图的自动连续横轴范围。
+坐标对同样选择本级的网格锚点，完整 `PanelPath` 在两种语言中都可穿过嵌套的
+Grid／Split／Free 挂载点指向 Plot；同一子图重复挂载时各次挂载保持独立，除非显式共同入组。
+Python `mode="ticks"`（Rust `range_group_with(..., RangeShare::Ticks)`）还共享主／次刻度
+位置与格式；默认域共享保留各板自己的刻度生成及格式化选择。一致的显式窗口优先，冲突的
+窗口或不兼容的刻度声明在回调前报错。Python `clear_range_group(axis=None)`（Rust
+`clear_range_group`／`clear_range_groups`）只作用于该 Canvas 层级声明的范围组；移除或
+替换被范围组依赖的挂载会原子失败。Shared 图例保留原始身份／画笔兼容要求，使用 Canvas
+的组合策略；alias 或样式冲突会报错，不作启发式合并，参见[主题](#themes)。
 
 Python 用 `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")`，
 Rust 用 `Canvas::align(AxisRef::X, ["upper", "lower"])?`，对齐同一 Canvas 层级上直接

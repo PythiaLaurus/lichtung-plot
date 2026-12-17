@@ -256,7 +256,9 @@ Rust 使用 `point_alpha_label_format(f)` 或
 自适应精度对完整语义集合统一确定，
 不是为每个标签适配尺寸而单独选择。生成轴遇到文本碰撞可尝试另一完整来源，固定
 数值标签则可以重复。Forest Log10 格式化认证的数学幂，而不是舍入过的物理 f64 幂。
-Shared 图例要求完整策略相等，并对合并域统一格式化；共享范围本身不强制刻度一致。
+Shared 图例要求完整策略相等，并对合并域统一格式化；仅共享域的范围组（默认
+`mode="domain"`／`RangeShare::Domain`）不强制刻度一致，`mode="ticks"`／
+`RangeShare::Ticks` 另共享刻度位置与格式。
 
 参见[数值策略讲解](#numeric-policies)及
 [NumericFormat API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.NumericFormat.html)。

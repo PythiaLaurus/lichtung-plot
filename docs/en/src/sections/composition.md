@@ -13,7 +13,7 @@ Canvas::grid creates declared row-major topology. `panel` consumes an exact Plot
 and erases its marker at heterogeneous storage, without weakening validation.
 `panel_span(row,column,row_span,column_span,plot)` owns one positive rectangle,
 anchored at its top-left. Covered slots are occupied, not additional producers.
-Strict insertion rejects Plot/TextPanel overlap in either order; range groups name anchors.
+Strict insertion rejects Plot/TextPanel overlap in either order; range groups select local anchors or complete `PanelPath` plots.
 
 `set_panel(row,column,plot)` and `set_panel_span(...)` explicitly overwrite a
 region. Every intersecting Plot/TextPanel is removed as a whole, even if only a
@@ -47,10 +47,19 @@ chrome use Canvas appearance, while scientific child marks/axes use Plot appeara
 Use `range_group("x", ["overview", "detail"])` in Python, or
 `range_group(AxisRef::X, ["overview", "detail"])` in Rust, to share the automatic
 continuous horizontal domain of two named plots. Coordinate pairs also select
-the declared grid anchors. Shared ranges retain individual tick-generation and
-formatting choices. Shared guides retain raw
-identity/paint compatibility and use Canvas composition; conflicting aliases or
-styles fail rather than being merged heuristically. See [themes](#themes).
+the declaring level's grid anchors, and a complete `PanelPath` can descend
+through nested Grid, Split and Free mounts to a Plot in both languages; repeated
+mounts stay independent unless explicitly grouped. Python `mode="ticks"`
+(`range_group_with(..., RangeShare::Ticks)` in Rust) also shares major/minor tick
+positions and formatting, while the default domain share retains each panel's
+tick generation and formatting choices. Consistent explicit windows take
+priority, and conflicting windows or incompatible tick declarations reject
+before callbacks. Python `clear_range_group(axis=None)` (Rust
+`clear_range_group` / `clear_range_groups`) affects only groups declared by that
+Canvas level; removing or replacing a dependent mount fails atomically. Shared
+guides retain raw identity/paint compatibility and use Canvas composition;
+conflicting aliases or styles fail rather than being merged heuristically. See
+[themes](#themes).
 
 Use `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")` in
 Python, or `Canvas::align(AxisRef::X, ["upper", "lower"])?` in Rust, to align

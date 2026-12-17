@@ -295,7 +295,9 @@ Adaptive precision is uniform over the complete semantic set, not chosen
 per label to fit. Generated axes may try a different full source on text collision;
 fixed value labels may repeat. Forest Log10 formats certified mathematical powers,
 not rounded physical f64 powers. Shared guides require equal complete policies and
-format their merged domain; shared ranges alone do not force identical ticks.
+format their merged domain; domain-only range groups (`mode="domain"` /
+`RangeShare::Domain`) do not force identical ticks, while `mode="ticks"` /
+`RangeShare::Ticks` also shares tick positions and formatting.
 
 See the [numeric walkthrough](#numeric-policies) and
 [NumericFormat API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.NumericFormat.html).

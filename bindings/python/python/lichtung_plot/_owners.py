@@ -4531,10 +4531,18 @@ class Canvas:
         *,
         mode: Literal["domain", "ticks"] = "domain",
     ) -> Canvas:
-        """Share an axis domain across direct panels of this canvas.
+        """Share a scientific axis across direct anchors or nested ``PanelPath`` plots.
 
-        A consistent explicit window takes precedence over automatic ranges.
-        With ``mode="ticks"``, panels also share tick positions and formatting.
+        ``panels`` accepts an iterable of local names, ``(row, column)``
+        anchors or canonical ``PanelPath`` selectors; complete paths can
+        descend through nested Grid, Split and Free mounts and repeated mounts
+        stay independent unless explicitly grouped. ``mode="domain"`` shares one
+        raw scientific window while each member retains its transform, direction
+        and ticks; consistent explicit windows take priority. ``mode="ticks"``
+        also requires compatible scales, breaks, direction, units and temporal
+        display zones and shares major/minor tick positions and formatting.
+        Conflicting explicit windows or tick declarations reject before
+        callbacks; failed declarations commit nothing.
         """
         self._owner.range_group(axis, panels, mode=mode)
         return self
@@ -4589,7 +4597,11 @@ class Canvas:
         return self
 
     def clear_range_group(self, axis: Literal["x", "y"] | AxisRef | None = None) -> Canvas:
-        """Remove Canvas range groups for `axis`, or all when axis is None."""
+        """Remove range groups declared by this Canvas for ``axis``, or all when None.
+
+        Other axes and nested Canvas declarations are unaffected; invalid axes
+        and failed clears leave this Canvas unchanged.
+        """
         self._owner.clear_range_group(axis)
         return self
 
