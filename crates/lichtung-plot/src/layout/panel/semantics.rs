@@ -153,6 +153,7 @@ pub(crate) struct CoordinateLayoutInputs {
     tick_layouts: [Option<crate::text::TextLayout>; 2],
     pub(crate) axes: crate::theme::AxisTheme,
     pub(crate) tick_label: crate::theme::TextTheme,
+    pub(crate) minor_label_size: f64,
     pub(crate) axis_title: crate::theme::TextTheme,
     preferred_aspect: [u8; 2],
 }
@@ -176,6 +177,7 @@ impl CoordinateLayoutInputs {
             axes: theme.axes.clone(),
             tick_layouts: theme.text_layouts.ticks.clone(),
             tick_label: retain(&theme.typography.axes.tick_label)?,
+            minor_label_size: (theme.typography.axes.tick_label.font_size * 0.8).max(6.),
             axis_title: retain(&theme.typography.axes.axis_title)?,
             preferred_aspect: [4, 3],
         })

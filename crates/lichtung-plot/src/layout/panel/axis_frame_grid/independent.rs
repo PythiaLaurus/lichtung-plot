@@ -1103,7 +1103,17 @@ impl AxisSource {
         endpoint_overhang: bool,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
-        let standard = self.layout_inputs(theme)?;
+        let rail = matches!(
+            owner.steps().last(),
+            Some(crate::layout::PanelStep::ComponentRail(_))
+        );
+        let mut standard = self.layout_inputs(theme)?;
+        if rail && matches!(reference, AxisRef::Secondary { .. }) {
+            standard.minor_label_size =
+                crate::orchestrator::coordinates_extras::secondary_minor_size(
+                    standard.tick_label.font_size,
+                );
+        }
         let style = standard
             .axes
             .get_frame()
@@ -1116,7 +1126,7 @@ impl AxisSource {
             &standard,
             scope,
             minor_scaled,
-            endpoint_overhang,
+            endpoint_overhang || rail,
             None,
         )?;
         // Discontinuities belong to this spine, even with tick strokes off.

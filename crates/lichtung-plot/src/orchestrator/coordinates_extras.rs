@@ -1398,6 +1398,32 @@ fn solid_line(color: Color, width: f32) -> LineStyle {
     }
 }
 
+const SECONDARY_MAJOR_SCALE: f64 = 0.78;
+const SECONDARY_MINOR_SCALE: f64 = 0.72;
+
+/// An attached ruler uses the source axis's effective text roles. Generated
+/// time labels use the full tick role; exact and numeric labels use the
+/// compact secondary role. Neither inherits the primary tick layout.
+pub(crate) fn secondary_rail_theme(
+    supplier: &PlotRegistration<'_>,
+    secondary: &crate::coordinates::SecondaryAxis,
+    index: usize,
+) -> Result<ResolvedTheme> {
+    let theme = &supplier.appearance;
+    let time = titles::generated_time(supplier, secondary, index);
+    let mut local = theme.clone();
+    local.typography.axes.axis_title = titles::role(theme, time)?;
+    if !time {
+        local.typography.axes.tick_label = label_style(theme, SECONDARY_MAJOR_SCALE)?;
+    }
+    local.text_layouts.ticks = [None, None];
+    Ok(local)
+}
+
+pub(crate) fn secondary_minor_size(major_size: f64) -> f64 {
+    (major_size * SECONDARY_MINOR_SCALE / SECONDARY_MAJOR_SCALE).max(6.)
+}
+
 fn label_style(theme: &ResolvedTheme, scale_factor: f64) -> Result<crate::theme::TextTheme> {
     let mut style = theme.typography.axes.tick_label.try_copy()?;
     style.font_size = (style.font_size * scale_factor).max(6.0);
@@ -1707,7 +1733,8 @@ fn generate_major_ticks_for_axis(
         tick_request.explanation_role = Some(&explanation_role);
         let mut scaled_appearance = request.theme.clone();
         scaled_appearance.typography.axes.tick_label.font_size =
-            (scaled_appearance.typography.axes.tick_label.font_size * 0.78).max(6.0);
+            (scaled_appearance.typography.axes.tick_label.font_size * SECONDARY_MAJOR_SCALE)
+                .max(6.0);
         let scaled_request = TextRequestContext {
             theme: &scaled_appearance,
             ..*request
@@ -2743,7 +2770,7 @@ fn emit_secondary_axis(
             tick.position = coord;
         }
         let mut local = request.theme.clone();
-        local.typography.axes.tick_label = label_style(theme, 0.78)?;
+        local.typography.axes.tick_label = label_style(theme, SECONDARY_MAJOR_SCALE)?;
         local.text_layouts.ticks = [None, None];
         let local_request = TextRequestContext {
             theme: &local,
@@ -3005,9 +3032,16 @@ fn emit_secondary_axis(
         snap.unclipped_lines
             .push((vec![p0, p1], spine_style.clone()));
 
-        if let Some(mut placed) =
-            plan_label(request, theme, scope, label, 0.78, lbl_pt, anchor, 0.0)?
-        {
+        if let Some(mut placed) = plan_label(
+            request,
+            theme,
+            scope,
+            label,
+            SECONDARY_MAJOR_SCALE,
+            lbl_pt,
+            anchor,
+            0.0,
+        )? {
             if horiz {
                 clamp_placed_text(
                     &mut placed,
@@ -3193,9 +3227,16 @@ fn emit_secondary_axis(
                         },
                     )
                 };
-                if let Some(placed) =
-                    plan_label(request, theme, scope, label, 0.72, lbl_pt, anchor, 0.0)?
-                {
+                if let Some(placed) = plan_label(
+                    request,
+                    theme,
+                    scope,
+                    label,
+                    SECONDARY_MINOR_SCALE,
+                    lbl_pt,
+                    anchor,
+                    0.0,
+                )? {
                     snap.bind_axis_text(&sec_axis_ref, AxisText::MinorTick(index))?;
                     snap.texts.push(placed);
                 }

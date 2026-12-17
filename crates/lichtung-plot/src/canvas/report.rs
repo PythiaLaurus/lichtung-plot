@@ -497,7 +497,8 @@ fn report_plot(
     root: &crate::orchestrator::root::Root<'_>,
     measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
 ) -> Result<LayoutNode> {
-    let mut node = LayoutNode::from_plot(&plot.plot, source, allocated, height)?;
+    let mut node =
+        LayoutNode::from_plot(&plot.plot, &plot.borrowed_rails, source, allocated, height)?;
     let owner = &plot.plot.panel_path;
     if let Some((_, legend)) = &plot.legend {
         node.children

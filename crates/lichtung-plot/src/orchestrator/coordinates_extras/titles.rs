@@ -104,7 +104,7 @@ pub(crate) fn append_requirements(
                 .map_err(|_| Error::Render("extra axis title index overflow".into()))?,
         )?;
         if ticks.has_display_ticks() {
-            let tick = super::label_style(&registered.appearance, 0.78)?;
+            let tick = super::label_style(&registered.appearance, super::SECONDARY_MAJOR_SCALE)?;
             crate::layout::text::push_tick_labels(
                 requirements,
                 &address,
@@ -136,7 +136,7 @@ pub(crate) fn minimum(
         let vertical = matches!(owner, AddressRole::AxisLeft | AddressRole::AxisRight);
         let side = usize::from(vertical);
         if ticks.has_display_ticks() {
-            let tick = super::label_style(&registered.appearance, 0.78)?;
+            let tick = super::label_style(&registered.appearance, super::SECONDARY_MAJOR_SCALE)?;
             spans[side] = spans[side].max(Axis::exact_minimum(
                 request,
                 ticks.display_labels(),
