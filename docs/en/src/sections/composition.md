@@ -55,15 +55,17 @@ styles fail rather than being merged heuristically. See [themes](#themes).
 Use `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")` in
 Python, or `Canvas::align(AxisRef::X, ["upper", "lower"])?` in Rust, to align
 both edges of the direct sibling Plots' actual scientific plot areas on one
-Canvas level. Panel selectors accept names, `(row, column)` anchors or
-`PanelPath`; `alignments()` reads `(axis, tuple[PanelPath, ...])` groups in
-declaration order, while `clear_alignments()` and `clear_alignment(axis)` return
-the same `Canvas`. Alignment changes geometry only, so each member keeps its own
-scientific domain, ticks, transform and labels, and `range_group`/
-`scale_group` retain their scientific checks. Only the default `plot_area` and
-`both` option values are exposed currently; invalid selectors, duplicate
-addresses, fewer than two members and non-Plot or cross-level targets reject
-without changing the configuration.
+Canvas level. Python `edges` also accepts `"start"`, `"end"` and `"center"`;
+start/end use physical CSS left/right or top/bottom and never follow a reversed
+scientific axis. Panel selectors accept names, `(row, column)` anchors or
+`PanelPath`; `alignments()` reads immutable `layout.AlignmentGroup` values
+(`axis`, canonical `panels`, `box`, `edges`) in declaration order, while
+`clear_alignments()` and `clear_alignment(axis)` return the same `Canvas`.
+Alignment changes geometry only, so each member keeps its own scientific domain,
+ticks, transform and labels, and `range_group`/`scale_group` retain their
+scientific checks. `box` currently admits only `"plot_area"`; invalid selectors,
+duplicate addresses, fewer than two members and non-Plot or cross-level targets
+reject without changing the configuration.
 
 Configure exact children before insertion. Canvas clones share immutable placements
 until an edit separates them; unchanged native Plot payloads remain shared, without
