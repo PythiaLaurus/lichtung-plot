@@ -710,47 +710,26 @@ single-element layers whose leaf roles are `REFERENCE_LINE` or
 row number or display position. Guide declarations create no observation rows,
 and their picks report no `source_rows` or member key.
 
-This assay calibration plot combines a target concentration window, acceptance
-recovery range, nominal 100% recovery, nominal standard, linear expectation and
-the observed mid-standard bracket:
+In this recovery assay, move the 90–110% acceptance band behind the samples.
+Reuse only the 100% target line for a second run with a narrower y range.
+The new axes determine where the line falls.
 
 ```python
 import lichtung_plot as lp
-from lichtung_plot import Drawing
-from lichtung_plot.elements import ElementRole
+from lichtung_plot.elements import ElementRole, LayerSlot
 
-plot = lp.scatter(x=[0.5, 1.0, 2.0, 3.0], y=[18., 36., 71., 104.]).size(640, 420)
-plot.guide_x_band(1.5, 2.5, fill=lp.Color(40, 140, 100, alpha=0.18))
-plot.guide_horizontal(100., color=lp.Color(180, 60, 50), width=2., pattern="dashed")
-plot.guide_vertical(2., color=lp.Color(50, 90, 170))
-plot.guide_segment(1., 36., 2., 71., color=lp.Color(140, 80, 160))
-plot.guide_line((0.5, 18.), (3., 104.), color=lp.Color(90, 90, 90))
-plot.guide_y_band(90., 110., fill=lp.Color(220, 160, 60, alpha=0.12))
+assay = lp.scatter(x=[1., 2., 3., 4.], y=[91., 98., 104., 111.]).y_limits(85., 115.)
+assay.guide_y_band(90., 110., fill=lp.Color(40, 140, 100), alpha=0.18)
+assay.guide_horizontal(100., color=lp.Color(180, 60, 50), width=2., pattern="solid")
+band, line = assay.element_ref(0), assay.element_ref(1)
+assay.move_elements(band, before=assay.element_ref(LayerSlot.PRIMARY))
 
-band = plot.element_ref(0)
-line = plot.element_ref(1)
-band_leaf = plot.element_ref(parent=band)
-line_leaf = plot.element_ref(parent=line)
-assert plot.element_info(band_leaf).role is ElementRole.REFERENCE_BAND
-assert plot.element_info(line_leaf).role is ElementRole.REFERENCE_LINE
-declared = plot.read_element(line_leaf)
-assert declared.properties().line_width == 2.0 and declared.get_at() is None
-
-# Reattaching projects the declaration against the receiver's limits.
-host = Drawing().size(640, 420).x_limits(0., 4.).y_limits(0., 120.).add(declared)
-moved = host.element_ref(parent=host.element_ref(0))
-frame = host.render_for_picking()
-hit = frame.hit_test(*frame.project(1.0, 100.0))[0]
-assert hit.element.reference == moved and hit.element.source_rows is None
-
-# Moving a declaration changes real paint order, not its slot or identity.
-def line_order(p):
-    return [e.layer_slot for e in p.render_for_picking().elements if e.role is ElementRole.REFERENCE_LINE]
-
-before = line_order(plot)
-plot.move_elements(line, after=plot.element_ref(3))
-assert line_order(plot) == [2, 3, 1, 4] != before
-assert not plot.render_for_picking().output.drawn_element(line_leaf).is_empty
+ref = assay.element_ref(parent=line, role=ElementRole.REFERENCE_LINE)
+target = assay.read_element(ref)
+repeat = lp.scatter(x=[1., 2.], y=[96., 102.]).y_limits(94., 104.).add(target)
+frame = repeat.render_for_picking()
+hit = frame.hit_test(*frame.project(1.5, 100.))[0]
+assert hit.element.role is ElementRole.REFERENCE_LINE and hit.source_rows is None
 ```
 
 ### Reuse a floating layer with its row edits

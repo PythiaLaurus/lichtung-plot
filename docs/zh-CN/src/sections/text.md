@@ -451,7 +451,6 @@ Presentation MathML 时也可以在根元素写 `<math dir="rtl">`。
 改变画序，但两个编号都不变。
 
 ```python
-import lichtung_plot as lp
 from lichtung_plot import Drawing, scatter
 from lichtung_plot.coordinates import DataCoordinate
 from lichtung_plot.elements import ElementRole, LayerSlot
@@ -467,25 +466,17 @@ plot.text_annotation(TextPosition.corner("bottom_right"), "n = 2")
 first, second = plot.element_ref(0), plot.element_ref(2)
 ref = plot.element_ref(parent=first, role=ElementRole.TEXT)
 note = plot.read_element(ref)
-assert note.get_at() == position and type(note.get_at()) is TextPosition
-
-out = plot.render()
-assert out.text_metrics(ref) == out.text_metrics(TextTarget.element(ref)) == out.text_metrics(
-    TextTarget.panel_annotation(0)
-)
-assert out.text_metrics(second) == out.text_metrics(TextTarget.panel_annotation(1))
+assert note.get_at() == position
 
 plot.move_elements(second, before=plot.element_ref(LayerSlot.PRIMARY))
-moved = plot.render_for_picking()
-assert moved.elements[0].role is ElementRole.TEXT
-assert moved.output.text_metrics(ref) == moved.output.text_metrics(TextTarget.panel_annotation(0))
-assert moved.output.text_metrics(second) == moved.output.text_metrics(TextTarget.panel_annotation(1))
+out = plot.render()
+assert out.text_metrics(ref) == out.text_metrics(TextTarget.panel_annotation(0))
+assert out.text_metrics(second) == out.text_metrics(TextTarget.panel_annotation(1))
 
 # 重新挂接会产生新声明身份，并在新宿主中重新度量。
 host = Drawing().size(480, 320).x_limits(0, 2).add(note)
 moved_note = host.element_ref(parent=host.element_ref(0), role=ElementRole.TEXT)
 reused = host.render()
-assert reused.text_metrics(moved_note) == reused.text_metrics(TextTarget.panel_annotation(0))
 frozen = reused.drawn_element(moved_note)  # 同次冻结裁剪墨迹，不重新度量
 ```
 

@@ -326,7 +326,9 @@ Exact paint, alpha, radius, accent and label-position ownership are specified in
 [visual properties](04_VISUAL_PROPERTY_OWNERSHIP.md).
 
 Horizontal and vertical numeric guides span their actual panel in the other
-dimension. Reference guides do not enlarge the resolved data window. Finite
+dimension. By default reference guides do not enlarge the data window.
+With `range_effect="include"`, only the finite authored anchors can extend
+the corresponding automatic domains. Explicit limits still win. Finite
 off-window geometry is clipped in scientific coordinates before projecting;
 wholly invisible guides produce no marks. Nonfinite coordinates, undefined log
 coordinates and degenerate authored segments remain data errors. Each guide is
