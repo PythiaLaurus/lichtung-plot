@@ -412,3 +412,79 @@ fn live_secondary_requires_an_occupied_cross_and_uses_its_local_settings() -> Re
     assert_eq!(hit, super::copied_tick(&copy, (400., 45.), 46.)?);
     Ok(())
 }
+
+#[test]
+fn facet_grids_filter_before_default_replacement_and_reproject_sibling_ticks() -> Result<()> {
+    use lichtung_plot::layout::{ComponentOptions, FacetSpec, InkExtent, PaintRole};
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 10., 0., 10., 0., 10., 0., 10.]),
+        NumericValues::new("y", [0., 1., 0., 1., 0., 1., 0., 1.]),
+    )
+    .x_limits(0., 10.)
+    .x_ticks(vec![(4., "four".into())])
+    .facet(FacetSpec::column(CategoryValues::new(
+        "tag",
+        [
+            "host", "host", "hidden", "hidden", "category", "category", "default", "default",
+        ],
+    )?))
+    .axis_in(
+        ViewTarget::facet("hidden"),
+        AxisRef::X,
+        AxisOptions::new().reversed(true),
+    )?
+    .component(GridLines::major(
+        &Axis::left((0., 1.))?.options(AxisOptions::new().visible(false)),
+    ))?;
+    let path = |key: &str| PanelPath::root().facet(key);
+    let hidden = GridLines::major(&Axis::top((0., 1.))?.options(AxisOptions::new().visible(false)));
+    assert!(plot
+        .clone()
+        .component_with(
+            &hidden,
+            ComponentOptions::side(AxisSide::Top).target(ViewTarget::each())
+        )
+        .is_err());
+    let bad = ViewTarget::members([path("host"), path("missing")])?;
+    assert!(plot.clone().component_with(&hidden, bad).is_err());
+    let target = ViewTarget::members([path("host"), path("hidden"), path("host")])?;
+    let selected = plot.clone().component_with(hidden, target.clone())?;
+    let view = selected.get_components().get(1).unwrap();
+    assert_eq!(view.get_target(), Some(&target));
+    let groups = Axis::top(RawKeyValues::new("group", [1.into(), "1".into()])?)?;
+    let plot = plot
+        .component(view)?
+        .component_with(GridLines::major(&groups), path("category"))?
+        .component_with(
+            GridLines::major(&Axis::from_panel(path("hidden"), AxisRef::X)),
+            ViewTarget::facet("host"),
+        )?;
+    let out = plot.size(1820, 540).render()?;
+    let report = out.layout_report()?;
+    let batch = |owner: &PanelPath| {
+        report
+            .paint_order()
+            .iter()
+            .find(|b| b.owner() == owner && b.role() == PaintRole::Grid)
+    };
+    assert!(batch(&path("hidden")).is_none_or(|b| !matches!(b.ink(), InkExtent::Bounds(_))));
+    for (key, lo, hi) in [
+        ("host", 0.6, 0.6),
+        ("category", 0.25, 0.75),
+        ("default", 0.4, 0.4),
+    ] {
+        let owner = path(key);
+        let area = report.rect(&RectRef::plot_area(owner.clone()))?;
+        let grid = batch(&owner).unwrap();
+        if key != "default" {
+            assert!(grid.clips().contains(&area));
+        }
+        let InkExtent::Bounds(ink) = grid.ink() else {
+            panic!("missing grid on {key}")
+        };
+        let line = |f| area.left() + f * area.width();
+        assert!((ink.left() - line(lo)).abs() < 1., "{key}");
+        assert!((ink.left() + ink.width() - line(hi)).abs() < 1., "{key}");
+    }
+    Ok(())
+}

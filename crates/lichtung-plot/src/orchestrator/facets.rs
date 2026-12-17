@@ -348,10 +348,61 @@ pub(crate) struct OwnedFacetPlan {
 pub(super) struct OwnedFacetChild {
     cell: crate::layout::PixelRect,
     plot: std::sync::Arc<crate::decorations::plan::MeasuredPlotPlan>,
-    borrowed_rails: Box<[crate::canvas::plot_rail::PlotRailPlan]>,
+    borrowed: BorrowedComponents,
     strips: Vec<rendering::FacetStripText>,
     strip_layer: String,
     legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
+}
+
+#[derive(Default)]
+struct BorrowedComponents {
+    rails: Box<[crate::canvas::plot_rail::PlotRailPlan]>,
+    grid: Option<crate::layout::panel::GridPlan>,
+}
+
+impl OwnedFacetChild {
+    fn select_borrowed<'a>(
+        &self,
+        root: &Root<'_>,
+        supplier: impl Fn(usize) -> Option<&'a crate::spec::PlotRenderResult> + Copy,
+        round: &mut crate::layout::kernel::FeedbackRound,
+        content_sizing: bool,
+    ) -> Result<BorrowedComponents, fit::PlanError> {
+        let rails = fit::measured(crate::canvas::plot_rail::select_borrowed(
+            root,
+            &self.plot,
+            supplier,
+            round,
+            content_sizing,
+        ))?;
+        let registered = root.plot(&self.plot.plot_id)?;
+        let grid = if let Some(grids) = registered
+            .policy
+            .grid_lines
+            .as_deref()
+            .filter(|grid| grid.deferred)
+        {
+            let axes = self
+                .plot
+                .result
+                .axes
+                .as_ref()
+                .ok_or_else(|| Error::Render("missing facet grid axes".into()))?;
+            crate::layout::panel::build_plot_grid_lines(
+                registered.source.grid_lines_spec(),
+                |index| registered.source.grid_line_input(index),
+                &grids.sources,
+                axes,
+                supplier,
+                &TextRequestContext::new(&registered.appearance, &root.text),
+                || registered.axis_numeric_binding(&root.operation),
+                &FitScope::new(&registered.scope.address, 0),
+            )?
+        } else {
+            None
+        };
+        Ok(BorrowedComponents { rails, grid })
+    }
 }
 
 impl PreparedFacetTopology {
@@ -488,14 +539,7 @@ impl OwnedFacetPlan {
         content_sizing: bool,
     ) -> Result<(), crate::layout::fit::PlanError> {
         for child in &mut self.children {
-            child.borrowed_rails =
-                crate::layout::fit::measured(crate::canvas::plot_rail::select_borrowed(
-                    root,
-                    &child.plot,
-                    supplier,
-                    round,
-                    content_sizing,
-                ))?;
+            child.borrowed = child.select_borrowed(root, supplier, round, content_sizing)?;
         }
         Ok(())
     }
@@ -526,7 +570,7 @@ impl OwnedFacetPlan {
             let registered = root.plot(&child.plot.plot_id)?;
             let mut node = LayoutNode::from_plot(
                 &child.plot,
-                &child.borrowed_rails,
+                &child.borrowed.rails,
                 registered.source,
                 Rect::from_panel(child.cell, height)?,
                 height,
@@ -1054,14 +1098,11 @@ impl OwnedFacetPlan {
                                 .ok()
                                 .map(|index| &plan.children[index].plot.result)
                         };
-                        plan.children[i].borrowed_rails = crate::layout::fit::measured(
-                            crate::canvas::plot_rail::select_borrowed(
-                                root,
-                                &plan.children[i].plot,
-                                supplier,
-                                round,
-                                content_sizing,
-                            ),
+                        plan.children[i].borrowed = plan.children[i].select_borrowed(
+                            root,
+                            supplier,
+                            round,
+                            content_sizing,
                         )?;
                     }
                 }

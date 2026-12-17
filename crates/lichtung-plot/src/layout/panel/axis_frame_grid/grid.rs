@@ -9,7 +9,10 @@ use crate::layout::fit::{self, FitScope, PlanError};
 use crate::layout::panel::cells;
 use crate::layout::panel::projection::axis_quanta;
 use crate::numeric::source::{AxisNumericPhase, AxisRequest, NumericBinding};
-use crate::orchestrator::root::PreparedGridLineSource;
+use crate::orchestrator::registration::PlotRegistration;
+use crate::orchestrator::root::{
+    BorrowedAxisTarget, PreparedGridLineSource, PreparedPlotGridLines,
+};
 use crate::render::backend::Point2D;
 use crate::text::TextRequestContext;
 use crate::Error;
@@ -577,12 +580,12 @@ fn append_standalone_grid_lines<'s, 'a>(
     clippy::too_many_arguments,
     reason = "gridline builder shares declarations, sparse inputs, resolved targets, supplier lookup, and lazy numeric binding"
 )]
-pub(crate) fn build_plot_grid_lines<'a, 'b>(
+pub(crate) fn build_plot_grid_lines<'a, 'b, 'c>(
     declarations: &[GridLines],
     input_for: impl Fn(usize) -> Option<&'b GridInput>,
-    resolved: &[PreparedGridLineSource],
+    resolved: &[(usize, PreparedGridLineSource)],
     target_axes: &AxisSystemPlan,
-    supplier: impl Fn(usize) -> Option<&'a crate::spec::PlotRenderResult>,
+    supplier: impl Fn(usize) -> Option<&'c crate::spec::PlotRenderResult>,
     theme: &TextRequestContext<'_, '_>,
     binding: impl Fn() -> Result<NumericBinding<'a>, Error>,
     scope: &FitScope,
@@ -596,12 +599,13 @@ pub(crate) fn build_plot_grid_lines<'a, 'b>(
     let mut lines: Vec<[Point2D; 2]> = Vec::new();
     let mut standalone_cache: HashMap<&InstanceId, CachedStandaloneGrid> = HashMap::new();
 
-    for (index, (grid, target)) in declarations.iter().zip(resolved).enumerate() {
+    for &(index, target) in resolved {
+        let grid = &declarations[index];
         crate::operation::check()?;
         if !grid.get_axis().get_options().visible {
             continue;
         }
-        match *target {
+        match target {
             PreparedGridLineSource::SelfAxis { side } => {
                 append_self_grid_lines(grid.is_minor(), side, target_axes, bounds, &mut lines)?;
             }
@@ -768,88 +772,134 @@ fn validate_borrowed_secondary_axis(
     Ok(())
 }
 
-/// Canvas resolves cross-panel references first. All remaining grids, including
-/// each occupied facet and inset, bind to their own prepared axes.
-pub(crate) fn validate_local_grid_lines(
-    panels: &mut [crate::orchestrator::registration::PlotRegistration<'_>],
-) -> Result<(), Error> {
-    for registered in panels {
-        crate::operation::check()?;
-        if !registered.policy.defer_grid_lines && !registered.source.grid_lines_spec().is_empty() {
-            validate_local_grid(registered)?;
+/// A facet path belongs to the declaring partition, never another mount
+/// of the same source. The range contains only actual registered producers.
+impl BorrowedAxisTarget {
+    pub(crate) fn local_slot(
+        plots: &[PlotRegistration<'_>],
+        slot: usize,
+        siblings: std::ops::Range<usize>,
+        path: &crate::layout::PanelPath,
+    ) -> Result<usize, Error> {
+        match path.steps() {
+            [] => Ok(slot),
+            [crate::layout::PanelStep::Facet(cell)] if plots[slot].source.has_facets() => {
+                cell.require_raw_levels("borrowed axis")?;
+                for index in siblings {
+                    crate::operation::check()?;
+                    if plots[index].scope.numeric_owner.original_facet.as_ref() == Some(cell) {
+                        return Ok(index);
+                    }
+                }
+                Err(Error::Data(
+                    "no occupied facet panel for this original key".into(),
+                ))
+            }
+            _ => Err(Error::Data("non-root panel paths require a Canvas".into())),
         }
     }
-    Ok(())
 }
 
-fn validate_local_grid(
-    registered: &mut crate::orchestrator::registration::PlotRegistration<'_>,
-) -> Result<(), Error> {
-    let source = registered.source;
-    let declarations = source.grid_lines_spec();
-    let mut replace_default = [false; 2];
-    for (index, grid) in declarations.iter().enumerate() {
-        crate::operation::check()?;
-        let axis = grid.get_axis();
-        let dir = usize::from(!axis.side().is_horizontal());
-        if !grid.is_minor() {
-            replace_default[dir] = true;
-        }
-        let Some(reference) = axis.borrowed_ref() else {
-            continue;
-        };
-        let prefix = || {
-            format!(
-                "GridLines[{index}] Axis::from_panel({:?}, {:?})",
-                reference.path, reference.axis
-            )
-        };
-        let fail = |message: &str| {
-            Error::Data(
+impl PreparedPlotGridLines {
+    /// Select before validating suppliers or suppressing built-in major grids.
+    /// Keep the original index even when the destination skips earlier grids.
+    pub(crate) fn prepare(
+        panels: &mut [PlotRegistration<'_>],
+        slot: usize,
+        siblings: std::ops::Range<usize>,
+        mut deferred: bool,
+        mut external: impl FnMut(
+            &[PlotRegistration<'_>],
+            &crate::layout::PanelPath,
+        ) -> Result<usize, Error>,
+    ) -> Result<bool, Error> {
+        let source = panels[slot].source;
+        let mut replace_default = [false; 2];
+        let mut sources = Vec::new();
+        for (index, grid) in source.grid_lines_spec().iter().enumerate() {
+            crate::operation::check()?;
+            let registered = &panels[slot];
+            let cell = registered
+                .scope
+                .numeric_owner
+                .original_facet
+                .as_ref()
+                .filter(|_| source.has_facets());
+            if source
+                .grid_target(index)
+                .is_some_and(|target| !target.matches_plot_panel(cell))
+            {
+                continue;
+            }
+            let axis = grid.get_axis();
+            if !grid.is_minor() {
+                replace_default[usize::from(!axis.side().is_horizontal())] = true;
+            }
+            fit::reserve_growth(&mut sources, 1, "selected Plot GridLines")?;
+            let Some(reference) = axis.borrowed_ref() else {
+                sources.push((index, PreparedGridLineSource::Standalone));
+                continue;
+            };
+            let prefix = || {
                 format!(
-                    "{} at {:?}: {message}",
-                    prefix(),
+                    "GridLines[{index}] Axis::from_panel({:?}, {:?}) at {:?}",
+                    reference.path,
+                    reference.axis,
                     registered.scope.panel_path()
                 )
-                .into(),
-            )
-        };
-        if !reference.path.steps().is_empty() {
-            return Err(fail(if source.has_facets() {
-                "a row-faceted Plot requires a root path for per-panel gridlines"
+            };
+            let source_slot = if matches!(
+                reference.path.steps(),
+                [] | [crate::layout::PanelStep::Facet(_)]
+            ) {
+                BorrowedAxisTarget::local_slot(panels, slot, siblings.clone(), &reference.path)
             } else {
-                "non-root panel paths require a Canvas"
-            }));
-        }
-        validate_borrowed_axis_source(
-            source,
-            registered,
-            &reference.axis,
-            grid.is_minor().then_some("GridLines::minor"),
-            &fail,
-        )?;
-        if let AxisRef::Secondary {
-            side: secondary_side,
-            index,
-        } = reference.axis
-        {
-            if axis.get_options().visible
-                && !registered
-                    .policy
-                    .borrowed_secondary_axes
-                    .contains(&(secondary_side, index))
-            {
-                crate::data::source::reserve_source(
-                    &mut registered.policy.borrowed_secondary_axes,
-                    1,
-                )?;
-                registered
-                    .policy
-                    .borrowed_secondary_axes
-                    .push((secondary_side, index));
+                external(panels, &reference.path)
             }
+            .map_err(|error| error.with_prefix(&prefix()))?;
+            let supplier = &panels[source_slot];
+            let side = validate_borrowed_axis_source(
+                supplier.source,
+                supplier,
+                &reference.axis,
+                grid.is_minor().then_some("GridLines::minor"),
+                &|message| Error::Data(format!("{}: {message}", prefix()).into()),
+            )?;
+            let secondary = matches!(reference.axis, AxisRef::Secondary { .. });
+            if axis.get_options().visible {
+                let policy = &mut panels[source_slot].policy;
+                if secondary {
+                    policy.request_secondary(&reference.axis)?;
+                } else if source_slot != slot {
+                    policy.borrowed_axes[side] = true;
+                }
+            }
+            deferred |= source_slot != slot;
+            let resolved = if source_slot == slot && !secondary {
+                PreparedGridLineSource::SelfAxis { side }
+            } else {
+                PreparedGridLineSource::CanvasPlot { source_slot, side }
+            };
+            sources.push((index, resolved));
+        }
+        panels[slot].policy.replace_default_grid = replace_default;
+        panels[slot].policy.grid_lines = Some(Box::new(Self { sources, deferred }));
+        Ok(deferred)
+    }
+}
+
+/// Mounted grid declarations have already been resolved in their Canvas
+/// namespace. A standalone partition has no other Plot anchors.
+pub(crate) fn validate_local_grid_lines(panels: &mut [PlotRegistration<'_>]) -> Result<(), Error> {
+    for slot in 0..panels.len() {
+        crate::operation::check()?;
+        if panels[slot].policy.grid_lines.is_none()
+            && !panels[slot].source.grid_lines_spec().is_empty()
+        {
+            PreparedPlotGridLines::prepare(panels, slot, 0..panels.len(), false, |_, _| {
+                Err(Error::Data("non-root panel paths require a Canvas".into()))
+            })?;
         }
     }
-    registered.policy.replace_default_grid = replace_default;
     Ok(())
 }

@@ -318,11 +318,14 @@ impl PlotDescription {
         self.validate_supplemental_configuration(kind, mounted)?;
         for &entry in self.component_order_spec() {
             use crate::builder::description::ComponentOrder;
-            if !matches!(
-                entry,
-                ComponentOrder::GridLines(_) | ComponentOrder::Placement(_)
-            ) {
-                self.validate_rail_target(self.rail_target(entry))?;
+            match entry {
+                ComponentOrder::GridLines(index) => {
+                    if let Some(target) = self.grid_target(index) {
+                        self.validate_component_target(target.declaration(), "GridLines")?;
+                    }
+                }
+                ComponentOrder::Placement(_) => {}
+                _ => self.validate_rail_target(self.rail_target(entry))?,
             }
         }
         if !self.floating_components_spec().is_empty() {

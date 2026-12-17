@@ -103,7 +103,9 @@ fn run_grid(
     req: &crate::text::TextRequestContext<'_, '_>,
     decls: &[GridLines],
 ) -> Option<Vec<[Point2D; 2]>> {
-    let resolved = vec![PreparedGridLineSource::Standalone; decls.len()];
+    let resolved: Vec<_> = (0..decls.len())
+        .map(|index| (index, PreparedGridLineSource::Standalone))
+        .collect();
     build_plot_grid_lines(
         decls,
         |_| None,

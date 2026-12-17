@@ -1568,25 +1568,27 @@ impl<K: crate::kind::Marker> Plot<K> {
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
     ) -> crate::Result<Self> {
         let component = item.try_into().map_err(Into::into)?;
-        let target = component
-            .target
-            .map(|target| PanelTarget::new(&self.description, target, "Plot component rail"))
-            .transpose()?;
-        if target.is_none()
-            && !matches!(
-                component.kind,
-                super::description::PlotComponentKind::GridLines { .. }
-                    | super::description::PlotComponentKind::Placement(_)
-            )
-        {
-            self.description.validate_rail_target(None)?;
-        }
+        let target = match (&component.kind, component.target) {
+            (super::description::PlotComponentKind::GridLines { .. }, target) => target
+                .map(|target| PanelTarget::new(&self.description, target, "GridLines"))
+                .transpose()?,
+            (super::description::PlotComponentKind::Placement(_), _) => None,
+            (_, Some(target)) => Some(PanelTarget::new(
+                &self.description,
+                target,
+                "Plot component rail",
+            )?),
+            (_, None) => {
+                self.description.validate_rail_target(None)?;
+                None
+            }
+        };
         match component.kind {
             super::description::PlotComponentKind::GridLines {
                 declaration,
                 input,
             } => {
-                self.attach_grid_lines(declaration, input)
+                self.attach_grid_lines(declaration, input, target)
             }
             super::description::PlotComponentKind::Element {
                 declaration,
@@ -1668,8 +1670,8 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// On a row-faceted Plot, select occupied cells with
     /// `ComponentOptions::side(side).target(target)` or supply the target alone
     /// for an axis using its own side. Targets use original, Plot-local keys.
-    /// Gridlines have no side option and keep their default data-area behavior
-    /// through [`Self::component`]. Floating placements reject side and gap options.
+    /// Gridlines accept just a target, with no side or gap. Without a target
+    /// [`Self::component`] draws them on every occupied panel. Floating placements reject side and gap options.
     pub fn component_with(
         self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1679,6 +1681,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         let mut component = item.try_into().map_err(Into::into)?;
         let selection = options.into();
         match &mut component.kind {
+            PlotComponentKind::GridLines { .. } if selection.rail.is_none() => {}
             PlotComponentKind::GridLines { .. } => return Err(crate::Error::Data(
                 "GridLines components do not accept side or gap options; use Plot::component(item)".into(),
             )),
@@ -1703,7 +1706,13 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         declaration: crate::coordinates::GridLines,
         input: Option<crate::coordinates::GridInput>,
+        target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
+        if let Some(reference) = declaration.get_axis().borrowed_ref() {
+            if let [crate::layout::PanelStep::Facet(_)] = reference.path.steps() {
+                self.description.check_panel(reference.path.steps())?;
+            }
+        }
         let payload = self.description.payload_mut();
         let grid_lines = payload
             .grid_lines
@@ -1724,6 +1733,8 @@ impl<K: crate::kind::Marker> Plot<K> {
             let additional = payload.component_order.capacity().max(4);
             crate::data::source::reserve_source(&mut payload.component_order, additional)?;
         }
+        crate::layout::fit::reserve_growth(&mut grid_lines.targets, 1, "GridLines targets")?;
+        grid_lines.targets.push(target);
         grid_lines.declarations.push(declaration);
         payload
             .component_order

@@ -501,7 +501,7 @@ pub(super) fn native_parent(
         panel_plans.push(super::OwnedFacetChild {
             cell,
             plot: result,
-            borrowed_rails: Box::default(),
+            borrowed: super::BorrowedComponents::default(),
             strips: Vec::new(),
             strip_layer: String::new(),
             legend: None,
