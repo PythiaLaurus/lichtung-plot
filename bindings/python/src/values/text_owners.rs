@@ -21,6 +21,12 @@ macro_rules! declaration {
 }
 
 declaration!(PyTextPanel, "TextPanel", "lichtung_plot.layout", TextPanel);
+#[derive(Clone, PartialEq, Eq)]
+enum PyTextAnnotationTarget {
+    Fixed(ViewTarget),
+    Selection(PanelSelection),
+}
+
 #[pyclass(
     name = "PlotTextAnnotation",
     module = "lichtung_plot.elements",
@@ -31,7 +37,7 @@ declaration!(PyTextPanel, "TextPanel", "lichtung_plot.layout", TextPanel);
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyPlotTextAnnotation {
     pub(crate) native: PlotTextAnnotation,
-    selection: Option<PanelSelection>,
+    target: Option<PyTextAnnotationTarget>,
 }
 
 declaration!(
@@ -74,28 +80,31 @@ impl PyPlotTextAnnotation {
         facet: Option<&Bound<'_, PyAny>>,
         target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let mut native = PlotTextAnnotation::at(position.native.clone(), text_value(text)?)
+        let native = PlotTextAnnotation::at(position.native.clone(), text_value(text)?)
             .map_err(native_error)?;
-        let mut selection = None;
+        let mut annotation = Self {
+            native,
+            target: None,
+        };
         if let Some(target) = target {
             if let Ok(selected) =
                 target.extract::<PyRef<'_, crate::values::data::access::PyPanelSelection>>()
             {
-                selection = Some(selected.native.clone());
+                if facet.is_some() {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "specify at most one of facet= or target=",
+                    ));
+                }
+                annotation.target =
+                    Some(PyTextAnnotationTarget::Selection(selected.native.clone()));
+                return Ok(annotation);
             }
         }
-        if selection.is_none() {
-            if let Some(destination) =
-                crate::values::object_model::extract_view_target(facet, target)?
-            {
-                native = native.target(destination);
-            }
-        } else if facet.is_some() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "specify at most one of facet= or target=",
-            ));
+        if let Some(destination) = crate::values::object_model::extract_view_target(facet, target)?
+        {
+            annotation.target = Some(PyTextAnnotationTarget::Fixed(destination));
         }
-        Ok(Self { native, selection })
+        Ok(annotation)
     }
 
     #[getter]
@@ -108,8 +117,8 @@ impl PyPlotTextAnnotation {
         self.native.get_text().into()
     }
     fn get_target(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        if let Some(selection) = &self.selection {
-            return Ok(Some(
+        match &self.target {
+            Some(PyTextAnnotationTarget::Selection(selection)) => Ok(Some(
                 Py::new(
                     py,
                     crate::values::data::access::PyPanelSelection {
@@ -117,20 +126,23 @@ impl PyPlotTextAnnotation {
                     },
                 )?
                 .into_any(),
-            ));
+            )),
+            Some(PyTextAnnotationTarget::Fixed(target)) => {
+                crate::values::object_model::optional_view_target_object(
+                    py,
+                    Some(target),
+                    "annotation",
+                )
+            }
+            None => Ok(None),
         }
-        crate::values::object_model::optional_view_target_object(
-            py,
-            self.native.get_target(),
-            "annotation",
-        )
     }
     fn facet(&self, cell: &Bound<'_, PyAny>) -> PyResult<Self> {
         let destination = crate::values::object_model::extract_view_target(Some(cell), None)?
             .expect("facet supplies a destination");
         Ok(Self {
-            native: self.native.clone().target(destination),
-            selection: None,
+            native: self.native.clone(),
+            target: Some(PyTextAnnotationTarget::Fixed(destination)),
         })
     }
     fn target(&self, target: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -139,14 +151,14 @@ impl PyPlotTextAnnotation {
         {
             return Ok(Self {
                 native: self.native.clone(),
-                selection: Some(selection.native.clone()),
+                target: Some(PyTextAnnotationTarget::Selection(selection.native.clone())),
             });
         }
         let destination = crate::values::object_model::extract_view_target(None, Some(target))?
             .expect("target supplies a destination");
         Ok(Self {
-            native: self.native.clone().target(destination),
-            selection: None,
+            native: self.native.clone(),
+            target: Some(PyTextAnnotationTarget::Fixed(destination)),
         })
     }
 }
@@ -156,11 +168,15 @@ impl PyPlotTextAnnotation {
     where
         F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
     {
-        let mut native = self.native.clone();
-        if let Some(selection) = &self.selection {
-            native = native.target(resolve(selection)?);
+        match &self.target {
+            Some(PyTextAnnotationTarget::Fixed(target)) => {
+                Ok(self.native.clone().target(target.clone()))
+            }
+            Some(PyTextAnnotationTarget::Selection(selection)) => {
+                Ok(self.native.clone().target(resolve(selection)?))
+            }
+            None => Ok(self.native.clone()),
         }
-        Ok(native)
     }
 }
 

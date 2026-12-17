@@ -53,6 +53,35 @@ def test_panel_note_get_at_preserves_authored_text_position():
     assert plot.read_element(point).get_at() is None
 
 
+def test_panel_note_target_rule_replaces_prior_destination_by_value():
+    from lichtung_plot.elements import PlotTextAnnotation
+
+    plot = (
+        lp.scatter(x=[0., 1., 2., 3.], y=[0., 1., 0., 1.])
+        .facet_column(["A", "A", "B", "B"]).size(900, 450)
+    )
+    selection = plot.select_panels(column="B")
+    position = TextPosition.axes(0.5, 0.7)
+    style = lp.Theme.publication().typography.root.title
+    layout = TextLayout(alignment="end")
+    text = lp.Text("chosen", alt="fallback", style=style, layout=layout)
+    selected = PlotTextAnnotation(position, text, target=selection)
+    for old in (
+        PlotTextAnnotation(position, text),
+        PlotTextAnnotation(position, text, facet="A"),
+        PlotTextAnnotation(position, text).facet("A"),
+        selected.facet("A"),
+    ):
+        changed = old.target(selection)
+        assert changed == selected
+        assert changed.get_target() == selection
+        assert changed.position == position
+        assert changed.get_text() == text
+        assert old != selected
+    plot.text_annotation(selected)
+    assert plot.encode("svg", preserve_text=True).count(b"chosen") == 1
+
+
 def test_faceted_annotation_targets_preserve_original_keys_and_reject_bad_destinations():
     from lichtung_plot.layout import FacetCell, PanelPath
 
