@@ -21,6 +21,7 @@ pub(super) enum ElementCallback {
 }
 
 enum Origin {
+    NumericFormat,
     Projection(core::coordinates::ProjectionTransformId),
     Element(ElementCallback),
     // A layout's native adapter can find this exact GC holder from its weak
@@ -63,6 +64,10 @@ pub(crate) struct CallbackHolder {
 }
 
 impl CallbackHolder {
+    pub(super) fn is_numeric_format(&self) -> bool {
+        matches!(self.cell.origin.get(), Some(Origin::NumericFormat))
+    }
+
     pub(super) fn set_projection_identity(
         &self,
         identity: &core::coordinates::ProjectionTransformId,
@@ -182,6 +187,19 @@ pub(super) fn pin_layout(
         .ok_or_else(cleared)?;
     holder.try_borrow()?.ensure_live(py)?;
     Ok(holder.unbind())
+}
+
+pub(super) fn numeric_holder(
+    py: Python<'_>,
+    callable: &Bound<'_, PyAny>,
+) -> PyResult<(Weak<CallbackCell>, CallbackRoots)> {
+    let (target, roots) = holder(py, callable)?;
+    let _ = roots[0]
+        .try_borrow(py)?
+        .cell
+        .origin
+        .set(Origin::NumericFormat);
+    Ok((target, roots))
 }
 
 pub(super) fn holder(

@@ -394,7 +394,7 @@ pub(crate) fn value_function(
     format: core::NumericFormat,
     callable: &Bound<'_, PyAny>,
 ) -> PyResult<(core::NumericFormat, CallbackRoots)> {
-    let (target, roots) = gc::holder(py, callable)?;
+    let (target, roots) = gc::numeric_holder(py, callable)?;
     let native = format.value_function(move |view| {
         invoke(
             &target,
@@ -417,7 +417,7 @@ pub(crate) fn set_function(
     format: core::NumericFormat,
     callable: &Bound<'_, PyAny>,
 ) -> PyResult<(core::NumericFormat, CallbackRoots)> {
-    let (target, roots) = gc::holder(py, callable)?;
+    let (target, roots) = gc::numeric_holder(py, callable)?;
     let native = format.set_function(move |view| {
         invoke(
             &target,

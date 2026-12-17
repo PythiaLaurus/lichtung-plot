@@ -77,18 +77,20 @@ impl PanelStore {
             .into_iter()
             .flatten()
             .filter(move |(source, _)| {
-                primary
-                    || match (source, slot) {
-                        (ElementRootSlot::Direct | ElementRootSlot::Projection, None) => true,
-                        (
-                            ElementRootSlot::PointColor(owner) | ElementRootSlot::Extra(owner),
-                            Some(slot),
-                        ) => *owner == slot,
-                        (ElementRootSlot::LayerExtra(owner), Some(LayerSlot::Added(slot))) => {
-                            *owner == slot
-                        }
-                        _ => false,
+                if primary {
+                    return source.is_primary();
+                }
+                match (source, slot) {
+                    (ElementRootSlot::Direct | ElementRootSlot::Projection, None) => true,
+                    (
+                        ElementRootSlot::PointColor(owner) | ElementRootSlot::Extra(owner),
+                        Some(slot),
+                    ) => *owner == slot,
+                    (ElementRootSlot::LayerExtra(owner), Some(LayerSlot::Added(slot))) => {
+                        *owner == slot
                     }
+                    _ => false,
+                }
             })
             .flat_map(|(_, index)| &self.entries[*index].roots)
     }
@@ -116,16 +118,17 @@ pub(super) fn direct_capture<'a>(
     if sources.clone().next().is_none() {
         return Ok(capture);
     }
-    let pins = callbacks::ElementCallbacks::index(py, sources.clone())?.direct(py, snapshot)?;
-    capture
-        .scoped
-        .push((PanelPath::root(), ElementRootSlot::Direct, pins));
+    let mut pins = callbacks::ElementCallbacks::index(py, sources.clone())?.direct(py, snapshot)?;
     if let ElementSnapshot::Layer(layer) = snapshot {
-        let projection = callbacks::ElementCallbacks::panel_projection(py, sources, layer)?;
+        let projection =
+            callbacks::ElementCallbacks::panel_dependencies(py, sources, layer, &mut pins)?;
         capture
             .scoped
             .push((PanelPath::root(), ElementRootSlot::Projection, projection));
     }
+    capture
+        .scoped
+        .push((PanelPath::root(), ElementRootSlot::Direct, pins));
     Ok(capture)
 }
 

@@ -81,8 +81,26 @@ pub(crate) enum ElementRootSlot {
     PointColor(LayerSlot),
     LayerExtra(usize),
     Extra(LayerSlot),
+    PrimaryMarks,
+    PrimaryProjection,
     PlotRoots,
     Projection,
+}
+
+impl ElementRootSlot {
+    fn is_primary(self) -> bool {
+        matches!(
+            self,
+            Self::PointColor(LayerSlot::Primary)
+                | Self::Extra(LayerSlot::Primary)
+                | Self::PrimaryMarks
+                | Self::PrimaryProjection
+        )
+    }
+
+    fn is_projection(self) -> bool {
+        matches!(self, Self::PrimaryProjection | Self::Projection)
+    }
 }
 
 pub(crate) struct RootCapture {
@@ -882,32 +900,58 @@ impl PlotScopeRoots {
         self.all().flatten().next().is_none()
     }
 
-    fn projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
-        [
-            &self.slots[CallbackSlot::XScale.index()],
-            &self.slots[CallbackSlot::YScale.index()],
-            &self.slots[CallbackSlot::Coordinates.index()],
-            &self.projection_extra,
-        ]
-        .into_iter()
-        .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
-        .chain(
-            self.components
-                .iter()
-                .flat_map(ComponentRoots::projection_root_groups),
-        )
-    }
-
-    fn non_projection_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
+    // Match PlotDescription::primary_snapshot. A plot and its Canvas capture
+    // must agree on ownership even when two slots use the same Python holder.
+    fn fixed_groups(&self) -> impl Iterator<Item = (ElementRootSlot, &CallbackRoots)> {
+        use CallbackSlot as Slot;
         self.slots
             .iter()
             .enumerate()
-            .filter(|(i, _)| {
-                *i != CallbackSlot::XScale.index()
-                    && *i != CallbackSlot::YScale.index()
-                    && *i != CallbackSlot::Coordinates.index()
+            .filter(|(_, roots)| !roots.is_empty())
+            .map(|(i, roots)| {
+                let key = if i == Slot::PointColor.index() {
+                    ElementRootSlot::PointColor(LayerSlot::Primary)
+                } else if [Slot::XScale, Slot::YScale, Slot::Coordinates]
+                    .iter()
+                    .any(|slot| slot.index() == i)
+                {
+                    ElementRootSlot::PrimaryProjection
+                } else if [
+                    Slot::ColorScale,
+                    Slot::HeatmapValues,
+                    Slot::EstimateLabels,
+                    Slot::TotalFormat,
+                ]
+                .iter()
+                .any(|slot| slot.index() == i)
+                {
+                    ElementRootSlot::PrimaryMarks
+                } else {
+                    ElementRootSlot::PlotRoots
+                };
+                (key, roots)
             })
-            .map(|(_, roots)| roots)
+    }
+
+    fn extra_projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
+        std::iter::once(&self.projection_extra)
+            .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
+            .chain(
+                self.components
+                    .iter()
+                    .flat_map(ComponentRoots::projection_root_groups),
+            )
+    }
+
+    fn projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
+        self.fixed_groups()
+            .filter_map(|(slot, roots)| slot.is_projection().then_some(roots))
+            .chain(self.extra_projection_groups())
+    }
+
+    fn non_projection_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
+        self.fixed_groups()
+            .filter_map(|(slot, roots)| (!slot.is_projection()).then_some(roots))
             .chain(self.matrix.values())
             .chain(self.dynamic.values())
             .chain(self.layer_point_color.values())
@@ -922,16 +966,8 @@ impl PlotScopeRoots {
     }
 
     fn canvas_unscoped_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| {
-                *i != CallbackSlot::XScale.index()
-                    && *i != CallbackSlot::YScale.index()
-                    && *i != CallbackSlot::Coordinates.index()
-                    && *i != CallbackSlot::PointColor.index()
-            })
-            .map(|(_, roots)| roots)
+        self.fixed_groups()
+            .filter_map(|(slot, roots)| (slot == ElementRootSlot::PlotRoots).then_some(roots))
             .chain(self.matrix.values())
             .chain(self.dynamic.values())
             .chain(std::iter::once(&self.extra))
@@ -965,13 +1001,22 @@ impl PlotScopeRoots {
         panel: &PanelPath,
         scoped: &mut Vec<(PanelPath, ElementRootSlot, CallbackRoots)>,
     ) -> PyResult<()> {
-        let primary = &self.slots[CallbackSlot::PointColor.index()];
-        if !primary.is_empty() {
+        // PanelStore indexes one entry per (panel, slot). Multiple axes or
+        // formats may contribute distinct edges to the same entry.
+        for key in [
+            ElementRootSlot::PointColor(LayerSlot::Primary),
+            ElementRootSlot::PrimaryMarks,
+            ElementRootSlot::PrimaryProjection,
+        ] {
+            let groups = || {
+                self.fixed_groups()
+                    .filter_map(|(slot, roots)| (slot == key).then_some(roots))
+            };
             Self::push_capture(
                 scoped,
                 panel,
-                ElementRootSlot::PointColor(LayerSlot::Primary),
-                clone_roots(py, primary)?,
+                key,
+                Self::collect_iter(py, groups(), groups())?,
             )?;
         }
         for (&slot_id, roots) in &self.layer_point_color {
@@ -997,8 +1042,11 @@ impl PlotScopeRoots {
         let roots =
             Self::collect_iter(py, self.canvas_unscoped_iter(), self.canvas_unscoped_iter())?;
         Self::push_capture(scoped, panel, ElementRootSlot::PlotRoots, roots)?;
-        let projection_roots =
-            Self::collect_iter(py, self.projection_groups(), self.projection_groups())?;
+        let projection_roots = Self::collect_iter(
+            py,
+            self.extra_projection_groups(),
+            self.extra_projection_groups(),
+        )?;
         Self::push_capture(scoped, panel, ElementRootSlot::Projection, projection_roots)?;
         Ok(())
     }
@@ -1084,10 +1132,8 @@ impl PlotScopeRoots {
             Some(LayerSlot::Added(id)) => Some(id),
             _ => None,
         };
-        primary
-            .then(|| self.all())
-            .into_iter()
-            .flatten()
+        self.fixed_groups()
+            .filter_map(move |(key, roots)| (primary && key.is_primary()).then_some(roots))
             .chain(added.and_then(|id| self.layer_extra.get(&id)))
             .chain(added.and_then(|id| self.layer_point_color.get(&id)))
             .chain(

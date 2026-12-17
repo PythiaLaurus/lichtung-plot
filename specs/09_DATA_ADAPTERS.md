@@ -250,6 +250,15 @@ layer snapshot. Discovery enumerates only original declarations that
 actually exist; generated statistics and fixed opacity do not create
 original roles.
 
+In Python, reading a primary `Layer` from a Plot or a Canvas retains the
+callbacks for the selected declaration's color mappings, mark labels and
+primary projection. Axis presentation, legends, layout components and other
+layers do not extend their lifetimes through that snapshot. A direct Canvas
+panel and its readback retain the layer's cell, estimate or total formatter
+after the donor is released. A frozen output retains the effective projections
+of all its panels but no live mark formatters.
+See the primary snapshot contract in `05_LAYOUT_SYSTEM.md`.
+
 Role references identify a native binding at its actual panel and layer.
 An ordinary row facet shares its parent declaration, while independently
 placed plots and supplemental point layers have distinct member domains.

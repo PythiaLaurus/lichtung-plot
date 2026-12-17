@@ -104,7 +104,7 @@ fn panel_roots_are_projection(panel: &PanelRoots) -> bool {
     panel
         .key
         .as_ref()
-        .is_some_and(|key| key.slot == ElementRootSlot::Projection)
+        .is_some_and(|key| key.slot.is_projection())
 }
 
 fn anchor_panel(anchor: &PanelAnchor) -> PanelPath {

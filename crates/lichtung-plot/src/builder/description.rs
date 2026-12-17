@@ -105,6 +105,9 @@ impl ScientificLayer {
     /// Whole-plot overlay also transfers the native point additions and the
     /// source's guide settings. A read of one primary never requests those.
     pub(crate) fn from_overlay(source: &PlotDescription, color_offset: usize) -> Self {
+        use crate::elements::LayerSlot;
+        use std::collections::HashSet;
+
         let mut primary = source.primary_snapshot(&source.identity);
         let original = &source.payload;
         let p = primary.payload_mut();
@@ -113,29 +116,37 @@ impl ScientificLayer {
         p.bar_point_layers.clone_from(&original.bar_point_layers);
         p.bar_point_layer_slots
             .clone_from(&original.bar_point_layer_slots);
+        // Draw order uses sparse slots; row edits use declaration identities.
+        // Index each once, preserving source order even after moves and removals.
+        let slots: HashSet<_> = original
+            .point_layer_slots
+            .iter()
+            .chain(&original.bar_point_layer_slots)
+            .collect();
         p.layer_draw_order = original
             .layer_draw_order
             .iter()
             .copied()
             .filter(|slot| match slot {
-                crate::elements::LayerSlot::Primary => true,
-                crate::elements::LayerSlot::Added(id) => {
-                    p.point_layer_slots.contains(id) || p.bar_point_layer_slots.contains(id)
-                }
+                LayerSlot::Primary => true,
+                LayerSlot::Added(id) => slots.contains(id),
             })
             .collect();
-        p.element_overrides.extend(
-            original
-                .element_overrides
+        if !original.element_overrides.is_empty() {
+            let owners: HashSet<_> = original
+                .point_layers
                 .iter()
-                .filter(|(key, _)| {
-                    p.point_layers.iter().any(|pl| pl.identity == key.instance)
-                        || p.bar_point_layers
-                            .iter()
-                            .any(|pl| pl.identity == key.instance)
-                })
-                .map(|(key, edit)| (key.clone(), edit.clone())),
-        );
+                .map(|pl| &pl.identity)
+                .chain(original.bar_point_layers.iter().map(|pl| &pl.identity))
+                .collect();
+            p.element_overrides.extend(
+                original
+                    .element_overrides
+                    .iter()
+                    .filter(|(key, _)| owners.contains(&key.instance))
+                    .map(|(key, edit)| (key.clone(), edit.clone())),
+            );
+        }
         p.alpha_label_formats
             .clone_from(&original.alpha_label_formats);
         p.color_label_format
