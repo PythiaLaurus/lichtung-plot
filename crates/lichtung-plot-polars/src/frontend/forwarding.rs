@@ -1338,6 +1338,13 @@ regional_density_result!(Marginal);
 regional_density_result!(Matrix);
 
 impl PlotAdapter<'_, kind::Matrix> {
+    /// Remove cells whose zero-based column exceeds their row, or restore them.
+    #[must_use]
+    pub fn corner(mut self, corner: bool) -> Self {
+        self.plot = self.plot.corner(corner);
+        self
+    }
+
     /// Forward the original variable's numeric tick format to both Matrix axes.
     pub fn matrix_tick_format(
         mut self,
