@@ -148,8 +148,11 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 `get_drawn_element()` 只返回所选精确来源（仅对应 getter 为 `Some`），重新附加保留
 来源类型、side 与 gap。独立 `coordinates.Axis` 与
 `Ticks.major`／`Ticks.minor` 边轨默认使用声明物理侧与零 gap；只给 `gap` 保留该声明侧，
-同侧边轨可并存，显式冲突的 `side` 即使重挂视图也拒绝。借用 `Axis.from_panel` 边轨候选
-仍是独立的未支持附加项，报告原生错误。裸的非轴边轨必须明给 `side`（`"bottom"`、
+同侧边轨可并存，显式冲突的 `side` 即使重挂视图也拒绝。借用 `Axis.from_panel` 轴及其
+刻度带也走同一 Python 通路与原生借用边轨契约：根自借、本级、嵌套／inset 与重复挂载均在
+准备阶段解析，缺失或不合格供方此时才失败而非附加时，接受两条平行边并拒绝垂直边。
+读回以 `get_axis()` 保留原声明（包括 `get_source()` 与声明 `side`），与挂接有效
+`view.side`／`view.gap` 分开。裸的非轴边轨必须明给 `side`（`"bottom"`、
 `"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负 CSS 像素净空（默认 0）；
 显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝 `side`／`gap`，不支持的元素、
 目标、路由图例或固定媒体校验报告原生错误。附加时经原生 `Plot::component`／`component_with` 快照
@@ -168,8 +171,8 @@ Output／Composite 投影回调），不另建 Python 影子布局；失败附�
 其投影回调）；宿主渲染冻结结果只保留自身有效投影根。已绘文字／指南边轨报告
 `LayoutRole.COMPONENT_RAIL` 及各自 `PanelPath`，在同次操作中按精确路径读取
 `TextTarget`。回调根由真实 Plot／Canvas、副本、读回视图与快照访问器保活，选中视图
-只保活自身根，随 GC 释放，并保持原生重入与原始 Python 异常语义。浮放组件与借轴边轨
-候选尚不属于此 Python API。
+只保活自身根，随 GC 释放，并保持原生重入与原始 Python 异常语义。浮放组件
+尚不属于此 Python API。
 
 ```python
 from lichtung_plot import Element, scatter

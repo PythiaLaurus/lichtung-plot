@@ -211,14 +211,19 @@ type, side and gap. Independent `coordinates.Axis` and
 `Ticks.major`/`Ticks.minor` rails use their declared physical side with zero
 gap by default; a `gap` alone keeps that same side, same-side rails coexist,
 and a conflicting explicit `side` rejects including when reattaching a view.
-Borrowed `Axis.from_panel` rail candidates remain a separate unsupported
-attachment and report their native error. Bare non-axis rails require an
-explicit `side` of `"bottom"`, `"left"`, `"top"` or `"right"` and accept an
-exact finite nonnegative CSS-pixel `gap` (default zero); explicit options
-follow native `ComponentOptions` semantics, GridLines reject `side` or
-`gap`, and unsupported elements, targets, routed legends or fixed media
-validation report native errors. Attachment
-snapshots the declaration and real callback roots through native
+Borrowed `Axis.from_panel` axes and their tick bands attach through the same
+path and native borrowed-rail contract: root self-borrow, same-level,
+nested/inset and repeated mounts resolve during preparation, missing or
+ineligible suppliers fail then rather than at attachment, and either parallel
+edge is accepted while perpendicular edges reject. Readback keeps `get_axis()`
+as the original declaration (including `get_source()` and declared `side`)
+separate from the effective attached `view.side`/`view.gap`. Bare non-axis
+rails require an explicit `side` of `"bottom"`, `"left"`, `"top"` or
+`"right"` and accept an exact finite nonnegative CSS-pixel `gap` (default
+zero); explicit options follow native `ComponentOptions` semantics, GridLines
+reject `side` or `gap`, and unsupported elements, targets, routed legends or
+fixed media validation report native errors. Attachment snapshots the
+declaration and real callback roots through native
 `Plot::component` / `component_with`, including custom `layout.ComponentLayout`,
 authored guide callbacks and fixed Output/Composite projection callbacks,
 without a Python shadow layout; a failed attachment leaves existing components
@@ -241,8 +246,7 @@ Rendered text/guide rails report `LayoutRole.COMPONENT_RAIL` and their own
 Callback roots stay alive through Plot/Canvas owners, copies, readback views and
 snapshots, selected views retain only their own roots, release with GC, and
 preserve native re-entrancy and original Python exception behavior. Floating
-components and borrowed axis rail candidates are not part of this Python API
-yet.
+components are not part of this Python API yet.
 
 ```python
 from lichtung_plot import Element, scatter

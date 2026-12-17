@@ -758,15 +758,20 @@ non-`None`) and reattaching preserves its source type, side and gap. Independent
 `coordinates.Axis` and `Ticks.major`/`Ticks.minor` rails use their declared
 physical side with zero gap by default; a `gap` alone keeps that same side,
 same-side rails coexist, and a conflicting explicit `side` rejects including
-when reattaching a view. Borrowed `Axis.from_panel` rail candidates remain a
-separate unsupported attachment and report their native error. A bare non-axis
-rail requires `side="bottom"|"left"|"top"|"right"` and accepts finite nonnegative
-CSS-pixel `gap` (default 0); explicit options follow native `ComponentOptions`
-semantics, GridLines reject `side`/`gap`, and native errors cover unsupported
-kinds, targets and fixed media validation. Attachment snapshots declarations
-and callback roots before committing without a Python layout implementation, so
-failed or stale edits leave existing components and roots unchanged and active
-operations keep native snapshot isolation.
+when reattaching a view. Borrowed `Axis.from_panel` axes and their tick bands
+attach through the same native borrowed-rail path: root self-borrow, same-level,
+nested/inset and repeated mounts resolve during preparation, missing or
+ineligible suppliers fail then rather than at attachment, and either parallel
+explicit edge is accepted while perpendicular edges reject. Readback keeps
+`get_axis()` as the original declaration (including `get_source()` and
+declared `side`) separate from the effective attached `view.side`/`view.gap`.
+A bare non-axis rail requires `side="bottom"|"left"|"top"|"right"` and accepts
+finite nonnegative CSS-pixel `gap` (default 0); explicit options follow native
+`ComponentOptions` semantics, GridLines reject `side`/`gap`, and native errors
+cover unsupported kinds, targets and fixed media validation. Attachment
+snapshots declarations and callback roots before committing without a Python
+layout implementation, so failed or stale edits leave existing components and
+roots unchanged and active operations keep native snapshot isolation.
 `plot.get_components()` returns ordered `layout.PlotComponent` snapshot views
 with read-only `side`/`gap` and `get_axis()`, `get_ticks()`, `get_element()`,
 `get_image_asset()`, `get_output()`, `get_composite()`, `get_drawn_element()`,
@@ -783,8 +788,7 @@ their own effective projection roots. Text and guide rails report
 `LayoutRole.COMPONENT_RAIL` with their exact `PanelPath` for same-operation text
 targets. Callback roots follow Plot/Canvas owners, copies, selected views and
 snapshots, preserve native re-entrancy and original exceptions, and release
-with GC. Floating components and borrowed axis rail candidates are not part of
-this Python API yet.
+with GC. Floating components are not part of this Python API yet.
 
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets

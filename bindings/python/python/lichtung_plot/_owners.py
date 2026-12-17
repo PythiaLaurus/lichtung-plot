@@ -819,7 +819,7 @@ class Plot(_Handle):
         side: AxisSide | None = None,
         gap: float | None = None,
     ) -> _P:
-        """Attach GridLines, independent Axis or Ticks, Element, geometry, fixed media, Text, TextPanel or authored Legend rail components and return the same plot."""
+        """Attach GridLines, independent or borrowed Axis and Ticks, Element, geometry, fixed media, Text, TextPanel or authored Legend rail components and return the same plot."""
         self._owner.component(item, side=side, gap=gap)
         return self
 

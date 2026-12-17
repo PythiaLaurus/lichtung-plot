@@ -244,6 +244,9 @@ def axis_panel_contract(
     assert_type(chart.get_grid_lines(), tuple[GridLines, ...])
     assert_type(chart.component(axis), Scatter)
     assert_type(chart.component(band, gap=4.0), Scatter)
+    assert_type(chart.component(borrowed), Scatter)
+    assert_type(chart.component(borrowed_band, side="top", gap=4.0), Scatter)
+    assert_type(chart.component(borrow_band), Scatter)
     side: AxisSide = "right"
     rail = Element.rect(0.0, 0.0, 12.0, 8.0)
     assert_type(chart.component(rail, side=side, gap=4.0), Scatter)

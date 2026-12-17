@@ -7,7 +7,7 @@ import pytest
 
 from lichtung_plot import Canvas, Color, DataError, Element, NumericFormat, scatter
 from lichtung_plot.composition import ImageAsset
-from lichtung_plot.coordinates import Axis, AxisScale, TickGeneration, Ticks
+from lichtung_plot.coordinates import Axis, AxisRef, AxisScale, TickGeneration, Ticks
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import BadgeLayout, PanelPath, PlacePoint
 from lichtung_plot.scales import AlphaMapping
@@ -103,8 +103,91 @@ def test_independent_axis_and_ticks_rails_preserve_selection_roots_and_remount()
     del host
     gc.collect()
     assert left_locate() is None and left_fmt() is None
+
+
+def test_borrowed_axis_and_ticks_rails_defer_sources_and_preserve_effective_side() -> None:
+    def chart():
+        return scatter(x=[1.0, 4.0], y=[2.0, 5.0]).x_limits(0.0, 10.0)
+
+    pending = chart().component(Axis.from_panel("missing", "x"))
+    assert len(pending.get_components()) == 1
     with pytest.raises(DataError):
-        chart().component(Axis.from_panel("missing", "x"))
+        pending.preflight()
+
+    root_axis = Axis.from_panel(PanelPath.root(), "x")
+    root_host = chart().component(root_axis).component(
+        Ticks.major(root_axis.show_labels(False)), side="top", gap=3.0
+    )
+    root_views = root_host.get_components()
+    assert (root_views[0].side, root_views[0].gap) == ("bottom", 0.0)
+    assert (root_views[1].side, root_views[1].gap) == ("top", 3.0)
+    assert root_views[1].get_ticks().get_axis().get_source() == (PanelPath.root(), AxisRef.x())
+    assert root_views[1].get_ticks().get_axis().side == "bottom"
+    root_host.render()
+
+    calls = []
+
+    def locate(ctx):
+        calls.append(ctx.span)
+        return [0.0, 5.0, 10.0]
+
+    locator_ref = weakref.ref(locate)
+    source = chart().x_tick_generation(TickGeneration.function(locate))
+    borrowed = Axis.from_panel("source", "x")
+    right = chart().component(
+        Ticks.major(borrowed.show_labels(False)), side="top", gap=5.0
+    ).component(borrowed)
+    sub = (
+        Canvas.grid(1, 2).size(900, 360)
+        .panel(0, 0, source).name_panel(0, 0, "source")
+        .panel(0, 1, right)
+    )
+    page = (
+        Canvas.free().size(1500, 500)
+        .panel(sub, rect=(0.0, 0.0, 0.49, 1.0), name="wide")
+        .panel(sub, rect=(0.51, 0.0, 0.49, 1.0), name="narrow")
+    )
+    page.render()
+    page.render()
+    ticks_view, axis_view = right.get_components()
+    assert (ticks_view.side, ticks_view.gap) == ("top", 5.0)
+    assert ticks_view.get_axis() is None
+    assert ticks_view.get_ticks().get_axis().side == "bottom"
+    assert ticks_view.get_ticks().get_axis().get_source() == (
+        PanelPath.root().panel("source"), AxisRef.x()
+    )
+    assert (axis_view.side, axis_view.gap) == ("bottom", 0.0)
+    assert axis_view.get_ticks() is None
+    assert axis_view.get_axis().side == "bottom"
+    assert axis_view.get_axis().get_source() == (
+        PanelPath.root().panel("source"), AxisRef.x()
+    )
+
+    host = chart()
+    with pytest.raises(DataError):
+        host.component(ticks_view, side="right")
+    assert not host.get_components()
+    host.component(ticks_view, side="bottom")
+    rebound = host.get_components()[0]
+    assert (rebound.side, rebound.gap) == ("bottom", 5.0)
+    assert rebound.get_ticks().get_axis().side == "bottom"
+    with pytest.raises(DataError):
+        chart().component(Axis.top(window=(0.0, 10.0)), side="bottom")
+
+    inner = Canvas.grid(1, 1).size(500, 300).panel(
+        0, 0, chart().inset(chart(), rect=(0.05, 0.05, 0.9, 0.9))
+    )
+    nested_path = PanelPath.root().panel("inner").panel(0, 0).inset(0)
+    nested_host = chart().component(Ticks.major(Axis.from_panel(nested_path, "x")))
+    (
+        Canvas.grid(1, 2).size(1200, 500)
+        .panel(0, 0, inner).name_panel(0, 0, "inner")
+        .panel(0, 1, nested_host)
+    ).render()
+
+    del source, page, sub, right, host, ticks_view, axis_view, rebound, locate
+    gc.collect()
+    assert locator_ref() is None
 
 
 def test_multigroup_legend_roots_follow_selected_group_and_build_once() -> None:
