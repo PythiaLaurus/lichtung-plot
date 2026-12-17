@@ -50,8 +50,34 @@ Rust 用 `Canvas::align(AxisRef::X, ["upper", "lower"])?`，对齐同一 Canvas 
 `layout.AlignmentGroup` 值（`axis`、规范 `panels`、`box`、`edges`），
 `clear_alignments()` 与 `clear_alignment(axis)` 返回同一 `Canvas`。对齐只改变几何，
 各成员保留自己的科学域、刻度、变换与标签，`range_group`／`scale_group` 仍执行各自
-的科学检查。`box` 目前仅接受 `"plot_area"`；非法选择器、重复地址、少于两个成员以及
-非 Plot 或跨层级目标都会失败且不改原配置。
+的科学检查。Python 的 `box` 接受 `"plot_area"` 或 `"allocated"`，分别对应
+`AlignmentBox::PlotArea` 与 `AlignmentBox::Allocated`；`"allocated"` 对齐直接已填充
+的网格锚点或自由面板实际获得的框，包括文字、元素、坐标轴、图片与嵌套 Canvas，而
+`"plot_area"` 要求具有单一直接科学绘图区的兄弟 Plot。非法选项、选择器、重复地址、
+少于两个成员、跨层级目标以及非 Plot 的 `"plot_area"` 目标都会失败且不改原 Python Canvas。
+
+在 Rust 中可用 `AlignmentOptions::allocated` 对齐分配给面板的框。例如，让同一
+Canvas 上的文字面板与图表匹配左右边缘：
+
+```rust
+use lichtung_plot::{coordinates::AxisRef, AlignmentEdges, AlignmentOptions, Canvas};
+
+fn align_notes(page: Canvas) -> lichtung_plot::Result<Canvas> {
+    page.align_with(
+        AxisRef::X,
+        ["notes", "chart"],
+        AlignmentOptions::allocated(AlignmentEdges::Both),
+    )
+}
+```
+
+两个面板在各自原分配范围内采用共同的水平区间，文字按该宽度换行。`Start` 或
+`End` 只移动所选边缘；`Center` 匹配中点。可选择同一 Canvas 上已填充的网格锚点或
+自由面板（包括作为整体的嵌套 Canvas）。`RectRef::panel` 报告结果；网格单元和手写的
+自由矩形保留原边界。硬最小值无法容纳时布局失败。对于兄弟 Plot，也可调用
+`Canvas::align` 在其结果面板内对齐科学绘图区。`group.get_box()` 告知声明目标是
+`AlignmentBox::Allocated` 还是默认的 `AlignmentBox::PlotArea`。Python 用相同的
+`box="allocated"` 目标，并通过 `AlignmentGroup.box` 读回。
 
 应在插入前配置精确类型的子图。Canvas 克隆共享不可变放置数据，编辑时分离；未改变的
 原生 Plot 载荷仍共享，但不会与外部子图形成实时别名。需要借用式、失败安全编辑时，使用

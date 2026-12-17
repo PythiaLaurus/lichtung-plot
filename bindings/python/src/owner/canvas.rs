@@ -12,7 +12,7 @@ use lichtung_plot::{
         PositionComponent, ReservedSlot,
     },
     scales::{RangeShare, ScaleShare},
-    AlignmentEdges, AlignmentOptions, Canvas, Text,
+    AlignmentBox, AlignmentEdges, AlignmentOptions, Canvas, Text,
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -428,11 +428,12 @@ fn alignment_panels(value: &Bound<'_, PyAny>) -> PyResult<Vec<PanelPath>> {
     panel_batch(value, panel_selector)
 }
 
-fn alignment_box(value: &str) -> PyResult<()> {
+fn alignment_box(value: &str) -> PyResult<AlignmentBox> {
     match value {
-        "plot_area" => Ok(()),
+        "plot_area" => Ok(AlignmentBox::PlotArea),
+        "allocated" => Ok(AlignmentBox::Allocated),
         other => Err(PyValueError::new_err(format!(
-            "align box must be 'plot_area'; got {other:?}"
+            "align box must be 'plot_area' or 'allocated'; got {other:?}"
         ))),
     }
 }
@@ -2692,8 +2693,12 @@ impl PyCanvasOwner {
         edges: &str,
     ) -> PyResult<()> {
         let axis = crate::values::numeric::coords::extract_axis_ref(axis)?;
-        alignment_box(r#box)?;
-        let options = AlignmentOptions::edges(alignment_edges(edges)?);
+        let target = alignment_box(r#box)?;
+        let edges = alignment_edges(edges)?;
+        let options = match target {
+            AlignmentBox::PlotArea => AlignmentOptions::edges(edges),
+            AlignmentBox::Allocated => AlignmentOptions::allocated(edges),
+        };
         let panels = alignment_panels(panels)?;
         Self::edit_in_place(slf, |canvas| {
             canvas.place_alignment_with(axis, panels, options)
@@ -2717,6 +2722,10 @@ impl PyCanvasOwner {
                     ));
                 }
             };
+            let r#box = match group.get_box() {
+                AlignmentBox::PlotArea => "plot_area",
+                AlignmentBox::Allocated => "allocated",
+            };
             let edges = match group.edges() {
                 AlignmentEdges::Both => "both",
                 AlignmentEdges::Start => "start",
@@ -2732,7 +2741,7 @@ impl PyCanvasOwner {
                     native: panel.clone(),
                 });
             }
-            result.push((axis, panels, "plot_area", edges));
+            result.push((axis, panels, r#box, edges));
         }
         Ok(result)
     }

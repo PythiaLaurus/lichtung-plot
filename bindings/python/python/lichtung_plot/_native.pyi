@@ -8215,7 +8215,7 @@ class _CanvasOwner:
     def align(
         self, axis: Literal["x", "y"] | AxisRef,
         panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
-        *, box: Literal["plot_area"] = "plot_area",
+        *, box: Literal["plot_area", "allocated"] = "plot_area",
         edges: Literal["both", "start", "end", "center"] = "both",
     ) -> None: ...
     def alignments(
@@ -8223,7 +8223,7 @@ class _CanvasOwner:
     ) -> list[tuple[
         Literal["x", "y"],
         list[PanelPath],
-        Literal["plot_area"],
+        Literal["plot_area", "allocated"],
         Literal["both", "start", "end", "center"],
     ]]: ...
     def clear_alignments(self) -> None: ...
