@@ -2650,6 +2650,15 @@ slot. A primary layer snapshot contributes only that family's marks and
 projection dependencies, not sibling layers, insets or plot decorations.
 Data roles refer to the actual mounted root. Original source rows remain
 selectable for edits, picking, drawn fragments and text measurements.
+Visual groups in a scientific Layer use iterative traversal for installation,
+declaration readback and edits, axis training, paint capture and release.
+Nesting alone consumes no additional call stack and has no depth limit,
+whether the Layer is mounted directly, placed on a Canvas or floated on a
+Plot. Group-local visibility, range exclusions and coordinate transforms
+apply only to their own branches. Capture shares path prefixes and the
+wrapped paint of consecutive single-child groups. Real clip and composite
+scopes also remain stack-safe through pick-scene placement, hit testing
+and release.
 Replacing a direct root requires the same declaration type and preserves
 the panel address and existing attachment name. An anonymous root stays
 anonymous even when the incoming declaration has a name. The replacement
@@ -4975,6 +4984,10 @@ prepares in its own borderless drawing. This includes typed x/y observations,
 endpoint pairs, ribbon limits and marker coordinates carried by the layer.
 Row and group custom builders use the same declared training coordinates as
 other marks. Selecting a domain never invokes the builder or inspects its output.
+Nested custom builds and marker stamps check actual thread stack headroom
+before synchronous descent during text preparation and paint. Insufficient
+space yields a render error on the calling thread. Ordinary visual groups,
+including those in vector tiles, do not consume that recursion budget.
 Only the data sides of effective transforms require domains. Style columns,
 row identities and grouping alone do not provide them. Neither the number of
 nearby panels nor the target point, box or slot chooses a content projection.

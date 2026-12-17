@@ -473,6 +473,7 @@ impl<'a> HiddenCapture<'a> {
                 entries.push(entry);
             }
             if let Some(children) = el.get_elements() {
+                fit::reserve_growth(&mut stack, 1, "hidden group stack")?;
                 stack.push((&el.id, hidden, children.iter().enumerate(), path.len()));
             } else if el.kind.declared_text().is_some() {
                 let resolved = super::local_leaf(el, self.theme);
@@ -489,6 +490,7 @@ impl<'a> HiddenCapture<'a> {
             while let Some((id, suppressed, siblings, depth)) = stack.last_mut() {
                 if let Some((index, child)) = siblings.next() {
                     path.truncate(*depth);
+                    fit::reserve_growth(&mut path, 1, "hidden group path")?;
                     path.push(index);
                     current = Some((child, *id, *suppressed));
                     break;

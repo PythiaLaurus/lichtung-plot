@@ -28,6 +28,7 @@ pub(crate) enum RenderStack {
     NativeRoot,
     CanvasPlots,
     CanvasChild,
+    ElementExpansion,
 }
 
 impl RenderStack {
@@ -37,6 +38,9 @@ impl RenderStack {
                 Self::NativeRoot => 640,
                 Self::CanvasPlots => 704,
                 Self::CanvasChild => 384,
+                // A marker or custom unit retains the current emitter
+                // while preparing and painting its returned elements.
+                Self::ElementExpansion => 192,
             }
         } else {
             192
@@ -163,9 +167,9 @@ pub(crate) fn render_scene_for_picking(
         &crate::decorations::legend::build::SharedLegendBuilds::default(),
     )?;
     let output = crate::Output::new(scene);
-    Ok(collector
+    collector
         .unwrap_or_else(crate::elements::picking::PickCollector::new)
-        .finish(output))
+        .finish(output)
 }
 
 fn render_scene_captured(
@@ -219,7 +223,7 @@ fn render_scene_captured(
         None
     };
     if let (Some(pb), Some(col)) = (pick_builder, collector.as_mut()) {
-        col.set_scene(pb.finish());
+        col.set_scene(pb.finish()?);
     }
     crate::operation::phase(crate::errors::OperationPhase::Publish)?;
     Ok((scene, results, collector))

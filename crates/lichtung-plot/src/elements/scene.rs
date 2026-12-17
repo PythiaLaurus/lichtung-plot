@@ -3423,6 +3423,28 @@ pub(crate) struct AuthoredLayer {
 }
 
 impl AuthoredLayer {
+    pub(crate) fn try_snapshot(&self) -> Result<Self> {
+        let mut elements = Vec::new();
+        crate::layout::fit::reserve(
+            &mut elements,
+            self.elements.len(),
+            "authored layer snapshot",
+        )?;
+        for element in &self.elements {
+            crate::operation::check()?;
+            elements.push(element.try_snapshot()?);
+        }
+        Ok(Self {
+            name: self.name.clone(),
+            elements,
+            facet_target: self.facet_target.clone(),
+            split: self.split.clone(),
+            split_col: self.split_col.clone(),
+            from_read_element: self.from_read_element,
+            ..self.closed_bindings()
+        })
+    }
+
     pub(crate) fn new(elements: Vec<Element>) -> Self {
         Self {
             id: InstanceId::new(),
@@ -3650,34 +3672,18 @@ impl AuthoredLayer {
     }
 
     pub(crate) fn single_markers(&self) -> Option<(&AxisValues, &AxisValues, Option<&SourceRows>)> {
-        fn collect<'a>(
-            elements: &'a [Element],
-            found: &mut Option<(&'a AxisValues, &'a AxisValues, Option<&'a SourceRows>)>,
-            multiple: &mut bool,
-        ) {
-            for el in elements {
-                match &el.kind {
-                    ElementKind::Markers {
-                        x, y, source_rows, ..
-                    } => {
-                        if found.is_some() {
-                            *multiple = true;
-                            return;
-                        }
-                        *found = Some((x, y, source_rows.as_ref()));
-                    }
-                    ElementKind::Group { children } => collect(children, found, multiple),
-                    _ => {}
-                }
-                if *multiple {
-                    return;
-                }
+        let mut markers = super::ops::authored_declarations(&self.elements).filter_map(|el| {
+            if let ElementKind::Markers {
+                x, y, source_rows, ..
+            } = &el.kind
+            {
+                Some((x, y, source_rows.as_ref()))
+            } else {
+                None
             }
-        }
-        let mut found = None;
-        let mut multiple = false;
-        collect(&self.elements, &mut found, &mut multiple);
-        (!multiple).then_some(found).flatten()
+        });
+        let first = markers.next()?;
+        markers.next().is_none().then_some(first)
     }
 
     // LayerXY borrows the bindings, not their ordinary range contribution.
@@ -3764,20 +3770,71 @@ impl AuthoredLayer {
                 visit(col, layer_includes)?;
             }
         }
-        walk_element_axis_values(
-            &self.elements,
-            if horizontal {
-                self.x.as_ref()
-            } else {
-                self.y.as_ref()
-            },
+        self.visit_axis_leaves(
             horizontal,
-            target_axis,
-            &default_axis,
-            layer_axis,
-            layer_tf,
+            Some(target_axis),
             layer_includes,
-            &mut visit,
+            |el, include| {
+                match &el.kind {
+                    ElementKind::Markers { x, y, .. } => {
+                        visit(if horizontal { x } else { y }, include)?;
+                    }
+                    // Check temporal bindings without extending that axis's time window.
+                    kind if kind.layer_xy_guide() => {
+                        if let Some(col) = if horizontal { &self.x } else { &self.y } {
+                            visit(col, false)?;
+                        }
+                    }
+                    _ => {}
+                }
+                Ok(())
+            },
+        )
+    }
+
+    /// Route each visible leaf once in its inherited frame. An excluded group
+    /// still contributes binding types, but never extends the numeric range.
+    fn visit_axis_leaves<'a>(
+        &'a self,
+        horizontal: bool,
+        target: Option<&AxisRef>,
+        include: bool,
+        mut visit: impl FnMut(&'a Element, bool) -> Result<()>,
+    ) -> Result<()> {
+        let default = if horizontal { AxisRef::X } else { AxisRef::Y };
+        let axis = if horizontal {
+            self.x_axis.as_ref()
+        } else {
+            self.y_axis.as_ref()
+        };
+        super::ops::visit_authored(
+            &self.elements,
+            (self.transform.as_ref(), include),
+            |el, (parent, include)| {
+                if el.visible == Some(false) {
+                    return Ok(None);
+                }
+                let include = include && el.range_effect != Some(GuideRangeEffect::Exclude);
+                let tf = el.transform.as_ref().or(parent);
+                if matches!(el.kind, ElementKind::Group { .. }) {
+                    return Ok(Some((tf, include)));
+                }
+                let (uses_data, selected) = if horizontal {
+                    (
+                        tf.is_none_or(Transform2D::uses_data_x),
+                        tf.and_then(Transform2D::get_x_axis),
+                    )
+                } else {
+                    (
+                        tf.is_none_or(Transform2D::uses_data_y),
+                        tf.and_then(Transform2D::get_y_axis),
+                    )
+                };
+                if uses_data && target.is_none_or(|t| t == selected.or(axis).unwrap_or(&default)) {
+                    visit(el, include)?;
+                }
+                Ok(None)
+            },
         )
     }
 
@@ -3886,58 +3943,32 @@ impl AuthoredLayer {
     }
 
     /// Accumulate finite numeric `(x, y)` data bounds contributed by this layer.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "gathers numeric data extents across layer columns and element geometries"
-    )]
     pub(crate) fn data_bounds(
         &self,
         x_acc: &mut Option<(f64, f64)>,
         y_acc: &mut Option<(f64, f64)>,
-    ) {
-        self.data_bounds_masked(None, x_acc, y_acc);
-    }
-
-    pub(crate) fn data_bounds_masked(
-        &self,
-        row_mask: Option<&[bool]>,
-        x_acc: &mut Option<(f64, f64)>,
-        y_acc: &mut Option<(f64, f64)>,
-    ) {
+    ) -> Result<()> {
         if !self.visible {
-            return;
+            return Ok(());
         }
         if self.domain_use.includes_x() {
-            self.axis_numeric_bounds_for_axis(true, Some(&AxisRef::X), row_mask, x_acc);
+            self.axis_numeric_bounds_for_axis(true, Some(&AxisRef::X), None, x_acc)?;
         }
         if self.domain_use.includes_y() {
-            self.axis_numeric_bounds_for_axis(false, Some(&AxisRef::Y), row_mask, y_acc);
+            self.axis_numeric_bounds_for_axis(false, Some(&AxisRef::Y), None, y_acc)?;
         }
-    }
-
-    /// Compute numeric bounds contributed along one axis, optionally restricted to a facet row mask.
-    pub(crate) fn axis_numeric_bounds_masked(
-        &self,
-        horizontal: bool,
-        row_mask: Option<&[bool]>,
-        acc: &mut Option<(f64, f64)>,
-    ) {
-        self.axis_numeric_bounds_for_axis(horizontal, None, row_mask, acc);
+        Ok(())
     }
 
     /// Compute numeric bounds contributed along one axis, optionally filtered to `target_axis`
     /// (honoring both `layer.{x,y}_axis` and per-element `Transform2D::{x,y}_axis`) and `row_mask`.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "gathers numeric data extents across layer columns and recursive element geometries"
-    )]
     pub(crate) fn axis_numeric_bounds_for_axis(
         &self,
         horizontal: bool,
         target_axis: Option<&AxisRef>,
         row_mask: Option<&[bool]>,
         acc: &mut Option<(f64, f64)>,
-    ) {
+    ) -> Result<()> {
         let row_mask = row_mask.or(self.overlay_row_mask.as_deref());
         let default_axis = if horizontal { AxisRef::X } else { AxisRef::Y };
         let layer_axis = if horizontal {
@@ -3961,64 +3992,30 @@ impl AuthoredLayer {
             })
             .or(layer_axis)
             .unwrap_or(&default_axis);
-        let extend = |acc: &mut Option<(f64, f64)>, v: f64| {
-            if v.is_finite() {
-                *acc = Some(match *acc {
-                    None => (v, v),
-                    Some((lo, hi)) => (lo.min(v), hi.max(v)),
-                });
-            }
-        };
-        let keep = |idx: usize| row_mask.is_none_or(|m| m.get(idx).copied().unwrap_or(false));
-        let extend_axis = |acc: &mut Option<(f64, f64)>, vals: &AxisValues| {
-            if let Some(num) = vals.as_numeric() {
-                for (idx, opt) in num.iter().enumerate() {
-                    if keep(idx) {
-                        if let Some(v) = opt {
-                            extend(acc, v);
-                        }
-                    }
-                }
-            }
-        };
         if layer_uses_data && target_axis.is_none_or(|t| t == resolved_layer_axis) {
-            if horizontal {
-                if let Some(x) = self.training_coordinate(true) {
-                    extend_axis(acc, x);
-                }
-                if let Some(x0) = &self.x0 {
-                    extend_axis(acc, x0);
-                }
-                if let Some(x1) = &self.x1 {
-                    extend_axis(acc, x1);
-                }
+            let columns = if horizontal {
+                [
+                    self.training_coordinate(true),
+                    self.x0.as_ref(),
+                    self.x1.as_ref(),
+                ]
             } else {
-                if let Some(y) = self.training_coordinate(false) {
-                    extend_axis(acc, y);
-                }
-                if let Some(y0) = &self.y0 {
-                    extend_axis(acc, y0);
-                }
-                if let Some(y1) = &self.y1 {
-                    extend_axis(acc, y1);
-                }
-                if let Some(lo) = &self.lower {
-                    for (idx, opt) in lo.iter().enumerate() {
-                        if keep(idx) {
-                            if let Some(v) = opt {
-                                extend(acc, v);
-                            }
-                        }
-                    }
-                }
-                if let Some(hi) = &self.upper {
-                    for (idx, opt) in hi.iter().enumerate() {
-                        if keep(idx) {
-                            if let Some(v) = opt {
-                                extend(acc, v);
-                            }
-                        }
-                    }
+                [
+                    self.training_coordinate(false),
+                    self.y0.as_ref(),
+                    self.y1.as_ref(),
+                ]
+            };
+            for values in columns
+                .into_iter()
+                .flatten()
+                .filter_map(AxisValues::as_numeric)
+            {
+                extend_numeric_bounds(values, row_mask, acc);
+            }
+            if !horizontal {
+                for values in [&self.lower, &self.upper].into_iter().flatten() {
+                    extend_numeric_bounds(values, row_mask, acc);
                 }
             }
         }
@@ -4026,274 +4023,113 @@ impl AuthoredLayer {
         // or a split row mask matches zero rows in this facet cell).
         if let Some(mask) = row_mask {
             if !mask.iter().any(|&b| b) {
-                return;
+                return Ok(());
             }
         }
-        walk_element_numeric_bounds(
-            &self.elements,
-            horizontal,
-            target_axis,
-            &default_axis,
-            layer_axis,
-            layer_tf,
-            row_mask,
-            acc,
-        );
+        self.visit_axis_leaves(horizontal, target_axis, true, |el, include| {
+            if include {
+                extend_element_bounds(el, horizontal, row_mask, acc);
+            }
+            Ok(())
+        })
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "recursive element visitor carries inherited visibility, transform, and axis routing"
-)]
-fn walk_element_axis_values<'a>(
-    elements: &'a [Element],
-    coordinate: Option<&'a AxisValues>,
-    horizontal: bool,
-    target_axis: &AxisRef,
-    default_axis: &AxisRef,
-    layer_axis: Option<&'a AxisRef>,
-    parent_tf: Option<&'a Transform2D>,
-    parent_include: bool,
-    visit: &mut impl FnMut(&'a AxisValues, bool) -> Result<()>,
-) -> Result<()> {
-    for el in elements {
-        if el.visible == Some(false) {
-            continue;
-        }
-        let eff_include = parent_include && el.range_effect != Some(GuideRangeEffect::Exclude);
-        let eff_tf = el.transform.as_ref().or(parent_tf);
-        let (column, include) = match &el.kind {
-            ElementKind::Group { children } => {
-                walk_element_axis_values(
-                    children,
-                    coordinate,
-                    horizontal,
-                    target_axis,
-                    default_axis,
-                    layer_axis,
-                    eff_tf,
-                    eff_include,
-                    visit,
-                )?;
-                continue;
-            }
-            ElementKind::Markers { x, y, .. } => (if horizontal { x } else { y }, eff_include),
-            // Check temporal bindings in the inherited frame without
-            // extending that axis's time window.
-            kind if kind.layer_xy_guide() => {
-                let Some(col) = coordinate else { continue };
-                (col, false)
-            }
-            _ => continue,
-        };
-        let uses_data = if horizontal {
-            eff_tf.is_none_or(Transform2D::uses_data_x)
-        } else {
-            eff_tf.is_none_or(Transform2D::uses_data_y)
-        };
-        if !uses_data {
-            continue;
-        }
-        let axis = eff_tf
-            .and_then(|t| {
-                if horizontal {
-                    t.get_x_axis()
-                } else {
-                    t.get_y_axis()
-                }
-            })
-            .or(layer_axis)
-            .unwrap_or(default_axis);
-        if axis == target_axis {
-            visit(column, include)?;
-        }
+fn include_bound(acc: &mut Option<(f64, f64)>, v: f64) {
+    if v.is_finite() {
+        *acc = Some(acc.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))));
     }
-    Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "recursive numeric bounds visitor handles all inline data-space element kinds uniformly"
-)]
-fn walk_element_numeric_bounds(
-    elements: &[Element],
+fn extend_numeric_bounds(
+    values: &NumericValues,
+    mask: Option<&[bool]>,
+    acc: &mut Option<(f64, f64)>,
+) {
+    for (idx, opt) in values.iter().enumerate() {
+        if mask.is_none_or(|m| m.get(idx).copied().unwrap_or(false)) {
+            if let Some(v) = opt {
+                include_bound(acc, v);
+            }
+        }
+    }
+}
+
+fn extend_element_bounds(
+    el: &Element,
     horizontal: bool,
-    target_axis: Option<&AxisRef>,
-    default_axis: &AxisRef,
-    layer_axis: Option<&AxisRef>,
-    parent_tf: Option<&Transform2D>,
     row_mask: Option<&[bool]>,
     acc: &mut Option<(f64, f64)>,
 ) {
-    let extend = |acc: &mut Option<(f64, f64)>, v: f64| {
-        if v.is_finite() {
-            *acc = Some(match *acc {
-                None => (v, v),
-                Some((lo, hi)) => (lo.min(v), hi.max(v)),
-            });
+    let keep = |idx: usize| row_mask.is_none_or(|m| m.get(idx).copied().unwrap_or(false));
+    let mut series = |src: &Option<Vec<f64>>| {
+        if let Some(values) = src {
+            for (idx, &v) in values.iter().enumerate() {
+                if keep(idx) {
+                    include_bound(acc, v);
+                }
+            }
         }
     };
-    let keep = |idx: usize| row_mask.is_none_or(|m| m.get(idx).copied().unwrap_or(false));
-    for el in elements {
-        if el.visible == Some(false) || el.range_effect == Some(GuideRangeEffect::Exclude) {
-            continue;
+    match &el.kind {
+        ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+            series(if horizontal { x } else { y });
         }
-        if matches!(el.kind, ElementKind::Frozen { .. }) {
-            continue;
+        ElementKind::Segment { x0, y0, x1, y1 } | ElementKind::Curve { x0, y0, x1, y1, .. } => {
+            series(if horizontal { x0 } else { y0 });
+            series(if horizontal { x1 } else { y1 });
         }
-        let tf = el.transform.as_ref().or(parent_tf);
-        if let ElementKind::Group { children } = &el.kind {
-            walk_element_numeric_bounds(
-                children,
-                horizontal,
-                target_axis,
-                default_axis,
-                layer_axis,
-                tf,
-                row_mask,
-                acc,
-            );
-            continue;
+        ElementKind::Arc { cx, cy, radius, .. } => {
+            let center = if horizontal { cx } else { cy };
+            if let Some(cs) = center {
+                for (idx, &c) in cs.iter().enumerate() {
+                    if !keep(idx) {
+                        continue;
+                    }
+                    let r = radius
+                        .as_ref()
+                        .and_then(|rs| rs.get(idx).copied())
+                        .filter(|rv| rv.is_finite() && *rv >= 0.0)
+                        .unwrap_or(0.0);
+                    include_bound(acc, c - r);
+                    include_bound(acc, c + r);
+                }
+            }
         }
-        let use_axis = if horizontal {
-            tf.is_none_or(Transform2D::uses_data_x)
-        } else {
-            tf.is_none_or(Transform2D::uses_data_y)
-        };
-        if !use_axis {
-            continue;
+        ElementKind::Markers { x, y, .. } => {
+            let vals = if horizontal { x } else { y };
+            if let Some(num) = vals.as_numeric() {
+                extend_numeric_bounds(num, row_mask, acc);
+            }
         }
-        let axis = tf
-            .and_then(|t| {
-                if horizontal {
-                    t.get_x_axis()
-                } else {
-                    t.get_y_axis()
-                }
-            })
-            .or(layer_axis)
-            .unwrap_or(default_axis);
-        if target_axis.is_some_and(|t| t != axis) {
-            continue;
+        ElementKind::Ribbon { x, lower, upper } => {
+            if horizontal {
+                series(x);
+            } else {
+                series(lower);
+                series(upper);
+            }
         }
-        match &el.kind {
-            ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
-                let src = if horizontal { x } else { y };
-                if let Some(vals) = src {
-                    for (idx, &v) in vals.iter().enumerate() {
-                        if keep(idx) {
-                            extend(acc, v);
-                        }
-                    }
+        kind => {
+            let bounds = match kind {
+                ElementKind::Path { path } => path.bounds(),
+                ElementKind::Polygon { geometry } => geometry.to_path2d().bounds(),
+                ElementKind::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => Some((*x, *y, x + width, y + height)),
+                ElementKind::PixelImage { pixels } => {
+                    let (x0, x1, y0, y1) = pixels.resolved_extent();
+                    Some((x0, y0, x1, y1))
                 }
+                _ => None,
+            };
+            if let Some((x0, y0, x1, y1)) = bounds {
+                include_bound(acc, if horizontal { x0 } else { y0 });
+                include_bound(acc, if horizontal { x1 } else { y1 });
             }
-            ElementKind::Segment { x0, y0, x1, y1 } | ElementKind::Curve { x0, y0, x1, y1, .. } => {
-                let pair = if horizontal { [x0, x1] } else { [y0, y1] };
-                for list in pair.into_iter().flatten() {
-                    for (idx, &v) in list.iter().enumerate() {
-                        if keep(idx) {
-                            extend(acc, v);
-                        }
-                    }
-                }
-            }
-            ElementKind::Arc { cx, cy, radius, .. } => {
-                let center = if horizontal { cx } else { cy };
-                if let Some(cs) = center {
-                    for (idx, &c) in cs.iter().enumerate() {
-                        if !keep(idx) {
-                            continue;
-                        }
-                        let r = radius
-                            .as_ref()
-                            .and_then(|rs| rs.get(idx).copied())
-                            .filter(|rv| rv.is_finite() && *rv >= 0.0)
-                            .unwrap_or(0.0);
-                        extend(acc, c - r);
-                        extend(acc, c + r);
-                    }
-                }
-            }
-            ElementKind::Path { path } => {
-                if let Some((px0, py0, px1, py1)) = path.bounds() {
-                    if horizontal {
-                        extend(acc, px0);
-                        extend(acc, px1);
-                    } else {
-                        extend(acc, py0);
-                        extend(acc, py1);
-                    }
-                }
-            }
-            ElementKind::Rect {
-                x,
-                y,
-                width,
-                height,
-            } => {
-                if horizontal {
-                    extend(acc, *x);
-                    extend(acc, *x + *width);
-                } else {
-                    extend(acc, *y);
-                    extend(acc, *y + *height);
-                }
-            }
-            ElementKind::Polygon { geometry } => {
-                if let Some((px0, py0, px1, py1)) = geometry.to_path2d().bounds() {
-                    if horizontal {
-                        extend(acc, px0);
-                        extend(acc, px1);
-                    } else {
-                        extend(acc, py0);
-                        extend(acc, py1);
-                    }
-                }
-            }
-            ElementKind::PixelImage { pixels } => {
-                let (ex0, ex1, ey0, ey1) = pixels.resolved_extent();
-                if horizontal {
-                    extend(acc, ex0);
-                    extend(acc, ex1);
-                } else {
-                    extend(acc, ey0);
-                    extend(acc, ey1);
-                }
-            }
-            ElementKind::Markers { x, y, .. } => {
-                let vals = if horizontal { x } else { y };
-                if let Some(num) = vals.as_numeric() {
-                    for (idx, opt) in num.iter().enumerate() {
-                        if keep(idx) {
-                            if let Some(v) = opt {
-                                extend(acc, v);
-                            }
-                        }
-                    }
-                }
-            }
-            ElementKind::Ribbon { x, lower, upper } => {
-                if horizontal {
-                    if let Some(xv) = x {
-                        for (idx, &v) in xv.iter().enumerate() {
-                            if keep(idx) {
-                                extend(acc, v);
-                            }
-                        }
-                    }
-                } else {
-                    for list in [lower, upper].into_iter().flatten() {
-                        for (idx, &v) in list.iter().enumerate() {
-                            if keep(idx) {
-                                extend(acc, v);
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
         }
     }
 }

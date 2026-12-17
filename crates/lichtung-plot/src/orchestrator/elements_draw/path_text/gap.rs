@@ -351,15 +351,13 @@ fn visit<'a>(
     visible: bool,
     label: &mut impl FnMut(&'a Element, bool) -> Result<()>,
 ) -> Result<()> {
-    for el in elements {
-        crate::operation::check()?;
+    crate::elements::ops::visit_authored(elements, visible, |el, visible| {
         if el.visible == Some(false) {
-            continue;
+            return Ok(None);
         }
         let visible = visible && el.opacity.is_none_or(|v| v > 0.);
-        match &el.kind {
-            ElementKind::Group { children } => visit(children, visible, label)?,
-            ElementKind::PathText { guide, text } if guide.gap.is_some() => {
+        if let ElementKind::PathText { guide, text } = &el.kind {
+            if guide.gap.is_some() {
                 label(el, visible).map_err(|e| {
                     e.with_prefix(&format!(
                         "pathtext gap {:?} {}",
@@ -368,10 +366,9 @@ fn visit<'a>(
                     ))
                 })?;
             }
-            _ => (),
         }
-    }
-    Ok(())
+        Ok(Some(visible))
+    })
 }
 
 struct Viewport<'f> {

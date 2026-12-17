@@ -1362,7 +1362,7 @@ pub(crate) fn independent_secondary_bounds(
     facet_cell: Option<&FacetCell>,
     panel_path: Option<&PanelPath>,
     scientific_overlay_sets: &[&[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>]],
-) -> Option<(f64, f64)> {
+) -> crate::Result<Option<(f64, f64)>> {
     let horizontal = side.is_horizontal();
     let target = AxisRef::Secondary { side, index };
     let mut acc: Option<(f64, f64)> = None;
@@ -1408,7 +1408,7 @@ pub(crate) fn independent_secondary_bounds(
                     Some(&target),
                     row_mask.as_deref(),
                     &mut acc,
-                );
+                )?;
             }
             AddedLayerContent::Scientific(_) => {
                 let assigned = if horizontal {
@@ -1431,7 +1431,7 @@ pub(crate) fn independent_secondary_bounds(
             }
         }
     }
-    acc
+    Ok(acc)
 }
 
 pub(crate) fn independent_secondary_auto_bounds(
@@ -1442,7 +1442,7 @@ pub(crate) fn independent_secondary_auto_bounds(
     facet_cell: Option<&FacetCell>,
     panel_path: Option<&PanelPath>,
     scientific_overlay_sets: &[&[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>]],
-) -> Option<(f64, f64)> {
+) -> crate::Result<Option<(f64, f64)>> {
     let acc = independent_secondary_bounds(
         source,
         side,
@@ -1451,8 +1451,8 @@ pub(crate) fn independent_secondary_auto_bounds(
         facet_cell,
         panel_path,
         scientific_overlay_sets,
-    );
-    acc.map(|(lo, hi)| {
+    )?;
+    Ok(acc.map(|(lo, hi)| {
         if scale.is_nonlinear() {
             scale
                 .auto_range((lo, hi), "secondary axis")
@@ -1470,7 +1470,7 @@ pub(crate) fn independent_secondary_auto_bounds(
             let pad = (hi - lo) * 0.05;
             (lo - pad, hi + pad)
         }
-    })
+    }))
 }
 
 pub(crate) fn split_mask_for_cols(

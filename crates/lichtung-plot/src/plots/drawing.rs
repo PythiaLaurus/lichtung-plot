@@ -66,7 +66,7 @@ pub(crate) fn declares_projection(
         }
         if let crate::builder::AddedLayerContent::Authored(layer) = &entry.content {
             let (mut x, mut y) = (None, None);
-            layer.data_bounds(&mut x, &mut y);
+            layer.data_bounds(&mut x, &mut y)?;
             for (side, (axis, bounds)) in [(AxisRef::X, x), (AxisRef::Y, y)].into_iter().enumerate()
             {
                 present[side] |= bounds.is_some();
@@ -109,8 +109,8 @@ pub(crate) fn prepare(
     for entry in source.added_layers_spec() {
         match &entry.content {
             crate::builder::AddedLayerContent::Authored(layer) => {
-                layer.data_bounds(&mut x_acc, &mut y_acc);
-                let _ = layer.visit_axis_values(true, &AxisRef::X, |col, include_bounds| {
+                layer.data_bounds(&mut x_acc, &mut y_acc)?;
+                layer.visit_axis_values(true, &AxisRef::X, |col, include_bounds| {
                     if include_bounds
                         && matches!(
                             col,
@@ -125,8 +125,8 @@ pub(crate) fn prepare(
                         );
                     }
                     Ok(())
-                });
-                let _ = layer.visit_axis_values(false, &AxisRef::Y, |col, include_bounds| {
+                })?;
+                layer.visit_axis_values(false, &AxisRef::Y, |col, include_bounds| {
                     if include_bounds
                         && matches!(
                             col,
@@ -141,7 +141,7 @@ pub(crate) fn prepare(
                         );
                     }
                     Ok(())
-                });
+                })?;
             }
             crate::builder::AddedLayerContent::Scientific(sci) => {
                 if !sci.visible {
@@ -232,7 +232,7 @@ pub(crate) fn prepare(
                 None,
                 scientific_overlays,
                 r,
-            );
+            )?;
         }
     }
     if temporal_axes[1].is_none() && y_explicit.is_none() {
@@ -243,7 +243,7 @@ pub(crate) fn prepare(
                 None,
                 scientific_overlays,
                 r,
-            );
+            )?;
         }
     }
 

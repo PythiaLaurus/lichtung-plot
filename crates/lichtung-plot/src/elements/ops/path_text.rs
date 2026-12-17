@@ -22,9 +22,8 @@ pub(crate) fn visit_labels_mut(
     elements: &mut [Element],
     visit: &mut impl FnMut(&mut PathTextGuide, &crate::Text) -> Result<()>,
 ) -> Result<()> {
-    for el in elements {
+    super::visit_authored_mut(elements, |el| {
         match &mut el.kind {
-            ElementKind::Group { children } => visit_labels_mut(children, visit)?,
             ElementKind::Markers { symbol, .. } if needs_owner(symbol, true) => {
                 return Err(Error::Data(
                     "referenced or LayerXY pathtext cannot be stamped as a marker prototype".into(),
@@ -33,8 +32,8 @@ pub(crate) fn visit_labels_mut(
             ElementKind::PathText { guide, text } => visit(guide, text)?,
             _ => {}
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// A layer is shorthand only for a unique text leaf. Never borrow a
@@ -341,8 +340,8 @@ pub(crate) struct NativePath<'a> {
 
 impl<'a> NativePath<'a> {
     pub(crate) fn by_id(layer: &'a AuthoredLayer, id: &InstanceId) -> Result<Self> {
-        let mut indices = Vec::new();
-        if !super::find_element_path_by_id(&layer.elements, id, &mut indices) {
+        let indices = super::find_element_path_by_id(&layer.elements, id)?;
+        if indices.is_empty() {
             return Err(Error::Data(
                 "pathtext carrier is absent from its owning layer".into(),
             ));
@@ -745,16 +744,8 @@ pub(crate) fn validate_layer_xy(has_xy: bool, grouped: bool) -> Result<()> {
 
 /// Check positioning only along branches containing a live guide. Siblings
 /// may use their own coordinate systems and placements.
-fn validate_branch(desc: &PlotDescription, layer: &AuthoredLayer, el: &Element) -> Result<bool> {
-    if let ElementKind::Group { children } = &el.kind {
-        let mut live = false;
-        for child in children {
-            live |= validate_branch(desc, layer, child)?;
-        }
-        if !live {
-            return Ok(false);
-        }
-    } else if let Some(reference) = dependency(el) {
+fn validate_label(desc: &PlotDescription, layer: &AuthoredLayer, el: &Element) -> Result<bool> {
+    if let Some(reference) = dependency(el) {
         if let Some(LayerSlot::Added(slot)) = reference.layer_slot() {
             if let Some(target) = desc
                 .added_layers_spec()
@@ -791,24 +782,33 @@ fn validate_branch(desc: &PlotDescription, layer: &AuthoredLayer, el: &Element) 
         }
         return Ok(false);
     }
-    if el.transform.is_some()
+    Ok(true)
+}
+
+fn positioned(desc: &PlotDescription, el: &Element) -> bool {
+    el.transform.is_some()
         || el.offset.is_some()
         || el.at.is_some()
         || el.anchor.is_some()
         || el.rotation.is_some()
         || el.viewport.is_some()
         || has_position_edit(desc, &el.id)
-    {
-        return Err(placement_error());
-    }
-    Ok(true)
 }
 
 pub(crate) fn validate_placement(desc: &PlotDescription, layer: &AuthoredLayer) -> Result<()> {
     let mut live = false;
-    for el in &layer.elements {
-        live |= validate_branch(desc, layer, el)?;
-    }
+    super::visit_authored(&layer.elements, false, |el, conflict| {
+        if matches!(el.kind, ElementKind::Group { .. }) {
+            return Ok(Some(conflict || positioned(desc, el)));
+        }
+        if validate_label(desc, layer, el)? {
+            if conflict || positioned(desc, el) {
+                return Err(placement_error());
+            }
+            live = true;
+        }
+        Ok(None)
+    })?;
     if live
         && (layer.transform.is_some()
             || layer.x_axis.is_some()
