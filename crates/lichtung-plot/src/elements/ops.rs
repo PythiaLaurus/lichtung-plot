@@ -2546,7 +2546,7 @@ fn authored_root_properties(
 
 pub(crate) fn layer_properties(layer: &Layer) -> ElementProperties {
     match &layer.declaration {
-        LayerDeclaration::Primary(desc) => {
+        LayerDeclaration::Primary(desc, _) => {
             primary_root_properties(desc, layer.reference.placement_id())
         }
         LayerDeclaration::Points(snapshot) => {
@@ -3930,7 +3930,7 @@ pub(crate) fn read_element(
         resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     let snapshot: Result<_> = match target {
         ResolvedTarget::PrimaryRoot => Ok(ElementSnapshot::Layer(Layer {
-            declaration: LayerDeclaration::Primary(desc.clone()),
+            declaration: LayerDeclaration::Primary(desc.clone(), None),
             reference: canonical,
         })),
         ResolvedTarget::PointLayer { vec_index, .. } => {
@@ -4098,7 +4098,7 @@ pub(crate) fn read_element(
                     .or((!sci.visible).then_some(false)),
             );
             Ok(ElementSnapshot::Layer(Layer {
-                declaration: LayerDeclaration::Primary(cloned),
+                declaration: LayerDeclaration::Primary(cloned, sci.name.clone()),
                 reference: canonical,
             }))
         }

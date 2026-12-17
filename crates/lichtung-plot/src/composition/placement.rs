@@ -977,7 +977,7 @@ impl CompositionSource {
             crate::elements::ElementSnapshot::Layer(layer)
                 if matches!(
                     layer.declaration,
-                    crate::elements::LayerDeclaration::Primary(_)
+                    crate::elements::LayerDeclaration::Primary(..)
                 )
         );
         primary && (projection_from.is_some() || base.is_some_and(|base| base.panel_count() > 0))
@@ -1007,7 +1007,7 @@ impl CompositionSource {
         };
         match snapshot.as_ref() {
             crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
-                crate::elements::LayerDeclaration::Primary(_)
+                crate::elements::LayerDeclaration::Primary(..)
                 | crate::elements::LayerDeclaration::Points(_)
                 | crate::elements::LayerDeclaration::BarPoints(_) => true,
                 crate::elements::LayerDeclaration::Authored(authored) => {
@@ -1441,7 +1441,7 @@ impl Placement {
         };
         match snapshot.as_ref() {
             crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
-                crate::elements::LayerDeclaration::Primary(desc) => desc.primary_visible_spec(),
+                crate::elements::LayerDeclaration::Primary(desc, _) => desc.primary_visible_spec(),
                 crate::elements::LayerDeclaration::Points(_) => true,
                 crate::elements::LayerDeclaration::BarPoints(_) => false,
                 crate::elements::LayerDeclaration::Authored(authored) => {
@@ -1642,7 +1642,7 @@ impl Placement {
                         if !matches!(
                             snap.as_ref(),
                             crate::elements::ElementSnapshot::Layer(layer)
-                                if matches!(layer.declaration, crate::elements::LayerDeclaration::Primary(_))
+                                if matches!(layer.declaration, crate::elements::LayerDeclaration::Primary(..))
                         )
                 );
                 let request = (!fixed && (responsive || !is_bare_element) && self.fit.is_none())

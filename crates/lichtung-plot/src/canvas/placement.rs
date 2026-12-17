@@ -255,26 +255,39 @@ fn panel_content_from_snapshot(snapshot: ElementSnapshot) -> crate::Result<Panel
         ElementSnapshot::Element(el) if el.has_component_layout_in_tree() => Err(Error::Data(
             "responsive Element group layout requires an unhosted standalone local Canvas Element group".into(),
         )),
-        other => Ok(PanelContent(Payload::Plot(panel_host(other)?))),
+        other => Ok(PanelContent(Payload::Plot(panel_host(other, None)?))),
     }
 }
 
 /// Prepare a single direct declaration using Drawing's domain machinery.
 /// The public root is chosen before conversion to training content.
-pub(super) fn panel_host(snapshot: ElementSnapshot) -> crate::Result<PlotDescription> {
-    let (root, name) = match &snapshot {
-        ElementSnapshot::Layer(layer) => (PanelRoot::Layer, layer.get_name().map(str::to_owned)),
-        ElementSnapshot::Element(el) => (PanelRoot::Element, el.get_name().map(str::to_owned)),
+pub(super) fn panel_host(
+    snapshot: ElementSnapshot,
+    attachment_name: Option<&str>,
+) -> crate::Result<PlotDescription> {
+    let (root, supplied_name) = match &snapshot {
+        ElementSnapshot::Layer(layer) => (PanelRoot::Layer, layer.get_name()),
+        ElementSnapshot::Element(el) => (PanelRoot::Element, el.get_name()),
     };
+    let name = attachment_name.or(supplied_name).map(str::to_owned);
     let mut host = crate::Drawing::new().into_description();
     let mut content = snapshot.into_added_layer_content(0)?;
+    // Relocation strips attachment metadata. Restore the name only on
+    // the declaration exposed by this panel, never on a training wrapper.
     match &mut content {
         AddedLayerContent::Authored(layer) => {
-            // Relocation to a scientific host strips attachment names. A
-            // direct panel has exactly one root, so retain its own name.
+            if layer.elements.is_empty() {
+                return Err(Error::Data(
+                    "a direct Layer panel requires at least one Element".into(),
+                ));
+            }
+            layer.validate_alignment()?;
             match root {
                 PanelRoot::Layer => layer.name = name,
-                PanelRoot::Element => layer.elements[0].name = name,
+                PanelRoot::Element => {
+                    layer.name = None;
+                    layer.elements[0].name = name;
+                }
             }
             if !layer.from_read_element
                 && !crate::orchestrator::elements_draw::layer_uses_data_bindings(layer)
@@ -289,6 +302,7 @@ pub(super) fn panel_host(snapshot: ElementSnapshot) -> crate::Result<PlotDescrip
         AddedLayerContent::Scientific(sci) => {
             // A primary snapshot contributes its family and input, never its
             // sibling layers or other layout owners of the original Plot.
+            sci.name = name;
             host.inherit_panel_projection(&sci.source);
             let payload = sci.source.payload_mut();
             payload.insets.clear();
