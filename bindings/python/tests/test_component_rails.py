@@ -940,7 +940,7 @@ def test_callback_free_inset_accepts_its_first_layout_after_copy():
     assert callback() is None
 
 
-def test_faceted_component_target_rejects_empty_cells_duplicates_and_wrong_reattach():
+def test_component_view_preserves_repeated_members_and_rejects_unoccupied_targets():
     def host():
         return (
             scatter(x=[0.0, 1.0, 1.0, 2.0], y=[2.0, 3.0, 1.0, 2.0])
@@ -985,32 +985,23 @@ def test_component_target_conversion_reentry_is_atomic_and_preserves_errors():
     plot = chart().facet_row(["A", "B"])
     path = PanelPath.root().facet("A")
 
-    class Reentrant:
-        def __iter__(self):
-            plot.title("inner target")
-            yield path
-
-    with pytest.raises(RuntimeError, match="stale"):
-        plot.component(Element.text("outer"), side="top", target=Reentrant())
-    assert plot.get_title() == Text("inner target") and not plot.get_components()
-
-    class ReentrantAt:
-        def __iter__(self):
-            plot.title("inner at")
-            yield path
-
-    with pytest.raises(RuntimeError, match="stale"):
-        plot.component(Element.text("outer"), at=(1.0, 2.0), target=ReentrantAt())
-    assert plot.get_title() == Text("inner at") and not plot.get_components()
-
     failure = LookupError("original target failure")
 
-    class Failing:
-        def __iter__(self):
-            plot.title("inner failure")
+    def targets(label, *, fail=False):
+        plot.title(label)
+        yield path
+        if fail:
             raise failure
 
+    with pytest.raises(RuntimeError, match="stale"):
+        plot.component(Element.text("outer"), side="top", target=targets("rail"))
+    assert plot.get_title() == Text("rail") and not plot.get_components()
+
+    with pytest.raises(RuntimeError, match="stale"):
+        plot.component(Element.text("outer"), at=(1.0, 2.0), target=targets("float"))
+    assert plot.get_title() == Text("float") and not plot.get_components()
+
     with pytest.raises(LookupError) as caught:
-        plot.component(Element.text("outer"), side="top", target=Failing())
+        plot.component(Element.text("outer"), side="top", target=targets("failed", fail=True))
     assert caught.value is failure
-    assert plot.get_title() == Text("inner failure") and not plot.get_components()
+    assert plot.get_title() == Text("failed") and not plot.get_components()
