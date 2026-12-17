@@ -88,6 +88,15 @@ refreshing earlier snapshots. Display labels do not change
 scientific keys. Matrix and generic faceted plots require standalone publication;
 they cannot be nested inside Canvas.
 
+Faceted controls are live on both `Plot` and `Faceted`:
+`facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")` updates track
+sizing and returns the same receiver, while `get_facet_space()` reads the
+current mode back. `Plot.facet_shrink(bool)` selects output/geometry or
+raw-sample position training using strict Python `bool` values only (ints,
+`None`, strings and arbitrary truthy objects raise `TypeError` without changing
+state); `get_facet_shrink()` returns `None` until declared, then `True` or
+`False`.
+
 For already computed histograms, supply `bin_lower`, `bin_upper`,
 `bin_height` and `bin_stat` (count, probability or density). KDE and rug
 are independent optional components: use `kde_x/kde_y` and

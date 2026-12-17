@@ -210,12 +210,17 @@ target. `Faceted` also provides `theme_in` target rules and `axis_in`; parent
 overrides and callbacks survive `replace_panel`, while `get_panel` returns only
 the child's own overrides and callbacks.
 
-`Plot.facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")` and
-`Plot`/`Faceted` `facet_axes(mode, labels=None)` select native track sizing and
-primary tick display. `facet_space` updates the existing `FacetSpec` and keeps
-order, scales, themes, axes and other local controls; `facet_axes` maps `mode`
-and `labels` (`None` follows `mode`) to `All`, `OuterLabels` or `Outer`, and
-rejects `mode="outer", labels="all"`. `Faceted` also provides whole-root
+`Plot`/`Faceted` `facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")`,
+`get_facet_space()` and `facet_axes(mode, labels=None)` select and read back
+native track sizing and primary tick display. `facet_space` updates the existing
+`FacetSpec`, keeps order, scales, themes, axes and other local controls, and
+returns the same receiver; its getter returns the current mode string.
+`Plot.facet_shrink(bool)` selects output/geometry or raw-sample position
+training using strict Python `bool` values only (integers, `None`, strings and
+arbitrary truthy objects reject with `TypeError` and leave state unchanged);
+`get_facet_shrink()` returns `None` until declared, then `True` or `False`.
+`facet_axes` maps `mode` and `labels` (`None` follows `mode`) to `All`,
+`OuterLabels` or `Outer`, and rejects `mode="outer", labels="all"`. `Faceted` also provides whole-root
 `elements`/`element_ref`/`element_info`/`element_properties`/`read_element`,
 the supported `edit_elements`/`replace_element`/`move_elements`/
 `remove_elements`, `data_roles` and `data`, using the same query/edit arguments,

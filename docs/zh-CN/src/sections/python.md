@@ -160,11 +160,15 @@ GridLines 仍广播到所有占用板，其余分面组件必须显式选择占�
 `theme_in` 规则目标与 `axis_in`；`replace_panel` 后父级覆盖与回调继续生效并重挂，
 `get_panel` 只返回子图自身的覆盖与回调。
 
-`Plot.facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")` 与 Plot／
-`Faceted` 的 `facet_axes(mode, labels=None)` 选择原生轨道空间分配与主轴刻度显示。
-`facet_space` 更新同一 `FacetSpec`，保留顺序、尺度、主题、轴与其他局部控制；
-`facet_axes` 将 `mode`／`labels`（`None` 跟随 `mode`）映射为 `All`、`OuterLabels`
-或 `Outer`，并拒绝 `mode="outer", labels="all"`。`Faceted` 也提供整根
+Plot／`Faceted` 的 `facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")`、
+`get_facet_space()` 与 `facet_axes(mode, labels=None)` 选择并读回原生轨道空间分配与
+主轴刻度显示。`facet_space` 更新同一 `FacetSpec`，保留顺序、尺度、主题、轴与其他
+局部控制并返回同一接收者，getter 返回当前模式字符串。`Plot.facet_shrink(bool)`
+独立选择输出／几何或原始样本的位置训练策略，只接受严格 Python `bool`（整数、`None`、
+字符串和任意真值对象均报 `TypeError` 且不改状态）；`get_facet_shrink()` 在未声明时
+读回 `None`，之后为 `True` 或 `False`。`facet_axes` 将 `mode`／`labels`（`None`
+跟随 `mode`）映射为 `All`、`OuterLabels` 或 `Outer`，并拒绝
+`mode="outer", labels="all"`。`Faceted` 也提供整根
 `elements`／`element_ref`／`element_info`／`element_properties`／`read_element`、
 核心支持的 `edit_elements`／`replace_element`／`move_elements`／`remove_elements`、
 `data_roles` 与 `data`，沿用 Plot/Canvas 的查询与编辑实参、真实引用、异常与 GC 根；
