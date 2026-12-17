@@ -135,20 +135,25 @@ reject invalid values, indices, booleans and split cut conflicts through the
 native error protocol.
 
 `Canvas.align(axis, panels, *, box="plot_area", edges="both")` aligns the
-selected actual plot-area edges or centers of direct sibling Plots on that
-Canvas level and returns the same Canvas; `panels` accepts an iterable of names,
-`(row, column)` anchors or canonical `PanelPath` selectors. `edges` accepts
-`"both"`, `"start"`, `"end"` or `"center"` using physical CSS directions
-(`start` is left/top, `end` is right/bottom, independent of reversed axes);
-`box` currently accepts only `"plot_area"`. `alignments()` returns immutable
+selected physical edges or centers of direct sibling panels on that Canvas level
+and returns the same Canvas; `panels` accepts an iterable of names,
+`(row, column)` anchors or canonical `PanelPath` selectors. `box="plot_area"`
+targets the actual scientific plot areas of direct sibling Plots;
+`box="allocated"` targets the boxes assigned to direct filled grid anchors or
+free panels, including text, elements, axes, images and nested Canvases, before
+child measurement. `edges` accepts `"both"`, `"start"`, `"end"` or `"center"`
+using physical CSS directions (`start` is left/top, `end` is right/bottom,
+independent of reversed axes). `alignments()` returns immutable
 `layout.AlignmentGroup(axis, panels, box, edges)` NamedTuple values in declaration
-order, with canonical `PanelPath` tuples, `"x"`/`"y"` axis, `"plot_area"` box
-and the native edges option. `clear_alignments()` / `clear_alignment(axis)`
-return the same Canvas. Invalid selectors, duplicate addresses, fewer than two
-members and non-Plot or cross-level targets reject without changing the
-configuration. Alignment changes geometry only, leaving domains, ticks and
-labels independent; Python performs argument conversion before borrowing the
-owner so re-entrant edits are retained and failed batches commit nothing.
+order, with canonical `PanelPath` tuples, `"x"`/`"y"` axis, the native
+`"plot_area"` or `"allocated"` box and the native edges option.
+`clear_alignments()` / `clear_alignment(axis)` return the same Canvas. Invalid
+options, selectors, duplicate addresses, fewer than two members and cross-level
+targets reject without changing the configuration, as do non-Plot `"plot_area"`
+targets; layout fails if an allocated target cannot satisfy its hard minimum.
+Alignment changes geometry only, leaving domains, ticks and labels independent;
+Python performs argument conversion before borrowing the owner so re-entrant
+edits are retained and failed batches commit nothing.
 
 `Canvas.free()` creates a gridless canvas; place panels with
 `panel(item, *, rect, name=None)` using a bare fractional

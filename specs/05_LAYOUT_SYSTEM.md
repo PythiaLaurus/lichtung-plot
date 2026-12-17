@@ -2951,17 +2951,19 @@ reject nonempty alignment declarations instead of dropping them.
 Python exposes `Canvas.align(axis, panels, *, box="plot_area", edges="both")`,
 `alignments()`, `clear_alignments()` and `clear_alignment(axis)`. `axis` accepts
 `"x"`/`"y"` or primary `AxisRef`; `panels` accepts an iterable of panel names,
-`(row, column)` anchors and canonical `PanelPath` selectors. `box` admits only
-`"plot_area"`; `edges` accepts `"both"`, `"start"`, `"end"` and `"center"`,
-mapping to the same physical CSS directions as Rust and read from the native
-`AlignmentOptions`. Calls return the same `Canvas` on success and reject invalid
-options or selections without changing it. `alignments()` returns one
-representation: an immutable `layout.AlignmentGroup` `typing.NamedTuple` tuple in
-declaration order, with fields `axis` (`"x"`/`"y"`), `panels` (tuple of canonical
-`PanelPath`), `box` (`"plot_area"`) and native-read `edges`. Python performs all
-selector conversion before borrowing the native owner, preserving re-entrant
-edits and committing no failed batch; it does not reserve storage from untrusted
-length hints.
+`(row, column)` anchors and canonical `PanelPath` selectors. `box` accepts
+`"plot_area"` and `"allocated"`, mapping to `AlignmentBox::PlotArea` and
+`AlignmentBox::Allocated` with the same validation rules as Rust above; `edges`
+accepts `"both"`, `"start"`, `"end"` and `"center"`, mapping to the same physical
+CSS directions as Rust and read from the native `AlignmentOptions`. Calls return
+the same `Canvas` on success and reject invalid options or selections without
+changing it. `alignments()` returns one representation: an immutable
+`layout.AlignmentGroup` `typing.NamedTuple` tuple in declaration order, with
+fields `axis` (`"x"`/`"y"`), `panels` (tuple of canonical `PanelPath`), `box`
+(`"plot_area"`/`"allocated"`, native-read through `get_box()`) and native-read
+`edges`. Python performs all selector conversion before borrowing the native
+owner, preserving re-entrant edits and committing no failed batch; it does not
+reserve storage from untrusted length hints.
 
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.

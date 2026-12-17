@@ -63,9 +63,13 @@ scientific axis. Panel selectors accept names, `(row, column)` anchors or
 `clear_alignments()` and `clear_alignment(axis)` return the same `Canvas`.
 Alignment changes geometry only, so each member keeps its own scientific domain,
 ticks, transform and labels, and `range_group`/`scale_group` retain their
-scientific checks. Python `box` currently admits only `"plot_area"`. Invalid
-selectors, duplicate addresses, fewer than two members and non-Plot or
-cross-level targets reject without changing the Python Canvas.
+scientific checks. Python `box` accepts `"plot_area"` or `"allocated"`, matching
+`AlignmentBox::PlotArea` and `AlignmentBox::Allocated`; `"allocated"` targets the
+boxes given to direct filled grid anchors or free panels, including text,
+elements, axes, images and nested Canvases, while `"plot_area"` requires sibling
+Plots with one direct scientific area. Invalid options, selectors, duplicate
+addresses, fewer than two members, cross-level targets and non-Plot `"plot_area"`
+targets reject without changing the Python Canvas.
 
 In Rust, use `AlignmentOptions::allocated` to align the boxes given to
 panels. For example, match the left and right edges of a text panel and
@@ -92,6 +96,7 @@ keep their original bounds. Layout fails if a hard minimum cannot fit.
 For sibling Plots, you can also call `Canvas::align` to align their
 scientific areas inside the resulting panels. `group.get_box()` tells you
 whether a declaration targets `AlignmentBox::Allocated` or the default `AlignmentBox::PlotArea`.
+Python uses the same target with `box="allocated"`, read back through `AlignmentGroup.box`.
 
 Configure exact children before insertion. Canvas clones share immutable placements
 until an edit separates them; unchanged native Plot payloads remain shared, without
