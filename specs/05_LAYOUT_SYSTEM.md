@@ -2972,58 +2972,102 @@ width, height)?` validates finite CSS-pixel coordinates with nonnegative
 slots (`slots()` is empty, `grid_cells()` is empty, and `LayoutReport` emits no
 `LayoutRole::Grid` node). Grid-only operations (`panel`, `panel_span`,
 `set_panel`, `set_panel_span`, `reserve`, `name_panel`, `column_header`,
-`row_header`, `row_title`, `panel_placement`, and
-`CanvasCategoryLabels::FirstColumnPerRow`) reject explicitly on `Canvas::free()`.
+`row_header`, `row_title`, and `CanvasCategoryLabels::FirstColumnPerRow`)
+reject explicitly on `Canvas::free()`; reserved-slot placement borrowing also
+rejects because there are no grid slots. An explicitly sized free Canvas (or a
+nested free Canvas assigned a parent box) may still consist only of actual
+`Placement` `at`/`box` content registered through `panel_placement` /
+`place_panel_placement`; this creates no fake grid cell, LayoutRect free panel,
+reservation, occupancy, or `is_filled` state, while every such declaration is
+still a same-level free item with a real canonical `Free(id)` identity. An
+empty Canvas without actual content retains the existing requirement for at
+least one configured panel or reservation.
 
 `Canvas::free()`, `Canvas::grid(...)`, and `Canvas::split(...)` all accept free
-panels via `.panel_at(item, target)?` and failure-safe `.place_panel_at(item,
-target)?`, where `target` is a `LayoutRect` or `(name, rect)`. Supported native
-`PanelContent` values (`Plot` including adapter-forwarded `ndarray`/`polars`
-plots, `Text`/`TextPanel`, `ImageAsset`/`PanelImage`/frozen `Output`/drawn
-elements, standalone and borrowed `Axis`/`Ticks`, and
+items through `.panel_at(item, target)?` and failure-safe `.place_panel_at(item,
+target)?`. A `LayoutRect`, `FreePanelTarget`, or `(name, rect)` target declares a
+LayoutRect free item. `PlacePoint` and `BoxTarget` targets on `panel_at` (and
+named `(name, target)` targets) register the same `Placement::at` /
+`Placement::boxed` free-item declarations as `.panel_placement(...)?` and
+failure-safe `.place_panel_placement(...)?`. The latter accept an owned
+`Placement` or `(name, Placement)` through `layout::PanelPlacement`
+(`From<Placement>` and `From<(name, Placement)>`; the optional name belongs to
+that declaration and shares one Canvas-level uniqueness namespace with grid
+slots and every other free item). Short and complete forms use the same
+validation, capture, canonical `Free(id)` identity, naming, dependency checks,
+and free-item registration. Supported native `PanelContent` values (`Plot`
+including adapter-forwarded `ndarray`/`polars` plots, `Text`/`TextPanel`,
+`ImageAsset`/`PanelImage`/frozen `Output`/drawn elements, standalone and
+borrowed `Axis`/`Ticks`, and
 `Legend`/`LegendGroup`/`LegendEntry`/`LegendSymbol` routes) participate in the
 same preparation, font census, and scientific coordination (`range_group`,
 `scale_group`, `Shared` legends and domains, `render_with_results`,
-`Axis::from_panel`, `Legend::from_panel`). Panel names
-share one uniqueness namespace across grid slots and free panels on the same
-`Canvas`; `panel_named` / `set_panel_named` address grid slots only. Each free
-panel receives a stable canonical `PanelPath` (`PanelStep::Free(id)`) independent
-of grid coordinates, readable in current paint order via `free_panels()`
-(initially declaration order).
-`get_rect(path)` reads the declared `LayoutRect` by canonical path or unique
-name; `set_rect(path, rect)?` and `set_panel_rect(path, rect)?` replace the
-declared rectangle atomically without changing identity or paint order.
-Rust `Canvas::move_free_panels(paths, PanelOrder) -> Result<Self>` reorders
-current-level free panels addressed by canonical path or unique name, with
+`Axis::from_panel`, `Legend::from_panel`). `panel_named` / `set_panel_named`
+address grid slots only. Every free item receives a stable canonical
+`PanelPath` (`PanelStep::Free(id)`) independent of grid coordinates; ids are
+monotonic and never reused after removal. `free_panels()` reports all
+same-level free items in current paint order (initially declaration order) with
+their canonical path, optional unique name, and optional declared `LayoutRect`:
+`FreePanel::rect()` returns `Some` only for items declared through
+`LayoutRect` and `None` for `at`/`box`/reserved-slot placement declarations
+without inventing geometry. `get_rect(path)` likewise returns a declared
+`LayoutRect` or `None`; `set_rect(path, rect)?` / `set_panel_rect(path, rect)?`
+replace a LayoutRect declaration atomically without changing identity or paint
+order and reject placement free items.
+
+Rust `Canvas::move_free_panels(paths, PanelOrder) -> Result<Self>` reorders any
+current-level free items addressed by canonical path or unique name, with
 `PanelOrder::{Above, Below, before(anchor), after(anchor)}` selecting the top,
 bottom, or adjacent paint position. Batch targets retain their current relative
 order; duplicate targets, self or in-batch anchors, cross-level selectors,
 non-free panels, and stale paths reject before commit while leaving the original
-configuration reusable. Reordering preserves each panel's `Free(id)`, name,
-rectangle, mount identity and all references; range-group members remap to the
-same actual panels, and painting, `LayoutReport`, `PickFrame`, element ownership,
-projection, range groups and scale groups resolve those same objects.
-`Canvas::remove_free_panels(paths) -> Result<Self>` atomically removes direct
-current-level free panels; canonical `Free(id)` values remain monotonic and are
-never reused, and old references do not redirect to a neighbor or a newly
-inserted panel. `Canvas::replace_free_panel(path, item) -> Result<Self>` replaces
-one direct free panel's content while preserving its canonical path, name,
-rectangle, current order and untouched siblings, but assigns a new mount
-identity so references to the old content fail while frozen outputs remain
-unchanged. Removing or replacing a free panel that still backs an explicit
-borrowed axis or `GridLines` source, routed or shared legend reference, range
-group, plot-area alignment group, scale group, floating reserved-slot placement (including its live
-`ElementRef` source or `projection_from` panel path), or another panel's live
-reference rejects before commit without redrawing or invoking user callbacks;
-frozen `DrawnElement` sources and references rooted in another declaration do
-not count as dependencies on this Canvas panel. A floating placement whose
-source is an implicit unique-panel primary or read-element layer without
-`projection_from` also depends on the single captured plot projection in the
-own-level Canvas subtree (including a unique Plot inside a nested Canvas);
-local Element/component panels are not plot projections, and independent local
-placement content remains unrelated.
-Recipes do not expose these free-panel edit operations. Python mirrors them as
-`Canvas.move_free_panels`, `Canvas.remove_free_panels` and
+configuration reusable. Reordering preserves each item's `Free(id)`, name,
+declaration geometry, mount identity and all references; range-group members
+remap to the same actual panels, and cross-type painting, `LayoutReport`,
+`PickFrame`, element ownership, projection, range groups and scale groups
+resolve those same objects. `Canvas::remove_free_panels(paths) -> Result<Self>`
+atomically removes direct current-level free items; canonical `Free(id)` values
+remain monotonic and are never reused, and old references never redirect to a
+neighbor or newly inserted item. `Canvas::replace_free_panel(path, item) ->
+Result<Self>` replaces one direct free item in place while preserving its
+canonical path, name, current order, untouched siblings, and declared LayoutRect
+when the item is a LayoutRect panel; a placement free item accepts a replacement
+`Placement` / `PanelPlacement` declaration or replacement content that preserves
+its existing target and options. Content replacement resolves the destination
+before conversion: a LayoutRect hosts `PanelContent`, while at/box/slot items
+take a native `CompositionSource`. In particular, scientific `Element`, `Layer`
+and `ElementSnapshot` declarations retain their kind, external projection
+supplier and selected axes without being hosted in an intermediate Drawing.
+Incompatible retained options (such as `projection_from` on a fixed image)
+reject before commit without executing callbacks. Each replacement assigns a
+new mount identity so old content references fail while frozen outputs remain
+unchanged. Removing or replacing a free item that still backs an explicit
+borrowed axis or `GridLines` source,
+routed or shared legend reference, range group, plot-area alignment group, scale
+group, or another remaining free item's target or content rejects before commit
+without redrawing or invoking user callbacks. Target and content dependencies are
+validated separately: targets include every explicit `RectRef` (including slot
+owners, panel/plot-area paths and names), explicit projected panel paths, and
+implicit unique-panel `PlacePoint::project`. An implicit projected target counts
+only scientific panels, including insets: a `Drawing` without both primary
+domains does not compete with the sole scientific supplier. Content borrowing
+counts all captured panels. Placement content includes local
+`projection_from` suppliers, live `ElementRef` references, implicit unique-panel
+primary/read-element layers without `projection_from`, and source borrowed
+axis/GridLines/legend routes. An external `projection_from((&output, path))`
+supplier and live references rooted in another declaration do not count as
+dependencies on this Canvas panel, even when a local panel has the same name;
+validating target and content independently still rejects a local target
+reference beside an external supplier. Removing a provider together with all of
+its dependent free items in one batch succeeds without running callbacks. Before
+editable layout arrangement, target dependencies are resolved sparsely by
+canonical `Free(id)`/panel identity with cycle attribution to the actual owners;
+layout evaluation order is independent of actual paint order so a reordered
+referenced item still resolves when later in paint order, including a parent
+Canvas `RectRef` referring to a nested child placement. Local Element/component
+panels are not plot projections, and independent local placement content remains
+unrelated. Recipes do not expose these free-item edit operations. Python mirrors
+them as `Canvas.move_free_panels`, `Canvas.remove_free_panels` and
 `Canvas.replace_free_panel` with the same native validation, atomicity and
 canonical identity behavior.
 
@@ -3036,23 +3080,38 @@ bounds coupled with any sibling grid/cut tracks; under constrained widths,
 width-dependent prose and plots measure height against each free panel's exact
 assigned width. Embedded free Plots allocate their axes, ticks, local prose, and
 local legends inside their declared box rather than creating external grid
-gutters. Free panels paint in their current paint order (initially declaration
-order, and changed only by `move_free_panels`) on top of any grid content, with
-panel surfaces and plot grids emitted inline and every paint batch clipped to
-the panel's assigned box so rendering, `paint_order`, and native `PickFrame`
-occlusion follow that same order and report true panel owners. Free-panel Plots
-and standalone authored legend panels retain their real free-panel owner paths
-and numeric origins for `LegendContent`, text queries and picking, never
-synthesizing a grid cell from declaration order; under Canvas `Shared` they
-participate after row-major grid slots in current free-panel order.
-Free-panel Plots and standalone local `Element` panels retain canonical free
-`PanelPath` ownership for GridLines, borrowed axes, ink, paint batches, picking
-and fit misses; named GridLines sources and `Axis::from_panel` resolve free
-panel names or free paths without synthesizing grid coordinates.
+gutters. All same-level free items (LayoutRect panels and `at`/`box`/reserved-slot
+placement items) paint in one current paint order (initially declaration order,
+changed only by `move_free_panels`) on top of that level's grid content, with
+panel surfaces, plot grids, and prepared fixed placement content emitted inline
+and every paint batch clipped appropriately so cross-type rendering,
+`paint_order`, native `PickFrame` occlusion, and report nodes follow that same
+order and report true canonical `Free(id)` owners. Reserved-slot borrow items
+still use the actual reserved anchor's full spanning allocation and owning
+Grid theme without filling the slot or changing occupancy, spans, or
+`is_filled`. Placement free items report their actual prepared frame as a
+`Viewport`/level free node (`ImagePanel`/`FrozenPanel` with its `ObjectFrame`)
+under their canonical `Free(id)` path, so frozen `RectRef::panel`/name lookups
+to them use the measured frame rather than invented declaration geometry.
+Free-panel Plots and standalone authored legend panels retain their real
+free-panel owner paths and numeric origins for `LegendContent`, text queries
+and picking, never synthesizing a grid cell from declaration order; under
+Canvas `Shared` they participate after row-major grid slots in current
+free-item order. Free-panel Plots and standalone local `Element` panels retain
+canonical free `PanelPath` ownership for GridLines, borrowed axes, ink, paint
+batches, picking and fit misses; named GridLines sources, `Axis::from_panel`,
+and placement targets resolve free panel names or free paths without
+synthesizing grid coordinates.
 
 Recipe capture (`Full`, `Layout`, and `Style` scopes) and `apply_style`
-explicitly reject `Canvas::free()` and any `Canvas` containing free panels
-rather than silently dropping free-panel declarations.
+explicitly reject `Canvas::free()`, any `Canvas` containing LayoutRect free
+panels, any `at`/`box` free placement declaration, and any named placement
+declaration rather than silently dropping them or emitting unreadable TOML.
+Legacy unnamed reserved-slot placement declarations (including reserved-slot
+`box`/`slot` forms) remain accepted and round-trip in Full/Style recipes and
+style application. Python `Canvas::free()` and existing free-panel bindings
+mirror canonical paths, optional names, and optional `LayoutRect` declarations
+(`FreePanel.rect` and `get_rect` return `None` for placement free items).
 
 Python mirrors free panels through `Canvas.free()`, `layout.LayoutRect.fraction`
 and `.pixels`, `Canvas.panel(item, *, rect, name=None)` (returning the same
@@ -3073,9 +3132,10 @@ four-tuple `(left, top, width, height)` is fractional; `LayoutRect` values retai
 their explicit fraction or fixed-CSS-pixel kind and expose `left`, `top`,
 `width`, `height`, `is_fraction`, `is_pixels` and equality. `free_panels()`
 returns `layout.FreePanel` values in current paint order with the canonical
-`PanelPath`, optional unique name and declared `LayoutRect`; named free paths
-resolve alongside canonical free paths in rect and frozen-report selectors.
-`Canvas.get_rect` reads the declared `LayoutRect` (or `None` when absent), distinct
+`PanelPath`, optional unique name and optional declared `LayoutRect` (`rect` is
+`None` for placement free items); named free paths resolve alongside canonical
+free paths in rect and frozen-report selectors. `Canvas.get_rect` reads the
+declared `LayoutRect` (or `None` when absent), distinct
 from `Output.layout_report().rect(RectRef.panel(path))`, which reads the frozen
 measured `Rect`. Existing grid panel forms, named templates and image options
 remain unchanged; `Canvas.free()` rejects forged grid placement and mixed or
@@ -3201,24 +3261,28 @@ values or unrelated sibling mounts. Wrong-level paths, non-anchor cells,
 duplicate resolved aliases, and explicit-domain or mapping conflicts reject
 atomically.
 
-An embedded child Canvas may carry its own `slot_placements`. Each declaration
-addresses its owning Grid through a complete `PanelPath` relative to that
-Canvas level, including multi-step and free-panel owners; embedding prefixes it
-by the actual mount path and revalidates the reserved anchor's occupancy and
-full spanned allocation at addition and preparation while keeping same-name
-mounts independent. Only an actual reserved Rect target with no inset is
-borrowed. The item is independently prepared once in the same render under the
-target Grid's actual parent theme chain (explicit theme > parent effective theme
-including implicit `Publication` > default theme), without changing scientific
-domains, reservations, spans, `is_filled`, or root sizing. Explicit
-`projection_from` and implicit unique-panel resolution read only the declaring
-Canvas mount's complete subtree of frozen current projections and drawn
-references, never the host or siblings. The item paints above its own subtree's
-actual paint layers and below later-drawn sibling free panels; root floating
-placements remain topmost, and occlusion and picking follow the same order.
-Child-only floating placements validate and prepare through `preflight`,
-`layout_report`, `render_for_picking`, and `render` without re-rendering the
-subtree, rerunning on failure, or bypassing ancestor clipping.
+An embedded child Canvas may carry its own same-level free placement items
+(`at`/`box`/reserved-slot). Each declaration receives its own canonical
+`Free(id)` identity and name, optional target and content dependencies, and
+paint order at that Canvas level. A reserved-slot target addresses its owning
+Grid through a complete `PanelPath` relative to that Canvas level, including
+multi-step and free-panel owners; embedding prefixes it by the actual mount
+path and revalidates reserved anchor occupancy and full spanned allocation at
+addition and preparation while keeping same-name mounts independent. Only an
+actual reserved Rect target with no inset is borrowed. Each item is
+independently prepared once in the same render under the declaring level's
+effective parent theme chain (explicit theme > parent effective theme including
+implicit `Publication` > default theme), without changing scientific domains,
+reservations, spans, `is_filled`, or root sizing. Explicit `projection_from`
+and implicit unique-panel resolution read only the declaring Canvas mount's
+complete subtree of frozen current projections and drawn references, never the
+host or siblings. Free items paint in their level's unified current free-item
+order above that level's grid content; nested Canvas content remains clipped
+inside its mount and below the enclosing level's free items, with occlusion,
+picking, and reporting following the same order. Child-only free placements
+validate and prepare through `preflight`, `layout_report`,
+`render_for_picking`, and `render` without re-rendering the subtree, rerunning
+on failure, or bypassing ancestor clipping.
 
 Plot-area `align` declarations remain level-local: each nested Canvas
 level resolves and validates its own direct member addresses and merges
@@ -4526,14 +4590,35 @@ propagate original callback exceptions without swallowing or cross-frame
 overwriting. A Composite used as content elsewhere has its complete final
 viewport.
 
-An editable Canvas may borrow an actual reserved anchor using
-`panel_placement` (Python `panel(Placement(..., slot=...))`). This
-keeps the reservation, grid occupancy and scientific identities unchanged.
-The item is independently prepared at that allocation in the same render,
-under the actual parent's effective theme unless it has an explicit theme.
-Filling or removing the reservation requires the author to resolve the
-remaining placement's target at the next preflight. A final composition
-never supplies the base's theme as an independent item's parent.
+An editable Canvas registers a complete `Placement` through `panel_placement`
+(`impl Into<PanelPlacement>`) or failure-safe `place_panel_placement`, and the
+named double-argument `panel_at(item, (name, PlacePoint|BoxTarget))` short
+forms register the same placement free-item model. A reserved-slot target
+borrows an actual reserved anchor in its owning Grid, retaining the full
+spanning allocation while leaving reservations, grid occupancy, spans,
+`is_filled`, and scientific identities unchanged; covered cells, ordinary
+holes, vacant template slots, invalid owners, and non-slot owners on slot
+references reject. `PlacePoint` and `BoxTarget` targets resolve against the
+declaring Canvas level's actual report and content box: bare CSS fixed
+coordinates are relative to that level's real content box (after root padding,
+prose, and outside shared legend), layout references resolve within the
+declaring level and its mounted subtree, cross-rectangle axes/corners and
+scientific projections use the same frozen base, and bound element references
+retain the mounted declaration identity. Root and nested levels each use their
+own content box, free-item namespace, and paint order, including repeated
+mounts of the same child. A non-empty `boundary` is rejected before
+registration because boundaries require a frozen composed scene. Each item is
+prepared once under the declaring level's effective parent theme (the owning
+Grid's theme for a reserved slot) unless the item has an explicit theme.
+Preflight, layout readback and rendering resolve live references from the
+winning capture of that operation. A placement may paint before its supplier:
+its paint position is reserved while drawing, and its content and report frame
+are finalized after the mounted suppliers have drawn, before replay. Removing or replacing a provider together with
+all dependent free items may succeed atomically without running callbacks;
+otherwise dangling target or content dependencies reject before commit.
+Filling or removing a reserved target requires the author to resolve the
+remaining placement's target at the next preflight. A final composition never
+supplies the base's theme as an independent item's parent.
 
 ### Root Coordination
 

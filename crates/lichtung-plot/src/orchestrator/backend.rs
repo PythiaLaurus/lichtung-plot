@@ -140,6 +140,8 @@ impl TextReplayPlan {
                 backend.draw_canonical_bracket(&call.canonical)?;
             }
             PlannedCall::Fixed(content) => backend.draw_fixed_content(content)?,
+            PlannedCall::Noop => {}
+            PlannedCall::DeferredFixed => unreachable!("deferred call in frozen plan"),
             PlannedCall::BeginCompositeGroup {
                 opacity,
                 blend,
@@ -229,6 +231,8 @@ enum PlannedCall {
     RoundedRect(CanonicalRoundedBox),
     PlannedBracket(PlannedBracketCall),
     Fixed(crate::composition::PlacedContent),
+    DeferredFixed,
+    Noop,
     BeginCompositeGroup {
         opacity: f64,
         blend: crate::style::BlendMode,
@@ -272,7 +276,8 @@ impl PlannedCall {
             Self::Scatter(scatter) | Self::ScatterWithPickOwners(scatter, _) => {
                 serializer.draw_canonical_scatter(scatter)?;
             }
-            Self::BeginPickOwner(_) | Self::EndPickOwner => {}
+            Self::BeginPickOwner(_) | Self::EndPickOwner | Self::Noop => {}
+            Self::DeferredFixed => unreachable!("deferred call in frozen plan"),
             Self::Line { points, style } => serializer.draw_canonical_line(points, style)?,
             Self::Polygon { points, style } => serializer.draw_canonical_polygon(points, style)?,
             Self::LinearGradient(gradient) => serializer.draw_canonical_gradient(gradient)?,
@@ -478,6 +483,9 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         let mut text_scopes = 0_usize;
         for call in &calls {
             match call {
+                PlannedCall::DeferredFixed => {
+                    return Err(Error::Render("unresolved deferred fixed content".into()))
+                }
                 PlannedCall::BeginLayer(_)
                 | PlannedCall::BeginLayerWithRole(_, _)
                 | PlannedCall::BeginCompositeGroup { .. }
@@ -567,6 +575,13 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             .map_err(|error| Error::Render(format!("{payload}: {error}").into()))
     }
 
+    fn deferred_call(&mut self, token: usize) -> Result<&mut PlannedCall, Error> {
+        self.calls
+            .get_mut(token)
+            .filter(|call| matches!(call, PlannedCall::DeferredFixed))
+            .ok_or_else(|| Error::Render("invalid deferred fixed content token".into()))
+    }
+
     fn reserve_call(&mut self) -> Result<(), Error> {
         // Admit and reserve the command before copying payloads or shaping raw text.
 
@@ -584,24 +599,16 @@ pub(crate) fn capture_calls(
     verifier: &SealedTextVerifier<'_>,
     final_stage: &mut crate::layout::kernel::FinalStage<'_>,
     retained_fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
-    capture: Option<(
-        crate::layout::LayoutReport,
-        LayoutTexts,
-        Option<std::sync::Arc<crate::decorations::legend::CapturedLegends>>,
-    )>,
-    draw: impl FnOnce(&mut dyn Backend) -> Result<(), Error>,
+    layout_texts: LayoutTexts,
+    captured_legends: Option<std::sync::Arc<crate::decorations::legend::CapturedLegends>>,
+    draw: impl FnOnce(&mut dyn Backend) -> Result<Option<crate::layout::LayoutReport>, Error>,
 ) -> Result<TextReplayPlan, Error> {
     let (_, height) = size
         .layout_dimensions()
         .map_err(|_| Error::Render("prepared scene dimensions must be positive".into()))?;
     let mut backend = TextPlanningBackend::new(verifier, final_stage, height);
-    let mut captured_legends = None;
-    let report = capture.map(|(report, texts, legends)| {
-        backend.layout_texts = texts;
-        captured_legends = legends;
-        report
-    });
-    draw(&mut backend)?;
+    backend.layout_texts = layout_texts;
+    let report = draw(&mut backend)?;
     backend.into_plan(size, report, retained_fonts, captured_legends)
 }
 
@@ -621,6 +628,26 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
     ) -> Result<(), Error> {
         let content = content.shifted_y(self.height)?;
         self.draw_fixed_content(&content)
+    }
+    fn defer_fixed_content(&mut self) -> Result<usize, Error> {
+        self.reserve_call()?;
+        // Calls are append-only: the token stays valid while later owners draw.
+        let token = self.calls.len();
+        self.calls.push(PlannedCall::DeferredFixed);
+        Ok(token)
+    }
+    fn complete_fixed_content(
+        &mut self,
+        token: usize,
+        content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        content.prepare()?;
+        *self.deferred_call(token)? = PlannedCall::Fixed(content.clone());
+        Ok(())
+    }
+    fn cancel_fixed_content(&mut self, token: usize) -> Result<(), Error> {
+        *self.deferred_call(token)? = PlannedCall::Noop;
+        Ok(())
     }
     fn draw_legend_ops_math(
         &mut self,

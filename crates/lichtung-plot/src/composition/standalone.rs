@@ -102,8 +102,12 @@ pub(crate) fn capture_standalone(
         &verifier,
         stage,
         None,
-        Some((report, LayoutTexts::default(), None)),
-        draw,
+        LayoutTexts::default(),
+        None,
+        |backend| {
+            draw(backend)?;
+            Ok(Some(report))
+        },
     )
 }
 

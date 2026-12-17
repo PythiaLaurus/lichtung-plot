@@ -154,16 +154,17 @@ owner so re-entrant edits are retained and failed batches commit nothing.
 `panel(item, *, rect, name=None)` using a bare fractional
 `(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
 `.pixels(...)`. `free_panels()` returns `layout.FreePanel` values in current paint
-order with their canonical `PanelPath`, optional name and declared
-`LayoutRect`; `get_rect(path)` reads a declaration and `set_rect(path, new_rect)`
-returns the same Canvas. `move_free_panels(targets, /, *, before=None, after=None,
+order with their canonical `PanelPath`, optional name and optional declared
+`LayoutRect` (`None` for placement free items); `get_rect(path)` reads a
+declaration and `set_rect(path, new_rect)` returns the same Canvas for LayoutRect
+declarations. `move_free_panels(targets, /, *, before=None, after=None,
 to=None)` reorders direct free panels in stable paint order; `targets` accepts one
 `PanelPath`/name or an iterable of them, and exactly one of `before=`/`after=` (a
 free-panel path or name) or `to="above"|"below"` is required. Invalid,
 cross-level, duplicate or in-batch anchors fail atomically. `remove_free_panels(targets, /)`
 removes direct free panels atomically without reusing canonical identities, and
 `replace_free_panel(path, item, /)` replaces one panel's content while preserving
-its canonical path, name and declared `LayoutRect` and invalidating old element
+its canonical path, name and declaration and invalidating old element
 references. All three return the same Canvas; replacement accepts the same
 content forms as free placement, and all three synchronize callback roots by
 canonical owner path: affected roots retire immediately while untouched siblings,

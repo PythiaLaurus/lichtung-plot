@@ -1157,6 +1157,7 @@ mod feedback_tests {
                             &verifier,
                             stage,
                             None,
+                            crate::text::target::LayoutTexts::default(),
                             None,
                             |backend| {
                                 content.render(
@@ -1164,7 +1165,8 @@ mod feedback_tests {
                                     PlotKind::Scatter,
                                     &plan.frame,
                                     backend,
-                                )
+                                )?;
+                                Ok(None)
                             },
                         )?;
                         crate::orchestrator::validate_text_replay_plan(

@@ -71,14 +71,15 @@ cuts.
 `Canvas.free()` creates a gridless canvas; place panels with
 `canvas.panel(item, *, rect, name=None)` using a bare fractional
 `(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
-`.pixels(...)`. `free_panels()` returns declared panels in current paint order
-with their canonical `PanelPath`, optional name and `LayoutRect`; `get_rect(path)`
-reads a declaration and `set_rect(path, new_rect)` returns the same canvas.
-`move_free_panels(targets, /, *, before=None, after=None, to=None)` reorders direct
+`.pixels(...)`. `free_panels()` returns declared free items in current paint
+order with their canonical `PanelPath`, optional name and optional declared
+`LayoutRect` (`None` for placement free items); `get_rect(path)` reads a
+declaration and `set_rect(path, new_rect)` returns the same canvas for LayoutRect
+declarations. `move_free_panels(targets, /, *, before=None, after=None, to=None)` reorders direct
 free panels in stable paint order, `remove_free_panels(targets, /)` removes them
 atomically without reusing canonical identities, and `replace_free_panel(path, item, /)`
 replaces one panel's content while preserving its canonical path, name and
-declared rectangle and invalidating old element references. Targets accept one
+declaration and invalidating old element references. Targets accept one
 `PanelPath`/name or an iterable of them; `before`/`after` name a free panel and
 `to` is `"above"` or `"below"`. All three return the same canvas; duplicate,
 cross-level, dependency or stale failures commit nothing, and callback roots

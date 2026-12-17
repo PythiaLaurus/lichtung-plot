@@ -57,12 +57,12 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 
 `Canvas.free()` 创建无网格画布；用 `canvas.panel(item, *, rect, name=None)`
 放置面板，`rect` 可为父内容框比例四元组或 `layout.LayoutRect.fraction(...)`／
-`.pixels(...)`。`free_panels()` 按当前绘制顺序返回带有真实 `PanelPath`、可选名称和
-`LayoutRect` 的面板；`get_rect(path)` 读取声明，`set_rect(path, new_rect)` 返回原
+`.pixels(...)`。`free_panels()` 按当前绘制顺序返回带有真实 `PanelPath`、可选名称和可选声明
+`LayoutRect`（placement 自由项为 `None`）的自由项；`get_rect(path)` 读取声明，`set_rect(path, new_rect)` 对 LayoutRect 声明返回原
 Canvas。`move_free_panels(targets, /, *, before=None, after=None, to=None)` 按稳定
 绘制顺序重排直接自由板，`remove_free_panels(targets, /)` 原子删除直接自由板且
 不复用规范身份，`replace_free_panel(path, item, /)` 替换单个自由板内容但保留规范
-路径、名称与声明矩形，并使旧元素引用失效。目标可为单个 `PanelPath`／名称或可迭代
+路径、名称与声明，并使旧元素引用失效。目标可为单个 `PanelPath`／名称或可迭代
 对象；`before`／`after` 指向自由板，`to` 为 `"above"`／`"below"`。三者均返回原
 Canvas；重复、跨层级、依赖或过期失败不提交任何变更，回调根按规范拥有者路径同步：
 受影响根立即释放，未触及兄弟与保留快照继续存活。有名与无名自由板可与 grid／split

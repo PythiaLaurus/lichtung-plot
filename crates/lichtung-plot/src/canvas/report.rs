@@ -27,6 +27,7 @@ impl Canvas {
         plan: &OwnedCanvasPlan,
         root_height: f64,
         measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
+        captured_free_nodes: &[crate::layout::CapturedCanvasFreeNode],
     ) -> Result<CanvasReportLayout> {
         struct PendingReport<'a, 'src, 'p, 'm> {
             scope: CanvasScope<'a, 'src>,
@@ -37,7 +38,8 @@ impl Canvas {
             children: Vec<usize>,
             next: usize,
         }
-        let root_local = self.report_layout_local(scope, plan, root_height, measured)?;
+        let root_local =
+            self.report_layout_local(scope, plan, root_height, measured, captured_free_nodes)?;
         let children: Vec<usize> = plan
             .nested
             .iter()
@@ -75,6 +77,7 @@ impl Canvas {
                     child_plan,
                     frame.root_height,
                     frame.measured,
+                    captured_free_nodes,
                 )?;
                 let child_children: Vec<usize> = child_plan
                     .nested
@@ -148,6 +151,7 @@ impl Canvas {
         plan: &OwnedCanvasPlan,
         root_height: f64,
         measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
+        captured_free_nodes: &[crate::layout::CapturedCanvasFreeNode],
     ) -> Result<LocalCanvasReport> {
         let prefix = scope.prefix_path();
         let mut plots = plan.plots.iter();
@@ -255,7 +259,45 @@ impl Canvas {
         for order in 0..free_count {
             let index = grid_count + order;
             let owner = scope.owner_path(index);
-            let allocated = Rect::from_panel(plan.grid.free_owners()[order], root_height)?;
+            if self.placements.free_owners()[order].placement().is_some() {
+                if let Ok(position) = captured_free_nodes
+                    .binary_search_by_key(&(scope.level_id(), order), |node| {
+                        (node.level_id, node.order)
+                    })
+                {
+                    let captured = &captured_free_nodes[position];
+                    let mut node = LayoutNode::new(
+                        captured.owner.clone(),
+                        captured.role,
+                        captured.frame,
+                        Some(RectRef::panel(captured.owner.clone())),
+                    );
+                    node.measured = Some((captured.frame.width(), captured.frame.height()));
+                    let mut object = LayoutNode::new(
+                        captured.owner.clone(),
+                        LayoutRole::ObjectFrame,
+                        captured.frame,
+                        Some(RectRef::decoration(
+                            &captured.owner,
+                            LayoutRole::ObjectFrame,
+                            0,
+                        )),
+                    );
+                    object.measured = Some((captured.frame.width(), captured.frame.height()));
+                    node.children.push(object);
+                    free_nodes.push(node);
+                }
+                continue;
+            }
+            let Some(panel_rect) = plan.grid.free_owners().get(order).copied().flatten() else {
+                continue;
+            };
+            let Some(minimum) = plan.grid.free_owner_minima().get(order).copied().flatten() else {
+                return Err(Error::Render(
+                    "accepted Canvas free panel is missing its measured minimum".into(),
+                ));
+            };
+            let allocated = Rect::from_panel(panel_rect, root_height)?;
             let mut node = self.report_filled_owner(
                 scope,
                 index,
@@ -270,7 +312,7 @@ impl Canvas {
                 &mut element_panels,
                 &mut fixed_panels,
             )?;
-            node.measured = Some(plan.grid.free_owner_minima()[order]);
+            node.measured = Some(minimum);
             free_nodes.push(node);
         }
         if grid.is_none() {
