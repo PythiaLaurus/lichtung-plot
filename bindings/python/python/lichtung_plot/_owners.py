@@ -3216,6 +3216,11 @@ class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _Point
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def corner(self, enabled: bool) -> Matrix:
+        """Remove cells above the positional diagonal, or restore the full grid."""
+        self._owner.corner(enabled)
+        return self
+
     def matrix_tick_format(self, variable: RawKey, format: NumericFormat | None) -> Matrix:
         """Set or clear numeric ticks of both axes for the original variable key."""
         return self.numeric_format(format, target="matrix_tick", variable=variable)
@@ -3875,14 +3880,22 @@ def marginal(
 def matrix(
     data: _DataSource | None = None, *, variables: _NumericRectangle,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
-    numeric_only: Literal[False] = False,
+    numeric_only: Literal[False] = False, corner: bool = False,
 ) -> Matrix: ...
 
 
 @overload
 def matrix(
-    data: _DataSource, *, numeric_only: Literal[True],
+    data: _DataSource, *, numeric_only: Literal[True], corner: bool = False,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+) -> Matrix: ...
+
+
+@overload
+def matrix(
+    data: _DataSource, *, x_vars: ColumnsSelector, y_vars: ColumnsSelector,
+    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    corner: bool = False,
 ) -> Matrix: ...
 
 
@@ -3890,11 +3903,14 @@ def matrix(
     data: _DataSource | None = None, *,
     variables: _NumericRectangle = cast("_NumericRectangle", _UNSET),
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
-    numeric_only: bool = False,
+    numeric_only: bool = False, corner: bool = False,
+    x_vars: ColumnsSelector = cast("ColumnsSelector", _UNSET),
+    y_vars: ColumnsSelector = cast("ColumnsSelector", _UNSET),
 ) -> Matrix:
+    """Select one square directory or two ordered column selectors for a rectangular grid."""
     return Matrix._from_owner(_native._PlotOwner.matrix(
         data, variables=variables, hue=hue, group=group,
-        numeric_only=numeric_only, unset=_UNSET,
+        numeric_only=numeric_only, x_vars=x_vars, y_vars=y_vars, corner=corner, unset=_UNSET,
     ))
 
 

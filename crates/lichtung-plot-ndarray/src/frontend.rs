@@ -87,7 +87,7 @@ impl<K: kind::Marker> BindingMetadata<K> {
                 let keys = variables
                     .variables()
                     .iter()
-                    .map(|column| column.values.name().to_owned())
+                    .map(|column| column.values.raw_name().to_owned())
                     .collect();
                 (
                     variables.get_at(0).map(|column| column.values.len()),

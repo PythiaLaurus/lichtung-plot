@@ -1946,18 +1946,35 @@ impl PyNamedNumericValues {
         }
     }
 }
+fn named_variables<'py, 'a>(
+    py: Python<'py>,
+    values: impl ExactSizeIterator<Item = &'a lichtung_plot::data::NamedNumericValues>,
+) -> PyResult<Bound<'py, PyTuple>> {
+    PyTuple::new(
+        py,
+        values
+            .cloned()
+            .map(|native| PyNamedNumericValues { native }),
+    )
+}
+
 #[pymethods]
 impl PyVariableValues {
     #[getter]
     fn variables<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(
-            py,
-            self.native
-                .variables()
-                .iter()
-                .cloned()
-                .map(|native| PyNamedNumericValues { native }),
-        )
+        named_variables(py, self.native.variables().iter())
+    }
+    #[getter]
+    fn x_variables<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        named_variables(py, self.native.x_variables().iter())
+    }
+    #[getter]
+    fn y_variables<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        named_variables(py, self.native.y_variables())
+    }
+    #[getter]
+    fn is_corner(&self) -> bool {
+        self.native.is_corner()
     }
     fn __len__(&self) -> usize {
         self.native.len()

@@ -1411,11 +1411,13 @@ owner_api! {
             x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>,
             hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
         ) => Marginal, MarginalArgs { x, y, hue, group };
-        #[pyo3(signature = (data=None, *, variables, hue=None, group=None, numeric_only=false, unset))]
+        #[expect(clippy::too_many_arguments, reason = "explicit square and rectangular Matrix selections and channel roles")]
+        #[pyo3(signature = (data=None, *, variables, hue=None, group=None, numeric_only=false, x_vars, y_vars, corner=false, unset))]
         fn matrix(
             variables: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
-            group: Option<&Bound<'_, PyAny>>, numeric_only: bool, unset: &Bound<'_, PyAny>,
-        ) => Matrix, MatrixArgs { variables, hue, group, numeric_only, unset };
+            group: Option<&Bound<'_, PyAny>>, numeric_only: bool,
+            x_vars: &Bound<'_, PyAny>, y_vars: &Bound<'_, PyAny>, corner: bool, unset: &Bound<'_, PyAny>,
+        ) => Matrix, MatrixArgs { variables, hue, group, numeric_only, unset, x_vars, y_vars, corner };
         #[pyo3(signature = (data=None, *, category, value, color=None))]
         fn beeswarm(
             category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, color: Option<&Bound<'_, PyAny>>,
@@ -3518,6 +3520,12 @@ owner_api! {
         .ok_or_else(|| crate::data_error("select a facet layout before reading its space"))?
         .get_space();
         Ok(input::facet_space_name(space).to_owned())
+    }
+
+    fn corner(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(Matrix, native, plot => plot.corner(enabled))
+        })
     }
 
     fn facet_shrink(slf: &Bound<'_, Self>, shrink: &Bound<'_, PyAny>) -> PyResult<()> {

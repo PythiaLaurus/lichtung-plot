@@ -134,6 +134,7 @@ arguments!(MarginalArgs {
 });
 arguments!(MatrixArgs {
     variables: &'a Bound<'py, PyAny>, numeric_only: bool,
+    x_vars: &'a Bound<'py, PyAny>, y_vars: &'a Bound<'py, PyAny>, corner: bool,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
     unset: &'a Bound<'py, PyAny>,
 });

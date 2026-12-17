@@ -107,6 +107,8 @@ def role_boundaries(
     plot.numeric_format(None, target="not_a_target")  # type: ignore[call-overload]
     plot.get_numeric_format(target="y_tick")
     pairs: Matrix = matrix(frame, variables=cols["x", "y"])
+    pairs = matrix(frame, x_vars=cols["x", "y"], y_vars=cols["y"], corner=True).corner(False)
+    matrix(frame, x_vars=cols["x"])  # type: ignore[call-overload]
     pairs.matrix_tick_format("x", NumericFormat()).numeric_format(None, target="matrix_tick", variable="x")
     pairs.get_x_tick_generation()  # type: ignore[attr-defined]
     pairs.get_numeric_format(target="matrix_tick", variable=("raw", 2))

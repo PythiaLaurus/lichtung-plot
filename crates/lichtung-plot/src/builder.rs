@@ -831,6 +831,48 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Adopt the two actual selection rules behind an adapter's variable grid.
+    /// Shared columns have one capture but can have different selectors on each axis.
+    #[doc(hidden)]
+    pub fn captured_matrix_pairs(
+        xvars: Vec<NumericValues>,
+        yvars: Vec<NumericValues>,
+        sources: [crate::data::DataSourceInfo; 2],
+    ) -> crate::Result<Plot<crate::kind::Matrix>> {
+        for (values, source) in [(&xvars, &sources[0]), (&yvars, &sources[1])] {
+            let [rows, width] = source.selected_shape() else {
+                return Err(crate::Error::Data(
+                    "expected a rectangular Matrix selection".into(),
+                ));
+            };
+            if values.len() != *width
+                || values.iter().enumerate().any(|(i, v)| {
+                    let key = source
+                        .selected_keys()
+                        .and_then(|keys| keys.get(i))
+                        .cloned()
+                        .or_else(|| {
+                            source
+                                .selected_indices()?
+                                .get(i)
+                                .copied()
+                                .map(crate::data::RawKey::from)
+                        });
+                    v.len() != *rows
+                        || v.get_source().reference() != source.reference()
+                        || key.as_ref() != v.field_key()
+                })
+            {
+                return Err(crate::Error::Data(
+                    "Matrix variables do not match the captured axis".into(),
+                ));
+            }
+        }
+        let variables = crate::data::VariableValues::new(xvars, Some(yvars), Some(sources));
+        variables.validate()?;
+        Ok(Self::new(PlotInput::Matrix { variables }))
+    }
+
     /// Construct a categorical beeswarm with the theme's default point color.
     #[must_use]
     pub fn beeswarm(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Beeswarm> {

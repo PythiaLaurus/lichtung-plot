@@ -1010,6 +1010,16 @@ observation vector. They retain original keys independently of renderer
 identities and field labels. A selected collection, a single field and a
 logical sequence of complete tuple keys remain distinct.
 
+Python `matrix(data, x_vars=cols["t", "v"], y_vars=cols["v", "w"], corner=True)`
+takes two ordered column selectors instead of `variables` or `numeric_only`.
+Both lists must be nonempty and unique within each axis. A shared source
+column is captured once. `data(DataRole.VARIABLES).value` exposes the column
+and row sequences as `x_variables` and `y_variables`; `variables` lists each
+original key once, in X order followed by Y-only keys. `column_labels` follows
+this unique order. `is_corner` reports the snapshot's mask. `corner(False)`
+on the plot restores the full rectangle, including any newly active density
+requirements. A square selection accepts the same mask.
+
 Full Matrix recipes use exactly one of two input modes. In
 `plot.input.columns`, `variables` selects at least two ordered variables for
 both axes. In `plot.input.pairs`, the required `x_vars` (columns) and `y_vars`

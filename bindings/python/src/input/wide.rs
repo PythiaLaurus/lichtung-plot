@@ -585,39 +585,117 @@ pub(crate) fn heatmap(
     Ok(families::finish(config, roots, aliases))
 }
 
+fn matrix_pairs(
+    source: &binding::Source<'_>,
+    x: &Bound<'_, PyAny>,
+    y: &Bound<'_, PyAny>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Config<kind::Matrix>> {
+    use std::collections::HashMap;
+    let axis = |value: &Bound<'_, PyAny>, name| {
+        source
+            .resolve(value)?
+            .filter(|v| v.collection)
+            .ok_or_else(|| {
+                PyTypeError::new_err(format!("matrix {name} requires a column collection"))
+            })
+    };
+    let xs = axis(x, "x_vars")?;
+    let ys = axis(y, "y_vars")?;
+    let mut cache = HashMap::<usize, NumericValues>::new();
+    let mut read = |selected: binding::Selected| -> PyResult<_> {
+        let (names, origin) = source.capture_selection(&selected, roots, aliases)?;
+        let mut values = Vec::with_capacity(names.len());
+        let width = names.len();
+        let rows = source.shape().0;
+        rows.checked_mul(width)
+            .ok_or_else(|| crate::data_error("Matrix selection size overflow"))?;
+        for (slot, (name, index)) in names.into_iter().zip(selected.indices).enumerate() {
+            if let Some(column) = cache.get(&index) {
+                values.push(column.clone());
+                continue;
+            }
+            let raw = source.numpy_column(index, Role::Numeric)?;
+            let numbers = raw
+                .view()
+                .numeric_column(0, "matrix variables")
+                .map_err(super::nd_error)?;
+            let (key, label) = origin
+                .field(slot)
+                .unwrap_or_else(|| (index.into(), name.clone()));
+            let column = NumericValues::nullable(name, numbers)
+                .with_source_slots(
+                    origin.clone(),
+                    (0..rows).map(|row| row * width + slot).collect(),
+                )
+                .map_err(crate::native_error)?
+                .with_field_key(key, label);
+            cache.insert(index, column.clone());
+            values.push(column);
+        }
+        Ok((values, origin))
+    };
+    let (columns, x_source) = read(xs)?;
+    let (rows, y_source) = read(ys)?;
+    Config::restored(
+        Plot::captured_matrix_pairs(columns, rows, [x_source, y_source])
+            .map_err(crate::native_error)?,
+    )
+}
+
 pub(crate) fn matrix(
     data: Option<&Bound<'_, PyAny>>,
     args: MatrixArgs<'_, '_>,
 ) -> PyResult<Prepared<kind::Matrix>> {
-    if args.numeric_only {
-        if data.is_none_or(Bound::is_none) || families::present(args.variables, args.unset) {
+    let (source, mut roots) = families::context(data)?;
+    let mut aliases = Vec::new();
+    let config = if families::present(args.x_vars, args.unset)
+        || families::present(args.y_vars, args.unset)
+    {
+        if args.numeric_only
+            || families::present(args.variables, args.unset)
+            || !families::present(args.x_vars, args.unset)
+            || !families::present(args.y_vars, args.unset)
+        {
             return Err(PyTypeError::new_err(
-                "numeric_only requires data and omitted variables",
+                "matrix requires both x_vars and y_vars, without variables or numeric_only",
             ));
         }
-    } else if !families::present(args.variables, args.unset) || args.variables.is_none() {
-        return Err(PyTypeError::new_err(
-            "matrix requires variables or explicit numeric discovery",
-        ));
-    }
-    let (source, mut roots) = families::context(data)?;
-    let polars = columns::polars_route(source.as_ref(), &[args.variables])?;
-    let mut aliases = Vec::new();
-    let values = binding::prepare_series(
-        source.as_ref(),
-        args.variables,
-        args.numeric_only,
-        polars,
-        &mut roots,
-        &mut aliases,
-        "variables",
-    )?;
-    if !values.collection() {
-        return Err(PyTypeError::new_err(
-            "matrix requires a rectangle or ordered column collection",
-        ));
-    }
-    let config = matrix_config(&values)?;
+        let table = source
+            .as_ref()
+            .ok_or_else(|| PyTypeError::new_err("matrix x_vars and y_vars require data"))?;
+        matrix_pairs(table, args.x_vars, args.y_vars, &mut roots, &mut aliases)?
+    } else {
+        if args.numeric_only {
+            if data.is_none_or(Bound::is_none) || families::present(args.variables, args.unset) {
+                return Err(PyTypeError::new_err(
+                    "numeric_only requires data and omitted variables",
+                ));
+            }
+        } else if !families::present(args.variables, args.unset) || args.variables.is_none() {
+            return Err(PyTypeError::new_err(
+                "matrix requires variables or explicit numeric discovery",
+            ));
+        }
+        let polars = columns::polars_route(source.as_ref(), &[args.variables])?;
+        let values = binding::prepare_series(
+            source.as_ref(),
+            args.variables,
+            args.numeric_only,
+            polars,
+            &mut roots,
+            &mut aliases,
+            "variables",
+        )?;
+        if !values.collection() {
+            return Err(PyTypeError::new_err(
+                "matrix requires a rectangle or ordered column collection",
+            ));
+        }
+        matrix_config(&values)?
+    };
+    let config = config.map_native(|plot| plot.corner(args.corner));
     let config =
         super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
     let config = super::channels::initial_group(
