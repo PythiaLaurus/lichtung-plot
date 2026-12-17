@@ -3234,17 +3234,16 @@ owner_api! {
         columns: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         Self::update(slf, |native| {
-            let rows = rows
-                .map(values::data::access::parse_facet_order)
-                .transpose()?;
-            let columns = columns
-                .map(values::data::access::parse_facet_order)
-                .transpose()?;
             if rows.is_none() && columns.is_none() {
                 return Ok(native);
             }
-            try_map_capability!(Facet, native, plot =>
-                input::facet_order(plot, rows.as_deref(), columns.as_deref()))
+            let mut failure = None;
+            let result = try_map_capability!(Facet, native, plot =>
+                input::facet_order(plot, rows, columns, &mut failure));
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            result
         })
     }
 

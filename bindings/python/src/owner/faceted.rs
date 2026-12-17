@@ -518,22 +518,27 @@ impl PyFacetedOwner {
             return Ok(());
         }
         Self::update(slf, |native| {
-            let rows = rows
-                .map(values::data::access::parse_facet_order)
-                .transpose()?;
-            let columns = columns
-                .map(values::data::access::parse_facet_order)
-                .transpose()?;
             let mut native = native;
-            if let Some(keys) = &rows {
-                native = native
-                    .row_order(keys.iter().cloned())
-                    .map_err(crate::native_error)?;
+            let mut failure = None;
+            if let Some(rows) = rows {
+                let result = {
+                    let keys = input::facet_order_keys(rows, &mut failure);
+                    native.row_order(keys)
+                };
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+                native = result.map_err(crate::native_error)?;
             }
-            if let Some(keys) = &columns {
-                native = native
-                    .column_order(keys.iter().cloned())
-                    .map_err(crate::native_error)?;
+            if let Some(columns) = columns {
+                let result = {
+                    let keys = input::facet_order_keys(columns, &mut failure);
+                    native.column_order(keys)
+                };
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+                native = result.map_err(crate::native_error)?;
             }
             Ok(native)
         })

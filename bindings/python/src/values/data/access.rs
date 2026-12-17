@@ -14,9 +14,9 @@ use lichtung_plot::{
     },
 };
 use pyo3::{
-    exceptions::{PyMemoryError, PyTypeError},
+    exceptions::PyTypeError,
     prelude::*,
-    types::{PyBool, PyByteArray, PyBytes, PyInt, PyString, PyTuple},
+    types::{PyBool, PyInt, PyString, PyTuple},
 };
 
 use super::{
@@ -450,24 +450,8 @@ fn facet_key(value: &Bound<'_, PyAny>) -> PyResult<FacetKey> {
     }
 }
 
-pub(crate) fn parse_facet_order(value: &Bound<'_, PyAny>) -> PyResult<Vec<FacetKey>> {
-    if value.is_instance_of::<PyString>()
-        || value.is_instance_of::<PyBytes>()
-        || value.is_instance_of::<PyByteArray>()
-    {
-        return Err(PyTypeError::new_err(
-            "facet_order requires an ordered iterable of facet keys, not str or bytes",
-        ));
-    }
-    let mut keys = Vec::new();
-    for item in value.try_iter()? {
-        let item = item?;
-        let key = facet_key(&item)?;
-        keys.try_reserve(1)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        keys.push(key);
-    }
-    Ok(keys)
+pub(crate) fn parse_facet_key(value: &Bound<'_, PyAny>) -> PyResult<FacetKey> {
+    facet_key(value)
 }
 
 #[pymethods]
