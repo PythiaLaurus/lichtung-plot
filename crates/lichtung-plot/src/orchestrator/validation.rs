@@ -314,7 +314,7 @@ impl PlotDescription {
         self.validate_category_order_configuration(kind)?;
         self.validate_channel_configuration(kind)?;
         self.validate_interval_configuration(kind)?;
-        self.validate_facet_configuration()?;
+        self.validate_facet_configuration(mounted)?;
         self.validate_supplemental_configuration(kind, mounted)?;
         if self.has_rail_components() && self.has_facets() {
             if !self.element_components_spec().is_empty() {
@@ -629,7 +629,10 @@ impl PlotDescription {
         Ok(())
     }
 
-    fn validate_facet_configuration(&self) -> Result<(), Error> {
+    fn validate_facet_configuration(
+        &self,
+        mounted: Option<&crate::layout::FacetCell>,
+    ) -> Result<(), Error> {
         if self.has_facets() {
             crate::layout::interior::CompositionChildPolicy::Facet.validate_child(self)?;
         }
@@ -638,6 +641,7 @@ impl PlotDescription {
                 crate::elements::overlay::validate_annotation_target(
                     self,
                     entry.content.facet_target(),
+                    mounted,
                 )
                 .map_err(|error| error.with_prefix(&format!("added layer {}", entry.slot)))?;
             }

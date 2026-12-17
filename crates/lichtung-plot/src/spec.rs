@@ -211,12 +211,20 @@ impl PlotTextAnnotation {
         self.target.as_ref()
     }
 
+    pub(crate) fn take_target(&mut self) -> Option<crate::elements::ViewTarget> {
+        self.target.take()
+    }
+
     /// Validate the destination without measuring text or preparing the plot.
     pub fn validate_target<K: crate::kind::Marker>(
         &self,
         host: &crate::Plot<K>,
     ) -> crate::Result<()> {
-        crate::elements::overlay::validate_annotation_target(host.description(), self.get_target())
+        crate::elements::overlay::validate_annotation_target(
+            host.description(),
+            self.get_target(),
+            None,
+        )
     }
 
     /// Semantic reference that owns this annotation's placement.

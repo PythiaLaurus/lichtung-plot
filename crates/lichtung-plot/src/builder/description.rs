@@ -2339,7 +2339,15 @@ impl PlotDescription {
 
     pub(crate) fn push_added_content(
         &mut self,
+        content: AddedLayerContent,
+    ) -> crate::Result<usize> {
+        self.push_mounted_content(content, None)
+    }
+
+    pub(crate) fn push_mounted_content(
+        &mut self,
         mut content: AddedLayerContent,
+        mounted: Option<&crate::layout::FacetCell>,
     ) -> crate::Result<usize> {
         if let AddedLayerContent::Authored(layer) = &mut content {
             crate::elements::ops::path_text::bind_layer(self, layer)?;
@@ -2354,7 +2362,11 @@ impl PlotDescription {
         // Standalone placement wrappers resolve the actual supplier later.
         if self.panel_root.is_none() && content.is_panel_note() && content.facet_target().is_some()
         {
-            crate::elements::overlay::validate_annotation_target(self, content.facet_target())?;
+            crate::elements::overlay::validate_annotation_target(
+                self,
+                content.facet_target(),
+                mounted,
+            )?;
         }
         if let Some(name) = content.name() {
             if self

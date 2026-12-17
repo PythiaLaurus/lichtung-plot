@@ -71,12 +71,14 @@ coincide and have no role in lookup or grouping.
 
 `theme_in` sets or clears the actual panel's explicit theme. Clearing recovers
 the live parent chain without changing the captured construction default.
-`axis_in` overrides and parent guides are installed on selected occurrences
+`axis_in` overrides, parent guides and panel annotations are installed on selected occurrences
 before training. A targeted guide keeps the exact declared cell when read
-back as an element. Replacing the underlying plot reattaches these parent
+back as an element. `Faceted::text_annotation` requires one original cell, a list
+of local paths or explicit broadcast. Each selected plot receives one independent
+note at its exact original cell. Replacing the underlying plot reattaches these parent
 requests, including native edits, to the new occurrence. An independent
-`get_panel` snapshot omits parent guides and local axis overrides owned by
-the composite. Guide ownership follows the installed layer slots: removing
+`get_panel` snapshot omits parent guides, notes and local axis overrides owned by
+the composite. Annotation ownership follows the installed layer slots: removing
 one retires it, and replacing a drawing's primary after a guide was mounted
 does not transfer the new layer to the composite. An invalid guide address
 fails preparation.

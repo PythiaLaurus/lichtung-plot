@@ -389,7 +389,19 @@ pub(crate) fn validate_view_target_against_host(
 pub(crate) fn validate_annotation_target(
     host: &PlotDescription,
     target: Option<&ViewTarget>,
+    mounted: Option<&FacetCell>,
 ) -> Result<()> {
+    if let (Some(cell), Some(ViewTarget::Facet(request))) = (mounted, target) {
+        if cell != request {
+            return Err(Error::Data(
+                format!(
+                    "panel annotation target {request:?} does not match mounted facet {cell:?}"
+                )
+                .into(),
+            ));
+        }
+        return Ok(());
+    }
     let Some(target) = target else {
         if host.has_facets() {
             return Err(Error::Data(

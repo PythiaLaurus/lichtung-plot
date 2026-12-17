@@ -3523,7 +3523,10 @@ impl AuthoredLayer {
     ) -> bool {
         self.facet_target.as_ref().is_none_or(|target| {
             if self.panel_annotation().is_some() {
-                target.matches_plot_panel(facet.filter(|_| source.has_facets()))
+                // A parent-installed note carries this exact cell. A child
+                // declaring its own root path remains local after mounting.
+                let local = source.has_facets() || matches!(target, super::ViewTarget::Facet(_));
+                target.matches_plot_panel(facet.filter(|_| local))
             } else {
                 target.matches_panel(facet, panel)
             }
