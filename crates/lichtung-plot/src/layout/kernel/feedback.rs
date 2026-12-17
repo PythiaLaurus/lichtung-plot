@@ -924,17 +924,22 @@ impl FeedbackRound {
         Some((f64::from_bits(values[0]), f64::from_bits(values[1])))
     }
 
-    pub(crate) fn facet_feedback_domain(&self, kind: FeedbackKind) -> Option<(f64, f64)> {
+    /// Only siblings of this cell contribute to its partition's shared window.
+    pub(crate) fn facet_feedback_domain(
+        &self,
+        cell: &ComponentAddress,
+        kind: FeedbackKind,
+    ) -> Option<(f64, f64)> {
+        let (_, parent) = cell.descendants().split_last()?;
         self.state
             .consumed
             .iter()
             .filter_map(|entry| {
                 if entry.kind != kind
-                    || entry.target.root.role != super::AddressRole::Root
-                    || entry.target.root.slot_index != 0
+                    || entry.target.root != cell.root
                     || !matches!(
-                        entry.target.descendants(),
-                        [segment] if segment.role == super::AddressRole::FacetCell
+                        entry.target.descendants().split_last(),
+                        Some((segment,prefix)) if segment.role == super::AddressRole::FacetCell && prefix==parent
                     )
                 {
                     return None;

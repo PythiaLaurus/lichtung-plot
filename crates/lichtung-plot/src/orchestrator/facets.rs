@@ -24,7 +24,7 @@ mod planning;
 mod rendering;
 mod sizing;
 mod tracks;
-pub(super) use sizing::natural_size;
+pub(crate) use sizing::natural_size;
 
 #[cfg(test)]
 thread_local! {
@@ -145,11 +145,22 @@ pub(crate) fn text_census_labels(
     Ok(())
 }
 
+pub(crate) struct FacetMount<'a> {
+    pub(crate) address: crate::layout::ComponentAddress,
+    pub(crate) prefix: &'a crate::layout::PanelPath,
+    pub(crate) occurrence: crate::elements::OccurrenceIdentity,
+    pub(crate) scales: (&'a crate::scales::resolve::ReconciledScales, usize),
+    pub(crate) origin: crate::numeric::context::CanvasPanelOrigin,
+    pub(crate) level: usize,
+    pub(crate) slot: usize,
+}
+
 pub(crate) fn prepare_facet_scopes<'src>(
     source: &'src crate::builder::PlotDescription,
     builder: &mut super::registration::PlotRegistryBuilder<'src>,
     appearance: &crate::theme::ResolvedTheme,
     operation: &crate::font::canonical::OperationContext,
+    mount: Option<&FacetMount<'_>>,
 ) -> Result<PreparedFacetTopology, Error> {
     if !source.significance_annotations().is_empty()
         && !source.kind().supports_significance_annotations()
@@ -171,6 +182,10 @@ pub(crate) fn prepare_facet_scopes<'src>(
     let mut producers = Vec::new();
     crate::data::source::reserve_source(&mut producers, panels.len())?;
     let mut shared_axis_members = [Vec::new(), Vec::new()];
+    let address = mount.map_or_else(crate::layout::ComponentAddress::root, |m| m.address.clone());
+    let owner = mount.map_or_else(crate::layout::PanelPath::root, |m| {
+        m.occurrence.declaring_panel.clone()
+    });
     let mut shared_titles_from = None;
     for (slot, (grid_slot, cell, rows)) in panels.into_iter().enumerate() {
         let render_name = data::render_scope(source, &rows)?;
@@ -178,7 +193,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
             source,
             operation,
             slot,
-            crate::layout::ComponentAddress::root().child(
+            address.child(
                 crate::layout::AddressRole::FacetCell,
                 u32::try_from(slot)
                     .map_err(|_| Error::Render("facet address overflowed".into()))?,
@@ -202,6 +217,17 @@ pub(crate) fn prepare_facet_scopes<'src>(
             appearance.clone(),
             operation,
         )?;
+        if let Some(mount) = mount {
+            let scope = &mut builder.panels[id.slot].scope;
+            for info in [&mut scope.numeric_owner, &mut scope.axis_numeric_owner] {
+                info.canvas = mount.origin.grid_cell();
+                info.free_panel = mount.origin.free_panel();
+                info.canvas_occurrence = Some(mount.level);
+            }
+            scope.panel_prefix = mount.prefix.clone();
+            scope.canvas_slot = Some(mount.slot);
+            scope.occurrence = mount.occurrence.clone();
+        }
         shared_titles_from.get_or_insert_with(|| id.clone());
         for (side, fixed) in [
             matches!(
@@ -224,6 +250,8 @@ pub(crate) fn prepare_facet_scopes<'src>(
         producers.push((grid_slot, id));
     }
     Ok(PreparedFacetTopology {
+        owner,
+        address,
         rows,
         columns,
         producers,
@@ -241,13 +269,14 @@ pub(crate) struct PreparedFacetGuide {
 pub(crate) fn prepare_discrete_guide(
     source: &PlotDescription,
     kind: PlotKind,
-    inputs: &mut super::registration::PlotRegistryBuilder,
+    inputs: &mut [super::registration::PlotRegistrationBuild<'_>],
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<PreparedFacetGuide, Error> {
     legend::prepare_discrete_guide(source, kind, inputs, resources)
 }
 
 pub(crate) struct OwnedFacetPlan {
+    owner: crate::layout::PanelPath,
     grid: crate::layout::PixelRect,
     cells: Vec<crate::layout::PixelRect>,
     shared_axis_origin: (f64, f64),
@@ -264,6 +293,59 @@ pub(super) struct OwnedFacetChild {
     legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
 }
 
+impl PreparedFacetTopology {
+    pub(crate) fn body_minima(
+        &self,
+        root: &Root<'_>,
+        theme: &TextRequestContext<'_, '_>,
+    ) -> Result<Vec<(f64, f64)>, Error> {
+        let panels = &self.producers;
+        let operation = &root.operation;
+        let mut minima = Vec::new();
+        crate::data::source::reserve_source(&mut minima, panels.len())?;
+        for (_, id) in panels {
+            let registered = root.plot(id)?;
+            minima.push(crate::layout::interior::intrinsic_body_minimum(
+                registered,
+                crate::builder::RootFrameDomainInput::Prepared,
+                root.plot_intrinsic(&registered.scope.id)?,
+                operation,
+                theme,
+            )?);
+        }
+        Ok(minima)
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "track counts are bounded by the observed facet layout"
+    )]
+    pub(crate) fn grid_minimum(
+        &self,
+        minima: &[(f64, f64)],
+        theme: &TextRequestContext<'_, '_>,
+    ) -> Result<(f64, f64), Error> {
+        let positive_span = crate::layout::canvas::MINIMUM_PANEL_SPAN;
+        let mut columns =
+            crate::data::source::collect_source((0..self.columns).map(|_| Ok(positive_span)))?;
+        let mut rows =
+            crate::data::source::collect_source((0..self.rows).map(|_| Ok(positive_span)))?;
+
+        for ((slot, _), hard) in self.producers.iter().zip(minima) {
+            columns[slot.0 % self.columns] = columns[slot.0 % self.columns].max(hard.0);
+            rows[slot.0 / self.columns] = rows[slot.0 / self.columns].max(hard.1);
+        }
+        let minimum = (
+            columns.iter().sum::<f64>()
+                + self.columns.saturating_sub(1) as f64 * theme.facet_gaps()?.column,
+            rows.iter().sum::<f64>() + self.rows.saturating_sub(1) as f64 * theme.facet_gaps()?.row,
+        );
+        if !minimum.0.is_finite() || !minimum.1.is_finite() {
+            return Err(Error::Render("facet intrinsic grid span overflowed".into()));
+        }
+        Ok(minimum)
+    }
+}
+
 impl OwnedFacetPlan {
     pub(crate) fn plots(
         &self,
@@ -276,12 +358,12 @@ impl OwnedFacetPlan {
         root: &Root<'_>,
         height: f64,
     ) -> Result<crate::layout::LayoutNode, Error> {
-        use crate::layout::{LayoutNode, LayoutRole, PanelPath, Rect, RectRef};
+        use crate::layout::{LayoutNode, LayoutRole, Rect, RectRef};
         let mut grid = LayoutNode::new(
-            PanelPath::root(),
+            self.owner.clone(),
             LayoutRole::Grid,
             Rect::from_panel(self.grid, height)?,
-            Some(RectRef::panel(PanelPath::root())),
+            Some(RectRef::panel(self.owner.clone())),
         );
         crate::data::source::reserve_source(&mut grid.children, self.children.len())?;
         for (index, child) in self.children.iter().enumerate() {
@@ -315,7 +397,7 @@ impl OwnedFacetPlan {
         }
         if let Some((_, guide)) = &self.parent_guide {
             grid.children
-                .push(guide.report_node(&PanelPath::root(), height, true)?);
+                .push(guide.report_node(&self.owner, height, true)?);
         }
         Ok(grid)
     }
@@ -323,10 +405,9 @@ impl OwnedFacetPlan {
     #[expect(
         clippy::too_many_lines,
         clippy::too_many_arguments,
-        clippy::cast_precision_loss,
         reason = "the legacy parent adapter keeps complete-frame guide trials explicit"
     )]
-    pub(super) fn measure(
+    pub(crate) fn measure(
         source: &PlotDescription,
         root: &Root<'_>,
         topology: &PreparedFacetTopology,
@@ -335,9 +416,9 @@ impl OwnedFacetPlan {
         round: &mut crate::layout::kernel::FeedbackRound,
         children: &mut crate::decorations::plan::children::ChildPlans,
         content_sizing: bool,
+        assigned: Option<crate::layout::PixelRect>,
     ) -> Result<MeasuredOwnedPlan, crate::layout::fit::PlanError> {
         let kind = source.kind();
-        let operation = &root.operation;
         if !source.significance_annotations().is_empty()
             && !kind.supports_significance_annotations()
         {
@@ -350,9 +431,12 @@ impl OwnedFacetPlan {
         let panels = topology.producers.as_slice();
         let [horizontal_axis_label, vertical_axis_label] =
             super::registration::prepare_axis_labels(root.plot(&topology.shared_titles_from)?)?;
+        let parent = FitScope::new(&topology.address, 0);
+        let (width, height) = measurement.measurement_size.layout_dimensions()?;
         let mut canvas_layout = planning::canvas_layout(
             source,
-            measurement.measurement_size,
+            assigned.unwrap_or_else(|| crate::layout::PixelRect::new(0., width, 0., height)),
+            &parent,
             theme,
             horizontal_axis_label.as_ref(),
             vertical_axis_label.as_ref(),
@@ -362,18 +446,7 @@ impl OwnedFacetPlan {
         round.observe_canvas(&canvas_layout)?;
         theme.text.prepared_font_environment()?;
         data::parent_orders(source, kind)?;
-        let mut minima = Vec::new();
-        crate::data::source::reserve_source(&mut minima, panels.len())?;
-        for (_, id) in panels {
-            let registered = root.plot(id)?;
-            minima.push(crate::layout::interior::intrinsic_body_minimum(
-                registered,
-                crate::builder::RootFrameDomainInput::Prepared,
-                root.plot_intrinsic(&registered.scope.id)?,
-                operation,
-                theme,
-            )?);
-        }
+        let minima = topology.body_minima(root, theme)?;
         let provisional_content = content_sizing.then_some(tracks::ContentSizing {
             root,
             windows: [source.x_axis_spec(), source.y_axis_spec()]
@@ -389,7 +462,7 @@ impl OwnedFacetPlan {
             &minima,
             &[],
             theme,
-            &FitScope::root(),
+            &parent.child(crate::layout::AddressRole::FacetGrid, 0)?,
             provisional_content.as_ref(),
         ))?
         .cells;
@@ -411,6 +484,7 @@ impl OwnedFacetPlan {
         let vertical = legend::resolve_shared_facet_axis(&preflight, fix_y, false)?;
         let windows = planning::feedback_domains(
             source,
+            root,
             panels,
             [horizontal, vertical],
             facet_scales,
@@ -433,30 +507,14 @@ impl OwnedFacetPlan {
         } else {
             std::slice::from_ref(&position)
         };
-        let owner = crate::layout::ComponentAddress::root()
+        let owner = topology
+            .address
             .child(crate::decorations::legend::address_role(position), 0)?;
-        let positive_span = crate::layout::canvas::MINIMUM_PANEL_SPAN;
-        let mut columns =
-            crate::data::source::collect_source((0..topology.columns).map(|_| Ok(positive_span)))?;
-        let mut rows =
-            crate::data::source::collect_source((0..topology.rows).map(|_| Ok(positive_span)))?;
-
-        for ((slot, _), hard) in panels.iter().zip(&minima) {
-            columns[slot.0 % topology.columns] = columns[slot.0 % topology.columns].max(hard.0);
-            rows[slot.0 / topology.columns] = rows[slot.0 / topology.columns].max(hard.1);
-        }
-        let mut minimum = (
-            columns.iter().sum::<f64>()
-                + topology.columns.saturating_sub(1) as f64 * theme.facet_gaps()?.column,
-            rows.iter().sum::<f64>()
-                + topology.rows.saturating_sub(1) as f64 * theme.facet_gaps()?.row,
-        );
-        if !minimum.0.is_finite() || !minimum.1.is_finite() {
-            return Err(Error::Render("facet intrinsic grid span overflowed".into()).into());
-        }
+        let mut minimum = topology.grid_minimum(&minima, theme)?;
         // The guide and grid share one containing frame. Reserve the consumed
         // column/row gutters before measuring flow, not after fixing its width.
-        let grid = crate::layout::ComponentAddress::root()
+        let grid_owner = topology
+            .address
             .child(crate::layout::AddressRole::FacetGrid, 0)?;
         let mut columns = Vec::new();
         crate::data::source::reserve_source(&mut columns, topology.columns)?;
@@ -465,7 +523,7 @@ impl OwnedFacetPlan {
         crate::data::source::reserve_source(&mut rows, topology.rows)?;
         rows.resize(topology.rows, [0.0_f64; 2]);
         for (index, (slot, _)) in panels.iter().enumerate() {
-            let address = grid.child(
+            let address = grid_owner.child(
                 crate::layout::AddressRole::FacetCell,
                 u32::try_from(index)
                     .map_err(|_| Error::Render("facet address overflowed".into()))?,
@@ -483,6 +541,7 @@ impl OwnedFacetPlan {
             || (discrete_guide.is_some() && crate::decorations::plan::is_outside(position))
         {
             planning::shared_axis_requirements(
+                &topology.address,
                 horizontal_axis_label.as_ref(),
                 vertical_axis_label.as_ref(),
                 theme,
@@ -501,7 +560,7 @@ impl OwnedFacetPlan {
                 }
                 let ordinal = u32::try_from(edge_index * 2 + usize::from(compact))
                     .map_err(|_| Error::Render("facet guide ordinal overflowed".into()))?;
-                let scope = FitScope::new(&crate::layout::ComponentAddress::root(), ordinal);
+                let scope = FitScope::new(&topology.address, ordinal);
                 let guide_scope = FitScope::new(&owner, ordinal);
                 let (reserved_outer, mut outside_legend) = if outside {
                     round.claim_guide_trial(&owner, if automatic { 8 } else { 2 }, ordinal)?;
@@ -545,14 +604,7 @@ impl OwnedFacetPlan {
                                 guide.allocation_width() + gap
                             };
                         let height = match sizing::grid_height(
-                            root,
-                            panels,
-                            windows,
-                            (topology.rows, topology.columns),
-                            &minima,
-                            theme,
-                            round,
-                            grid_width,
+                            root, topology, windows, &minima, theme, round, grid_width,
                         )? {
                             FitOutcome::Measured(height) => height,
                             FitOutcome::Miss(reason) => {
@@ -570,10 +622,8 @@ impl OwnedFacetPlan {
                         )?;
                         canvas_layout = planning::canvas_layout(
                             source,
-                            crate::layout::RootSize::new(
-                                measurement.measurement_size.dimensions()?.0,
-                                height,
-                            ),
+                            crate::layout::PixelRect::new(0., width, 0., f64::from(height)),
+                            &parent,
                             theme,
                             horizontal_axis_label.as_ref(),
                             vertical_axis_label.as_ref(),
@@ -597,9 +647,8 @@ impl OwnedFacetPlan {
                     if content_sizing {
                         let height = fit::measured(sizing::grid_height(
                             root,
-                            panels,
+                            topology,
                             windows,
-                            (topology.rows, topology.columns),
                             &minima,
                             theme,
                             round,
@@ -610,10 +659,8 @@ impl OwnedFacetPlan {
                         )?;
                         canvas_layout = planning::canvas_layout(
                             source,
-                            crate::layout::RootSize::new(
-                                measurement.measurement_size.dimensions()?.0,
-                                height,
-                            ),
+                            crate::layout::PixelRect::new(0., width, 0., f64::from(height)),
+                            &parent,
                             theme,
                             horizontal_axis_label.as_ref(),
                             vertical_axis_label.as_ref(),
@@ -624,6 +671,7 @@ impl OwnedFacetPlan {
                 };
                 if outside {
                     let measured = match fit::outcome(planning::shared_axis_requirements(
+                        &topology.address,
                         horizontal_axis_label.as_ref(),
                         vertical_axis_label.as_ref(),
                         theme,
@@ -655,6 +703,7 @@ impl OwnedFacetPlan {
                 round.observe_count(edge as usize)?;
                 round.observe_count(usize::from(compact))?;
                 outer = match fit::outcome(planning::reserve_rewrapped_shared_axis_titles(
+                    &topology.address,
                     horizontal_axis_label.as_ref(),
                     vertical_axis_label.as_ref(),
                     theme,
@@ -726,7 +775,7 @@ impl OwnedFacetPlan {
                             .facet
                             .as_ref()
                             .expect("prepared facet occurrence"),
-                        *slot,
+                        &registered.scope.address,
                         grid.cells[slot.0],
                         theme,
                     )?);
@@ -759,8 +808,7 @@ impl OwnedFacetPlan {
                     crate::layout::text::font_fit::uniform_placed(
                         theme,
                         &mut text,
-                        &crate::layout::fit::ROOT_SCOPE
-                            .child(crate::layout::AddressRole::FacetHeader, role)?,
+                        &parent.child(crate::layout::AddressRole::FacetHeader, role)?,
                     )?;
                     for (&(panel, part), text) in members.iter().zip(text) {
                         strip_text[panel][part].text = text;
@@ -804,6 +852,7 @@ impl OwnedFacetPlan {
                     content_sizing,
                 )?;
                 let shared_axis_text = rendering::plan_shared_facet_axis_labels(
+                    &topology.address,
                     horizontal_axis_label.as_ref(),
                     vertical_axis_label.as_ref(),
                     outer,
@@ -826,6 +875,7 @@ impl OwnedFacetPlan {
                     child.legend = legend;
                 }
                 let plan = Self {
+                    owner: topology.owner.clone(),
                     grid: outer,
                     cells: grid.cells,
                     shared_axis_origin,
@@ -834,6 +884,7 @@ impl OwnedFacetPlan {
                     parent_guide,
                 };
                 plan.observe_arranged(
+                    &grid_owner,
                     [horizontal_axis_label.as_ref(), vertical_axis_label.as_ref()],
                     outside_legend.as_ref(),
                     round,
@@ -861,16 +912,14 @@ impl OwnedFacetPlan {
 
     fn observe_arranged(
         &self,
+        grid_owner: &crate::layout::ComponentAddress,
         labels: [Option<&crate::Text>; 2],
         outside_legend: Option<&ResolvedLegend>,
         round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<(), Error> {
         use crate::decorations::legend::discrete::scoped::GuideAllocation;
 
-        round.begin_owner(
-            &crate::layout::ComponentAddress::root()
-                .child(crate::layout::AddressRole::FacetGrid, 0)?,
-        )?;
+        round.begin_owner(grid_owner)?;
         round.observe_box(self.grid)?;
         for label in labels.into_iter().flatten() {
             round.observe_authored_text(label)?;
@@ -907,22 +956,14 @@ impl OwnedFacetPlan {
         rendering::observe_arranged_chrome(self, round)
     }
 
-    pub(super) fn render(
+    pub(crate) fn render(
         &self,
         source: &PlotDescription,
         kind: PlotKind,
         frame: &crate::layout::RootFramePlan,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
-        rendering::render_scene(
-            source,
-            kind,
-            &self.children,
-            self.parent_guide.as_ref(),
-            &self.shared_titles,
-            frame,
-            backend,
-        )
+        rendering::render_scene(source, kind, self, frame, backend)
     }
 }
 
@@ -1046,6 +1087,7 @@ mod feedback_tests {
                             round,
                             children,
                             false,
+                            None,
                         )
                         .map_err(crate::layout::fit::PlanError::into_error)?;
                         let MeasuredRootContent::Facets(content) = &plan.content else {

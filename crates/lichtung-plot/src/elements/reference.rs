@@ -616,6 +616,11 @@ impl ElementRef {
         self.panel != self.declaring_panel
     }
 
+    pub(crate) fn local_occurrence(&self) -> Option<PanelPath> {
+        self.is_occurrence_restricted()
+            .then(|| self.panel.local_to(&self.declaring_panel))
+    }
+
     /// Re-base a verified declaration reference onto its actual Canvas mount.
     pub(crate) fn with_mounted_identity(
         mut self,

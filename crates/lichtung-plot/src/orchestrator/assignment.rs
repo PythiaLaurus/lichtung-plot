@@ -539,7 +539,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         } else {
             crate::coordinates::AxisRef::Y
         };
-        let panel_path = self.registered.scope.panel_path();
+        let panel_path = self.registered.scope.local_panel_path();
         let orig_facet = self.registered.scope.numeric_owner.original_facet.as_ref();
         for (target, axis, edit) in overrides {
             if *axis != target_axis || !target.matches_panel(orig_facet, &panel_path) {

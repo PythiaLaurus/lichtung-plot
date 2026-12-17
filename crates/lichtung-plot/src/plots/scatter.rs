@@ -974,7 +974,7 @@ pub(crate) fn measure_marks(
         || fractional_fixed_size
         || has_overrides;
     let capturing_picks = context.operation.pick_collector.is_some();
-    let panel_path = context.registered.scope.panel_path();
+    let panel_path = context.registered.scope.local_panel_path();
     let facet_panel = context
         .registered
         .scope

@@ -19,14 +19,15 @@ use crate::spec::FacetScales;
 
 pub(super) fn canvas_layout(
     plot: &PlotDescription,
-    size: crate::layout::RootSize,
+    outer: PixelRect,
+    scope: &crate::layout::fit::FitScope,
     theme: &crate::text::TextRequestContext<'_, '_>,
     horizontal_axis_label: Option<&crate::Text>,
     vertical_axis_label: Option<&crate::Text>,
     round: &mut FeedbackRound,
 ) -> Result<RootFramePlan, crate::layout::fit::PlanError> {
-    let mut canvas = RootFramePlan::measure(
-        size.layout_dimensions()?,
+    let mut canvas = RootFramePlan::measure_in(
+        outer,
         theme,
         plot.prose(),
         crate::decorations::title_block::plan::RootAlignments::resolve(
@@ -38,6 +39,7 @@ pub(super) fn canvas_layout(
             crate::layout::canvas::MINIMUM_PANEL_SPAN,
             crate::layout::canvas::MINIMUM_PANEL_SPAN,
         ),
+        scope,
     )?;
     let (panel, extra_left, extra_bottom) = adjusted_shared_axis_panel(
         horizontal_axis_label,
@@ -46,7 +48,7 @@ pub(super) fn canvas_layout(
         [0.0; 4],
         canvas.panel_box,
         round,
-        &ComponentAddress::root().child(AddressRole::RootBody, 0)?,
+        &scope.address.child(AddressRole::RootBody, 0)?,
     )?;
     canvas.panel_box = panel;
     canvas.insets.left += extra_left;
@@ -55,6 +57,7 @@ pub(super) fn canvas_layout(
 }
 
 pub(super) fn reserve_rewrapped_shared_axis_titles(
+    owner: &ComponentAddress,
     horizontal_axis_label: Option<&crate::Text>,
     vertical_axis_label: Option<&crate::Text>,
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -63,6 +66,7 @@ pub(super) fn reserve_rewrapped_shared_axis_titles(
     round: &mut FeedbackRound,
 ) -> Result<PixelRect, crate::layout::fit::PlanError> {
     let baseline = shared_axis_requirements(
+        owner,
         horizontal_axis_label,
         vertical_axis_label,
         theme,
@@ -75,7 +79,7 @@ pub(super) fn reserve_rewrapped_shared_axis_titles(
         baseline,
         candidate_panel,
         round,
-        &ComponentAddress::root().child(AddressRole::FacetGrid, 0)?,
+        &owner.child(AddressRole::FacetGrid, 0)?,
     )
     .map(|(panel, _, _)| panel)
 }
@@ -83,6 +87,7 @@ pub(super) fn reserve_rewrapped_shared_axis_titles(
 /// Shared titles own their measured perpendicular extents and theme clearance.
 /// Root padding and the scientific Grid remain independent reservations.
 pub(super) fn shared_axis_requirements(
+    owner: &ComponentAddress,
     horizontal: Option<&crate::Text>,
     vertical: Option<&crate::Text>,
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -95,7 +100,8 @@ pub(super) fn shared_axis_requirements(
         (vertical, crate::layout::AxisSide::Left, 0),
     ] {
         if let Some(source) = source {
-            insets[index] = shared_title(source, side, theme, panel, (panel.x0, panel.y0))?.0;
+            insets[index] =
+                shared_title(owner, source, side, theme, panel, (panel.x0, panel.y0))?.0;
         }
     }
     Ok(insets)
@@ -103,6 +109,7 @@ pub(super) fn shared_axis_requirements(
 
 /// The gutter probe and final placement use the same selected, clipped box.
 pub(super) fn shared_title(
+    owner: &ComponentAddress,
     source: &crate::Text,
     side: crate::layout::AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -115,7 +122,7 @@ pub(super) fn shared_title(
         AxisSide::Bottom => (AddressRole::AxisBottom, panel.width(), origin.1),
         AxisSide::Left => (AddressRole::AxisLeft, panel.height(), origin.0),
     };
-    let scope = fit::FitScope::root().child(role, 0)?;
+    let scope = fit::FitScope::new(owner, 0).child(role, 0)?;
     let appearance = source.appearance(&theme.typography.axes.axis_title);
     let Some(plan) = Axis::measure_title(
         theme,
@@ -164,8 +171,13 @@ fn adjusted_shared_axis_panel(
     address: &ComponentAddress,
 ) -> Result<(PixelRect, f64, f64), crate::layout::fit::PlanError> {
     let consumed = round.insets(address, FeedbackKind::AxisGutter);
-    let initial =
-        shared_axis_requirements(horizontal_axis_label, vertical_axis_label, theme, candidate)?;
+    let initial = shared_axis_requirements(
+        address,
+        horizontal_axis_label,
+        vertical_axis_label,
+        theme,
+        candidate,
+    )?;
     let mut allocated = consumed;
     for index in [0, 2] {
         allocated[index] = allocated[index].max((initial[index] - baseline[index]).max(0.0));
@@ -182,8 +194,13 @@ fn adjusted_shared_axis_panel(
             &crate::layout::fit::FitScope::new(address, 0),
         ),
     )?;
-    let measured =
-        shared_axis_requirements(horizontal_axis_label, vertical_axis_label, theme, panel)?;
+    let measured = shared_axis_requirements(
+        address,
+        horizontal_axis_label,
+        vertical_axis_label,
+        theme,
+        panel,
+    )?;
     let extra_bottom = (measured[2] - baseline[2]).max(0.0);
     let extra_left = (measured[0] - baseline[0]).max(0.0);
     if candidate.width() - extra_left < positive_span
@@ -241,7 +258,7 @@ pub(super) fn native_parent(
     use crate::layout::fit::{self, FitOutcome};
     let (rows, columns) = shape;
     theme.text.prepared_font_environment()?;
-    let grid_owner = ComponentAddress::root().child(AddressRole::FacetGrid, 0)?;
+    let grid_owner = scope.address.child(AddressRole::FacetGrid, 0)?;
     let mut requirements = Vec::new();
     crate::data::source::reserve_source(&mut requirements, panels.len())?;
     for (index, (slot, _)) in panels.iter().enumerate() {
@@ -250,7 +267,7 @@ pub(super) fn native_parent(
             u32::try_from(index).map_err(|_| Error::Render("facet address overflowed".into()))?,
         )?;
         let [left, right, bottom, top] = round.assigned_axis_gutters(&address);
-        let registered = &root.plots[index];
+        let registered = root.plot(&panels[index].1)?;
         let measured = super::rendering::strip_requirement(
             probes[index]
                 .axes
@@ -307,7 +324,7 @@ pub(super) fn native_parent(
         .map(|descriptor| {
             crate::decorations::legend::discrete::GuideSlot::new(
                 std::sync::Arc::clone(descriptor),
-                &ComponentAddress::root(),
+                &scope.address,
                 plot.legend_position_spec(),
             )
         })
@@ -497,6 +514,7 @@ pub(super) fn native_parent(
 
 pub(super) fn feedback_domains(
     plot: &PlotDescription,
+    root: &Root<'_>,
     panels: &[FacetProducer],
     shared: [Option<(f64, f64)>; 2],
     facet_scales: FacetScales,
@@ -523,13 +541,9 @@ pub(super) fn feedback_domains(
             continue;
         }
         let mut shared: Option<(f64, f64)> = None;
-        for index in 0..panels.len() {
-            let address = ComponentAddress::root().child(
-                AddressRole::FacetCell,
-                u32::try_from(index)
-                    .map_err(|_| Error::Render("facet address overflowed".into()))?,
-            )?;
-            if let Some(range) = round.feedback_domain(&address, kind) {
+        for (_, id) in panels {
+            let address = &root.plot(id)?.scope.address;
+            if let Some(range) = round.feedback_domain(address, kind) {
                 shared = Some(
                     shared.map_or(range, |prior| (prior.0.min(range.0), prior.1.max(range.1))),
                 );

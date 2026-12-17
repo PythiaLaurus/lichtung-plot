@@ -4,7 +4,7 @@ use crate::data::{FACET_COLUMN, FACET_ROW, FACET_WRAP};
 use crate::decorations::legend::discrete::scoped::ScopedGuideInputs;
 use crate::decorations::plan::children::MeasurementPhase;
 use crate::layout::kernel::{FeedbackKind, FeedbackRound};
-use crate::layout::{AddressRole, RangeProvenance};
+use crate::layout::RangeProvenance;
 use crate::orchestrator::assignment::AxisDomainAssignments;
 use crate::spec::{AxisScale, FacetScales, FacetSpec, PlotKind, PlotMeasureContext};
 
@@ -130,7 +130,12 @@ fn working_axes(
     let mut resolved_x = None;
     let forest = source.kind() == PlotKind::Forest && source.axis_scale_spec() == AxisScale::Log10;
     if let Some(scales) = registered.policy.facet_scales {
-        if context.fit_scope.address.leaf_role() != AddressRole::FacetCell {
+        // Probes precede facet domain coordination even when their diagnostics
+        // are attributed to the actual cell.
+        if matches!(
+            measurement_phase,
+            Some(MeasurementPhase::Probe | MeasurementPhase::Hue)
+        ) {
             return (windows, provenance, resolved_x);
         }
         for (side, kind) in [
@@ -158,7 +163,7 @@ fn working_axes(
                 }
             }
             let feedback = if fixed {
-                round.facet_feedback_domain(kind)
+                round.facet_feedback_domain(&registered.scope.address, kind)
             } else {
                 round.feedback_domain(&registered.scope.address, kind)
             };

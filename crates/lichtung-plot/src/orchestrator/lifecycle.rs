@@ -626,6 +626,7 @@ pub(super) fn measure_plot_root(
             round,
             children,
             root.source.request().automatic_height(),
+            None,
         )
         .map_err(crate::layout::fit::PlanError::into_error),
         PreparedComposition::Single { plot_id } => {
@@ -692,7 +693,7 @@ pub(super) fn complete_plot_root<'src>(
             super::prepare_discrete_guide(
                 source,
                 source.kind(),
-                &mut registry,
+                &mut registry.panels,
                 &prepared_stage.operation(),
             )
         })

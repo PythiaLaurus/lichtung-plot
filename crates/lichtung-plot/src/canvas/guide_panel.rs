@@ -79,6 +79,11 @@ fn resolve_source_path<'src>(
         };
         if let Some(plot) = placements.plot(index) {
             plot.check_panel(&steps[step_index + 1..])?;
+            if plot.has_facets() {
+                return Err(Error::Data(
+                    "a row-faceted Plot owns its guide inside the facet frame".into(),
+                ));
+            }
             return Ok((current, index));
         }
         if placements.canvas(index).is_none() || step_index + 1 == steps.len() {

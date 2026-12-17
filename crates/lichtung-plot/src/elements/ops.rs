@@ -3029,9 +3029,7 @@ pub(crate) fn element_info(
         resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     validate_selection(desc, placement, &target, reference)?;
     let props = element_properties_resolved(desc, placement, &target, reference);
-    let occurrence = reference
-        .is_occurrence_restricted()
-        .then(|| reference.panel().clone());
+    let occurrence = reference.local_occurrence();
     let supplemental_visible = |id: &InstanceId| {
         use super::primary_emit::{
             aux_layer_override, aux_slot_visible, resolve_aux_layer_visible,
@@ -3112,7 +3110,10 @@ pub(crate) fn element_info(
                 None,
                 order,
                 gkinds,
-                desc.primary_visible_spec(),
+                props
+                    .record
+                    .visible
+                    .unwrap_or_else(|| desc.primary_visible_spec()),
                 dims,
                 keys,
                 vec![MemberKind::Index],
@@ -3421,7 +3422,9 @@ pub(crate) fn element_info(
         name,
         order,
         panel: declaring_panel.clone(),
-        occurrence,
+        occurrence: reference
+            .is_occurrence_restricted()
+            .then(|| reference.panel().clone()),
         geometry_kinds,
         axis: None,
         side: reference.side(),
@@ -3435,15 +3438,23 @@ pub(crate) fn element_info(
     })
 }
 
+// A primary has the placement's identity in the public tree, but its
+// occurrence directives are read by the original scientific row source.
+fn override_instance(desc: &PlotDescription, reference: &ElementRef) -> InstanceId {
+    if reference.is_occurrence_restricted() && reference.instance() == reference.placement_id() {
+        desc.identity.clone()
+    } else {
+        reference.instance().clone()
+    }
+}
+
 fn element_properties_resolved(
     desc: &PlotDescription,
     placement: &InstanceId,
     target: &ResolvedTarget,
     reference: &ElementRef,
 ) -> ElementProperties {
-    let occurrence = reference
-        .is_occurrence_restricted()
-        .then(|| reference.panel().clone());
+    let occurrence = reference.local_occurrence();
     // When reading a member-selected or occurrence-restricted ref, return ONLY the local directives
     // authored at that exact member/occurrence address (so inherited fields read as `None` / `Inherited`!).
     if reference.selection().is_some() || occurrence.is_some() {
@@ -3565,7 +3576,7 @@ fn element_properties_resolved(
             });
         }
         let key = OverrideKey {
-            instance: reference.instance().clone(),
+            instance: override_instance(desc, reference),
             occurrence,
             selection: reference.selection().cloned(),
         };
@@ -5913,8 +5924,8 @@ fn effective_record_for_validation(
     };
     if reference.is_occurrence_restricted() {
         if let Some(ov) = map.get(&OverrideKey {
-            instance: reference.instance().clone(),
-            occurrence: Some(reference.panel().clone()),
+            instance: override_instance(desc, reference),
+            occurrence: reference.local_occurrence(),
             selection: None,
         }) {
             eff.merge_from(ov);
@@ -5922,7 +5933,7 @@ fn effective_record_for_validation(
     }
     if let Some(sel) = reference.selection() {
         if let Some(ov) = map.get(&OverrideKey {
-            instance: reference.instance().clone(),
+            instance: override_instance(desc, reference),
             occurrence: None,
             selection: Some(sel.clone()),
         }) {
@@ -5930,8 +5941,8 @@ fn effective_record_for_validation(
         }
         if reference.is_occurrence_restricted() {
             if let Some(ov) = map.get(&OverrideKey {
-                instance: reference.instance().clone(),
-                occurrence: Some(reference.panel().clone()),
+                instance: override_instance(desc, reference),
+                occurrence: reference.local_occurrence(),
                 selection: Some(sel.clone()),
             }) {
                 eff.merge_from(ov);
@@ -6269,11 +6280,11 @@ pub(crate) fn edit_elements(
 
     // All pre-checks passed: apply mutations into `staged`.
     for (target, _, r) in &resolved {
-        let occurrence = r.is_occurrence_restricted().then(|| r.panel().clone());
+        let occurrence = r.local_occurrence();
         let selection = r.selection().cloned();
         if selection.is_some() || occurrence.is_some() {
             let key = OverrideKey {
-                instance: r.instance().clone(),
+                instance: override_instance(&staged, r),
                 occurrence,
                 selection,
             };

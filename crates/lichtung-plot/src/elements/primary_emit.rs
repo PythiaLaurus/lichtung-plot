@@ -428,7 +428,7 @@ pub(crate) struct PrimaryRenderContext {
     pub(crate) placement_id: InstanceId,
     pub(crate) declaring_panel: PanelPath,
     pub(crate) panel_path: PanelPath,
-    pub(crate) is_facet_panel: bool,
+    pub(crate) local_facet: Option<PanelPath>,
     pub(crate) source_facet: Option<PanelPath>,
     pub(crate) root_size: (f64, f64),
     pub(crate) projection: Projection,
@@ -657,6 +657,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
         } else {
             LocalEditRecord::default()
         };
+        if let Some(visible) = rec.visible {
+            self.primary_visible = visible;
+        }
         let eff_clip = rec.clip.as_ref().or(self.ctx.clip_override.as_ref());
         if let Some(clip) = eff_clip {
             if let Some((svg_d, rule)) = self.clip_to_svg_path(clip) {
@@ -875,10 +878,10 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 rec.merge_from(r);
             }
         }
-        if self.ctx.is_facet_panel {
+        if let Some(panel) = &self.ctx.local_facet {
             if let Some(r) = map.get(&OverrideKey {
                 instance: self.ctx.placement_id.clone(),
-                occurrence: Some(self.ctx.panel_path.clone()),
+                occurrence: Some(panel.clone()),
                 selection: None,
             }) {
                 rec.merge_from(r);
@@ -886,7 +889,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             if self.ctx.placement_id != self.source.identity {
                 if let Some(r) = map.get(&OverrideKey {
                     instance: self.source.identity.clone(),
-                    occurrence: Some(self.ctx.panel_path.clone()),
+                    occurrence: Some(panel.clone()),
                     selection: None,
                 }) {
                     rec.merge_from(r);
@@ -937,7 +940,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             }
             return (!rec.is_empty()).then_some(rec);
         }
-        let facet_panel = self.ctx.is_facet_panel.then_some(&self.ctx.panel_path);
+        let facet_panel = self.ctx.local_facet.as_ref();
         let mut rec = crate::elements::ops::resolve_primary_mark_override(
             self.source,
             Some(&self.ctx.placement_id),
@@ -1042,7 +1045,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 };
                 check(cid) || check(&self.ctx.placement_id) || check(&self.source.identity)
             };
-        let facet = self.ctx.is_facet_panel.then_some(&self.ctx.panel_path);
+        let facet = self.ctx.local_facet.as_ref();
         if facet.is_some_and(|f| has_scoped_stroke(Some(f), None)) {
             return false;
         }

@@ -214,7 +214,8 @@ impl ChildPlans {
     fn validate_owner(&self, owner: &ComponentAddress) -> Result<(), Error> {
         let role = owner.leaf_role();
         let valid = role == self.source
-            || (self.source == AddressRole::CanvasCell && role == AddressRole::CanvasFreePanel);
+            || (self.source == AddressRole::CanvasCell
+                && matches!(role, AddressRole::CanvasFreePanel | AddressRole::FacetCell));
         if !valid {
             return Err(Error::Render(
                 "child result belongs to a different root topology".into(),

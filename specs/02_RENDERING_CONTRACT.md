@@ -392,7 +392,9 @@ estimate axis with only NotEstimable rows requires explicit limits; it cannot
 borrow a sibling range. Categorical shared axes require matching raw identity/order.
 
 Matrix/Marginal do not support generic facets. Supplied Histogram/Raincloud
-geometry rejects them at runtime. Already faceted plots cannot be Canvas children;
+geometry rejects them at runtime. A Plot with `FacetSpec` can occupy a
+Canvas anchor. Its domain coordination is local to the mounted partition;
+a multi-panel anchor is not a single member of a Canvas range group.
 Matrix remains standalone native. Canvas retains explicit row-major topology,
 empty/trailing cells and spans, and does not compact scientific absence.
 

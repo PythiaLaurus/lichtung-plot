@@ -170,6 +170,8 @@ pub(crate) struct PreparedCanvasTopology {
 pub(crate) type FacetProducer = (GridSlot, PlotOccurrenceId);
 
 pub(crate) struct PreparedFacetTopology {
+    pub(crate) address: crate::layout::ComponentAddress,
+    pub(crate) owner: crate::layout::PanelPath,
     pub(crate) rows: usize,
     pub(crate) columns: usize,
     pub(crate) producers: Vec<FacetProducer>,
@@ -243,10 +245,31 @@ impl<'src> Root<'src> {
         root: &'v RootAssignment,
         plot_id: &PlotOccurrenceId,
     ) -> Result<PlotMeasureAssignmentFactory<'v, 'src>, Error> {
+        let registered = self.plot(plot_id)?;
+        let composition = match (
+            registered.scope.canvas_slot,
+            registered.scope.numeric_owner.canvas_occurrence,
+        ) {
+            (Some(slot), Some(level)) if registered.source.has_facets() => {
+                let parent = if level == 0 {
+                    &self.composition
+                } else {
+                    &self.nested_canvases[level - 1].composition
+                };
+                let PreparedComposition::Canvas(canvas) = parent else {
+                    unreachable!("mounted facet parent")
+                };
+                let Some(CanvasAnchor::Facets(facets)) = &canvas.slots[slot] else {
+                    unreachable!("mounted facet topology")
+                };
+                facets.as_ref()
+            }
+            _ => &self.composition,
+        };
         Ok(PlotMeasureAssignmentFactory {
             issuer: self.assignment_factory(),
             root,
-            registered: self.plot(plot_id)?,
+            registered,
             text: &self.text,
             canvas: match self.source {
                 RootSource::Canvas(source) => Some(source),
@@ -255,7 +278,7 @@ impl<'src> Root<'src> {
             operation: &self.operation,
             intrinsic: self.plot_intrinsic(plot_id)?,
             registrations: &self.plots,
-            composition: &self.composition,
+            composition,
         })
     }
 
@@ -311,6 +334,7 @@ pub(crate) enum PreparedAxisAnchor {
 }
 
 pub(crate) enum CanvasAnchor {
+    Facets(Box<PreparedComposition>),
     Axis(PreparedAxisAnchor),
     Plot(crate::orchestrator::registration::PlotOccurrenceId),
     /// A declared Canvas legend route with no effective source on this preparation.

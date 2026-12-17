@@ -237,9 +237,6 @@ impl CompositionChildPolicy {
             Self::Canvas if plot.kind() == PlotKind::Matrix => Err(Error::Render(
                 "Matrix manages its own canvas and cannot be nested in a composed canvas".into(),
             )),
-            Self::Canvas if plot.has_facets() => Err(Error::Render(
-                "a faceted chart cannot be nested inside a composed canvas".into(),
-            )),
             Self::Facet if matches!(plot.kind(), PlotKind::Matrix | PlotKind::Marginal) => {
                 Err(Error::Render(
                     format!(

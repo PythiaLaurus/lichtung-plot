@@ -614,7 +614,7 @@ fn visit_secondary_temporal(
     if panel.source.secondary_axes_spec().is_empty() {
         return Ok(());
     }
-    let path = panel.scope.panel_path();
+    let path = panel.scope.local_panel_path();
     for (sec, axis) in panel
         .source
         .secondary_axes_spec()
@@ -730,7 +730,7 @@ pub(crate) fn unify_plot_temporal_axes(
     let mut per_panel: Vec<[CollectedTemporal; 2]> = Vec::with_capacity(panels.len());
     for panel in panels.iter() {
         let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
-        let panel_path = panel.scope.panel_path();
+        let panel_path = panel.scope.local_panel_path();
         let x = collect_primary_temporal_domain(
             panel.source,
             0,
@@ -793,7 +793,7 @@ pub(crate) fn unify_canvas_temporal_axes<'a>(
     let mut collected = CanvasTemporal::new();
     for panel in panels.iter() {
         let index = panel.scope.id.slot;
-        let path = panel.scope.panel_path();
+        let path = panel.scope.local_panel_path();
         let mut insert = |axis, domain: CollectedTemporal| -> Result<()> {
             if domain.0.kind.is_some() {
                 collected.try_reserve(1).map_err(|error| {
@@ -1148,7 +1148,7 @@ pub(crate) fn prepare_panel_scientific_overlays(
             }
         } else {
             if let Some(target) = &sci.facet_target {
-                if !target.matches_panel(facet_cell, &host_panel) {
+                if !target.matches_panel(facet_cell, &panel.scope.local_panel_path()) {
                     continue;
                 }
             }
@@ -1204,7 +1204,7 @@ pub(crate) fn populate_secondary_auto_ranges(
             continue;
         }
         let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
-        let panel_path = panel.scope.panel_path();
+        let panel_path = panel.scope.local_panel_path();
         let mut map = std::collections::HashMap::new();
         for (sec, axis) in source
             .secondary_axes_spec()
@@ -1613,10 +1613,11 @@ impl PreparedScientificOverlay<'_> {
         let scoped = host.scope.numeric_owner.original_facet.is_some()
             || matches!(host.source.kind(), PlotKind::Marginal | PlotKind::Matrix);
         self.target_panels.iter().any(|target| {
+            let local = scoped.then(|| target.local_to(&host.scope.occurrence.declaring_panel));
             host_layer_group_override(
                 host.source,
                 &self.registration.source.identity,
-                scoped.then_some(target),
+                local.as_ref(),
             )
             .0
         })
@@ -1741,16 +1742,18 @@ pub(crate) fn measure_scientific_layer(
     }
     let default_panel = PanelPath::root();
     let active_panel = pick_ref.map_or(&default_panel, |ctx| ctx.active_panel);
+    let target_panel =
+        active_panel.local_to(&host_context.registered.scope.occurrence.declaring_panel);
     let occ = (facet_cell.is_some()
         || matches!(host_source.kind(), PlotKind::Marginal | PlotKind::Matrix))
-    .then_some(active_panel);
+    .then_some(&target_panel);
     let (ov_visible, layer_group) =
         host_layer_group_override(host_source, &sci.source.identity, occ);
     if !ov_visible {
         return Ok(None);
     }
     if let Some(target) = &sci.facet_target {
-        if !target.matches_panel(facet_cell, active_panel) {
+        if !target.matches_panel(facet_cell, &target_panel) {
             return Ok(None);
         }
     }
@@ -1859,7 +1862,7 @@ pub(crate) fn measure_scientific_layer(
         declaring_panel,
         panel_path: panel_path.clone(),
         source_facet: registered.scope.source_facet_path(registered.source),
-        is_facet_panel: facet_cell.is_some(),
+        local_facet: facet_cell.map(|_| host_context.registered.scope.local_panel_path()),
         root_size,
         projection: overlay_proj,
         pick_collector: host_context.operation.pick_collector.clone(),
@@ -2018,7 +2021,7 @@ pub(crate) fn measure_standalone_scientific_layer(
         declaring_panel: PanelPath::root(),
         panel_path: PanelPath::root(),
         source_facet: registered.scope.source_facet_path(registered.source),
-        is_facet_panel: false,
+        local_facet: None,
         root_size,
         projection: projection.clone(),
         pick_collector: operation.pick_collector.clone(),

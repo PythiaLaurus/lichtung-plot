@@ -1087,6 +1087,9 @@ pub(super) fn measure(
     }
     for (index, panel) in source.placements.plots().enumerate() {
         let Some(panel) = panel else { continue };
+        if panel.has_facets() {
+            continue;
+        }
         let registered = scope.canvas_plot(index).expect("prepared Canvas plot");
         registered.scope.render_name.as_deref().ok_or_else(|| {
             Error::Render("Canvas content child requires its prepared scope".into())

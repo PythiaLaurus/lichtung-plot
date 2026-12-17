@@ -595,7 +595,7 @@ fn append_series_key(
         .numeric_owner
         .original_facet
         .as_ref()
-        .map(|_| scope.panel_path());
+        .map(|_| scope.local_panel_path());
     if let Some(key) =
         GuideSourceKey::series(source, appearance, label, panel.as_ref(), complete_band)?
     {
@@ -626,7 +626,7 @@ fn append_added_layer_guide_keys(
         return Ok(());
     }
     let facet_cell = scope.numeric_owner.original_facet.as_ref();
-    let panel_path = scope.panel_path();
+    let panel_path = scope.local_panel_path();
     let is_composite_host = matches!(host.kind(), PlotKind::Marginal | PlotKind::Matrix);
     let label_ctx = LayerLabelContext::for_plot(host);
     for entry in added {
