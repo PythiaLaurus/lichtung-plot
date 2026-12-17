@@ -15,7 +15,7 @@ use crate::spec::{AxisDomain, PlotKind, PlotRenderResult};
 pub(super) fn prepare_discrete_guide(
     source: &PlotDescription,
     kind: PlotKind,
-    inputs: &mut crate::orchestrator::registration::PlotRegistryBuilder,
+    inputs: &mut [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<super::PreparedFacetGuide, Error> {
     let (groups, collectives, mut hues) = super::data::parent_orders(source, kind)?;
@@ -23,7 +23,7 @@ pub(super) fn prepare_discrete_guide(
     let collectives = collectives
         .map(crate::data::source::source_arc)
         .transpose()?;
-    for registered in &mut inputs.panels {
+    for registered in inputs.iter_mut() {
         if groups.is_some() {
             registered.parent_orders.groups.clone_from(&groups);
         }
@@ -33,8 +33,7 @@ pub(super) fn prepare_discrete_guide(
             .clone_from(&collectives);
     }
     if let Some(column) = source.hue_col() {
-        let observed =
-            crate::layout::interior::guide::observed_color_levels(source, &inputs.panels)?;
+        let observed = crate::layout::interior::guide::observed_color_levels(source, inputs)?;
         let raw = source
             .data_column(column)
             .ok_or_else(|| Error::Data(format!("unknown semantic value {column:?}").into()))?;
@@ -90,7 +89,7 @@ pub(super) fn prepare_discrete_guide(
     } else {
         None
     };
-    for registered in &mut inputs.panels {
+    for registered in inputs.iter_mut() {
         registered.parent_orders.hues.clone_from(&hues);
         if let Some(binding) = &mut registered.categorical {
             binding.parent.clone_from(
@@ -103,11 +102,7 @@ pub(super) fn prepare_discrete_guide(
         }
     }
     let descriptor = crate::layout::interior::guide::prepare_discrete_guides(
-        source,
-        &mut inputs.panels,
-        resources,
-        true,
-        None,
+        source, inputs, resources, true, None,
     )?;
     Ok(super::PreparedFacetGuide { descriptor })
 }
@@ -188,7 +183,7 @@ fn preflight_panels(
             round,
             Some(phase),
         )?;
-        let scope = crate::layout::fit::FitScope::root();
+        let scope = crate::layout::fit::FitScope::new(owner, 0);
         #[cfg(test)]
         super::observe_factory_phase(id, Some(phase), &assignment);
         let context = factory.context(

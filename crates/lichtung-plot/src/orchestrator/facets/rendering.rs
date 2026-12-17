@@ -6,8 +6,7 @@ use crate::Error;
 
 use crate::builder::PlotDescription;
 use crate::layout::FacetCell;
-use crate::layout::{PaintRole, PanelPath, PhysicalTextAlignment, PixelRect};
-use crate::orchestrator::root::GridSlot;
+use crate::layout::{PaintRole, PhysicalTextAlignment, PixelRect};
 use crate::render::backend::{with_paint, Backend, PlacedText, Point2D, TextAnchor};
 use crate::spec::PlotKind;
 
@@ -43,14 +42,15 @@ pub(super) fn observe_arranged_chrome(
 pub(super) fn render_scene(
     source: &PlotDescription,
     kind: PlotKind,
-    children: &[super::OwnedFacetChild],
-    parent_guide: Option<&(String, crate::decorations::legend::LegendDrawPlan)>,
-    shared_axis_text: &[SharedTitle],
+    plan: &super::OwnedFacetPlan,
     canvas_layout: &crate::layout::RootFramePlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
     use crate::decorations::apply;
-    let root = PanelPath::root();
+    let root = &plan.owner;
+    let children = &plan.children;
+    let parent_guide = plan.parent_guide.as_ref();
+    let shared_axis_text = &plan.shared_titles;
     for child in children {
         apply::panel_surface(&child.plot, backend)?;
     }
@@ -79,7 +79,7 @@ pub(super) fn render_scene(
         };
         if let Some((layer, legend)) = legend {
             let (owner, role) = if index == 0 && parent_guide.is_some() {
-                (&root, PaintRole::SharedLegend)
+                (root, PaintRole::SharedLegend)
             } else {
                 (&panel_plan.panel_path, PaintRole::Legend)
             };
@@ -95,10 +95,10 @@ pub(super) fn render_scene(
             |backend| draw_facet_strip(&child.strip_layer, &child.strips, backend),
         )?;
     }
-    with_paint(backend, &root, PaintRole::SharedAxes, None, |backend| {
+    with_paint(backend, root, PaintRole::SharedAxes, None, |backend| {
         draw_shared_facet_axis_labels(shared_axis_text, backend)
     })?;
-    with_paint(backend, &root, PaintRole::RootProse, None, |backend| {
+    with_paint(backend, root, PaintRole::RootProse, None, |backend| {
         canvas_layout.root_text.draw(source.prose(), backend)
     })
 }
@@ -115,7 +115,7 @@ pub(super) struct FacetStripText {
 pub(super) fn plan_facet_strip(
     plot: &PlotDescription,
     cell: &FacetCell,
-    slot: GridSlot,
+    owner: &crate::layout::ComponentAddress,
     panel: PixelRect,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<Vec<FacetStripText>, crate::layout::fit::PlanError> {
@@ -126,8 +126,7 @@ pub(super) fn plan_facet_strip(
         cell,
         theme,
         panel.width(),
-        &crate::layout::fit::FitScope::root()
-            .child(crate::layout::AddressRole::FacetCell, slot.0)?
+        &crate::layout::fit::FitScope::new(owner, 0)
             .child(crate::layout::AddressRole::FacetHeader, 0)?,
     )?;
     let left = spacing.padding.left.after_pixels(panel.x0)?;
@@ -203,6 +202,7 @@ pub(super) struct SharedTitle {
 }
 
 pub(super) fn plan_shared_facet_axis_labels(
+    owner: &crate::layout::ComponentAddress,
     horizontal_label: Option<&crate::Text>,
     vertical_label: Option<&crate::Text>,
     grid: PixelRect,
@@ -224,7 +224,8 @@ pub(super) fn plan_shared_facet_axis_labels(
         (vertical_label, crate::layout::AxisSide::Left, AxisRef::Y),
     ] {
         if let Some(source) = source {
-            let placed = super::planning::shared_title(source, side, theme, grid, axis_origin)?.1;
+            let placed =
+                super::planning::shared_title(owner, source, side, theme, grid, axis_origin)?.1;
             plans.push(SharedTitle {
                 axis,
                 placed,

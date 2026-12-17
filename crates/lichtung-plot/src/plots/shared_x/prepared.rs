@@ -742,16 +742,28 @@ pub(crate) fn prepare_single_plot_panel(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "root preparation retains per-component scientific axes and admitted point/path semantics before fonts"
-)]
 pub(crate) fn prepare_plot<'src>(
     source: &'src PlotDescription,
     resources: &crate::font::canonical::OperationContext,
     appearance: &crate::theme::ResolvedTheme,
 ) -> Result<(PlotRegistryBuilder<'src>, PreparedComposition), Error> {
     let mut registry = PlotRegistryBuilder::new(resources.root_identity());
+    let composition = register_plot(source, resources, appearance, &mut registry, None)?;
+    Ok((registry, composition))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "root preparation retains per-component scientific axes and admitted point/path semantics before fonts"
+)]
+pub(crate) fn register_plot<'src>(
+    source: &'src PlotDescription,
+    resources: &crate::font::canonical::OperationContext,
+    appearance: &crate::theme::ResolvedTheme,
+    registry: &mut PlotRegistryBuilder<'src>,
+    mount: Option<&crate::orchestrator::facets::FacetMount<'_>>,
+) -> Result<PreparedComposition, Error> {
+    let start = registry.panels.len();
     let source_rows = source.configured_source_rows()?;
     let source_id = (!source.has_facets())
         .then(|| {
@@ -786,34 +798,38 @@ pub(crate) fn prepare_plot<'src>(
         }
     } else {
         PreparedComposition::Facets(crate::orchestrator::prepare_facet_scopes(
-            source,
-            &mut registry,
-            appearance,
-            resources,
+            source, registry, appearance, resources, mount,
         )?)
     };
     crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
-        &mut registry.panels,
+        &mut registry.panels[start..],
         &composition,
     )?;
-    let mut reconciled_scales = if source.scale_groups_spec().is_empty() {
-        crate::scales::resolve::ReconciledScales::default()
+    let local_scales;
+    let (scales, occurrence) = if let Some(mount) = mount {
+        mount.scales
     } else {
-        crate::scales::resolve::reconcile_scale_groups(source.scale_groups_spec(), |sref| {
-            crate::scales::resolve::resolve_plot_scale(source, sref).map(|r| (0, r))
-        })?
+        let mut reconciled_scales = if source.scale_groups_spec().is_empty() {
+            crate::scales::resolve::ReconciledScales::default()
+        } else {
+            crate::scales::resolve::reconcile_scale_groups(source.scale_groups_spec(), |sref| {
+                crate::scales::resolve::resolve_plot_scale(source, sref).map(|r| (0, r))
+            })?
+        };
+        reconciled_scales.resolve_categorical_defaults(|_| {
+            Some(crate::theme::CategoricalColorScale::from_palette(
+                appearance.color_scales().get_qualitative().clone(),
+            ))
+        })?;
+        local_scales = reconciled_scales;
+        (&local_scales, 0)
     };
-    reconciled_scales.resolve_categorical_defaults(|_| {
-        Some(crate::theme::CategoricalColorScale::from_palette(
-            appearance.color_scales().get_qualitative().clone(),
-        ))
-    })?;
-    for panel in &mut registry.panels {
+    for panel in &mut registry.panels[start..] {
         let local_panel = panel.scope.local_panel_path();
         panel.scope.scales =
             crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
-                &reconciled_scales,
-                0,
+                scales,
+                occurrence,
                 &local_panel,
                 source,
             );
@@ -826,16 +842,10 @@ pub(crate) fn prepare_plot<'src>(
             panel, resources,
         )?;
     }
-    crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(&mut registry.panels)?;
-    if !source.has_facets() {
-        prepare_single_plot_panel(&mut registry.panels[0], resources)?;
-        return Ok((registry, composition));
-    }
-    let source_data = source_id
-        .as_ref()
-        .map(|id| registry.data(id, resources))
-        .transpose()?;
-    if source.has_facets() {
+    crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
+        &mut registry.panels[start..],
+    )?;
+    if let PreparedComposition::Facets(topology) = &composition {
         let interaction_parent = (source.kind() == PlotKind::Interaction)
             .then(|| crate::data::observed_source_collectives(source, "interaction"))
             .transpose()?;
@@ -843,7 +853,7 @@ pub(crate) fn prepare_plot<'src>(
             source.kind(),
             PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest
         ) {
-            for panel in &mut registry.panels {
+            for panel in &mut registry.panels[start..] {
                 let (marks, range, labels) =
                     crate::plots::interval_estimate::PreparedEstimate::new(
                         source,
@@ -874,7 +884,7 @@ pub(crate) fn prepare_plot<'src>(
             source.facet_scales_spec(),
             FacetScales::Fixed | FacetScales::FreeY
         ) {
-            for panel in &registry.panels {
+            for panel in &registry.panels[start..] {
                 let Some(PreparedFamily::Estimate { .. }) = &panel.family else {
                     continue;
                 };
@@ -965,7 +975,7 @@ pub(crate) fn prepare_plot<'src>(
                 )?)
             })
             .transpose()?;
-        for panel in &mut registry.panels {
+        for panel in &mut registry.panels[start..] {
             let prepared = panel.family.take();
             let data = panel.data(resources)?;
             let facet = crate::data::FacetAxisSources {
@@ -1239,13 +1249,10 @@ pub(crate) fn prepare_plot<'src>(
             panel.family = Some(family);
             panel.axes = Some(axes);
         }
-        let PreparedComposition::Facets(topology) = &composition else {
-            unreachable!("prepared facets")
-        };
         for (side, members) in topology.shared_axis_members.iter().enumerate() {
             reconcile_facet_axis(&mut registry.panels, members, side)?;
         }
-        for panel in &mut registry.panels {
+        for panel in &mut registry.panels[start..] {
             if let Some(PreparedFamily::Waterfall(marks)) = &mut panel.family {
                 marks.prepare_totals(
                     crate::plots::waterfall::WaterfallTotalsPrepare {
@@ -1272,51 +1279,17 @@ pub(crate) fn prepare_plot<'src>(
                 )?;
             }
         }
-        for panel in &registry.panels {
+        for panel in &registry.panels[start..] {
             let Some(PreparedFamily::Qq(quantiles)) = &panel.family else {
                 continue;
             };
             quantiles
                 .validate_ranges(panel.axes.as_ref().expect("prepared facet axes").ranges())?;
         }
-    } else if source.kind() == PlotKind::Matrix {
-        let (marks, axes, hues) = crate::plots::matrix::prepare_axes(
-            source,
-            source_data.expect("single plot data"),
-            &registry.panels[0].scope.id,
-            registry.panels[0]
-                .parent_orders
-                .collectives
-                .as_deref()
-                .map(Vec::as_slice),
-        )?;
-        registry.panels[0].family = Some(PreparedFamily::Matrix(marks));
-        registry.panels[0].axes = Some(axes);
-        registry.panels[0]
-            .categorical
-            .as_mut()
-            .expect("prepared color binding")
-            .set_local_hues(hues)?;
     } else {
-        let axes = prepare(
-            source,
-            &registry.panels[0].scope.id,
-            None,
-            None,
-            Some(ReferenceAxisConfig {
-                scientific_overlays: &registry.panels[0].scientific_overlays,
-                facet_cell: registry.panels[0]
-                    .scope
-                    .numeric_owner
-                    .original_facet
-                    .as_ref(),
-                ..ReferenceAxisConfig::default()
-            }),
-            None,
-        )?;
-        registry.panels[0].axes = Some(axes);
+        prepare_single_plot_panel(&mut registry.panels[start], resources)?;
     }
-    Ok((registry, composition))
+    Ok(composition)
 }
 
 fn facet_source_strings(

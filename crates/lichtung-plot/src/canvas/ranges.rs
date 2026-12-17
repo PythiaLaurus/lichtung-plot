@@ -264,6 +264,9 @@ impl Canvas {
             if depth + 1 == path.steps().len() {
                 let plot = canvas.placements.plot(index).ok_or_else(invalid)?;
                 crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
+                if plot.has_facets() {
+                    return Err(invalid());
+                }
                 if canvas.range_group_member_exists(axis, index) {
                     return Err(duplicate());
                 }

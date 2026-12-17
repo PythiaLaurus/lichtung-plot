@@ -42,6 +42,26 @@ side and require an observed cell. Prepared string levels serve row extraction
 and strips internally. Paths, selectors, overlay dispatch, significance,
 legend owners and formatter contexts use the original typed keys.
 
+A Plot with `FacetSpec` occupies one grid or free anchor, including inside a
+nested Canvas. The anchor owns the Plot frame, headings, shared axis titles
+and parent guide. Its native facet grid allocates space within that frame
+using the resolved parent theme chain. Each observed cell owns its plot area,
+axes, strip and marks. Empty crosses retain their position without a producer,
+projection or selectable occurrence. Fixed and free axes are trained by this
+partition on the selected rows of one source. A Canvas level with such a
+direct child cannot request `CanvasLegendPolicy::Shared` or
+`CanvasCategoryLabels::FirstColumnPerRow`.
+
+For example, `PanelPath::from((0, 1)).panel(0, 0).facet(("N", "all"))`
+selects one observed cross through two physical attachments. Resolve names
+against those same attachments. The complete path identifies the occurrence
+for layout, scientific results, projection, picks and text. A role still
+addresses the original input of the mounted declaration. Use the relative
+facet suffix for local axis and element edits; a split layer retains its own
+source slots and source facet. Reusing the declaration gives each mount an
+independent identity. All cells share the enclosing operation's font census,
+feedback and cancellation, and freeze with its winning scene.
+
 `Plot::facet_series(panels, layout)` acquires a nonempty ordered series of
 independent scientific declarations, by move or by `layout::FacetPlotSource`
 snapshot. `layout::FacetLayout::{row,column,wrap}` take single keys; `grid`
@@ -3830,7 +3850,7 @@ both addresses. Cross-level Shared combination remains unsupported and is
 explicitly rejected.
 
 Nested Canvases intentionally reject other unsupported structures at addition or
-preparation time instead of dropping them: Matrix/Marginal/faceted plots.
+preparation time instead of dropping them: Matrix and Marginal plots.
 Canvas recipe
 capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly. Scientific `Plot` element discovery,

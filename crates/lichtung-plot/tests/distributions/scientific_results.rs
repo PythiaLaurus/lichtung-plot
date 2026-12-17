@@ -147,6 +147,32 @@ fn same_request_results_use_actual_canvas_and_facet_owners() {
     let rendered = plot.render_with_results().unwrap();
     assert_eq!(rendered.results().len(), 2);
     assert_eq!(rendered.results()[1].panel(), &b);
+    let host = Canvas::grid(1, 2).unwrap().panel(0, 1, &plot).unwrap();
+    let mounted = host.render_with_results().unwrap();
+    assert_eq!(mounted.results().len(), 2);
+    let entry = &mounted.results()[1];
+    let path = PanelPath::from((0, 1)).facet("b");
+    assert_eq!(entry.panel(), &path);
+    assert_eq!(
+        entry.layers()[0],
+        host.element_ref(ElementQuery::root().panel(path)).unwrap()
+    );
+    let ScientificResult::Histogram(mounted_result) = entry.value() else {
+        panic!("mounted histogram")
+    };
+    let members = mounted_result.bins().get_members(BinField::Count).unwrap()[0]
+        .as_ref()
+        .unwrap()
+        .entries()[0]
+        .members()
+        .unwrap();
+    assert_eq!(
+        members
+            .iter()
+            .map(lichtung_plot::data::SourceMember::row_id)
+            .collect::<Vec<_>>(),
+        [Some(20), Some(40)]
+    );
     let ScientificResult::Histogram(result) = rendered.results()[1].value() else {
         panic!("histogram result")
     };

@@ -8,26 +8,23 @@ use crate::layout::fit::{self, FitScope};
 use crate::layout::interior::sizing::text_width;
 use crate::layout::kernel::{root_dimension, FeedbackKind, FeedbackRound};
 use crate::layout::RootSize;
-use crate::layout::{AddressRole, ComponentAddress, PixelRect};
-use crate::orchestrator::root::{FacetProducer, PreparedFacetTopology, Root};
+use crate::layout::{AddressRole, PixelRect};
+use crate::orchestrator::root::{PreparedFacetTopology, Root};
 use crate::Error;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one owning facet Grid retains semantic inputs and consumed geometry"
-)]
 pub(super) fn grid_height(
     root: &Root<'_>,
-    panels: &[FacetProducer],
+    topology: &PreparedFacetTopology,
     windows: [Option<(f64, f64)>; 2],
-    shape: (usize, usize),
     minima: &[(f64, f64)],
     theme: &crate::text::TextRequestContext<'_, '_>,
     round: &FeedbackRound,
     width: f64,
 ) -> Result<fit::FitOutcome<f64>, Error> {
     theme.text.prepared_font_environment()?;
-    let owner = ComponentAddress::root().child(AddressRole::FacetGrid, 0)?;
+    let shape = (topology.rows, topology.columns);
+    let panels = &topology.producers;
+    let owner = topology.address.child(AddressRole::FacetGrid, 0)?;
     let mut gutters = Vec::new();
     crate::data::source::reserve_source(&mut gutters, panels.len())?;
     for (index, (slot, _)) in panels.iter().enumerate() {
@@ -56,7 +53,7 @@ pub(super) fn grid_height(
             minima,
             &gutters,
             theme,
-            &FitScope::root(),
+            &FitScope::new(&owner, 0),
             Some(&tracks::ContentSizing {
                 root,
                 windows,
@@ -75,7 +72,7 @@ pub(super) fn grid_height(
     clippy::too_many_lines,
     reason = "one owning root composes its sparse facet grid, shared titles, guide and root text"
 )]
-pub(in crate::orchestrator) fn natural_size(
+pub(crate) fn natural_size(
     source: &PlotDescription,
     root: &Root<'_>,
     topology: &PreparedFacetTopology,
@@ -92,20 +89,11 @@ pub(in crate::orchestrator) fn natural_size(
     data::parent_orders(source, source.kind())?;
     let windows = [source.x_axis_spec(), source.y_axis_spec()]
         .map(|axis| axis.window.map(crate::layout::RawWindow::pair));
-    let mut minima = Vec::new();
-    crate::data::source::reserve_source(&mut minima, panels.len())?;
+    let minima = topology.body_minima(root, theme)?;
     let mut gutters = Vec::new();
     crate::data::source::reserve_source(&mut gutters, panels.len())?;
-    let grid_owner = ComponentAddress::root().child(AddressRole::FacetGrid, 0)?;
-    for (index, (slot, id)) in panels.iter().enumerate() {
-        let registered = root.plot(id)?;
-        minima.push(crate::layout::interior::intrinsic_body_minimum(
-            registered,
-            crate::builder::RootFrameDomainInput::Prepared,
-            root.plot_intrinsic(id)?,
-            &root.operation,
-            theme,
-        )?);
+    let grid_owner = topology.address.child(AddressRole::FacetGrid, 0)?;
+    for (index, (slot, _)) in panels.iter().enumerate() {
         let owner = grid_owner.child(
             AddressRole::FacetCell,
             u32::try_from(index)
@@ -153,7 +141,7 @@ pub(in crate::orchestrator) fn natural_size(
             &minima,
             gutters,
             theme,
-            &FitScope::root(),
+            &FitScope::new(&grid_owner, 0),
             Some(&tracks::ContentSizing {
                 root,
                 windows,
@@ -182,7 +170,7 @@ pub(in crate::orchestrator) fn natural_size(
                 panels,
                 &minima,
                 theme,
-                &FitScope::root(),
+                &FitScope::new(&grid_owner, 0),
                 &tracks::ContentSizing {
                     root,
                     windows,
@@ -196,6 +184,7 @@ pub(in crate::orchestrator) fn natural_size(
         };
         let natural = (natural.0.max(hard(0)?), natural.1.max(height_minimum));
         let axes = super::planning::shared_axis_requirements(
+            &topology.address,
             labels[0].as_ref(),
             labels[1].as_ref(),
             theme,
@@ -228,7 +217,7 @@ pub(in crate::orchestrator) fn natural_size(
         return Ok(RootSize::new(width, height));
     }
     let root_gutters = round.insets(
-        &ComponentAddress::root().child(AddressRole::RootBody, 0)?,
+        &topology.address.child(AddressRole::RootBody, 0)?,
         FeedbackKind::AxisGutter,
     );
     let grid_gutters = round.insets(&grid_owner, FeedbackKind::AxisGutter);
@@ -238,6 +227,7 @@ pub(in crate::orchestrator) fn natural_size(
     )?;
     let grid_height = grid.size.1.max(height_minimum);
     let axes = super::planning::shared_axis_requirements(
+        &topology.address,
         labels[0].as_ref(),
         labels[1].as_ref(),
         theme,
@@ -249,7 +239,7 @@ pub(in crate::orchestrator) fn natural_size(
         sources,
         theme.root_inner_width(width)?,
         RootAlignments::resolve(theme, source.prose_alignments(), [None; 2]),
-        &FitScope::root(),
+        &FitScope::new(&topology.address, 0),
     )
     .map_err(fit::PlanError::into_error)?;
     let height = root_dimension(theme.root_outer_height(&prose.height_with_body(

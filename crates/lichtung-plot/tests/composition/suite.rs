@@ -14,5 +14,6 @@ mod facet_series;
 mod foundations;
 mod free_panels;
 mod guides;
+mod row_facets;
 mod scientific_components;
 mod text;

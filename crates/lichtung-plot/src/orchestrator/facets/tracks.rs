@@ -6,7 +6,7 @@ use crate::layout::fit::{FitOutcome, FitScope};
 use crate::layout::kernel::{
     allocate_grid_axis, nearest_spatial_quanta, FitKind, GridRequirement, TrackSpec,
 };
-use crate::layout::{AddressRole, ComponentAddress, PixelRect};
+use crate::layout::{AddressRole, PixelRect};
 use crate::orchestrator::root::{FacetProducer, Root};
 use crate::Error;
 
@@ -187,7 +187,7 @@ fn measure(
         row_track[0] = row_track[0].max(required(req.bottom)?);
         row_track[1] = row_track[1].max(required(req.top)?);
     }
-    let grid = ComponentAddress::root().child(AddressRole::FacetGrid, 0)?;
+    let grid = &scope.address;
     let mut owners = Vec::new();
     crate::data::source::reserve_source(&mut owners, panels.len())?;
     for (slot, _) in panels {
@@ -225,7 +225,7 @@ fn measure(
             ) {
                 crate::layout::interior::sizing::guided_preference(
                     registered.source,
-                    content.root.plots.first(),
+                    Some(content.root.plot(&panels[0].1)?),
                 )?
             } else {
                 None
@@ -354,18 +354,12 @@ fn measure(
         ))));
     }
     if let Some(content) = content {
-        for (index, (((slot, id), child), minimum)) in
-            panels.iter().zip(&mut heights).zip(minima).enumerate()
-        {
+        for (((slot, id), child), minimum) in panels.iter().zip(&mut heights).zip(minima) {
             let registered = content.root.plot(id)?;
-            let address = ComponentAddress::root().child(
-                AddressRole::FacetCell,
-                u32::try_from(index)
-                    .map_err(|_| Error::Render("facet content domain address overflowed".into()))?,
-            )?;
+            let address = &registered.scope.address;
             let mut windows = content.windows;
             if let Some(domain) = content.round.feedback_domain(
-                &address,
+                address,
                 crate::layout::kernel::FeedbackKind::AutomaticDomainX,
             ) {
                 windows[0] = Some(
@@ -373,7 +367,7 @@ fn measure(
                 );
             }
             if let Some(domain) = content.round.feedback_domain(
-                &address,
+                address,
                 crate::layout::kernel::FeedbackKind::AutomaticDomainY,
             ) {
                 windows[1] = Some(
@@ -395,7 +389,7 @@ fn measure(
             ) {
                 crate::layout::interior::sizing::guided_preference(
                     registered.source,
-                    content.root.plots.first(),
+                    Some(content.root.plot(&panels[0].1)?),
                 )?
             } else {
                 None

@@ -118,7 +118,9 @@ There are 25 scientific families plus the general 2D `Drawing` family (26
 `PlotKind` variants total). Matrix owns a native variable grid and is not
 Canvas-admissible or generic-facetable. Marginal is Canvas-admissible but not
 generic-facetable. The other families retain their sealed capabilities and
-data-dependent restrictions. An already faceted Plot cannot be embedded in Canvas.
+data-dependent restrictions. A Canvas anchor can own a Plot's native row
+partition. Its observed producers join the enclosing operation's registry
+and retain the same declaration and source rows (see `05_LAYOUT_SYSTEM`).
 `crates/lichtung-plot/src/kind.rs` owns the closed capability sets; no erased
 fallback expands them. `Plot::into_drawing` (Python `as_drawing()`) retains the
 primary scientific layer while enabling direct authored layers and editing.

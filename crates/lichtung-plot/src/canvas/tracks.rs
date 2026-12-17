@@ -981,6 +981,9 @@ fn owner_hard_minimum(
     if let Some(image) = placements.fixed(index) {
         return Ok(Some(image.minimum()));
     }
+    if let Some(topology) = root.row_facets(index) {
+        return root.facet_minimum(topology).map(Some);
+    }
     if let Some(child_scope) = root.child_scope(index) {
         return Ok(Some(super::sizing::nested_minimum(
             child_scope,
@@ -1187,6 +1190,14 @@ fn prepare_free_requirements(
                         && rect.is_fraction(),
                 )?,
             )
+        } else if let Some(topology) = root.row_facets(index) {
+            let hard = root.facet_minimum(topology)?;
+            let preferred = if let Some(content) = content.filter(|_| rect.is_fraction()) {
+                root.facet_size(topology, None, content.round)?.0
+            } else {
+                hard.0
+            };
+            (hard, preferred.max(hard.0))
         } else if let Some(child_scope) = root.child_scope(index) {
             let child_round = round.expect("Canvas nested free panel round");
             let hard = super::sizing::nested_minimum(child_scope, child_round, parity)?;
@@ -1453,6 +1464,12 @@ fn free_y_requirements<'a>(
                 image.preferred_height(width)?
             } else {
                 0.0
+            }
+        } else if let Some(topology) = root.row_facets(index) {
+            if let Some(content) = content.filter(|_| rect.is_fraction()) {
+                root.facet_size(topology, Some(width), content.round)?.1
+            } else {
+                0.
             }
         } else if let Some(child_scope) = root.child_scope(index) {
             if let Some(content) = content.filter(|_| rect.is_fraction()) {
@@ -2808,6 +2825,14 @@ fn measure_grid(
                 title.1
             };
             Some((hard, hard.0.max(preferred)))
+        } else if let Some(topology) = root.row_facets(index) {
+            let hard = root.facet_minimum(topology)?;
+            let preferred = if let Some(content) = content {
+                root.facet_size(topology, None, content.round)?.0
+            } else {
+                hard.0
+            };
+            Some((hard, preferred.max(hard.0)))
         } else if let Some(child_scope) = root.child_scope(index) {
             let child_round = round.expect("Canvas nested grid round");
             let hard = super::sizing::nested_minimum(child_scope, child_round, parity)?;
@@ -3672,6 +3697,8 @@ fn measure_grid(
                     .axis(index)
                     .expect("prepared axis")
                     .preferred_height(*intrinsic, child.address, content.round)?
+            } else if let (Some(content), Some(topology)) = (content, root.row_facets(index)) {
+                root.facet_size(topology, Some(width), content.round)?.1
             } else if let (Some(content), Some(child_scope)) = (content, root.child_scope(index)) {
                 super::sizing::nested_preferred_height(
                     child_scope,

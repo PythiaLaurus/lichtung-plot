@@ -225,6 +225,7 @@ impl Canvas {
                         allocated,
                         root_height,
                         measured,
+                        plan,
                         &mut plots,
                         &mut rulers,
                         &mut text_panels,
@@ -311,6 +312,7 @@ impl Canvas {
                 allocated,
                 root_height,
                 measured,
+                plan,
                 &mut plots,
                 &mut rulers,
                 &mut text_panels,
@@ -362,6 +364,7 @@ impl Canvas {
         allocated: Rect,
         root_height: f64,
         measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
+        plan: &OwnedCanvasPlan,
         plots: &mut std::slice::Iter<'a, OwnedCanvasPlot>,
         rulers: &mut std::slice::Iter<'a, super::axis::AxisPanel>,
         text_panels: &mut std::slice::Iter<'a, super::TextPanelPlan>,
@@ -378,6 +381,9 @@ impl Canvas {
                 allocated,
                 Some(RectRef::panel(owner)),
             ));
+        }
+        if let Some(facet) = plan.facet_plan(index) {
+            return facet.report_node(&owner, allocated, root_height, scope.root);
         }
         if let Some(source) = self.placements.plot(index) {
             let plot = plots

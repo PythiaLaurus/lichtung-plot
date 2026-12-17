@@ -781,6 +781,7 @@ impl<'src> PlotRegistryBuilder<'src> {
         Ok(id)
     }
 
+    #[cfg(test)]
     pub(crate) fn data<'v>(
         &'v self,
         id: &PlotOccurrenceId,
