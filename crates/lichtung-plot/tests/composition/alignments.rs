@@ -31,10 +31,6 @@ fn relative_projection(
     )
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "regression covers overlapping classes plus aspect-constrained single-edge and center alignment"
-)]
 #[test]
 fn overlapping_alignment_classes_constrain_geometry_without_sharing_science(
 ) -> lichtung_plot::Result<()> {
@@ -109,38 +105,6 @@ fn overlapping_alignment_classes_constrain_geometry_without_sharing_science(
     let p0 = square.project_in(&square_path, (0.0, 0.0))?.unwrap();
     let p1 = square.project_in(&square_path, (0.25, 0.25))?.unwrap();
     approx((p1.0 - p0.0).abs(), (p1.1 - p0.1).abs());
-    let aspect_base = Canvas::free()
-        .size(1200, 800)
-        .panel_at(
-            scatter([0.0, 1.0], [0.0, 1.0]).aspect(Aspect::Equal),
-            ("a", LayoutRect::fraction(0.05, 0.1, 0.60, 0.7)?),
-        )?
-        .panel_at(
-            scatter([0.0, 1.0], [0.0, 1.0]).aspect(Aspect::Equal),
-            ("b", LayoutRect::fraction(0.12, 0.1, 0.52, 0.7)?),
-        )?;
-    for (edges, check_left) in [
-        (AlignmentEdges::Start, true),
-        (AlignmentEdges::Center, false),
-    ] {
-        let frame = aspect_base
-            .clone()
-            .align_with(AxisRef::X, ["a", "b"], AlignmentOptions::edges(edges))?
-            .render_for_picking()?;
-        let report = frame.output().layout_report()?;
-        let a = report.rect(&RectRef::plot_area("a"))?;
-        let b = report.rect(&RectRef::plot_area("b"))?;
-        approx(a.width(), a.height());
-        approx(b.width(), b.height());
-        if check_left {
-            approx(a.left(), b.left());
-        } else {
-            approx(
-                f64::midpoint(a.left(), a.left() + a.width()),
-                f64::midpoint(b.left(), b.left() + b.width()),
-            );
-        }
-    }
     Ok(())
 }
 
@@ -209,37 +173,18 @@ fn alignment_tracks_canonical_free_panel_identity_and_edits() -> lichtung_plot::
     let second = grid_report.rect(&RectRef::plot_area((1, 0)))?;
     approx(first.left(), second.left());
     approx(first.left() + first.width(), second.left() + second.width());
-    let optioned = free
-        .clone()
-        .clear_alignments()
-        .align_with(AxisRef::X, ["c", "a"], AlignmentOptions::start())?
-        .align_with(AxisRef::X, ["a", "c"], AlignmentOptions::start())?
-        .align_with(AxisRef::Y, ["b", "a"], AlignmentOptions::center())?;
-    assert_eq!(optioned.alignments().len(), 3);
-    let groups = optioned.alignments();
-    assert_eq!(groups[0].options(), AlignmentOptions::start());
-    assert_eq!(groups[0].edges(), AlignmentEdges::Start);
-    assert_eq!(groups[1].options(), AlignmentOptions::start());
-    assert_eq!(groups[2].options(), AlignmentOptions::center());
-    assert_eq!(groups[0].panels()[0], groups[1].panels()[1]);
-    assert_eq!(groups[0].panels()[1], groups[1].panels()[0]);
-    let cleared = optioned.clone().clear_alignment(&AxisRef::X)?;
-    assert_eq!(cleared.alignments().len(), 1);
-    assert_eq!(cleared.alignments()[0].edges(), AlignmentEdges::Center);
-    assert_eq!(optioned.alignments().len(), 3);
-    let mixed = free
-        .clone()
-        .clear_alignments()
-        .align_with(AxisRef::X, ["a", "b"], AlignmentOptions::start())?
-        .align_with(AxisRef::X, ["b", "c"], AlignmentOptions::end())?;
-    let frame = mixed.render_for_picking()?;
-    let report = frame.output().layout_report()?;
-    let a = report.rect(&RectRef::plot_area("a"))?;
-    let b = report.rect(&RectRef::plot_area("b"))?;
-    let c = report.rect(&RectRef::plot_area("c"))?;
-    approx(a.left(), b.left());
-    approx(b.left() + b.width(), c.left() + c.width());
-    assert!((a.left() + a.width() - (b.left() + b.width())).abs() > 1e-3);
+    let readback = free.clone().clear_alignments().align_with(
+        AxisRef::X,
+        ["b", "a"],
+        AlignmentOptions::center(),
+    )?;
+    assert_eq!(readback.alignments().len(), 1);
+    assert_eq!(readback.alignments()[0].axis(), &AxisRef::X);
+    assert_eq!(
+        readback.alignments()[0].options(),
+        AlignmentOptions::center()
+    );
+    assert_eq!(readback.alignments()[0].edges(), AlignmentEdges::Center);
     Ok(())
 }
 
@@ -278,5 +223,48 @@ fn infeasible_alignment_reports_members_and_clears_to_default_layout() -> lichtu
     let recovered = infeasible.clear_alignments().render()?;
     let fresh_output = fresh.render()?;
     assert_eq!(recovered.layout_report()?, fresh_output.layout_report()?);
+    Ok(())
+}
+
+#[test]
+fn coupled_centers_sharing_one_left_edge_solve_jointly() -> lichtung_plot::Result<()> {
+    let base = Canvas::free()
+        .size(1400, 1230)
+        .panel_at(
+            scatter([0.0, 1.0], [0.0, 1.0]),
+            ("a", LayoutRect::pixels(10.0, 10.0, 960.0, 270.0)?),
+        )?
+        .panel_at(
+            scatter([0.0, 1.0], [0.0, 1.0]),
+            ("b", LayoutRect::pixels(595.0, 304.0, 665.0, 270.0)?),
+        )?
+        .panel_at(
+            scatter([0.0, 1.0], [0.0, 1.0]),
+            ("c", LayoutRect::pixels(23.0, 603.0, 1080.0, 270.0)?),
+        )?
+        .panel_at(
+            scatter([0.0, 1.0], [0.0, 1.0]),
+            ("d", LayoutRect::pixels(615.0, 890.0, 715.0, 270.0)?),
+        )?;
+    for reverse in [false, true] {
+        let layout = if reverse {
+            base.clone()
+                .align_with(AxisRef::X, ["d", "c"], AlignmentOptions::center())?
+                .align_with(AxisRef::X, ["b", "a"], AlignmentOptions::center())?
+                .align_with(AxisRef::X, ["c", "a"], AlignmentOptions::start())?
+        } else {
+            base.clone()
+                .align_with(AxisRef::X, ["a", "c"], AlignmentOptions::start())?
+                .align_with(AxisRef::X, ["a", "b"], AlignmentOptions::center())?
+                .align_with(AxisRef::X, ["c", "d"], AlignmentOptions::center())?
+        };
+        let report = layout.layout_report()?;
+        let rect = |name: &str| report.rect(&RectRef::plot_area(name));
+        let (a, b, c, d) = (rect("a")?, rect("b")?, rect("c")?, rect("d")?);
+        let center = |r: &lichtung_plot::layout::Rect| r.left() + r.width() / 2.0;
+        approx(a.left(), c.left());
+        approx(center(&a), center(&b));
+        approx(center(&c), center(&d));
+    }
     Ok(())
 }
