@@ -776,17 +776,14 @@ impl PyPlotOwner {
 
     fn update_axis_in(
         slf: &Bound<'_, Self>,
-        extra: CallbackRoots,
-        projection: CallbackRoots,
+        expected: &Arc<NativePlot>,
+        roots: values::numeric::AxisRoots,
         scale_present: bool,
         axis: core::coordinates::AxisRef,
         target: core::elements::ViewTarget,
         edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
     ) -> PyResult<()> {
-        let expected = {
-            let owner = slf.try_borrow()?;
-            native_snapshot(owner.native.as_ref())?
-        };
+        let (extra, projection) = roots.into_split_roots();
         let incoming = Arc::new(edit(expected.as_ref().clone())?);
         let mut incoming_extra = Some(extra);
         let mut incoming_projection = Some(projection);
@@ -794,7 +791,7 @@ impl PyPlotOwner {
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;
             let current = native_snapshot(owner.native.as_ref())?;
-            if !Arc::ptr_eq(&current, &expected) {
+            if !Arc::ptr_eq(&current, expected) {
                 return Err(PyRuntimeError::new_err(
                     "plot changed during configuration preparation; the stale edit was not committed",
                 ));
@@ -2312,14 +2309,15 @@ owner_api! {
         result_unit: Option<String>,
         clear_result_unit: bool,
     ) -> PyResult<()> {
+        // Target iteration and numeric conversions may edit this same plot.
+        let expected = native_snapshot(slf.try_borrow()?.native.as_ref())?;
         let axis_ref = values::object_model::extract_overlay_axis_ref(axis)?;
         let bare_side = axis
             .extract::<&str>()
             .ok()
             .and_then(|s| core::coordinates::AxisSide::parse(s).ok());
         if let Some(side) = bare_side {
-            let native = native_snapshot(slf.try_borrow()?.native.as_ref())?;
-            let count = all_families!(call_configs, native.as_ref(), config =>
+            let count = all_families!(call_configs, expected.as_ref(), config =>
                 config.native.secondary_axes().iter().filter(|s| s.1.side() == side).count());
             if count > 1 {
                 return Err(PyValueError::new_err(format!(
@@ -2351,11 +2349,10 @@ owner_api! {
             result_unit,
             clear_result_unit,
         )?;
-        let (extra_roots, projection_roots) = roots.into_split_roots();
         Self::update_axis_in(
             slf,
-            extra_roots,
-            projection_roots,
+            &expected,
+            roots,
             scale_present,
             update_axis,
             update_target,

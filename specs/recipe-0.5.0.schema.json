@@ -7761,6 +7761,13 @@
         }
       ]
     },
+    "FacetAxes": {
+      "enum": [
+        "all",
+        "outer_labels",
+        "outer"
+      ]
+    },
     "FacetCell": {
       "anyOf": [
         {
@@ -8064,6 +8071,9 @@
         }
       ],
       "properties": {
+        "axes": {
+          "$ref": "#/$defs/FacetAxes"
+        },
         "binding": {
           "$ref": "#/$defs/String"
         },
@@ -8299,6 +8309,9 @@
     "Faceted": {
       "additionalProperties": false,
       "properties": {
+        "axes": {
+          "$ref": "#/$defs/FacetAxes"
+        },
         "column_order": {
           "allOf": [
             {

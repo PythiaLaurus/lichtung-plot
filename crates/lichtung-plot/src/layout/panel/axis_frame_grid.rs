@@ -1427,9 +1427,12 @@ impl Axis {
             .axes
             .get_ticks()
             .filter(|_| !self.ticks.is_empty() || !self.minor_ticks.is_empty());
-        let tick_style = tick_appearance
+        let break_style = tick_appearance
             .map(|ticks| crate::theme::axis::stroke_style(ticks.get_stroke()))
             .transpose()?;
+        let marks_visible = standard.tick_marks[usize::from(side == AxisSide::Left)];
+        let tick_appearance = tick_appearance.filter(|_| marks_visible);
+        let tick_style = break_style.clone().filter(|_| marks_visible);
         let major_length = tick_appearance.map_or(0.0, |ticks| f64::from(ticks.get_length()));
         let minor_length = tick_appearance.map_or(0., crate::theme::TickTheme::minor_length);
         let tick_length = if self.ticks.is_empty() {
@@ -1766,7 +1769,10 @@ impl Axis {
         }
         let mut explanations = Vec::new();
         for (role, set) in [
-            (AxisText::Explanation, self.numeric.as_ref()),
+            (
+                AxisText::Explanation,
+                self.numeric.as_ref().filter(|_| self.tick_labels_visible),
+            ),
             (
                 AxisText::MinorExplanation,
                 self.minor_numeric
@@ -1914,7 +1920,7 @@ impl Axis {
             ticks,
             minor_ticks,
             break_marks,
-            break_style: tick_style.clone(),
+            break_style,
             hidden,
             title,
             explanations,

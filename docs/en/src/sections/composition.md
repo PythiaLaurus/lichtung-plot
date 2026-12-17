@@ -25,6 +25,12 @@ To edit the ordinary panels for one region, define
 `axis_in`. These paths stay fixed. Reuse `north` on a different plot to
 find that plot’s matching stations.
 
+Use `spec.axes(FacetAxes::OuterLabels)` to keep tick marks on every panel
+and label only the bottom of each column and the left of each row. `Outer`
+hides the inner tick marks too. With independent plots, use
+`series.facet_axes(FacetAxes::OuterLabels)`. A short final row still gets
+labels on the lowest occupied panel of each column.
+
 For wider panels where the visible x range is larger, combine
 `spec.scales(FacetScales::FreeX).space(FacetSpace::ByXSpan)`. Each column
 uses its largest visible span after scaling, excluding breaks. `ByYSpan`

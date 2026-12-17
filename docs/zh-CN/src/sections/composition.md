@@ -21,6 +21,10 @@
 把 `cells` 交给 `theme_in` 或 `axis_in`，这些路径固定不变。另一张图的站点可能不同，
 在那张图上复用 `north` 即可重新选板。
 
+用 `spec.axes(FacetAxes::OuterLabels)` 保留每板刻线，仅在每列最下方、每行最左侧
+标注刻度。`Outer` 也隐藏内部刻线。独立图组用 `series.facet_axes(FacetAxes::OuterLabels)`。
+即使末行没排满，每列最下方的实有板仍有标签。
+
 要让 x 可见范围更大的板更宽，可用
 `spec.scales(FacetScales::FreeX).space(FacetSpace::ByXSpan)`。每列按变换后
 最大的可见跨度分配宽度，扣除断轴区间。`ByYSpan` 同理分配行高，`ByBoth`

@@ -27,7 +27,7 @@ use crate::{
         CategoricalColorMap, CategoricalColorScale, ColorDomain, ContinuousColorScale,
         ContinuousScaleKind,
     },
-    spec::{FacetScales, FacetSpace, FacetSpec},
+    spec::{FacetAxes, FacetScales, FacetSpace, FacetSpec},
     Result, Text,
 };
 
@@ -39,6 +39,7 @@ use BindingValueType::{Category, Numeric};
 
 // All visual requests retain their original optional overrides.
 record!(SignificanceMarkStyle {font_size=>get_font_size[copy],weight=>get_weight[copy],gap=>get_gap[copy]});
+choice!(FacetAxes {All=>"all",OuterLabels=>"outer_labels",Outer=>"outer"});
 choice!(FacetSpace {Equal=>"equal",ByXSpan=>"by_x_span",ByYSpan=>"by_y_span",ByBoth=>"by_both"});
 choice!(FacetScales {Fixed=>"fixed",FreeX=>"free_x",FreeY=>"free_y",Free=>"free"});
 
@@ -842,6 +843,7 @@ const FACET_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<usize>>("columns"),
     grammar::optional::<FacetScales>("scales"),
     grammar::optional::<FacetSpace>("space"),
+    grammar::optional::<FacetAxes>("axes"),
     grammar::custom(
         "row_order",
         false,
@@ -989,6 +991,7 @@ fn read_facet(
     let wrap = CategoryRequest::optional(&mut group, "wrap")?;
     let scales = field(group.fields, "scales", Some(FacetScales::Fixed))?;
     let space = field(group.fields, "space", Some(FacetSpace::Equal))?;
+    let axes = field(group.fields, "axes", Some(FacetAxes::All))?;
     let columns: Option<usize> = field(group.fields, "columns", Some(None))?;
     let context = format!("{path}.facet");
     let order = |name: &str, present: bool| -> Result<Option<Vec<FacetKey>>> {
@@ -1029,7 +1032,7 @@ fn read_facet(
         }
     };
     Ok(Box::new(move |r| {
-        let mut spec = build(r)?.scales(scales).space(space);
+        let mut spec = build(r)?.scales(scales).space(space).axes(axes);
         if let Some(keys) = rows {
             spec = spec.row_order(keys).map_err(|e| e.with_prefix(&context))?;
         }
@@ -1074,6 +1077,9 @@ fn capture_facet(facet: &FacetSpec, capture: &mut Capture, path: &str) -> Result
         }
     }
     fields.insert("scales", facet.scale_policy().encode());
+    if facet.get_axes() != FacetAxes::All {
+        fields.insert("axes", facet.get_axes().encode());
+    }
     if facet.get_space() != FacetSpace::Equal {
         fields.insert("space", facet.get_space().encode());
     }

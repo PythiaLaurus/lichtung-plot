@@ -610,7 +610,7 @@ impl InteriorRoute {
             }),
             [x_capture.as_mut(), y_capture.as_mut()],
             context.registered.policy.replace_default_grid,
-            || CoordinateLayoutInputs::new(request),
+            || CoordinateLayoutInputs::for_panel(request, context.registered),
         )?;
         let frozen_primary_scaled =
             capture_scaled(&mut borrowed_sources, scaled_captures, borrowed_channels)?;

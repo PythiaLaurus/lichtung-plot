@@ -5568,6 +5568,22 @@ impl Canvas {
         let mut borrowed_axes = Vec::new();
         let mut grid_plots = Vec::new();
         let mut inset_parents = Vec::new();
+        let facet_edges = self
+            .placements
+            .facets
+            .as_ref()
+            .map(|positions| {
+                crate::orchestrator::registration::FacetEdges::new(
+                    positions.axes,
+                    self.rows,
+                    self.columns,
+                    (0..positions.cells.len()).map(|i| {
+                        let rect = self.placements.footprint(i).expect("occupied facet");
+                        (rect.row, rect.column)
+                    }),
+                )
+            })
+            .transpose()?;
         for (index, (plot, appearance)) in self.placements.plots().zip(appearances).enumerate() {
             let Some(source) = plot else {
                 slots.push(match self.placements.payload(index) {
@@ -5694,6 +5710,10 @@ impl Canvas {
             panel.policy.axis_text.tick_labels[1] = self.placements.free_order(index).is_some()
                 || self.category_labels != CanvasCategoryLabels::FirstColumnPerRow
                 || index.is_multiple_of(self.columns);
+            if let Some(edges) = &facet_edges {
+                let rect = self.placements.footprint(index).expect("occupied facet");
+                edges.apply(&mut panel.policy, rect.row, rect.column);
+            }
             if self.legend_policy == CanvasLegendPolicy::Shared {
                 panel.policy.guide_composition = self.legend_composition;
             }

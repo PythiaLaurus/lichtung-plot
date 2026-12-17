@@ -65,6 +65,17 @@ Fixed and free axes are trained by this partition on the selected rows of
 one source. A Canvas level with such a direct child cannot request
 `CanvasLegendPolicy::Shared` or `CanvasCategoryLabels::FirstColumnPerRow`.
 
+`FacetSpec::axes(mode)` and `Faceted::facet_axes(mode)` select the primary
+tick display. `FacetAxes::All` is the default. `OuterLabels` draws tick
+marks on all panels but labels only the bottommost occupied x axis in each
+column and leftmost occupied y axis in each row. `Outer` restricts marks
+as well. Apply these masks to major and minor ticks after ordering and
+wrapping, intersecting with each panel's existing visibility. Sparse
+intersections and trailing gaps never take an outer position from a panel.
+Do not suppress frame edges, axis titles, scale breaks or the underlying
+tick coordinates for grid lines. Sharing, local windows, and independently
+placed axes have their own policies.
+
 `FacetSpec::space(mode)` selects track sizing independently of order and
 domain sharing. `get_space()` returns the current `layout::FacetSpace`.
 `Equal` (default) retains the ordinary measured preferences, shrink and

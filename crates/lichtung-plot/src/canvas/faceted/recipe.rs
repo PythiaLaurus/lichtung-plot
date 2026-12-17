@@ -14,7 +14,7 @@ use crate::{
     builder::{recipe::Blueprint as PlotBlueprint, PlotDescription},
     data::source::collect_source,
     elements::ViewTarget,
-    layout::{FacetCell, FacetKey, FacetOrder, FacetScales, RootRequest},
+    layout::{FacetAxes, FacetCell, FacetKey, FacetOrder, FacetScales, RootRequest},
     operation::{self, OperationOptions},
     recipe::{
         capture::Capture,
@@ -90,6 +90,7 @@ const FIELDS: &[grammar::Field] = &[
         crate::layout::recipe::facet_order_schema,
     ),
     grammar::optional::<FacetScales>("scales"),
+    grammar::optional::<FacetAxes>("axes"),
     grammar::optional::<RootRequest>("size"),
     grammar::optional::<Theme>("theme"),
     grammar::optional::<Theme>("default_theme"),
@@ -116,6 +117,7 @@ pub(crate) struct Blueprint {
     rows: Option<FacetOrder>,
     columns: Option<FacetOrder>,
     scales: FacetScales,
+    axes: FacetAxes,
     size: RootRequest,
     theme: Option<Theme>,
     default_theme: Option<Theme>,
@@ -195,6 +197,7 @@ impl Blueprint {
             columns: order("column_order", Side::Column)?,
             panels,
             scales: field(fields, "scales", Some(FacetScales::Fixed))?,
+            axes: field(fields, "axes", Some(FacetAxes::All))?,
             size: field(fields, "size", Some(RootRequest::Natural))?,
             theme: field(fields, "theme", Some(None))?,
             default_theme: field(fields, "default_theme", Some(None))?,
@@ -221,6 +224,7 @@ impl Blueprint {
             ))
         }))?;
         let mut root = Plot::facet_series(plots, self.layout)?
+            .facet_axes(self.axes)
             .theme(self.theme)
             .default_theme(self.default_theme);
         root.canvas.root_size = self.size;
@@ -307,6 +311,9 @@ impl Faceted {
             }
         }
         fields.insert("scales", self.scales.encode());
+        if positions.axes != FacetAxes::All {
+            fields.insert("axes", positions.axes.encode());
+        }
         fields.insert("size", self.canvas.root_size.encode());
         if let Some(theme) = self.get_theme() {
             fields.insert("theme", theme.encode());

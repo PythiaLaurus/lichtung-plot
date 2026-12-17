@@ -15,7 +15,9 @@ use crate::decorations::plan::ResolvedLegend;
 use crate::layout::fit::{self, FitFailure, FitOutcome, FitScope};
 use crate::layout::kernel::{FitKind, TrialOutcome};
 use crate::render::backend::Backend;
-use crate::spec::{FacetScales, LegendPosition, PlotKind};
+#[cfg(test)]
+use crate::spec::FacetScales;
+use crate::spec::{LegendPosition, PlotKind};
 use crate::text::TextRequestContext;
 
 mod data;
@@ -219,12 +221,26 @@ pub(crate) fn prepare_facet_scopes<'src>(
     data::validate_significance_facet_anchors(source, &panels)?;
     let mut producers = Vec::new();
     crate::data::source::reserve_source(&mut producers, panels.len())?;
+    let shared = source.facet_scales_spec().shared();
     let mut shared_axis_members = [Vec::new(), Vec::new()];
+    for (axis, fixed) in shared_axis_members.iter_mut().zip(shared) {
+        if fixed {
+            crate::data::source::reserve_source(axis, panels.len())?;
+        }
+    }
     let address = mount.map_or_else(crate::layout::ComponentAddress::root, |m| m.address.clone());
     let owner = mount.map_or_else(crate::layout::PanelPath::root, |m| {
         m.occurrence.declaring_panel.clone()
     });
     let mut shared_titles_from = None;
+    let edges = super::registration::FacetEdges::new(
+        source.facet_spec().expect("facet plot").get_axes(),
+        rows,
+        columns,
+        panels
+            .iter()
+            .map(|(slot, ..)| (slot.0 / columns, slot.0 % columns)),
+    )?;
     let themes = source.payload.panel_themes.facets()?;
     for (slot, (grid_slot, cell, rows)) in panels.into_iter().enumerate() {
         let render_name = data::render_scope(source, &rows)?;
@@ -241,18 +257,13 @@ pub(crate) fn prepare_facet_scopes<'src>(
             Some(&cell),
             Some(render_name),
         )?;
-        let policy = super::registration::PlotScopePolicy::for_source(
-            source,
-            scope.numeric_owner.original_facet.as_ref(),
-        );
+        let key = scope.numeric_owner.original_facet.as_ref();
+        let mut policy = super::registration::PlotScopePolicy::for_source(source, key);
+        edges.apply(&mut policy, grid_slot.0 / columns, grid_slot.0 % columns);
         let panel_theme = panel_appearance(
             source,
             appearance,
-            scope
-                .numeric_owner
-                .original_facet
-                .as_ref()
-                .and_then(|key| themes.get(key).copied()),
+            key.and_then(|key| themes.get(key).copied()),
         )?;
         let id = builder.reserve(
             source,
@@ -269,22 +280,9 @@ pub(crate) fn prepare_facet_scopes<'src>(
             mount.install(&mut builder.panels[id.slot].scope);
         }
         shared_titles_from.get_or_insert_with(|| id.clone());
-        for (side, fixed) in [
-            matches!(
-                source.facet_scales_spec(),
-                FacetScales::Fixed | FacetScales::FreeY
-            ),
-            matches!(
-                source.facet_scales_spec(),
-                FacetScales::Fixed | FacetScales::FreeX
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (axis, fixed) in shared_axis_members.iter_mut().zip(shared) {
             if fixed {
-                crate::data::source::reserve_source(&mut shared_axis_members[side], 1)?;
-                shared_axis_members[side].push(id.clone());
+                axis.push(id.clone());
             }
         }
         producers.push((grid_slot, id));
@@ -541,8 +539,7 @@ impl OwnedFacetPlan {
             children,
             round,
         )?;
-        let fix_x = matches!(facet_scales, FacetScales::Fixed | FacetScales::FreeY);
-        let fix_y = matches!(facet_scales, FacetScales::Fixed | FacetScales::FreeX);
+        let [fix_x, fix_y] = facet_scales.shared();
         let horizontal = legend::resolve_shared_facet_axis(&preflight, fix_x, true)?;
         let vertical = legend::resolve_shared_facet_axis(&preflight, fix_y, false)?;
         let windows = planning::feedback_domains(
