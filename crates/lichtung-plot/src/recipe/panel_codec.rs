@@ -7,8 +7,8 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
     data::{
-        original_role_accepts, DataRole, DataSelector, PanelColumn, PanelColumnKind, PanelDraw,
-        PanelInputs, PanelRole, RawKey, ORIGINAL_PANEL_ROLES,
+        original_role_accepts, DataRole, DataSelector, PanelColumn, PanelColumnKind as Kind,
+        PanelDraw, PanelInputs, PanelRole, RawKey, ORIGINAL_PANEL_ROLES,
     },
     Result,
 };
@@ -257,13 +257,6 @@ fn check_assets(plot: &Item) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum Kind {
-    Numeric,
-    Category,
-    Boolean,
-    Id,
-}
 choice!(Kind {Numeric=>"numeric", Category=>"category", Boolean=>"boolean", Id=>"id"});
 
 const FIELD: &[grammar::Field] = &[
@@ -275,20 +268,10 @@ const FIELD: &[grammar::Field] = &[
 ];
 
 impl Kind {
-    const fn column_kind(self) -> PanelColumnKind {
-        match self {
-            Self::Numeric => PanelColumnKind::Numeric,
-            Self::Category => PanelColumnKind::Category,
-            Self::Boolean => PanelColumnKind::Boolean,
-            Self::Id => PanelColumnKind::Id,
-        }
-    }
-
     fn roles(self) -> Vec<DataRole> {
-        let kind = self.column_kind();
         ORIGINAL_PANEL_ROLES
             .iter()
-            .filter_map(|(role, kinds)| kinds.contains(&kind).then_some(*role))
+            .filter_map(|(role, kinds)| kinds.contains(&self).then_some(*role))
             .collect()
     }
 
@@ -368,7 +351,7 @@ fn read_fields(
         }
         let selector = if is_role {
             let role = DataRole::from_name(name)
-                .filter(|role| original_role_accepts(*role, kind.column_kind()))
+                .filter(|role| original_role_accepts(*role, kind))
                 .ok_or_else(|| invalid(format!("{path}: invalid role {name:?} for field type")))?;
             DataSelector::Role(role)
         } else {

@@ -193,6 +193,11 @@ are checked before any panel function runs. A bad returned owner stops
 acquisition at that panel. An arbitrary function cannot be recovered from
 a rendered example; portable capture diagnoses `faceted.map.draw`.
 
+`Plot::map_facets(&self, draw)` borrows an existing split and constructs a
+new `Faceted` from its original observation roles, row identities, grouping
+and layout policies. Its grouping columns select the members; they are not
+implicit draw fields. Independent layers stay with the source plot.
+
 One side of the spec can be a single `CategoryValues` or
 `layout::FacetVars::nested` containing two or more actual fields, ordered
 from outermost to innermost. Only the latter produces a nested key. Fields

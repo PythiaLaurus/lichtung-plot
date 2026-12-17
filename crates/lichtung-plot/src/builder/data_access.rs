@@ -360,6 +360,7 @@ impl PlotDescription {
         .find_map(|(owner, _)| (owner.layer_slot() == Some(LayerSlot::Primary)).then_some(owner))
         .ok_or_else(|| Error::Data("map_facets requires a primary plot layer".into()))?;
         let mut roles = RoleInventory::new(self, &owner);
+        roles.for_panel = true;
         roles.primary();
         let mut inputs = roles.panel_inputs()?;
         if let Some(rows) = self.configured_source_rows()? {
@@ -523,7 +524,9 @@ struct RoleInventory<'a> {
     length: usize,
     explicit_rows: Option<crate::data::SourceRows>,
     values: Vec<DataValue>,
-    categories: Vec<Option<CategoryValues>>,
+    // A panel consumes the complete authored category, including display
+    // labels. Ordinary role inspection exposes the original key vector.
+    for_panel: bool,
 }
 
 impl<'a> RoleInventory<'a> {
@@ -535,7 +538,7 @@ impl<'a> RoleInventory<'a> {
             length: description.row_count(),
             explicit_rows: None,
             values: Vec::new(),
-            categories: Vec::new(),
+            for_panel: false,
         }
     }
 
@@ -547,7 +550,7 @@ impl<'a> RoleInventory<'a> {
             length,
             explicit_rows: None,
             values: Vec::new(),
-            categories: Vec::new(),
+            for_panel: false,
         }
     }
 
@@ -609,7 +612,6 @@ impl<'a> RoleInventory<'a> {
             name,
             domains,
         ));
-        self.categories.push(None);
     }
 
     fn simple(
@@ -692,9 +694,13 @@ impl<'a> RoleInventory<'a> {
     }
 
     fn category(&mut self, role: Role, values: &CategoryValues) {
-        let payload = match values.key_values() {
-            KeyValues::Strings(values) => DataPayload::Category(values),
-            KeyValues::Raw(values) => DataPayload::RawKeys(values),
+        let payload = if self.for_panel {
+            DataPayload::Category(values.clone())
+        } else {
+            match values.key_values() {
+                KeyValues::Strings(values) => DataPayload::Category(values),
+                KeyValues::Raw(values) => DataPayload::RawKeys(values),
+            }
         };
         self.simple(
             role,
@@ -702,9 +708,6 @@ impl<'a> RoleInventory<'a> {
             DataComponentInfo::category(vec![], values),
             values.len(),
         );
-        if let Some(category) = self.categories.last_mut() {
-            *category = Some(values.clone());
-        }
     }
 
     fn boolean(&mut self, role: Role, values: &BooleanValues) {
@@ -953,10 +956,6 @@ impl<'a> RoleInventory<'a> {
 
     fn primary(&mut self) {
         self.primary_input();
-        self.primary_auxiliary();
-    }
-
-    fn primary_auxiliary(&mut self) {
         let plot = self.description.expect("actual primary declaration");
         if let Some(labels) = &plot.payload.point_labels {
             self.labels(&labels.original);
@@ -1031,7 +1030,7 @@ impl<'a> RoleInventory<'a> {
             .reference()
             .clone();
         let mut inputs = PanelInputs::observations(self.length);
-        for (index, value) in self.values.iter().enumerate() {
+        for value in &self.values {
             crate::operation::check()?;
             let role = value.info().role().ok_or_else(|| {
                 Error::Render("primary panel input has no original data role".into())
@@ -1053,48 +1052,34 @@ impl<'a> RoleInventory<'a> {
                     .into(),
                 ));
             }
-            let column = if let Some(category) = self.categories[index].as_ref() {
-                PanelColumn::Category(category.clone())
-            } else {
-                match value.value() {
-                    DataPayload::Numeric(values)
-                    | DataPayload::Axis(AxisValues::Numeric(values)) => {
-                        PanelColumn::Numeric(values.clone())
-                    }
-                    DataPayload::Category(values)
-                    | DataPayload::Axis(AxisValues::Category(values)) => {
-                        PanelColumn::Category(values.clone())
-                    }
-                    DataPayload::Boolean(values) => PanelColumn::Boolean(values.clone()),
-                    DataPayload::Integer(values) => PanelColumn::Id(values.clone()),
-                    DataPayload::RawKeys(values) | DataPayload::Axis(AxisValues::Keys(values)) => {
-                        PanelColumn::Category(category_from_raw_keys(values)?)
-                    }
-                    DataPayload::AlphaEncoding(_) => {
-                        if let Ok(values) = value.numeric() {
-                            PanelColumn::Numeric(values)
-                        } else if let Ok(values) = value.category() {
-                            PanelColumn::Category(values)
-                        } else {
-                            return Err(Error::Data(
-                                format!(
-                                    "map_facets cannot project original {role:?} values of type {}",
-                                    value.info().value_type().as_str()
-                                )
-                                .into(),
-                            ));
-                        }
-                    }
-                    _ => {
-                        return Err(Error::Data(
-                            format!(
-                                "map_facets cannot project original {role:?} values of type {}",
-                                value.info().value_type().as_str()
-                            )
-                            .into(),
-                        ));
+            let unsupported = || {
+                Error::Data(
+                    format!(
+                        "map_facets cannot project original {role:?} values of type {}",
+                        value.info().value_type().as_str()
+                    )
+                    .into(),
+                )
+            };
+            let column = match value.value() {
+                DataPayload::Numeric(v) => PanelColumn::Numeric(v.clone()),
+                DataPayload::Category(v) => PanelColumn::Category(v.clone()),
+                DataPayload::Boolean(v) => PanelColumn::Boolean(v.clone()),
+                DataPayload::RawKeys(v) => PanelColumn::Category(category_from_raw_keys(v)?),
+                DataPayload::AlphaEncoding(encoding) => {
+                    let source = encoding.values().ok_or_else(unsupported)?;
+                    if let Some(v) = source.get_numeric_source() {
+                        PanelColumn::Numeric(v.clone())
+                    } else {
+                        PanelColumn::Category(
+                            match source.get_category_source().ok_or_else(unsupported)? {
+                                KeyValues::Strings(v) => v.clone(),
+                                KeyValues::Raw(v) => category_from_raw_keys(v)?,
+                            },
+                        )
                     }
                 }
+                _ => return Err(unsupported()),
             };
             inputs = inputs.bind(DataSelector::Role(role), column)?;
         }

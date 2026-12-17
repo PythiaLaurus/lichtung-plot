@@ -11391,14 +11391,6 @@
         "neither"
       ]
     },
-    "Kind": {
-      "enum": [
-        "numeric",
-        "category",
-        "boolean",
-        "id"
-      ]
-    },
     "LabelEndpoints": {
       "enum": [
         "none",
@@ -13955,6 +13947,14 @@
         "extendable"
       ]
     },
+    "PanelColumnKind": {
+      "enum": [
+        "numeric",
+        "category",
+        "boolean",
+        "id"
+      ]
+    },
     "PanelDraw": {
       "additionalProperties": false,
       "properties": {
@@ -13994,7 +13994,7 @@
                 "$ref": "#/$defs/RawKey"
               },
               "kind": {
-                "$ref": "#/$defs/Kind"
+                "$ref": "#/$defs/PanelColumnKind"
               },
               "role": {
                 "$ref": "#/$defs/String"
@@ -14297,7 +14297,7 @@
                 "$ref": "#/$defs/RawKey"
               },
               "kind": {
-                "$ref": "#/$defs/Kind"
+                "$ref": "#/$defs/PanelColumnKind"
               },
               "role": {
                 "$ref": "#/$defs/String"
