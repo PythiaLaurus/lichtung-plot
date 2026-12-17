@@ -90,7 +90,7 @@ fn prepare_result(
     side: usize,
     selected: Option<&GroupKey>,
 ) -> Result<Vec<DensityResult>> {
-    let (groups, _) = super::build_groups(chart, data, Some(side))?;
+    let (groups, _) = super::build_groups(chart, data, [side == 0, side == 1])?;
     let range = super::range_from_groups(&groups, side, data.primary_input(side).window)?;
     let (grid, densities) = super::region_curves(&groups, range, side)?;
     region_results(chart, owner, side, &groups, &grid, &densities, selected)

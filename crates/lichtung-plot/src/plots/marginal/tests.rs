@@ -115,3 +115,31 @@ fn central_axes_keep_actual_occurrence_context_and_later_fatal_over_an_earlier_f
     .unwrap();
     assert!(witnessed);
 }
+
+#[test]
+fn only_consumed_distributions_train_scott_support() -> crate::Result<()> {
+    use layout::{MarginalRegion, PanelPath};
+    let chart = Plot::marginal(
+        crate::NumericValues::new("x", [2., 99., 2.]),
+        crate::NumericValues::new("y", [1., f64::NAN, 3.]),
+    );
+    let right = PanelPath::root().marginal(MarginalRegion::Right);
+    assert!(chart.stat_result_in(&right)?.bandwidth().is_some());
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    assert!(chart
+        .stat_result_in(&top)
+        .unwrap_err()
+        .to_string()
+        .contains("x distribution"));
+    crate::orchestrator::science::with_scope(
+        chart.description(),
+        &right,
+        &crate::operation::OperationOptions::default(),
+        |data, _| {
+            let (groups, _) = build_groups(chart.description(), data, [false, true])?;
+            let (lo, hi) = range_from_groups(&groups, 0, None)?;
+            assert!(lo < 2. && 2. < hi && hi < 99.);
+            Ok(())
+        },
+    )
+}

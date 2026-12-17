@@ -63,10 +63,17 @@ struct HueGroup {
 }
 
 impl HueGroup {
+    fn samples(&self, side: usize) -> &[f64] {
+        if side == 0 {
+            &self.x
+        } else {
+            &self.y
+        }
+    }
+
     fn distribution(&self, side: usize) -> (&[f64], f64) {
-        let values = if side == 0 { &self.x } else { &self.y };
         (
-            values,
+            self.samples(side),
             self.bandwidths[side].expect("prepared marginal bandwidth"),
         )
     }
@@ -1148,7 +1155,7 @@ pub(crate) fn prepare(
     data: crate::data::PlotData<'_, '_>,
     plot_id: &PlotOccurrenceId,
 ) -> Result<(PreparedMarginal, PreparedAxesOwner, Vec<String>), Error> {
-    let (mut groups, hues) = build_groups(chart, data, None)?;
+    let (mut groups, hues) = build_groups(chart, data, [true; 2])?;
     let fill_alpha = chart.prepare_collective_alpha(
         AlphaTarget::Fill,
         AlphaUnitKind::Series,
@@ -1274,12 +1281,15 @@ fn range_from_groups(
     let range = crate::data::min_max(
         groups
             .iter()
-            .flat_map(|group| group.distribution(side).0.iter().copied()),
+            .flat_map(|group| group.samples(side).iter().copied()),
         "marginal",
     )?;
     let range = match window {
         Some(win) => win.pair(),
-        None => marginal_display_range(groups, side, range)?,
+        None if groups.iter().any(|g| g.bandwidths[side].is_some()) => {
+            marginal_display_range(groups, side, range)?
+        }
+        None => marginal_data_display_range(range),
     };
     if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
         let channel = if side == 0 { "x" } else { "y" };
@@ -1291,13 +1301,18 @@ fn range_from_groups(
     Ok(range)
 }
 
-fn build_groups(
-    chart: &crate::builder::PlotDescription,
-    data: crate::data::PlotData<'_, '_>,
-    selected_side: Option<usize>,
-) -> Result<(Vec<HueGroup>, Vec<String>), Error> {
-    let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
+struct PairedRows {
+    observations: Vec<(usize, f64, f64)>,
+    slots: Vec<usize>,
+    channels: crate::data::ObservedCollectives,
+}
 
+// Both the joint marks and regional consumers select the original observation
+// slots before grouping. Never gather by group iteration order.
+fn paired_rows(
+    chart: &PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+) -> crate::Result<PairedRows> {
     let x_col = chart
         .x_col()
         .ok_or_else(|| Error::Data("marginal: x column not set".into()))?;
@@ -1315,6 +1330,28 @@ fn build_groups(
         Some(&retained_rows),
         "marginal",
     )?;
+    Ok(PairedRows {
+        observations: rows,
+        slots: retained_rows,
+        channels,
+    })
+}
+
+fn build_groups(
+    chart: &crate::builder::PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    kde: [bool; 2],
+) -> Result<(Vec<HueGroup>, Vec<String>), Error> {
+    let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
+
+    let PairedRows {
+        observations: rows,
+        slots,
+        channels,
+    } = paired_rows(chart, data)?;
+    if slots.is_empty() {
+        return Err(Error::Data("marginal: no paired observations".into()));
+    }
     let hue_levels = crate::data::source::collect_source(
         channels
             .hue_levels
@@ -1348,7 +1385,7 @@ fn build_groups(
 
         let mut bandwidths = [None; 2];
         for (side, (samples, channel)) in [(&x, "x"), (&y, "y")].into_iter().enumerate() {
-            if selected_side.is_none_or(|selected| selected == side) {
+            if kde[side] {
                 bandwidths[side] = Some(strict_scott_bandwidth(samples).map_err(|error| {
                     error.with_prefix(&format!(
                         "marginal: {channel} distribution for {}",
