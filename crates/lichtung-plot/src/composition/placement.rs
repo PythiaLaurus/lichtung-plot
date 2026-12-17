@@ -1,5 +1,8 @@
 //! A typed, owned source and its independent placement declaration.
 
+mod view;
+pub(crate) use view::{ClippedView, NativeViewport};
+
 use std::path::{Path, PathBuf};
 
 use super::fixed::FixedSource;
@@ -103,6 +106,8 @@ pub(crate) enum Source {
     Fixed(FixedSource),
     /// Native `Element` / `Layer` / geometry declaration prepared fresh (`01a`).
     Element(Box<crate::elements::ElementSnapshot>),
+    /// The single installed declaration of an editable Canvas local placement.
+    Local(std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>),
     /// Immutable frozen native fragment extracted from an [`Output`] (`01a`).
     Drawn(crate::elements::DrawnElement),
     /// Shorthand reference resolved strictly against the base [`Output`] (`01a`).
@@ -735,15 +740,26 @@ macro_rules! local_source {
 }
 local_source!(&str, String, &Path, PathBuf, &PathBuf);
 
+impl Source {
+    // Outside its declaring Canvas an installed placement is a fresh input.
+    fn into_snapshot(self) -> crate::elements::ElementSnapshot {
+        match self {
+            Self::Element(snapshot) => *snapshot,
+            Self::Local(source) => crate::elements::ElementSnapshot::Element(source.root().clone()),
+            _ => unreachable!("only native declarations have snapshots"),
+        }
+    }
+}
+
 impl CompositionSource {
     // Check source/option compatibility at admission, before preparation
     // would resolve a supplier or run any user callbacks.
     fn validate_projection(&self, projection: &ProjectionFrom) -> Result<()> {
         let message = match &self.0 {
-            Source::Element(_) if self.is_responsive_element() => {
+            Source::Element(_) | Source::Local(_) if self.is_responsive_element() => {
                 "projection_from cannot be applied to a responsive Element group layout"
             }
-            Source::Element(_) => return Ok(()),
+            Source::Element(_) | Source::Local(_) => return Ok(()),
             Source::DrawnRef(_) if !projection.is_external() => return Ok(()),
             Source::DrawnRef(_) => {
                 "external projection_from cannot be applied to a frozen ElementRef shorthand"
@@ -827,9 +843,13 @@ impl CompositionSource {
                     None => FixedSource::Empty,
                 })
             }
-            Source::Element(snapshot) => {
-                Self::prepare_element(*snapshot, projection, base, constraint, parent_theme)
-            }
+            source @ (Source::Element(_) | Source::Local(_)) => Self::prepare_element(
+                source.into_snapshot(),
+                projection,
+                base,
+                constraint,
+                parent_theme,
+            ),
             Source::Plot(plot) => {
                 let mut plot = *plot;
                 if let Some(request) = constraint {
@@ -990,6 +1010,9 @@ impl CompositionSource {
         projection: ContentProjection<'_>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
     ) -> bool {
+        if let Source::Local(source) = &self.0 {
+            return source.root().viewport.is_none() && source.root().has_component_layout();
+        }
         let Source::Element(snapshot) = &self.0 else {
             return !self.is_fixed();
         };
@@ -1009,6 +1032,7 @@ impl CompositionSource {
 
     fn has_explicit_viewport(&self) -> bool {
         match &self.0 {
+            Source::Local(source) => source.root().viewport.is_some(),
             Source::Element(snap) => match snap.as_ref() {
                 crate::elements::ElementSnapshot::Element(el) => el.viewport.is_some(),
                 crate::elements::ElementSnapshot::Layer(layer) => matches!(
@@ -1050,6 +1074,9 @@ impl CompositionSource {
     }
 
     fn is_responsive_element(&self) -> bool {
+        if let Source::Local(source) = &self.0 {
+            return source.root().has_component_layout();
+        }
         matches!(
             &self.0,
             Source::Element(snapshot)
@@ -1406,6 +1433,7 @@ impl Placement {
             | Source::Text(_)
             | Source::Fixed(_)
             | Source::Element(_)
+            | Source::Local(_)
             | Source::Drawn(_)
             | Source::DrawnRef(_) => {}
         }
@@ -1447,6 +1475,40 @@ impl Placement {
         self.projection_from
             .as_ref()
             .and_then(ProjectionFrom::base_panel)
+    }
+
+    /// Bind the same local source used by grid and LayoutRect panels. Targets
+    /// may project a point; an explicit content projection has its own path.
+    pub(crate) fn install_local(mut self) -> Result<Self> {
+        use crate::canvas::element_panel::ElementPanelSource;
+        use crate::elements::ElementSnapshot;
+        if !matches!(self.source.0, Source::Local(_) | Source::Element(_)) {
+            return Ok(self);
+        }
+        let snapshot = self.source.0.into_snapshot();
+        let element = match snapshot {
+            ElementSnapshot::Element(el)
+                if self.projection_from.is_none()
+                    && self.content_axes.is_empty()
+                    && ElementPanelSource::accepts(&el)? =>
+            {
+                el
+            }
+            other => {
+                self.source.0 = Source::Element(Box::new(other));
+                return Ok(self);
+            }
+        };
+        self.source.0 = Source::Local(std::sync::Arc::new(ElementPanelSource::new(element)?));
+        Ok(self)
+    }
+
+    pub(crate) fn local_source(&self) -> Option<&crate::canvas::element_panel::ElementPanelSource> {
+        if let Source::Local(source) = &self.source.0 {
+            Some(source)
+        } else {
+            None
+        }
     }
 
     pub(crate) fn live_element_ref(&self) -> Option<&crate::elements::ElementRef> {

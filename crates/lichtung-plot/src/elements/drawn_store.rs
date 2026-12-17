@@ -1209,6 +1209,7 @@ pub(crate) fn draw_op_eq(a: &DrawOp, b: &DrawOp) -> bool {
         ) => canon_bits(*o1) == canon_bits(*o2) && b1 == b2 && i1 == i2,
         (DrawOp::Path(p1), DrawOp::Path(p2)) => vector_path_eq(p1, p2),
         (DrawOp::Image(i1), DrawOp::Image(i2)) => inline_image_eq(i1, i2),
+        (DrawOp::Frozen(a), DrawOp::Frozen(b)) => Arc::ptr_eq(a, b),
         (DrawOp::Text { placed: t1, .. }, DrawOp::Text { placed: t2, .. }) => {
             t1.plan == t2.plan
                 && canon_bits(t1.placement.position.x) == canon_bits(t2.placement.position.x)

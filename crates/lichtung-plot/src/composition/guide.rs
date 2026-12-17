@@ -14,7 +14,7 @@ use crate::orchestrator::TextReplayPlan;
 use crate::text::TextRequestContext;
 use crate::theme::Theme;
 use crate::{Error, Output, Result};
-pub(crate) use live::{GuideViewport, LiveGuide};
+pub(crate) use live::LiveGuide;
 
 #[derive(Clone)]
 pub(crate) enum Source {

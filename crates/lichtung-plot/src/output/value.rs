@@ -162,7 +162,7 @@ impl Output {
                 scene,
                 origin,
                 &occurrence.scopes,
-                occurrence.guide,
+                occurrence.viewport,
             ),
         }
     }
@@ -267,7 +267,7 @@ impl Output {
                     scene,
                     origin,
                     &occurrence.scopes,
-                    occurrence.guide,
+                    occurrence.viewport,
                     space,
                 )
             }

@@ -311,7 +311,10 @@ impl DrawnEntry {
                 .into(),
             ));
         }
-        Ok(found.map(|(_, _, _, key, text)| (key, text)))
+        Ok(found.map(|(_, _, _, key, mut text)| {
+            text.viewport = self.placed.as_deref().copied();
+            (key, text)
+        }))
     }
 }
 

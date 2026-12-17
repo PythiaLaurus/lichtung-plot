@@ -247,14 +247,11 @@ impl TryFrom<&crate::elements::DrawnElement> for PanelContent {
 
 fn panel_content_from_snapshot(snapshot: ElementSnapshot) -> crate::Result<PanelContent> {
     match snapshot {
-        ElementSnapshot::Element(el) if crate::orchestrator::elements_draw::element_is_standalone_local(&el) => {
+        ElementSnapshot::Element(el) if super::element_panel::ElementPanelSource::accepts(&el)? => {
             Ok(PanelContent(Payload::Element(Box::new(
                 super::element_panel::ElementPanelSource::new(el)?,
             ))))
         }
-        ElementSnapshot::Element(el) if el.has_component_layout_in_tree() => Err(Error::Data(
-            "responsive Element group layout requires an unhosted standalone local Canvas Element group".into(),
-        )),
         other => Ok(PanelContent(Payload::Plot(panel_host(other)?))),
     }
 }
@@ -1058,6 +1055,19 @@ impl Placements {
             _ => None,
         }
     }
+    /// Declaration lookup includes floating items, even though they do not
+    /// participate in track allocation or intrinsic grid sizing.
+    pub(super) fn local_element(
+        &self,
+        index: usize,
+    ) -> Option<&super::element_panel::ElementPanelSource> {
+        self.element(index).or_else(|| {
+            self.free_owners
+                .get(self.free_order(index)?)?
+                .placement()?
+                .local_source()
+        })
+    }
     pub fn element(&self, index: usize) -> Option<&super::element_panel::ElementPanelSource> {
         match self.payload(index)? {
             Payload::Element(element) => Some(element),
@@ -1716,6 +1726,7 @@ impl Placements {
         if self.free_owners.get(order).is_none() {
             return Err(Error::Data("Canvas has no such free panel".into()));
         }
+        let placement = placement.install_local()?;
         let identity = crate::data::InstanceId::new();
         let owner = &mut self.free_owners[order];
         owner.identity = identity;
@@ -1785,7 +1796,7 @@ impl Placements {
             decl_id,
             next_id,
             identity,
-            FreeItem::Placement(Box::new(placement)),
+            FreeItem::Placement(Box::new(placement.install_local()?)),
         )?;
         Ok(panel)
     }

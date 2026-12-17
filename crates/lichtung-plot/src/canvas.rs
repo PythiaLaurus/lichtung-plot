@@ -2203,6 +2203,17 @@ fn validate_captured_placement_dependencies(
         if let Some(error) = error {
             return Err(error);
         }
+        if let Some(reference) = placement.live_element_ref() {
+            let source = prefix.prefixed(reference.panel());
+            if let Some(dependency) = captured_placement_index(root, &state.placements, &source) {
+                crate::layout::fit::reserve_growth(
+                    &mut dependencies,
+                    1,
+                    "Canvas ElementRef supplier",
+                )?;
+                dependencies.push(dependency);
+            }
+        }
         dependencies.sort_unstable();
         dependencies.dedup();
         state.placements[index].dependencies = dependencies;
@@ -5895,7 +5906,9 @@ impl Canvas {
                 placement.place_guide(&source, resolve, &base, raw_origin, backend, token)?;
             (LayoutRole::Panel, frame, Some(guide))
         } else if placement.legend_route().is_some() {
-            let frame = placement.empty_guide_frame(resolve, &base, raw_origin)?;
+            let frame = placement
+                .native_target(resolve, &base, raw_origin)?
+                .empty_frame()?;
             backend.cancel_placement(token)?;
             (LayoutRole::Panel, frame, None)
         } else {
@@ -5922,23 +5935,38 @@ impl Canvas {
                     &fallback
                 }
             };
-            let placed = placement.clone().prepare(
-                resolve,
-                Some(parent_theme),
-                Some(&base),
-                raw_origin,
-                &scope.root.operation.legend_builds,
-            )?;
-            if placed.is_empty() {
-                return Ok(None);
-            }
-            let role = if placed.is_frozen() {
-                LayoutRole::FrozenPanel
+            if let Some(element) = placement.local_source() {
+                let frame = element.place(
+                    placement,
+                    scope,
+                    index,
+                    parent_theme,
+                    resolve,
+                    &base,
+                    raw_origin,
+                    backend,
+                    token,
+                )?;
+                (LayoutRole::Panel, frame, None)
             } else {
-                LayoutRole::ImagePanel
-            };
-            backend.complete_fixed_content(token, &placed)?;
-            (role, placed.frame, None)
+                let placed = placement.clone().prepare(
+                    resolve,
+                    Some(parent_theme),
+                    Some(&base),
+                    raw_origin,
+                    &scope.root.operation.legend_builds,
+                )?;
+                if placed.is_empty() {
+                    return Ok(None);
+                }
+                let role = if placed.is_frozen() {
+                    LayoutRole::FrozenPanel
+                } else {
+                    LayoutRole::ImagePanel
+                };
+                backend.complete_fixed_content(token, &placed)?;
+                (role, placed.frame, None)
+            }
         };
         Ok(Some(CapturedCanvasFreeNode {
             level_id,
@@ -8666,10 +8694,6 @@ impl Canvas {
                 unreachable!("configured Element panel retains prepared intrinsics");
             };
             let cell = cells[index].expect("element panel allocation");
-            let placement_id = self
-                .placements
-                .owner_identity(index)
-                .expect("element owner identity");
             let panel_path = root.owner_path(index);
             let owner_address = root.owner_container_address(index)?;
             match element_panel::ElementPanelPlan::select(
@@ -8678,15 +8702,13 @@ impl Canvas {
                 intrinsic,
                 cell,
                 (width, height),
-                root.canvas_root_id(),
-                root.ancestors(),
-                placement_id,
+                root,
                 &panel_path,
                 request,
                 root.operation(),
                 &scope,
                 &owner_address,
-                round,
+                Some(round),
                 baselines.component(index),
                 // Keep the original automatic-height constraints only
                 // when that exact cached plan fits an aligned allocation.
@@ -8696,19 +8718,7 @@ impl Canvas {
                             .cached_natural_height(cell.width())?
                             .is_some_and(|height| height <= cell.height())),
             )? {
-                FitOutcome::Measured(mut plan) => {
-                    if !root.is_root_level() {
-                        plan.layer = String::new();
-                        crate::data::source::reserve_source_string(&mut plan.layer, 48)?;
-                        write!(
-                            plan.layer,
-                            "canvas-{}-panel-{index}-element",
-                            root.level_id()
-                        )
-                        .expect("admitted nested Canvas element layer");
-                    }
-                    element_panels.push(plan);
-                }
+                FitOutcome::Measured(plan) => element_panels.push(plan),
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             }
         }
@@ -9120,6 +9130,8 @@ impl Canvas {
                 if let Some(placement) = self.placements.free_owners()[order].placement() {
                     let role = if let Some((panel, _)) = scope.guide_panel(index) {
                         panel.paint_role()
+                    } else if placement.local_source().is_some() {
+                        PaintRole::Annotation
                     } else if placement.paints_frozen() {
                         PaintRole::FrozenPanel
                     } else {
