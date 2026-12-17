@@ -225,6 +225,7 @@ fn finish_selected_interior(
         root_h,
     )?;
     if let Some(axes) = &mut result.axes {
+        axes.component_visible = [0, 1].map(|side| context.registered.component_axis_visible(side));
         axes.register_context_owners(context.operation, &panel_path)?;
     }
     let shared_secondary = &context.assignment.local.shared_secondary_ranges;

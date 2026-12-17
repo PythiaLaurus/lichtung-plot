@@ -65,9 +65,18 @@ interior_routes! {
 }
 
 impl InteriorRoute {
-    /// Heatmap produces its own tracks but measures a single native axis pair.
+    /// These producers own their tracks but measure a single native axis pair.
     pub(crate) const fn supports_primary_axis_components(self) -> bool {
-        self.is_coordinate() || matches!(self, Self::SpecializedGrid(SpecializedGrid::Heatmap))
+        self.supports_secondary_axis_components()
+            || matches!(self, Self::SpecializedGrid(SpecializedGrid::Heatmap))
+    }
+
+    pub(crate) const fn supports_secondary_axis_components(self) -> bool {
+        self.is_coordinate()
+            || matches!(
+                self,
+                Self::SpecializedGrid(SpecializedGrid::Beeswarm | SpecializedGrid::Waterfall)
+            )
     }
 
     pub(crate) const fn is_coordinate(self) -> bool {

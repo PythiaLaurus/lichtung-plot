@@ -4005,6 +4005,19 @@ from that layout attempt. Frozen Axis and tick-band placements retain those
 same tracks. Each consumer maps both edges of every track proportionally
 onto its own span, keeping the source order, labels and midpoint ticks even
 when the cells have unequal widths or heights.
+
+Beeswarm and Waterfall share the native numeric X and measured category Y
+axis planner. Beeswarm groups observations into category bands; sorting for
+packing preserves each point's original input slot and source row. Waterfall
+assigns a separate band to each contribution, in input order, even when
+several contributions have the same key. The key comes from that input row,
+never from a displayed label. The base and terminal totals are annotations
+with reference lines, not additional stages or category ticks. Their shelf
+is outside the axis and grid span. Row zero starts at the bottom by default;
+reversal changes physical direction without renumbering slots. Copies use the
+selected band edges, and grids use their centers. Both plots also supply
+declared secondary axes under the rules below.
+
 Secondary axes support `Converted` unit transforms (including decreasing
 affine mappings, reciprocal mappings when the primary domain admits them, and
 application transform functions, on either numeric or temporal continuous
@@ -4031,7 +4044,7 @@ non-temporal secondary axes, numeric exact ticks or nonlinear numeric scales on
 temporal secondary axes, minor bands on temporal secondary axes, converted
 secondary axes on categorical primaries, floating axes, faceted plots,
 non-Cartesian coordinate systems, and the other specialized grid families
-(`Matrix`, `Marginal`, `Beeswarm`, `Waterfall`, `Drawing`)
+(`Matrix`, `Marginal`, `Drawing`)
 are rejected with explicit errors.
 
 Admission rejects conflicting declarations on a borrowed axis: `major(...)`,
@@ -4058,7 +4071,7 @@ at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, exact temporal `AxisValue`s
 (including original nanoseconds and timezone metadata), or original category
 `RawKey`s, and original pre-filter major/minor source slots. Independently of
-pick indexing, every captured winning ordinary coordinate panel or Heatmap
+pick indexing, every eligible captured single-panel Cartesian producer
 retains compact frozen primary-axis state for later composition (title, selected
 major/minor ticks and rich labels, source kind, explanation and temporal
 context text, category count and label eligibility, frozen mapping and
@@ -4102,7 +4115,8 @@ affecting the perpendicular axis. Attaching only `GridLines::minor` preserves
 built-in default major gridlines. Distinct explicit `GridLines` declarations are
 retained and emitted in declaration order without merging.
 
-Heatmap accepts the same grid sources and replacement rules. Its built-in
+Beeswarm, Waterfall and Heatmap accept the same grid sources and replacement
+rules. Heatmap's built-in
 grid follows the native major ticks, so a self-borrowed major grid passes
 through the midpoints of the actual columns or rows, not the cell borders.
 Cell outlines remain part of the marks. Independent and cross-panel grids
@@ -4151,7 +4165,7 @@ or secondary), `GridLines::minor` without enabled numeric `MinorTicks` (even
 when hidden), temporal options on non-temporal secondary axes, numeric exact
 ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
 faceted or non-Cartesian target Plots, unsupported specialized grid families
-(`Matrix`, `Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath`
+(`Matrix`, `Marginal`, `Drawing`), non-root `PanelPath`
 on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
 panels (facets, matrix cells or marginal regions), inset steps without a
 preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
@@ -5334,7 +5348,7 @@ specified/fit reflow, natural and minimum label widths including frozen minor
 scaled coordinates, and major/minor label-overlap rejection without retaining
 supplier callbacks. Missing and non-projectable primary or secondary sources
 report addressed diagnostics naming the `Axis::from_panel` path and reference.
-Heatmap primary copies use the winning column and row edges under the
+Heatmap, Beeswarm and Waterfall copies use their winning track edges under the
 same borrowed-axis contract as live panels. Floating and
 `projection_from`-qualified standalone axis placements, flat image bases,
 unknown or covered paths, non-Plot, faceted or non-Cartesian sources and

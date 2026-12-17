@@ -55,6 +55,19 @@ pub(crate) struct PreparedAxes {
 }
 
 impl super::PlotRegistration<'_> {
+    pub(crate) fn component_axis_visible(&self, side: usize) -> bool {
+        !matches!(
+            self.kind(),
+            crate::plots::PlotKind::Waterfall | crate::plots::PlotKind::Beeswarm
+        ) || self.local_ticks(side).1
+    }
+
+    pub(crate) fn supplies_minor_ticks(&self, side: usize) -> bool {
+        self.axes.sources()[side].temporal.is_none()
+            && self.axes.categories(side).is_none()
+            && self.effective_ticks(side).0.minor_ticks.is_enabled()
+    }
+
     /// A tree span is an input to every assignment, including legend probes
     /// and retained height measurements made before sibling allocation.
     pub(crate) fn has_tree_ticks(&self) -> bool {

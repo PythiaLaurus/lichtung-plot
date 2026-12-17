@@ -1,0 +1,215 @@
+use super::{panel_tick_hit, rulers, tick_positions};
+use lichtung_plot::{
+    composition::Placement,
+    coordinates::{
+        Axis, AxisOptions, AxisRef, AxisSide, AxisTick, GridLines, MajorTicks, MinorTicks,
+        SecondaryAxis, Ticks,
+    },
+    data::{KeyValues, RawKey, RawKeyValues, SourceRows},
+    elements::{ElementRole, MemberKey, PickFrame, ViewTarget},
+    layout::{PanelPath, RectRef},
+    output::Format,
+    Canvas, CategoryValues, NumericValues, Plot, Result,
+};
+
+fn stages() -> Result<CategoryValues> {
+    CategoryValues::new("stage", ["base", "part", "base", "total"])?.with_key_values(
+        KeyValues::Raw(RawKeyValues::new(
+            "stage",
+            [true.into(), 7.into(), true.into(), 9.into()],
+        )?),
+    )
+}
+
+fn check_rows(
+    frame: &PickFrame,
+    role: ElementRole,
+    keys: &[RawKey],
+    rows: &[usize],
+    reversed: bool,
+) -> Result<()> {
+    let area = frame
+        .output()
+        .layout_report()?
+        .rect(&RectRef::plot_area((0, 0)))?;
+    let spine = rulers(frame.output().layout_report()?)
+        .iter()
+        .find(|n| n.owner() == &PanelPath::from((0, 1)))
+        .unwrap()
+        .children()[0]
+        .allocated();
+    let marks: Vec<_> = frame
+        .elements()
+        .iter()
+        .filter(|e| e.role() == role)
+        .collect();
+    assert_eq!(marks.len(), rows.len());
+    for (mark, row) in marks.iter().zip(rows) {
+        assert_eq!(mark.source_rows().unwrap().as_slice(), [*row]);
+    }
+    let mut previous = if reversed { 0. } else { 1. };
+    for (i, key) in keys.iter().enumerate() {
+        let mark = marks[if role == ElementRole::Point && i > 0 {
+            i + 1
+        } else {
+            i
+        }];
+        if role == ElementRole::Bar {
+            assert_eq!(mark.member_key(), Some(&MemberKey::stage(key.clone())?));
+        }
+        let bounds = mark.visible_bounds().unwrap();
+        let f = (bounds.top() + bounds.height() / 2. - area.top()) / area.height();
+        assert!(if reversed { f > previous } else { f < previous });
+        previous = f;
+        let hit = panel_tick_hit(
+            frame,
+            (0, 1),
+            (spine.left() - 2., spine.top() + spine.height() * f),
+            1.,
+        )?;
+        assert_eq!(hit.category_key(), Some(key));
+        assert_eq!(hit.source_index(), i);
+        assert!(hit.numeric_operand().is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn waterfall_repeated_stage_slots_exclude_both_totals() -> Result<()> {
+    let y = Axis::from_panel((0, 0), AxisRef::Y);
+    for reversed in [false, true] {
+        let source = Plot::waterfall(stages()?, NumericValues::new("v", [1., -2., 3., 1.]), 2.)
+            .source_rows(SourceRows::new([98, 3, 12, 7])?)
+            .x_reversed(true)
+            .axis_in(
+                ViewTarget::each(),
+                AxisRef::Y,
+                AxisOptions::new().reversed(reversed),
+            )?
+            .component(GridLines::major(&Axis::from_panel(
+                PanelPath::root(),
+                AxisRef::Y,
+            )))?;
+        let frame = Canvas::grid(1, 2)?
+            .size(960, 420)
+            .panel(0, 0, source)?
+            .panel(0, 1, &y)?
+            .render_for_picking()?;
+        check_rows(
+            &frame,
+            ElementRole::Bar,
+            &[true.into(), 7.into(), true.into(), 9.into()],
+            &[98, 3, 12, 7],
+            reversed,
+        )?;
+        let totals: Vec<_> = frame
+            .elements()
+            .iter()
+            .filter(|e| e.role() == ElementRole::DataLabel)
+            .collect();
+        assert_eq!(totals.len(), 2);
+        for (label, level) in totals.iter().zip(["base", "terminal"]) {
+            assert_eq!(label.member_key(), Some(&MemberKey::level(level)?));
+            assert!(label.source_rows().is_none());
+        }
+        assert!(
+            totals[0].visible_bounds().unwrap().left() > totals[1].visible_bounds().unwrap().left()
+        );
+        let frozen = frame
+            .output()
+            .compose([Placement::boxed(Ticks::major(&y), (10., 10., 140., 320.))?])?;
+        let svg = frozen.output().encode(Format::svg().preserve_text(true))?;
+        let ys = tick_positions(&svg, false);
+        let expected = if reversed {
+            [40., 120., 200., 280.]
+        } else {
+            [280., 200., 120., 40.]
+        };
+        for (y, want) in ys.last_chunk::<4>().unwrap().iter().zip(expected) {
+            assert!((y - want).abs() < 0.01, "{ys:?}");
+        }
+        assert_eq!(
+            std::str::from_utf8(&svg)
+                .unwrap()
+                .matches(">Base</text>")
+                .count(),
+            6
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn beeswarm_keeps_packed_input_slots_and_directed_bands() -> Result<()> {
+    let y = Axis::from_panel((0, 0), AxisRef::Y);
+    let x = Axis::from_panel(PanelPath::root(), AxisRef::X);
+    let source = Plot::beeswarm(stages()?, NumericValues::new("v", [1., -2., 3., 1.]))
+        .source_rows(SourceRows::new([98, 3, 12, 7])?)
+        .x_limits(-3., 4.)
+        .x_reversed(true)
+        .x_minor_ticks(MinorTicks::positions([1.5])?)
+        .component(Ticks::minor(&x))?;
+    let frame = Canvas::grid(1, 2)?
+        .size(960, 420)
+        .panel(0, 0, source)?
+        .panel(0, 1, &y)?
+        .render_for_picking()?;
+    check_rows(
+        &frame,
+        ElementRole::Point,
+        &[true.into(), 7.into(), 9.into()],
+        &[12, 98, 3, 7],
+        false,
+    )?;
+    let xs: Vec<_> = frame
+        .elements()
+        .iter()
+        .filter(|e| e.role() == ElementRole::Point)
+        .map(|e| e.visible_bounds().unwrap().left())
+        .collect();
+    assert!(xs[0] < xs[1] && xs[1] < xs[2]);
+    let minor = Ticks::minor(&Axis::from_panel((0, 0), AxisRef::X));
+    let frozen = frame
+        .output()
+        .compose([Placement::boxed(minor, (20., 25., 490., 90.))?])?;
+    let svg = frozen.output().encode(Format::svg())?;
+    assert!((tick_positions(&svg, true).last().unwrap() - 175.).abs() < 0.01);
+    Ok(())
+}
+
+#[test]
+fn row_plot_secondary_grid_uses_the_supplier_direction() -> Result<()> {
+    let reference = AxisRef::secondary(AxisSide::Top, 0);
+    let s = Axis::from_panel((0, 0), reference.clone());
+    let source = Plot::waterfall(stages()?, NumericValues::new("v", [1., -2., 3., 1.]), 2.)
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top).options(
+                AxisOptions::new()
+                    .limits(0., 10.)?
+                    .reversed(true)
+                    .major(MajorTicks::exact([AxisTick::new(2., "two")]))?,
+            )?,
+        )?;
+    let target = Plot::beeswarm(stages()?, NumericValues::new("v", [1., -2., 3., 1.]))
+        .component(GridLines::major(&s))?
+        .component(&s)?;
+    let out = Canvas::grid(1, 2)?
+        .size(1080, 440)
+        .panel(0, 0, source)?
+        .panel(0, 1, target)?
+        .render()?;
+    let area = out.layout_report()?.rect(&RectRef::plot_area((0, 1)))?;
+    let frozen = out.compose([Placement::boxed(s, (10., 10., 480., 100.))?])?;
+    let svg = frozen.output().encode(Format::svg().preserve_text(true))?;
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert_eq!(text.matches(">two</text>").count(), 3);
+    let doc = roxmltree::Document::parse(text).unwrap();
+    let grid = doc
+        .descendants()
+        .rfind(|n| n.attribute("id").is_some_and(|id| id.ends_with("-grid")))
+        .unwrap();
+    let xs = tick_positions(&svg[grid.range()], true);
+    assert_eq!(xs.len(), 1);
+    assert!((xs[0] - area.left() - area.width() * 0.8).abs() < 0.01);
+    Ok(())
+}

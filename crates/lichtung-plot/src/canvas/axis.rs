@@ -272,6 +272,9 @@ impl AxisSource {
                 Some(stage),
             );
         }
+        if !supplier.component_axis_visible(side) {
+            return Ok(());
+        }
         PreparedTextRequirement::push_authored(
             requirements,
             owner.clone(),
@@ -440,7 +443,7 @@ impl AxisSource {
                     explanation: None,
                     title,
                     fixed_labels: true,
-                    has_minor_format: source.minor_has_format,
+                    has_minor_format: source.minor_format == Some(true),
                 },
             )?;
         } else {
@@ -598,6 +601,9 @@ impl AxisSource {
                 secondary.as_ref(),
                 root_request,
             );
+        }
+        if !supplier.component_axis_visible(channel) {
+            return Ok(intrinsic);
         }
         let vertical = !self.side.is_horizontal();
         let role = theme.tick_text_appearance(self.orientation());
@@ -1056,6 +1062,12 @@ impl AxisSource {
             self.measure_borrowed_secondary(
                 panel, supplier, reference, request, operation, owner_path, scope,
             )
+        } else if supplier
+            .axes
+            .as_ref()
+            .is_none_or(|axes| !axes.component_visible[source_side])
+        {
+            return Ok(FitOutcome::Measured(None));
         } else {
             let source_capture = supplier
                 .borrowed_axes
@@ -1265,7 +1277,8 @@ fn validate_borrowed_axis_source(
         )));
     }
     let route = crate::layout::interior::InteriorRoute::classify(plot.kind());
-    if !route.supports_primary_axis_components() || (secondary.is_some() && !route.is_coordinate())
+    if !route.supports_primary_axis_components()
+        || (secondary.is_some() && !route.supports_secondary_axis_components())
     {
         return Err(fail(&format!(
             "requires a single-panel Cartesian coordinate Plot, not {:?}",
@@ -1287,11 +1300,7 @@ fn validate_borrowed_axis_source(
             fail,
         )?;
     } else if let Some(minor_label) = minor_label {
-        let (spec, _) = registered.effective_ticks(side);
-        if axes.sources()[side].temporal.is_some()
-            || axes.categories(side).is_some()
-            || !spec.minor_ticks.is_enabled()
-        {
+        if !registered.supplies_minor_ticks(side) {
             return Err(fail(&format!(
                 "{minor_label} requires enabled minor ticks on a numeric source axis"
             )));

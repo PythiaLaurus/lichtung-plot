@@ -9,7 +9,7 @@
 
 use crate::alpha::{marks::ObservationAlpha, AlphaTarget, AlphaUnitKind};
 use crate::builder::PlotDescription;
-use crate::layout::{Layout, PhysicalTextAlignment, PixelRect};
+use crate::layout::{PhysicalTextAlignment, PixelRect};
 use crate::render::backend::{with_clip, Backend, LineStyle, Point2D};
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
 use crate::Error;
@@ -552,21 +552,14 @@ pub(crate) fn measure(
         .coordinate()
         .ok_or_else(|| Error::Render("Beeswarm axes require preparation".into()))?;
     let range = context.axis_range(crate::layout::AxisSide::Bottom)?;
-    let projection =
-        crate::layout::Projection::new(range, (0.0, levels.len() as f64), panel.as_tuple());
+    let projection = crate::layout::interior::tracks::projection(
+        context.registered,
+        range,
+        (0.0, levels.len() as f64),
+        panel,
+    )?;
     let source = context.registered.source;
     let pair = [axes.axis(source, 0), axes.axis(source, 1)];
-    let assigned = context
-        .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
-        .axes;
-    let x = assigned[0].layout_ticks(
-        context.registered,
-        &projection,
-        crate::layout::AxisSide::Bottom,
-        theme,
-        context.fit_scope(),
-        context.registered.axis_numeric_binding(context.operation)?,
-    )?;
     let radius = packing_radius(chart, theme)?;
     let packed = packing::pack(
         prepared
@@ -644,61 +637,16 @@ pub(crate) fn measure(
         &tracks,
         (panel.y0, panel.y1),
         0.0,
-        false,
+        context.registered.local_ticks(1).0.reversed,
         context.fit_scope(),
     )?;
-    let ticks =
-        crate::data::source::collect_source(labels.iter().zip(&bands).map(|(label, band)| {
-            let middle = f64::midpoint(band.0, band.1);
-            Ok(crate::layout::DisplayTick::new(
-                (middle - panel.y0) / panel.height() * levels.len() as f64,
-                crate::data::source::copy_source_string(&label.label)?,
-            ))
-        }))?;
-    let layout = Layout {
+    let mut result = crate::layout::interior::InteriorRoute::measure_pair(
+        context,
+        theme,
         projection,
-        x_axis: crate::layout::Axis {
-            label: axes.copy_label(0)?,
-            ticks: x.ticks,
-            minor_ticks: Vec::new(),
-            minor_numeric: None,
-            tick_labels_visible: true,
-            category_labels: pair[0]
-                .authored()
-                .expect("coordinate authored intent")
-                .category_labels
-                .clone(),
-            source: x.source,
-            numeric: x.numeric,
-            temporal_context: x.temporal_context,
-            explicit_ticks: x.source == crate::layout::TickSource::EXACT,
-            assigned_tick_width: None,
-            assigned_cells: None,
-        },
-        y_axis: crate::layout::Axis {
-            label: axes.copy_label(1)?,
-            ticks,
-            minor_ticks: Vec::new(),
-            minor_numeric: None,
-            tick_labels_visible: crate::orchestrator::registration::axis_tick_labels_visible(
-                Some(context.registered),
-                1,
-            ),
-            category_labels: pair[1]
-                .authored()
-                .expect("coordinate authored intent")
-                .category_labels
-                .clone(),
-            source: crate::layout::TickSource::SUPPLIED,
-            numeric: None,
-            temporal_context: None,
-            explicit_ticks: false,
-            assigned_tick_width: Some(width),
-            assigned_cells: Some(crate::data::source::collect_source(
-                bands.iter().map(|band| Ok(*band)),
-            )?),
-        },
-    };
+        Some((&bands, width)),
+    )?;
+    let layout = &result.layout;
     let x_range = layout.projection.x_range();
     let zero = if chart.zero_line_visible() && x_range.0 <= 0.0 && x_range.1 >= 0.0 {
         let (x, y0) = layout.projection.project(0.0, 0.0);
@@ -756,7 +704,8 @@ pub(crate) fn measure(
             packed
                 .points
                 .iter()
-                .map(|point| Ok((point.category, point.source_row))),
+                .zip(&prepared.rows)
+                .map(|(point, row)| Ok((point.category, point.source_row, row.3.slot))),
         )?,
         domain_expansions: [None; 2],
         colorbar: colorbar
@@ -811,25 +760,6 @@ pub(crate) fn measure(
             )?;
         }
     }
-    let mut result = PlotRenderResult::new(
-        layout,
-        crate::orchestrator::registration::guide_descriptor(Some(context.registered))?,
-    );
-    result.y_domain = crate::spec::AxisDomain::Categorical;
-    result.y_tick_keys =
-        Some(crate::data::source::collect_source(levels.iter().map(
-            |level| crate::data::source::copy_source_string(level),
-        ))?);
-    result.axes = Some(result.layout.measure_axes_with_inputs(
-        &theme.with_text_projection(
-            context.registered,
-            &result.layout,
-            context.assignment.local.dimensions,
-        ),
-        context.fit_scope(),
-        context.semantic_inputs(crate::orchestrator::assignment::AxisPairScope::Pair)?,
-        || crate::layout::CoordinateLayoutInputs::new(theme),
-    )?);
     if let Some(bar) = &payload.colorbar {
         for call in &bar.calls {
             if let crate::decorations::legend::LegendCall::Text(_, _, text) = call {
@@ -932,7 +862,8 @@ pub(crate) fn measure_overlay_marks(
             packed
                 .points
                 .iter()
-                .map(|point| Ok((point.category, point.source_row))),
+                .zip(&prepared.rows)
+                .map(|(point, row)| Ok((point.category, point.source_row, row.3.slot))),
         )?,
         domain_expansions: [None; 2],
         colorbar: None,
@@ -951,7 +882,7 @@ pub(crate) struct BeeswarmPayload {
     clip: PixelRect,
     zero: Option<([Point2D; 2], LineStyle)>,
     points: Vec<(Point2D, crate::render::backend::PointStyle)>,
-    source_rows: Vec<(usize, usize)>,
+    source_rows: Vec<(usize, usize, usize)>,
     colorbar: Option<crate::decorations::legend::LegendDrawPlan>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
@@ -965,7 +896,7 @@ impl BeeswarmPayload {
         round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<(), Error> {
         round.observe_count(self.source_rows.len())?;
-        for &(category, row) in &self.source_rows {
+        for &(category, row, _) in &self.source_rows {
             round.observe_count(category)?;
             round.observe_count(row)?;
         }
@@ -1003,7 +934,8 @@ impl BeeswarmPayload {
                         Vec::new();
                     let mut run_style: Option<&crate::render::backend::PointStyle> = None;
                     let base = PrimaryMarkTag::role(ElementRole::Point);
-                    for (idx, (point, style)) in self.points.iter().enumerate() {
+                    for ((point, style), &(_, _, slot)) in self.points.iter().zip(&self.source_rows)
+                    {
                         if run_style.is_some_and(|prev| prev != style) {
                             let st = run_style.expect("checked style");
                             with_mark_tag(backend, &base, |b| {
@@ -1015,8 +947,8 @@ impl BeeswarmPayload {
                         run_style = Some(style);
                         run_pts.push(*point);
                         run_meta.push(crate::elements::drawn_store::ScatterPointMeta::row(
-                            idx,
-                            sr.and_then(|r| r.get(idx)),
+                            slot,
+                            sr.and_then(|r| r.get(slot)),
                         ));
                     }
                     if let Some(st) = run_style {

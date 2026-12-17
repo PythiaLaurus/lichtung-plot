@@ -6,6 +6,53 @@ use crate::layout::kernel::{
 };
 use crate::Error;
 
+/// A producer's nominal category slots are adjusted to measured track
+/// midpoints. Keep the data positions in source order even on reversed axes.
+pub(super) fn apply_bands(
+    axis: &mut crate::layout::Axis,
+    projection: &crate::layout::Projection,
+    edges: &[(f64, f64)],
+    width: f64,
+) -> crate::Result<()> {
+    if axis.ticks.len() != edges.len() {
+        return Err(Error::Render("row axis and assigned bands differ".into()));
+    }
+    let panel = projection.panel_box();
+    let reversed = projection.y_reversed();
+    for (tick, &(low, high)) in axis.ticks.iter_mut().zip(edges) {
+        let middle = f64::midpoint(low, high);
+        let distance = if reversed {
+            panel.y1 - middle
+        } else {
+            middle - panel.y0
+        };
+        tick.position = distance / panel.height() * projection.y_range().1;
+    }
+    axis.assigned_tick_width = Some(width);
+    axis.assigned_cells = Some(crate::data::source::collect_source(
+        edges.iter().copied().map(Ok),
+    )?);
+    Ok(())
+}
+
+pub(crate) fn projection(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    x: (f64, f64),
+    y: (f64, f64),
+    panel: crate::layout::PixelRect,
+) -> crate::Result<crate::layout::Projection> {
+    let (axis, _) = registered.local_ticks(0);
+    crate::layout::Projection::new(x, y, panel.as_tuple()).with_axis_transforms(
+        crate::coordinates::AxisScale::Linear,
+        crate::coordinates::AxisScale::Linear,
+        axis.reversed,
+        registered.local_ticks(1).0.reversed,
+        Vec::new(),
+        Vec::new(),
+        crate::coordinates::Aspect::Auto,
+    )
+}
+
 #[expect(
     clippy::cast_precision_loss,
     reason = "root-bounded spatial quanta convert exactly to CSS pixels"

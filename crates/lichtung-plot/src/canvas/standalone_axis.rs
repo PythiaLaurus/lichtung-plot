@@ -367,17 +367,12 @@ fn axis_node(
     LayoutNode::axis_panel(root, viewport, layout_height, Some(plan))
 }
 
-struct ResolvedFrozenAxis<'a> {
-    source: &'a FrozenAxis,
-    visible: bool,
-}
-
 fn resolve_frozen_axis<'a>(
     axis: &AxisSource,
     path: &PanelPath,
     axis_ref: &AxisRef,
     base: Option<&'a dyn PlacementBase>,
-) -> Result<ResolvedFrozenAxis<'a>> {
+) -> Result<&'a FrozenAxis> {
     let prefix = || format!("Axis::from_panel({path:?}, {axis_ref:?})");
     let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
     let base = base.ok_or_else(|| {
@@ -392,13 +387,12 @@ fn resolve_frozen_axis<'a>(
     if !panel.is_scientific() {
         return Err(fail("source panel has no scientific projection"));
     }
-    let (source, visible) = match axis_ref {
+    let source = match axis_ref {
         AxisRef::X | AxisRef::Y => {
             let side = usize::from(matches!(axis_ref, AxisRef::Y));
-            let source = panel.metadata.primary_axis(side).ok_or_else(|| {
+            panel.metadata.primary_axis(side).ok_or_else(|| {
                 fail("source panel must be a single-panel ordinary Cartesian coordinate Plot")
-            })?;
-            (source, true)
+            })?
         }
         AxisRef::Secondary { side, index } => {
             let source = panel.metadata.secondary_axis(axis_ref).ok_or_else(|| {
@@ -408,16 +402,16 @@ fn resolve_frozen_axis<'a>(
                     index
                 ))
             })?;
-            (&source.axis, source.visible)
+            &source.axis
         }
         AxisRef::Floating(_) => return Err(fail("floating axes are not yet supported")),
     };
-    if axis.minor_only && !source.minor_supported {
+    if axis.minor_only && source.minor_format.is_none() {
         return Err(fail(
             "Ticks::minor requires enabled minor ticks on a numeric source axis",
         ));
     }
-    Ok(ResolvedFrozenAxis { source, visible })
+    Ok(source)
 }
 fn prepare_borrowed_standalone_axis(
     axis: &AxisSource,
@@ -515,7 +509,7 @@ pub(crate) fn prepare_standalone_axis(
         if !resolved.visible {
             return Ok(crate::composition::FixedSource::Empty);
         }
-        return prepare_borrowed_standalone_axis(axis, resolved.source, constraint, parent_theme);
+        return prepare_borrowed_standalone_axis(axis, resolved, constraint, parent_theme);
     }
     if !axis.visible {
         return Ok(crate::composition::FixedSource::Empty);

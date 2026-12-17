@@ -152,8 +152,6 @@ pub(crate) fn prepare_pair_axes(
     ranges: [Option<(f64, f64)>; 2],
     categories: [Option<Vec<String>>; 2],
 ) -> Result<PreparedAxesOwner, Error> {
-    let policies = crate::layout::range_policies(build.source.kind());
-    let [x, y] = ranges.map(|range| range.map(|(lower, upper)| DisplayExtent { lower, upper }));
     let [x_raw, y_raw] = categories;
     let x_categories = x_raw.map(|raw| {
         let (keys, source_displays) = category_metadata_for_source(build.source, true, &raw);
@@ -173,6 +171,60 @@ pub(crate) fn prepare_pair_axes(
             ticks: Vec::new(),
         }
     });
+    prepare_category_pair(build, ranges, [x_categories, y_categories])
+}
+
+// Stage occurrences are rows, not distinct levels. The two total labels
+// have no input rows and never participate in this axis.
+fn waterfall_pair(
+    panel: &PlotRegistrationBuild<'_>,
+    data: crate::data::PlotData<'_, '_>,
+) -> Result<(PreparedAxesOwner, PreparedFamily), Error> {
+    let (marks, raw) = crate::plots::waterfall::prepare(panel.source, data)?;
+    let labels = panel
+        .source
+        .automatic_axis_category_values(PlotKind::Waterfall, false)
+        .ok_or_else(|| Error::Data("Waterfall stage column missing".into()))?;
+    let keys = crate::data::source::collect_source((0..raw.len()).map(|slot| {
+        labels
+            .key_at(data.row_index(slot))
+            .ok_or_else(|| Error::Data("Waterfall stage key missing".into()))
+    }))?;
+    let source_displays =
+        crate::data::source::collect_source(raw.iter().zip(&keys).map(|(level, key)| {
+            panel
+                .source
+                .get_labels()
+                .source_explicit_display(level, key)
+                .map(crate::data::source::copy_source_string)
+                .transpose()
+        }))?;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "category lengths are admitted source rows"
+    )]
+    let slots = (0.0, raw.len() as f64);
+    let categories = PreparedCategorySource {
+        raw,
+        keys,
+        source_displays,
+        ticks: Vec::new(),
+    };
+    let axes = prepare_category_pair(
+        panel,
+        [marks.range, slots].map(Some),
+        [None, Some(categories)],
+    )?;
+    Ok((axes, PreparedFamily::Waterfall(marks)))
+}
+
+fn prepare_category_pair(
+    build: &PlotRegistrationBuild<'_>,
+    ranges: [Option<(f64, f64)>; 2],
+    [x_categories, y_categories]: [Option<PreparedCategorySource>; 2],
+) -> Result<PreparedAxesOwner, Error> {
+    let policies = crate::layout::range_policies(build.source.kind());
+    let [x, y] = ranges.map(|range| range.map(|(lower, upper)| DisplayExtent { lower, upper }));
     Ok(PreparedAxesOwner::Pair(PreparedAxes {
         sources: [
             crate::orchestrator::registration::prepare_axis_source(
@@ -287,18 +339,9 @@ pub(crate) fn prepare_plot_registration(
             Ok(PreparedFamily::Drawing(marks))
         }
         PlotKind::Waterfall => {
-            let (marks, labels) = crate::plots::waterfall::prepare(source, data)?;
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "category lengths are admitted source rows"
-            )]
-            let slots = (0.0, labels.len() as f64);
-            panel.axes = Some(prepare_pair_axes(
-                panel,
-                [marks.range, slots].map(Some),
-                [None, Some(labels)],
-            )?);
-            Ok(PreparedFamily::Waterfall(marks))
+            let (axes, family) = waterfall_pair(panel, data)?;
+            panel.axes = Some(axes);
+            Ok(family)
         }
         PlotKind::Beeswarm => {
             let (marks, levels) = crate::plots::beeswarm::prepare(
@@ -1063,18 +1106,9 @@ pub(crate) fn prepare_plot<'src>(
                     PreparedFamily::Beeswarm(marks)
                 }
                 PlotKind::Waterfall => {
-                    let (marks, labels) = crate::plots::waterfall::prepare(source, data)?;
-                    #[expect(
-                        clippy::cast_precision_loss,
-                        reason = "category lengths are admitted source rows"
-                    )]
-                    let slots = (0.0, labels.len() as f64);
-                    panel.axes = Some(prepare_pair_axes(
-                        panel,
-                        [marks.range, slots].map(Some),
-                        [None, Some(labels)],
-                    )?);
-                    PreparedFamily::Waterfall(marks)
+                    let (axes, family) = waterfall_pair(panel, data)?;
+                    panel.axes = Some(axes);
+                    family
                 }
                 PlotKind::Interaction => {
                     let (marks, conditions) = crate::plots::interaction::prepare(

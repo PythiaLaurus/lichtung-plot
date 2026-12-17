@@ -138,6 +138,9 @@ fn append_self_grid_lines(
     lines: &mut Vec<[Point2D; 2]>,
 ) -> Result<(), Error> {
     let horizontal = side == 0;
+    if !target_axes.component_visible[side] {
+        return Ok(());
+    }
     let frozen = target_axes.frozen_axis(side);
     if minor {
         for &(_, seg, _) in &frozen.minor_ticks {
@@ -184,7 +187,7 @@ fn append_borrowed_secondary_grid_lines(
             Error::Render("borrowed secondary gridlines source was not captured".into())
         })?;
     let source = &captured.frozen;
-    if !source.visible {
+    if !source.axis.visible {
         return Ok(());
     }
     let bounds = target_panel.as_tuple();
@@ -259,15 +262,18 @@ fn append_borrowed_grid_lines(
     ) {
         return append_borrowed_secondary_grid_lines(grid, measured, target_panel, scope, lines);
     }
+    if measured
+        .axes
+        .as_ref()
+        .is_none_or(|axes| !axes.component_visible[side])
+    {
+        return Ok(());
+    }
     let bounds = target_panel.as_tuple();
     let (x0, x1, y0, y1) = bounds;
     let horizontal = grid.get_axis().side().is_horizontal();
     let dest_axis_side = grid.get_axis().orientation();
-    let source_axis_side = if side == 0 {
-        AxisSide::Bottom
-    } else {
-        AxisSide::Left
-    };
+    let source_axis_side = [AxisSide::Bottom, AxisSide::Left][side];
     let source_layout = &measured.layout;
     let source_capture = measured
         .borrowed_axes
@@ -282,11 +288,7 @@ fn append_borrowed_grid_lines(
         source_layout
             .projection
             .reproject_axis(source_axis_side, horizontal, target_panel)?;
-    let source_axis = if side == 0 {
-        &source_layout.x_axis
-    } else {
-        &source_layout.y_axis
-    };
+    let source_axis = [&source_layout.x_axis, &source_layout.y_axis][side];
     if grid.is_minor() {
         let minor_scaled = super::independent::validated_scaled(
             source_capture.and_then(|capture| capture.minor_scaled.as_deref()),
@@ -699,7 +701,9 @@ pub(crate) fn validate_standalone_plot_grid_lines(
                     source.coordinates_spec().kind_name()
                 )));
             }
-            if !crate::layout::interior::InteriorRoute::classify(source.kind()).is_coordinate() {
+            if !crate::layout::interior::InteriorRoute::classify(source.kind())
+                .supports_secondary_axis_components()
+            {
                 return Err(fail(&format!(
                     "requires a single-panel Cartesian coordinate Plot, not {:?}",
                     source.kind()
@@ -729,16 +733,10 @@ pub(crate) fn validate_standalone_plot_grid_lines(
                     .borrowed_secondary_axes
                     .push((secondary_side, index));
             }
-        } else if grid.is_minor() {
-            let (spec, _) = registered.effective_ticks(side);
-            if coord_axes.sources()[side].temporal.is_some()
-                || coord_axes.categories(side).is_some()
-                || !spec.minor_ticks.is_enabled()
-            {
-                return Err(fail(
-                    "GridLines::minor requires enabled minor ticks on a numeric source axis",
-                ));
-            }
+        } else if grid.is_minor() && !registered.supplies_minor_ticks(side) {
+            return Err(fail(
+                "GridLines::minor requires enabled minor ticks on a numeric source axis",
+            ));
         }
     }
     registered.policy.replace_default_grid = replace_default;

@@ -2482,7 +2482,6 @@ fn emit_secondary_axis(
                 axis: sec_axis_ref.clone(),
                 projection: captured_projection,
                 frozen: FrozenSecondaryAxis {
-                    visible: false,
                     axis: FrozenAxis::hidden(borrowed_mapping, minor_supported, minor_has_format),
                     picking: None,
                 },
@@ -3285,7 +3284,6 @@ fn emit_secondary_axis(
         minor_operands: build_operands(captured_minor_operands, captured_minor_source_indices),
     });
     let frozen = FrozenSecondaryAxis {
-        visible: true,
         axis: FrozenAxis::from_secondary(
             true,
             borrowed_mapping,

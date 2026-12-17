@@ -350,7 +350,6 @@ fn reserve_map<K: Eq + std::hash::Hash, V>(
 fn capture_frozen_primary_axis(
     registered: &PlotRegistration<'_>,
     layout: &Layout,
-    axes_owner: &crate::orchestrator::registration::PreparedAxesOwner,
     side: usize,
     scaled: Option<&crate::layout::panel::CapturedAxisScaled>,
 ) -> Result<crate::layout::panel::FrozenAxis> {
@@ -372,16 +371,15 @@ fn capture_frozen_primary_axis(
     } else {
         &layout.y_axis
     };
-    let source = &axes_owner.sources()[side];
     let (spec, _) = registered.effective_ticks(side);
     Ok(crate::layout::panel::FrozenAxis {
+        visible: registered.component_axis_visible(side),
         mapping: layout.projection.borrowed_mapping(axis_side),
         category_count: layout.projection.category_counts()[side],
         nonlinear,
-        minor_supported: source.temporal.is_none()
-            && source.categories.is_none()
-            && spec.minor_ticks.is_enabled(),
-        minor_has_format: spec.minor_ticks.get_format().is_some(),
+        minor_format: registered
+            .supplies_minor_ticks(side)
+            .then_some(spec.minor_ticks.get_format().is_some()),
         axis: source_axis.frozen_copy()?,
         major_scaled,
         minor_scaled,
@@ -425,7 +423,6 @@ impl PanelProjectionMetadata {
                 metadata.primary[side] = Some(capture_frozen_primary_axis(
                     registered,
                     layout,
-                    axes_owner,
                     side,
                     scaled.as_ref(),
                 )?);

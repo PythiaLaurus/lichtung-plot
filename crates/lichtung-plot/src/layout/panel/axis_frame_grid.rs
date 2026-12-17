@@ -115,6 +115,7 @@ impl<P> AxisTick<P> {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AxisSystemPlan {
+    pub(crate) component_visible: [bool; 2],
     projection: Projection,
     semantics: [super::AxisSemanticInputs; 2],
     standard: super::CoordinateLayoutInputs,
@@ -839,6 +840,7 @@ impl Layout {
             *extent = (*extent * 1024.0).ceil() / 1024.0;
         }
         Ok(AxisSystemPlan {
+            component_visible: [true; 2],
             projection: self.projection.clone(),
             semantics,
             standard,
