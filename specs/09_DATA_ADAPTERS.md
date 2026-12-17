@@ -497,17 +497,22 @@ rectangular Matrix. Each axis is an ordered nonempty selection unique by
 original key; a 1×1 rectangle is valid while the square still requires at least
 two variables. A key shared across axes is one variable: it is captured once and
 the same native `NumericValues` (values, validity, field key, source capture and
-slots) is reused on both axes. Inconsistent bindings with the same key remain a
+slots) is reused on both axes. Inconsistent bindings with the same key report a
 native binding conflict rather than becoming a diagonal by name. The Variables
-directory lists X variables followed by previously unseen Y variables, and
-each variable retains its declaring axis selection metadata and slot mapping
-`row * selected_width + column`; original slots, present/null validity,
-reversed/strided ndarray views, unselected fields and source-bound lifetimes
-follow the other wide bindings. Explicit selections and numeric-only discovery
-retain their `BindingSelector`; unused columns are not materialized, while `..`
-includes unsupported fields and fails as above. Empty or duplicate axis
-selections, missing/out-of-range selectors and unsupported selected dtypes fail
-at binding. `corner(bool)` forwards the native positional topology without
+directory lists X variables followed by previously unseen Y variables. Both
+axes retain their actual ordered selection sources, including independent
+selectors and original keys even when a key is shared, with slot mapping
+`row * selected_width + column`; display aliases and labels never replace those
+keys. Original slots, present/null validity, reversed/strided ndarray views,
+unselected fields, direct inputs and source-bound lifetimes follow the other
+wide bindings. Explicit selections and numeric-only discovery retain their
+`BindingSelector`; unused columns are not materialized, while `..` includes
+unsupported fields and fails as above. Empty or duplicate axis selections,
+conflicting shared keys, missing/out-of-range selectors and unsupported selected
+dtypes fail at binding. Full recipe capture and re-export retain both axis rules:
+`..` re-expands on a replacement with a new column width, explicit key/index
+order stays fixed, and shared fields reuse one capture without duplicate
+bindings. `corner(bool)` forwards the native positional topology without
 changing either axis order or key. `column_labels` addresses the unique
 variables in X-then-new-Y order, and `matrix_tick_format` /
 `NumericTarget::matrix_tick` address an original key on either axis (including a
