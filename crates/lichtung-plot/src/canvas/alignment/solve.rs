@@ -2,11 +2,67 @@
 
 use super::{
     alignment_add, alignment_decrease, alignment_filled, alignment_neg, alignment_sub,
-    alignment_vec, lp, AlignmentEdges, AlignmentMemberMetrics, Canvas, CanvasScope,
+    alignment_vec, lp, AlignedSpan, AlignmentEdges, AlignmentMemberMetrics, Canvas, CanvasScope,
     CenterComponentBinding, Error, MeasuredPlotPlan, PreparedAlignmentConstraints,
     PreparedCenterGroup, PreparedCenterSolveComponent,
 };
 use crate::layout::kernel::{FeedbackKind, FeedbackRound, FitKind, LayoutScalar, SpatialRounding};
+
+impl CanvasScope<'_, '_> {
+    /// Solve in the same absolute, upward-positive integer coordinates as
+    /// plot areas. Only participating owners need entries; no feedback
+    /// reserve is needed because the child has not been measured yet.
+    pub(in crate::canvas) fn aligned_allocations(
+        self,
+        horizontal: bool,
+        mut bounds: impl FnMut(usize) -> Result<(i64, i64, i64), Error>,
+    ) -> Result<Vec<AlignedSpan>, Error> {
+        let Some(constraints) = self
+            .canvas_topology()
+            .alignment_groups
+            .allocated
+            .iter()
+            .find(|axis| axis.horizontal == horizontal)
+        else {
+            return Ok(Vec::new());
+        };
+        let count = constraints.panels.len();
+        let mut metrics = alignment_vec(count, "Canvas allocated-box bounds")?;
+        for (position, panel) in constraints.panels.iter().enumerate() {
+            if position.is_multiple_of(128) {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::check()?;
+            let (low, high, minimum) = bounds(panel.index)?;
+            metrics.push(AlignmentMemberMetrics {
+                low,
+                high,
+                required: minimum.max(1),
+                body_after: high - low,
+                minimum,
+            });
+        }
+        let (left, right) = self
+            .canvas()
+            .solve_alignment_bounds(self, constraints, &metrics)?;
+        let mut solved = alignment_vec(count, "Canvas aligned allocations")?;
+        for (panel, original) in constraints.panels.iter().zip(metrics) {
+            crate::operation::check()?;
+            let (low, high) = (left[panel.left], right[panel.right]);
+            if low < original.low || high > original.high {
+                return Err(Error::Render(
+                    "Canvas aligned allocation exceeds the original panel".into(),
+                ));
+            }
+            solved.push(AlignedSpan {
+                index: panel.index,
+                low,
+                high,
+            });
+        }
+        Ok(solved)
+    }
+}
 
 impl Canvas {
     fn alignment_member_metrics(
@@ -73,16 +129,8 @@ impl Canvas {
         plans: &[Option<&MeasuredPlotPlan>],
         round: &mut FeedbackRound,
     ) -> Result<(), Error> {
-        for (axis, constraints) in scope
-            .canvas_topology()
-            .alignment_groups
-            .axes
-            .iter()
-            .enumerate()
-        {
-            if !constraints.panels.is_empty() {
-                self.apply_constrained_alignments(scope, plans, round, axis == 0, constraints)?;
-            }
+        for constraints in &scope.canvas_topology().alignment_groups.plot_areas {
+            self.apply_constrained_alignments(scope, plans, round, constraints)?;
         }
         Ok(())
     }
@@ -118,13 +166,10 @@ impl Canvas {
         scope: CanvasScope<'_, '_>,
         plans: &[Option<&MeasuredPlotPlan>],
         round: &mut FeedbackRound,
-        horizontal: bool,
         constraints: &PreparedAlignmentConstraints,
     ) -> Result<(), Error> {
+        let horizontal = constraints.horizontal;
         let count = constraints.panels.len();
-        if count == 0 {
-            return Ok(());
-        }
         let mut metrics = alignment_vec(count, "Canvas alignment member metrics")?;
         for panel in &constraints.panels {
             crate::operation::check()?;
@@ -136,45 +181,8 @@ impl Canvas {
                 panel.index,
             )?);
         }
-        let left_count = constraints.left_classes.len();
-        let right_count = constraints.right_classes.len();
-        let mut left_values =
-            alignment_filled(left_count, i64::MIN, "Canvas alignment left bounds")?;
-        let mut right_values =
-            alignment_filled(right_count, i64::MAX, "Canvas alignment right bounds")?;
-        for (position, panel) in constraints.panels.iter().enumerate() {
-            let member = &metrics[position];
-            left_values[panel.left] = left_values[panel.left].max(member.low);
-            right_values[panel.right] = right_values[panel.right].min(member.high);
-        }
-        self.check_constrained_alignment_widths(
-            scope,
-            horizontal,
-            constraints,
-            &metrics,
-            &left_values,
-            &right_values,
-            false,
-        )?;
-        if !constraints.center_components.is_empty() {
-            self.solve_center_alignment_classes(
-                scope,
-                horizontal,
-                constraints,
-                &metrics,
-                &mut left_values,
-                &mut right_values,
-            )?;
-            self.check_constrained_alignment_widths(
-                scope,
-                horizontal,
-                constraints,
-                &metrics,
-                &left_values,
-                &right_values,
-                true,
-            )?;
-        }
+        let (left_values, right_values) =
+            self.solve_alignment_bounds(scope, constraints, &metrics)?;
         let center_involved = !constraints.center_components.is_empty();
         for (position, panel) in constraints.panels.iter().enumerate() {
             crate::operation::check()?;
@@ -271,6 +279,55 @@ impl Canvas {
         Ok(())
     }
 
+    fn solve_alignment_bounds(
+        &self,
+        scope: CanvasScope<'_, '_>,
+        constraints: &PreparedAlignmentConstraints,
+        metrics: &[AlignmentMemberMetrics],
+    ) -> Result<(Vec<i64>, Vec<i64>), Error> {
+        let horizontal = constraints.horizontal;
+        let left_count = constraints.left_classes.len();
+        let right_count = constraints.right_classes.len();
+        let mut left_values =
+            alignment_filled(left_count, i64::MIN, "Canvas alignment left bounds")?;
+        let mut right_values =
+            alignment_filled(right_count, i64::MAX, "Canvas alignment right bounds")?;
+        for (position, panel) in constraints.panels.iter().enumerate() {
+            let member = &metrics[position];
+            left_values[panel.left] = left_values[panel.left].max(member.low);
+            right_values[panel.right] = right_values[panel.right].min(member.high);
+        }
+        self.check_constrained_alignment_widths(
+            scope,
+            horizontal,
+            constraints,
+            metrics,
+            &left_values,
+            &right_values,
+            false,
+        )?;
+        if !constraints.center_components.is_empty() {
+            self.solve_center_alignment_classes(
+                scope,
+                horizontal,
+                constraints,
+                metrics,
+                &mut left_values,
+                &mut right_values,
+            )?;
+            self.check_constrained_alignment_widths(
+                scope,
+                horizontal,
+                constraints,
+                metrics,
+                &left_values,
+                &right_values,
+                true,
+            )?;
+        }
+        Ok((left_values, right_values))
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "constrained width verification shares the prepared axis, metrics and solved endpoint bounds"
@@ -327,10 +384,17 @@ impl Canvas {
         let right_members = &constraints.right_classes[panel.right];
         let left_constrained = left_members.len() > 1;
         let right_constrained = right_members.len() > 1;
+        let centers = panel
+            .center
+            .filter(|_| center_involved)
+            .map_or(&[][..], |center| {
+                constraints.center_groups[center].members.as_slice()
+            });
         let mut involved = alignment_vec(
             left_members
                 .len()
                 .saturating_add(right_members.len())
+                .saturating_add(centers.len())
                 .saturating_add(1),
             "Canvas alignment failure members",
         )?;
@@ -347,13 +411,9 @@ impl Canvas {
                 involved.push(constraints.panels[member].index);
             }
         }
-        if center_involved {
-            if let Some(center) = panel.center {
-                for &member in &constraints.center_groups[center].members {
-                    crate::operation::check()?;
-                    involved.push(constraints.panels[member].index);
-                }
-            }
+        for &member in centers {
+            crate::operation::check()?;
+            involved.push(constraints.panels[member].index);
         }
         involved.sort_unstable();
         involved.dedup();
@@ -369,6 +429,7 @@ impl Canvas {
         } else {
             AlignmentEdges::Start
         };
+        let target = constraints.target.label();
         let direction = if center_involved {
             AlignmentEdges::Center.direction(horizontal)
         } else if left_constrained && right_constrained {
@@ -382,7 +443,7 @@ impl Canvas {
         };
         Ok(Error::Render(
             format!(
-                "Canvas {axis_name}-axis CSS {direction} plot-area alignment has no feasible hard minimum for participating panels [{}]: available span {:.3}px is smaller than required {:.3}px",
+                "Canvas {axis_name}-axis CSS {direction} {target} alignment has no feasible hard minimum for participating panels [{}]: available span {:.3}px is smaller than required {:.3}px",
                 labels.join(", "),
                 quanta_pixels(span),
                 quanta_pixels(required)
@@ -400,8 +461,15 @@ impl Canvas {
         conflict_panel: Option<usize>,
         detail: &str,
     ) -> Result<Error, Error> {
+        let extra = conflict_panel.map_or(0, |position| {
+            let panel = &constraints.panels[position];
+            constraints.left_classes[panel.left]
+                .len()
+                .saturating_add(constraints.right_classes[panel.right].len())
+                .saturating_add(1)
+        });
         let mut involved = alignment_vec(
-            center.members.len().saturating_add(8),
+            center.members.len().saturating_add(extra),
             "Canvas center alignment failure members",
         )?;
         for &member in &center.members {
@@ -424,10 +492,11 @@ impl Canvas {
         involved.dedup();
         let labels = self.alignment_failure_labels(scope, &involved)?;
         let axis_name = if horizontal { "x" } else { "y" };
+        let target = constraints.target.label();
         let direction = AlignmentEdges::Center.direction(horizontal);
         Ok(Error::Render(
             format!(
-                "Canvas {axis_name}-axis CSS {direction} plot-area alignment has no feasible hard minimum for participating panels [{}]: {detail}",
+                "Canvas {axis_name}-axis CSS {direction} {target} alignment has no feasible hard minimum for participating panels [{}]: {detail}",
                 labels.join(", ")
             )
             .into(),
@@ -906,10 +975,11 @@ impl Canvas {
         involved.dedup();
         let labels = self.alignment_failure_labels(scope, &involved)?;
         let axis_name = if horizontal { "x" } else { "y" };
+        let target = constraints.target.label();
         let direction = AlignmentEdges::Center.direction(horizontal);
         Ok(Error::Render(
             format!(
-                "Canvas {axis_name}-axis CSS {direction} plot-area alignment has no feasible hard minimum for participating panels [{}]: {detail}",
+                "Canvas {axis_name}-axis CSS {direction} {target} alignment has no feasible hard minimum for participating panels [{}]: {detail}",
                 labels.join(", ")
             )
             .into(),

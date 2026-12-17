@@ -136,7 +136,7 @@ pub mod style;
 pub type Drawing = Plot<kind::Drawing>;
 
 pub use builder::{InsetOptions, Plot};
-pub use canvas::{AlignmentEdges, AlignmentGroup, AlignmentOptions, Canvas};
+pub use canvas::{AlignmentBox, AlignmentEdges, AlignmentGroup, AlignmentOptions, Canvas};
 pub use elements::{Element, Layer};
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;

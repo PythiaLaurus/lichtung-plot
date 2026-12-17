@@ -1,7 +1,7 @@
 //! Canvas Grid tracks use the same quantized allocator as facet and TextPanel
 //! owners while keeping each Plot's theme and declared sparse coordinates.
 
-use super::{CanvasHeader, CanvasHeaderPlan, CanvasScope};
+use super::{alignment::AlignedSpan, CanvasHeader, CanvasHeaderPlan, CanvasScope};
 use crate::decorations::legend::discrete::scoped::{GuideAllocation, GuideUse};
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{self, FitOutcome, FitScope};
@@ -1389,6 +1389,41 @@ fn free_y_requirements<'a>(
     Ok(FitOutcome::Measured(reqs))
 }
 
+// Grid spans use absolute coordinates; LayoutRect uses content-relative
+// intervals. Solve together, writing free intervals back before their Y pass.
+// Keep the grid overrides sparse: tracks still own the original cell boxes.
+fn align_columns(
+    root: CanvasScope<'_, '_>,
+    origin: i64,
+    free: &mut [(i64, i64)],
+    free_hard: &[i64],
+    grid: impl Fn(usize) -> Result<(i64, i64, i64), Error>,
+) -> Result<Vec<AlignedSpan>, Error> {
+    let placements = &root.canvas().placements;
+    let mut aligned = root.aligned_allocations(true, |index| {
+        if let Some(order) = placements.free_order(index) {
+            let (left, right) = free[order];
+            Ok((
+                checked(i128::from(origin) + i128::from(left))?,
+                checked(i128::from(origin) + i128::from(right))?,
+                free_hard[order],
+            ))
+        } else {
+            grid(index)
+        }
+    })?;
+    aligned.retain(|span| {
+        if let Some(order) = placements.free_order(span.index) {
+            free[order] = (span.low - origin, span.high - origin);
+            false
+        } else {
+            true
+        }
+    });
+    // Preparation orders grid anchors by index, independently of paint order.
+    Ok(aligned)
+}
+
 fn free_boxes_from_intervals(
     content_left_q: i64,
     content_top_q: i64,
@@ -1768,6 +1803,46 @@ impl CanvasGridAssignment {
         }
     }
 
+    fn align_rows(
+        &mut self,
+        root: CanvasScope<'_, '_>,
+        request: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<(), Error> {
+        let aligned = root.aligned_allocations(false, |index| {
+            let rect = self.owner_rect(index).expect("filled alignment owner");
+            let minimum = if let Some(order) = root.canvas().placements.free_order(index) {
+                self.free_owner_minima()[order].1
+            } else {
+                self.owner_minima[index].map_or(0.0, |(_, h)| h)
+            };
+            // A wrapped paragraph can require more than its intrinsic
+            // single-line floor, even when the root has a fixed height.
+            let mut hard = required(minimum)?;
+            if let Some(text) = root.canvas().placements.text(index) {
+                hard = hard.max(required(super::text_panel::hard_height(
+                    text.as_ref(),
+                    rect.width(),
+                    request,
+                )?)?);
+            }
+            Ok((
+                nearest_spatial_quanta(rect.y0)?,
+                nearest_spatial_quanta(rect.y1)?,
+                hard,
+            ))
+        })?;
+        for AlignedSpan { index, low, high } in aligned {
+            let rect = if let Some(order) = root.canvas().placements.free_order(index) {
+                &mut self.free.as_mut().expect("assigned free panels").owners[order]
+            } else {
+                self.owners[index].as_mut().expect("assigned grid panel")
+            };
+            rect.y0 = pixels(low);
+            rect.y1 = pixels(high);
+        }
+        Ok(())
+    }
+
     pub(super) fn all_owners(&self) -> Result<std::borrow::Cow<'_, [Option<PixelRect>]>, Error> {
         let free_owners = self.free_owners();
         if free_owners.is_empty() {
@@ -1910,7 +1985,8 @@ pub(super) fn allocate(
             Phase::Complete,
             parity,
         )? {
-            FitOutcome::Measured(Measurement::Complete(assignment)) => {
+            FitOutcome::Measured(Measurement::Complete(mut assignment)) => {
+                assignment.align_rows(root, request)?;
                 FitOutcome::Measured(assignment)
             }
             FitOutcome::Miss(failure) => FitOutcome::Miss(failure),
@@ -2017,7 +2093,7 @@ fn measure_free_only(
         }
         Some(checked(span)?)
     };
-    let free_x = match allocate_free_axis(
+    let mut free_x = match allocate_free_axis(
         CutAxisKind::Columns,
         content_left_q,
         total_x,
@@ -2049,6 +2125,13 @@ fn measure_free_only(
             None,
         )));
     }
+    align_columns(
+        root,
+        content_left_q,
+        &mut free_x.intervals,
+        &prepared.hard_x,
+        |_| unreachable!("gridless Canvas"),
+    )?;
     let row_reqs = match free_y_requirements(
         placements,
         &prepared,
@@ -3032,7 +3115,8 @@ fn measure(
         );
     };
     let content_left_q = nearest_spatial_quanta(header_outer.x0)?;
-    let (prepared_free, free_x_alloc, grid_width, x_upper_max) = if placements.has_free_panels() {
+    let (prepared_free, mut free_x_alloc, grid_width, x_upper_max) = if placements.has_free_panels()
+    {
         let prepared =
             prepare_free_requirements(placements, root, round, request, content, parity)?;
         let column_reqs = free_x_requirements(placements, &prepared)?;
@@ -3109,6 +3193,29 @@ fn measure(
             x_upper_max,
         )));
     }
+    let aligned = align_columns(
+        root,
+        content_left_q,
+        free_x_alloc
+            .as_mut()
+            .map_or(&mut [], |x| x.intervals.as_mut_slice()),
+        prepared_free.as_ref().map_or(&[], |p| p.hard_x.as_slice()),
+        |index| {
+            let span = placements.footprint(index).expect("aligned grid anchor");
+            let last = span.column + span.column_span - 1;
+            Ok((
+                x_positions[span.column],
+                checked(i128::from(x_positions[last]) + i128::from(columns[last]))?,
+                required(owner_minima[index].map_or(0.0, |(w, _)| w))?,
+            ))
+        },
+    )?;
+    let aligned_x = |index| {
+        aligned
+            .binary_search_by_key(&index, |span| span.index)
+            .ok()
+            .map(|pos| (aligned[pos].low, aligned[pos].high))
+    };
     let HeaderBands {
         column_plans,
         row_title_plans,
@@ -3139,10 +3246,14 @@ fn measure(
             let footprint = placements.footprint(index).expect("height owner");
             let end_column = footprint.column + footprint.column_span - 1;
             let end_row = footprint.row + footprint.row_span - 1;
-            let width = pixels(checked(
-                i128::from(x_positions[end_column]) + i128::from(columns[end_column])
-                    - i128::from(x_positions[footprint.column]),
-            )?);
+            let width = if let Some((left, right)) = aligned_x(index) {
+                pixels(right - left)
+            } else {
+                pixels(checked(
+                    i128::from(x_positions[end_column]) + i128::from(columns[end_column])
+                        - i128::from(x_positions[footprint.column]),
+                )?)
+            };
             let height = if let Some((guide, theme)) = guide {
                 match guide.measure(width, None, &theme)? {
                     FitOutcome::Measured(legend) => legend.allocation_height(),
@@ -3480,8 +3591,16 @@ fn measure(
 
     for (row, _) in row_insets.iter().enumerate() {
         for (column, _) in column_insets.iter().enumerate() {
-            let footprint = placements.footprint(row * columns.len() + column);
-            assigned.push(footprint.map(|footprint| tracks.owner(footprint)));
+            let index = row * columns.len() + column;
+            let footprint = placements.footprint(index);
+            assigned.push(footprint.map(|footprint| {
+                let mut rect = tracks.owner(footprint);
+                if let Some((left, right)) = aligned_x(index) {
+                    rect.x0 = pixels(left);
+                    rect.x1 = pixels(right);
+                }
+                rect
+            }));
             if content.is_some() {
                 content_insets.push(footprint.map_or([0; 4], |footprint| {
                     [

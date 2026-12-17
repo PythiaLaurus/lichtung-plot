@@ -2804,16 +2804,19 @@ Canvas level. `Canvas::align_with(AxisRef, panels, AlignmentOptions)` accepts
 the exact implemented layout options `AlignmentEdges::Both`, `Start`, `End`
 and `Center`. `Start` means the physical CSS left edge for X or CSS top edge
 for Y; `End` means the physical CSS right edge for X or the CSS bottom edge
-for Y; `Center` aligns the physical midpoint of the actual plot area. These
-CSS directions never follow `x_reversed` or `y_reversed` scientific axis
-direction. `AlignmentOptions::both/start/end/center/edges` construct options;
-`get_edges()` and `AlignmentGroup::options()`/`edges()` read them back.
-Allocation-box alignment and text-baseline alignment are future work and are
-not exposed as placeholder options.
+for Y; `Center` aligns the physical midpoint of the selected box. CSS
+directions never follow `x_reversed` or `y_reversed` scientific axis direction.
+Rust `AlignmentOptions::new/both/start/end/center/edges` select
+`AlignmentBox::PlotArea`; `AlignmentOptions::allocated(edges)` selects
+`AlignmentBox::Allocated`. Options expose `get_box()` and `get_edges()`;
+groups expose `get_box()`, `options()` and `edges()`.
 
-Only primary `AxisRef::X` and `AxisRef::Y` are accepted; secondary or
-floating axes, non-Plot members, covered or vacant cells, non-direct paths, and
-Matrix or Marginal Plots reject statically. `place_alignment` and
+Only primary `AxisRef::X` and `AxisRef::Y` are accepted. Both targets require
+direct filled grid anchors or free panels on this level. Covered, vacant,
+reserved and cross-level selections reject statically. `PlotArea` additionally
+requires a Plot exposing one direct scientific area, excluding Matrix and
+Marginal. `Allocated` also admits non-Plot content, including text, elements,
+axes, images and nested Canvases. `place_alignment` and
 `place_alignment_with` append declarations in place with validation and
 fallible COW preparation before mutation; consuming `align`/`align_with`
 return the updated Canvas. Direct anchors resolve by coordinate, canonical path
@@ -2824,7 +2827,7 @@ panels preserves alignment identity and options, while removing or replacing
 an aligned free or grid member rejects before commit like `range_group`
 dependencies; editing independent non-members remains allowed. `alignments()`
 borrows the declared `AlignmentGroup` values (`axis()`,
-`options()`/`edges()`, and canonical direct `panels()`) in declaration
+`options()`/`get_box()`/`edges()`, and canonical direct `panels()`) in declaration
 order, retaining repeated declarations and member input order.
 `clear_alignments()`/`clear_alignments_in_place()` clear all declarations;
 `clear_alignment(axis)`/`clear_alignment_in_place(axis)` return an error for
@@ -2835,7 +2838,21 @@ transforms and labels. Grid cells, spanning owners and free panels participate;
 each nested Canvas level resolves its own local declarations, and repeated
 mounts or equal local names remain isolated.
 
-Overlapping declarations on one axis apply simultaneously during preparation.
+For `Allocated`, the outer limits are the actual unaligned owner span after
+track allocation (including a spanning anchor's interior gaps) or the resolved
+free `LayoutRect` inside the current parent content box. Solve X in common
+layout coordinates before measuring height at the assigned width. Solve Y
+inside the assigned rows and free intervals, including wrapped text's hard
+height at the solved width. Each result is a positive subinterval of its
+original allocation, subject to that owner's hard minimum. The declaration
+and grid cells stay intact. Normal child fit rules still apply; alignment
+does not introduce scaling. The resulting box drives child layout, nested origins,
+painting, clipping, picking and `RectRef::panel`; grid cell reports retain
+the track boxes. Solve afresh for each occurrence and assignment, without
+extra feedback rounds or trial renders. `PlotArea` uses the real areas
+measured **inside** these boxes, regardless of declaration order.
+
+Overlapping declarations on one axis and target apply simultaneously.
 Same physical edge constraints merge transitively into deterministic left/low
 and right/high equivalence classes; center constraints form midpoint classes.
 Center classes sharing an edge class-pair merge transitively, while distinct
@@ -2849,12 +2866,14 @@ declarations on shared members
 compose their physical edge and center constraints together: a single-edge
 declaration never silently forces the opposite edge, while a both-edge
 declaration plus a center or single-edge overlap enforces every declared
-relation. Each class uses members' actual plot-area intervals adjusted by
-current-round pending axis-gutter and owned-ink feedback, so results are
-independent of declaration order. Prepared graph components, class bounds and
-reserve vectors are built with fallible exact reservations and cancellation
-checks; solving and feedback allocate only linear local scratch or reuse
-per-axis scratch, never scan all panels per center class. Members receive only
+relation. Class ordering follows canonical anchor identity, including stable
+free-panel IDs, independently of paint order. Prepared graphs, class bounds
+and reserves use fallible exact reservations and cancellation checks. Edge
+classes and isolated centers use linear scratch, without scanning all panels
+per center class. Only coupled multi-center components need a local tableau.
+
+`PlotArea` uses members' actual scientific intervals adjusted by current-round
+pending axis-gutter and owned-ink feedback. Plot members receive only
 nonnegative additional alignment reserves through `SharedAlignment` feedback
 at their direct plot owner; X and Y declarations compose and existing
 `range_group` scientific domain and gutter behavior is unchanged. Center
@@ -2867,11 +2886,11 @@ search. Hard body minima are checked against actual additional insets and are
 never compressed. If no feasible common range or hard-minimum width exists,
 layout returns a `Render` failure naming the actual participating members of
 the conflicting alignment constraint and its physical CSS direction
-(left/right/top/bottom/center/both) plus axis. Plot-area border equality is
-checked in canonical 1/1024 CSS-pixel layout quanta; component rails keep their
+(left/right/top/bottom/center/both) plus axis and box. Both targets use
+canonical 1/1024 CSS-pixel layout quanta; component rails keep their
 hard edge-track allocation outside the aligned plot area within the panel's
-real allocated span. Alignment uses the existing feedback rounds without
-rerendering trial widths or invoking extra callbacks, and absent alignments
+real allocated span. Alignment uses the existing eight-round feedback limit
+without rerendering trial widths or invoking extra callbacks, and absent alignments
 leave default geometry unchanged. `Full` and `Layout` recipe capture explicitly
 reject nonempty alignment declarations instead of dropping them.
 
@@ -3012,7 +3031,7 @@ rectangle, current order and untouched siblings, but assigns a new mount
 identity so references to the old content fail while frozen outputs remain
 unchanged. Removing or replacing a free panel that still backs an explicit
 borrowed axis or `GridLines` source, routed or shared legend reference, range
-group, plot-area alignment group, scale group, floating reserved-slot placement (including its live
+group, alignment group, scale group, floating reserved-slot placement (including its live
 `ElementRef` source or `projection_from` panel path), or another panel's live
 reference rejects before commit without redrawing or invoking user callbacks;
 frozen `DrawnElement` sources and references rooted in another declaration do
