@@ -12,12 +12,15 @@ use crate::layout::{ComponentAddress, DisplayTick, PanelPath, PixelRect, RootReq
 use crate::numeric::context::OwnerInfo;
 use crate::numeric::source::NumericBinding;
 use crate::orchestrator::registration::PlotRegistration;
+use crate::orchestrator::root::BorrowedAxisTarget;
 use crate::text::TextRequestContext;
 use crate::{Error, Result};
 
 pub(crate) struct AxisRail {
     pub(super) source: Arc<AxisSource>,
-    pub(super) categories: Vec<DisplayTick>,
+    categories: Vec<DisplayTick>,
+    pub(super) target: Option<BorrowedAxisTarget>,
+    secondary: Option<Box<crate::theme::ResolvedTheme>>,
     owner: OwnerInfo,
     plot: ComponentAddress,
     address: ComponentAddress,
@@ -37,7 +40,12 @@ impl AxisRail {
         index: usize,
         cell: &ComponentAddress,
         sizing: RootRequest,
+        target: Option<(BorrowedAxisTarget, &PlotRegistration<'_>)>,
     ) -> Result<Self> {
+        let secondary = match target {
+            Some((_, supplier)) => source.secondary_rail_theme(supplier)?,
+            None => None,
+        };
         let mut owner = registered.scope.numeric_owner.try_copy()?;
         owner.component_rail = Some(
             u32::try_from(index).map_err(|_| Error::Render("axis rail index overflowed".into()))?,
@@ -45,7 +53,13 @@ impl AxisRail {
         owner.plot_occurrence = Some(registered.scope.id.slot);
         Ok(Self {
             source: Arc::clone(source),
-            categories: source.category_ticks(None)?,
+            categories: if target.is_some() {
+                Vec::new()
+            } else {
+                source.category_ticks(None)?
+            },
+            target: target.map(|(target, _)| target),
+            secondary,
             owner,
             plot: registered.scope.address.clone(),
             address: source.address(cell)?,
@@ -62,11 +76,67 @@ impl AxisRail {
         }
     }
 
+    pub(super) fn census(
+        &self,
+        plots: &[PlotRegistration<'_>],
+        cell: &ComponentAddress,
+        request: &TextRequestContext<'_, '_>,
+        requirements: &mut Vec<crate::layout::PreparedTextRequirement>,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> Result<()> {
+        if let Some(target) = self.target {
+            let supplier = &plots[target.source_slot];
+            self.source.census_borrowed(
+                cell,
+                &TextRequestContext::new(
+                    self.secondary.as_deref().unwrap_or(&supplier.appearance),
+                    request.text,
+                ),
+                supplier,
+                target.side,
+                requirements,
+                stage,
+            )
+        } else {
+            self.source
+                .census(cell, request, &self.categories, requirements, stage)
+        }
+    }
+
     pub(super) fn prepare(
         &self,
+        plots: &[PlotRegistration<'_>],
         request: &TextRequestContext<'_, '_>,
         operation: &OperationContext,
     ) -> Result<()> {
+        let metrics = if let Some(target) = self.target {
+            let supplier = &plots[target.source_slot];
+            let axis = self.source.borrowed_intrinsics(
+                &TextRequestContext::new(
+                    self.secondary.as_deref().unwrap_or(&supplier.appearance),
+                    request.text,
+                ),
+                supplier,
+                target.side,
+                self.sizing,
+            )?;
+            RulerMetrics {
+                axis,
+                ends: [0.; 2],
+            }
+        } else {
+            self.independent_metrics(request, operation)?
+        };
+        self.intrinsic
+            .set(metrics)
+            .map_err(|_| Error::Render("axis rail intrinsics were already prepared".into()))
+    }
+
+    fn independent_metrics(
+        &self,
+        request: &TextRequestContext<'_, '_>,
+        operation: &OperationContext,
+    ) -> Result<RulerMetrics> {
         let mut intrinsic = self.source.intrinsics_for_owner(
             request,
             &self.categories,
@@ -92,12 +162,10 @@ impl AxisRail {
                 ends = span.ends;
             }
         }
-        self.intrinsic
-            .set(RulerMetrics {
-                axis: intrinsic,
-                ends,
-            })
-            .map_err(|_| Error::Render("axis rail intrinsics were already prepared".into()))
+        Ok(RulerMetrics {
+            axis: intrinsic,
+            ends,
+        })
     }
 
     fn intrinsic(&self) -> &RulerMetrics {
@@ -168,6 +236,7 @@ impl AxisRail {
         track: PixelRect,
         area: PixelRect,
         owner: &PanelPath,
+        supplier: &crate::spec::PlotRenderResult,
         request: &TextRequestContext<'_, '_>,
         operation: &OperationContext,
         scope: &FitScope,
@@ -177,15 +246,32 @@ impl AxisRail {
         round.begin_owner(&self.address)?;
         round.observe_box(track)?;
         let panel = self.panel(track, area, round);
-        let plan = match fit::outcome(self.source.measure_standalone(
-            panel,
-            self.intrinsic().axis.range,
-            &self.categories,
-            request,
-            self.binding(operation),
-            owner,
-            scope,
-        ))? {
+        let outcome = if let Some(target) = self.target {
+            let request = TextRequestContext {
+                theme: self.secondary.as_deref().unwrap_or(request.theme),
+                ..*request
+            };
+            self.source.plan_borrowed(
+                &request,
+                operation,
+                owner,
+                panel,
+                supplier,
+                target.side,
+                scope,
+            )?
+        } else {
+            fit::outcome(self.source.measure_standalone(
+                panel,
+                self.intrinsic().axis.range,
+                &self.categories,
+                request,
+                self.binding(operation),
+                owner,
+                scope,
+            ))?
+        };
+        let plan = match outcome {
             FitOutcome::Measured(Some(plan)) => plan,
             FitOutcome::Measured(None) => return Ok(FitOutcome::Measured(None)),
             FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),

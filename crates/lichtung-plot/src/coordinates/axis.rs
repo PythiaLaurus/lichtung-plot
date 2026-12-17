@@ -253,7 +253,9 @@ impl Axis {
     /// Resolution runs on each Canvas layout, so the source panel may be placed later
     /// or replaced. Borrowing reuses the source's selected domain, scale, direction,
     /// breaks, units, title, and major/minor ticks without removing or altering the
-    /// supplier's own axis.
+    /// supplier's own axis. When attached through [`Plot::component`](crate::Plot::component),
+    /// the empty path borrows from that Plot itself. Other paths start at
+    /// the Canvas level containing the Plot.
     #[must_use]
     pub fn from_panel(path: impl Into<PanelPath>, axis: AxisRef) -> Self {
         let side = match &axis {

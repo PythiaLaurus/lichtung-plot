@@ -4,6 +4,8 @@ pub(crate) struct PlotScopePolicy {
     pub(crate) labels: crate::formatting::Labels,
     pub(crate) significance_indices: Vec<usize>,
     pub(crate) axis_text: AxisTextVisibility,
+    /// Supplier occurrences in borrowed rail declaration order.
+    pub(crate) rail_targets: Box<[crate::orchestrator::root::BorrowedAxisTarget]>,
     pub(crate) borrowed_axes: [bool; 2],
     pub(crate) borrowed_secondary_axes: Vec<(crate::coordinates::AxisSide, usize)>,
     pub(crate) replace_default_grid: [bool; 2],
@@ -66,6 +68,7 @@ impl PlotScopePolicy {
                 tick_labels: [true; 2],
                 titles: [!source.has_facets(); 2],
             },
+            rail_targets: Box::default(),
             borrowed_axes: [false; 2],
             borrowed_secondary_axes: Vec::new(),
             replace_default_grid: [false; 2],
