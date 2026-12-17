@@ -70,29 +70,29 @@ impl PanelStore {
         &'a self,
         reference: &ElementRef,
     ) -> impl Iterator<Item = &'a pyo3::Py<callbacks::CallbackHolder>> {
-        let slot = reference.layer_slot();
-        let primary = slot == Some(LayerSlot::Primary) && reference.role() == ElementRole::Layer;
-        self.by_panel
-            .get(reference.declaration().panel())
-            .into_iter()
+        use ElementRootSlot as Key;
+        // Resolve only the keys this declaration can own. Scanning every
+        // callback-bearing sibling here makes reading a whole plot quadratic.
+        let slots = self.by_panel.get(reference.declaration().panel());
+        let keys = match reference.layer_slot() {
+            None => [Some(Key::Direct), Some(Key::Projection), None, None],
+            Some(LayerSlot::Primary) if reference.role() == ElementRole::Layer => {
+                Key::PRIMARY.map(Some)
+            }
+            Some(slot) => [
+                Some(Key::PointColor(slot)),
+                Some(Key::Extra(slot)),
+                match slot {
+                    LayerSlot::Added(id) => Some(Key::LayerExtra(id)),
+                    _ => None,
+                },
+                None,
+            ],
+        };
+        keys.into_iter()
             .flatten()
-            .filter(move |(source, _)| {
-                if primary {
-                    return source.is_primary();
-                }
-                match (source, slot) {
-                    (ElementRootSlot::Direct | ElementRootSlot::Projection, None) => true,
-                    (
-                        ElementRootSlot::PointColor(owner) | ElementRootSlot::Extra(owner),
-                        Some(slot),
-                    ) => *owner == slot,
-                    (ElementRootSlot::LayerExtra(owner), Some(LayerSlot::Added(slot))) => {
-                        *owner == slot
-                    }
-                    _ => false,
-                }
-            })
-            .flat_map(|(_, index)| &self.entries[*index].roots)
+            .filter_map(move |key| slots?.get(&key))
+            .flat_map(|index| &self.entries[*index].roots)
     }
 }
 

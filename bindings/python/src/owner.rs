@@ -88,15 +88,12 @@ pub(crate) enum ElementRootSlot {
 }
 
 impl ElementRootSlot {
-    fn is_primary(self) -> bool {
-        matches!(
-            self,
-            Self::PointColor(LayerSlot::Primary)
-                | Self::Extra(LayerSlot::Primary)
-                | Self::PrimaryMarks
-                | Self::PrimaryProjection
-        )
-    }
+    const PRIMARY: [Self; 4] = [
+        Self::PointColor(LayerSlot::Primary),
+        Self::Extra(LayerSlot::Primary),
+        Self::PrimaryMarks,
+        Self::PrimaryProjection,
+    ];
 
     fn is_projection(self) -> bool {
         matches!(self, Self::PrimaryProjection | Self::Projection)
@@ -1133,7 +1130,9 @@ impl PlotScopeRoots {
             _ => None,
         };
         self.fixed_groups()
-            .filter_map(move |(key, roots)| (primary && key.is_primary()).then_some(roots))
+            .filter_map(move |(key, roots)| {
+                (primary && ElementRootSlot::PRIMARY.contains(&key)).then_some(roots)
+            })
             .chain(added.and_then(|id| self.layer_extra.get(&id)))
             .chain(added.and_then(|id| self.layer_point_color.get(&id)))
             .chain(
