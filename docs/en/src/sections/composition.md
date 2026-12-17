@@ -83,6 +83,18 @@ uses its largest visible span after scaling, excluding breaks. `ByYSpan`
 does the same for rows and `ByBoth` applies both. The layout reserves space
 for labels and minimum panel sizes first.
 
+Use `Plot::facet_map(spec, inputs, draw)?` to build a panel from the rows
+of each group. For a portable draw, start with `PanelDraw::recipe(&pair)`
+and bind the inner plot's inputs, for example `.bind("x", PanelRole::X)?`
+and `.bind("y", PanelRole::Y)?`. With `.facet_margins(["site"])?`, a
+subtotal uses the original rows across sites, even when group sizes differ.
+
+A Full recipe stores this rule in `faceted.map`. Change the measurement
+selector in `faceted.map.inputs.fields` and rebuild to recompute both the
+panels and their subtotals. Edits follow the original keys through reordering.
+For a function draw, use the rendered output; a Full recipe cannot store
+the function.
+
 For independently authored plots, `Plot::facet_series` returns a `Faceted`
 root with the same ordering rules. Use `Canvas` to arrange plots, text and
 other components. Matrix and Marginal have their own scientific layouts.

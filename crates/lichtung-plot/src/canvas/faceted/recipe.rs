@@ -7,6 +7,7 @@ use std::{collections::HashSet, path::Path};
 use toml_edit::{InlineTable, Item, Value};
 
 use super::{
+    mapping::recipe as mapped,
     order::{self, Side},
     FacetLayout, Faceted, PanelEdits,
 };
@@ -94,12 +95,12 @@ struct EmptyPanel {
 
 fn read_empty_panels(
     item: &Item,
-    panels: &[Panel],
+    panels: Option<&[Panel]>,
     mut seen: HashSet<FacetCell>,
 ) -> Result<Vec<EmptyPanel>> {
     let mut rows = HashSet::new();
     let mut columns = HashSet::new();
-    for panel in panels {
+    for panel in panels.into_iter().flatten() {
         operation::check()?;
         let (r, c) = panel.cell.grid_levels().expect("grid key");
         rows.insert(r);
@@ -110,7 +111,7 @@ fn read_empty_panels(
         let cell: FacetCell = field(fields, "facet", None)?;
         if !cell
             .grid_levels()
-            .is_some_and(|(r, c)| rows.contains(r) && columns.contains(c))
+            .is_some_and(|(r, c)| panels.is_none() || rows.contains(r) && columns.contains(c))
             || !seen.insert(cell.try_copy()?)
         {
             return Err(invalid(format!(
@@ -159,7 +160,8 @@ const FIELDS: &[grammar::Field] = &[
     grammar::optional::<RootRequest>("size"),
     grammar::optional::<Theme>("theme"),
     grammar::optional::<Theme>("default_theme"),
-    grammar::custom("panels", true, |ctx| {
+    grammar::custom("map", false, mapped::Blueprint::schema),
+    grammar::custom("panels", false, |ctx| {
         grammar::with(
             grammar::array(grammar::record(ctx, PANEL)),
             serde_json::json!({"minItems":1}),
@@ -168,7 +170,12 @@ const FIELDS: &[grammar::Field] = &[
 ];
 
 pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
-    ctx.named("Faceted", |ctx| grammar::record(ctx, FIELDS))
+    ctx.named("Faceted", |ctx| {
+        grammar::with(
+            grammar::record(ctx, FIELDS),
+            serde_json::json!({"oneOf":[{"required":["panels"]},{"required":["map"]}]}),
+        )
+    })
 }
 
 struct Panel {
@@ -177,10 +184,20 @@ struct Panel {
     edits: PanelEdits,
 }
 
+enum Source {
+    Panels(Vec<Panel>),
+    Mapped(Box<mapped::Blueprint>),
+}
+
+enum Order {
+    Explicit(FacetOrder),
+    Bound(Vec<FacetKey>),
+}
+
 pub(crate) struct Blueprint {
     layout: FacetLayout,
-    rows: Option<FacetOrder>,
-    columns: Option<FacetOrder>,
+    rows: Option<Order>,
+    columns: Option<Order>,
     scales: FacetScales,
     axes: FacetAxes,
     space: FacetSpace,
@@ -191,7 +208,7 @@ pub(crate) struct Blueprint {
     size: RootRequest,
     theme: Option<Theme>,
     default_theme: Option<Theme>,
-    panels: Vec<Panel>,
+    source: Source,
 }
 
 impl Blueprint {
@@ -204,60 +221,35 @@ impl Blueprint {
             return Err(invalid("Faceted requires full scope"));
         }
         let layout = field(fields, "layout", None)?;
-        let mut seen = HashSet::new();
-        let items = fields
-            .get("panels")
-            .ok_or_else(|| invalid("missing faceted.panels"))?;
-        let panels = collect_source(array_items(items)?.enumerate().map(|(index, item)| {
-            let path = format!("faceted.panels[{index}]");
-            let panel = grammar::record_fields(item, PANEL).map_err(|e| e.with_prefix(&path))?;
-            let cell: FacetCell = field(panel, "facet", None).map_err(|e| e.with_prefix(&path))?;
-            if (layout == FacetLayout::Grid) != cell.grid_levels().is_some() {
-                return Err(invalid(format!(
-                    "{path}: facet {cell:?} does not match {layout:?} layout"
-                )));
-            }
-            if !seen.insert(cell.clone()) {
-                return Err(invalid(format!("{path}: duplicate facet {cell:?}")));
-            }
-            let plot = PlotBlueprint::read(
-                panel
-                    .get("plot")
-                    .ok_or_else(|| invalid(format!("{path}.plot is required")))?,
-                &format!("{path}.plot"),
-                fallback,
-                inputs,
-            )?;
-            let mut edits = PanelEdits {
-                axes: field(panel, "parent_axes", Some(0))?,
-                theme: field(panel, "parent_theme", Some(false))?,
-                annotation_slots: field(panel, "parent_annotations", Some(Vec::new()))?,
-            };
-            edits.annotation_slots.sort_unstable();
-            if edits
-                .annotation_slots
-                .windows(2)
-                .any(|pair| pair[0] == pair[1])
-            {
-                return Err(invalid(format!(
-                    "{path}: duplicate parent_annotations slot"
-                )));
-            }
-            Ok(Panel { cell, plot, edits })
-        }))?;
-        if panels.is_empty() {
-            return Err(invalid("faceted.panels requires at least one plot"));
-        }
+        let (source, seen) = match (fields.get("panels"), fields.get("map")) {
+            (Some(items), None) => read_panels(layout, items, fallback, inputs)?,
+            (None, Some(item)) => (
+                Source::Mapped(Box::new(mapped::Blueprint::read(
+                    item, layout, fallback, inputs,
+                )?)),
+                HashSet::new(),
+            ),
+            _ => return Err(invalid("faceted requires exactly one of panels or map")),
+        };
+        let panels = match &source {
+            Source::Panels(panels) => Some(panels.as_slice()),
+            Source::Mapped(_) => None,
+        };
         let order = |name: &str, side| {
             fields
                 .get(name)
                 .map(|item| {
-                    order::resolve(
-                        layout,
-                        side,
-                        panels.iter().map(|panel| &panel.cell),
-                        array_items(item)?.map(|key| FacetKey::decode(key, None)),
-                    )
+                    let keys = array_items(item)?.map(|key| FacetKey::decode(key, None));
+                    if let Some(panels) = panels {
+                        order::resolve(layout, side, panels.iter().map(|panel| &panel.cell), keys)
+                            .map(Order::Explicit)
+                    } else {
+                        let keys = collect_source(keys)?;
+                        if keys.is_empty() {
+                            return Err(invalid(format!("{name} cannot be empty")));
+                        }
+                        Ok(Order::Bound(keys))
+                    }
                 })
                 .transpose()
         };
@@ -265,7 +257,7 @@ impl Blueprint {
         let empty_panels = match fields.get("empty_panels") {
             None => Vec::new(),
             Some(item) if layout == FacetLayout::Grid && empty == FacetEmpty::Keep => {
-                read_empty_panels(item, &panels, seen)?
+                read_empty_panels(item, panels, seen)?
             }
             Some(_) => {
                 return Err(invalid(
@@ -279,7 +271,7 @@ impl Blueprint {
             empty_panels,
             rows: order("row_order", Side::Row)?,
             columns: order("column_order", Side::Column)?,
-            panels,
+            source,
             scales: field(fields, "scales", Some(FacetScales::Fixed))?,
             axes: field(fields, "axes", Some(FacetAxes::All))?,
             space: field(fields, "space", Some(FacetSpace::Equal))?,
@@ -296,33 +288,31 @@ impl Blueprint {
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<Faceted> {
-        let mut owners = Vec::new();
-        let plots = collect_source(self.panels.into_iter().enumerate().map(|(index, panel)| {
-            let Panel { cell, plot, edits } = panel;
-            let source = plot
-                .build_mounted_description(resolver, Some(&cell))
-                .and_then(|source| {
-                    edits.validate(&source, &cell)?;
-                    Ok(source)
-                })
-                .map_err(|e| e.with_prefix(&format!("faceted.panels[{index}] {cell:?}")))?;
-            if edits.axes != 0 || edits.theme || !edits.annotation_slots.is_empty() {
-                owners.push((index, edits));
-            }
-            Ok((
-                cell,
-                Plot::<crate::kind::Any>::from_recipe_description(source),
-            ))
-        }))?;
-        let mut root = Plot::facet_series(plots, self.layout)?
-            .facet_axes(self.axes)
-            .facet_space(self.space)
-            .facet_empty(self.empty)?
-            .legend_policy(self.legend_policy)
-            .legend_composition(self.legend_composition)
-            .theme(self.theme)
-            .default_theme(self.default_theme);
+        let mut root = match self.source {
+            Source::Panels(panels) => build_panels(self.layout, panels, resolver)?,
+            Source::Mapped(map) => map.build(self.layout, resolver)?,
+        }
+        .facet_axes(self.axes)
+        .facet_space(self.space)
+        .facet_empty(self.empty)?
+        .legend_policy(self.legend_policy)
+        .legend_composition(self.legend_composition)
+        .theme(self.theme)
+        .default_theme(self.default_theme);
         root.canvas.root_size = self.size;
+        if !self.empty_panels.is_empty() {
+            let levels = super::empty::Levels::new(&root.canvas.placements)?;
+            for panel in &self.empty_panels {
+                if levels.slot(&panel.cell).is_none()
+                    || root.positions().slots.contains_key(&panel.cell)
+                {
+                    return Err(invalid(format!(
+                        "faceted.empty_panels: absent or occupied crossing {:?}",
+                        panel.cell
+                    )));
+                }
+            }
+        }
         for panel in self.empty_panels {
             root.edit_empty(panel.cell, |edit| {
                 edit.theme = panel.theme.map(std::sync::Arc::new);
@@ -332,15 +322,101 @@ impl Blueprint {
                 Ok(())
             })?;
         }
-        for (ordinal, edits) in owners {
-            let index = root.positions().authored[ordinal];
-            root.edit_at(index, |_, owner| *owner = edits);
-        }
         if self.scales != root.scales {
             root = root.facet_scales(self.scales)?;
         }
-        root.apply_orders(self.rows, self.columns)
+        let resolve = |item: Option<Order>, side| {
+            item.map(|entry| match entry {
+                Order::Explicit(order) => Ok(order),
+                Order::Bound(keys) => root.resolve_order(side, keys),
+            })
+            .transpose()
+        };
+        let rows = resolve(self.rows, Side::Row)?;
+        let columns = resolve(self.columns, Side::Column)?;
+        root.apply_orders(rows, columns)
     }
+}
+
+fn read_panels(
+    layout: FacetLayout,
+    items: &Item,
+    fallback: Option<&str>,
+    inputs: &mut Inputs,
+) -> Result<(Source, HashSet<FacetCell>)> {
+    let mut seen = HashSet::new();
+    let panels = collect_source(array_items(items)?.enumerate().map(|(index, item)| {
+        let path = format!("faceted.panels[{index}]");
+        let panel = grammar::record_fields(item, PANEL).map_err(|e| e.with_prefix(&path))?;
+        let cell: FacetCell = field(panel, "facet", None).map_err(|e| e.with_prefix(&path))?;
+        if (layout == FacetLayout::Grid) != cell.grid_levels().is_some() {
+            return Err(invalid(format!(
+                "{path}: facet {cell:?} does not match {layout:?} layout"
+            )));
+        }
+        if !seen.insert(cell.clone()) {
+            return Err(invalid(format!("{path}: duplicate facet {cell:?}")));
+        }
+        let plot = PlotBlueprint::read(
+            panel
+                .get("plot")
+                .ok_or_else(|| invalid(format!("{path}.plot is required")))?,
+            &format!("{path}.plot"),
+            fallback,
+            inputs,
+        )?;
+        let mut edits = PanelEdits {
+            axes: field(panel, "parent_axes", Some(0))?,
+            theme: field(panel, "parent_theme", Some(false))?,
+            annotation_slots: field(panel, "parent_annotations", Some(Vec::new()))?,
+        };
+        edits.annotation_slots.sort_unstable();
+        if edits
+            .annotation_slots
+            .windows(2)
+            .any(|pair| pair[0] == pair[1])
+        {
+            return Err(invalid(format!(
+                "{path}: duplicate parent_annotations slot"
+            )));
+        }
+        Ok(Panel { cell, plot, edits })
+    }))?;
+    if panels.is_empty() {
+        return Err(invalid("faceted.panels requires at least one plot"));
+    }
+    Ok((Source::Panels(panels), seen))
+}
+
+fn build_panels(
+    layout: FacetLayout,
+    panels: Vec<Panel>,
+    resolver: &mut Resolver<'_>,
+) -> Result<Faceted> {
+    let mut owners = Vec::new();
+    let plots = collect_source(panels.into_iter().enumerate().map(|(index, panel)| {
+        let Panel { cell, plot, edits } = panel;
+        let source = plot
+            .build_mounted_description(resolver, Some(&cell))
+            .and_then(|source| {
+                edits.validate(&source, &cell)?;
+                Ok(source)
+            })
+            .map_err(|e| e.with_prefix(&format!("faceted.panels[{index}] {cell:?}")))?;
+        if edits.axes != 0 || edits.theme || !edits.annotation_slots.is_empty() {
+            owners.push((index, edits));
+        }
+        Ok((
+            cell,
+            Plot::<crate::kind::Any>::from_recipe_description(source),
+        ))
+    }))?;
+    let mut root = Plot::facet_series(plots, layout)?;
+    for (ordinal, edits) in owners {
+        let index = root.positions().authored[ordinal];
+        root.edit_at(index, |_, owner| *owner = edits);
+    }
+    Ok(root)
 }
 
 impl PanelEdits {
@@ -439,11 +515,6 @@ impl Faceted {
     }
 
     pub(crate) fn capture_recipe(&self, context: &mut Capture) -> Result<Value> {
-        if self.mapping.is_some() {
-            return Err(invalid(
-                "faceted.draw: a function cannot be captured as a portable panel recipe",
-            ));
-        }
         let positions = self.positions();
         positions.validate_targets()?;
         self.canvas.root_size.validate()?;
@@ -480,6 +551,10 @@ impl Faceted {
         }
         if let Some(theme) = self.get_default_theme() {
             fields.insert("default_theme", theme.encode());
+        }
+        if let Some(mapping) = &self.mapping {
+            fields.insert("map", mapping.capture(self, context)?);
+            return Ok(fields.into());
         }
         let mut panels = toml_edit::Array::new();
         for (ordinal, &index) in positions.authored.iter().enumerate() {

@@ -874,6 +874,20 @@ impl<'a> Resolver<'a> {
         self.vector(reference, |column, name, _| column.boolean_values(name))
     }
 
+    pub(super) fn integer(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<crate::data::IntegerValues> {
+        let (selection, info) = self.selected(reference, false)?;
+        let column = selection.value.column()?;
+        let name = reference
+            .value_name
+            .as_deref()
+            .or_else(|| selection.name())
+            .unwrap_or_else(|| column.name());
+        column.integer_values(name)?.with_source(info)
+    }
+
     pub(crate) fn source_rows(&mut self, reference: &DataReference) -> Result<SourceRows> {
         if reference.scope == Some(ValueScope::Cells) {
             let (rectangle, object) = self.selected_rectangle(reference, false)?;

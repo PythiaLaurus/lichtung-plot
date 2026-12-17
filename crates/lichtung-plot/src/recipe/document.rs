@@ -291,7 +291,7 @@ impl Recipe {
         self.install(document)
     }
 
-    fn explicit_document(&self) -> Result<DocumentMut> {
+    pub(super) fn explicit_document(&self) -> Result<DocumentMut> {
         let mut document = self.document.clone();
         for binding in &self.bindings {
             for requirement in &binding.requirements {

@@ -1,6 +1,8 @@
 //! Mount generated plots once. Only a member change or a new effective draw
 //! executes an author function. Axis sharing and layout consume native plots.
 
+pub(super) mod recipe;
+
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -37,6 +39,17 @@ pub(super) struct Mapping {
     inputs: PanelInputs,
     // Indexed by the immutable acquisition ordinal, not a physical grid slot.
     members: Vec<Member>,
+    // Each request here introduced at least one new family of pooled cells.
+    // Keep its selection rather than the row sets from the original table.
+    margins: Vec<Margin>,
+}
+
+#[derive(Clone)]
+struct Margin {
+    over: Arc<Vec<RawKey>>,
+    mode: FacetMarginMode,
+    draw: Arc<BoundDraw>,
+    start: usize,
 }
 
 // One validated field set per attachment, shared by its actual members.
@@ -131,38 +144,7 @@ impl Plot {
     ) -> Result<Faceted> {
         let dimensions = source_arc(FacetDimensions::bind(&spec)?)?;
         let inputs = inputs.into_panel_inputs()?;
-        let count = inputs.len();
-        if count != dimensions.len() {
-            return Err(Error::Data(
-                format!(
-                    "facet_map: {count} input rows for {} facet rows",
-                    dimensions.len()
-                )
-                .into(),
-            ));
-        }
-        let draw = BoundDraw::bind(draw.into_panel_draw(), &inputs)?;
-        let members = collect_source(
-            dimensions
-                .ordinary()?
-                .into_iter()
-                .map(|g| Member::new(g, &draw)),
-        )?;
-        let mapping = Mapping {
-            dimensions,
-            draw,
-            shrink: None,
-            members,
-            inputs,
-        };
-        // Validate each returned owner before asking for the next one.
-        let plots = mapping.members.iter().map(|m| {
-            Ok((
-                m.group.cell.try_copy()?,
-                mapping.draw(&m.group, &mapping.draw)?,
-            ))
-        });
-        let mut root = Plot::collect_facets(plots, mapping.dimensions.layout)?
+        let mut root = Self::mapped_root(dimensions, inputs, draw.into_panel_draw())?
             .facet_axes(spec.get_axes())
             .facet_space(spec.get_space())
             .facet_empty(spec.get_empty())?;
@@ -187,14 +169,55 @@ impl Plot {
             }
         }
         let [rows, columns] = orders;
-        root = root.apply_orders(rows, columns)?;
+        root.apply_orders(rows, columns)
+    }
+
+    fn mapped_root(
+        dimensions: Arc<FacetDimensions>,
+        inputs: PanelInputs,
+        draw: PanelDraw,
+    ) -> Result<Faceted> {
+        let count = inputs.len();
+        if count != dimensions.len() {
+            return Err(Error::Data(
+                format!(
+                    "facet_map: {count} input rows for {} facet rows",
+                    dimensions.len()
+                )
+                .into(),
+            ));
+        }
+        let draw = BoundDraw::bind(draw, &inputs)?;
+        let members = collect_source(
+            dimensions
+                .ordinary()?
+                .into_iter()
+                .map(|g| Member::new(g, &draw)),
+        )?;
+        let mapping = Mapping {
+            dimensions,
+            draw,
+            shrink: None,
+            margins: Vec::new(),
+            members,
+            inputs,
+        };
+        // Validate each returned owner before asking for the next one.
+        let plots = mapping.members.iter().map(|m| {
+            Ok((
+                m.group.cell.try_copy()?,
+                mapping.draw(&m.group, &mapping.draw)?,
+            ))
+        });
+        let mut root = Plot::collect_facets(plots, mapping.dimensions.layout)?;
         root.mapping = Some(source_arc(mapping)?);
         Ok(root)
     }
 }
 
 impl Faceted {
-    /// Active overlay contributions in declaration order, for language
+    /// Original overlay slot groups in declaration order, including any
+    /// individual slots removed since installation. Used by language
     /// bindings that keep per-layer callback roots outside native plots.
     #[doc(hidden)]
     pub fn mapped_overlay_slots(
@@ -322,9 +345,9 @@ impl Faceted {
             let slot = self.positions().authored[ordinal];
             let group = data.members[ordinal].group.clone();
             let mut overlays = std::mem::take(&mut data.members[ordinal].overlays);
+            let mut installed = HashSet::new();
             if !overlays.is_empty() {
                 let host = self.canvas.placements.plot(slot).expect("mapped plot");
-                let mut installed = HashSet::new();
                 installed
                     .try_reserve(host.added_layers_spec().len())
                     .map_err(|e| Error::Data(format!("mapped layer indices: {e}").into()))?;
@@ -333,22 +356,47 @@ impl Faceted {
                 overlays.retain(|o| o.slots.iter().any(|id| installed.contains(id)));
                 if data.members[ordinal].primary.is_none() && !overlays.is_empty() {
                     // Keep the independently mounted primary and its edits.
-                    installed.clear();
+                    let mut mapped = HashSet::new();
                     for overlay in &overlays {
-                        installed.try_reserve(overlay.slots.len()).map_err(|e| {
+                        mapped.try_reserve(overlay.slots.len()).map_err(|e| {
                             Error::Data(format!("mapped overlay slots: {e}").into())
                         })?;
-                        installed.extend(overlay.slots.iter().copied());
+                        mapped.extend(overlay.slots.iter().copied());
                     }
-                    super::strip_layers(self.mapped_plot_mut(slot), |id| installed.contains(&id));
+                    super::strip_layers(self.mapped_plot_mut(slot), |id| mapped.contains(&id));
                 }
             }
             if let Some(draw) = &data.members[ordinal].primary {
                 self.replace_child(slot, data.draw(&group, draw)?)?;
             }
+            // A draw may contribute multiple layers. Replay deletions by
+            // ordinal within that draw, never by an old host slot number.
+            let mut removed = HashSet::new();
             for overlay in overlays {
                 let plot = data.draw(&group, &overlay.draw)?;
-                data.members[ordinal].append(self.mapped_plot_mut(slot), &overlay.draw, plot)?;
+                let member = &mut data.members[ordinal];
+                member.append(self.mapped_plot_mut(slot), &overlay.draw, plot)?;
+                let next = &member.overlays.last().expect("just appended").slots;
+                for (i, old) in overlay.slots.iter().enumerate() {
+                    if !installed.contains(old) {
+                        if next.len() != overlay.slots.len() {
+                            return Err(Error::Data(
+                                format!(
+                                    "overlay at {:?} changed layer count after a partial removal",
+                                    group.cell
+                                )
+                                .into(),
+                            ));
+                        }
+                        removed.try_reserve(1).map_err(|e| {
+                            Error::Data(format!("removed overlay slots: {e}").into())
+                        })?;
+                        removed.insert(next[i]);
+                    }
+                }
+            }
+            if !removed.is_empty() {
+                super::strip_layers(self.mapped_plot_mut(slot), |id| removed.contains(&id));
             }
         }
         self.mapping = Some(mapping);
@@ -388,14 +436,22 @@ impl Faceted {
         draw: Option<PanelDraw>,
     ) -> Result<Self> {
         let mut mapping = self.take_mapping("facet_margins")?;
-        let mut groups = mapping.dimensions.margins(over, mode)?;
+        let (over, mut groups) = mapping.dimensions.margins(over, mode)?;
         groups.retain(|group| !self.positions().slots.contains_key(&group.cell));
         if !groups.is_empty() {
             let draw = match draw {
                 Some(draw) => BoundDraw::bind(draw, &mapping.inputs)?,
                 None => mapping.draw.clone(),
             };
-            self.extend_members(Arc::make_mut(&mut mapping), groups, &draw)?;
+            let data = Arc::make_mut(&mut mapping);
+            reserve_growth(&mut data.margins, 1, "facet margins")?;
+            data.margins.push(Margin {
+                over: source_arc(over)?,
+                mode,
+                draw: draw.clone(),
+                start: data.members.len(),
+            });
+            self.extend_members(data, groups, &draw)?;
             let scales = self.scales;
             self = self.facet_scales(scales)?;
         }

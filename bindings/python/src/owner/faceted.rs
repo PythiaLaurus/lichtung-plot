@@ -285,11 +285,13 @@ fn selected_panel_paths(native: &Faceted, target: &ViewTarget) -> PyResult<Vec<P
 
 impl PyFacetedOwner {
     pub(crate) fn from_recipe(py: Python<'_>, native: Faceted) -> PyResult<Py<PyAny>> {
+        // A Full map owns projected snapshots, with no external table or Python factory.
+        let mapping = native.get_facet_shrink().map(|_| mapping::Roots::default());
         let owner = Self {
             native: Some(Arc::new(native)),
             panels: HashMap::new(),
             axis_overrides: HashMap::new(),
-            mapping: None,
+            mapping,
         };
         Ok(py
             .import("lichtung_plot._owners")?

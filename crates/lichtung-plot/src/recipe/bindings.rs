@@ -1836,6 +1836,38 @@ impl Column {
         Ok(BooleanValues::nullable(name, values))
     }
 
+    pub(super) fn integer_values(&self, name: &str) -> Result<crate::data::IntegerValues> {
+        use crate::data::{source::collect_source, IntegerValues};
+        // An ID field is not an observation map: nulls, repeated keys, negative
+        // and arbitrary precision integers remain valid until a consumer says otherwise.
+        let values = match self {
+            Self::Keys { values, .. } => collect_source(values.iter().map(|key| match key {
+                None => Ok(None),
+                Some(RawKey::Integer(value)) => Ok(Some(value.clone())),
+                _ => Err(invalid("ID field requires exact integers")),
+            }))?,
+            Self::Text { values, dtype, .. }
+                if !matches!(
+                    dtype,
+                    Some(TextType::Boolean | TextType::F32 | TextType::F64)
+                ) =>
+            {
+                collect_source(values.iter().map(|v| {
+                    v.map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(super::keys::decode_integer)
+                        .transpose()
+                }))?
+            }
+            Self::Rows(rows) => return IntegerValues::new(name, rows.iter().map(Into::into)),
+            Self::Integer(values) => {
+                return IntegerValues::nullable(name, values.iter().map(Option::<&_>::cloned))
+            }
+            _ => return Err(invalid("ID field requires an exact integer source")),
+        };
+        IntegerValues::nullable(name, values)
+    }
+
     pub(super) fn source_rows(&self) -> Result<SourceRows> {
         if let Self::Rows(values) = self {
             return Ok(values.clone());

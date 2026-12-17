@@ -40,6 +40,24 @@ unit = "day"
 
 def cases():
     """(name, declaration, schema accepts, read accepts, check succeeds)."""
+    mapped = NAMED + """
+[faceted]
+layout="row"
+[faceted.map]
+rows=[{key="site",field={binding="data",key="site"}}]
+shrink=false
+margins=[{over=["site"]}]
+[faceted.map.inputs]
+binding="data"
+source_rows="id"
+fields=[{role="x",kind="numeric",key="day",values="day"},{role="y",kind="numeric",key="rain",values="rain_mm"}]
+[faceted.map.draw]
+bind={a="x",b="y"}
+[faceted.map.draw.recipe]
+recipe_version="0.5.0"
+bindings={a={},b={}}
+plot={kind="scatter",input={xy={x={binding="a"},y={binding="b"}}}}
+"""
     symbol = (
         '[bindings.symbol]\n[bindings.xy]\n[plot]\nkind="scatter"\n'
         'input.xy={x={binding="xy"},y={binding="xy"}}\n'
@@ -141,6 +159,8 @@ key_map = {}
 kind = "line"
 input.xy = {binding="schema", x="day", y="rain_mm"}
 ''', True, True, True),
+        ("mapped-local-bindings", mapped, True, True, True),
+        ("mapped-missing-projection", mapped.replace('b="y"', 'wrong="y"'), True, False, False),
         ("mixed-source", '[bindings]\npath="measurements.csv"\nother={}\n' + LINE, False, False, False),
         ("source-cycle", '[bindings.data]\nbinding="other"\n[bindings.other]\nbinding="data"\n' + LINE,
          True, False, False),

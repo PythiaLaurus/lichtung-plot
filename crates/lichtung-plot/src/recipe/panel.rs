@@ -236,7 +236,7 @@ impl Column {
             Self::Numeric(v) => (v.vector_source(), v.field_key()),
             Self::Category(v) => (v.vector_source(), v.field_key()),
             Self::Boolean(v) => (v.vector_source(), v.field_key()),
-            Self::Integer(v) => (v.vector_source(), None),
+            Self::Integer(v) => (v.vector_source(), v.field_key()),
             _ => return Err(invalid("expected a projected panel column")),
         };
         Ok((source, source.panel_key(field, self.name())))

@@ -143,6 +143,16 @@ impl PanelDraw {
         self
     }
 
+    pub(crate) fn fields(&self) -> impl Iterator<Item = (DataSelector, &super::PanelColumn)> {
+        self.fields
+            .iter()
+            .map(|field| (field.key.clone(), &field.column))
+    }
+
+    pub(crate) fn attach(&mut self, key: DataSelector, column: super::PanelColumn) {
+        self.fields.push(PanelField { key, column });
+    }
+
     /// Bind all attached fields on the base input before projection. Validation
     /// is uniform and deferred until this batch boundary; the base alignment and
     /// observation IDs remain authoritative.

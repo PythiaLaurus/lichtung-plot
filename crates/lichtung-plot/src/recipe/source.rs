@@ -375,7 +375,8 @@ fn decode_key_map(item: Option<&Item>) -> Result<Vec<(RawKey, BindingSelector)>>
         .collect()
 }
 
-const BINDING_REFERENCE_FIELDS: &[grammar::Field] = &[grammar::mandatory::<String>("binding")];
+pub(super) const BINDING_REFERENCE_FIELDS: &[grammar::Field] =
+    &[grammar::mandatory::<String>("binding")];
 const KEY_MAP_ENTRY_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<RawKey>("key"),
     grammar::custom("source", true, single_selector_schema),

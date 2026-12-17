@@ -3506,7 +3506,9 @@ pub(super) fn view_target_schema(ctx: &mut crate::recipe::schema::Schema) -> ser
     })
 }
 
-fn axis_options_portable_schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
+pub(crate) fn axis_options_portable_schema(
+    ctx: &mut crate::recipe::schema::Schema,
+) -> serde_json::Value {
     let pair = crate::recipe::schema::pair(ctx.reference::<f64>());
     let axis_val = super::axis_bound_schema(ctx);
     serde_json::json!({
@@ -6230,7 +6232,7 @@ pub(crate) fn decode_element_overrides(
     Ok(entries)
 }
 
-fn read_overrides(
+pub(crate) fn read_overrides(
     item: &Item,
     style_only: bool,
     path: &str,
@@ -7622,7 +7624,7 @@ fn resolve_scientific_override_target<'a>(
     }
 }
 
-pub(super) fn element_overrides_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value {
+pub(crate) fn element_overrides_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value {
     if style_only {
         return ctx.named("ElementOverrideStyles", |ctx| {
             override_rows_schema(ctx, true)
@@ -7793,7 +7795,7 @@ pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Res
 
 // ── AxisOptions portable helper (FloatingAxis + `axis_in`) ───────────────────
 
-fn encode_axis_options_portable(opts: &AxisOptions) -> Result<Value> {
+pub(crate) fn encode_axis_options_portable(opts: &AxisOptions) -> Result<Value> {
     let mut t = InlineTable::new();
     if let Some(l) = &opts.label {
         t.insert("label", l.encode());
@@ -7887,7 +7889,7 @@ fn encode_axis_options_portable(opts: &AxisOptions) -> Result<Value> {
     clippy::too_many_lines,
     reason = "decodes full AxisOptions patch including temporal values, ticks, minor ticks, and explicit clear markers"
 )]
-fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
+pub(crate) fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
     let t = table(
         item,
         &[
@@ -8508,7 +8510,7 @@ pub(crate) fn read_plot_v04(
         .map(decode_scale_groups)
         .transpose()?
         .unwrap_or_default();
-    let mut overrides = fields
+    let overrides = fields
         .get("element_overrides")
         .map(|it| read_overrides(it, false, path, requirements))
         .transpose()?
@@ -8631,16 +8633,23 @@ pub(crate) fn read_plot_v04(
         validate_rebuilt_added_layers(desc)?;
         path_text::install(desc, links)?;
         crate::scales::resolve::refresh_plot_scale_groups(desc)?;
-        for entry in &mut overrides {
-            std::mem::take(&mut entry.paths).apply(
-                resolver,
-                &mut entry.record.point_shape,
-                &mut entry.record.clip,
-            )?;
-        }
-        apply_element_overrides(desc, overrides)?;
-        Ok(())
+        resolve_element_overrides(desc, overrides, resolver)
     }))
+}
+
+pub(crate) fn resolve_element_overrides(
+    desc: &mut PlotDescription,
+    mut overrides: Vec<PortableOverrideEntry>,
+    resolver: &mut Resolver<'_>,
+) -> Result<()> {
+    for entry in &mut overrides {
+        std::mem::take(&mut entry.paths).apply(
+            resolver,
+            &mut entry.record.point_shape,
+            &mut entry.record.clip,
+        )?;
+    }
+    apply_element_overrides(desc, overrides)
 }
 
 #[cfg(test)]

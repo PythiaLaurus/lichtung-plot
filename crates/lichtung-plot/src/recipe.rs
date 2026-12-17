@@ -15,6 +15,7 @@ pub(crate) mod figure;
 mod graph;
 pub(crate) mod keys;
 pub(crate) mod panel;
+pub(crate) mod panel_codec;
 pub(crate) mod plot_input;
 mod readers;
 pub(crate) mod resolve;

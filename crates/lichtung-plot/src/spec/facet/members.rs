@@ -38,13 +38,6 @@ impl Dimensions {
             .column_values()
             .or_else(|| spec.wrap_values())
             .map_or(&[][..], FacetDimension::fields);
-        let fields = collect_source(rows.iter().chain(columns).cloned().map(Ok))?;
-        variables::validate(&fields)?;
-        if fields[0].is_empty() {
-            return Err(Error::Data(
-                "data facets require at least one observation".into(),
-            ));
-        }
         let layout = if let Some(n) = spec.wrap_columns() {
             FacetLayout::wrap(n)?
         } else if rows.is_empty() {
@@ -54,11 +47,40 @@ impl Dimensions {
         } else {
             FacetLayout::grid()
         };
+        Self::from_fields(layout, rows, columns)
+    }
+
+    pub(crate) fn from_fields(
+        layout: FacetLayout,
+        rows: &[CategoryValues],
+        columns: &[CategoryValues],
+    ) -> Result<Self> {
+        let expected = match layout {
+            FacetLayout::Row => (true, false),
+            FacetLayout::Column | FacetLayout::Wrap(_) => (false, true),
+            FacetLayout::Grid => (true, true),
+        };
+        if (!rows.is_empty(), !columns.is_empty()) != expected {
+            return Err(Error::Data(
+                format!("facet dimensions do not match {layout:?}").into(),
+            ));
+        }
+        let fields = collect_source(rows.iter().chain(columns).cloned().map(Ok))?;
+        variables::validate(&fields)?;
+        if fields[0].is_empty() {
+            return Err(Error::Data(
+                "data facets require at least one observation".into(),
+            ));
+        }
         Ok(Self {
             fields,
             split: rows.len(),
             layout,
         })
+    }
+
+    pub(crate) fn fields(&self) -> (&[CategoryValues], &[CategoryValues]) {
+        self.fields.split_at(self.split)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -109,7 +131,7 @@ impl Dimensions {
         &self,
         over: impl IntoIterator<Item = impl Into<RawKey>>,
         mode: FacetMarginMode,
-    ) -> Result<Vec<Members>> {
+    ) -> Result<(Vec<RawKey>, Vec<Members>)> {
         let mut index = std::collections::HashMap::new();
         index
             .try_reserve(self.fields.len())
@@ -182,7 +204,12 @@ impl Dimensions {
                 }
             }
         }
-        Ok(out)
+        let over = collect_source(
+            dimensions
+                .iter()
+                .map(|&i| Ok(self.fields[i].original_field())),
+        )?;
+        Ok((over, out))
     }
 }
 
@@ -205,7 +232,7 @@ mod tests {
         let dims = Dimensions::bind(&spec)?;
         let total = FacetMargin::total;
         let all = FacetKey::nested([total(), total()])?;
-        let nested = dims.margins(
+        let (_, nested) = dims.margins(
             ["site", "region", "shift", "season"],
             FacetMarginMode::Nested,
         )?;
@@ -222,7 +249,7 @@ mod tests {
             slots(&nested, FacetCell::grid(all.clone(), all.clone())),
             [0, 1, 2, 3, 4]
         );
-        let independent =
+        let (_, independent) =
             dims.margins(["region", "season", "shift"], FacetMarginMode::Independent)?;
         let a = FacetKey::nested([total(), "A".into()])?;
         assert_eq!(

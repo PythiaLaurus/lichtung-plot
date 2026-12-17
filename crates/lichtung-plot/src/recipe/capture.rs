@@ -50,6 +50,7 @@ enum SnapshotValues {
     TextValues(crate::data::TextValues),
     Raw(crate::data::RawKeyValues),
     Boolean(BooleanValues),
+    Integer(crate::data::IntegerValues),
     Rows(SourceRows),
     Status(crate::data::EstimateStatusBinding),
     Targets(std::sync::Arc<[crate::elements::SignificanceTarget]>),
@@ -73,6 +74,7 @@ impl Snapshot {
             SnapshotValues::TextValues(values) => values.len(),
             SnapshotValues::Raw(values) => values.len(),
             SnapshotValues::Boolean(values) => values.len(),
+            SnapshotValues::Integer(values) => values.len(),
             SnapshotValues::Rows(values) => values.len(),
             SnapshotValues::Status(values) => values.statuses().len(),
             SnapshotValues::Targets(values) => values.len(),
@@ -129,6 +131,9 @@ impl Snapshot {
                 Ok(Some(false))
             }
             (SnapshotValues::Raw(a), SnapshotValues::Raw(b)) => {
+                compare!(|row| a.get(row), |row| b.get(row))
+            }
+            (SnapshotValues::Integer(a), SnapshotValues::Integer(b)) => {
                 compare!(|row| a.get(row), |row| b.get(row))
             }
             (SnapshotValues::Boolean(a), SnapshotValues::Boolean(b)) => {
@@ -675,6 +680,22 @@ impl Capture {
         }
     }
 
+    pub(super) fn integer(
+        &mut self,
+        values: &crate::data::IntegerValues,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        self.projected(
+            values.vector_source(),
+            Snapshot::whole(SnapshotValues::Integer(values.clone())),
+            values.name(),
+            role,
+            field,
+            false,
+        )
+    }
+
     pub(crate) fn boolean(
         &mut self,
         values: &BooleanValues,
@@ -887,7 +908,7 @@ fn rectangle_snapshots(source: &DataSourceInfo, snapshot: &Snapshot) -> Result<V
     )
 }
 
-fn with_value_name(mut value: Value, name: &str) -> Value {
+pub(crate) fn with_value_name(mut value: Value, name: &str) -> Value {
     value
         .as_inline_table_mut()
         .expect("data reference")

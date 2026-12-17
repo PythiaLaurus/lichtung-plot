@@ -47,7 +47,7 @@ pub(crate) fn capture(
         &mut roots,
         &mut aliases,
     )?;
-    let inputs = capture_fields(&source, fields, length, &mut roots, &mut aliases)?;
+    let inputs = capture_fields(Some(&source), fields, &mut roots, &mut aliases)?;
     source.verify()?;
     Ok(Captured {
         roots,
@@ -64,12 +64,14 @@ pub(crate) fn fields(
 ) -> PyResult<(InputRoots, PanelInputs)> {
     let py = fields.py();
     let mut staged = base.stage(py)?;
-    let source = retained_source(&staged, py)?
-        .ok_or_else(|| PyTypeError::new_err("panel fields require a retained data source"))?;
-    source.verify()?;
-    let mut aliases = Vec::new();
-    let inputs = capture_fields(&source, fields, source.shape().0, &mut staged, &mut aliases)?;
-    source.verify()?;
+    let source = retained_source(&staged, py)?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    let inputs = capture_fields(source.as_ref(), fields, &mut staged, &mut Vec::new())?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
     Ok((staged, inputs))
 }
 
@@ -167,7 +169,8 @@ fn capture_axis(
         if item.is_none() {
             return Err(PyTypeError::new_err(format!("{field_role} cannot be None")));
         }
-        let category = capture_category(source, &item, &field_role, &fallback, roots, aliases)?;
+        let category =
+            capture_category(Some(source), &item, &field_role, &fallback, roots, aliases)?;
         if category.len() != expected {
             return Err(crate::data_error(format!(
                 "{field_role} has {} rows, expected {expected}",
@@ -180,16 +183,16 @@ fn capture_axis(
 }
 
 fn capture_fields(
-    source: &Source<'_>,
+    source: Option<&Source<'_>>,
     fields: &Bound<'_, PyAny>,
-    expected: usize,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<PanelInputs> {
     let entries = fields.cast::<PyTuple>().map_err(|_| {
         PyTypeError::new_err("fields must be a tuple of (kind, alias, selector) entries")
     })?;
-    let mut inputs = PanelInputs::observations(expected);
+    let mut inputs =
+        source.map_or_else(PanelInputs::new, |s| PanelInputs::observations(s.shape().0));
     let mut seen = HashSet::new();
     for (index, entry) in entries.iter().enumerate() {
         let entry = entry.cast::<PyTuple>().map_err(|_| {
@@ -256,7 +259,7 @@ fn capture_fields(
 }
 
 fn capture_numeric(
-    source: &Source<'_>,
+    source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     alias: &str,
     role: &str,
@@ -267,8 +270,8 @@ fn capture_numeric(
         return Err(PyTypeError::new_err(format!("{role} cannot be None")));
     }
     reject_direct_1d(value, role, false)?;
-    let polars = matches!(source, Source::Polars { .. });
-    let mut scalar = Scalar::prepare(Some(source), value, Role::Numeric, alias, roots, aliases)?;
+    let polars = matches!(source, Some(Source::Polars { .. }));
+    let mut scalar = Scalar::prepare(source, value, Role::Numeric, alias, roots, aliases)?;
     if direct_series(value)?
         && scalar
             .field
@@ -304,8 +307,21 @@ fn capture_boolean(
     values.native()
 }
 
+fn selected_field<'a, 'py>(
+    source: Option<&'a Source<'py>>,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<(&'a Source<'py>, binding::Selected)>> {
+    match source {
+        Some(s) => Ok(s.resolve(value)?.map(|selected| (s, selected))),
+        None if binding::direct_container(value)? => Ok(None),
+        None => Err(PyTypeError::new_err(
+            "a column selector requires a retained data source",
+        )),
+    }
+}
+
 fn capture_id(
-    source: &Source<'_>,
+    source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     alias: &str,
     role: &str,
@@ -320,7 +336,7 @@ fn capture_id(
     if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyIntegerValues>>() {
         return Ok(values.native.clone());
     }
-    if let Some(selected) = source.resolve(value)? {
+    if let Some((source, selected)) = selected_field(source, value)? {
         if selected.collection {
             return Err(PyTypeError::new_err(format!(
                 "{role} requires one variable, not a collection"
@@ -440,7 +456,7 @@ fn integer_values_from_scratch(
 }
 
 fn capture_category(
-    source: &Source<'_>,
+    source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     role: &str,
     fallback: &str,
@@ -468,7 +484,7 @@ fn capture_category(
             "{role} requires category values"
         )));
     }
-    if let Some(selected) = source.resolve(value)? {
+    if let Some((source, selected)) = selected_field(source, value)? {
         return category_from_selection(
             source,
             &selected,

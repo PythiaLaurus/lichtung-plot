@@ -1495,7 +1495,7 @@ root use their own ordinary `theme` field instead.
 ### Faceted Full Recipes
 
 `Faceted::get_recipe()` and `Faceted::recipe(path)` capture the independent
-scientific root. Both have `_with_operation` forms. The exclusive `[faceted]`
+or mapped scientific root. Both have `_with_operation` forms. The exclusive `[faceted]`
 figure declaration builds `RecipeFigure::Faceted`, with the same native
 check, layout, render, results, publication and recapture path as a Canvas.
 This is a Full root, distinct from `plot` with a row partition. The root
@@ -1532,7 +1532,8 @@ Optional `row_order` and `column_order` arrays retain explicit display
 requests independently of `panels`. Each entry uses the same side grammar
 as a crossed cell: e.g. `{key=["N","all"]}` is a single tuple,
 `{nested=[{key="N"},{total=true}]}` is a nested side. The reader checks
-the exact permutations against the declarations before resolving inputs.
+the exact permutations against independent panels before resolving inputs,
+or against the current dictionary after binding a map.
 Ordering never renumbers binding names, role paths or parent targets, even
 on recapture. See `05_LAYOUT_SYSTEM.md` for applicable sides and wrapping.
 
@@ -1551,6 +1552,44 @@ and notes. Their targets, drawing order and edits use the Plot codecs once.
 Removing an annotation retires its slot. Restoring these boundaries keeps
 `get_panel` independent and lets `replace_panel` transfer just the parent
 requests to a new occurrence. A stale slot or mismatched target is an error.
+
+#### Mapped panels
+
+`faceted.map` and `faceted.panels` are mutually exclusive. For a map, supply
+`rows` (row layout), `columns` (column or wrap), or both (grid). Each side is
+a nonempty ordered array of `{key, field}` declarations. The `key` is the
+original dimension identity for pooling; `field` is an editable vector
+reference. One field produces a raw level, several a nested level. Rebuild
+the occupied cells from current rows before validating orders, retained empty
+crossings and original-key edits. Never serialize generated child data.
+
+`inputs` declares the common observation projection. It may be empty;
+the dimensions determine its length. `source_rows` binds exact observation
+identities. Its `fields` and the separate `draw.fields` arrays bind each
+`numeric`, `category`, `boolean` or `id` column by `values`, with a stable
+original `key` and a local `alias`. The common inputs also accept a compatible
+`role` instead of an alias. For example `faceted.map.draw.fields[0].values`
+may select a replacement measurement without changing its inner Plot key.
+
+`draw.recipe` is a structured Full Plot with its own version and binding
+namespace. `draw.bind` substitutes the projected `data`, `x`, `y` or `value`
+for each required binding. References inside that namespace remain local;
+file defaults are removed, never read on a panel. `shrink` is optional and
+an explicit `false` survives the round trip. Each `margins` entry records
+its original `over` fields, `mode` (`nested` by default or `independent`)
+and optional alternate `draw`. Recompute each subtotal from its members.
+
+Each `edits` entry selects a unique occupied `facet`. `replace` installs
+another projected draw; `plot` instead installs an independent Full Plot.
+Only live `overlay` draws are recorded. The parent controls (`axes`,
+`theme` or `inherit`, and `annotations`) stay outside the child. When
+contributions are interleaved, `contribution_slots` lists the first slot
+of each overlay followed by each annotation. Reinstall in slot order,
+remove the individual `removed_overlay_slots` from partially retained draws,
+then apply the actual `layer_draw_order` and portable `element_overrides`.
+Row-ID changes replay partial deletions by ordinal within the draw. If its
+layer count changes, reject the ambiguous edit.
+An unrepresentable function draw fails at its declaration path.
 
 ### Canvas Recipes
 

@@ -68,6 +68,15 @@ Python 通过 `plot.component(item, *, side=..., gap=..., facet=..., target=...)
 最大的可见跨度分配宽度，扣除断轴区间。`ByYSpan` 同理分配行高，`ByBoth`
 同时控制两维。布局优先保证文字和板的最小尺寸。
 
+用 `Plot::facet_map(spec, inputs, draw)?` 按每组的原始行构图。要保存画法，可从
+`PanelDraw::recipe(&pair)` 开始，用 `.bind("x", PanelRole::X)?` 和
+`.bind("y", PanelRole::Y)?` 绑定子图的输入。加上 `.facet_margins(["site"])?`
+后，即使各站样本量不同，小计也会从各站的原始行重新计算。
+
+Full 配方在 `faceted.map` 保存这条规则。修改 `faceted.map.inputs.fields` 中的
+测量列选择器，再重建就能同时更新各板和小计。重排后，局部编辑仍跟随原键。
+函数画法可以输出成图，Full 配方无法保存函数本身。
+
 已有独立图可用 `Plot::facet_series` 收为 `Faceted` 根，排序规则相同。
 Canvas 可组合图、文字和其他组件。Matrix 和 Marginal 各有自己的科学布局。
 

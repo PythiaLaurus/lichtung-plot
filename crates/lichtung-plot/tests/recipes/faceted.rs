@@ -599,3 +599,81 @@ fn kept_cross_rebinds_local_text_without_a_plot_at_either_mount() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn mapped_recipe_repartitions_before_original_key_edits_and_totals() -> Result<()> {
+    use lichtung_plot::{
+        data::{PanelDraw, PanelInputs, PanelRole, SourceRows},
+        elements::LayerSlot,
+        layout::{FacetMapMode, FacetMargin, FacetSpec},
+        CategoryValues as C,
+    };
+
+    let scatter = Plot::scatter(N::new("x", [0.]), N::new("y", [0.]));
+    let inner = scatter.get_recipe()?;
+    let draw = PanelDraw::recipe(&inner)
+        .bind("x", PanelRole::X)?
+        .bind("y", PanelRole::Y)?;
+    let overlay = PanelDraw::recipe(&scatter.guide(GuideSpec::horizontal(2.)).get_recipe()?)
+        .bind("x", PanelRole::X)?
+        .bind("y", PanelRole::Y)?;
+    let inputs = PanelInputs::new()
+        .numeric(DataRole::X, N::new("x", [1., 2.]))?
+        .numeric(DataRole::Y, N::new("y", [3., 4.]))?
+        .source_rows(SourceRows::new([10, 20])?)?;
+    let spec = FacetSpec::row(C::new("site", ["all", "B"])?);
+    let path = PanelPath::root().facet("all");
+    let root = Plot::facet_map(spec, inputs, draw)?
+        .facet_shrink(false)?
+        .facet_margins(["site"])?
+        .text_annotation(PlotTextAnnotation::new(DataAreaCorner::TopLeft, "old")?.facet("all"))?
+        .map_facets(overlay, path.clone(), FacetMapMode::Overlay)?;
+    let layer = |slot| {
+        ElementQuery::root()
+            .panel(path.clone())
+            .slot(LayerSlot::Added(slot))
+    };
+    let note =
+        |root: &Faceted| root.element_ref(ElementQuery::children(&root.element_ref(layer(0))?));
+    let guide = root.element_ref(layer(2))?;
+    let target = note(&root)?;
+    let root = root
+        .edit_elements([target], [ElementEdit::text("rebound")])?
+        .remove_elements([guide])?;
+    let bindings = Bindings::new()
+        .bind("facet_rows_0", C::new("other", ["B", "all", "all"])?)?
+        .bind("x", N::new("x", [2., 1., 8.]))?
+        .bind("y", N::new("y", [4., 3., 9.]))?
+        .bind("source_rows", SourceRows::new([20, 10, 30])?)?;
+    let rebuilt = faceted(root.get_recipe()?.build_with(&bindings)?);
+    assert_eq!(rebuilt.get_facet_shrink(), Some(false));
+    assert_eq!(
+        rebuilt.element_properties(&note(&rebuilt)?)?.text()?,
+        Some(Text::new("rebound"))
+    );
+    // Keep the scatter from the two-layer overlay, never its deleted guide.
+    assert!(rebuilt.element_ref(layer(1)).is_ok());
+    assert!(rebuilt.element_ref(layer(2)).is_err());
+    let updated = rebuilt.clone().source_rows(SourceRows::new([2, 1, 3])?)?;
+    assert_eq!(
+        updated
+            .elements(ElementQuery::root().panel(path.clone()))?
+            .len(),
+        3
+    );
+    let ids = |path| -> Result<Vec<_>> {
+        Ok(rebuilt
+            .get_panel(&path)?
+            .data(DataRole::Y)?
+            .source_rows()
+            .unwrap()
+            .as_slice()
+            .to_vec())
+    };
+    assert_eq!(ids(path)?, [10, 30]);
+    assert_eq!(
+        ids(PanelPath::root().facet(FacetMargin::total()))?,
+        [20, 10, 30]
+    );
+    Ok(())
+}

@@ -61,7 +61,7 @@ impl Faceted {
         self.apply_orders(None, Some(order))
     }
 
-    fn resolve_order(
+    pub(super) fn resolve_order(
         &self,
         side: Side,
         keys: impl IntoIterator<Item = impl Into<FacetKey>>,

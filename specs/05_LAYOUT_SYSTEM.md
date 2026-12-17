@@ -191,7 +191,7 @@ reuse. The projection is restricted to the bound fields and the actual
 member slots, in input order. Lengths, field identities and grouping keys
 are checked before any panel function runs. A bad returned owner stops
 acquisition at that panel. An arbitrary function cannot be recovered from
-a rendered example; portable capture diagnoses `faceted.draw`.
+a rendered example; portable capture diagnoses `faceted.map.draw`.
 
 One side of the spec can be a single `CategoryValues` or
 `layout::FacetVars::nested` containing two or more actual fields, ordered

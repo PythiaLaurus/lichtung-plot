@@ -73,8 +73,8 @@ pub(crate) enum Column {
 /// One independent named field declared by a draw attachment.
 #[derive(Debug, Clone)]
 pub(crate) struct PanelField {
-    key: DataSelector,
-    column: Column,
+    pub(super) key: DataSelector,
+    pub(super) column: Column,
 }
 
 impl PanelField {
@@ -277,7 +277,7 @@ impl PanelInputs {
         Ok(inputs)
     }
 
-    fn bind(mut self, key: DataSelector, column: Column) -> Result<Self> {
+    pub(crate) fn bind(mut self, key: DataSelector, column: Column) -> Result<Self> {
         let (role, alias) = match key {
             DataSelector::Named(name) if !name.trim().is_empty() => (None, Some(name)),
             DataSelector::Role(role)
@@ -326,6 +326,16 @@ impl PanelInputs {
             column,
         });
         Ok(self)
+    }
+
+    pub(crate) fn fields(&self) -> impl Iterator<Item = (DataSelector, &Column)> {
+        self.columns.iter().map(|binding| {
+            let key = match binding.role {
+                Some(role) => DataSelector::Role(role),
+                None => DataSelector::Named(binding.alias.clone().expect("named input")),
+            };
+            (key, &binding.column)
+        })
     }
 
     pub(crate) fn columns(&self) -> impl Iterator<Item = (Option<DataRole>, &Column)> {

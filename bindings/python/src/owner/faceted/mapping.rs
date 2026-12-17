@@ -17,9 +17,10 @@ use pyo3::{exceptions::PyMemoryError, prelude::*, types::PyTuple, PyTraverseErro
 
 type Holder = Py<CallbackHolder>;
 
+#[derive(Default)]
 pub(super) struct Roots {
     inputs: input::InputRoots,
-    default: Holder,
+    default: Option<Holder>,
     pub(super) panels: HashMap<PanelPath, Member>,
 }
 
@@ -50,7 +51,7 @@ impl Roots {
         }
         Ok(Self {
             inputs: self.inputs.clone_ref(py),
-            default: self.default.clone_ref(py),
+            default: self.default.as_ref().map(|h| h.clone_ref(py)),
             panels,
         })
     }
@@ -156,14 +157,17 @@ fn install(
     for (path, events) in grouped {
         let member = mapping.panels.entry(path.clone()).or_default();
         let panel = owner.panels.entry(path.clone()).or_default();
-        if rebind && !member.overlays.is_empty() {
+        let active = if rebind && !member.overlays.is_empty() {
             member.overlays.clear();
             let slots = native
                 .get_panel(&path)
                 .map_err(crate::native_error)?
                 .active_added_layer_slots();
             panel.roots.retain_layers(&slots);
-        }
+            Some(slots.into_iter().collect::<std::collections::HashSet<_>>())
+        } else {
+            None
+        };
         // Match the newest installed native groups, including multi-layer
         // sources. An ordinary map call only contributes the final group.
         let added = events.iter().filter(|e| e.overlay).count();
@@ -183,11 +187,16 @@ fn install(
             let slots = groups
                 .pop()
                 .ok_or_else(|| crate::data_error("missing mapped overlay"))?;
+            let slots = slots
+                .iter()
+                .copied()
+                .filter(|s| active.as_ref().is_none_or(|a| a.contains(s)))
+                .collect::<Vec<_>>();
             if slots.is_empty() {
                 continue;
             }
             let pins = event.snapshot.roots.pins(py)?;
-            for &id in slots {
+            for &id in &slots {
                 let slot = CallbackSlot::LayerExtra(id);
                 panel.roots.prepare_slot(&slot, &pins)?;
                 panel
@@ -195,7 +204,7 @@ fn install(
                     .replace(slot, callbacks::clone_roots(py, &pins)?);
             }
             member.overlays.try_reserve(1).map_err(|e| memory(&e))?;
-            member.overlays.push((slots.to_vec(), event.factory));
+            member.overlays.push((slots, event.factory));
         }
     }
     Ok(())
@@ -257,7 +266,7 @@ pub(super) fn create(
         axis_overrides: HashMap::new(),
         mapping: Some(Roots {
             inputs: roots,
-            default,
+            default: Some(default),
             panels: HashMap::new(),
         }),
     };
@@ -346,7 +355,11 @@ pub(super) fn margins(
         } else {
             callbacks::draw_batch(
                 slf.py(),
-                vec![mapping.default.clone_ref(slf.py())],
+                mapping
+                    .default
+                    .iter()
+                    .map(|h| h.clone_ref(slf.py()))
+                    .collect(),
                 move || native.facet_margins_with(keys, mode),
             )
         }
